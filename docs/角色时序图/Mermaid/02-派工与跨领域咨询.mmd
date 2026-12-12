@@ -1,0 +1,31 @@
+sequenceDiagram
+    participant U as 用户
+    participant L as 本域 Leader
+    participant O as 角色编排
+    participant W as Worker
+    participant T as 目标领域 Leader
+    participant J as 查证 Jobber
+    alt 用户从 Leader 发起
+        U->>O: 新建领域 Leader 会话
+        O->>L: 锁定领域包与权限
+        L->>O: 请求创建或续办 Worker
+        O->>W: 同树派工，继承领域与权限上限
+    else 用户直接打开 Worker
+        U->>O: 选择领域或使用全局预设
+        O->>W: 创建顶层 Worker 会话
+    end
+    Note over L,T: 以下以 Worker 发问为例，本域 Leader 也可直接发起
+    W->>O: consult_leader · 问题与脱敏事实
+    alt 同域自询、再次转询或目标领域不可用
+        O-->>W: 拒绝本次咨询
+    else 首次请求另一个已注册领域
+        O->>T: 创建一次性隔离会话，单跳答复
+        opt 需要核对来源
+            T->>J: 派发只读查证
+            J-->>T: 返回摘要与引用，随后归档
+        end
+        T-->>O: 结构化结论、限制与引用
+        O-->>W: 返回咨询结果
+        Note over O,T: 目标会话答复后归档，禁止再次咨询或派 Worker
+    end
+    Note over O,J: 独立巡检入口：Boss 经角色编排直接派只读 Consultant，详见巡检图

@@ -1,0 +1,30 @@
+sequenceDiagram
+    participant U as 用户
+    participant S as Leader／Worker 会话
+    participant F as 反馈接收
+    participant N as Nanny 队列
+    participant P as Boss 画像服务
+    U->>S: 明确要求、采用文件版本或赞／踩
+    S->>F: 提交人类反馈及来源
+    F->>F: 校验来源，按事件标识幂等落盘
+    F-->>S: 返回收件结果，聊天继续
+    F->>N: 唤醒后台处理
+    N->>N: 按事件序号串行提炼
+    alt 明确长期规则、纠正或带明确备注的评分
+        N->>P: 写入或修订对应范围的明确偏好
+    else 采用指定文件版本或无文字赞／踩
+        N->>N: 累计正负证据并检查阈值
+        opt 默认净分达到 2 或触发降权
+            N->>P: 更新参考偏好
+        end
+    else 只约束这一次
+        N->>N: 标记忽略本次画像变更
+    end
+    opt 画像实际变更并成功提交
+        P-->>S: 发出画像变更通知
+        S-->>U: 显示变更与撤销入口
+    end
+    Note over S,P: 当轮快照冻结，下一轮新消息开始时重新判断
+    S->>P: 请求当前领域适用的偏好
+    P-->>S: 返回适用偏好、版本与内容哈希
+    S->>S: 内容有变化才增量注入，冻结本轮快照

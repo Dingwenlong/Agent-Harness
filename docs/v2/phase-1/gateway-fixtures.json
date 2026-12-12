@@ -1,0 +1,230 @@
+{
+  "version": 1,
+  "request": {
+    "request_id": "rq1",
+    "task_id": "t1",
+    "session_id": "s1",
+    "turn_id": "turn1",
+    "step": 1,
+    "purpose": "space_reasoning",
+    "scope": {
+      "owner_id": "o1",
+      "source_spaces": [
+        "w1"
+      ],
+      "source_refs": [
+        {
+          "space_id": "w1",
+          "resource_ref": "message:m1",
+          "revision": 1,
+          "policy_revision": 2
+        }
+      ],
+      "privacy_mode": "sync_to_platform",
+      "policy_revision": 2
+    },
+    "model_alias": "standard",
+    "messages": [
+      {
+        "role": "user",
+        "content": "列出已授权的测试材料。",
+        "tool_calls": []
+      }
+    ],
+    "tools": [
+      {
+        "name": "list_items",
+        "version": "1",
+        "description": "列出已授权的测试材料。",
+        "input_schema_json": "{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":20}},\"required\":[\"limit\"],\"additionalProperties\":false}"
+      }
+    ],
+    "max_output_tokens": 512,
+    "deadline_ms": 2000000000000
+  },
+  "route_cases": [
+    {"id":"R01","input":{"scope_valid":true,"revision_matches":true,"authorized":true,"source_modes":["sync_to_platform"],"trusted_local":false,"gateway_configured":true,"login_valid":true},"expected":{"route":"gateway","code":null,"gateway_sends":1}},
+    {"id":"R02","input":{"scope_valid":true,"revision_matches":true,"authorized":true,"source_modes":["sync_to_platform","local_only"],"trusted_local":true,"gateway_configured":true,"login_valid":false},"expected":{"route":"local","code":null,"gateway_sends":0}},
+    {"id":"R03","input":{"scope_valid":true,"revision_matches":true,"authorized":true,"source_modes":["local_only"],"trusted_local":false,"gateway_configured":true,"login_valid":true},"expected":{"route":"blocked","code":"ERR_LOCAL_MODEL_REQUIRED","gateway_sends":0}},
+    {"id":"R04","input":{"scope_valid":false,"revision_matches":true,"authorized":true,"source_modes":["sync_to_platform"],"trusted_local":false,"gateway_configured":true,"login_valid":true},"expected":{"route":"blocked","code":"ERR_SCOPE_INVALID","gateway_sends":0}},
+    {"id":"R05","input":{"scope_valid":true,"revision_matches":false,"authorized":true,"source_modes":["local_only"],"trusted_local":false,"gateway_configured":true,"login_valid":true},"expected":{"route":"blocked","code":"ERR_POLICY_CHANGED","gateway_sends":0}},
+    {"id":"R06","input":{"scope_valid":true,"revision_matches":true,"authorized":false,"source_modes":["sync_to_platform"],"trusted_local":false,"gateway_configured":true,"login_valid":true},"expected":{"route":"blocked","code":"ERR_POLICY_DENIED","gateway_sends":0}},
+    {"id":"R07","input":{"scope_valid":true,"revision_matches":true,"authorized":true,"source_modes":["sync_to_platform"],"trusted_local":false,"gateway_configured":true,"login_valid":false},"expected":{"route":"blocked","code":"ERR_AUTH_REQUIRED","gateway_sends":0}},
+    {"id":"R08","input":{"scope_valid":true,"revision_matches":true,"authorized":true,"source_modes":["sync_to_platform"],"trusted_local":false,"gateway_configured":false,"login_valid":true},"expected":{"route":"blocked","code":"ERR_MODEL_CONFIG","gateway_sends":0}}
+  ],
+  "stream_cases": [
+    {
+      "id": "S01",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"started"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":2,"event":{"type":"text_delta","text":"已确认。"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":3,"event":{"type":"usage","input_tokens":35,"output_tokens":8}},
+        {"request_id":"rq1","attempt_id":"a1","seq":4,"event":{"type":"finished","finish_reason":"stop"}}
+      ],
+      "expected": {"code":null,"tool_call_ids":[]}
+    },
+    {
+      "id": "S02",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"started"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":2,"event":{"type":"tool_call_delta","index":0,"fragment":"{\"limit\":"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":3,"event":{"type":"tool_call_delta","index":1,"fragment":"{\"limit\":5}"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":4,"event":{"type":"tool_call_ready","index":1,"call":{"tool_call_id":"c2","name":"list_items","arguments_json":"{\"limit\":5}"}}},
+        {"request_id":"rq1","attempt_id":"a1","seq":5,"event":{"type":"tool_call_delta","index":0,"fragment":"3}"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":6,"event":{"type":"tool_call_ready","index":0,"call":{"tool_call_id":"c1","name":"list_items","arguments_json":"{\"limit\":3}"}}},
+        {"request_id":"rq1","attempt_id":"a1","seq":7,"event":{"type":"usage","input_tokens":35,"output_tokens":8}},
+        {"request_id":"rq1","attempt_id":"a1","seq":8,"event":{"type":"finished","finish_reason":"tool_calls"}}
+      ],
+      "expected": {"code":null,"tool_call_ids":["c1","c2"]}
+    },
+    {
+      "id": "S03",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"started"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":2,"event":{"type":"tool_call_ready","index":0,"call":{"tool_call_id":"c1","name":"list_items","arguments_json":"{\"limit\":3}"}}}
+      ],
+      "expected": {"code":"ERR_MODEL_INTERRUPTED","tool_call_ids":[]}
+    },
+    {
+      "id": "S04",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"started"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":2,"event":{"type":"tool_call_delta","index":0,"fragment":"{\"limit\":"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":3,"event":{"type":"finished","finish_reason":"tool_calls"}}
+      ],
+      "expected": {"code":"ERR_MODEL_PROTOCOL","tool_call_ids":[]}
+    },
+    {
+      "id": "S05",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"started"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":2,"event":{"type":"tool_call_ready","index":0,"call":{"tool_call_id":"c1","name":"list_items","arguments_json":"{\"limit\":3}"}}},
+        {"request_id":"rq1","attempt_id":"a1","seq":3,"event":{"type":"tool_call_ready","index":1,"call":{"tool_call_id":"c1","name":"list_items","arguments_json":"{\"limit\":3}"}}},
+        {"request_id":"rq1","attempt_id":"a1","seq":4,"event":{"type":"finished","finish_reason":"tool_calls"}}
+      ],
+      "expected": {"code":"ERR_MODEL_PROTOCOL","tool_call_ids":[]}
+    },
+    {
+      "id": "S06",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"started"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":2,"event":{"type":"tool_call_ready","index":0,"call":{"tool_call_id":"c1","name":"list_items","arguments_json":"{\"limit\":3}"}}},
+        {"request_id":"rq1","attempt_id":"a1","seq":3,"event":{"type":"finished","finish_reason":"tool_calls"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":4,"event":{"type":"text_delta","text":"已确认。"}}
+      ],
+      "expected": {"code":"ERR_MODEL_PROTOCOL","tool_call_ids":[]}
+    },
+    {
+      "id": "S07",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"started"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":2,"event":{"type":"tool_call_delta","index":0,"fragment":"{\"limit\":4}"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":3,"event":{"type":"tool_call_ready","index":0,"call":{"tool_call_id":"c1","name":"list_items","arguments_json":"{\"limit\":3}"}}},
+        {"request_id":"rq1","attempt_id":"a1","seq":4,"event":{"type":"finished","finish_reason":"tool_calls"}}
+      ],
+      "expected": {"code":"ERR_MODEL_PROTOCOL","tool_call_ids":[]}
+    },
+    {
+      "id": "S08",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"started"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":2,"event":{"type":"tool_call_ready","index":0,"call":{"tool_call_id":"c1","name":"list_items","arguments_json":"{\"limit\":3,\"limit\":4}"}}},
+        {"request_id":"rq1","attempt_id":"a1","seq":3,"event":{"type":"finished","finish_reason":"tool_calls"}}
+      ],
+      "expected": {"code":"ERR_MODEL_PROTOCOL","tool_call_ids":[]}
+    },
+    {
+      "id": "S09",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"started"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":2,"event":{"type":"tool_call_ready","index":0,"call":{"tool_call_id":"c1","name":"list_items","arguments_json":"{\"limit\":99}"}}},
+        {"request_id":"rq1","attempt_id":"a1","seq":3,"event":{"type":"finished","finish_reason":"tool_calls"}}
+      ],
+      "expected": {"code":"ERR_MODEL_PROTOCOL","tool_call_ids":[]}
+    },
+    {
+      "id": "S10",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"started"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":2,"event":{"type":"tool_call_ready","index":0,"call":{"tool_call_id":"c1","name":"list_items","arguments_json":"{\"limit\":3}"}}},
+        {"request_id":"rq1","attempt_id":"a1","seq":3,"event":{"type":"finished","finish_reason":"stop"}}
+      ],
+      "expected": {"code":"ERR_MODEL_PROTOCOL","tool_call_ids":[]}
+    },
+    {
+      "id": "S11",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"started"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":2,"event":{"type":"text_delta","text":"已确认。"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":4,"event":{"type":"finished","finish_reason":"stop"}}
+      ],
+      "expected": {"code":"ERR_MODEL_PROTOCOL","tool_call_ids":[]}
+    },
+    {
+      "id": "S12",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"started"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":2,"event":{"type":"tool_call_ready","index":0,"call":{"tool_call_id":"c1","name":"list_items","arguments_json":"{\"limit\":3}"}}},
+        {"request_id":"rq1","attempt_id":"a1","seq":3,"event":{"type":"failed","code":"ERR_CANCELLED"}}
+      ],
+      "expected": {"code":"ERR_CANCELLED","tool_call_ids":[]}
+    },
+    {
+      "id": "S13",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"failed","code":"ERR_AUTH_REQUIRED"}}
+      ],
+      "expected": {"code":"ERR_AUTH_REQUIRED","tool_call_ids":[]}
+    },
+    {
+      "id": "S14",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"started"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":2,"event":{"type":"tool_call_ready","index":0,"call":{"tool_call_id":"c1","name":"list_items","arguments_json":"{\"limit\":3}"}}},
+        {"request_id":"rq1","attempt_id":"a1","seq":3,"event":{"type":"finished","finish_reason":"tool_calls"}}
+      ],
+      "expected": {"code":null,"tool_call_ids":["c1"]}
+    },
+    {
+      "id": "S15",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"started"}},
+        {"request_id":"rq1","attempt_id":"stale","seq":2,"event":{"type":"tool_call_ready","index":0,"call":{"tool_call_id":"c1","name":"list_items","arguments_json":"{\"limit\":3}"}}},
+        {"request_id":"rq1","attempt_id":"a1","seq":3,"event":{"type":"finished","finish_reason":"tool_calls"}}
+      ],
+      "expected": {"code":"ERR_MODEL_PROTOCOL","tool_call_ids":[]}
+    },
+    {
+      "id": "S16",
+      "events": [
+        {"request_id":"rq1","attempt_id":"a1","seq":1,"event":{"type":"started"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":2,"event":{"type":"tool_call_ready","index":0,"call":{"tool_call_id":"c1","name":"list_items","arguments_json":"{\"limit\":3}"}}},
+        {"request_id":"rq1","attempt_id":"a1","seq":3,"event":{"type":"finished","finish_reason":"tool_calls"}},
+        {"request_id":"rq1","attempt_id":"a1","seq":4,"event":{"type":"finished","finish_reason":"tool_calls"}}
+      ],
+      "expected": {"code":"ERR_MODEL_PROTOCOL","tool_call_ids":[]}
+    }
+  ],
+  "audit_cases": [
+    {
+      "id": "A01",
+      "input": {"privacy_at_enqueue":"sync_to_platform","privacy_at_send":"sync_to_platform","record":{"event_id":"f64e3749-8a1e-48a4-b94e-d60b2879e131","tool_category":"file","decision":"deny","error_code":"ERR_POLICY_DENIED","duration_ms":123,"task_id":"t1","request_id":"rq1","arguments":{"text":"SYNTHETIC_DO_NOT_SEND"},"path":"restricted_example.txt","exception":"SYNTHETIC_DO_NOT_SEND"}},
+      "expected": {"enqueue":true,"send":true,"payload":{"event_id":"f64e3749-8a1e-48a4-b94e-d60b2879e131","tool_category":"file","decision":"deny","duration_bucket":"ms_100_999","error_code":"ERR_POLICY_DENIED"}}
+    },
+    {
+      "id": "A02",
+      "input": {"privacy_at_enqueue":"local_only","privacy_at_send":"local_only","record":{"event_id":"f64e3749-8a1e-48a4-b94e-d60b2879e132","tool_category":"file","decision":"deny","error_code":"ERR_POLICY_DENIED","duration_ms":123,"task_id":"t1","request_id":"rq1","arguments":{"text":"SYNTHETIC_DO_NOT_SEND"},"path":"restricted_example.txt","exception":"SYNTHETIC_DO_NOT_SEND"}},
+      "expected": {"enqueue":false,"send":false,"payload":null}
+    },
+    {
+      "id": "A03",
+      "input": {"privacy_at_enqueue":"sync_to_platform","privacy_at_send":"local_only","record":{"event_id":"f64e3749-8a1e-48a4-b94e-d60b2879e133","tool_category":"file","decision":"deny","error_code":"ERR_POLICY_DENIED","duration_ms":123,"task_id":"t1","request_id":"rq1","arguments":{"text":"SYNTHETIC_DO_NOT_SEND"},"path":"restricted_example.txt","exception":"SYNTHETIC_DO_NOT_SEND"}},
+      "expected": {"enqueue":true,"send":false,"payload":null}
+    },
+    {
+      "id": "A04",
+      "input": {"privacy_at_enqueue":"sync_to_platform","privacy_at_send":"sync_to_platform","record":{"event_id":"f64e3749-8a1e-48a4-b94e-d60b2879e134","tool_category":"file","decision":"deny","error_code":"SYNTHETIC_UNMAPPED_ERROR","duration_ms":123,"task_id":"t1","request_id":"rq1","arguments":{"text":"SYNTHETIC_DO_NOT_SEND"},"path":"restricted_example.txt","exception":"SYNTHETIC_DO_NOT_SEND"}},
+      "expected": {"enqueue":true,"send":true,"payload":{"event_id":"f64e3749-8a1e-48a4-b94e-d60b2879e134","tool_category":"file","decision":"deny","duration_bucket":"ms_100_999"}}
+    }
+  ]
+}

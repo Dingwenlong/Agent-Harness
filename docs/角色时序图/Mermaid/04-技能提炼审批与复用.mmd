@@ -1,0 +1,35 @@
+sequenceDiagram
+    participant U as 用户
+    participant S as Leader／Worker
+    participant Q as 技能学习队列
+    participant R as 技能注册表
+    participant J as 执行 Jobber
+    alt 复杂任务得到人类正向确认
+        S->>Q: 上报任务结果与人类确认
+    else 用户显式要求学习
+        U->>Q: /learn 当前流程或本地手册
+    else 复用时发现并修复步骤缺陷
+        S->>Q: 上报目标技能及修订依据
+    end
+    Q->>R: 检索同领域技能或定位待修订版本
+    R-->>Q: 返回匹配技能或空结果
+    Q->>Q: 优先修订相似技能，否则起草新技能
+    Q-->>U: 展示草稿、风险和修订差异
+    alt 用户驳回
+        U->>R: 驳回草稿，原生效版本继续服务
+    else 用户批准或编辑后批准
+        U->>R: 确认发布
+        R->>R: 归档旧版、切换生效包，再更新索引和技能指针
+    end
+    opt 后续任务匹配已有生效版本
+        S->>R: L0 查本域与全局目录，L1 按需读正文
+        R-->>S: 返回当前有效版本并开始执行追踪
+        opt 需要参考材料或脚本
+            S->>R: L2 按需读取附件或定位脚本
+            opt 高风险或批处理脚本
+                S->>J: 经策略门控后派工
+                J-->>S: 返回执行摘要
+            end
+        end
+        S->>R: 登记复用结果，达到失败阈值时告警
+    end
