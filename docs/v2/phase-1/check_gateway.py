@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,25 @@ from typing import Any
 FIXTURES = Path(__file__).with_name("gateway-fixtures.json")
 SAFE_MAX = 2**53 - 1
 SYNC, LOCAL = "sync_to_platform", "local_only"
+CHANNEL = ("mode", "backend", "provider", "auth_method", "billing_source")
+ALLOWED = {
+    ("personal", "direct_api", "openai", "chatgpt_oauth", "chatgpt_plan"),
+    ("personal", "direct_api", "openai", "api_key", "api_project"),
+    ("personal", "direct_api", "google", "api_key", "api_project"),
+    ("personal", "direct_api", "openai_compatible", "api_key", "api_project"),
+    ("personal", "local_model", "local", "none", "local_compute"),
+    ("enterprise", "local_model", "local", "none", "local_compute"),
+    ("enterprise", "enterprise_gateway", "enterprise_managed", "enterprise_sso", "enterprise"),
+}
+BINDING_FIELDS = {*CHANNEL, "owner_id", "session_epoch", "config_revision", "endpoint_id"}
+GRANT_TARGET = ("endpoint_id", "backend", "provider", "auth_method", "billing_source", "config_revision")
+PLAN_ERRORS = {
+    "ERR_PLAN_CONSENT_REQUIRED", "ERR_PLAN_REAUTH_REQUIRED",
+    "ERR_PLAN_UNAVAILABLE", "ERR_PLAN_LIMIT",
+}
 ERRORS = {
+    *PLAN_ERRORS, "ERR_MODEL_CAPABILITY",
+    "ERR_MODEL_NOT_CONFIGURED", "ERR_CREDENTIAL_REQUIRED",
     "ERR_SCOPE_INVALID", "ERR_POLICY_DENIED", "ERR_POLICY_CHANGED",
     "ERR_LOCAL_MODEL_REQUIRED", "ERR_MODEL_CONFIG", "ERR_AUTH_REQUIRED",
     "ERR_MODEL_LIMIT", "ERR_MODEL_TIMEOUT", "ERR_MODEL_UNAVAILABLE",
@@ -48,6 +67,38 @@ def parse_object(raw: str) -> dict:
     return obj
 
 
+def valid_binding(binding: dict) -> bool:
+    return (
+        set(binding) == BINDING_FIELDS
+        and all(string(binding[k]) for k in (*CHANNEL, "owner_id", "endpoint_id"))
+        and uint(binding["session_epoch"], 1)
+        and uint(binding["config_revision"], 1)
+    )
+
+
+def channel(binding: dict) -> tuple:
+    return tuple(binding[k] for k in CHANNEL)
+
+
+def allowed(binding: dict) -> bool:
+    return valid_binding(binding) and channel(binding) in ALLOWED
+
+
+def check_matrix(profiles: dict) -> None:
+    """使用夹具列出的完整目标作为预期集合，枚举全部独立维度。"""
+    expected = {channel(p["route"]) for p in profiles.values()}
+    require(len(profiles) == len(expected) == 7, "缺少通道或重复配置")
+    domains = [set(values) for values in zip(*expected)]
+    require([len(values) for values in domains] == [2, 3, 5, 4, 4])
+    base = profiles["personal_direct"]["route"]
+    count = 0
+    for selection in product(*domains):
+        test = base | dict(zip(CHANNEL, selection))
+        require(allowed(test) == (selection in expected), "通道矩阵不匹配")
+        count += 1
+    print(f"channel_matrix  {count} checked, {len(expected)} allowed")
+
+
 def validate_sample(req: dict) -> None:
     """只验证本组样本所用的请求与 Schema 子集。"""
     require(all(string(req[k]) for k in (
@@ -58,6 +109,9 @@ def validate_sample(req: dict) -> None:
     require(uint(req["deadline_ms"], 1))
     require(req["purpose"] in NO_TOOLS | {"chief_plan", "space_reasoning", "sub_execution"})
     scope = req["scope"]
+    binding = req["route"]
+    require(allowed(binding))
+    require(binding["owner_id"] == scope["owner_id"])
     require(string(scope["owner_id"]) and uint(scope["policy_revision"], 1))
     require(scope["privacy_mode"] in {SYNC, LOCAL} and scope["source_refs"])
     require({r["space_id"] for r in scope["source_refs"]} == set(scope["source_spaces"]))
@@ -79,28 +133,102 @@ def validate_sample(req: dict) -> None:
         require(all(s["type"] == "integer" for s in schema["properties"].values()))
 
 
-def route(data: dict, req: dict) -> dict:
-    modes = data["source_modes"]
-    destination = "blocked"
-    error = None
-    if not data["scope_valid"] or not modes or set(modes) - {SYNC, LOCAL}:
-        error = "ERR_SCOPE_INVALID"
-    elif not data["revision_matches"]:
-        error = "ERR_POLICY_CHANGED"
-    elif not data["authorized"]:
-        error = "ERR_POLICY_DENIED"
-    elif LOCAL in modes or req["scope"]["privacy_mode"] == LOCAL:
-        if data["trusted_local"]:
-            destination = "local"
-        else:
-            error = "ERR_LOCAL_MODEL_REQUIRED"
-    elif not data["gateway_configured"]:
-        error = "ERR_MODEL_CONFIG"
-    elif not data["login_valid"]:
-        error = "ERR_AUTH_REQUIRED"
-    else:
-        destination = "gateway"
-    return {"route": destination, "code": error, "gateway_sends": int(destination == "gateway")}
+def select_backend(data: dict, req: dict, profile: dict) -> str:
+    """使用受信配置独立检查候选绑定。所有覆盖字段只用于模拟状态变化。"""
+    frozen = profile["route"]
+    active = frozen | data.get("active", {})
+    candidate = frozen | data.get("binding", {})
+    mode = active["mode"]
+    owner = active["owner_id"]
+    sources = data.get("sources", {"w1": SYNC})
+    privacy = data.get("privacy_mode", req["scope"]["privacy_mode"])
+    purpose = data.get("purpose", req["purpose"])
+    if not valid_binding(candidate) or not valid_binding(active):
+        return "ERR_SCOPE_INVALID"
+    if (not data.get("scope_valid", True) or not sources or not all(map(string, sources))
+            or privacy not in {SYNC, LOCAL} or set(sources.values()) - {SYNC, LOCAL}
+            or data.get("scope_owner", frozen["owner_id"]) != owner
+            or candidate["owner_id"] != owner or candidate["mode"] != mode):
+        return "ERR_SCOPE_INVALID"
+    if mode == "enterprise" and not data.get("login_valid", profile["login_valid"]):
+        return "ERR_AUTH_REQUIRED"
+    if (not data.get("revision_matches", True)
+            or candidate["session_epoch"] != active["session_epoch"]
+            or candidate["config_revision"] != active["config_revision"]):
+        return "ERR_POLICY_CHANGED"
+    if not data.get("authorized", True):
+        return "ERR_POLICY_DENIED"
+    local_only = privacy == LOCAL or LOCAL in sources.values()
+    if not data.get("configured", True):
+        return "ERR_LOCAL_MODEL_REQUIRED" if local_only else "ERR_MODEL_NOT_CONFIGURED"
+    confirmed = profile["target"]
+    if (confirmed | data.get("resolved", {})) != confirmed:
+        return "ERR_POLICY_CHANGED"
+    backend = candidate["backend"]
+    if candidate != frozen or not allowed(candidate):
+        return "ERR_POLICY_DENIED"
+    if active != frozen or not allowed(active):
+        return "ERR_POLICY_CHANGED"
+    if local_only and backend != "local_model":
+        return "ERR_LOCAL_MODEL_REQUIRED"
+    if backend == "local_model" and not data.get("trusted_local", profile["trusted_local"]):
+        return "ERR_LOCAL_MODEL_REQUIRED"
+    if not data.get("mapping_valid", True):
+        return "ERR_MODEL_CONFIG"
+    if not data.get("endpoint_authorized", True):
+        return "ERR_POLICY_DENIED"
+    if backend == "direct_api":
+        spaces = data.get("confirmed_spaces", profile["confirmed_spaces"])
+        if spaces != sorted(sources):
+            return "ERR_POLICY_DENIED"
+    # 完整来源确认与每个空间对本端点、认证、计费及配置修订的授权分别验证。
+    grants = data.get("grants", profile["grants"])
+    grant_target = [candidate[k] for k in GRANT_TARGET]
+    for space in sources:
+        if [owner, space, purpose, *grant_target] not in grants:
+            return "ERR_POLICY_DENIED"
+    if not data.get("capability_supported", True):
+        return "ERR_MODEL_CAPABILITY"
+    if candidate["auth_method"] == "chatgpt_oauth":
+        if data.get("requires_remote_token_cap", False):
+            return "ERR_MODEL_CAPABILITY"
+        auth = data.get("auth_state", profile["auth_state"])
+        quota = data.get("quota_state", profile["quota_state"])
+        if auth == "reauth_required":
+            return "ERR_PLAN_REAUTH_REQUIRED"
+        if auth != "authorized":
+            return "ERR_PLAN_CONSENT_REQUIRED"
+        if quota == "limit_reached":
+            return "ERR_PLAN_LIMIT"
+        if quota not in {"available", "unknown"}:
+            return "ERR_PLAN_UNAVAILABLE"
+    elif candidate["auth_method"] == "api_key":
+        if not data.get("key_present", profile["key_present"]):
+            return "ERR_CREDENTIAL_REQUIRED"
+    return backend
+
+
+def route(data: dict, req: dict, profiles: dict) -> dict:
+    profile = profiles[data["profile"]]
+    result = select_backend(data, req, profile)
+    error = result if result in ERRORS else None
+    return {
+        "route": "blocked" if error else result,
+        "code": error,
+        "billing_source": None if error else profile["route"]["billing_source"],
+        "gateway_sends": int(result == "enterprise_gateway"),
+        "direct_sends": int(result == "direct_api"),
+    }
+
+
+def reuse(data: dict, req: dict, profiles: dict) -> dict:
+    """允许复用还须满足业务输入一致性，夹具固定输入，只变更路由维度。"""
+    profile = profiles[data["profile"]]
+    original = profile["route"]
+    previous = original | data["previous"]
+    unchanged = allowed(previous) and previous == original
+    approved = unchanged and select_backend(data, req, profile) == original["backend"]
+    return {"cache_hit": approved, "retry_allowed": approved and data["nothing_sent"]}
 
 
 def validate_call(call: dict, schemas: dict) -> None:
@@ -139,6 +267,7 @@ def consume(events: list, req: dict) -> dict:
         elif tag == "failed":
             require(set(event) == {"type", "code"} and event["code"] in ERRORS)
             terminal, code = tag, event["code"]
+            require(code not in PLAN_ERRORS or req["route"]["billing_source"] == "chatgpt_plan")
         else:
             require(started)
             if tag == "text_delta":
@@ -180,16 +309,38 @@ def consume(events: list, req: dict) -> dict:
     return {"code": code, "tool_call_ids": ids}
 
 
-def stream(events: list, req: dict) -> dict:
+def stream(case: dict, req: dict, profiles: dict) -> dict:
+    profile = profiles[case.get("profile", "personal_direct")]
+    request = req | {"route": profile["route"]}
     try:
-        return consume(events, req)
+        result = consume(case["events"], request)
+        if not result["code"]:
+            backend = select_backend(case.get("terminal_check", {}), request, profile)
+            if backend in ERRORS:
+                return {"code": backend, "tool_call_ids": []}
+        return result
     except (ValueError, KeyError, TypeError):
         return {"code": "ERR_MODEL_PROTOCOL", "tool_call_ids": []}
 
 
-def audit(data: dict) -> dict:
-    enqueue = data["privacy_at_enqueue"] == SYNC
-    send = enqueue and data["privacy_at_send"] == SYNC
+def audit(data: dict, profiles: dict) -> dict:
+    original = profiles[data["profile"]]
+    active = profiles[data.get("send_profile", data["profile"])]
+    owner = original["route"]["owner_id"]
+    enqueue = (
+        original["route"]["mode"] == "enterprise"
+        and data.get("event_owner", owner) == owner
+        and data["privacy_at_enqueue"] == SYNC
+        and data["audit_allowed"]
+    )
+    send = (
+        enqueue and data["privacy_at_send"] == SYNC
+        and active["route"]["mode"] == "enterprise"
+        and data.get("send_owner", active["route"]["owner_id"]) == owner
+        and data.get("login_valid", active["login_valid"])
+        and data.get("audit_still_allowed", True)
+        and data.get("destination_valid", True)
+    )
     payload = None
     if send:
         record = data["record"]
@@ -204,21 +355,30 @@ def audit(data: dict) -> dict:
                   else "s_1_9" if ms < 10000 else "ge_10s")
         payload = {k: record[k] for k in ("event_id", "tool_category", "decision")}
         payload["duration_bucket"] = bucket
-        if record.get("error_code") in ERRORS:
+        if record.get("error_code") in ERRORS - PLAN_ERRORS:
             payload["error_code"] = record["error_code"]
     return {"enqueue": enqueue, "send": send, "payload": payload}
 
 
 def main() -> None:
     suite = parse_object(FIXTURES.read_text(encoding="utf-8"))
-    require(suite["version"] == 1, "未支持的向量版本")
+    require(suite["version"] == 3, "未支持的向量版本")
+    profiles = suite["route_profiles"]
+    check_matrix(profiles)
+    for profile in profiles.values():
+        require(allowed(profile["route"]))
+        require(profile["target"]["provider"] == profile["route"]["provider"])
+        require(set(profile["target"]) == {"provider", "service", "model"})
+        require(all(map(string, profile["target"].values())))
+    require(suite["request"]["route"] == profiles["personal_direct"]["route"])
     req = suite["request"]
     validate_sample(req)
     seen = set()
     for group, evaluate in (
-        ("route_cases", lambda case: route(case["input"], req)),
-        ("stream_cases", lambda case: stream(case["events"], req)),
-        ("audit_cases", lambda case: audit(case["input"])),
+        ("route_cases", lambda case: route(case["input"], req, profiles)),
+        ("reuse_cases", lambda case: reuse(case["input"], req, profiles)),
+        ("stream_cases", lambda case: stream(case, req, profiles)),
+        ("audit_cases", lambda case: audit(case["input"], profiles)),
     ):
         cases = suite[group]
         require(cases, f"{group} 缺少测试向量")

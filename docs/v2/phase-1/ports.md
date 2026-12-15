@@ -4,18 +4,46 @@
 
 ## 1. 边界与共同约束
 
-- 进程内可信调用使用 `ExecutionContext`。daemon 从会话和已冻结任务构造 `TaskKey + session_id + role + grant_ref + task_revision + scope + deadline_ms`。调用方不能代填身份、授予权、角色、预算或来源。`grant_ref` 指向本地可收紧的权限上限。
+- 进程内可信调用使用 `ExecutionContext`。daemon 从活动身份、会话和已冻结任务构造 `identity + TaskKey + session_id + role + grant_ref + task_revision + scope + deadline_ms`。身份、任务、来源及存储连接的 `owner_id` 必须相同。调用方不能代填身份、授权、角色、预算或来源。`grant_ref` 指向本地可收紧的权限上限。
 - `DataScope` 绑定账户、来源空间集合、带版本引用、驻留等级与当前执行线的策略修订。来源集需非空、去重、覆盖所有输入。不同账户拒绝聚合。多源取最严驻留与授权交集，任何读、发送、重试、复用均需在使用时复核。新用户输入先持久化取得引用。正式 DTO 禁止缺失来源时套用默认同步。
 - JSON 采用 UTF-8 和 `snake_case`。`Id` 为非空不透明字符串，`Revision` 为单调整数，未发生的修订可为 0，已冻结版本从 1 开始。`Millis` 为 UTC 毫秒，预算使用单调时间。跨端整数限 JavaScript 安全范围。`Digest` 为小写 64 位十六进制。`Option::None` 省略，数组必须出现，空集合用 `[]`。JSON 业务值的显式 `null` 与缺省字段分开处理。
 - `Object` 是已验证的 JSON 对象。拒绝重复键、非有限数和未知授权字段。字段名以 `_json` 结尾的 Rust String 保存原始对象文本，先按注册 Schema 严格解析，再传入业务对象。SQLite 的 `*_json` 列按 [存储契约](storage.md) 独立约束。凭据只存在于装配层。
 - 枚举按协议映射。`CriterionRule` 与同级 `kind + rule` 对应，例如 `Coverage` 为 `{"kind":"coverage","rule":{"manifest_ref":"manifest-1","manifest_sha256":"…","expected_count":40}}`。`ModelEvent` 使用 `type` 和同级载荷。`EventEnvelope.kind` 使用点分事件名，按 [执行契约](execution.md) 校验。`Fault` 只含稳定错误码及可重试标记，禁止传播内部上下文。
 - `Op<'a,T>` 使用有界生命周期的异步返回，允许持有接口对象。禁止跨等待持有 SQLite 事务、VM 内存借用或会被回调再次请求的锁。取消 future 不能证明外部动作已取消，恢复以持久账本为准。
 
+### 1.1 工作区与接入端口
+
+以下是 [v2.2 身份契约](identity.md) 的进程内边界。它们支持个人和企业共用内核，不增加 crate。`agent-proto` 定义跨模块值类型，身份、凭据和平台投递均由 daemon 管理。原始凭据、授权许可及登录回调不生成 TypeScript 类型。
+
+| 定义位置 | 方法 | 约束 |
+|---|---|---|
+| `agent-daemon::IdentityPort` | `list / current / transition` | 选择页无活动身份。以预期代次串行变更，返回 `ActiveIdentity` 或空。企业登录从受信连接引用发起，个人区不要求企业令牌。 |
+| `agent-kernel::RouteResolver` | `resolve(&RouteIntent) → Reply<RouteBinding>` | 按可信配置和明确选择解析唯一绑定，禁止从服务商或凭据猜测付费方式。无路由不构造占位地址。完整来源集合及逐来源均需通过 `InferenceGrant` 校验。 |
+| `agent-daemon::PlanAuthorizationPort` | `status / connect / reauthorize / cancel / disconnect` | 个人区专用。只提供遮盖后的状态、临时流程标识或撤销回执。系统浏览器回调由 daemon 单独处理，原始凭据不经 IPC。 |
+| `agent-daemon::CredentialStore` | `prompt / authorize_once` | 仅 `api_key` 可用原生密钥输入。`CredentialTarget::Inference` 绑定完整路由和用途，`EnterpriseAudit` 独立绑定企业身份和接收端。无认证的本机后端不申请许可。适配器只能消费本次有效许可。 |
+| `agent-daemon::AuditSink` | `deliver(AuditDelivery) → AuditAck` | 企业客户端仅允许发送 `projection`。原事件、身份与来源留在本机。`confirmed / retry_later / blocked / cancelled` 分别对应确认、退避、待核对、取消。个人区仅保留事务内本地审计，不装配发送器。 |
+
+`ActiveIdentity` 包含 `mode, owner_id, session_epoch, config_revision`。`RouteBinding` 在这四项之上增加 `backend, endpoint_id, provider, auth_method, billing_source`。九字段全部必填。旧配置缺项时提示重新选择，不从已保存的密钥补齐。`RouteIntent` 仅描述本次需求，费用来源取自 daemon 已确认配置，禁止由模型或工具指定。
+
+### 1.2 模型、认证与计费的独立维度
+
+| Rust 类型 | 按声明顺序对应的协议值 | 责任 |
+|---|---|---|
+| `Provider` | `openai / google / openai_compatible / enterprise_managed / local` | 服务商或受管模型来源。兼容协议不能冒用官方服务身份。 |
+| `AuthMethod` | `api_key / chatgpt_oauth / enterprise_sso / none` | 如何验证本次模型使用权限。`none` 只用于合规本机后端，企业身份校验仍执行。 |
+| `BillingSource` | `chatgpt_plan / api_project / enterprise / local_compute` | 用量归属。费率、促销抵扣和可用余额以服务方账单为准。 |
+
+显式映射 `OpenAi → openai`、`OpenAiCompatible → openai_compatible`、`ChatGptOAuth → chatgpt_oauth`、`ChatGptPlan → chatgpt_plan`，避免缩写被自动拆词。`RouteBinding::supported_combination` 只校验[七种合法组合](gateway.md)，不会签发访问许可。应用还须验证配置中的服务商实际身份、模型映射、账户或项目、工作区、用途和来源限制。示例中两个 OpenAI 路径可以复用同一端点 ID，不能共享授权、凭据、缓存或账单。
+
+`InferenceGrant` 绑定 `owner_id, source_spaces, purpose, backend, endpoint_id, provider, auth_method, billing_source, config_revision`。每次发送、复用、续办及提交结果时核对原始路由。常规 OAuth 续期仅更新受保护凭据代次，涉及授权或计费变化的操作必须推进配置修订。`ModelRequest.route` 不能原样发往服务商。
+
+`PlanStatus` 的 `auth_state` 与 `quota_state` 分别描述连接权限和用量可用性。合法身份不能替代套餐使用授权，用量状态也不能替代对外发送数据的许可。详见[服务商授权](provider-auth.md)与[本机协议](execution.md)。
+
 ## 2. 六个核心端口
 
 | 唯一定义位置 | 入口与返回 | 强制行为 |
 |---|---|---|
-| `agent-kernel::ModelPort` | `infer(ModelRequest) → ModelStream` | daemon 注入本机或 Gateway 客户端。`next` 顺序读取帧，`cancel` 停止接收。未获得合法终态与正常结束前不得派发工具。见 [Gateway 适配](gateway.md)。 |
+| `agent-kernel::ModelPort` | `infer(ModelRequest) → ModelStream` | daemon 注入个人直连、受控本机或企业 Gateway 适配器。`next` 顺序读取帧，`cancel` 停止接收。未获得合法终态与正常结束前不得派发工具。见 [模型适配](gateway.md)。 |
 | `agent-memory::MemoryPort` | `record_event / build_turn_context / search_memory / manage` | 记录事件按身份去重，构造同一快照，检索回查当前授权，写命令绑定期望版本。仅允许四个方法。 |
 | `agent-kernel::ContextEngine` | `assemble(ctx, memory, budget) → ContextPlan` | 生成可见消息、有效来源、缓存键与 Token 计数。超过预算先分段压缩，仍超限返回 `ERR_MODEL_LIMIT`。不得丢弃限制、失败记录及必需验收条件。 |
 | `agent-kernel::ToolEngine` | `search / execute / resume` | 披露与使用分别授权。根调用按 `CallKey::Root` 认领，宿主请求由桥派生 `Callback`。续办从策略与账本取冻结动作，外界无法传入新参数。 |
@@ -56,6 +84,13 @@
 | 过期版本或决定 | `ERR_REVISION_CONFLICT` 或 `ERR_APPROVAL_STALE`。刷新状态并按需重新确认。 |
 | 相同业务键且内容不同 | `ERR_IDEMPOTENCY_CONFLICT`，拒绝覆盖。跨账户请求先做权限检查。 |
 | 工具副作用未知 | `ERR_NEEDS_REVIEW`，禁止自动重发及成功学习。 |
+| 旧库未绑定或归属不符 | `ERR_PROFILE_UNBOUND` 或 `ERR_SCOPE_INVALID`，保持隔离，不猜测 owner。 |
+| 企业会话失效 | `ERR_AUTH_REQUIRED`，锁定该企业区，不借用个人配置。 |
+| 路由或会话代次过期 | `ERR_POLICY_CHANGED`，废弃旧计划并复核来源。 |
+| 缺模型或个人 Key | `ERR_MODEL_NOT_CONFIGURED` 或 `ERR_CREDENTIAL_REQUIRED`，保留本地使用能力。 |
+| 套餐未获用量授权或需重新连接 | `ERR_PLAN_CONSENT_REQUIRED / ERR_PLAN_REAUTH_REQUIRED`，保留本地身份，提示对应操作。 |
+| 用量受限或暂不可用 | `ERR_PLAN_LIMIT / ERR_PLAN_UNAVAILABLE`，阻断当前请求，禁止自动更换计费来源。 |
+| 必需能力无法满足 | `ERR_MODEL_CAPABILITY`，禁止削弱预算、审批或工具安全约束后自动再试。 |
 | 本机推理不可用 | `ERR_LOCAL_MODEL_REQUIRED`，保留可恢复任务。不得从上下文静默删除敏感项再重发。 |
 
 其他协议错误遵循对应的执行与 Gateway 契约。可重试只允许安全读取、重新查询既有结果或已明确具备幂等保证的动作。

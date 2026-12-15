@@ -23,6 +23,209 @@ pub struct Fault {
 pub type Reply<T> = Result<T, Fault>;
 pub type Op<'a, T> = Pin<Box<dyn Future<Output = Reply<T>> + Send + 'a>>;
 
+// 工作区模式、模型后端和数据驻留是独立的约束。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceMode {
+    Personal,
+    Enterprise,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelBackend {
+    DirectApi,
+    LocalModel,
+    EnterpriseGateway,
+}
+// 同一提供方可以有多个凭据与计费组合。线协议标签见 ports.md。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Provider {
+    OpenAi,
+    Google,
+    OpenAiCompatible,
+    EnterpriseManaged,
+    Local,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthMethod {
+    ApiKey,
+    ChatGptOAuth,
+    EnterpriseSso,
+    None,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BillingSource {
+    ChatGptPlan,
+    ApiProject,
+    Enterprise,
+    LocalCompute,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanAuthState {
+    Disconnected,
+    Authorizing,
+    IdentityOnly,
+    Authorized,
+    ReauthRequired,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuotaState {
+    Unknown,
+    Available,
+    LimitReached,
+    Unavailable,
+}
+pub struct PlanStatus {
+    pub auth_state: PlanAuthState,
+    pub quota_state: QuotaState,
+    pub config_revision: Revision,
+    pub account_label: Option<String>,
+}
+pub struct PendingAuthorization {
+    pub flow_id: Id,
+    pub auth_state: PlanAuthState,
+    pub expires_at_ms: Millis,
+}
+pub struct DisconnectReceipt {
+    pub config_revision: Revision,
+    pub local_disconnected: bool,
+    pub remote_revocation_confirmed: bool,
+}
+// 仅由 daemon 的授权适配器收取回调，UI 只能触发受信操作、读取投影。
+pub trait PlanAuthorizationPort: Send + Sync {
+    fn status(&self, identity: &ActiveIdentity) -> Reply<PlanStatus>;
+    fn connect(&self, identity: ActiveIdentity) -> Op<'_, PendingAuthorization>;
+    fn reauthorize(&self, identity: ActiveIdentity) -> Op<'_, PendingAuthorization>;
+    fn cancel(&self, identity: &ActiveIdentity, flow_id: Id) -> Reply<()>;
+    fn disconnect(&self, identity: ActiveIdentity) -> Op<'_, DisconnectReceipt>;
+}
+pub struct ActiveIdentity {
+    pub mode: WorkspaceMode,
+    pub owner_id: Id,
+    pub session_epoch: Revision,
+    pub config_revision: Revision,
+}
+pub struct ProfileSummary {
+    pub profile_ref: Id,
+    pub mode: WorkspaceMode,
+    pub label: String,
+    pub locked: bool,
+    pub active: bool,
+}
+pub enum ProfileAction {
+    OpenPersonal,
+    SignInEnterprise { connection_ref: Id },
+    Activate { profile_ref: Id },
+    SignOut,
+}
+// 仅由 daemon 调用。None 表示当前处于选择页，不能创建业务上下文。
+pub trait IdentityPort: Send + Sync {
+    fn list(&self) -> Op<'_, Vec<ProfileSummary>>;
+    fn current(&self) -> Reply<Option<ActiveIdentity>>;
+    fn transition(
+        &self,
+        expected_epoch: Revision,
+        action: ProfileAction,
+    ) -> Op<'_, Option<ActiveIdentity>>;
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteBinding {
+    pub mode: WorkspaceMode,
+    pub owner_id: Id,
+    pub session_epoch: Revision,
+    pub config_revision: Revision,
+    pub backend: ModelBackend,
+    pub endpoint_id: Id,
+    pub provider: Provider,
+    pub auth_method: AuthMethod,
+    pub billing_source: BillingSource,
+}
+
+impl RouteBinding {
+    /// 仅检查组合。仍须验证当前身份、配置、来源、实际目的地和授权。
+    pub const fn supported_combination(&self) -> bool {
+        use AuthMethod as A;
+        use BillingSource as B;
+        use ModelBackend as M;
+        use Provider as P;
+        use WorkspaceMode as W;
+        matches!(
+            (
+                self.mode,
+                self.backend,
+                self.provider,
+                self.auth_method,
+                self.billing_source
+            ),
+            (
+                W::Personal,
+                M::DirectApi,
+                P::OpenAi,
+                A::ChatGptOAuth,
+                B::ChatGptPlan
+            ) | (
+                W::Personal,
+                M::DirectApi,
+                P::OpenAi | P::Google | P::OpenAiCompatible,
+                A::ApiKey,
+                B::ApiProject
+            ) | (
+                W::Personal | W::Enterprise,
+                M::LocalModel,
+                P::Local,
+                A::None,
+                B::LocalCompute
+            ) | (
+                W::Enterprise,
+                M::EnterpriseGateway,
+                P::EnterpriseManaged,
+                A::EnterpriseSso,
+                B::Enterprise
+            )
+        )
+    }
+}
+pub struct InferenceGrant {
+    pub owner_id: Id,
+    pub source_spaces: Vec<Id>,
+    pub purpose: Purpose,
+    pub backend: ModelBackend,
+    pub endpoint_id: Id,
+    pub provider: Provider,
+    pub auth_method: AuthMethod,
+    pub billing_source: BillingSource,
+    pub config_revision: Revision,
+}
+pub struct RouteIntent {
+    pub identity: ActiveIdentity,
+    pub scope: DataScope,
+    pub purpose: Purpose,
+    pub model_alias: String,
+}
+// 仅表达准入结果。未配置和受阻用 Fault，不能生成占位路由。
+pub trait RouteResolver: Send + Sync {
+    fn resolve(&self, intent: &RouteIntent) -> Reply<RouteBinding>;
+}
+pub enum CredentialOperation {
+    Set,
+    Replace,
+    Remove,
+}
+pub enum CredentialTarget {
+    Inference {
+        route: RouteBinding,
+        purpose: Purpose,
+    },
+    EnterpriseAudit {
+        identity: ActiveIdentity,
+        endpoint_id: Id,
+    },
+}
+// 许可由具体适配器持有，不能序列化、克隆或跨端点复用。
+pub trait CredentialStore: Send + Sync {
+    type Permit: Send;
+    fn prompt(&self, target: CredentialTarget, operation: CredentialOperation) -> Op<'_, Revision>;
+    fn authorize_once(&self, target: CredentialTarget) -> Op<'_, Self::Permit>;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrivacyMode {
     SyncToPlatform,
@@ -52,6 +255,7 @@ pub enum Role {
     SubExecutor,
 }
 pub struct ExecutionContext {
+    pub identity: ActiveIdentity,
     pub task: TaskKey,
     pub session_id: Id,
     pub role: Role,
@@ -268,6 +472,7 @@ pub fn aggregate(state: &TaskState, required: &[Verdict]) -> Reply<Outcome> {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     ChiefPlan,
     SpaceReasoning,
@@ -309,6 +514,7 @@ pub struct ModelRequest {
     pub step: u32,
     pub purpose: Purpose,
     pub scope: DataScope,
+    pub route: RouteBinding,
     pub model_alias: String,
     pub messages: Vec<ModelMessage>,
     pub tools: Vec<ToolSpec>,
@@ -363,6 +569,26 @@ pub struct PlatformAuditEvent {
     pub decision: Decision,
     pub duration_bucket: String,
     pub error_code: Option<String>,
+}
+
+// 仅企业适配器实现，只有 projection 可以出站。工作区与投递键保留在本机。
+pub struct AuditDelivery {
+    pub identity: ActiveIdentity,
+    pub space_id: Id,
+    pub event_id: Id,
+    pub audience: Id,
+    pub endpoint_id: Id,
+    pub scope: DataScope,
+    pub projection: PlatformAuditEvent,
+}
+pub enum AuditAck {
+    Confirmed,
+    RetryLater,
+    Blocked,
+    Cancelled,
+}
+pub trait AuditSink: Send + Sync {
+    fn deliver(&self, delivery: AuditDelivery) -> Op<'_, AuditAck>;
 }
 
 pub enum QualityState {
