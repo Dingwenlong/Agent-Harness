@@ -2,6 +2,8 @@
 
 [架构 v2.2](../architecture-v2.2.md) 与[身份契约](identity.md)规定工作区和持久化边界。[schema.sql](schema.sql) 仍使用版本 1 的空库初始化 DDL，包含 15 张 STRICT 普通表、2 张 FTS5 虚表及约束。身份索引独立于业务库。本文规定调用方必须完成的验证、事务边界与恢复操作。
 
+v2.3 的 [002-review.sql](../../../crates/agent-storage/migrations/002-review.sql) 在版本 1 上增加 `tasks.review_json` 与仅根任务持有的 `tasks.budget_json`，保留原有 15+2 表。旧任务两列均为 NULL。新建离线库按版本 1、2 顺序建库。已存在的版本 1 库须先核对归属和结构，再在 `BEGIN IMMEDIATE` 事务内迁移，失败时回滚。详见[运行时存储边界](review-runtime.md)。
+
 ## 1. 连接与编码
 
 ### 1.1 先验证身份，再开放工作区
@@ -16,7 +18,7 @@
 
 仅已取得数据根排他锁的 daemon 可以开库。用包含 JSON 函数及 FTS5 的 bundled SQLite，验证基线为 SQLite 3.49.1。空库初始化前确认 `user_version=0` 且无业务表。已有同版本库只读检查版本、结构及约束，不重跑建表脚本。未知结构或更高版本停止写入。迁移出错时回滚，禁止删除旧库重建。
 
-- 逐连接在事务外启用并回读 `foreign_keys=ON`、`recursive_triggers=ON`。文件库验证 `journal_mode=wal`，写连接验证 `synchronous=FULL`。成功迁移后检查 `user_version=1`、`foreign_key_check` 无行及 `integrity_check` 返回 `ok`。
+- 逐连接在事务外启用并回读 `foreign_keys=ON`、`recursive_triggers=ON`。文件库验证 `journal_mode=wal`，写连接验证 `synchronous=FULL`。成功初始化后检查 `user_version=1`，完成审查循环迁移后检查 `user_version=2`、`foreign_key_check` 无行及 `integrity_check` 返回 `ok`。
 - 每个连接从可信绑定获取不可变的 owner 和模式，核对已有行及 `scope_json.owner_id`。在恢复、查询和业务写入前安装连接级守卫，禁止附加其他数据库。连接初始化或校验失败立即丢弃。只允许可信存储层持有原始连接，禁止模型、插件或界面提交任意 SQL。
 - [可执行参考](check_storage.py) 的 `bind_connection` 用私有零参数函数保存绑定值，在 `main` 的 15 张普通表上为 INSERT、UPDATE、DELETE 各装一个 TEMP 触发器。校验新旧行 owner、来源 owner，拒绝原地移动工作线归属，并且只允许 `enterprise` 写入 `platform_audit`。这些触发器不持久化，关闭后再次打开须重新安装。实现可采用等价的强制存储接口。
 - **边界**。持久 DDL 约束复合外键、驻留列、工作线状态和投递唯一性。TEMP 守卫防止连接写错身份，不能过滤 SELECT 或验证 OS 登录、真实文件身份、服务端点和权限。所有读取先限定当前 owner 与授权 space，FTS 必须回查权威行，派发前由应用复核身份、全部来源及目标。切换或锁定后旧连接的绑定值不构成继续使用权。

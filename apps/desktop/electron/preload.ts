@@ -1,0 +1,37 @@
+import { contextBridge, ipcRenderer } from "electron"
+import type { Desktop } from "../shared"
+const api: Desktop = {
+  previewBundle:(board,kind)=>ipcRenderer.invoke("portable-preview",{board,kind}),
+  saveBundle:(token)=>ipcRenderer.invoke("portable-save",token),
+  discardBundle:(token)=>ipcRenderer.invoke("portable-discard",token),
+  listBundles:(board)=>ipcRenderer.invoke("portable-list",board),
+  readBundle:(board,id,revision)=>ipcRenderer.invoke("portable-read",{board,id,revision}),
+  switchBundle:(board,id,revision,enabled)=>ipcRenderer.invoke("portable-switch",{board,id,revision,enabled}),
+  useSkill:(board,id,revision,item)=>ipcRenderer.invoke("portable-use",{board,id,revision,item}),
+  inboxOpen:(board)=>ipcRenderer.invoke("inbox-open",board),
+  inboxStatus:()=>ipcRenderer.invoke("inbox-status"),
+  inboxAction:(session,action)=>ipcRenderer.invoke("inbox-action",{session,action}),
+  inboxImport:(session,revision,id)=>ipcRenderer.invoke("inbox-import",{session,revision,id}),
+  onInbox:(notify)=>{
+    const update=(_:Electron.IpcRendererEvent,value:Parameters<typeof notify>[0])=>notify(value)
+    ipcRenderer.on("inbox-update",update)
+    return ()=>{ipcRenderer.removeListener("inbox-update",update)}
+  },
+  modelPack: (action) => ipcRenderer.invoke("model-pack", action),
+  cancelModelImport: () => ipcRenderer.invoke("model-cancel"),
+  toolSearch: (board, mode, query) => ipcRenderer.invoke("tool-search", { board, mode, query }),
+  toolDescribe: (binding) => ipcRenderer.invoke("tool-describe", binding),
+  progress: (key, known) => ipcRenderer.invoke("chief-progress", { key, known }),
+  indexOpen: (board) => ipcRenderer.invoke("index-open", board),
+  indexRefresh: (session) => ipcRenderer.invoke("index-refresh", session),
+  indexClose: (session) => ipcRenderer.invoke("index-close", session),
+  indexSearch: (session, query) => ipcRenderer.invoke("index-search", { session, query }),
+  indexDetail: (session, id) => ipcRenderer.invoke("index-detail", { session, id }),
+  indexImport: (session, revision, ids) => ipcRenderer.invoke("index-import", { session, revision, ids }),
+  command: (cmd) => ipcRenderer.invoke("workspace", cmd),
+  read: (id) => ipcRenderer.invoke("content", id),
+  find: (query) => ipcRenderer.invoke("find", query),
+  importFiles: (previous) => ipcRenderer.invoke("import", previous),
+  exportFile: (id) => ipcRenderer.invoke("export", id),
+}
+contextBridge.exposeInMainWorld("harness", api)

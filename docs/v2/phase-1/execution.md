@@ -2,6 +2,8 @@
 
 本文细化[蓝图 v2.2](../architecture-v2.2.md) 的本机执行与通信边界。[身份与凭据](identity.md) 定义工作区归属和授权，[服务商认证](provider-auth.md) 定义套餐渠道能力及对外投影，[模型流](gateway.md) 提供规范化请求，[SQLite DDL](schema.sql) 定义单个工作区的数据约束，[任务契约](task.md) 负责证据与验收。协议版本为整数 1，JSON 字段采用 `snake_case`。ID 为不透明非空字符串，跨端整数必须在 JavaScript 安全整数范围内。时间点用 UTC 毫秒，存活时间与预算另用单调时钟。可选字段缺省时省略。拒绝重复键、非有限数、非法 UTF-8、未知命令及未知权限字段。所有错误返回稳定代码，模型密钥、登录凭据、参数、路径和调用栈不得进入错误载荷。
 
+v2.3 的[进程内审查循环](review-runtime.md)以独立的 `task_review` 用途提交模型意见。下文 `task.review` 仍专指可信用户的主观裁决。当前离线命令未开放 RPC，内核函数不能作为跳过身份校验、挑战或工具审批的客户端入口。
+
 ## 1. 从模型输出到可执行计划
 
 daemon 将 `ExecutionContext.identity` 固定为当前 `ActiveIdentity {mode, owner_id, session_epoch, config_revision}`。选择模型后生成 `ModelRequest.route: RouteBinding = {mode, owner_id, session_epoch, config_revision, backend, endpoint_id, provider, auth_method, billing_source}`。按[允许组合](identity.md)验证全部九项，后端类型或模型名称不能代替提供方、认证方式与用量来源。任务、来源与身份的 `owner_id` 必须一致。入队、每次发送或重试、接受流事件、冻结计划、派发工具及提交结果前核对当前身份和配置。来源与授权按每次实际请求重算。凭据仅由对应适配器在获准发送时按绑定解析，不能放入模型请求对象、历史消息或工具参数。未选择模型时不构造虚假路由，按 §4.1.2 返回受阻原因。

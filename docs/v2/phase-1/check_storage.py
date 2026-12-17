@@ -500,10 +500,32 @@ def legacy_isolation():
             assert db.total_changes == before
 
 
+def review_migration():
+    migration = (Path(__file__).resolve().parents[3] / "crates" / "agent-storage"
+                 / "migrations" / "002-review.sql").read_text(encoding="utf-8")
+    with closing(sqlite3.connect(":memory:")) as db:
+        bootstrap(db)
+        db.commit()
+        before = db.execute("SELECT * FROM tasks").fetchone()
+        assert before and one(db, "PRAGMA user_version") == 1
+        db.executescript("BEGIN IMMEDIATE;\n" + migration + "\nROLLBACK;")
+        assert one(db, "PRAGMA user_version") == 1
+        assert db.execute("SELECT * FROM tasks").fetchone() == before
+        db.executescript("BEGIN IMMEDIATE;\n" + migration + "\nCOMMIT;")
+        assert one(db, "PRAGMA user_version") == 2
+        assert db.execute("SELECT * FROM tasks").fetchone() == (*before, None, None)
+        assert one(db, "SELECT count(*) FROM pragma_table_list WHERE strict=1") == 15
+        assert one(db, "SELECT count(*) FROM pragma_table_list WHERE type='virtual'") == 2
+        reject(db, lambda: db.execute("UPDATE tasks SET review_json='{}'"))
+        reject(db, lambda: db.execute("UPDATE tasks SET budget_json='{}'"))
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        assert one(db, "PRAGMA integrity_check") == "ok"
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run without -O")
-    for check in (personal_first_open, profile_isolation, legacy_isolation, stale_approval, route_bound_plan):
+    for check in (personal_first_open, profile_isolation, legacy_isolation, stale_approval, route_bound_plan, review_migration):
         check()
         print(check.__name__, "OK")
     with closing(sqlite3.connect(":memory:")) as connection:

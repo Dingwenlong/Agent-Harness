@@ -1,0 +1,23 @@
+{
+  "id": "asset-inspector",
+  "name": "资料检查",
+  "publisher": "harness",
+  "version": "1.0.0",
+  "host_api": 1,
+  "modes": ["work"],
+  "activation": { "type": "on_demand" },
+  "runtime": { "type": "declarative" },
+  "permissions": ["asset.metadata.selected", "artifact.create"],
+  "contributes": {
+    "tools": [{
+      "id": "inspect",
+      "description": "统计所选资料的版本、大小和重复内容，生成检查报告。",
+      "input": "schemas/inspect-input.json",
+      "output": "schemas/inspect-output.json",
+      "handler": "host.asset-summary.v1"
+    }],
+    "skills": ["skills/check-assets/SKILL.md"],
+    "mini_apps": [{ "id": "inspector", "view": "ui/inspector.json" }]
+  },
+  "state_schema": 1
+}

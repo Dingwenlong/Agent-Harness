@@ -1,0 +1,160 @@
+.extension-nav,
+.extension-heading,
+.extension-actions,
+.inbox-row,
+.bundle-pane h3,
+.inbox-badge {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.extension-nav {
+  border-bottom: 1px solid var(--stroke);
+  margin-bottom: 24px;
+  gap: 26px;
+}
+.extension-nav button {
+  background: none;
+  padding: 8px 1px 12px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--secondary);
+}
+.extension-nav button[aria-pressed="true"] {
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
+}
+.extension-heading {
+  flex-wrap: wrap;
+}
+.bundle-pane p,
+.skill-insert p {
+  color: var(--secondary);
+  margin: 5px 0;
+  font-size: 13px;
+}
+.bundle-pane .grow,
+.inbox-row .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.extension-card {
+  background: white;
+  border: 1px solid var(--stroke);
+  border-radius: 14px;
+  padding: 20px 22px;
+  margin: 16px 0;
+  overflow-wrap: anywhere;
+}
+.review-card {
+  border-color: #b4c6f7;
+}
+.bundle-content {
+  padding-top: 8px;
+}
+.bundle-content summary,
+.skill-insert summary {
+  cursor: pointer;
+  color: var(--primary);
+  font-size: 13px;
+  padding: 5px 0;
+}
+.bundle-content code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.bundle-content pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font:
+    13px/1.75 "Segoe UI",
+    "Microsoft YaHei",
+    sans-serif;
+  color: var(--ink);
+  max-height: 260px;
+  overflow: auto;
+  background: var(--sheet);
+  padding: 12px 15px;
+  border-radius: 9px;
+}
+.bundle-content img {
+  max-width: 100%;
+  max-height: 210px;
+  object-fit: contain;
+}
+.review-card ul {
+  padding-left: 18px;
+  color: var(--secondary);
+  font-size: 13px;
+  line-height: 1.9;
+}
+.extension-actions {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.zero-bundles {
+  text-align: center;
+  padding: 46px 20px;
+}
+.zero-bundles h3 {
+  justify-content: center;
+  margin: 12px auto;
+}
+.zero-bundles > svg {
+  color: var(--primary);
+}
+.zero-bundles p {
+  max-width: 455px;
+  margin: 8px auto 18px;
+}
+.bundle-pane p.transfer-error,
+.skill-insert p.transfer-error {
+  color: #992d27;
+  background: #fff0ed;
+  padding: 12px;
+  border-radius: 8px;
+}
+.bundle-pane p.transfer-note {
+  background: #e8f6f1;
+  padding: 10px 12px;
+  border-radius: 8px;
+  color: #106954;
+  margin-top: 14px;
+}
+.inbox-badge {
+  color: #146957;
+  background: #e7f6f0;
+  font-size: 12px;
+  margin: 0 8px;
+  gap: 6px;
+}
+.inbox-row {
+  border-top: 1px solid var(--stroke);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.inbox-row small {
+  color: var(--secondary);
+}
+.skill-insert {
+  margin: 8px 0;
+}
+.skill-insert select,
+.skill-insert textarea.field {
+  display: block;
+  max-width: 100%;
+  width: 100%;
+  padding: 6px 9px;
+  margin: 6px 0;
+  border: 1px solid var(--stroke);
+  border-radius: 7px;
+  font-size: 13px;
+}
+.skill-insert textarea.field {
+  height: 84px;
+  min-height: 72px;
+}
+.skill-insert p {
+  font-size: 12px;
+}

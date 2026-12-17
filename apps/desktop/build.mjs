@@ -1,0 +1,47 @@
+import { build } from "esbuild"
+import { copyFile, readFile, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
+import { dirname, join } from "node:path"
+
+const require = createRequire(import.meta.url)
+
+for (const name of ["main", "preload", "indexWorker", "verify"]) {
+  await build({
+    entryPoints: ["electron/" + name + ".ts"],
+    bundle: true,
+    platform: "node",
+    target: "node22",
+    minify: name === "indexWorker" || name === "verify",
+    alias: { "@jitl/quickjs-wasmfile-release-sync/emscripten-module":
+      require.resolve("@jitl/quickjs-wasmfile-release-sync/emscripten-module") },
+    external: ["electron"],
+    outfile: "dist/" + name + ".cjs",
+  })
+}
+await build({
+  entryPoints: ["web/app.tsx"],
+  bundle: true,
+  minify: true,
+  target: "chrome136",
+  loader: { ".svg": "dataurl" },
+  outfile: "dist/app.js",
+  define: { "process.env.NODE_ENV": '"production"' },
+})
+await copyFile("web/index.html", "dist/index.html")
+await copyFile("web/centaurus.ico", "dist/centaurus.ico")
+
+// The verifier uses only the pinned compiler's ECMAScript declarations.
+// Follow references at build time so the compiler never searches the user's disk.
+const libs = {}
+const libDir = dirname(require.resolve("typescript"))
+async function include(name) {
+  if (Object.hasOwn(libs, name)) return
+  if (!/^lib\.[a-z0-9.]+\.d\.ts$/.test(name)) throw Error("Invalid type library")
+  const text = await readFile(join(libDir, name), "utf8")
+  libs[name] = text
+  for (const ref of text.matchAll(/<reference lib="([a-z0-9.]+)"/g))
+    await include("lib." + ref[1] + ".d.ts")
+}
+await include("lib.es2022.d.ts")
+await writeFile("dist/ecma.json", JSON.stringify(libs))
+await copyFile(require.resolve("@jitl/quickjs-wasmfile-release-sync/wasm"), "dist/emscripten-module.wasm")

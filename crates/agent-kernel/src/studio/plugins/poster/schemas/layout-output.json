@@ -1,0 +1,1 @@
+{ "type": "integer", "minimum": 48, "maximum": 96, "description": "标题字号（像素）" }

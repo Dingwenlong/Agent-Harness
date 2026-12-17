@@ -1,0 +1,112 @@
+.probe-editor {
+  margin-top: 12px;
+  padding: 9px 11px;
+  border: 1px solid var(--stroke);
+  border-radius: 9px;
+  font-size: 12px;
+  color: #536584;
+}
+.probe-editor.enabled {
+  border-color: #c9d7f9;
+  background: #f6f9ff;
+}
+.probe-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  color: #253552;
+  font-size: 13px;
+  font-weight: 600;
+}
+.probe-toggle input {
+  margin: 0;
+  accent-color: var(--primary);
+}
+.probe-toggle span {
+  margin-left: auto;
+  color: #536584;
+  font-size: 12px;
+  font-weight: 400;
+}
+.probe-editor p {
+  margin: 7px 0 0;
+  line-height: 1.6;
+}
+.probe-case {
+  margin: 10px 0;
+  padding-top: 8px;
+  border-top: 1px solid #dce5fa;
+}
+.probe-case .row {
+  height: 21px;
+  color: #3050bc;
+}
+.probe-case button {
+  padding: 3px;
+}
+.probe-editor .link {
+  font-size: 12px;
+  margin-top: 6px;
+  padding: 5px 0;
+}
+.probe-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 5px;
+  gap: 7px 10px;
+}
+.probe-fields label {
+  min-width: 0;
+}
+.ai-form .probe-fields label .field {
+  font-size: 12px;
+  height: 32px;
+  padding: 5px 7px;
+  margin-top: 3px;
+  text-overflow: ellipsis;
+}
+.probe-fields input,
+.probe-report code {
+  font-family: Consolas, "Microsoft YaHei UI", monospace;
+}
+.ai-round > .probe-report {
+  display: block;
+  border: 1px solid var(--stroke);
+  background: white;
+  padding: 10px 13px;
+  border-radius: 9px;
+  margin: 10px 0 7px;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.probe-result {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--stroke);
+}
+.probe-result > b {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 10px;
+}
+.probe-result svg {
+  align-self: flex-start;
+}
+.probe-result > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  margin-top: 2px;
+  color: #566582;
+}
+.probe-result code {
+  color: var(--ink);
+  white-space: pre-wrap;
+  unicode-bidi: isolate;
+}
+.probe-report .probe-digest {
+  margin-top: 7px;
+  font-size: 11px;
+}

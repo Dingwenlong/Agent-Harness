@@ -35,7 +35,10 @@ ERRORS = {
     "ERR_MODEL_LIMIT", "ERR_MODEL_TIMEOUT", "ERR_MODEL_UNAVAILABLE",
     "ERR_MODEL_PROTOCOL", "ERR_MODEL_INTERRUPTED", "ERR_CANCELLED",
 }
-NO_TOOLS = {"compression", "summary", "dialectic", "skill_draft", "correction_analysis"}
+NO_TOOLS = {
+    "compression", "summary", "dialectic", "skill_draft", "correction_analysis",
+    "task_review", "critical_decision",
+}
 
 
 def require(condition: Any, message: str = "契约不匹配") -> None:
@@ -107,7 +110,9 @@ def validate_sample(req: dict) -> None:
     require(uint(req["step"], 1, 2**32 - 1))
     require(uint(req["max_output_tokens"], 1, 2**32 - 1))
     require(uint(req["deadline_ms"], 1))
-    require(req["purpose"] in NO_TOOLS | {"chief_plan", "space_reasoning", "sub_execution"})
+    require(req["purpose"] in NO_TOOLS | {
+        "chief_plan", "space_reasoning", "sub_execution", "task_testing", "task_repair",
+    })
     scope = req["scope"]
     binding = req["route"]
     require(allowed(binding))
@@ -373,6 +378,16 @@ def main() -> None:
     require(suite["request"]["route"] == profiles["personal_direct"]["route"])
     req = suite["request"]
     validate_sample(req)
+    for purpose in ("task_review", "critical_decision"):
+        validate_sample(req | {"purpose": purpose, "tools": []})
+        try:
+            validate_sample(req | {"purpose": purpose})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"{purpose} must reject tools")
+    for purpose in ("task_testing", "task_repair"):
+        validate_sample(req | {"purpose": purpose})
     seen = set()
     for group, evaluate in (
         ("route_cases", lambda case: route(case["input"], req, profiles)),

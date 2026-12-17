@@ -1,11 +1,8 @@
 //! Phase 1 合约签名样本。按 ports.md 归属拆分，类型不依赖具体网络或数据库实现。
-//! 编译目标为 Rust 2021 library。枚举的 JSON 判别与拒绝规则由配套协议定义。
+//! Cargo 将本文件作为 phase1_contracts 编译。通用类型和 v2.3 审查契约来自 agent-proto。
 use std::{collections::BTreeMap, future::Future, pin::Pin};
 
-pub type Id = String;
-pub type Millis = i64;
-pub type Digest = String;
-pub type Revision = u64;
+pub use agent_proto::*;
 pub type Object = BTreeMap<String, Value>;
 pub enum Value {
     Null,
@@ -20,44 +17,9 @@ pub struct Fault {
     pub code: String,
     pub retryable: bool,
 }
-pub type Reply<T> = Result<T, Fault>;
+pub type Reply<T> = std::result::Result<T, Fault>;
 pub type Op<'a, T> = Pin<Box<dyn Future<Output = Reply<T>> + Send + 'a>>;
 
-// 工作区模式、模型后端和数据驻留是独立的约束。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WorkspaceMode {
-    Personal,
-    Enterprise,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ModelBackend {
-    DirectApi,
-    LocalModel,
-    EnterpriseGateway,
-}
-// 同一提供方可以有多个凭据与计费组合。线协议标签见 ports.md。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Provider {
-    OpenAi,
-    Google,
-    OpenAiCompatible,
-    EnterpriseManaged,
-    Local,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AuthMethod {
-    ApiKey,
-    ChatGptOAuth,
-    EnterpriseSso,
-    None,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BillingSource {
-    ChatGptPlan,
-    ApiProject,
-    Enterprise,
-    LocalCompute,
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanAuthState {
     Disconnected,
@@ -97,12 +59,6 @@ pub trait PlanAuthorizationPort: Send + Sync {
     fn cancel(&self, identity: &ActiveIdentity, flow_id: Id) -> Reply<()>;
     fn disconnect(&self, identity: ActiveIdentity) -> Op<'_, DisconnectReceipt>;
 }
-pub struct ActiveIdentity {
-    pub mode: WorkspaceMode,
-    pub owner_id: Id,
-    pub session_epoch: Revision,
-    pub config_revision: Revision,
-}
 pub struct ProfileSummary {
     pub profile_ref: Id,
     pub mode: WorkspaceMode,
@@ -125,74 +81,6 @@ pub trait IdentityPort: Send + Sync {
         expected_epoch: Revision,
         action: ProfileAction,
     ) -> Op<'_, Option<ActiveIdentity>>;
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RouteBinding {
-    pub mode: WorkspaceMode,
-    pub owner_id: Id,
-    pub session_epoch: Revision,
-    pub config_revision: Revision,
-    pub backend: ModelBackend,
-    pub endpoint_id: Id,
-    pub provider: Provider,
-    pub auth_method: AuthMethod,
-    pub billing_source: BillingSource,
-}
-
-impl RouteBinding {
-    /// 仅检查组合。仍须验证当前身份、配置、来源、实际目的地和授权。
-    pub const fn supported_combination(&self) -> bool {
-        use AuthMethod as A;
-        use BillingSource as B;
-        use ModelBackend as M;
-        use Provider as P;
-        use WorkspaceMode as W;
-        matches!(
-            (
-                self.mode,
-                self.backend,
-                self.provider,
-                self.auth_method,
-                self.billing_source
-            ),
-            (
-                W::Personal,
-                M::DirectApi,
-                P::OpenAi,
-                A::ChatGptOAuth,
-                B::ChatGptPlan
-            ) | (
-                W::Personal,
-                M::DirectApi,
-                P::OpenAi | P::Google | P::OpenAiCompatible,
-                A::ApiKey,
-                B::ApiProject
-            ) | (
-                W::Personal | W::Enterprise,
-                M::LocalModel,
-                P::Local,
-                A::None,
-                B::LocalCompute
-            ) | (
-                W::Enterprise,
-                M::EnterpriseGateway,
-                P::EnterpriseManaged,
-                A::EnterpriseSso,
-                B::Enterprise
-            )
-        )
-    }
-}
-pub struct InferenceGrant {
-    pub owner_id: Id,
-    pub source_spaces: Vec<Id>,
-    pub purpose: Purpose,
-    pub backend: ModelBackend,
-    pub endpoint_id: Id,
-    pub provider: Provider,
-    pub auth_method: AuthMethod,
-    pub billing_source: BillingSource,
-    pub config_revision: Revision,
 }
 pub struct RouteIntent {
     pub identity: ActiveIdentity,
@@ -226,29 +114,6 @@ pub trait CredentialStore: Send + Sync {
     fn authorize_once(&self, target: CredentialTarget) -> Op<'_, Self::Permit>;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PrivacyMode {
-    SyncToPlatform,
-    LocalOnly,
-}
-pub struct SourceRef {
-    pub space_id: Id,
-    pub resource_ref: String,
-    pub revision: Revision,
-    pub policy_revision: Revision,
-}
-pub struct DataScope {
-    pub owner_id: Id,
-    pub source_spaces: Vec<Id>,
-    pub source_refs: Vec<SourceRef>,
-    pub privacy_mode: PrivacyMode,
-    pub policy_revision: Revision,
-}
-pub struct TaskKey {
-    pub owner_id: Id,
-    pub space_id: Id,
-    pub task_id: Id,
-}
 pub enum Role {
     Chief,
     Space,
@@ -264,28 +129,10 @@ pub struct ExecutionContext {
     pub scope: DataScope,
     pub deadline_ms: Millis,
 }
-pub enum TaskState {
-    Queued,
-    Running,
-    WaitingApproval,
-    Blocked,
-    NeedsReview,
-    Completed,
-    Failed,
-    Cancelled,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
-    Pending,
-    Accepted,
-    Partial,
-    Rejected,
-    Inconclusive,
-    Cancelled,
-}
-
 pub struct Task {
     pub key: TaskKey,
+    pub review: Option<ReviewLoop>,
+    pub root_budget: Option<TaskBudget>,
     pub goal: String,
     pub revision: Revision,
     pub state: TaskState,
@@ -343,20 +190,6 @@ pub struct ExecutionEvidence {
     pub observed_at_ms: Millis,
     pub scope: DataScope,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Verdict {
-    Pass,
-    Partial,
-    Fail,
-    Unknown,
-    WaitingHuman,
-}
-pub struct Verification {
-    pub criterion_id: Id,
-    pub verdict: Verdict,
-    pub reason: String,
-    pub evidence_ids: Vec<Id>,
-}
 pub struct OutcomeEvaluation {
     pub task_id: Id,
     pub acceptance_revision: Revision,
@@ -402,6 +235,10 @@ pub struct ChildFact {
     pub outcome: Outcome,
 }
 pub enum Observation {
+    RequiredCases {
+        candidate_digest: Digest,
+        report: TestReport,
+    },
     Coverage {
         manifest_sha256: Digest,
         expected: Vec<SourceRef>,
@@ -472,17 +309,6 @@ pub fn aggregate(state: &TaskState, required: &[Verdict]) -> Reply<Outcome> {
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Purpose {
-    ChiefPlan,
-    SpaceReasoning,
-    SubExecution,
-    Compression,
-    Summary,
-    Dialectic,
-    SkillDraft,
-    CorrectionAnalysis,
-}
 pub enum MessageRole {
     System,
     User,

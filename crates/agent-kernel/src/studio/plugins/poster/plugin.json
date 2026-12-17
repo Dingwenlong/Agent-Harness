@@ -1,0 +1,23 @@
+{
+  "id": "poster",
+  "name": "排版海报",
+  "publisher": "harness",
+  "version": "1.0.0",
+  "host_api": 1,
+  "modes": ["work"],
+  "activation": { "type": "on_demand" },
+  "runtime": { "type": "wasm", "module": "layout.wasm" },
+  "permissions": ["asset.metadata.selected", "asset.raster.first_selected", "artifact.create"],
+  "contributes": {
+    "tools": [{
+      "id": "compose",
+      "description": "用标题和可选封面生成 800 × 500 的 SVG 海报。",
+      "input": "schemas/layout-input.json",
+      "output": "schemas/layout-output.json",
+      "handler": "host.poster.v1"
+    }],
+    "skills": ["skills/compose/SKILL.md"],
+    "mini_apps": [{ "id": "poster", "view": "ui/compose.json" }]
+  },
+  "state_schema": 1
+}

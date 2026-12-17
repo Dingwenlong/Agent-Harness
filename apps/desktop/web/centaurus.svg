@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" role="img" aria-labelledby="name">
+  <title id="name">Centaurus</title>
+  <defs>
+  <linearGradient id="core" x1=".1" y1=".85" x2=".66" y2=".16">
+    <stop stop-color="#001681"/><stop offset=".3" stop-color="#0638cc"/><stop offset=".6" stop-color="#075af4"/><stop offset="1" stop-color="#0016a2"/>
+  </linearGradient>
+  <linearGradient id="arc" x1=".09" y1=".22" x2=".84" y2=".62">
+    <stop stop-color="#69dff9"/><stop offset=".26" stop-color="#009aff"/><stop offset=".61" stop-color="#035cfe"/><stop offset="1" stop-color="#0612c1"/>
+  </linearGradient>
+  <linearGradient id="turn" x1=".14" y1=".76" x2=".86" y2=".43">
+    <stop stop-color="#2007c8"/><stop offset=".27" stop-color="#0037f4"/><stop offset=".65" stop-color="#0485ff"/><stop offset="1" stop-color="#60f5fc"/>
+  </linearGradient>
+  <linearGradient id="spark" x1=".6" y1=".25" x2=".35" y2=".88">
+    <stop stop-color="#06e5ff"/><stop offset=".43" stop-color="#0095fe"/><stop offset="1" stop-color="#0022e3"/>
+  </linearGradient>
+  <symbol id="centaurus" viewBox="0 0 80 80">
+    <path fill="url(#core)" d="M8 53C6.1 40 17 30 34 23.9C19 32 16 54 37 62C26 61 14 58 8 53Z"/>
+    <path fill="url(#arc)" d="M8 53C3 39 8 26 19 15C33 1 53 1 65 14C67 16 70 19.5 69.7 20.8Q69.3 22.2 64.6 24.8Q63.5 25.5 62.5 24.7C55 18.8 44 17.5 33.5 24.4C17 33 7 44 8 53Z"/>
+    <path fill="url(#turn)" d="M8.4 48.8C19 62 53 72 74.8 46.5C70.2 64.6 54.7 77.8 36 74.7C20 72 5.9 59.8 8.4 48.8Z"/>
+    <path fill="#b4ebff" opacity=".29" d="M8.4 48.8C19 62 53 72 74.8 46.5C53 72.7 18.6 62.4 8.4 49.3Z"/>
+    <path fill="url(#spark)" d="M52.7 27.2L55.6 36.7L65.4 39.7L55.6 42.7L52.7 52.2L49.7 42.7L40 39.7L49.7 36.7Z"/>
+  </symbol>
+  </defs>
+  <use href="#centaurus"/>
+</svg>

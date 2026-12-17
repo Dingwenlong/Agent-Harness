@@ -1,0 +1,213 @@
+.k-page {
+  padding: 32px clamp(26px, 4.6vw, 80px);
+}
+.k-page h2,
+.k-card h3 {
+  overflow-wrap: anywhere;
+}
+.k-desc,
+.k-page .k-desc {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--muted);
+  margin: 5px 0 0;
+  overflow-wrap: anywhere;
+}
+.k-filters {
+  margin: 24px 0 16px;
+  flex-wrap: wrap;
+}
+.k-card {
+  background: #fff;
+  border: 1px solid var(--stroke);
+  border-radius: 15px;
+  padding: 19px 23px 15px;
+  margin: 0 auto 16px;
+  box-shadow: 0 2px 6px #15233b05;
+}
+.k-card h3 {
+  font-size: 16px;
+}
+.k-kind,
+.k-state {
+  display: inline-block;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 22px;
+  padding: 1px 9px;
+  border-radius: 7px;
+  background: var(--sheet);
+  color: var(--secondary);
+}
+.k-kind {
+  color: #3855bc;
+  background: #eef2ff;
+}
+.k-state.green {
+  background: #e7f7f2;
+  color: #137762;
+}
+.k-state.amber,
+.k-warning,
+.k-page .k-warning {
+  color: #955213;
+  background: #fff4dd;
+}
+.k-warning,
+.k-page .k-warning {
+  font-size: 12px;
+  margin: 8px 0;
+  padding: 7px 10px;
+  border-radius: 7px;
+}
+.k-card .k-copy {
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink);
+  margin: 13px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.k-card .k-parent {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  color: #3551af;
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
+}
+.k-card details {
+  margin: 6px 0;
+}
+.k-card summary,
+.k-chooser summary {
+  font-size: 13px;
+  color: #3953ac;
+  cursor: pointer;
+}
+.k-footer {
+  border-top: 1px solid #edf0f7;
+  margin-top: 15px;
+  padding-top: 12px;
+  flex-wrap: wrap;
+}
+.k-source {
+  max-width: 45%;
+}
+.k-source span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.k-card blockquote,
+.k-editor blockquote {
+  margin: 8px 0 0;
+  border-radius: 0 8px 8px 0;
+  background: #f6f8fc;
+  border-left: 3px solid #b3c3ee;
+  padding: 11px 14px;
+  color: #52617a;
+  line-height: 1.75;
+  font-size: 13px;
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 140px;
+  overflow: auto;
+}
+.modal.k-editor {
+  width: min(920px, 94vw);
+}
+.k-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 27px;
+  margin-top: 5px;
+}
+.k-columns label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 13px;
+}
+.k-editor .field {
+  display: block;
+  margin-top: 6px;
+  font-weight: 400;
+}
+.k-editor .k-text,
+.k-editor .k-body {
+  line-height: 1.8;
+  height: clamp(128px, 24vh, 220px);
+  resize: vertical;
+}
+.k-editor .k-text {
+  background: #f9fafe;
+}
+.k-title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 115px;
+  gap: 10px;
+}
+.k-editor .k-body {
+  height: clamp(90px, 16vh, 170px);
+}
+.k-editor .k-desc + .row {
+  margin-top: 9px;
+  font-size: 12px;
+  color: #536584;
+}
+.chief-body:has(.k-chooser) {
+  padding-top: 14px;
+}
+.chief-body:has(.k-chooser) .picked {
+  margin: 7px 0 14px;
+  max-height: 90px;
+}
+.chief-body:has(.k-chooser) .picked > span {
+  padding: 7px;
+}
+.chief-body:has(.k-chooser) .actions button {
+  height: 42px;
+  flex-direction: row;
+}
+.chief-body:has(.k-chooser) .hint {
+  margin: 7px 0;
+}
+.chief-body:has(.k-chooser) .local-tip {
+  margin: 9px 0;
+}
+.chief-body:has(.k-chooser) .wide {
+  position: sticky;
+  bottom: 0;
+  box-shadow: 0 0 0 6px white;
+}
+.k-chooser {
+  margin: 0 0 12px;
+  background: #f7f9fe;
+  padding: 9px 10px;
+  border-radius: 8px;
+}
+.k-chooser > div {
+  max-height: 162px;
+  overflow: auto;
+  margin-top: 8px;
+}
+.k-chooser label {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 5px 0;
+  font-size: 13px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.k-chooser input {
+  margin: 4px 0 0;
+  accent-color: var(--primary);
+}
+.k-chooser small {
+  display: block;
+  white-space: normal;
+  color: #4862bb;
+}

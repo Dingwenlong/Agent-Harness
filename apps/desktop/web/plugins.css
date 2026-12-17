@@ -1,0 +1,157 @@
+.plugin-center {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 28px 24px 60px;
+}
+.plugin-center > p,
+.plugin-summary p {
+  color: var(--secondary);
+  margin-top: 5px;
+}
+.plugin-center article {
+  flex-wrap: wrap;
+}
+.plugin-summary {
+  flex: 1;
+  min-width: 265px;
+}
+.plugin-summary small {
+  display: inline-block;
+  vertical-align: middle;
+  color: var(--muted);
+  background: var(--sheet);
+  font-size: 12px;
+  margin-left: 10px;
+  padding: 2px 9px;
+  border-radius: 20px;
+  font-weight: 500;
+}
+.plugin-summary small[data-on="true"] {
+  color: #106954;
+  background: #e9f7f3;
+}
+.plugin-actions,
+.tool-filter,
+.plugin-browser label,
+.plugin-scopes {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.tool-filter {
+  margin: 30px 0 12px;
+}
+.tool-filter [role="group"] {
+  display: flex;
+  background: #e8edf6;
+  padding: 3px;
+  border-radius: 9px;
+}
+.tool-filter button {
+  color: var(--secondary);
+  font-size: 13px;
+  padding: 5px 15px;
+  border-radius: 7px;
+}
+.tool-filter button[aria-pressed="true"] {
+  background: #fff;
+  color: var(--primary);
+  box-shadow: 0 1px 3px #13234b15;
+}
+.plugin-browser {
+  background: white;
+  border-radius: 13px;
+  border: 1px solid var(--stroke);
+  overflow: hidden;
+}
+.plugin-browser label {
+  padding: 8px 19px;
+  border-bottom: 1px solid var(--stroke);
+  color: var(--muted);
+}
+.plugin-browser label:focus-within {
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+.plugin-browser input {
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  padding: 6px 0;
+}
+.plugin-browser > p,
+.plugin-tool > button {
+  width: 100%;
+  padding: 18px 19px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.plugin-tool > button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--primary);
+}
+.plugin-tool strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+.plugin-tool code {
+  font:
+    12px/1.6 Consolas,
+    monospace;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+.plugin-tool > button[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.plugin-doc {
+  padding: 0 20px 20px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.plugin-doc p {
+  white-space: pre-line;
+  line-height: 1.9;
+}
+.plugin-doc summary {
+  cursor: pointer;
+  color: var(--primary);
+  margin-bottom: 6px;
+}
+.plugin-scopes {
+  margin: 12px 0 18px;
+  flex-wrap: wrap;
+}
+.plugin-scopes code,
+.plugin-doc pre {
+  background: var(--sheet);
+  padding: 3px 8px;
+  border-radius: 5px;
+}
+.plugin-doc pre {
+  max-height: 250px;
+  overflow: auto;
+  padding: 15px;
+  font-size: 12px;
+}
+.plugin-center article + article,
+.plugin-center article.local-pack {
+  margin-top: 12px;
+}
+.plugin-center .local-pack .app-icon {
+  color: var(--aqua);
+  background: #e9f7f3;
+}
+.plugin-center .plugin-actions {
+  flex-wrap: wrap;
+}
+.plugin-center article {
+  padding: 18px 21px;
+}
+.plugin-center .app-icon {
+  flex-shrink: 0;
+}

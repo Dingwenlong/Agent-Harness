@@ -1,6 +1,6 @@
 # Rust Port 与 DTO
 
-[contracts.rs](contracts.rs) 是可独立类型检查的 Rust 2021 契约样本。下表规定未来在十个 crate 中的归属。样本仅合并展示类型和签名，正式实现仍由 `agent-proto` 派生跨端类型及序列化，UI 只消费授权投影。不得原样导出进程内授权、查询结果、审计或存储记录。
+[contracts.rs](contracts.rs) 通过 Cargo 目标 `phase1_contracts` 编译。身份、路由和推理用途取自 [agent-proto](../../../crates/agent-proto/src/lib.rs)，审查与预算类型取自 [review.rs](../../../crates/agent-proto/src/review.rs)。其余签名按下表描述十个 crate 的目标归属。UI 只消费授权投影，不得导出进程内授权、查询结果、审计或存储记录。
 
 ## 1. 边界与共同约束
 
@@ -70,7 +70,7 @@
 | `agent-skills` | `SkillProvider.lookup / propose / publish`。草案从不可变内容引用生成，发布需核对发布意图与专用批准。Memory 与 Skills 仅消费各自事件。 |
 | `agent-bus` | `Transport.wake` 按账户、空间、事件和受众唤醒本地消费者。通道只负责通知，持久记录来自 `destination=local` 的 outbox。 |
 | `agent-storage` | 提供短事务、审计、去重、版本快照与回放水位。持久状态以 [schema.sql](schema.sql) 为准。 |
-| `agent-kernel` | 负责模型编排和 `Validator`。`TaskAcceptance` 为冻结输入，`ExecutionEvidence` 为可复核依据，`OutcomeEvaluation` 是带版本的独立结论。三者不引入新角色、新表或额外模型决策。 |
+| `agent-kernel` | 负责模型编排和 `Validator`。`TaskAcceptance` 为冻结输入，`ExecutionEvidence` 为可复核依据，`OutcomeEvaluation` 是带版本的独立结论。v2.3 的 [ReviewLoop](review-runtime.md) 独立发起只读审查，Validator 仍不访问模型。 |
 | `agent-daemon` | 装配上述端口、受信请求上下文和可用端点。注册确定性检查器、处理超时、订阅、恢复及待投事件。 |
 
 `Validator.verify` 接收任务及已按来源重新鉴权的 `VerifiedFacts`。Kernel 解析具体事实，检查证据集合与冻结输入、修订和摘要一致。注册校验器只接收纯数据，不暴露文件或工具句柄。`aggregate` 仅归并已验证的必需项。证据校验、条件完整性、人工确认和 CAS 提交依照 [任务验收](task.md) 执行。`LearningSignal` 的处理另见 [经验治理](learning.md)。

@@ -43,7 +43,9 @@ Kernel 提交 `RouteIntent`，由 daemon 的 `RouteResolver::resolve` 解析为 
 | `ToolSpec` | `name, version, description, input_schema_json`。名称在单次请求中唯一，绑定经策略筛选的注册版本。 |
 | `CanonicalToolCall` | `tool_call_id, name, arguments_json`。同一推理步调用 ID 唯一，参数符合当前披露的工具 Schema。不得默认填参或忽略多余字段。 |
 
-`purpose` 限定为 `chief_plan / space_reasoning / sub_execution / compression / summary / dialectic / skill_draft / correction_analysis`。Chief 只接收可见目标和允许的任务概况。领域判断交给 Space。压缩、摘要、辩证推演、技能提炼和纠错分析均不披露工具，收到工具请求即失败。纠错分析只能提出带证据的候选解释，禁止直接降权、覆盖显式偏好或宣布验收通过。
+`purpose` 基础值为 `chief_plan / space_reasoning / sub_execution / compression / summary / dialectic / skill_draft / correction_analysis`。Chief 只接收可见目标和允许的任务概况。领域判断交给 Space。压缩、摘要、辩证推演、技能提炼和纠错分析均不披露工具，收到工具请求即失败。纠错分析只能提出带证据的候选解释，禁止直接降权、覆盖显式偏好或宣布验收通过。
+
+v2.3 增加 `task_testing / task_repair / task_review / critical_decision`。后两种用途禁止工具。按[阶段选模策略](review-runtime.md)在同一配置修订内选择单独授权的精确映射，每次推理只用一条路由。切换阶段创建新请求，模型、工具与审查意见都不能添加目标或更改计费来源。单个映射的实际目的地发生变化仍按 §3.1 重新授权。
 
 ## 3. 授权、路由和实际出站
 

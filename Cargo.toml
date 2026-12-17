@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/agent-proto", "crates/agent-storage", "crates/agent-kernel", "crates/agent-daemon"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+publish = false
+
+[workspace.dependencies]
+agent-proto = { path = "crates/agent-proto" }
+agent-storage = { path = "crates/agent-storage" }
+agent-kernel = { path = "crates/agent-kernel" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+thiserror = "2"
