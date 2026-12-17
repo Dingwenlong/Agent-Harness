@@ -20,6 +20,7 @@ version = "0.1.0"
 dependencies = [
  "agent-proto",
  "agent-storage",
+ "getrandom",
  "serde_json",
  "wasmi",
  "wat",

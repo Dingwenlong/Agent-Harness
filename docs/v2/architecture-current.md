@@ -8,7 +8,7 @@
 |---|---|---|
 | 按哪一版设计 | v2.8 规定工程执行增量，其余沿用 v2.7 汇总的 v2.1–v2.7 有效条款。十个 crate 是目标结构 | [v2.8 蓝图](architecture-v2.8.md) · [v2.7 全景](architecture-v2.7.md) |
 | 目前能体验什么 | [Centaurus v2.8.0-preview.1](phase-2/g0-preview.md) 已接入本机任务、双模式、选定快照补丁、函数验证和个人技能库。现有 Rust 工作区有四个 crate | [桌面范围](phase-1/desktop-modes.md) · [插件预览](phase-1/plugin-preview-272.md) · [Cargo 工作区](../../Cargo.toml) |
-| 现在可以推进什么 | 桌面界面已接入，开始 G0 离线契约实现。G1 合成实验仍暂缓。[独立 UI](../ui/README.md) 的示例审批不产生权限 | [实施顺序变更 AD27](architecture-decisions.md) · [首批证据](phase-2/g0-preview.md) |
+| 现在可以推进什么 | 桌面界面已接入，G0 六项离线契约已实现并通过开发自测。G1 合成实验仍暂缓。[独立 UI](../ui/README.md) 的示例审批不产生权限 | [实施顺序变更 AD27](architecture-decisions.md) · [G0 验证记录](phase-2/g0-verification.md) |
 | 哪些操作仍关闭 | Docker 工程执行、原目录写回、工具安装均未放行。现有只读索引、导出补丁和选定函数验证继续可用 | [安全评审](phase-2/security-review.md) · [工程验收](phase-2/acceptance.md) |
 
 ## 如何裁决冲突

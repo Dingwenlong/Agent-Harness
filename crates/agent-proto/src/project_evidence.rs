@@ -2,7 +2,10 @@
 //! Production issuer authentication, authoritative build/diff/cleanup facts and
 //! final task evaluation remain separate requirements.
 
-use super::{present, valid_digest, valid_task, versioned_digest, ActionKey, Side, MAX_SAFE};
+use super::{
+    present, receipt, valid_digest, valid_task, verify_receipt, ActionKey, CleanupState,
+    CollectorProof, Receipt, ReceiptFacts, Side, MAX_SAFE,
+};
 use crate::{Digest, Error, Id, Result, Revision, TaskKey};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -87,11 +90,7 @@ pub struct CaseReceiptV1 {
 
 impl CaseReceiptV1 {
     pub fn compute_digest(&self) -> Result<Digest> {
-        let mut body = serde_json::to_value(self).map_err(|_| Error::Invalid)?;
-        body.as_object_mut()
-            .and_then(|m| m.remove("receipt_digest"))
-            .ok_or(Error::Invalid)?;
-        versioned_digest("receipt", &body)
+        receipt::digest_body(self)
     }
 }
 
@@ -130,6 +129,118 @@ pub struct RecordedRun {
     pub build_receipt_digest: Digest,
     pub executable_digest: Digest,
     pub by_case_id: BTreeMap<Id, RecordedCase>,
+}
+
+/// Tracks one build and its own case records. The side, execution authority
+/// and plan are retained until both sides have been paired.
+pub struct CollectedRun {
+    binding: RoundBinding,
+    side: Side,
+    collector_ref: Id,
+    collector_generation: u64,
+    execution_epoch: Revision,
+    run: RecordedRun,
+}
+
+fn matches_plan(facts: &ReceiptFacts<'_>, binding: &RoundBinding) -> bool {
+    facts.action.task_key == &binding.task_key
+        && facts.action.acceptance_revision == binding.acceptance_revision
+        && facts.action.plan == binding.plan_digest
+        && facts.action.round == binding.round
+}
+
+impl CollectedRun {
+    /// Seed only from a successful, cleaned-up build. Compilation coverage and
+    /// the actual artifact bytes must have been checked outside the guest.
+    pub fn from_build_receipt(
+        binding: &RoundBinding,
+        facts: &ReceiptFacts<'_>,
+        proof: &CollectorProof<'_>,
+        action: &Receipt,
+    ) -> Result<Self> {
+        verify_receipt(facts, proof, action)?;
+        if action.cleanup_state != CleanupState::Complete {
+            return Err(Error::NeedsReview);
+        }
+        if !matches_plan(facts, binding)
+            || facts.action.stage != "project.build"
+            || facts.action.side == Side::Control
+            || action.exit_kind != ExitKind::Success
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(Self {
+            binding: binding.clone(),
+            side: facts.action.side,
+            collector_ref: action.issuer_ref.clone(),
+            collector_generation: action.collector_generation,
+            execution_epoch: facts.intent.execution_epoch,
+            run: RecordedRun {
+                build_execution_id: action.execution_id.clone(),
+                build_receipt_digest: action.receipt_digest.clone(),
+                executable_digest: action.artifact_digest.clone().ok_or(Error::Invalid)?,
+                by_case_id: BTreeMap::new(),
+            },
+        })
+    }
+
+    /// The action's content-addressed observations_ref points at the immutable
+    /// case receipt. This binds every observation to the authenticated payload
+    /// without a digest cycle. Starts are supplied by the supervisor log.
+    pub fn record_case(
+        &mut self,
+        facts: &ReceiptFacts<'_>,
+        proof: &CollectorProof<'_>,
+        action: &Receipt,
+        case: &CaseReceiptV1,
+        started: bool,
+    ) -> Result<()> {
+        verify_receipt(facts, proof, action)?;
+        if action.cleanup_state != CleanupState::Complete {
+            return Err(Error::NeedsReview);
+        }
+        if !matches_plan(facts, &self.binding)
+            || action.issuer_ref != self.collector_ref
+            || action.collector_generation != self.collector_generation
+            || facts.intent.execution_epoch != self.execution_epoch
+            || facts.action.stage != "project.case"
+            || facts.action.side != self.side
+            || facts.action.side != case.side
+            || facts.action.unit_id != case.case_id
+            || facts.action.attempt_no != 1
+            || case.attempt_no != 1
+            || case.started != started
+            || !facts
+                .intent
+                .prerequisite_receipts
+                .contains(&self.run.build_receipt_digest)
+            || case.build_receipt_digest != self.run.build_receipt_digest
+            || case.executable_digest != self.run.executable_digest
+            || case.execution_id == self.run.build_execution_id
+            || action.execution_id != case.execution_id
+            || action.action_key != case.action_key
+            || action.dispatch_digest != case.dispatch_digest
+            || action.input_digest != case.input_digest
+            || action.exit_kind != case.exit_kind
+            || action.resource_usage != case.resource_usage
+            || action.issuer_ref != case.collector_ref
+            || action.observations_ref.as_ref() != Some(&case.receipt_digest)
+            || case.compute_digest()? != case.receipt_digest
+            || self.run.by_case_id.contains_key(&case.case_id)
+        {
+            return Err(Error::Invalid);
+        }
+        self.run.by_case_id.insert(
+            case.case_id.clone(),
+            RecordedCase {
+                execution_id: action.execution_id.clone(),
+                dispatch_digest: action.dispatch_digest.clone(),
+                started,
+                authenticated_digest: Some(case.receipt_digest.clone()),
+            },
+        );
+        Ok(())
+    }
 }
 
 pub struct RoundFacts {
@@ -261,6 +372,30 @@ pub fn verify_round(expected: &RoundFacts, batch: &RoundCasesV1) -> Result<Round
 }
 
 impl RoundFacts {
+    /// Freeze both independently checked sides together before verify_round.
+    pub fn from_collected_runs(
+        cases: Vec<FrozenCase>,
+        baseline: CollectedRun,
+        candidate: CollectedRun,
+    ) -> Result<Self> {
+        if baseline.side != Side::Baseline
+            || candidate.side != Side::Candidate
+            || baseline.binding != candidate.binding
+            || baseline.collector_ref != candidate.collector_ref
+            || baseline.collector_generation != candidate.collector_generation
+            || baseline.execution_epoch != candidate.execution_epoch
+        {
+            return Err(Error::Stale);
+        }
+        Ok(Self {
+            binding: baseline.binding,
+            collector_ref: baseline.collector_ref,
+            cases,
+            baseline: baseline.run,
+            candidate: candidate.run,
+        })
+    }
+
     fn check(
         &self,
         side: Side,

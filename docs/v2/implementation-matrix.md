@@ -2,7 +2,7 @@
 
 **核对日期 2026-12-17**　[当前架构](architecture-current.md) · [AD 决策编号](architecture-decisions.md) · [v2.8 封存决议](phase-2/BASELINE.md)
 
-当前桌面预览为 **[v2.8.0-preview.1](phase-2/g0-preview.md)**。设计基线为 **v2.8**。按 AD27，桌面 UI 已接入，G0 部分实现并离线复验。G1 暂缓，工程执行和原目录写回均关闭。
+当前桌面预览为 **[v2.8.0-preview.1](phase-2/g0-preview.md)**。设计基线为 **v2.8**。按 AD27，桌面 UI 已接入，[G0 六项离线契约](phase-2/g0-verification.md)已实现并通过开发自测。G1 暂缓，工程执行和原目录写回均关闭。
 
 [共用约束](#共用约束与后续能力) · [基础能力与模型](#1-基础能力与模型) · [工作空间和双模式](#2-工作空间和双模式) · [知识与插件](#3-知识与插件) · [工程执行与写回](#4-工程执行与写回) · [更新方式](#5-如何更新一项能力)
 
@@ -97,15 +97,15 @@
 
 ## 4 工程执行与写回
 
-**33 项均未完成全场景验收。** 按 [AD27](architecture-decisions.md) 恢复 G0 契约与替身验证。沿用 [G0–G3 顺序](architecture-v2.8.md#7-上线顺序)，G1 合成实验暂缓。G2 真实工程交付、G3 独立写回关闭。跨阶段场景要保留每个阶段的证据。G0 成功不会自动开放 G1，后续同理。
+**33 项均未完成全场景验收。** 按 [AD27](architecture-decisions.md) 完成 G0 契约与替身自测。E01、E02、E03、E15 待 G1 复验，E19、E24 待 G2 复验。沿用 [G0–G3 顺序](architecture-v2.8.md#7-上线顺序)，G1 合成实验暂缓。G2 真实工程交付、G3 独立写回关闭。跨阶段场景要保留每个阶段的证据。G0 成功不会自动开放 G1，后续同理。
 
-[S01–S15 风险原文](phase-2/security-review.md)保留 P0 八项、P1 五项、P2 两项。下表列出核验重点，完整步骤、复核角色及计数以 [E01–E33 原始矩阵](phase-2/acceptance.md)为准。[桌面预览与 G0 离线记录](phase-2/g0-preview.md)列明本轮覆盖、局限与待验项。按[工程执行契约](phase-2/project-execution.md)定位目标接口。
+[S01–S15 风险原文](phase-2/security-review.md)保留 P0 八项、P1 五项、P2 两项。下表列出核验重点，完整步骤、复核角色及计数以 [E01–E33 原始矩阵](phase-2/acceptance.md)为准。[G0 离线验证](phase-2/g0-verification.md)列明复验命令、计数和未验范围。[桌面预览记录](phase-2/g0-preview.md)保留首批结果。按[工程执行契约](phase-2/project-execution.md)定位目标接口。
 
 | 场景 | 阶段 | 风险 | 决策 | 必须单独证明的结果 |
 |---|---|---|---|---|
-| E01 | G0/G1 | S01 | AD13 | 普通启动、Work、补丁和函数验证均不唤醒引擎，缺能力时不回退。[离线及界面拒绝用例](../../apps/desktop/test/centaurus.mjs)，待测引擎调用计数 |
-| E02 | G0/G1 | S01 | AD21 | 旧接口保持原范围，拒绝角色伪造、跨域和越权调用。[旧协议解码测试](../../crates/agent-proto/tests/project_boundary.rs)，待验真实主体 |
-| E03 | G0/G1 | S01、S13 | AD15 | 插件重装、重签或策略变化使旧计划和批准失效 |
+| E01 | G0/G1 | S01 | AD13 | 普通启动、Work、补丁和函数验证均不唤醒引擎，缺能力时不回退。[桌面回归](../../apps/desktop/test/centaurus.mjs)、[管道测试](../../crates/agent-daemon/tests/project_boundary.rs)和[替身计数](../../crates/agent-kernel/tests/project_g0.rs)通过，待 G1 实测引擎活动 |
+| E02 | G0/G1 | S01 | AD21 | 旧接口保持原范围，拒绝角色伪造、跨域和越权调用。[旧协议](../../crates/agent-proto/tests/project_boundary.rs)和[授权协商](../../crates/agent-kernel/src/project/mod.rs)离线通过，待 G1 验证真实主体 |
+| E03 | G0/G1 | S01、S13 | AD15 | 插件重装、重签或策略变化使旧计划和批准失效。[18 组绑定变化及中途撤权](../../crates/agent-kernel/tests/project_g0.rs)离线通过，待 G1 实测插件生命周期 |
 | E04 | G1 | S02 | AD21 | 工程清单独立于索引，缺必需输入时不向引擎传源码 |
 | E05 | G1/G2 | S02、S12 | AD22 | 同一提交的不同未提交改动可区分，宿主 Git、钩子和过滤器零调用 |
 | E06 | G1 | S02 | AD22 | 拒绝根、路径或文件对象置换，根外零读取 |
@@ -117,16 +117,16 @@
 | E12 | G1 | S04、S09 | AD22 | 大小、展开量、帧和路径边界均受控，证据缺失不判通过 |
 | E13 | G1 | S06、S09 | AD24 | 监督器独立止损，不能确认停止时保留占用并阻断后续派发 |
 | E14 | G1 | S06、S09 | AD24 | 创建或回执丢失时只核对原动作，不重放，不清理无关资源 |
-| E15 | G0/G1 | S01、S06 | AD24 | 业务动作幂等，批准最多消费一次，逐步扣次，取消与派发有序。[SQLite 离线夹具](../../crates/agent-storage/tests/project_approval.rs)，待接原生挑战与执行器 |
+| E15 | G0/G1 | S01、S06 | AD24 | 业务动作幂等，批准最多消费一次，逐步扣次，取消与派发有序。[单次挑战和派发](../../crates/agent-kernel/src/project/run.rs)、[SQLite 并发与恢复](../../crates/agent-storage/tests/project_ledger.rs)离线通过，待 G1 验证原生窗口和监督器 |
 | E16 | G1 | S06、S13 | AD24 | 撤权后不新派发，旧实例只允许受限停止、核对和结算 |
 | E17 | G2 | S05 | AD23 | 结果来自客体外比较，伪造日志和报告不能通过 |
 | E18 | G2 | S05、S10、S14 | AD23 | 只有三项证据时显示 3/4，不将重复项或静态项计入实跑。[计数单测](../../crates/agent-proto/tests/project_evidence.rs)仅作准备，G2 待实测 |
-| E19 | G0/G2 | S05 | AD23 | 跨轮回执和任何绑定字段错配均拒绝，核对规范化摘要。[摘要与回执单测](../../crates/agent-proto/tests/project_evidence.rs)，待验可信签发和跨执行全字段 |
+| E19 | G0/G2 | S05 | AD23 | 跨轮回执和任何绑定字段错配均拒绝，核对规范化摘要。[逐字段回执验证](../../crates/agent-proto/tests/project_receipt.rs)与 [Node 独立向量](../../crates/agent-proto/tests/project_receipt_vectors.mjs)通过，待 G2 实测采集与签发 |
 | E20 | G2 | S05、S12 | AD23 | 补丁重建结果与实编输入逐字节相同，越界和漏编均受阻 |
 | E21 | G2 | S05、S10 | AD07 | 首轮保留旧接口失败，新批准后全量复验，两轮计 4 次构建、16 次用例启动 |
 | E22 | G2 | S05、S10 | AD07 | 分离设施、回归和未知结果，人工确认不能覆盖客观失败 |
 | E23 | G2 | S04、S15 | AD03 | 混合来源经模型、日志、审计、资料与学习等出口无越权披露 |
-| E24 | G0/G2 | S06、S11、S15 | AD19 | 迁移中断可恢复，核心一次结算，投影重建不重复派发 |
+| E24 | G0/G2 | S06、S11、S15 | AD19 | 迁移中断可恢复，核心一次结算，投影重建不重复派发。[隔离副本迁移](../../crates/agent-storage/src/project/copy.rs)和[故障重放](../../crates/agent-storage/tests/project_ledger.rs)通过，待 G2 验证真实升级和桌面投影 |
 | E25 | G2/G3 | S07 | AD25 | 不合格后端或缺许可时原目录零变化，另存禁止覆盖 |
 | E26 | G3 | S07 | AD25 | 并发编辑使条件不符时零提交，保留外部编辑 |
 | E27 | G3 | S07 | AD25 | 别名竞争最多一个保留，单文件后端拒绝多文件写入 |

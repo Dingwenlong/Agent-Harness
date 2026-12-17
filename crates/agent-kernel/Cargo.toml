@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 agent-proto.workspace = true
 agent-storage.workspace = true
+getrandom = "0.4"
 serde_json.workspace = true
 wasmi = {version="=0.46.0", default-features=false, features=["std"]}
 

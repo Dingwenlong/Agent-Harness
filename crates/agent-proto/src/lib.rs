@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 pub mod project;
+pub mod project_plan;
 mod review;
 pub mod workspace;
 pub use review::*;

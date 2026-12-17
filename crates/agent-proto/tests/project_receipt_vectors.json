@@ -1,0 +1,109 @@
+{
+  "values": {
+    "suite": {
+      "z": [
+        0,
+        "海蓝",
+        null
+      ],
+      "": "\b\n\t\r\u001f",
+      "🧪": {
+        "b": false,
+        "a": 9007199254740991
+      },
+      "2": "second",
+      "10": "first"
+    },
+    "tree": [
+      {
+        "path": "a.ts",
+        "kind": "file",
+        "byte_length": 2,
+        "raw_sha256": "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7",
+        "executable": false
+      },
+      {
+        "path": "b.ts",
+        "kind": "file",
+        "byte_length": 3,
+        "raw_sha256": "679e273f78fc8f8ba114db23c2dce80cc77c91083939825ca830152f2f080d08",
+        "executable": false
+      }
+    ],
+    "action": {
+      "task_key": {
+        "owner_id": "owner",
+        "space_id": "space",
+        "task_id": "test"
+      },
+      "acceptance_revision": 2,
+      "plan": "8e8c9b530c8d0b54167f0a8deba9aa66dcdf07f4339542fcd75fdddf1de11a7b",
+      "round": 1,
+      "side": "candidate",
+      "stage": "project.build",
+      "unit_id": "package",
+      "attempt_no": 1
+    },
+    "request": {
+      "tool_name": "project.build",
+      "tool_version": 1,
+      "arguments": {
+        "plan_digest": "8e8c9b530c8d0b54167f0a8deba9aa66dcdf07f4339542fcd75fdddf1de11a7b",
+        "action_key": "d548d94e47f61a1b839b5487cb9fbfbf79b63b9d5f33cd9c443d3d0c8a9f61a1",
+        "input_digest": "00d436f5a1bb4d2f667d61e0e3a8907eae78dd7ad974fd8c58cbcf4338444568"
+      },
+      "target_refs": []
+    },
+    "intent": {
+      "action_key": "d548d94e47f61a1b839b5487cb9fbfbf79b63b9d5f33cd9c443d3d0c8a9f61a1",
+      "execution_id": "build-1",
+      "request_hash": "859b1048403a33fd837692519e449101ee0c586f3831b1f80c417a30a3d27038",
+      "execution_epoch": 4,
+      "lease_generation": 5,
+      "input_digest": "00d436f5a1bb4d2f667d61e0e3a8907eae78dd7ad974fd8c58cbcf4338444568",
+      "prerequisite_receipts": [
+        "b0f4b2e7996a5f4f315bdbc6233973376144870ecd6524e417c05c36dde88745"
+      ],
+      "challenge_nonce": "fixture-nonce"
+    },
+    "dispatch": {
+      "intent_digest": "3022e1e1d0f7290252cf0bafc4b2d2d1e063a86a2ac4df0b2bc6fee534094564",
+      "effective_spec_digest": "d4f02eaafd1a9e9de7d10972ca8e47fa7a985825c3c9c1e249c72683cb3e4f19",
+      "resource_identity": "fixture-vm"
+    },
+    "receipt": {
+      "action_key": "d548d94e47f61a1b839b5487cb9fbfbf79b63b9d5f33cd9c443d3d0c8a9f61a1",
+      "execution_id": "build-1",
+      "request_hash": "859b1048403a33fd837692519e449101ee0c586f3831b1f80c417a30a3d27038",
+      "intent_digest": "3022e1e1d0f7290252cf0bafc4b2d2d1e063a86a2ac4df0b2bc6fee534094564",
+      "dispatch_digest": "a0ee8e50e01b6b2b83a3fb64849d5ed5fd835fcf0dce2763e30ef90cf11a27a0",
+      "input_digest": "00d436f5a1bb4d2f667d61e0e3a8907eae78dd7ad974fd8c58cbcf4338444568",
+      "effective_spec_digest": "d4f02eaafd1a9e9de7d10972ca8e47fa7a985825c3c9c1e249c72683cb3e4f19",
+      "actual_tree_digest": "00d436f5a1bb4d2f667d61e0e3a8907eae78dd7ad974fd8c58cbcf4338444568",
+      "artifact_digest": "9a3a45d01531a20e89ac6ae10b0b0beb0492acd7216a368aa062d1a5fecaf9cd",
+      "observations_ref": null,
+      "exit_kind": "success",
+      "resource_usage": {
+        "elapsed_ms": 100,
+        "cpu_ms": 40,
+        "peak_memory_bytes": 65536,
+        "io_bytes": 512
+      },
+      "started_at_ms": 1000,
+      "ended_at_ms": 1100,
+      "cleanup_state": "complete",
+      "issuer_ref": "fixture-issuer",
+      "collector_generation": 5,
+      "sequence": 9
+    }
+  },
+  "digests": {
+    "suite": "fbbf3c016a14f3e966791bb49463b0484dc51a386d8032798426b1989e1c37ab",
+    "tree": "00d436f5a1bb4d2f667d61e0e3a8907eae78dd7ad974fd8c58cbcf4338444568",
+    "action": "d548d94e47f61a1b839b5487cb9fbfbf79b63b9d5f33cd9c443d3d0c8a9f61a1",
+    "request": "859b1048403a33fd837692519e449101ee0c586f3831b1f80c417a30a3d27038",
+    "intent": "3022e1e1d0f7290252cf0bafc4b2d2d1e063a86a2ac4df0b2bc6fee534094564",
+    "dispatch": "a0ee8e50e01b6b2b83a3fb64849d5ed5fd835fcf0dce2763e30ef90cf11a27a0",
+    "receipt": "4127b9bbd247f00140a899d2119e3e46a0d112d33ceb144613655f84fa0626ac"
+  }
+}

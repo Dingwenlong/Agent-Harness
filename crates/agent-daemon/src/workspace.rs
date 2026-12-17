@@ -42,6 +42,11 @@ pub fn serve(path: &Path) -> Result<()> {
         let reply = match serde_json::from_slice(&line)
             .map_err(|_| Error::Invalid)
             .and_then(|cmd| {
+                // Studio has no authoritative core task binding. Do not infer
+                // one from a canvas, reap work, or probe providers for this query.
+                if matches!(cmd, Command::ProjectCapabilities) {
+                    return Ok(json!({"capabilities": [], "blocker": "ERR_SANDBOX_UNAVAILABLE"}));
+                }
                 chief.reap(&mut db)?;
                 index_request = matches!(&cmd, Command::IndexImport { .. });
                 if matches!(

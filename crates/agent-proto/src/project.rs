@@ -7,6 +7,9 @@ use serde_json::Value;
 #[path = "project_evidence.rs"]
 mod evidence;
 pub use evidence::*;
+#[path = "project_receipt.rs"]
+mod receipt;
+pub use receipt::*;
 
 const MAX_SAFE: u64 = (1 << 53) - 1;
 
@@ -63,6 +66,14 @@ fn canonical(value: &Value, out: &mut Vec<u8>) -> Result<()> {
 
 /// Hash only validated protocol DTOs. Decode incoming bytes directly into strict
 /// types first: a generic JSON map would lose duplicate keys before this step.
+/// The original request hash has no project domain prefix.
+pub fn canonical_digest(body: &Value) -> Result<Digest> {
+    let mut bytes = Vec::new();
+    canonical(body, &mut bytes)?;
+    Ok(sha256(&bytes))
+}
+
+/// Project-only digests use a distinct domain for each frozen object.
 pub fn versioned_digest(tag: &str, body: &Value) -> Result<Digest> {
     if tag.is_empty() || !tag.bytes().all(|c| c.is_ascii_lowercase() || c == b'-') {
         return Err(Error::Invalid);

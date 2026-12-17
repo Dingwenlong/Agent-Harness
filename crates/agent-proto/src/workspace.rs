@@ -97,6 +97,16 @@ pub struct ToolBinding {
     pub task_mode: TaskMode,
 }
 
+// Serde's internally tagged unit visitor skips surplus fields. Keep unit
+// commands wire-compatible, but accept only an object containing the tag.
+fn no_arguments<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> {
+    let args = std::collections::BTreeMap::<String, serde::de::IgnoredAny>::deserialize(d)?;
+    if !args.is_empty() {
+        return Err(serde::de::Error::custom("unexpected workspace arguments"));
+    }
+    Ok(())
+}
+
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
@@ -141,6 +151,7 @@ pub enum Command {
         revision: i64,
         decision: ModeDecision,
     },
+    #[serde(deserialize_with = "no_arguments")]
     State,
     ChiefProgress {
         key: String,
@@ -180,6 +191,9 @@ pub enum Command {
     CodeStart {
         task: ChiefTask,
     },
+    /// Studio has no authoritative project binding supplied by the caller.
+    #[serde(rename = "project.capabilities", deserialize_with = "no_arguments")]
+    ProjectCapabilities,
     ProjectStart {
         task: ChiefTask,
         targets: Vec<EditRange>,
