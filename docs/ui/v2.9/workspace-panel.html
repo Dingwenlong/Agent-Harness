@@ -1,0 +1,1322 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-AVjbT39sth1qNo0vpvygGmZMD6SrrrA/aLUNJnLoxHw='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<title>Centaurus · 多标签工作面板</title>
+<style>
+:root{color-scheme:light;--paper:#fff;--sheet:#f7f8fa;--ink:#191d27;--text:#434956;--muted:#5e687a;--line:#e4e8ef;--edge:#d9dfeb;--blue:#245ad4;--fill:#285fe0;--tint:#ecf2ff;--mint:#e9f8f2;--green:#09664e;--peach:#fff6e6;--amber:#8e500e;--red:#a13f44;--pink:#fceef0;--body:16px;--label:14px;--meta:13px}
+@media(prefers-color-scheme:dark){
+ :root{color-scheme:dark;--paper:#16181d;--sheet:#101216;--ink:#f2f4f9;--text:#d3d8e3;--muted:#a3adbf;--line:#303641;--edge:#404958;--blue:#99bbff;--fill:#295bd4;--tint:#1d3257;--mint:#163c32;--green:#80e2c0;--peach:#392f1e;--amber:#ffd496;--red:#ffb6bc;--pink:#3c252c}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:var(--body)/1.7 "Segoe UI Variable Text","Segoe UI","Microsoft YaHei","PingFang SC",sans-serif}
+a,summary,label{cursor:pointer}
+a{color:var(--blue);text-decoration:none}
+a:hover,summary:hover{text-decoration:underline;text-underline-offset:4px}
+:focus-visible,label:has(input:focus-visible){outline:2px solid var(--blue);outline-offset:3px}
+a,summary,label,small,.meta{font-size:var(--label)}
+small,.meta{color:var(--muted);font-size:var(--meta)}
+p,h1,h2,h3,pre,ul,figure,blockquote{margin:0}
+h1{font-size:24px;line-height:1.4;letter-spacing:.15px}
+h2{font-size:19px;line-height:1.45}
+h3{font-size:16px;line-height:1.5}
+h1,h2,h3,b,strong{font-weight:600}
+code,pre{font:var(--label)/1.75 "Cascadia Mono",Consolas,monospace}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
+code{color:var(--text)}
+small,.meta,.key{font-variant-numeric:tabular-nums}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.end{margin-left:auto}
+.gap{margin-top:18px}
+.gap-sm{margin-top:9px}
+.stack{display:grid;gap:14px;align-content:start}
+hr{border:0;border-top:1px solid var(--line);margin:22px 0}
+.app{height:100dvh;display:grid;grid-template-columns:230px minmax(0,1fr)}
+.rail,.scroll{min-height:0;overflow:auto;scrollbar-width:thin}
+.rail,.scroll,.switcher,#detach{scrollbar-gutter:stable}
+.rail{padding:0 14px;background:var(--sheet);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:3px;color:var(--text);font-size:14px}
+.brand{font:700 23px/1.2 "Segoe UI Variable Display","Segoe UI",sans-serif;color:var(--ink);padding:24px 10px;letter-spacing:-.7px}
+.rail>span,.rail>a{padding:8px 11px;color:var(--text)}
+.rail .current{background:var(--tint);color:var(--blue);border-radius:8px}
+.rail .rail-bottom{margin-top:auto;border-top:1px solid var(--line);padding-block:19px}
+.rail .sub{margin:0 0 12px 15px;border-left:1px solid var(--edge);padding-left:14px}
+.main,.panel{min-height:0;min-width:0;display:flex;flex-direction:column}
+.main>header{min-height:58px;display:flex;align-items:center;padding:0 24px;gap:14px;border-bottom:1px solid var(--line);font-size:var(--meta);flex:none}
+.main>header{color:var(--muted);gap:10px}
+.main>header b{color:var(--ink)}
+.main>.scroll{flex:1}
+.paper{margin:0 auto;max-width:820px;padding:26px clamp(20px,2.6vw,42px) 28px;overflow-wrap:anywhere}
+.bubble{width:fit-content;max-width:92%;background:var(--sheet);padding:12px 17px;border-radius:16px 16px 4px 16px;line-height:1.75;margin-left:auto}
+.who{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:600}
+.who svg{width:25px;height:25px}
+.who small{font-weight:400}
+.running{color:var(--blue);font-size:var(--meta)}
+.workflow{font-size:var(--label);padding-left:0;list-style:none}
+.workflow li{padding:5px 0;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.workflow li:before{content:"✓";color:var(--green)}
+.workflow li:last-child:before{content:"◷";color:var(--amber)}
+.block{border:1px solid var(--edge);border-radius:13px;overflow:hidden}
+.block>header,.block>footer{font-size:var(--label);padding:12px 16px;background:var(--sheet)}
+.block>footer{border-top:1px solid var(--line);background:var(--paper);line-height:1.7;color:var(--text)}
+.diff{padding:13px 0}
+.diff span{display:block;padding:2px 15px}
+.minus{background:var(--pink);color:var(--red)}
+.plus{background:var(--mint);color:var(--green)}
+.diff .line{color:var(--muted)}
+.summary{padding:12px 15px;border-left:3px solid var(--blue);background:var(--tint);font-size:var(--label);border-radius:0 9px 9px 0;overflow-wrap:anywhere}
+.summary summary{font-weight:600}
+details>p,details>div,details>ul{margin-top:10px}
+summary{color:var(--blue)}
+.main-bottom{padding:10px clamp(20px,2.6vw,42px) 17px;border-top:1px solid var(--line);font-size:var(--meta);color:var(--muted);background:var(--paper)}
+.pill{background:var(--tint);color:var(--blue);padding:3px 9px;border-radius:6px;font-size:var(--meta)}
+.button{display:inline-flex;align-items:center;justify-content:center;min-height:38px;background:var(--fill);color:white;border-radius:9px;padding:7px 15px;font-weight:500}
+.button:hover{text-decoration:none;filter:brightness(1.06)}
+.panel{position:relative;border-left:1px solid var(--line);background:var(--paper);--chrome:color-mix(in srgb,var(--sheet) 67%,var(--edge))}
+[hidden]{display:none!important}
+.panel button:not(.reset){border:0;background:none;color:inherit;font:inherit;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.panel button:focus-visible{outline-offset:-3px}
+.panel svg{width:17px;height:17px;flex:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.panel .icon{width:31px;height:31px;flex:none;border-radius:8px}
+.panel button:disabled{opacity:.38;cursor:default}
+.tabbar,.tabs,.tab,.tabbar .tools,.webtools{display:flex;align-items:center}
+.tabbar{min-height:48px;padding:6px 6px 6px 7px;background:var(--chrome);box-shadow:inset 0 -1px var(--edge);color:var(--text);flex:none}
+.tabs{flex:0 1 auto;min-width:0;align-items:flex-end;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain;gap:2px}
+.tab{height:35px;font-weight:400;min-width:105px;max-width:178px;flex:1 1 148px;padding:0 2px 0 6px;position:relative;border-radius:9px;font-size:var(--meta);user-select:none}
+.tab:not(.selected)+.tab:not(.selected):before{content:"";position:absolute;left:-1px;height:15px;width:1px;background:color-mix(in srgb,var(--muted) 30%,transparent)}
+.tab:not(.selected):hover{background:color-mix(in srgb,var(--paper) 56%,transparent)}
+.tab [role="tab"]{min-width:0;gap:4px;border-radius:7px;height:34px;flex:1;justify-content:flex-start!important}
+.tab [role="tab"] svg{width:15px;height:15px}
+.tab [role="tab"] span,.switchrow span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tab .close{flex:none;width:21px;height:24px;border-radius:6px}
+.tab .close svg{width:14px;height:14px}
+.panel .tab .close:hover,.panel .icon:enabled:hover{background:color-mix(in srgb,var(--muted) 15%,transparent)}
+.tab.pinned{min-width:38px;max-width:38px;padding:0 11px}
+.tab.pinned .close,.tab.pinned [role="tab"] span{display:none}
+.tab.pinned [role="tab"]{height:26px}
+.tabbar .tools{padding-left:3px;gap:1px;flex:none}
+.tabbar .tools.trailing{margin-left:auto}
+.tabbar .tools .icon{width:30px}
+.tab[data-drop]{box-shadow:inset 2px 0 var(--blue)}
+.tab[data-drop="end"]{box-shadow:inset -2px 0 var(--blue)}
+.panel .fork{color:var(--blue)}
+.panel .web{color:var(--green)}
+.panel .file{color:var(--amber)}
+.panel .change{color:#7353bd}
+@media(prefers-color-scheme:dark){.panel .change{color:#c7a6ff}}
+.switcher{position:absolute;z-index:2;top:48px;right:8px;width:min(320px,calc(100% - 16px));padding:8px;background:var(--paper);box-shadow:0 10px 32px #0d203024,0 1px 6px #0d203010;border:1px solid var(--edge);border-radius:13px;max-height:calc(100% - 52px);overflow:auto;scrollbar-width:thin;font-size:var(--label)}
+.switcher h3,.startgroup h3{font-size:var(--meta);color:var(--muted);padding:6px 9px}
+.switchrow{display:flex;align-items:center;border-radius:7px;padding:2px}
+.switchrow.active{color:var(--blue);background:var(--tint)}
+.switchrow:not(.active):hover,.panel .shortcut:hover{background:var(--sheet)}
+.switchrow .pick,.panel .shortcut{justify-content:flex-start!important;flex:1;gap:10px;padding:7px!important;min-width:0;overflow-wrap:anywhere}
+.switcher hr{margin:7px 4px}
+.switcher .switchrow .icon{width:30px;height:30px;color:var(--muted)}
+.switchrow .pick svg{width:16px;height:16px}
+.panel .startgroup{padding:0;margin-top:16px}
+.startgroup h3{padding-left:0}
+.panel .shortcut{border-radius:8px;width:100%;text-align:left;padding:9px 8px!important;min-height:42px;font-size:var(--label)!important}
+.shortcut small{margin-left:auto}
+.webtools{gap:4px;padding:6px 9px;border-bottom:1px solid var(--line);color:var(--text)}
+.webtools .address{min-width:0;flex:1;padding:5px 10px;border-radius:18px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.webtools small{padding-right:4px}
+.panel>.scroll{padding:22px 24px;flex:1;overflow-wrap:anywhere;scroll-padding:10px;display:none}
+.panel>.scroll[role="tabpanel"]{display:block}
+.panel .draft{font:inherit;line-height:1.65;resize:vertical;border:1px solid var(--edge);background:var(--paper);border-radius:11px;padding:12px;width:100%;color:inherit}
+.app.folded .panel{display:none}
+.app.folded .open-panel{display:inline-flex}
+.app.folded{grid-template-columns:230px minmax(0,1fr)}
+@media(max-width:1250px){.app.folded{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:480px){
+ .tabbar{padding-inline:4px}.tabbar .tools{padding-left:1px}.tabbar .icon{width:29px}
+}
+@media(forced-colors:active){.tab.selected{outline:2px solid Highlight;outline-offset:-2px}.tab.selected:has(.pick:focus-visible){outline-style:dashed}}
+.panel .bubble{max-width:97%;font-size:var(--label)}
+.panel .who{margin-top:24px}
+.panel .foot{font-size:var(--meta);color:var(--muted);border-top:1px solid var(--line);padding:12px 22px}
+.panel .answer{font-size:var(--body);line-height:1.85}
+.alert{background:var(--peach);color:var(--amber);border-radius:10px;padding:13px 15px;font-size:var(--label)}
+.alert summary{color:inherit;font-weight:600}
+.refs{padding:0;list-style:none;font-size:var(--label)}
+.refs li{padding:12px 0;border-bottom:1px solid var(--line);display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.refs li:last-child{border:none}
+.key{display:inline-block;min-width:60px;color:var(--muted);font-size:var(--meta)}
+.address{padding:8px 11px;font:var(--meta)/1.6 Consolas,monospace;background:var(--sheet);border-radius:8px;overflow-wrap:anywhere}
+.excerpt{background:var(--tint);border-bottom:2px solid var(--blue);color:var(--ink)}
+.source{line-height:1.9;padding:10px 0}
+.source pre{background:var(--sheet);padding:16px;border-radius:10px}
+.mini{font-size:var(--meta)}
+.done{color:var(--green);background:var(--mint);padding:12px 14px;border-radius:10px;font-size:var(--label)}
+.only-sent,.after-sync,.review-ok,.only-clip,.open-panel{display:none}
+input.step{position:absolute;width:1px;height:1px;opacity:0}
+label:has(input.step:checked){display:none}
+body:has(#synced:checked) .before-sync,body:has(#sent:checked) .before-send,body:has(#clipped:checked) .before-clip{display:none}
+body:has(#synced:checked) .after-sync,body:has(#sent:checked) .only-sent,body:has(#clipped:checked) .only-clip{display:block}
+body:has(#synced:checked) span.after-sync{display:inline}
+body:has(#synced:checked) .review-ok{display:block}
+body:has(#sent:checked) .only-sent a{font-size:inherit}
+@media(max-width:1250px){.app{grid-template-columns:minmax(0,1fr)}.rail{display:none}}
+@media(max-width:1000px){
+ .app{display:block}.main,.panel{height:100dvh}.panel{display:none;border:0}
+ .app.expanded .panel{display:flex}.app.expanded .main{display:none}
+ .open-panel{display:inline-flex}
+ .panel>.scroll{padding:20px}.panel .foot{padding:10px 18px}
+ .main>header{padding:0 18px;gap:7px}
+}
+@media(max-width:480px){
+ .main>header .mode{display:none}
+ .paper{padding:18px 16px}.panel>.scroll{padding:16px}
+ h1{font-size:21px}
+ .main-bottom{padding:10px 16px}.main-bottom .mode{display:none}
+ .bubble{max-width:100%}.panel .bubble{max-width:100%}
+ .row{gap:7px}.workflow li{gap:5px}.workflow small{margin-left:0}
+}
+.reset{background:none;border:0;font:inherit;cursor:pointer;padding:5px 0;color:var(--blue)}
+.reset:hover{text-decoration:underline}
+.foot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px}
+.rail .rail-title{font-size:var(--meta);color:var(--muted);margin-top:18px}
+.brand img{width:30px;height:30px}
+blockquote{padding-left:14px;border-left:2px solid var(--edge)}
+.main:focus,.scroll:focus{outline:0}
+.panel .compact{font-size:var(--label);color:var(--text)}
+.panel .action{border-top:1px solid var(--line);padding-top:16px}
+.panel .review-text{line-height:1.9}
+.panel label{position:relative}
+.summary .subject{display:block}
+@media(max-width:1000px){.panel .scroll{width:min(760px,100%);margin:auto}.panel .foot{font-size:13px}}
+@media(max-width:480px){.main>header{font-size:13px}.main>header small{font-size:13px}.main-bottom{gap:12px}}
+/* 右栏宽度与分隔条 */
+.app{--left-column:230px;--default-pane:clamp(430px,34vw,560px)}
+@media(max-width:1250px){.app{--left-column:0px;--default-pane:clamp(370px,37vw,450px)}}
+@media(min-width:1001px){
+ .app:not(.folded):not(.standalone) #main{grid-column:2}
+ .app:not(.folded):not(.standalone){grid-template-columns:var(--left-column) minmax(0,1fr) clamp(360px,var(--pane-width,var(--default-pane)),min(860px,100% - var(--left-column) - 520px))}
+}
+.splitter{position:absolute;top:0;bottom:0;left:-6px;width:11px;z-index:3;cursor:col-resize;touch-action:none;user-select:none;outline:none}
+.splitter:before,.splitter:after{position:absolute;content:"";left:50%;top:50%;transform:translate(-50%,-50%);border-radius:5px}
+.splitter:before{width:3px;height:36px;background:var(--edge)}
+.splitter:is(:hover,:focus-visible,.resizing):before{height:100%;width:2px;background:var(--blue)}
+.splitter:is(:hover,:focus-visible,.resizing):after{height:44px;width:5px;background:var(--blue)}
+.width-hint{display:none;position:absolute;top:calc(50% - 14px);left:16px;white-space:nowrap;font-size:13px;padding:3px 9px;background:var(--ink);color:var(--paper);border-radius:6px}
+.splitter:is(.resizing,:focus-visible) .width-hint{display:block}
+.app:has(.resizing){cursor:col-resize;user-select:none}
+.tab:has(.pick:focus-visible){outline:2px solid var(--blue);outline-offset:-2px}
+.tab .pick:focus-visible{outline:none}
+.tab:not(.selected){color:#626262}
+.app .tab.selected{color:#000;background:#fff;box-shadow:inset 0 0 0 1px #0000000a,0 1px 2px #15295012}
+@media(prefers-color-scheme:dark){.tab:not(.selected){color:#b2b5bc}.app .tab.selected{color:var(--ink);background:var(--edge);box-shadow:none}}
+@media(max-width:1000px){.splitter{display:none}}
+
+/* 标签移至会话列表 */
+.landing{display:none;border:1px dashed var(--blue);border-radius:10px;margin:6px 0;padding:13px 10px;color:var(--blue);text-align:center;background:var(--tint)}
+.app.moving .landing{display:block}
+.app.over-rail .rail{box-shadow:inset 0 0 0 2px var(--blue)}
+.app.over-rail .landing{background:var(--fill);color:white}
+.rail [data-chat]{width:100%;display:flex;align-items:center;gap:8px;color:var(--text);padding:8px 11px;border:0;background:none;font:inherit;cursor:pointer;text-align:left;border-radius:8px}
+.rail [data-chat] span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rail [data-chat] svg{width:16px;height:16px;flex:none;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linejoin:round}
+.rail [data-chat]:hover{background:var(--line)}
+.rail [data-chat].current{color:var(--blue);background:var(--tint)}
+.rail .chat-heading{display:block;margin-top:12px;font-size:13px;color:var(--muted);padding:6px 11px}
+.rail a:hover{text-decoration:none}
+.rail a:not(.current):hover{background:var(--line);border-radius:8px}
+.app.standalone{grid-template-columns:230px minmax(0,1fr)}
+.app.standalone :is(#main,.panel){display:none}
+#independent{display:none}
+.app.standalone #independent{display:flex;min-height:0;height:100dvh;flex-direction:column;min-width:0}
+#independent>header{display:flex;min-height:58px;gap:14px;align-items:center;padding:0 24px;border-bottom:1px solid var(--line)}
+#independent>.scroll{flex:1}
+#independent .paper{max-width:820px;width:100%}
+#independent .hint{padding:10px 0;font-size:var(--meta);color:var(--muted)}
+#chat-composer{border-top:1px solid var(--line);padding-block:16px}
+#seed .bubble,#seed p{white-space:pre-wrap;overflow-wrap:anywhere}
+.plain,.primary,.session-select{background:transparent;color:var(--text);font:inherit;font-size:14px;cursor:pointer;border:1px solid var(--edge);padding:7px 13px;border-radius:9px}
+.plain:hover{background:var(--sheet)}
+.primary{background:var(--fill);color:white;border-color:transparent}
+.primary:hover{filter:brightness(1.08)}
+.primary:disabled{opacity:.5;cursor:default}
+.session-select{display:none;min-width:0;max-width:min(44vw,220px);background:var(--paper);padding:6px}
+#chat-input,#chat-title{border-radius:10px;border:1px solid var(--edge);font:inherit;background:var(--paper);padding:10px 13px;width:100%;min-width:0;color:var(--ink)}
+#chat-input{display:block;resize:vertical;min-height:72px;max-height:36vh}
+#detach{width:min(470px,calc(100% - 28px));max-height:calc(100dvh - 28px);padding:24px;border-radius:18px;border:1px solid var(--line);color:var(--ink);background:var(--paper);box-shadow:0 15px 55px #10204026;overflow:auto;scrollbar-width:thin}
+#detach::backdrop{background:#0c16273d}
+#detach label{display:flex;gap:8px;align-items:baseline}
+#detach input[type="checkbox"]{margin:0;accent-color:var(--fill)}
+#detach .preview{max-height:min(31dvh,265px);overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;background:var(--sheet);border-radius:9px;padding:10px 13px;color:var(--text);font-size:14px}
+#detach footer{display:flex;justify-content:flex-end;gap:10px}
+@media(max-width:1250px){
+ .app.standalone{grid-template-columns:minmax(0,1fr)}
+ .app.moving .rail{display:flex;position:fixed;left:0;top:55px;bottom:12px;width:min(228px,70vw);z-index:6;border:1px solid var(--edge);border-left:0;border-radius:0 14px 14px 0;box-shadow:0 6px 24px #15295022;padding:10px}
+ .app.moving .rail>:not(.landing,.rail-title,.current,#sessions,.sub){display:none}
+ .session-select{display:block}
+ .app.has-chats #main>header :is(b,.mode){display:none}
+}
+@media(max-width:500px){
+ #detach{padding:18px}
+ #independent>header{padding-inline:14px;gap:7px}
+ .app.has-chats #main>header small{display:none}
+ .app.has-chats #main>header .open-panel{margin-left:auto}
+ #independent>header small{display:none}
+ #independent>header .end{margin-left:auto}
+}
+/* 会话内导航。短线只改变长度，点击区域与正文位置固定。 */
+.main>.scroll,#independent>.scroll{--track:46px;--inset:12px}
+#main .paper,#independent .scroll .paper{padding-left:max(52px,2.6vw)}
+#fork,#audit{--track:34px;--inset:9px;--offset:-39px;padding-left:39px}
+.followup{border-top:1px solid var(--line);padding-top:28px;margin-block:10px 12px}
+.followup>a{justify-self:start}
+.bubble.located{box-shadow:0 0 0 2px var(--blue)}
+.turn-nav{position:sticky;top:50%;height:0;pointer-events:none;z-index:1;margin-left:var(--offset,0px)}
+.turn-lines{position:absolute;left:0;top:0;transform:translateY(-50%);pointer-events:auto;width:var(--track);max-height:var(--rail-height,55vh);overflow:auto;scrollbar-width:none;overscroll-behavior:contain}
+.turn-nav button[type="button"]{font:inherit;cursor:pointer;display:flex;background:none;border:none;margin:0;padding:0;color:inherit;align-items:center}
+.turn-nav button[type="button"]:focus-visible{outline:2px solid var(--blue);outline-offset:-2px;border-radius:5px}
+.turn-nav .turn-tick[type="button"]{width:100%;height:13px;justify-content:flex-start;padding-left:var(--inset);position:relative}
+.turn-tick:before{content:"";width:8px;height:2px;border-radius:1px;background:color-mix(in srgb,var(--muted) 38%,transparent);transition:width .12s ease-out,background-color .12s}
+.turn-tick[data-near="2"]:before{width:13px}
+.turn-tick[data-near="1"]:before{width:19px}
+.turn-tick[aria-current]:before{width:clamp(17px,calc(var(--track) - var(--inset) - 6px),26px);background:var(--ink)}
+.turn-tick:is(:hover,:focus-visible,.peeking):not([aria-current]):before{width:18px;background:var(--text)}
+.turn-tick:only-child:not(.peeking,.marked):before{width:12px;background:color-mix(in srgb,var(--muted) 50%,transparent)}
+.turn-tick.marked:after{content:"";position:absolute;left:calc(var(--inset) - 7px);top:calc(50% - 2px);width:4px;height:4px;background:var(--blue);border-radius:50%}
+.turn-preview{position:absolute;pointer-events:auto;left:var(--track);width:min(322px,calc(100% - var(--track) - 10px));background:var(--paper);color:var(--ink);border-radius:14px;border:1px solid var(--line);box-shadow:0 5px 17px #0f192017,0 1px 3px #0f192008;overflow:hidden}
+.turn-nav .turn-preview .jump-turn{display:block;position:relative;text-align:left;width:100%;padding:9px 11px 10px;font-size:15px;line-height:1.6;overflow-wrap:anywhere}
+.turn-preview .turn-title,.turn-preview .turn-snippet{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical}
+.turn-title{font-weight:600;padding-right:28px;-webkit-line-clamp:2}
+.turn-snippet{-webkit-line-clamp:3;margin-top:2px;color:var(--text)}
+.turn-nav .turn-preview .bookmark{position:absolute;right:5px;top:5px;width:29px;height:29px;justify-content:center;border-radius:7px;color:var(--muted)}
+.turn-nav .turn-preview .bookmark:hover{background:var(--sheet);color:var(--blue)}
+.turn-nav .turn-preview .bookmark[aria-pressed="true"]{color:var(--blue)}
+.turn-nav .bookmark svg{width:16px;height:16px;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;fill:none}
+.turn-nav .bookmark[aria-pressed="true"] svg{fill:currentColor}
+@media(max-width:520px){
+ .main>.scroll,#independent>.scroll{--track:32px;--inset:8px}
+ #main .paper,#independent .scroll .paper{padding-left:35px}
+ #fork,#audit{--track:32px;--offset:-35px;padding-left:35px}
+ .turn-nav .turn-preview .jump-turn{font-size:14px}
+}
+@media(pointer:coarse){.turn-nav .turn-tick[type="button"]{height:26px}}
+@media(prefers-reduced-motion:reduce){.turn-tick:before{transition:none}}
+@media(forced-colors:active){
+ .turn-tick:before,.turn-tick.marked:after{forced-color-adjust:none;background:GrayText}
+ .turn-tick[aria-current]:before,.turn-tick.marked:after{background:Highlight}
+ .turn-preview{border-color:CanvasText}
+}
+</style>
+</head>
+<body>
+<form class="app" autocomplete="off">
+  <aside class="rail" aria-label="工作区示例">
+    <div class="brand row"><img width="24" height="24" alt="" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2080%2080%22%20role%3D%22img%22%20aria-labelledby%3D%22name%22%3E%0A%20%20%3Ctitle%20id%3D%22name%22%3ECentaurus%3C%2Ftitle%3E%0A%20%20%3Cdefs%3E%0A%20%20%3ClinearGradient%20id%3D%22core%22%20x1%3D%22.1%22%20y1%3D%22.85%22%20x2%3D%22.66%22%20y2%3D%22.16%22%3E%0A%20%20%20%20%3Cstop%20stop-color%3D%22%23001681%22%2F%3E%3Cstop%20offset%3D%22.3%22%20stop-color%3D%22%230638cc%22%2F%3E%3Cstop%20offset%3D%22.6%22%20stop-color%3D%22%23075af4%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%230016a2%22%2F%3E%0A%20%20%3C%2FlinearGradient%3E%0A%20%20%3ClinearGradient%20id%3D%22arc%22%20x1%3D%22.09%22%20y1%3D%22.22%22%20x2%3D%22.84%22%20y2%3D%22.62%22%3E%0A%20%20%20%20%3Cstop%20stop-color%3D%22%2369dff9%22%2F%3E%3Cstop%20offset%3D%22.26%22%20stop-color%3D%22%23009aff%22%2F%3E%3Cstop%20offset%3D%22.61%22%20stop-color%3D%22%23035cfe%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%230612c1%22%2F%3E%0A%20%20%3C%2FlinearGradient%3E%0A%20%20%3ClinearGradient%20id%3D%22turn%22%20x1%3D%22.14%22%20y1%3D%22.76%22%20x2%3D%22.86%22%20y2%3D%22.43%22%3E%0A%20%20%20%20%3Cstop%20stop-color%3D%22%232007c8%22%2F%3E%3Cstop%20offset%3D%22.27%22%20stop-color%3D%22%230037f4%22%2F%3E%3Cstop%20offset%3D%22.65%22%20stop-color%3D%22%230485ff%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%2360f5fc%22%2F%3E%0A%20%20%3C%2FlinearGradient%3E%0A%20%20%3ClinearGradient%20id%3D%22spark%22%20x1%3D%22.6%22%20y1%3D%22.25%22%20x2%3D%22.35%22%20y2%3D%22.88%22%3E%0A%20%20%20%20%3Cstop%20stop-color%3D%22%2306e5ff%22%2F%3E%3Cstop%20offset%3D%22.43%22%20stop-color%3D%22%230095fe%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%230022e3%22%2F%3E%0A%20%20%3C%2FlinearGradient%3E%0A%20%20%3Csymbol%20id%3D%22centaurus%22%20viewBox%3D%220%200%2080%2080%22%3E%0A%20%20%20%20%3Cpath%20fill%3D%22url(%23core)%22%20d%3D%22M8%2053C6.1%2040%2017%2030%2034%2023.9C19%2032%2016%2054%2037%2062C26%2061%2014%2058%208%2053Z%22%2F%3E%0A%20%20%20%20%3Cpath%20fill%3D%22url(%23arc)%22%20d%3D%22M8%2053C3%2039%208%2026%2019%2015C33%201%2053%201%2065%2014C67%2016%2070%2019.5%2069.7%2020.8Q69.3%2022.2%2064.6%2024.8Q63.5%2025.5%2062.5%2024.7C55%2018.8%2044%2017.5%2033.5%2024.4C17%2033%207%2044%208%2053Z%22%2F%3E%0A%20%20%20%20%3Cpath%20fill%3D%22url(%23turn)%22%20d%3D%22M8.4%2048.8C19%2062%2053%2072%2074.8%2046.5C70.2%2064.6%2054.7%2077.8%2036%2074.7C20%2072%205.9%2059.8%208.4%2048.8Z%22%2F%3E%0A%20%20%20%20%3Cpath%20fill%3D%22%23b4ebff%22%20opacity%3D%22.29%22%20d%3D%22M8.4%2048.8C19%2062%2053%2072%2074.8%2046.5C53%2072.7%2018.6%2062.4%208.4%2049.3Z%22%2F%3E%0A%20%20%20%20%3Cpath%20fill%3D%22url(%23spark)%22%20d%3D%22M52.7%2027.2L55.6%2036.7L65.4%2039.7L55.6%2042.7L52.7%2052.2L49.7%2042.7L40%2039.7L49.7%2036.7Z%22%2F%3E%0A%20%20%3C%2Fsymbol%3E%0A%20%20%3C%2Fdefs%3E%0A%20%20%3Cuse%20href%3D%22%23centaurus%22%2F%3E%0A%3C%2Fsvg%3E">Centaurus</div>
+    <span>新建任务</span>
+    <span>搜索</span>
+    <span>资料空间</span>
+    <span>个人技能库</span>
+    <div class="landing">松开以新建独立会话</div>
+    <span class="rail-title">极光商城</span>
+    <a href="#main" class="current" aria-current="page">调整商品单价</a>
+    <a href="#fork" class="sub">分支 · 结算边界</a>
+    <span>核对库存导出格式</span>
+    <span>整理发布说明</span>
+    <div id="sessions"></div>
+    <span class="rail-bottom">个人工作区 · 仅本机</span>
+  </aside>
+
+  <main id="main" class="main" tabindex="-1">
+    <header>
+      <select class="session-select" aria-label="切换会话" hidden></select>
+      <b>极光商城</b><span class="mode">/　Coding</span>
+      <small class="end">v2.9 · 离线演示</small>
+      <a href="#fork" class="open-panel">工作面板</a>
+    </header>
+    <div class="scroll" tabindex="0" aria-label="主任务对话">
+      <article class="paper stack">
+        <h1>调整商品单价</h1>
+        <div class="bubble" data-turn="goal">把商品单价从 2 调到 3。确认买两件时总价为 6，保留原有结算逻辑。</div>
+        <div class="who"><img width="24" height="24" alt="" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2080%2080%22%20role%3D%22img%22%20aria-labelledby%3D%22name%22%3E%0A%20%20%3Ctitle%20id%3D%22name%22%3ECentaurus%3C%2Ftitle%3E%0A%20%20%3Cdefs%3E%0A%20%20%3ClinearGradient%20id%3D%22core%22%20x1%3D%22.1%22%20y1%3D%22.85%22%20x2%3D%22.66%22%20y2%3D%22.16%22%3E%0A%20%20%20%20%3Cstop%20stop-color%3D%22%23001681%22%2F%3E%3Cstop%20offset%3D%22.3%22%20stop-color%3D%22%230638cc%22%2F%3E%3Cstop%20offset%3D%22.6%22%20stop-color%3D%22%23075af4%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%230016a2%22%2F%3E%0A%20%20%3C%2FlinearGradient%3E%0A%20%20%3ClinearGradient%20id%3D%22arc%22%20x1%3D%22.09%22%20y1%3D%22.22%22%20x2%3D%22.84%22%20y2%3D%22.62%22%3E%0A%20%20%20%20%3Cstop%20stop-color%3D%22%2369dff9%22%2F%3E%3Cstop%20offset%3D%22.26%22%20stop-color%3D%22%23009aff%22%2F%3E%3Cstop%20offset%3D%22.61%22%20stop-color%3D%22%23035cfe%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%230612c1%22%2F%3E%0A%20%20%3C%2FlinearGradient%3E%0A%20%20%3ClinearGradient%20id%3D%22turn%22%20x1%3D%22.14%22%20y1%3D%22.76%22%20x2%3D%22.86%22%20y2%3D%22.43%22%3E%0A%20%20%20%20%3Cstop%20stop-color%3D%22%232007c8%22%2F%3E%3Cstop%20offset%3D%22.27%22%20stop-color%3D%22%230037f4%22%2F%3E%3Cstop%20offset%3D%22.65%22%20stop-color%3D%22%230485ff%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%2360f5fc%22%2F%3E%0A%20%20%3C%2FlinearGradient%3E%0A%20%20%3ClinearGradient%20id%3D%22spark%22%20x1%3D%22.6%22%20y1%3D%22.25%22%20x2%3D%22.35%22%20y2%3D%22.88%22%3E%0A%20%20%20%20%3Cstop%20stop-color%3D%22%2306e5ff%22%2F%3E%3Cstop%20offset%3D%22.43%22%20stop-color%3D%22%230095fe%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%230022e3%22%2F%3E%0A%20%20%3C%2FlinearGradient%3E%0A%20%20%3Csymbol%20id%3D%22centaurus%22%20viewBox%3D%220%200%2080%2080%22%3E%0A%20%20%20%20%3Cpath%20fill%3D%22url(%23core)%22%20d%3D%22M8%2053C6.1%2040%2017%2030%2034%2023.9C19%2032%2016%2054%2037%2062C26%2061%2014%2058%208%2053Z%22%2F%3E%0A%20%20%20%20%3Cpath%20fill%3D%22url(%23arc)%22%20d%3D%22M8%2053C3%2039%208%2026%2019%2015C33%201%2053%201%2065%2014C67%2016%2070%2019.5%2069.7%2020.8Q69.3%2022.2%2064.6%2024.8Q63.5%2025.5%2062.5%2024.7C55%2018.8%2044%2017.5%2033.5%2024.4C17%2033%207%2044%208%2053Z%22%2F%3E%0A%20%20%20%20%3Cpath%20fill%3D%22url(%23turn)%22%20d%3D%22M8.4%2048.8C19%2062%2053%2072%2074.8%2046.5C70.2%2064.6%2054.7%2077.8%2036%2074.7C20%2072%205.9%2059.8%208.4%2048.8Z%22%2F%3E%0A%20%20%20%20%3Cpath%20fill%3D%22%23b4ebff%22%20opacity%3D%22.29%22%20d%3D%22M8.4%2048.8C19%2062%2053%2072%2074.8%2046.5C53%2072.7%2018.6%2062.4%208.4%2049.3Z%22%2F%3E%0A%20%20%20%20%3Cpath%20fill%3D%22url(%23spark)%22%20d%3D%22M52.7%2027.2L55.6%2036.7L65.4%2039.7L55.6%2042.7L52.7%2052.2L49.7%2042.7L40%2039.7L49.7%2036.7Z%22%2F%3E%0A%20%20%3C%2Fsymbol%3E%0A%20%20%3C%2Fdefs%3E%0A%20%20%3Cuse%20href%3D%22%23centaurus%22%2F%3E%0A%3C%2Fsvg%3E"> Centaurus <small class="running">正在核对补丁 v2</small></div>
+        <p data-reply="goal">我把单价提成了常量，只改动了 <a href="#file"><code>price.ts</code></a>。结算函数保持原样。下面是相对原文件的改动。</p>
+        <section class="block" aria-label="候选改动">
+          <header class="row"><b>price.ts</b><small>补丁 v2</small><a class="end" href="#diff">与 v1 对比</a></header>
+          <pre class="diff"><span class="plus">+ const UNIT_PRICE = 3;</span><span class="line">  export function unitPrice() {</span><span class="minus">-   return 2;</span><span class="plus">+   return UNIT_PRICE;</span><span class="line">  }</span></pre>
+          <footer>函数未验证 · 工程未运行 · 未写回</footer>
+        </section>
+        <section class="only-sent summary" aria-live="polite">
+          <b class="subject">结算边界 · 收到 1 条建议，待决定</b>
+          <p>建议补测购买数量为 0 时总价为 0。</p>
+          <a href="#review">核对来源与目标</a>
+        </section>
+        <ul class="workflow">
+          <li>已生成候选补丁 <small>1 个文件</small></li>
+          <li>已核对结算函数未改动 <a href="#checkout">查看原文</a></li>
+          <li>待验证买两件时总价为 6 <a href="#detail">查看验收条件</a></li>
+        </ul>
+        <div class="summary before-send">
+          <b>分支「结算边界」</b>　<span class="before-sync">仍在查看补丁 v1</span><span class="after-sync">已同步至补丁 v2</span>
+          <div>讨论内容只在分支中可见。<a href="#fork">查看讨论</a></div>
+        </div>
+        <section class="followup stack">
+          <div class="bubble" data-turn="scope">这次改动涉及哪些文件？</div>
+          <div class="who">Centaurus</div>
+          <p data-reply="scope">只改了 <code>price.ts</code>。它负责提供单价。结算函数仍从这里读取单价，再按数量计算金额。</p>
+          <div class="row"><a href="#file">查看单价原文</a><a href="#checkout">查看结算函数</a></div>
+        </section>
+        <section class="followup stack">
+          <div class="bubble" data-turn="versions">两版补丁都把单价改成了 3，差别在哪？</div>
+          <div class="who">Centaurus</div>
+          <p data-reply="versions">v1 直接返回 3，v2 把 3 提取为常量 <code>UNIT_PRICE</code>。两版表达的价格相同，v2 更容易看出这个数值的用途。</p>
+          <a href="#diff">逐行对比 v1 和 v2</a>
+        </section>
+        <section class="followup stack">
+          <div class="bubble" data-turn="amount">买两件的总价怎么算？</div>
+          <div class="who">Centaurus</div>
+          <p data-reply="amount">按新单价计算，3 × 2 = 6。这是折扣前的商品合计。最终应付金额还要看这笔订单是否触发折扣。</p>
+          <div class="block">
+            <header>购买两件 · 手算示例</header>
+            <footer>修改前　2 × 2 = 4<br>修改后　3 × 2 = 6</footer>
+          </div>
+        </section>
+        <section class="followup stack">
+          <div class="bubble" data-turn="evidence">能据此认定测试通过了吗？</div>
+          <div class="who">Centaurus</div>
+          <p data-reply="evidence">还不能。手算只能说明预期结果，仍要验证结算函数对这笔订单的实际返回值。当前示例没有运行记录。</p>
+          <a href="#detail">查看验收条件</a>
+        </section>
+        <section class="followup stack">
+          <div class="bubble" data-turn="input">还需要我提供什么资料？</div>
+          <div class="who">Centaurus</div>
+          <p data-reply="input">需要当前活动的折扣规则，或一份明确不参加活动的示例订单。这样才能判断结算后的总价是否也应为 6。</p>
+        </section>
+        <section class="followup stack">
+          <div class="bubble" data-turn="writeback">原文件已经改了吗？</div>
+          <div class="who">Centaurus</div>
+          <p data-reply="writeback">原文件仍保留单价 2。单价 3 只存在于候选补丁里。查看补丁和讨论改动都不会写回项目。</p>
+          <a href="#file">查看原始版本</a>
+        </section>
+      </article>
+    </div>
+    <footer class="main-bottom row">
+      <span>主任务<span class="mode"> · 本机模型</span></span>
+      <a class="end" href="#detail">详情</a>
+      <a href="#fork" class="button">在分支中讨论</a>
+    </footer>
+  </main>
+
+  <section id="independent" aria-label="独立会话">
+    <header>
+      <small>个人工作区 · 极光商城</small>
+      <select class="session-select" aria-label="切换独立会话"></select>
+      <button class="plain end" type="button" data-return>返回主任务</button>
+    </header>
+    <div class="scroll">
+      <article class="paper stack">
+        <h1 id="independent-title" tabindex="-1"></h1>
+        <div class="row"><span class="pill">独立会话</span><small id="origin"></small></div>
+        <div id="seed" class="stack"></div>
+        <p class="hint">与原任务分开保存。后续消息不会自动同步，开始执行前需单独确认模型、预算与授权。</p>
+      </article>
+    </div>
+    <footer class="paper" id="chat-composer">
+      <label for="chat-input">独立会话草稿</label>
+      <textarea id="chat-input" class="gap-sm" rows="3" placeholder="从这里继续讨论…" autocomplete="off"></textarea>
+      <div class="row gap-sm"><small>仅在本页保留 · 未发送</small></div>
+    </footer>
+  </section>
+
+  <aside class="panel" id="right-pane" aria-label="调整商品单价 · 工作面板">
+    <div class="splitter" role="separator" tabindex="0" aria-controls="right-pane" aria-label="调整右侧栏宽度" aria-orientation="vertical" aria-valuemin="360" aria-valuemax="860" aria-valuenow="440" title="拖动调整宽度 · 双击恢复默认"><span class="width-hint" aria-hidden="true"></span></div>
+    <div class="tabbar">
+      <div class="tabs" role="tablist" aria-label="任务标签页"></div>
+      <div class="tools">
+        <button type="button" class="icon" data-tool="new" aria-label="新建标签页" title="新建标签页"></button>
+      </div>
+      <div class="tools trailing">
+        <button type="button" class="icon" data-tool="all" aria-label="所有标签页" aria-expanded="false" aria-controls="switcher" title="所有标签页与最近关闭"></button>
+        <button type="button" class="icon" data-tool="fold" aria-label="收起右栏，返回主任务" title="收起右栏，返回主任务"></button>
+      </div>
+    </div>
+    <div class="switcher" id="switcher" role="region" aria-label="管理标签页" hidden></div>
+    <div class="webtools" aria-label="离线网页导航" hidden>
+      <button type="button" class="icon" data-tool="back" aria-label="后退" title="后退"></button>
+      <button type="button" class="icon" data-tool="forward" aria-label="前进" title="前进"></button>
+      <div class="address" dir="ltr"></div><small>离线</small>
+    </div>
+
+    <section class="scroll" id="start" tabindex="-1">
+      <h2>新标签页</h2>
+      <p class="meta gap-sm">调整商品单价 · 从当前任务打开</p>
+      <div class="startgroup" id="recent"></div>
+      <div id="choices"></div>
+    </section>
+
+    <section class="scroll" id="discount" tabindex="-1">
+      <h2>折扣说明</h2>
+      <p class="meta gap-sm">商城文档 · 离线示例</p>
+      <article class="source gap">
+        <h3>折扣从哪一件开始计算？</h3>
+        <p class="gap-sm">先计算未打折的商品合计，再按活动规则判断是否满足门槛。达到门槛时应用折扣，少一件时按原价结算。</p>
+        <p class="gap-sm">请核对当前活动配置。此处没有列出实际门槛与折扣值。</p>
+      </article>
+      <div class="row action gap"><a href="#web" data-browse>查看价格规则</a><a href="#audit">在分支中核对</a></div>
+    </section>
+
+    <section class="scroll" id="audit" tabindex="-1">
+      <header class="row"><h2>折扣门槛</h2><span class="pill">只读咨询</span></header>
+      <p class="meta gap-sm">来自「调整商品单价」 · 补丁 v2</p>
+      <div class="bubble gap">折扣门槛该怎么测？</div>
+      <div class="who">Centaurus <small>基于补丁 v2 · 本机模型</small></div>
+      <p class="answer gap-sm">先找到活动配置，再挑三个购买数量，分别比门槛少一件、刚好达到和多一件。每次核对商品合计和折后总价。</p>
+      <div class="row gap"><a href="#discount">查阅折扣说明</a><a href="#checkout">查看结算函数</a></div>
+      <div class="action gap">
+        <label for="audit-draft">分支草稿 · 仅在本页保留</label>
+        <textarea class="draft gap-sm" id="audit-draft" placeholder="写下追问，切换标签后可继续编辑" rows="3"></textarea>
+        <p class="meta">离线演示不会发送消息。</p>
+      </div>
+    </section>
+
+    <section class="scroll" id="fork" tabindex="-1">
+      <header class="row"><h2>结算边界</h2><span class="pill">只读咨询</span></header>
+      <p class="meta gap-sm">来自「调整商品单价」 · 仅本分支可见</p>
+      <details class="alert gap before-sync">
+        <summary>主任务 v2 · 分支 v1　核对差异</summary>
+        <p>单价仍为 3，v2 用常量替代了直接返回的数值。结算函数和验收条件均未变。</p>
+        <div class="row"><a href="#diff">对比补丁</a>
+          <label class="button end"><input class="step" type="checkbox" id="synced">同步至 v2</label>
+        </div>
+      </details>
+      <div class="after-sync done gap">已同步至 v2。下轮提问使用新版本，旧回答仍保留 v1 标记。</div>
+      <div class="bubble gap">只测两件，会漏掉什么？</div>
+      <div class="who">Centaurus <small>基于补丁 v1 · 本机模型</small></div>
+      <p class="answer gap-sm">买两件能验证新单价，也可能漏掉两个边界。建议把它们分开核对。</p>
+      <p class="answer gap-sm"><b>购买数量为 0。</b> 先确认空购物车的总价为 0，防止结算时默认计入一件。</p>
+      <p class="answer gap-sm"><b>折扣门槛。</b> 核对刚好达到门槛和差一件时的金额，确认折扣仍按原规则生效。</p>
+      <div class="row gap"><a href="#checkout">查看结算函数</a><a href="#web">查阅价格规则</a></div>
+      <div class="only-clip summary gap">
+        <b>分支草稿 · 网页摘录，未发送</b>
+        <p>购物车为空时，商品合计应为 0。</p>
+        <a href="#web">查看示例来源</a>
+      </div>
+      <div class="action gap before-send">
+        <div class="meta">仅选中第一条建议。回传前可核对范围。</div>
+        <a href="#review" class="button gap-sm">预览回传给主任务的内容</a>
+      </div>
+      <div class="only-sent done gap">已送达 1 条建议，等待用户决定。<a href="#review">查看回执</a></div>
+    </section>
+
+    <section class="scroll" id="review" tabindex="-1">
+      <a href="#fork">‹ 返回结算边界</a>
+      <h2 class="gap before-send">预览回传</h2>
+      <h2 class="gap only-sent">回传回执</h2>
+      <ul class="refs">
+        <li><span class="key">收件人</span>调整商品单价 · 补丁 v2</li>
+        <li><span class="key">来源</span>结算边界 · 补丁 v1 的回答</li>
+        <li><span class="key">可见范围</span>个人工作区 · 极光商城 · 仅本机</li>
+      </ul>
+      <h3 class="gap">仅回传以下文字</h3>
+      <blockquote class="review-text gap-sm">建议补测购买数量为 0 时总价为 0。</blockquote>
+      <p class="compact gap">不附带完整对话、第二条建议、网页摘录或文件。送达后，原计划和验收条件保持不变。</p>
+      <div class="alert before-sync gap">
+        <b>两个版本还没核对</b>
+        <p>回到分支，展开版本提示并同步到 v2。同步只更新下一轮所用的上下文。</p>
+        <a href="#fork">返回核对版本</a>
+      </div>
+      <div class="review-ok gap">
+        <div class="before-send">
+          <p class="compact">已核对 v1 与 v2 的差异。这条建议仍标注原始来源，不能作为 v2 通过的依据。</p>
+          <label class="button gap"><input class="step" type="checkbox" id="sent">回传 1 条建议给主任务</label>
+        </div>
+        <div class="done only-sent">
+          <b>已送达 · 尚未采纳</b>
+          <p>主任务收到 1 条建议。只有确认修订后，才会新增验收条件。本演示到此结束。</p>
+          <a href="#main">查看主任务</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="scroll" id="web" tabindex="-1">
+      <header class="row"><h2>商城价格规则</h2><small class="end">离线示例</small></header>
+      <p class="meta gap-sm">示例页面未联网 · 页面内容尚未交给模型</p>
+      <article class="source gap">
+        <h3>购物车与商品合计</h3>
+        <p class="gap-sm">购物车展示每一项商品的单价与购买数量。<mark class="excerpt">购物车为空时，商品合计应为 0。</mark>有商品时，先按单价和数量计算，再应用已有的折扣规则。</p>
+      </article>
+      <a href="#discount" data-browse>下一篇 · 折扣说明 →</a>
+      <div class="action gap">
+        <b>选区预览</b>
+        <blockquote class="gap-sm">购物车为空时，商品合计应为 0。</blockquote>
+        <p class="compact gap-sm">目标为分支「结算边界」。只加入本地草稿。发送给模型、保存快照均需另行确认。Agent 操作网页尚未开放。</p>
+        <label class="button gap before-clip"><input class="step" type="checkbox" id="clipped">将选区加入分支草稿</label>
+        <div class="done gap only-clip">已加入草稿，尚未发送。<a href="#fork">回到分支查看</a></div>
+      </div>
+    </section>
+
+    <section class="scroll" id="file" tabindex="-1">
+      <h2>price.ts</h2>
+      <p class="meta gap-sm">补丁生成前 · 已选快照 · 只读</p>
+      <div class="source gap">
+        <h3>文件版本 4</h3>
+        <pre class="gap-sm">export function unitPrice() {
+  return 2;
+}</pre>
+      </div>
+      <div class="row action gap"><a href="#checkout">查看 checkout.ts</a><a href="#diff">对比两个补丁</a></div>
+    </section>
+
+    <section class="scroll" id="checkout" tabindex="-1">
+      <h2>checkout.ts</h2>
+      <p class="meta gap-sm">补丁生成前 · 已选快照 · 只读</p>
+      <div class="source gap">
+        <h3>文件版本 7</h3>
+        <pre class="gap-sm">export function total(count: number) {
+  const amount = unitPrice() * count;
+  return applyDiscount(amount, count);
+}</pre>
+      </div>
+      <p class="compact">本例只展示结算函数片段。缺少折扣函数的实现和运行结果，无法判断折扣门槛是否正确。</p>
+      <div class="row action gap"><a href="#diff">对比两个补丁</a><a href="#fork">回到分支</a></div>
+    </section>
+
+    <section class="scroll" id="diff" tabindex="-1">
+      <h2>对比候选补丁</h2>
+      <p class="meta gap-sm">v1 → v2 · 仅 price.ts 有变化</p>
+      <article class="block gap">
+        <header>price.ts</header>
+        <pre class="diff"><span class="plus">+ const UNIT_PRICE = 3;</span><span class="line">  export function unitPrice() {</span><span class="minus">-   return 3;</span><span class="plus">+   return UNIT_PRICE;</span><span class="line">  }</span></pre>
+        <footer>与主栏的原文件对比使用不同基准。</footer>
+      </article>
+      <p class="gap">两版都把单价设为 3。v2 把数值移到常量。结算函数与验收条件没有变化。</p>
+      <p class="meta gap-sm">查看差异不会同步分支，也不会确认验收。</p>
+      <div class="row action gap"><a href="#file">查看原文件</a><a href="#fork" class="end">返回分支核对</a></div>
+    </section>
+
+    <section class="scroll" id="detail" tabindex="-1">
+      <h2>调整商品单价</h2>
+      <p class="meta gap-sm">主任务 · 补丁 v2 · 验收条件第 1 版</p>
+      <h3 class="gap">原定验收条件</h3>
+      <ul class="refs">
+        <li><span class="key">已核对</span>候选单价为 3</li>
+        <li><span class="key">待验证</span>购买两件的总价为 6</li>
+        <li><span class="key">已核对</span>结算函数未改动</li>
+      </ul>
+      <div class="only-sent summary gap">收到补测建议，尚未纳入验收条件。<a href="#review">查看回执</a></div>
+      <h3 class="gap">分工与预算</h3>
+      <p class="compact gap-sm">主任务负责候选补丁和验证。咨询分支仅能阅读选定快照，共用主任务的调用预算。演示不消耗额度。</p>
+      <h3 class="gap">执行范围</h3>
+      <p class="compact gap-sm">仅本机。未验证函数，未运行工程，未写回原文件。分支不能批准以上操作。</p>
+      <div class="row action gap"><a href="#fork">结算边界</a><a href="#main" class="end">回到主任务</a></div>
+    </section>
+    <footer class="foot"><span>离线演示 · 不联网、不执行</span><button class="reset" type="reset">重置演示</button></footer>
+  </aside>
+</form>
+<dialog id="detach" aria-labelledby="detach-heading" aria-describedby="detach-source">
+  <form id="detach-form" autocomplete="off">
+    <h2 id="detach-heading">新建独立会话</h2>
+    <p class="meta gap-sm" id="detach-source"></p>
+    <label class="gap" for="chat-title">会话名称</label>
+    <input id="chat-title" class="gap-sm" maxlength="64" required>
+    <label class="gap"><input type="checkbox" id="include-source" checked><span id="source-label"></span></label>
+    <div class="preview gap-sm" id="source-preview"></div>
+    <div id="draft-row" class="gap" hidden>
+      <label><input type="checkbox" id="include-draft">同时复制这份未发送草稿</label>
+      <div class="preview gap-sm" id="draft-preview"></div>
+    </div>
+    <p class="meta gap" id="detach-note"></p>
+    <footer class="gap"><button type="button" class="plain" id="cancel-detach">取消</button><button type="submit" class="primary" id="create-chat">创建独立会话</button></footer>
+  </form>
+</dialog>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const app = $('.app'), strip = $('.tabs'), popup = $('#switcher');
+const allButton = $('[data-tool="all"]'), narrow = matchMedia('(max-width:1000px)');
+const glyphs = {
+  bookmarkGlyph:'M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z',
+  chat:'M3 4h18v13H9l-5 4v-4H3z', detach:'M12 4H4v16h16v-8M10 14 21 3M14 3h7v7',
+  fork:'M6 4v11m0-3c7 0 12-2 12-5 M3 18a3 3 0 1 0 6 0 3 3 0 1 0-6 0 M15 4a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
+  file:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M8 13h8m-8 4h6',
+  web:'M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0 M2 12h20 M12 2a16 16 0 0 0 0 20 16 16 0 0 0 0-20Z',
+  change:'M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z M9 9h6m-3-3v6m-3 4h6',
+  detail:'M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1',
+  new:'M5 12h14M12 5v14', all:'m6 9 6 6 6-6', close:'M6 6l12 12M6 18 18 6',
+  fold:'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM15 4v16',
+  back:'m11 5-7 7 7 7M5 12h15', forward:'m13 5 7 7-7 7M4 12h15',
+  pin:'M14 3l7 7-2 1-3 1-3 5-6-6 5-3 1-3 1-2zm-4 11-7 7',
+  unpin:'M14 3l7 7-2 1-3 1-1 2M13 17l-6-6 3-2m0 5-7 7M3 3l18 18',
+  restore:'M3 5v6h6M3 11a9 9 0 1 1 2 7M12 7v5l4 2'
+};
+function icon(key) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns,'svg'), path = document.createElementNS(ns,'path');
+  svg.setAttribute('viewBox','0 0 24 24');
+  svg.setAttribute('aria-hidden','true');
+  svg.classList.add(key);
+  path.setAttribute('d',glyphs[key]);
+  svg.append(path);
+  return svg;
+}
+function node(tag, cls, text) {
+  const el = document.createElement(tag);
+  el.className = cls;
+  if (text) el.textContent = text;
+  return el;
+}
+function button(cls, glyph, label, action, caption) {
+  const el = node('button',cls);
+  el.type = 'button';
+  el.title = label;
+  el.setAttribute('aria-label',label);
+  el.append(icon(glyph));
+  if (caption) el.append(node('span','',caption));
+  el.addEventListener('click',action);
+  return el;
+}
+const catalog = {
+  fork:['结算边界','fork'], audit:['折扣门槛','fork'],
+  web:['价格规则','web','pricing'], discount:['折扣说明','web','discounts'],
+  file:['price.ts','file'], checkout:['checkout.ts','file'],
+  diff:['v1 → v2','change'], detail:['任务详情','detail'],
+  start:['新标签页','new']
+};
+const kinds = {fork:'分支',web:'网页',file:'文件',change:'差异',detail:'任务',new:'新建'};
+const root = key => key === 'review' ? 'fork' : key;
+const info = tab => catalog[root(tab.page)];
+let tabs = [], recent = [], current, next = 0, drag, ready = false;
+function make(page) {
+  return {id:++next, page, pinned:false, visits:[page], index:0, offsets:{}};
+}
+function save() {
+  if (current && $('.panel').offsetWidth) current.offsets[current.page] = $('#'+current.page).scrollTop;
+}
+function hideList() {
+  popup.hidden = true;
+  allButton.setAttribute('aria-expanded','false');
+}
+function openPanel() {
+  app.classList.remove('folded');
+  app.classList.add('expanded');
+}
+function toMain(fold) {
+  hideList();
+  save();
+  app.classList.remove('expanded');
+  if (fold && !narrow.matches) app.classList.add('folded');
+  $(fold ? '.open-panel' : '#main').focus({preventScroll:true});
+}
+function select(t) {
+  save();
+  current = t;
+  openPanel();
+  render();
+}
+function visit(page, fromLauncher = false) {
+  if (page === 'main') return toMain(false);
+  if (!catalog[root(page)]) return;
+  save();
+  const replace = fromLauncher && current.page === 'start';
+  let t = page === 'start' ? null : tabs.find(x=>root(x.page) === root(page));
+  if (t) {
+    if (replace) tabs.splice(tabs.indexOf(current),1);
+    t.page = page;
+  } else {
+    t = make(page);
+    if (replace) tabs.splice(tabs.indexOf(current),1,t);
+    else tabs.push(t);
+  }
+  current = t;
+  openPanel();
+  render();
+}
+function close(t) {
+  if (t.pinned || !tabs.includes(t)) return;
+  save();
+  const i = tabs.indexOf(t);
+  tabs.splice(i,1);
+  if (t.page !== 'start') {
+    recent = [t,...recent.filter(x=>root(x.page)!==root(t.page))].slice(0,8);
+  }
+  if (!tabs.length) tabs.push(make('start'));
+  if (current === t) current = tabs[Math.min(i,tabs.length-1)];
+  render();
+}
+function restore(t) {
+  save();
+  if (current.page === 'start') tabs.splice(tabs.indexOf(current),1);
+  recent = recent.filter(x=>x!==t);
+  current = t;
+  tabs.push(t);
+  render();
+}
+function pin(t) {
+  tabs.splice(tabs.indexOf(t),1);
+  t.pinned = !t.pinned;
+  tabs.splice(tabs.filter(x=>x.pinned).length,0,t);
+  drawStrip();
+  showList();
+}
+function shift(t,target) {
+  if (!target || t===target || t.pinned!==target.pinned) return;
+  const idx = tabs.indexOf(target);
+  tabs.splice(tabs.indexOf(t),1);
+  tabs.splice(idx,0,t);
+  drawStrip();
+}
+function drawStrip() {
+  strip.replaceChildren();
+  for (const t of tabs) {
+    const [title,kind] = info(t);
+    const selected = t === current;
+    const wrap = node('div','tab'+(selected?' selected':'')+(t.pinned?' pinned':''));
+    wrap.setAttribute('role','presentation');
+    const caption = (t.pinned?'已固定 · ':'')+kinds[kind]+' · '+title;
+    const pick = button('pick',kind,caption,()=>select(t),title);
+    pick.id = 'tab-'+t.id;
+    pick.setAttribute('role','tab');
+    pick.setAttribute('aria-selected',String(selected));
+    if (selected) pick.setAttribute('aria-controls',t.page);
+    pick.tabIndex = selected?0:-1;
+    pick.draggable = true;
+    if (t.page!=='start') {
+      pick.title += ' · 拖到左栏创建独立会话';
+      pick.setAttribute('aria-keyshortcuts','Shift+Enter');
+    }
+    pick.addEventListener('keydown',e=>{
+      if (e.isComposing) return;
+      if (e.shiftKey && e.key==='Enter' && t.page!=='start') { e.preventDefault(); preview(t); return; }
+      let i = tabs.indexOf(t);
+      if (e.key==='Delete' && !t.pinned) { e.preventDefault(); close(t); return; }
+      if (e.key==='ArrowRight' || e.key==='ArrowLeft') {
+        const dest = i+(e.key==='ArrowRight'?1:-1);
+        if (e.shiftKey) {e.preventDefault(); shift(t,tabs[dest]); return;}
+        i = (dest+tabs.length)%tabs.length;
+      } else if (e.key==='Home') i = 0;
+      else if (e.key==='End') i = tabs.length-1;
+      else return;
+      e.preventDefault();
+      select(tabs[i]);
+    });
+    pick.addEventListener('dragstart',e=>{
+      drag = t;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('application/x-centaurus-view','1');
+      if (t.page!=='start') requestAnimationFrame(()=>{if (drag===t) app.classList.add('moving');});
+    });
+    pick.addEventListener('dragend',cleanDrag);
+    wrap.addEventListener('dragover',e=>{
+      if (!drag || drag===t || drag.pinned!==t.pinned) return;
+      e.preventDefault();
+      wrap.dataset.drop = tabs.indexOf(t)>tabs.indexOf(drag)?'end':'start';
+    });
+    wrap.addEventListener('dragleave',()=>delete wrap.dataset.drop);
+    wrap.addEventListener('drop',e=>{
+      e.preventDefault();
+      if (drag) shift(drag,t);
+      cleanDrag();
+    });
+    wrap.addEventListener('auxclick',e=>{if (e.button===1) close(t);});
+    wrap.addEventListener('mousedown',e=>{if (e.button===1)e.preventDefault();});
+    const x = button('close','close','关闭 '+title,()=>close(t));
+    x.tabIndex = -1;
+    wrap.append(pick,x);
+    strip.append(wrap);
+  }
+  const selected = $('.tab.selected');
+  if (!selected.offsetWidth) return;
+  if (ready) selected.querySelector('[role="tab"]').focus({preventScroll:true});
+  selected.scrollIntoView({block:'nearest',inline:'nearest'});
+}
+function fillRecent(host) {
+  host.replaceChildren();
+  host.hidden = !recent.length;
+  if (!recent.length) return;
+  host.append(node('h3','','最近关闭'));
+  for (const t of recent) {
+    const [title,kind] = info(t);
+    const reopen = button('shortcut','restore','恢复 '+title,()=>restore(t),title);
+    reopen.append(node('small','',kinds[kind]));
+    host.append(reopen);
+  }
+}
+function showList() {
+  popup.replaceChildren(node('h3','','已打开 · '+tabs.length));
+  for (const t of tabs) {
+    const [title,kind] = info(t);
+    const row = node('div','switchrow'+(current===t?' active':''));
+    row.append(button('pick',kind,'切换到 '+title,()=>select(t),title));
+    if (t.page!=='start') row.append(button('icon','detach','转为独立会话 '+title,()=>preview(t)));
+    if (t.page!=='start') row.append(button('icon',t.pinned?'unpin':'pin',(t.pinned?'取消固定 ':'固定 ')+title,()=>pin(t)));
+    if (!t.pinned) row.append(button('icon','close','关闭 '+title,()=>close(t)));
+    popup.append(row);
+  }
+  if (recent.length) {
+    const history = node('div','');
+    fillRecent(history);
+    popup.append(document.createElement('hr'),history);
+  }
+  popup.hidden = false;
+  allButton.setAttribute('aria-expanded','true');
+  $('.switchrow.active .pick').focus();
+}
+function launchChoices() {
+  const host = $('#choices');
+  host.replaceChildren();
+  for (const [title,pages] of [['分支会话',['fork','audit']],['示例网页',['web','discount']],['文件与任务',['file','checkout','diff','detail']]]) {
+    const group = node('div','startgroup');
+    group.append(node('h3','',title));
+    for (const page of pages) {
+      const [name,kind] = catalog[page];
+      const b = button('shortcut',kind,'打开 '+name,()=>visit(page,true),name);
+      if (tabs.some(t=>root(t.page)===page)) b.append(node('small','','已打开'));
+      group.append(b);
+    }
+    host.append(group);
+  }
+  fillRecent($('#recent'));
+}
+function render() {
+  hideList();
+  const page = current.page;
+  recent = recent.filter(t=>!tabs.some(x=>root(x.page)===root(t.page)));
+  if (page==='start') launchChoices();
+  for (const panel of document.querySelectorAll('.panel>.scroll')) {
+    panel.removeAttribute('role');
+    panel.removeAttribute('aria-labelledby');
+  }
+  const content = $('#'+page);
+  content.setAttribute('role','tabpanel');
+  content.setAttribute('aria-labelledby','tab-'+current.id);
+  content.tabIndex = 0;
+  const web = info(current)[1]==='web';
+  $('.webtools').hidden = !web;
+  if (web) {
+    $('.address').textContent = 'docs.example.invalid/'+info(current)[2];
+    $('[data-tool="back"]').disabled = current.index===0;
+    $('[data-tool="forward"]').disabled = current.index===current.visits.length-1;
+  }
+  drawStrip();
+  content.scrollTop = current.offsets[page] || 0;
+}
+function browse(target) {
+  save();
+  if (typeof target==='number') current.index += target;
+  else {
+    current.visits.splice(current.index+1,Infinity,target);
+    current.index++;
+  }
+  current.page = current.visits[current.index];
+  render();
+}
+const tools = {
+  new:()=>visit('start'), all:()=>popup.hidden?showList():hideList(),
+  fold:()=>toMain(true), back:()=>browse(-1), forward:()=>browse(1)
+};
+for (const b of document.querySelectorAll('[data-tool]')) {
+  b.append(icon(b.dataset.tool));
+  b.addEventListener('click',tools[b.dataset.tool]);
+}
+strip.addEventListener('wheel',e=>{
+  if (e.ctrlKey || Math.abs(e.deltaX)>Math.abs(e.deltaY) || strip.scrollWidth<=strip.clientWidth) return;
+  strip.scrollLeft += e.deltaY;
+  e.preventDefault();
+},{passive:false});
+document.addEventListener('click',e=>{
+  const a = e.target.closest('a[href^="#"]');
+  if (!a) return;
+  e.preventDefault();
+  leaveChat();
+  const target = a.hash.slice(1);
+  if (a.classList.contains('open-panel')) select(current);
+  else if (a.hasAttribute('data-browse')) browse(target);
+  else visit(target);
+});
+document.addEventListener('pointerdown',e=>{
+  if (!popup.contains(e.target) && !allButton.contains(e.target)) hideList();
+});
+document.addEventListener('focusin',e=>{
+  if (!popup.hidden && !popup.contains(e.target) && !allButton.contains(e.target)) hideList();
+});
+document.addEventListener('keydown',e=>{
+  if (e.isComposing || e.key!=='Escape') return;
+  if (detach.open) return;
+  if (activePeek) {activePeek(true); return;}
+  if (sizing) {finishSize(true); return;}
+  if (!popup.hidden) {hideList(); allButton.focus();}
+  else if (narrow.matches && app.classList.contains('expanded')) toMain(true);
+});
+const split = $('.splitter'), panel = $('.panel'), rail = $('.rail');
+let sizing;
+function limits() {
+  const left = parseInt(getComputedStyle(app).getPropertyValue('--left-column'),10);
+  return {min:360,max:Math.max(360,Math.min(860,app.clientWidth-left-520))};
+}
+function measure() {
+  if (narrow.matches || !panel.offsetWidth) return;
+  const width = panel.offsetWidth, {max} = limits();
+  split.setAttribute('aria-valuemax',max);
+  split.setAttribute('aria-valuenow',width);
+  split.setAttribute('aria-valuetext',width+' 像素');
+  $('.width-hint').textContent = width+' px';
+  $('.tab.selected')?.scrollIntoView({block:'nearest',inline:'nearest'});
+}
+function setWidth(px) {
+  const {min,max} = limits();
+  if (px==null) app.style.removeProperty('--pane-width');
+  else app.style.setProperty('--pane-width',Math.min(max,Math.max(min,Math.round(px)))+'px');
+  measure();
+}
+function finishSize(cancel) {
+  if (!sizing) return;
+  const {pointer,previous} = sizing;
+  sizing = null;
+  split.classList.remove('resizing');
+  if (split.hasPointerCapture(pointer)) split.releasePointerCapture(pointer);
+  if (cancel) setWidth(previous);
+}
+split.addEventListener('pointerdown',e=>{
+  if (e.button!==0 || !e.isPrimary) return;
+  hideList();
+  split.setPointerCapture(e.pointerId);
+  split.classList.add('resizing');
+  sizing = {pointer:e.pointerId,x:e.clientX,width:panel.offsetWidth,previous:parseFloat(app.style.getPropertyValue('--pane-width'))||null};
+});
+split.addEventListener('pointermove',e=>{
+  if (sizing?.pointer===e.pointerId) setWidth(sizing.width+sizing.x-e.clientX);
+});
+for (const event of ['pointerup','lostpointercapture','pointercancel']) {
+  split.addEventListener(event,e=>{if (sizing?.pointer===e.pointerId) finishSize(event==='pointercancel');});
+}
+split.addEventListener('dblclick',()=>setWidth(null));
+split.addEventListener('keydown',e=>{
+  if (e.isComposing) return;
+  const {min,max} = limits();
+  const step = e.shiftKey?40:10;
+  const keys = {ArrowLeft:panel.offsetWidth+step,ArrowRight:panel.offsetWidth-step,Home:min,End:max,Enter:null};
+  if (!Object.hasOwn(keys,e.key)) return;
+  e.preventDefault();
+  setWidth(keys[e.key]);
+});
+new ResizeObserver(measure).observe(panel);
+
+const detach = $('#detach'), nameField = $('#chat-title'), chats = [];
+let pending, opened;
+function cleanDrag() {
+  drag = null;
+  app.classList.remove('moving','over-rail');
+  strip.querySelectorAll('[data-drop]').forEach(el=>delete el.dataset.drop);
+}
+rail.addEventListener('dragover',e=>{
+  if (!drag || drag.page==='start') return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  app.classList.add('over-rail');
+});
+rail.addEventListener('dragleave',e=>{
+  if (!rail.contains(e.relatedTarget)) app.classList.remove('over-rail');
+});
+rail.addEventListener('drop',e=>{
+  e.preventDefault();
+  const from = drag;
+  cleanDrag();
+  if (from && from.page!=='start') preview(from);
+});
+function sourceFor(t) {
+  const page = root(t.page);
+  const [title,kind,url] = info(t);
+  const result = {tab:t,page,title,source:kinds[kind]+' · '+title,question:'',body:'',draft:'',label:'带入来源引用'};
+  if (kind==='fork') {
+    const view = $('#'+page);
+    result.source += page==='fork'?' · 回答基于 v1':' · 回答基于 v2';
+    result.question = view.querySelector('.bubble').textContent.trim();
+    result.body = Array.from(view.querySelectorAll('.answer'),el=>el.textContent.trim()).join('\n');
+    result.label = '带入这轮已提交的问答';
+    if (page==='audit') result.draft = $('#audit-draft').value;
+    else if ($('#clipped').checked) result.draft = $('#web .excerpt').textContent+'\n来源 · 价格规则（离线摘录）';
+  } else if (kind==='web') {
+    result.label = '仅带入网页来源';
+    result.body = title+' · docs.example.invalid/'+url+'（离线示例）';
+  } else if (kind==='file') {
+    result.body = title+' · '+(page==='file'?'版本 4':'版本 7')+' · 只读引用';
+  } else if (kind==='change') result.body = 'price.ts · 补丁 v1 → v2 · 只读对比';
+  else {
+    result.label = '仅带入已确认的任务目标';
+    result.body = $('#main .bubble').textContent;
+  }
+  return result;
+}
+function preview(t) {
+  if (detach.open || !tabs.includes(t) || t.page==='start') return;
+  hideList();
+  pending = sourceFor(t);
+  const {title,source,question,body,draft,label} = pending;
+  let candidate = title, n = 2;
+  while (chats.some(c=>c.name===candidate)) candidate = title+' ('+(n++)+')';
+  nameField.value = candidate;
+  $('#create-chat').disabled = false;
+  $('#detach-source').textContent = '极光商城 / '+source;
+  $('#include-source').checked = true;
+  $('#source-label').textContent = label;
+  $('#source-preview').scrollTop = 0;
+  $('#source-preview').textContent = [question,body].filter(Boolean).join('\n\n');
+  $('#draft-row').hidden = !draft.trim();
+  $('#include-draft').checked = false;
+  $('#draft-preview').textContent = draft;
+  $('#detach-note').textContent = (t.pinned?'保留已固定的原标签。':'创建成功后关闭这个标签，可从最近关闭中找回。')+'原任务与历史保留。新会话不继承执行权限或预算，内容不会自动发送。';
+  detach.showModal();
+  nameField.focus();
+  nameField.select();
+}
+nameField.addEventListener('input',()=>{$('#create-chat').disabled = !nameField.value.trim();});
+$('#cancel-detach').addEventListener('click',()=>detach.close());
+detach.addEventListener('close',()=>{
+  pending = null;
+  $('#source-preview').textContent = '';
+  $('#draft-preview').textContent = '';
+  if (!opened) $('.tab.selected .pick').focus({preventScroll:true});
+});
+function updateList() {
+  const list = $('#sessions');
+  list.replaceChildren();
+  app.classList.toggle('has-chats',!!chats.length);
+  const home = $('.rail [href="#main"]');
+  home.classList.toggle('current',!opened);
+  if (opened) home.removeAttribute('aria-current');
+  else home.setAttribute('aria-current','page');
+  if (chats.length) list.append(node('span','chat-heading','独立会话'));
+  for (const c of chats) {
+    const pick = button(c===opened?'current':'','chat','打开独立会话 '+c.name,()=>showChat(c),c.name);
+    pick.dataset.chat = c.id;
+    if (c===opened) pick.setAttribute('aria-current','page');
+    list.append(pick);
+  }
+  for (const select of document.querySelectorAll('.session-select')) {
+    select.hidden = !chats.length;
+    select.replaceChildren(new Option('调整商品单价','0'));
+    for (const c of chats) select.add(new Option(c.name,String(c.id)));
+    select.value = String(opened?.id||0);
+  }
+}
+function showChat(c) {
+  save();
+  if (opened) opened.scroll = $('#independent .scroll').scrollTop;
+  opened = c;
+  app.classList.add('standalone');
+  updateList();
+  $('#independent-title').textContent = c.name;
+  $('#origin').textContent = '来自 '+c.source;
+  const seed = $('#seed');
+  seed.replaceChildren();
+  if (c.question) seed.append(node('div','bubble',c.question),node('div','who','Centaurus'));
+  seed.append(node('p',c.question?'answer':'summary',c.body||'未带入来源内容。'));
+  chatIndex('independent-'+c.id);
+  $('#chat-input').value = c.draft;
+  $('#independent .scroll').scrollTop = c.scroll;
+  $('#independent-title').focus({preventScroll:true});
+}
+function leaveChat() {
+  if (!opened) return;
+  opened.scroll = $('#independent .scroll').scrollTop;
+  opened = null;
+  app.classList.remove('standalone','expanded');
+  updateList();
+  $('#main').focus({preventScroll:true});
+}
+for (const b of document.querySelectorAll('[data-return]')) b.addEventListener('click',leaveChat);
+for (const sel of document.querySelectorAll('.session-select')) sel.addEventListener('change',()=>{
+  const chat = chats.find(x=>x.id===Number(sel.value));
+  if (chat) showChat(chat); else leaveChat();
+});
+$('#chat-input').addEventListener('input',e=>{if (opened) opened.draft=e.target.value;});
+$('#detach-form').addEventListener('submit',e=>{
+  e.preventDefault();
+  const name = nameField.value.trim();
+  if (!pending || !name || !tabs.includes(pending.tab)) return;
+  const {tab,source,question,body,draft} = pending;
+  const include = $('#include-source').checked;
+  const c = {id:chats.length+1,name,source,scroll:0,question:include?question:'',body:include?body:'',draft:$('#include-draft').checked?draft:''};
+  pending = null;
+  detach.close();
+  chats.unshift(c);
+  if (!tab.pinned) close(tab);
+  showChat(c);
+});
+
+// 只从当前会话的可见问答取预览，书签只保存本页内的轮次键。
+const marks = new Set();
+let activePeek;
+function conversationIndex(view, label) {
+  const nav = node('nav','turn-nav'), lines = node('div','turn-lines');
+  const preview = node('div','turn-preview'), jump = node('button','jump-turn');
+  const title = node('span','turn-title'), snippet = node('span','turn-snippet');
+  const mark = node('button','bookmark');
+  nav.setAttribute('aria-label',label+'轮次导航');
+  jump.type = mark.type = 'button';
+  jump.append(title,snippet);
+  mark.append(icon('bookmarkGlyph'));
+  preview.append(jump,mark);
+  preview.hidden = true;
+  nav.append(lines,preview);
+  view.prepend(nav);
+  let entries = [], showing = -1, selected = -1, hold, fade, clear, touched;
+  const bounds = el=>el.getBoundingClientRect();
+  function refreshMark(i) {
+    const saved = marks.has(entries[i].key);
+    const text = saved?'取消书签':'添加书签';
+    entries[i].tick.classList.toggle('marked',saved);
+    entries[i].tick.setAttribute('aria-label',(saved?'已收藏，':'')+'第 '+(i+1)+' 轮，'+entries[i].q.textContent.trim());
+    if (i!==showing) return;
+    mark.title = text;
+    mark.setAttribute('aria-label',text);
+    mark.setAttribute('aria-pressed',String(saved));
+  }
+  function hide(restore=false) {
+    clearTimeout(fade);
+    if (showing<0) return;
+    const item = entries[showing];
+    if (restore && preview.contains(document.activeElement)) item.tick.focus({preventScroll:true});
+    item.tick.classList.remove('peeking');
+    preview.hidden = true;
+    title.textContent = snippet.textContent = '';
+    showing = -1;
+    if (activePeek===hide) activePeek = null;
+  }
+  function peek(i) {
+    clearTimeout(fade);
+    if (activePeek && activePeek!==hide) activePeek();
+    activePeek = hide;
+    entries[showing]?.tick.classList.remove('peeking');
+    showing = i;
+    const {q,a,tick} = entries[i];
+    tick.classList.add('peeking');
+    title.textContent = q.textContent.trim();
+    snippet.textContent = a.textContent.trim().replace(/\s+/g,' ');
+    jump.setAttribute('aria-label','跳转到第 '+(i+1)+' 轮');
+    refreshMark(i);
+    preview.hidden = false;
+    const center = bounds(tick).top + tick.offsetHeight/2;
+    const top = Math.max(bounds(view).top+5,Math.min(center-preview.offsetHeight/2,bounds(view).bottom-preview.offsetHeight-5));
+    preview.style.top = (top-bounds(nav).top)+'px';
+  }
+  function selectIndex(i) {
+    if (selected===i) return;
+    selected = i;
+    entries.forEach(({tick},n)=>{
+      tick.dataset.near = Math.min(3,Math.abs(n-i));
+      tick.tabIndex = n===i?0:-1;
+      if (n===i) tick.setAttribute('aria-current','location');
+      else tick.removeAttribute('aria-current');
+    });
+    const tick = entries[i].tick;
+    if (tick.offsetTop<lines.scrollTop || tick.offsetTop+tick.offsetHeight>lines.scrollTop+lines.clientHeight)
+      lines.scrollTop = tick.offsetTop - (lines.clientHeight-tick.offsetHeight)/2;
+  }
+  function track() {
+    if (!entries.length || !view.clientHeight) return;
+    if (hold && Math.abs(view.scrollTop-hold.top)<1) return;
+    hold = null;
+    const max = view.scrollHeight-view.clientHeight;
+    const cursor = bounds(view).top + 32 + (view.clientHeight-64)*view.scrollTop/Math.max(1,max);
+    let i = 0;
+    while (i+1<entries.length && bounds(entries[i+1].q).top<=cursor) i++;
+    selectIndex(i);
+  }
+  function locate(i) {
+    hide(true);
+    const {q} = entries[i];
+    const y = i===0?0:view.scrollTop+bounds(q).top-bounds(view).top-22;
+    view.scrollTop = y;
+    hold = {top:view.scrollTop};
+    selectIndex(i);
+    clearTimeout(clear);
+    entries.forEach(x=>x.q.classList.remove('located'));
+    q.classList.add('located');
+    clear = setTimeout(()=>q.classList.remove('located'),1200);
+  }
+  function bind(id) {
+    hide();
+    clearTimeout(clear);
+    hold = null;
+    selected = -1;
+    lines.replaceChildren();
+    entries = Array.from(view.querySelectorAll('.bubble'),q=>{
+      const a = q.dataset.turn?view.querySelector('[data-reply="'+q.dataset.turn+'"]'):view.querySelector('.answer');
+      return {q,a,key:id+'/'+(q.dataset.turn||'first'),tick:node('button','turn-tick')};
+    }).filter(x=>x.a);
+    nav.hidden = !entries.length;
+    entries.forEach(({tick,q},i)=>{
+      q.classList.remove('located');
+      tick.type = 'button';
+      tick.tabIndex = -1;
+      refreshMark(i);
+      tick.addEventListener('pointerenter',e=>{if (e.pointerType!=='touch') peek(i);});
+      tick.addEventListener('pointerdown',e=>{touched=e.pointerType==='touch' && showing!==i;});
+      tick.addEventListener('focus',()=>peek(i));
+      tick.addEventListener('click',e=>{
+        if (touched && e.detail) peek(i); else locate(i);
+        touched = false;
+      });
+      tick.addEventListener('keydown',e=>{
+        const positions = {ArrowUp:i-1,ArrowDown:i+1,Home:0,End:entries.length-1};
+        if (!Object.hasOwn(positions,e.key)) return;
+        e.preventDefault();
+        const to = entries[Math.max(0,Math.min(entries.length-1,positions[e.key]))].tick;
+        entries.forEach(item=>item.tick.tabIndex=item.tick===to?0:-1);
+        to.focus();
+      });
+      lines.append(tick);
+    });
+    track();
+  }
+  jump.addEventListener('click',()=>{if (showing>=0) locate(showing);});
+  mark.addEventListener('click',()=>{
+    if (showing<0) return;
+    const key = entries[showing].key;
+    if (marks.has(key)) marks.delete(key); else marks.add(key);
+    refreshMark(showing);
+  });
+  nav.addEventListener('pointerenter',()=>clearTimeout(fade));
+  nav.addEventListener('pointerleave',e=>{
+    if (e.pointerType!=='touch') fade = setTimeout(()=>hide(),150);
+  });
+  nav.addEventListener('focusout',e=>{if (!nav.contains(e.relatedTarget)) hide();});
+  document.addEventListener('pointerdown',e=>{if (!nav.contains(e.target)) hide();});
+  view.addEventListener('scroll',()=>{hide(); track();},{passive:true});
+  new ResizeObserver(()=>{
+    hide();
+    lines.style.setProperty('--rail-height',Math.max(26,view.clientHeight-16)+'px');
+    track();
+  }).observe(view);
+  return bind;
+}
+const mainIndex = conversationIndex($('#main>.scroll'),'主任务');
+const forkIndex = conversationIndex($('#fork'),'结算边界');
+const auditIndex = conversationIndex($('#audit'),'折扣门槛');
+const chatIndex = conversationIndex($('#independent>.scroll'),'独立会话');
+
+function resetTabs() {
+  marks.clear();
+  $('#main>.scroll').scrollTop = 0;
+  mainIndex('main');
+  forkIndex('fork');
+  auditIndex('audit');
+  next = 0;
+  opened = null;
+  app.classList.remove('standalone');
+  chats.length = 0;
+  updateList();
+  setWidth(null);
+  recent = [];
+  tabs = ['fork','web','file'].map(make);
+  current = tabs[0];
+  $('#fork details').open = false;
+  const entry = location.hash.slice(1);
+  if (Object.hasOwn(catalog,root(entry))) visit(entry);
+  else render();
+}
+app.addEventListener('reset',()=>queueMicrotask(resetTabs));
+narrow.addEventListener('change',()=>{
+  if (narrow.matches && app.classList.contains('folded')) app.classList.remove('folded','expanded');
+  if ($('.panel').offsetWidth) render();
+});
+resetTabs();
+ready = true;
+</script>
+</body>
+</html>

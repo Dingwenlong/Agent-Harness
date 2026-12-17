@@ -1,5 +1,7 @@
 # Centaurus
 
+**[Windows 个人试用 v2.9.0-preview.1](docs/v2/v2.9/p0-ab/preview.md)** · 侧栏「个人模型」可连接 ChatGPT、选模和断开。套餐推理仍关闭。
+
 **[桌面预览 v2.8.0-preview.1](docs/v2/phase-2/g0-preview.md)** · [实际首页](docs/ui/runtime/home.png) · [任务验收](docs/ui/runtime/writing.png)　Centaurus 已接入本机工作空间。Work 与 Coding 在同一首页切换。工程执行的 [G0 六项离线契约](docs/v2/phase-2/g0-verification.md)已通过开发自测，真实工程执行和写回仍关闭。
 
 **[界面交互稿](docs/ui/centaurus.html)** · [设计说明](docs/ui/README.md) · [首页预览](docs/ui/screens/home.png) · [应用图标](docs/ui/centaurus.svg)　Centaurus 是个人桌面 Agent Harness 的产品名。HTML 仅供离线体验示例任务，真实决定在桌面应用中完成。

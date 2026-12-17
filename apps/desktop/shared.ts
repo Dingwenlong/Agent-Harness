@@ -268,7 +268,18 @@ export type InboxState = {
   session:string;name:string;board:number;watch:"manual"|"watching"|"retrying"|"stopped";
   changed:boolean;revision:number;entries:{id:string;name:string;size:number}[]
 }
+export type PersonalAction = "status" | "connect" | "reauthorize" | "cancel" | "configure" | "disconnect" | "usage"
+export type PersonalView = {
+  auth_state: "disconnected" | "authorizing" | "identity_only" | "authorized" | "reauth_required"
+  quota_state: "unknown" | "available" | "limit_reached" | "unavailable"
+  config_revision: number
+  account_label?: string
+  configured: boolean
+  notice?: string
+  flow?: string
+}
 export type Desktop = {
+  personal: (action:PersonalAction, revision?:number, flow?:string)=>Promise<PersonalView>
   previewBundle:(board:number,kind:"file"|"folder")=>Promise<ImportReview|null>
   saveBundle:(token:string)=>Promise<BundleRow[]|null>
   discardBundle:(token:string)=>Promise<void>

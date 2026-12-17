@@ -1,0 +1,510 @@
+//! An encrypted, single-writer index names exactly one usable grant. A staged
+//! slot is never recovered as an active binding by scanning the directory.
+use super::{id, now, oauth::Grant, vault::Vault, Result, CONSENT, REAUTH, STALE, UNBOUND, VAULT};
+#[cfg(test)]
+mod tests;
+use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Registration {
+    pub sub: String,
+    pub client_id: String,
+    pub alias: String,
+    pub quota: String,
+}
+impl Registration {
+    pub fn matches(&self, g: &Grant) -> bool {
+        self.sub == g.sub && self.client_id == g.client_id
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Active {
+    pub registration: usize,
+    binding: String,
+    slot: Option<String>,
+    generation: u64,
+    direct: bool,
+}
+impl Active {
+    pub fn state(&self) -> &'static str {
+        if self.slot.is_none() {
+            "reauth_required"
+        } else if self.direct {
+            "authorized"
+        } else {
+            "identity_only"
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Choice {
+    pub slug: String,
+    pub name: String,
+    pub endpoint_id: String,
+    binding: String,
+    purpose: String,
+    home: String,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Refresh {
+    attempt: String,
+    binding: String,
+    generation: u64,
+    config: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Index {
+    format: u32,
+    revision: u64,
+    owner: String,
+    init: String,
+    root: String,
+    core: Option<String>,
+    pub host: String,
+    pub config: u64,
+    pub registrations: Vec<Registration>,
+    pub active: Option<Active>,
+    pub selection: Option<Choice>,
+    refreshing: Option<Refresh>,
+    clearing: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Slot {
+    format: u32,
+    owner: String,
+    issuer: String,
+    resource: String,
+    route: String,
+    host: String,
+    binding: String,
+    generation: u64,
+    slot_id: String,
+    grant: Grant,
+}
+
+pub(super) struct Store {
+    vault: Vault,
+    pub index: Index,
+    pub sealed: bool,
+}
+
+const LIMIT: u64 = (1 << 53) - 1;
+const ISSUER: &str = "https://auth.openai.com";
+const RESOURCE: &str = "https://api.openai.com/v1";
+const ROUTE: &str = "personal/direct_api/openai/chatgpt_oauth/chatgpt_plan";
+
+fn host() -> Result<String> {
+    let mut b = [0u8; 16];
+    getrandom::getrandom(&mut b).map_err(|_| VAULT)?;
+    b[6] = (b[6] & 15) | 64;
+    b[8] = (b[8] & 63) | 128;
+    let s = format!("{:032x}", u128::from_be_bytes(b));
+    Ok(format!(
+        "urn:uuid:{}-{}-{}-{}-{}",
+        &s[..8],
+        &s[8..12],
+        &s[12..16],
+        &s[16..20],
+        &s[20..]
+    ))
+}
+fn encode<T: Serialize>(v: &T) -> Result<Zeroizing<Vec<u8>>> {
+    serde_json::to_vec(v).map(Zeroizing::new).map_err(|_| VAULT)
+}
+impl Store {
+    pub fn open(vault: Vault) -> Result<Self> {
+        let root = vault.root_identity()?;
+        let index: Index = match vault.load_index()? {
+            Some(bytes) => serde_json::from_slice(&Zeroizing::new(bytes)).map_err(|_| UNBOUND)?,
+            None => {
+                if !vault.slots()?.is_empty() {
+                    return Err(UNBOUND);
+                }
+                let fresh = Index {
+                    format: 1,
+                    revision: 1,
+                    config: 1,
+                    root: root.clone(),
+                    owner: id()?,
+                    init: id()?,
+                    host: host()?,
+                    core: None,
+                    registrations: vec![],
+                    active: None,
+                    selection: None,
+                    refreshing: None,
+                    clearing: false,
+                };
+                vault.save_index(&encode(&fresh)?)?;
+                fresh
+            }
+        };
+        if index.root != root
+            || index.format != 1
+            || index.revision == 0
+            || !(1..=LIMIT).contains(&index.config)
+            || index.registrations.len() > 64
+            || index
+                .active
+                .as_ref()
+                .is_some_and(|a| a.registration >= index.registrations.len() || a.generation == 0)
+            || index.selection.as_ref().is_some_and(|s| {
+                !index
+                    .active
+                    .as_ref()
+                    .is_some_and(|a| a.binding == s.binding && a.direct && a.slot.is_some())
+                    || s.home != index.init
+                    || s.purpose != "space_reasoning"
+            })
+        {
+            return Err(UNBOUND);
+        }
+        let mut s = Self {
+            vault,
+            index,
+            sealed: false,
+        };
+        let core = s
+            .vault
+            .ensure_core(&s.index.owner, &s.index.init, s.index.core.as_deref())?;
+        if s.index.core.is_none() {
+            let mut next = s.index.clone();
+            next.core = Some(core);
+            s.commit(next, false)?;
+        }
+        // A crash between handing off a rotating token and publishing its
+        // replacement is indistinguishable from a completed remote rotation.
+        if s.index.refreshing.is_some() {
+            s.require_reauth()?;
+        }
+        if s.index.clearing {
+            s.finish_clear()?;
+        }
+        s.sweep()?;
+        if s.index
+            .active
+            .as_ref()
+            .and_then(|a| a.slot.as_ref())
+            .is_some()
+        {
+            // A valid profile can recover from loss of its credential, but
+            // an invalid profile or root never reaches this point.
+            let t = now()?;
+            match s.grant() {
+                Ok(g)
+                    if g.expires_at_ms > t
+                        || (g.refresh_token.is_some()
+                            && g.earliest_refresh_at_ms != Some(i64::MAX)) => {}
+                _ => s.require_reauth()?,
+            }
+        }
+        Ok(s)
+    }
+    pub fn registration(&self) -> Option<&Registration> {
+        self.index
+            .active
+            .as_ref()
+            .map(|a| &self.index.registrations[a.registration])
+    }
+    fn commit(&mut self, mut next: Index, config_change: bool) -> Result<()> {
+        if self.sealed || next.revision != self.index.revision || next.config != self.index.config {
+            return Err(STALE);
+        }
+        next.revision = next.revision.checked_add(1).ok_or(VAULT)?;
+        if config_change {
+            next.config = next
+                .config
+                .checked_add(1)
+                .filter(|n| *n <= LIMIT)
+                .ok_or(VAULT)?;
+        }
+        let raw = encode(&next)?;
+        // Hold the exclusive vault lock for the process lifetime. Failed or
+        // ambiguous durable writes retire this channel, never publish from RAM.
+        self.sealed = true;
+        if self.vault.root_identity()? != self.index.root
+            || self.vault.load_index()?.map(Zeroizing::new).as_deref()
+                != Some(&*encode(&self.index)?)
+        {
+            return Err(VAULT);
+        }
+        self.vault.save_index(&raw)?;
+        if self.vault.load_index()?.map(Zeroizing::new).as_deref() != Some(&*raw) {
+            return Err(VAULT);
+        }
+        self.index = next;
+        self.sealed = false;
+        Ok(())
+    }
+    fn sweep(&mut self) -> Result<()> {
+        self.sealed = true;
+        let live = self.index.active.as_ref().and_then(|a| a.slot.as_deref());
+        for name in self.vault.slots()? {
+            if Some(name.as_str()) != live {
+                self.vault.remove_slot(&name)?;
+            }
+        }
+        self.sealed = false;
+        Ok(())
+    }
+    pub fn grant(&self) -> Result<Grant> {
+        if self.sealed || self.index.refreshing.is_some() || self.index.clearing {
+            return Err(VAULT);
+        }
+        let a = self.index.active.as_ref().ok_or(UNBOUND)?;
+        let slot = a.slot.as_ref().ok_or(REAUTH)?;
+        let raw = Zeroizing::new(self.vault.load_slot(slot)?);
+        let record: Slot = serde_json::from_slice(&raw).map_err(|_| VAULT)?;
+        if record.format != 1
+            || record.owner != self.index.owner
+            || record.issuer != ISSUER
+            || record.resource != RESOURCE
+            || record.route != ROUTE
+            || record.host != self.index.host
+            || record.binding != a.binding
+            || record.generation != a.generation
+            || record.slot_id != *slot
+            || record.grant.authorized() != a.direct
+            || !self.index.registrations[a.registration].matches(&record.grant)
+        {
+            return Err(VAULT);
+        }
+        Ok(record.grant)
+    }
+    fn stage(
+        &self,
+        next: &mut Index,
+        g: Grant,
+        registration: usize,
+        binding: String,
+        generation: u64,
+    ) -> Result<()> {
+        if !next.registrations[registration].matches(&g) {
+            return Err("ERR_PLAN_IDENTITY");
+        }
+        let slot_id = id()?;
+        let direct = g.authorized();
+        let record = Slot {
+            format: 1,
+            owner: next.owner.clone(),
+            issuer: ISSUER.into(),
+            resource: RESOURCE.into(),
+            route: ROUTE.into(),
+            host: next.host.clone(),
+            binding: binding.clone(),
+            generation,
+            slot_id: slot_id.clone(),
+            grant: g,
+        };
+        let raw = encode(&record)?;
+        self.vault.save_slot(&slot_id, &raw)?;
+        if Zeroizing::new(self.vault.load_slot(&slot_id)?) != raw {
+            return Err(VAULT);
+        }
+        next.active = Some(Active {
+            registration,
+            binding,
+            generation,
+            slot: Some(slot_id),
+            direct,
+        });
+        Ok(())
+    }
+    pub fn bind(
+        &mut self,
+        g: Grant,
+        expected: Option<usize>,
+        confirm: impl FnOnce(&str, bool) -> Result<()>,
+    ) -> Result<()> {
+        let mut next = self.index.clone();
+        let found = next.registrations.iter().position(|r| r.matches(&g));
+        if expected.is_some() && expected != found {
+            return Err("ERR_PLAN_IDENTITY");
+        }
+        let reg = if let Some(i) = found {
+            i
+        } else {
+            if next.registrations.len() >= 64 {
+                return Err("ERR_PLAN_UNAVAILABLE");
+            }
+            let alias = loop {
+                let mut random = [0; 4];
+                getrandom::getrandom(&mut random).map_err(|_| VAULT)?;
+                let a = format!("ChatGPT {:04}", u32::from_be_bytes(random) % 10000);
+                if !next.registrations.iter().any(|r| r.alias == a) {
+                    break a;
+                }
+            };
+            next.registrations.push(Registration {
+                sub: g.sub.clone(),
+                client_id: g.client_id.clone(),
+                alias,
+                quota: "unknown".into(),
+            });
+            next.registrations.len() - 1
+        };
+        let direct = g.authorized();
+        let expiry = g.expires_at_ms;
+        next.selection = None;
+        self.stage(&mut next, g, reg, id()?, 1)?;
+        if let Err(e) = confirm(&next.registrations[reg].alias, direct).and_then(|_| {
+            if now()? < expiry {
+                Ok(())
+            } else {
+                Err(REAUTH)
+            }
+        }) {
+            self.sweep()?;
+            return Err(e);
+        }
+        self.commit(next, true)?;
+        self.sweep()
+    }
+    fn require_reauth(&mut self) -> Result<()> {
+        let mut next = self.index.clone();
+        next.refreshing = None;
+        next.selection = None;
+        next.active.as_mut().ok_or(VAULT)?.slot = None;
+        self.commit(next, true)?;
+        self.sweep()
+    }
+    pub fn refresh(&mut self, renew: impl FnOnce(&Grant) -> Result<Grant>) -> Result<Grant> {
+        let old = self.grant()?;
+        let mut next = self.index.clone();
+        let active = next.active.clone().ok_or(UNBOUND)?;
+        let attempt = id()?;
+        next.refreshing = Some(Refresh {
+            attempt: attempt.clone(),
+            binding: active.binding.clone(),
+            generation: active.generation,
+            config: next.config,
+        });
+        self.commit(next, false)?;
+        let mut next = self.index.clone();
+        if next.refreshing.take().ok_or(VAULT)?.attempt != attempt {
+            return Err(STALE);
+        }
+        let g = match renew(&old) {
+            // Only returned by the adapter for a known non-rotation.
+            Err("ERR_PLAN_TEMPORARY") => {
+                self.commit(next, false)?;
+                return Err("ERR_PLAN_TEMPORARY");
+            }
+            Ok(g) if next.registrations[active.registration].matches(&g) => g,
+            _ => {
+                self.require_reauth()?;
+                return Err(REAUTH);
+            }
+        };
+        let change = old.scopes.iter().any(|s| !g.scopes.contains(s))
+            || g.scopes.iter().any(|s| !old.scopes.contains(s));
+        if change {
+            next.selection = None
+        }
+        if self
+            .stage(
+                &mut next,
+                g,
+                active.registration,
+                active.binding,
+                active.generation.checked_add(1).ok_or(VAULT)?,
+            )
+            .is_err()
+        {
+            self.require_reauth()?;
+            return Err(VAULT);
+        }
+        self.commit(next, change)?;
+        self.sweep()?;
+        let grant = self.grant()?;
+        if !grant.authorized() {
+            return Err(CONSENT);
+        }
+        if change {
+            return Err(STALE);
+        }
+        Ok(grant)
+    }
+    pub fn ready(&mut self) -> Result<Grant> {
+        let mut g = self.grant()?;
+        if !g.authorized() {
+            return Err(CONSENT);
+        }
+        let t = now()?;
+        if t < g.received_at_ms {
+            return Err(REAUTH);
+        }
+        if g.expires_at_ms - t <= 120_000
+            && g.refresh_token.is_some()
+            && g.earliest_refresh_at_ms.is_none_or(|v| v <= t)
+        {
+            g = self.refresh(super::oauth::refresh)?;
+        }
+        if g.expires_at_ms <= now()? {
+            self.require_reauth()?;
+            return Err(REAUTH);
+        }
+        Ok(g)
+    }
+    pub fn choose(&mut self, model: &super::oauth::Model) -> Result<()> {
+        let mut next = self.index.clone();
+        let a = next.active.as_ref().ok_or(UNBOUND)?;
+        if a.state() != "authorized" {
+            return Err(CONSENT);
+        }
+        next.selection = Some(Choice {
+            slug: model.slug.clone(),
+            name: model.display_name.clone(),
+            endpoint_id: id()?,
+            binding: a.binding.clone(),
+            home: next.init.clone(),
+            purpose: "space_reasoning".into(),
+        });
+        self.commit(next, true)
+    }
+    pub fn restrict(&mut self, reason: &str) -> Result<()> {
+        let mut next = self.index.clone();
+        let a = next.active.as_ref().ok_or(UNBOUND)?;
+        next.registrations[a.registration].quota = reason.to_owned();
+        self.commit(next, false)
+    }
+    pub fn disconnect(
+        &mut self,
+        flow: bool,
+        revoke: impl FnOnce(&Grant) -> Result<()>,
+    ) -> Result<bool> {
+        if self.index.active.is_none() && !flow {
+            return Ok(false);
+        }
+        let current = self.grant().ok();
+        let mut next = self.index.clone();
+        next.active = None;
+        next.selection = None;
+        next.refreshing = None;
+        next.clearing = true;
+        self.commit(next, true)?;
+        let confirmed = current
+            .as_ref()
+            .is_some_and(|g| g.refresh_token.is_some() && revoke(g).is_ok());
+        drop(current);
+        self.finish_clear()?;
+        Ok(confirmed)
+    }
+    fn finish_clear(&mut self) -> Result<()> {
+        self.sweep()?;
+        let mut next = self.index.clone();
+        next.clearing = false;
+        self.commit(next, false)
+    }
+}

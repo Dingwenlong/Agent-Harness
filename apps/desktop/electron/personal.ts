@@ -1,0 +1,216 @@
+import { app, BrowserWindow, dialog, shell } from "electron"
+import { spawn } from "node:child_process"
+import { createHash, randomUUID } from "node:crypto"
+import { join } from "node:path"
+import { readFile } from "node:fs/promises"
+import { createInterface } from "node:readline"
+import type { PersonalView, PersonalAction } from "../shared"
+
+type Register = (channel: string, handler: (input: any)=>Promise<unknown>)=>void
+const actions:PersonalAction[] = ["status","connect","reauthorize","cancel","configure","disconnect","usage"]
+const stopped = "ERR_PLAN_UNAVAILABLE"
+const failure = (notice:string):PersonalView => ({
+  auth_state:"disconnected", quota_state:"unknown", config_revision:0, configured:false, notice
+})
+const safe = (e:unknown) => typeof e==="string" && /^ERR_[A-Z_]{1,48}$/.test(e) ? e : stopped
+
+export function validPersonalAction(value: any) {
+  if (!value || typeof value!=="object" || Array.isArray(value) ||
+      !actions.includes(value.action) || Object.keys(value).some(k=>k!=="action" && k!=="revision" && k!=="flow")) return false
+  if(value.action==="cancel"){
+    if(typeof value.flow!=="string" || !/^[a-f0-9]{32}$/.test(value.flow))return false
+  }else if(value.flow!==undefined)return false
+  if (value.action==="status" || value.action==="usage") return value.revision===undefined
+  return Number.isSafeInteger(value.revision) && value.revision>0
+}
+
+// This code runs in main, never in preload. Labels, variants and order come
+// exclusively from the paired daemon. Choice 0 always cancels. No renderer
+// supplied destinations, confirmation bits, raw provider replies or account IDs.
+export async function prompt(win: BrowserWindow, kind: string, d: any, live:()=>boolean): Promise<number> {
+  if (!live()) return 0
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+  async function show(message:string, detail:string, options:string[]) {
+    if(!live()) return 0
+    const { response } = await dialog.showMessageBox(win,{
+      type:"question",title:"Centaurus · 个人模型",message,detail,
+      buttons:["取消",...options.map(s=>s.replaceAll("&","&&"))],
+      defaultId:0,cancelId:0,noLink:true
+    })
+    return live() ? response : 0
+  }
+  if(kind==="connect") return show(d.account ? "继续使用 "+d.account : "连接你的 ChatGPT",
+    "将打开 OpenAI 官方页面，请在系统浏览器选择账号和工作区。Centaurus 会请求身份、离线续期和套餐用量权限。\n\n确认保存后，授权凭据只在此 Windows 用户下加密保存。不会发送对话、文件或试用提示词。可随时在此断开。",
+    [d.consent?"重新请求套餐权限":"打开系统浏览器"])
+  if(kind==="save") return show("确认保存 "+d.account+"？",
+    (d.direct?"已获得 ChatGPT 套餐用量权限。尚未选模，也没有发送任务。":"仅登录成功，尚未取得套餐用量权限。")+
+    (d.replacing?"\n\n保存将替换原绑定并清除原套餐模型选择。":"")+
+    "\n\n请确认刚才由你本人在浏览器中完成了授权。",["保存到本机"])
+  if(kind==="catalog") return show("读取可用模型？",d.account+" · ChatGPT 套餐"+
+    (d.selection?"\n当前选择  "+d.selection:"")+
+    "\n\n仅向 OpenAI 获取此注册的模型目录。必要时将安全续期。不发送任何任务。",["读取目录"])
+  if(kind==="select") return show("保存此模型？",d.model.display_name+"\n"+d.model.slug+
+    "\n\n"+d.account+" · ChatGPT 套餐\n个人空间 · Work 文本任务\n\n此版本仅保存选择，现有本机任务保持不变。",["确认选择"])
+  if(kind==="disconnect") return show("断开 "+(d.account??"ChatGPT")+"？",
+    "立即停用本机授权并尝试撤销远端会话。你的本机资料和订阅不受影响。",["断开连接"])
+  if(kind==="models" || kind==="accounts"){
+    const models=kind==="models"
+    const labels:string[]=models ? d.models.map((m:any)=>m.display_name+"  ·  "+m.slug) :
+      [...d.accounts,"添加其他账号或工作区"]
+    // Windows native buttons are width constrained. Number the rows instead
+    // of making provider-controlled text into action labels.
+    for(let start=0;live();){
+      const rows=labels.slice(start,start+4)
+      const options=rows.map((_,i)=>String(start+i+1))
+      const prev=start>0
+      if(prev) options.push("上一页")
+      if(start+rows.length<labels.length) options.push("下一页")
+      const pick=await show(models?"为 "+d.account+" 选择模型":"选择要连接的账号",
+        rows.map((s,i)=>(start+i+1)+"    "+s).join("\n\n"),options)
+      if(!pick) return 0
+      if(pick<=rows.length) return start+pick
+      start+=prev && pick===rows.length+1 ? -4 : 4
+    }
+  }
+  return 0
+}
+
+async function packageBinary() {
+  if(!app.isPackaged || process.platform!=="win32") throw stopped
+  const file=join(process.resourcesPath,"agent-daemon.exe")
+  const pair=JSON.parse(await readFile(join(process.resourcesPath,"personal-preview.json"),"utf8"))
+  if(pair.capability!=="plan_connect_v1" || pair.channel!=="personal-local-preview" ||
+     pair.daemon!==createHash("sha256").update(await readFile(file)).digest("hex")) throw stopped
+  return file
+}
+
+function attach(win:BrowserWindow, file:string, valid:()=>boolean){
+  const child=spawn(file,["personal"],{windowsHide:true,shell:false,stdio:["pipe","pipe","ignore"]})
+  let closed=false, opening=true, prompting=false
+  let pending:{id:string, resolve:(v:any)=>void, reject:(why:string)=>void}|undefined
+  let notice:string|undefined,flow:string|undefined
+  const live=()=>!closed&&valid()&&!win.isDestroyed()
+  const write=(value:unknown)=>{
+    if(!live()||!child.stdin.writable)throw stopped
+    child.stdin.write(JSON.stringify(value)+"\n")
+  }
+  function close(){
+    if(closed)return
+    closed=true
+    pending?.reject(stopped)
+    pending=undefined
+    child.stdin.end()
+    if(child.exitCode===null) child.kill()
+  }
+  const hello=new Promise<void>((resolve,reject)=>{
+    pending={id:"",resolve,reject}
+  })
+  let timer=setTimeout(close,15_000)
+  child.on("error",close)
+  child.on("exit",close)
+  child.stdin.on("error",close)
+  createInterface({input:child.stdout}).on("line",line=>{
+    if(!live()||Buffer.byteLength(line)>1_048_576)return close()
+    try{
+      const m=JSON.parse(line)
+      if(opening){
+        if(m.capability!=="plan_connect_v1")return close()
+        clearTimeout(timer);opening=false;pending?.resolve(null);pending=undefined
+      }else if(m.challenge){
+        if(prompting || !/^[a-f0-9]{32}$/.test(m.challenge))return close()
+        prompting=true
+        prompt(win,m.kind,m.details,live)
+          .then(choice=>{if(live())write({challenge:m.challenge,choice})})
+          .catch(close).finally(()=>{prompting=false})
+      }else if(m.notice){
+        notice=safe(m.notice)
+      }else{
+        if(!pending||m.request_id!==pending.id)return close()
+        clearTimeout(timer)
+        const current=pending
+        pending=undefined
+        if(m.error)current.reject(safe(m.error.code))
+        else current.resolve(m.result)
+      }
+    }catch{close()}
+  })
+  async function rpc(method:string,params:object={}):Promise<any>{
+    if(pending||!live()) throw stopped
+    return new Promise((resolve,reject)=>{
+      const id=randomUUID()
+      pending={id,resolve,reject}
+      timer=setTimeout(close,300_000)
+      write({request_id:id,method,params})
+    })
+  }
+  async function open(){
+    await hello
+    if(app.commandLine.hasSwitch("user-data-dir")) throw "ERR_ISOLATED_PROFILE"
+    await rpc("profile.personal.open")
+  }
+  async function act(action:PersonalAction,revision?:number,cancelFlow?:string):Promise<PersonalView>{
+    let feedback:string|undefined
+    try{
+      const expected={expected_config_revision:revision}
+      if(action==="connect" || action==="reauthorize"){
+        notice=undefined
+        flow=(await rpc("plan."+action,expected)).flow_id
+      }else if(action==="cancel"){
+        if(!flow || flow!==cancelFlow)throw "ERR_POLICY_CHANGED"
+        await rpc("plan.cancel",{flow_id:flow})
+        flow=undefined
+      }else if(action==="configure"){
+        await rpc("model.configure",expected)
+        feedback="MODEL_SAVED"
+      }else if(action==="disconnect"){
+        const receipt=await rpc("plan.disconnect",expected)
+        feedback=receipt.remote_revocation_confirmed?"REVOKED":"LOCAL_ONLY"
+        flow=undefined
+      }else if(action==="usage"){
+        if(await promptUsage(win)&&live())await shell.openExternal("https://chatgpt.com/settings/usage")
+      }
+    }catch(e){feedback=safe(e)}
+    const s=await rpc("plan.status")
+    const m=await rpc("model.status")
+    if(s.auth_state!=="authorizing")flow=undefined
+    const result:PersonalView={auth_state:s.auth_state,quota_state:s.quota_state,config_revision:s.config_revision,
+      flow,account_label:s.account_label,configured:m.config_revision===s.config_revision&&m.configured===true,notice:feedback??notice}
+    notice=undefined
+    return result
+  }
+  return {open,close,act,live}
+}
+
+async function promptUsage(win:BrowserWindow){
+  return (await dialog.showMessageBox(win,{message:"在系统浏览器打开 ChatGPT 用量设置？",
+    detail:"https://chatgpt.com/settings/usage",buttons:["取消","打开"],cancelId:0,defaultId:0})).response===1
+}
+
+export function registerPersonal(win:BrowserWindow,handle:Register){
+  let generation=0, busy=false, channel:ReturnType<typeof attach>|undefined
+  const reset=()=>{generation++;channel?.close();channel=undefined;busy=false}
+  win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
+  win.webContents.on("render-process-gone",reset)
+  win.once("closed",reset)
+  app.once("before-quit",reset)
+  handle("personal-plan",async value=>{
+    if(!validPersonalAction(value))return failure("ERR_INVALID_REQUEST")
+    if(busy)return failure("ERR_PLAN_BUSY")
+    const doc=generation
+    busy=true
+    try{
+      if(!channel?.live()){
+        const binary=await packageBinary()
+        if(doc!==generation)throw stopped
+        channel=attach(win,binary,()=>doc===generation)
+        await channel.open()
+      }
+      return await channel.act(value.action,value.revision,value.flow)
+    }catch(e){
+      if(doc===generation){channel?.close();channel=undefined}
+      return failure(safe(e))
+    }finally{if(doc===generation)busy=false}
+  })
+}

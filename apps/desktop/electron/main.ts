@@ -9,6 +9,7 @@ import type { Command, Snapshot } from "../shared"
 import { registerPortable } from "./portable"
 import { registerInbox } from "./inbox"
 import { registerModels } from "./modelPack"
+import { registerPersonal } from "./personal"
 import { registerIndex } from "./indexHost"
 
 const page = join(__dirname, "index.html")
@@ -21,7 +22,8 @@ if (
   // Keep previous previews usable. They cannot read the upgraded chief ledger.
   const dir = join(
     process.env.LOCALAPPDATA,
-    app.isPackaged ? "Agent Harness 2.7.2 Preview" : "Agent Harness Dev 2.7.2",
+    app.isPackaged && app.getVersion().startsWith("2.9.") ? "Centaurus 2.9 Preview" :
+      app.isPackaged ? "Agent Harness 2.7.2 Preview" : "Agent Harness Dev 2.7.2",
   )
   mkdirSync(dir, { recursive: true })
   app.setPath("userData", dir)
@@ -125,6 +127,7 @@ async function open() {
       return fn(value)
     })
   }
+  registerPersonal(win, handle)
   registerIndex(win, handle, send)
   registerModels(win, handle, send)
   registerPortable(win,handle,send)

@@ -11,6 +11,7 @@ import { RunCard, RunDetails, isActive, stage } from "./writing"
 import { Citations } from "./knowledge"
 import mark from "./centaurus.svg"
 import "./centaurus.css"
+import { PersonalSettings } from "./personal"
 
 export const labels = {
   home: "新建任务", tasks: "任务中心", library: "资料空间",
@@ -112,6 +113,7 @@ export function Rail({ rows, boards, view, board, pending, detail, busy, candida
         </div>
       })}
     </div>
+    <PersonalSettings />
     <footer>
       <div><b>个人空间</b><small>仅在本机</small></div>
       <ReadingSettings />

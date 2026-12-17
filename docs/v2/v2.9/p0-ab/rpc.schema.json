@@ -1,0 +1,633 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Centaurus plan_connect_v1 / Phase 1 RPC subset",
+  "description": "Validate a request against the root. Validate a response against $defs/replies/$defs/{original method}, then compare request_id. Same-named methods outside this capability keep their Phase 1 contract.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
+        "method": {
+          "const": "profile.personal.open"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        }
+      },
+      "required": [
+        "request_id",
+        "method",
+        "params"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
+        "method": {
+          "const": "plan.status"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        }
+      },
+      "required": [
+        "request_id",
+        "method",
+        "params"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
+        "method": {
+          "const": "plan.connect"
+        },
+        "params": {
+          "$ref": "#/$defs/expected"
+        }
+      },
+      "required": [
+        "request_id",
+        "method",
+        "params"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
+        "method": {
+          "const": "plan.reauthorize"
+        },
+        "params": {
+          "$ref": "#/$defs/expected"
+        }
+      },
+      "required": [
+        "request_id",
+        "method",
+        "params"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
+        "method": {
+          "const": "plan.cancel"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "flow_id": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "flow_id"
+          ]
+        }
+      },
+      "required": [
+        "request_id",
+        "method",
+        "params"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
+        "method": {
+          "const": "plan.disconnect"
+        },
+        "params": {
+          "$ref": "#/$defs/expected"
+        }
+      },
+      "required": [
+        "request_id",
+        "method",
+        "params"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
+        "method": {
+          "const": "model.status"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        }
+      },
+      "required": [
+        "request_id",
+        "method",
+        "params"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
+        "method": {
+          "const": "model.configure"
+        },
+        "params": {
+          "$ref": "#/$defs/expected"
+        }
+      },
+      "required": [
+        "request_id",
+        "method",
+        "params"
+      ]
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{1,96}$",
+      "maxLength": 96
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "expected": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_config_revision": {
+          "$ref": "#/$defs/revision"
+        }
+      },
+      "required": [
+        "expected_config_revision"
+      ]
+    },
+    "pending": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "flow_id": {
+          "$ref": "#/$defs/id"
+        },
+        "auth_state": {
+          "const": "authorizing"
+        },
+        "expires_at_ms": {
+          "$ref": "#/$defs/revision"
+        }
+      },
+      "required": [
+        "flow_id",
+        "auth_state",
+        "expires_at_ms"
+      ]
+    },
+    "status": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "auth_state": {
+          "enum": [
+            "disconnected",
+            "authorizing",
+            "identity_only",
+            "authorized",
+            "reauth_required"
+          ]
+        },
+        "quota_state": {
+          "enum": [
+            "unknown",
+            "available",
+            "limit_reached",
+            "unavailable"
+          ]
+        },
+        "config_revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "account_label": {
+          "type": "string",
+          "pattern": "^ChatGPT [0-9]{2,6}$",
+          "maxLength": 14
+        }
+      },
+      "required": [
+        "auth_state",
+        "quota_state",
+        "config_revision"
+      ]
+    },
+    "disconnect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "config_revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "local_disconnected": {
+          "const": true
+        },
+        "remote_revocation_confirmed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "config_revision",
+        "local_disconnected",
+        "remote_revocation_confirmed"
+      ]
+    },
+    "model": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "config_revision": {
+              "$ref": "#/$defs/revision"
+            },
+            "configured": {
+              "const": false
+            }
+          },
+          "required": [
+            "config_revision",
+            "configured"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "config_revision": {
+              "$ref": "#/$defs/revision"
+            },
+            "configured": {
+              "const": true
+            },
+            "credential_ready": {
+              "type": "boolean"
+            },
+            "endpoint_id": {
+              "$ref": "#/$defs/id"
+            },
+            "backend": {
+              "const": "direct_api"
+            },
+            "provider": {
+              "const": "openai"
+            },
+            "auth_method": {
+              "const": "chatgpt_oauth"
+            },
+            "billing_source": {
+              "const": "chatgpt_plan"
+            }
+          },
+          "required": [
+            "config_revision",
+            "configured",
+            "credential_ready",
+            "endpoint_id",
+            "backend",
+            "provider",
+            "auth_method",
+            "billing_source"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "config_revision": {
+              "$ref": "#/$defs/revision"
+            },
+            "configured": {
+              "const": true
+            },
+            "credential_ready": {
+              "type": "boolean"
+            },
+            "endpoint_id": {
+              "$ref": "#/$defs/id"
+            },
+            "backend": {
+              "const": "local_model"
+            },
+            "provider": {
+              "const": "local"
+            },
+            "auth_method": {
+              "const": "none"
+            },
+            "billing_source": {
+              "const": "local_compute"
+            }
+          },
+          "required": [
+            "config_revision",
+            "configured",
+            "credential_ready",
+            "endpoint_id",
+            "backend",
+            "provider",
+            "auth_method",
+            "billing_source"
+          ]
+        }
+      ]
+    },
+    "failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "$ref": "#/$defs/id"
+        },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "enum": [
+                "ERR_INVALID_REQUEST",
+                "ERR_VERSION_MISMATCH",
+                "ERR_UNAUTHORIZED",
+                "ERR_AUTH_REQUIRED",
+                "ERR_PROFILE_UNBOUND",
+                "ERR_POLICY_DENIED",
+                "ERR_POLICY_CHANGED",
+                "ERR_IDEMPOTENCY_CONFLICT",
+                "ERR_STORAGE_UNAVAILABLE",
+                "ERR_CREDENTIAL_REQUIRED",
+                "ERR_PLAN_CONSENT_REQUIRED",
+                "ERR_PLAN_REAUTH_REQUIRED",
+                "ERR_PLAN_LIMIT",
+                "ERR_PLAN_UNAVAILABLE",
+                "ERR_MODEL_CONFIG",
+                "ERR_MODEL_CAPABILITY",
+                "ERR_PLAN_BUSY",
+                "ERR_PLAN_EXPIRED",
+                "ERR_PLAN_CANCELLED",
+                "ERR_PLAN_CALLBACK",
+                "ERR_PLAN_IDENTITY",
+                "ERR_PLAN_TEMPORARY",
+                "ERR_PLAN_CATALOG",
+                "ERR_PLAN_VAULT"
+              ]
+            },
+            "retryable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "code",
+            "retryable"
+          ]
+        }
+      },
+      "required": [
+        "request_id",
+        "error"
+      ]
+    },
+    "replies": {
+      "$defs": {
+        "profile.personal.open": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/failure"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "request_id": {
+                  "$ref": "#/$defs/id"
+                },
+                "result": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {},
+                  "required": []
+                }
+              },
+              "required": [
+                "request_id",
+                "result"
+              ]
+            }
+          ]
+        },
+        "plan.status": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/failure"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "request_id": {
+                  "$ref": "#/$defs/id"
+                },
+                "result": {
+                  "$ref": "#/$defs/status"
+                }
+              },
+              "required": [
+                "request_id",
+                "result"
+              ]
+            }
+          ]
+        },
+        "plan.connect": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/failure"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "request_id": {
+                  "$ref": "#/$defs/id"
+                },
+                "result": {
+                  "$ref": "#/$defs/pending"
+                }
+              },
+              "required": [
+                "request_id",
+                "result"
+              ]
+            }
+          ]
+        },
+        "plan.reauthorize": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/failure"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "request_id": {
+                  "$ref": "#/$defs/id"
+                },
+                "result": {
+                  "$ref": "#/$defs/pending"
+                }
+              },
+              "required": [
+                "request_id",
+                "result"
+              ]
+            }
+          ]
+        },
+        "plan.cancel": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/failure"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "request_id": {
+                  "$ref": "#/$defs/id"
+                },
+                "result": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {},
+                  "required": []
+                }
+              },
+              "required": [
+                "request_id",
+                "result"
+              ]
+            }
+          ]
+        },
+        "plan.disconnect": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/failure"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "request_id": {
+                  "$ref": "#/$defs/id"
+                },
+                "result": {
+                  "$ref": "#/$defs/disconnect"
+                }
+              },
+              "required": [
+                "request_id",
+                "result"
+              ]
+            }
+          ]
+        },
+        "model.status": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/failure"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "request_id": {
+                  "$ref": "#/$defs/id"
+                },
+                "result": {
+                  "$ref": "#/$defs/model"
+                }
+              },
+              "required": [
+                "request_id",
+                "result"
+              ]
+            }
+          ]
+        },
+        "model.configure": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/failure"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "request_id": {
+                  "$ref": "#/$defs/id"
+                },
+                "result": {
+                  "$ref": "#/$defs/model"
+                }
+              },
+              "required": [
+                "request_id",
+                "result"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

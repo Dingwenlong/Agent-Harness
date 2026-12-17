@@ -1,8 +1,19 @@
 //! Local commands and private stdio transport for the desktop workspace.
 mod chief;
+#[cfg(windows)]
+mod personal;
 mod workspace;
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    #[cfg(windows)]
+    if args.len() == 1 {
+        if args[0] == "personal-vault-check" {
+            std::process::exit(i32::from(!personal::vault::verify_worker()));
+        }
+        if args[0] == "personal" {
+            std::process::exit(i32::from(personal::serve().is_err()));
+        }
+    }
     let result = if args.len() == 2 && args[0] == "workspace" {
         workspace::serve(std::path::Path::new(&args[1]))
     } else {

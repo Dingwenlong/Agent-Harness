@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron"
 import type { Desktop } from "../shared"
 const api: Desktop = {
+  personal: (action, revision, flow) => ipcRenderer.invoke("personal-plan", { action, revision, flow }),
   previewBundle:(board,kind)=>ipcRenderer.invoke("portable-preview",{board,kind}),
   saveBundle:(token)=>ipcRenderer.invoke("portable-save",token),
   discardBundle:(token)=>ipcRenderer.invoke("portable-discard",token),

@@ -11,6 +11,8 @@
 | 现在可以推进什么 | 桌面界面已接入，G0 六项离线契约已实现并通过开发自测。G1 合成实验仍暂缓。[独立 UI](../ui/README.md) 的示例审批不产生权限 | [实施顺序变更 AD27](architecture-decisions.md) · [G0 验证记录](phase-2/g0-verification.md) |
 | 哪些操作仍关闭 | Docker 工程执行、原目录写回、工具安装均未放行。现有只读索引、导出补丁和选定函数验证继续可用 | [安全评审](phase-2/security-review.md) · [工程验收](phase-2/acceptance.md) |
 
+**当前产品 P0**　按 [AD28](architecture-decisions.md) 优先接入[个人模型](v2.9/personal-models.md)，先完成 ChatGPT 套餐授权、首次主动推理与断开。[P0-A/B 精确契约](v2.9/p0-ab/README.md)已完成[首轮离线检查](v2.9/p0-ab/verification.md)。[Windows 个人试用](v2.9/p0-ab/preview.md)已提供 ChatGPT 授权和选模入口，实际账号验收与云端推理仍待完成。[v2.9 候选设计](architecture-v2.9.md)已做[架构与安全评审](v2.9/security-review.md)，尚未冻结。G1 继续暂缓。
+
 ## 如何裁决冲突
 
 1. **先看决议的范围。** [封存清单](phase-2/BASELINE.md)记录 v2.8 生效范围和实施顺序，优先于四份归档原文中的“评审稿”“建议先做”。保留归档原文及标签 `design/v2.8`。变更封存条款须另开版本并列出重验范围。桌面预览的实施顺序增量见 [AD27](phase-2/g0-preview.md)，只解除 G0 暂缓。

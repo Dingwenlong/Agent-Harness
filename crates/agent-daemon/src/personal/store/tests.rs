@@ -1,0 +1,277 @@
+//! Windows integration tests with a real locked test root, SQLite and DPAPI.
+//! All grants and the refresh/revocation adapters below are synthetic.
+use super::super::oauth::Model;
+use super::*;
+use std::{fs, path::PathBuf};
+
+const MARKER: &str = "synthetic-grant-do-not-persist-in-plaintext";
+const DIRECT: &str = "chatgpt.tokens.use.direct";
+
+struct Profile(PathBuf);
+
+impl Profile {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("plan-test-{}", id().unwrap()));
+        assert!(!root.exists());
+        Self(root)
+    }
+
+    fn open(&self) -> Store {
+        Store::open(Vault::open_test(&self.0).unwrap()).unwrap()
+    }
+
+    fn bound(&self) -> Store {
+        let mut store = self.open();
+        assert!(store.index.active.is_none());
+        assert_eq!(store.index.config, 1);
+        store
+            .bind(grant(), None, |label, direct| {
+                assert!(label.starts_with("ChatGPT ") && !label.contains(MARKER));
+                assert!(direct);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(store.index.config, 2);
+        assert!(store.index.selection.is_none());
+        store
+    }
+
+    fn no_plaintext(&self) {
+        // Run after Store drops to include the exclusive lock and all sidecars.
+        for entry in fs::read_dir(&self.0).unwrap() {
+            let item = entry.unwrap();
+            assert!(item.file_type().unwrap().is_file());
+            let contents = fs::read(item.path()).unwrap();
+            assert!(!contents
+                .windows(MARKER.len())
+                .any(|w| w == MARKER.as_bytes()));
+        }
+    }
+}
+
+impl Drop for Profile {
+    fn drop(&mut self) {
+        assert_eq!(self.0.parent(), Some(std::env::temp_dir().as_path()));
+        if let Ok(files) = fs::read_dir(&self.0) {
+            for item in files {
+                fs::remove_file(item.unwrap().path()).unwrap();
+            }
+            fs::remove_dir(&self.0).unwrap();
+        }
+    }
+}
+
+fn grant() -> Grant {
+    let t = now().unwrap();
+    Grant {
+        sub: format!("{MARKER}-subject"),
+        client_id: format!("{MARKER}-registration"),
+        nonce_hash: format!("{MARKER}-nonce"),
+        access_token: format!("{MARKER}-access"),
+        refresh_token: Some(format!("{MARKER}-renew")),
+        scopes: ["openid", "resource.invoke", "offline_access", DIRECT]
+            .map(str::to_owned)
+            .to_vec(),
+        received_at_ms: t,
+        expires_at_ms: t + 3_600_000,
+        earliest_refresh_at_ms: None,
+    }
+}
+fn model() -> Model {
+    Model {
+        slug: "fixture-model".into(),
+        display_name: "Fixture model".into(),
+    }
+}
+
+#[test]
+fn only_connect_persists_a_single_encrypted_grant_without_a_model() {
+    let p = Profile::new();
+    let s = p.bound();
+    let owner = s.index.owner.clone();
+    let host = s.index.host.clone();
+    let alias = s.registration().unwrap().alias.clone();
+    assert_eq!(s.vault.slots().unwrap().len(), 1);
+    drop(s);
+    p.no_plaintext();
+    let reopened = p.open();
+    assert_eq!(reopened.index.config, 2);
+    assert_eq!(reopened.index.owner, owner);
+    assert_eq!(reopened.index.host, host);
+    assert_eq!(reopened.registration().unwrap().alias, alias);
+    assert_eq!(reopened.registration().unwrap().quota, "unknown");
+    assert!(reopened.index.selection.is_none());
+    assert_eq!(
+        reopened.index.active.as_ref().unwrap().state(),
+        "authorized"
+    );
+    assert!(reopened.grant().unwrap().access_token == grant().access_token);
+}
+
+#[test]
+fn wrong_reauthorization_and_cancel_keep_the_original_binding() {
+    let p = Profile::new();
+    let mut s = p.bound();
+    let original = s.vault.slots().unwrap();
+    let mut foreign = grant();
+    foreign.sub.push_str("-other");
+    assert_eq!(
+        s.bind(foreign.clone(), Some(0), |_, _| panic!(
+            "unexpected confirm"
+        )),
+        Err("ERR_PLAN_IDENTITY")
+    );
+    let mut changed = grant();
+    changed.client_id.push_str("-other");
+    assert_eq!(
+        s.bind(changed, Some(0), |_, _| panic!("unexpected confirm")),
+        Err("ERR_PLAN_IDENTITY")
+    );
+    assert_eq!(
+        s.bind(foreign, None, |_, _| Err("ERR_PLAN_CANCELLED")),
+        Err("ERR_PLAN_CANCELLED")
+    );
+    assert_eq!(s.vault.slots().unwrap(), original);
+    drop(s);
+    let s = p.open();
+    assert_eq!(s.index.config, 2);
+    assert_eq!(s.index.registrations.len(), 1);
+    assert!(s.registration().unwrap().matches(&grant()));
+}
+
+#[test]
+fn rotate_then_lose_permission_without_resetting_quota() {
+    let p = Profile::new();
+    let mut s = p.bound();
+    s.choose(&model()).unwrap();
+    s.restrict("limit_reached").unwrap();
+    let config = s.index.config;
+    let old = s.vault.slots().unwrap();
+    assert_eq!(
+        s.refresh(|_| Err("ERR_PLAN_TEMPORARY")).err(),
+        Some("ERR_PLAN_TEMPORARY")
+    );
+    assert_eq!(s.vault.slots().unwrap(), old);
+    s.refresh(|g| {
+        let mut new = g.clone();
+        new.access_token.push_str("-replacement");
+        new.refresh_token.as_mut().unwrap().push_str("-replacement");
+        Ok(new)
+    })
+    .unwrap();
+    assert_eq!(s.index.active.as_ref().unwrap().generation, 2);
+    assert_eq!(s.index.config, config);
+    assert!(s.index.selection.is_some());
+    assert!(s.vault.load_slot(&old[0]).is_err());
+    drop(s);
+    let mut s = p.open();
+    assert!(s.grant().unwrap().access_token.ends_with("-replacement"));
+    assert_eq!(
+        s.refresh(|g| {
+            let mut reduced = g.clone();
+            reduced.scopes.retain(|scope| scope != DIRECT);
+            reduced.refresh_token.as_mut().unwrap().push_str("-reduced");
+            Ok(reduced)
+        })
+        .err(),
+        Some(CONSENT)
+    );
+    assert_eq!(s.index.config, config + 1);
+    assert_eq!(s.index.active.as_ref().unwrap().state(), "identity_only");
+    assert_eq!(s.registration().unwrap().quota, "limit_reached");
+    assert!(s.index.selection.is_none());
+    assert_eq!(s.choose(&model()), Err(CONSENT));
+    assert_eq!(s.vault.slots().unwrap().len(), 1);
+}
+
+#[test]
+fn uncertain_refresh_is_fenced_durably_without_replay() {
+    let p = Profile::new();
+    let mut s = p.bound();
+    s.choose(&model()).unwrap();
+    let config = s.index.config;
+    assert_eq!(s.refresh(|_| Err(REAUTH)).err(), Some(REAUTH));
+    assert_eq!(s.index.config, config + 1);
+    assert!(s.vault.slots().unwrap().is_empty());
+    drop(s);
+    let mut s = p.open();
+    assert!(s.index.selection.is_none());
+    assert_eq!(s.index.active.as_ref().unwrap().state(), "reauth_required");
+    assert_eq!(
+        s.refresh(|_| panic!("retired token replayed")).err(),
+        Some(REAUTH)
+    );
+}
+
+#[test]
+fn missing_slot_can_be_disconnected_without_sending_anything() {
+    let p = Profile::new();
+    let s = p.bound();
+    let active = s.index.active.as_ref().unwrap();
+    s.vault
+        .remove_slot(active.slot.as_deref().unwrap())
+        .unwrap();
+    drop(s);
+    let mut s = p.open();
+    assert_eq!(s.grant().err(), Some(REAUTH));
+    assert!(!s.disconnect(false, |_| panic!("missing token")).unwrap());
+    assert!(s.index.active.is_none());
+}
+
+#[test]
+fn restart_during_refresh_does_not_reuse_the_old_slot() {
+    let p = Profile::new();
+    let mut s = p.bound();
+    let mut pending = s.index.clone();
+    let active = pending.active.as_ref().unwrap();
+    pending.refreshing = Some(Refresh {
+        attempt: id().unwrap(),
+        binding: active.binding.clone(),
+        generation: active.generation,
+        config: pending.config,
+    });
+    s.commit(pending, false).unwrap();
+    assert!(s.grant().is_err());
+    drop(s);
+    let s = p.open();
+    assert_eq!(s.grant().err(), Some(REAUTH));
+    assert_eq!(s.index.config, 3);
+    assert!(s.vault.slots().unwrap().is_empty());
+}
+
+#[test]
+fn disconnect_clears_credentials_even_when_remote_revoke_is_unconfirmed() {
+    for confirmed in [false, true] {
+        let p = Profile::new();
+        let mut s = p.bound();
+        s.choose(&model()).unwrap();
+        let config = s.index.config;
+        let mut called = false;
+        let outcome = s
+            .disconnect(false, |g| {
+                called = true;
+                assert!(g.refresh_token.is_some());
+                if confirmed {
+                    Ok(())
+                } else {
+                    Err("ERR_PLAN_TEMPORARY")
+                }
+            })
+            .unwrap();
+        assert!(called);
+        assert_eq!(outcome, confirmed);
+        assert_eq!(s.index.config, config + 1);
+        assert!(s.vault.slots().unwrap().is_empty());
+        drop(s);
+        p.no_plaintext();
+        let mut reopened = p.open();
+        assert!(reopened.index.active.is_none());
+        assert!(reopened.index.selection.is_none());
+        assert!(reopened.vault.slots().unwrap().is_empty());
+        assert!(reopened.index.registrations[0].matches(&grant()));
+        assert!(!reopened
+            .disconnect(false, |_| panic!("duplicate revoke"))
+            .unwrap());
+        assert_eq!(reopened.index.config, config + 1);
+    }
+}

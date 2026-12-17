@@ -8,7 +8,8 @@ const dest = resolve(process.argv[2] || "../../target/desktop")
 const binary = resolve(process.argv[3] || "../../target/release/agent-daemon.exe")
 if (process.platform !== "win32") throw Error("Windows build required")
 const option = process.argv[4] ?? "--lite"
-if (process.argv.length > 5 || (option.startsWith("--") && option !== "--lite"))
+const personal = process.argv[5] === "--personal-local"
+if (process.argv.length > (personal ? 6 : 5) || (option.startsWith("--") && option !== "--lite"))
   throw Error("Expected --lite or a verified local model directory")
 const models = option === "--lite" ? undefined : resolve(option)
 const components = []
@@ -69,3 +70,20 @@ await writeFile(
   join(dest, "resources", "edition.json"),
   JSON.stringify({ edition: models ? "offline" : "lite", components }, null, 2) + "\n",
 )
+// Existing editions stay offline. Only the explicitly requested local test
+// distribution pairs its renderer, privileged main and private Rust service.
+if (personal) {
+  const hash = async path => {
+    const h = createHash("sha256")
+    for await (const chunk of createReadStream(path)) h.update(chunk)
+    return h.digest("hex")
+  }
+  const digest = name => hash(join(app, "dist", name))
+  await writeFile(join(dest, "resources", "personal-preview.json"), JSON.stringify({
+    capability: "plan_connect_v1", channel: "personal-local-preview",
+    desktop: await hash(join(dest, "Centaurus.exe")),
+    daemon: await hash(join(dest, "resources", "agent-daemon.exe")),
+    main: await digest("main.cjs"), preload: await digest("preload.cjs"),
+    web: await digest("app.js"), html: await digest("index.html"),
+  }, null, 2) + "\n", {flag:"wx"})
+}

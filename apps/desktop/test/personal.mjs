@@ -1,0 +1,43 @@
+// Packaged Windows boundary probe. An alternate Chromium profile must never
+// open the user's actual Vault. No OAuth login or internet access is needed.
+import assert from "node:assert/strict"
+import { _electron } from "playwright-core"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+const folder=await mkdtemp(join(tmpdir(),"centaurus-plan-"))
+const app=await _electron.launch({
+  executablePath:resolve(process.argv[2]),
+  args:["--user-data-dir="+folder,"--disable-gpu"],
+  timeout:30000
+})
+try{
+  const page=await app.firstWindow()
+  const errors=[]
+  page.on("pageerror",e=>errors.push(e.message))
+  page.on("request",r=>{if(/^https?:/.test(r.url()))errors.push("unexpected network")})
+  page.setDefaultTimeout(12000)
+  const button=name=>page.getByRole("button",{name,exact:true})
+  await button("个人模型").waitFor()
+  for (const action of ["plan.callback","https://invalid.example","approve",{url:"bad"}]){
+    const v=await page.evaluate(k=>window.harness.personal(k),action)
+    assert.equal(v.notice,"ERR_INVALID_REQUEST")
+  }
+  for (const method of ["connect","disconnect","configure","cancel"]){
+    const v=await page.evaluate(k=>window.harness.personal(k),method)
+    assert.equal(v.notice,"ERR_INVALID_REQUEST")
+  }
+  const view=await page.evaluate(()=>window.harness.personal("status"))
+  assert.equal(view.notice,"ERR_ISOLATED_PROFILE")
+  await button("个人模型").click()
+  const pane=page.getByRole("dialog",{name:"个人模型"})
+  await pane.getByText(/自定义数据目录/).waitFor()
+  assert.equal(await pane.getByRole("button",{name:"Continue with ChatGPT"}).count(),0)
+  await button("关闭个人模型").click()
+  assert.equal(await pane.count(),0)
+  assert.deepEqual(errors,[])
+  console.log("Personal package pairing, input limits and isolation passed")
+}finally{
+  await app.close()
+  await rm(folder,{recursive:true,maxRetries:5})
+}
