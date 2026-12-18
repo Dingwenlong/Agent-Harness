@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useState} from "react"
 import type {Asset,Board,InboxState,IndexInfo,IndexName,Snapshot} from "../shared"
-import type {ProjectState,TaskFiles,TaskRef} from "../projectTasks"
+import {taskStatus,type ProjectState,type TaskFiles,type TaskRef} from "../projectTasks"
 import type {Row} from "./centaurus"
 import type {Category,Entry} from "./searchIndex"
 import {WorkspaceFinder} from "./workspaceSearch"
@@ -22,7 +22,6 @@ type Props={
   projects?:ProjectState;rows:Row[];boards:Board[];assets:Asset[];atoms:Snapshot["atoms"]
   inbox?:InboxState|null;project?:IndexInfo;close:()=>void;open:(hit:SearchHit)=>void
 }
-const labels={pending:"待验收",accepted:"已验收",rejected:"未采用"}
 const groups:Category[]=["space","task","plan","source","output","board","asset","atom","code","inbox"]
 const bucket=(ref:TaskRef)=>ref.space+"/"+ref.id
 function projectEntries(state:ProjectState,files:TaskFiles[]){
@@ -35,7 +34,7 @@ function projectEntries(state:ProjectState,files:TaskFiles[]){
     if(!location)continue
     const ref={space:task.space,id:task.id}
     const key="local/"+bucket(ref)
-    items.push({key,kind:"task",name:task.goal,location,info:labels[task.outcome],target:target({kind:"task",ref})})
+    items.push({key,kind:"task",name:task.goal,location,info:taskStatus(task),target:target({kind:"task",ref})})
     const record=byTask.get(bucket(ref))
     if(!record)continue
     const parent=location+"/"+task.goal
@@ -45,7 +44,7 @@ function projectEntries(state:ProjectState,files:TaskFiles[]){
       target:target({kind:"task",ref,file:{name:record.filename}})})
   }
   for(const plan of state.plans){
-    if(plan.delivered||!names.has(plan.space))continue
+    if(plan.delivered||plan.blocked||!names.has(plan.space))continue
     items.push({key:"plan/"+bucket(plan),kind:"plan",name:plan.title,location:names.get(plan.space)+"/"+plan.goal,
       target:target({kind:"plan",id:plan.id})})
   }

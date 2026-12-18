@@ -74,12 +74,12 @@ export function useProjectSessions(fail:(s:string)=>void){
     if(saved.generation!==t.generation)throw Error("会话已变化，请重新打开。")
     display({...t,turns:[...saved.turns,...t.turns],before:saved.before})
   }
-  async function record(space:string,draft:RequestDraft,response:string,edit:boolean){
+  async function record(space:string,draft:RequestDraft,response:string,edit:boolean,separate=false){
     await flush()
     const t=current.current
     if(t.space&&t.space!==space)throw Error("请重新打开目标项目。")
     current.current={...t,space,draft}
-    try{await write({goal:draft.sent!,response,edit})}catch(e){current.current=t;throw e}
+    try{await write({goal:draft.sent!,response,edit,...(separate?{separate:true}:{})})}catch(e){current.current=t;throw e}
   }
   function ticket(ticket:string){
     const t=current.current
@@ -174,7 +174,7 @@ export function History({turns,more,older,detail}:{turns:SessionTurn[];more:bool
     {turns.slice(0,-1).map(t=><div key={t.position}>
       <GoalBubble text={t.goal}/>
       {t.refs.length>0&&<small>{t.refs.map(f=>f.name).join(" · ")}</small>}
-      {t.task?<button className="ct-minor" onClick={()=>detail(t.task!)}>查看任务成果<ChevronRight size={14}/></button>:<p>{t.response}</p>}
+      {t.task?<button className="ct-minor" onClick={()=>detail(t.task!)}>查看任务<ChevronRight size={14}/></button>:<p>{t.response}</p>}
     </div>)}
   </>
 }

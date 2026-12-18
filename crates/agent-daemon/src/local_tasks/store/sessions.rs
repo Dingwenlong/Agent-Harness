@@ -21,6 +21,8 @@ struct Message {
     goal: String,
     response: String,
     edit: bool,
+    #[serde(default)]
+    separate: bool,
 }
 
 pub(super) fn check_bindings(db: &Connection, owner: &str) -> Result<()> {
@@ -90,7 +92,7 @@ pub(super) fn upgrade(db: &Connection, owner: &str) -> Result<()> {
     Ok(())
 }
 
-fn refs(files: &[Source]) -> Value {
+pub(super) fn refs(files: &[Source]) -> Value {
     Value::Array(
         files
             .iter()
@@ -98,7 +100,7 @@ fn refs(files: &[Source]) -> Value {
             .collect(),
     )
 }
-fn brief(s: &str, max: usize) -> String {
+pub(super) fn brief(s: &str, max: usize) -> String {
     s.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -106,7 +108,7 @@ fn brief(s: &str, max: usize) -> String {
         .take(max)
         .collect()
 }
-fn head(db: &Connection, owner: &str, space: &str, id: &str) -> Result<(i64, String)> {
+pub(super) fn head(db: &Connection, owner: &str, space: &str, id: &str) -> Result<(i64, String)> {
     db.query_row(
         "SELECT generation,draft FROM visible_sessions
         WHERE owner_id=? AND space_id=? AND session_id=? AND archived=0",
@@ -118,7 +120,7 @@ fn head(db: &Connection, owner: &str, space: &str, id: &str) -> Result<(i64, Str
     .ok_or(DENIED)
 }
 
-fn latest(db: &Connection, owner: &str, space: &str, id: &str) -> Result<(i64, i64)> {
+pub(super) fn latest(db: &Connection, owner: &str, space: &str, id: &str) -> Result<(i64, i64)> {
     Ok(db.query_row("SELECT position,version FROM session_turns WHERE owner_id=? AND space_id=? AND session_id=?
         ORDER BY position DESC,version DESC LIMIT 1",[owner,space,id],|r|Ok((r.get(0)?,r.get(1)?)))
         .optional().map_err(db_error)?.unwrap_or((0,0)))
@@ -134,9 +136,12 @@ pub(super) fn pending(db: &Connection, owner: &str, d: &Draft) -> Result<()> {
         };
     };
     let draft: Value = serde_json::from_str(&body).map_err(|_| DENIED)?;
-    let current:Option<(String,Option<String>)>=db.query_row("SELECT goal,task_id FROM session_turns
+    let current:Option<(String,Option<String>)>=db.query_row("SELECT goal,bound_task FROM linked_turns
         WHERE owner_id=? AND space_id=? AND session_id=? ORDER BY position DESC,version DESC LIMIT 1",
         [owner,&d.space,&d.session],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error)?;
+    if matches!(current, Some((_, Some(_)))) {
+        return Err(CONFLICT);
+    }
     if generation != expected
         || current != Some((d.goal.clone(), None))
         || draft["sources"] != refs(&d.sources)
@@ -154,7 +159,7 @@ pub(super) fn completed(db: &Connection, owner: &str, d: &Draft) -> Result<()> {
     if d.generation.is_some() {
         pending(db, owner, d)?;
         db.execute(
-            "UPDATE session_turns SET task_id=?1,response='已生成成果',refs=?2
+            "UPDATE session_turns SET task_id=?1,response='已创建任务',refs=?2
           WHERE owner_id=?3 AND space_id=?4 AND session_id=?5 AND position=?6 AND version=?7",
             params![d.id, files, owner, d.space, d.session, pos, version],
         )
@@ -242,7 +247,7 @@ impl Store {
             files.push(json!({"name":name,"text":text}))
         }
         draft["sources"] = Value::Array(files);
-        let mut q=db.prepare("SELECT position,version,goal,response,refs,task_id FROM session_turns t
+        let mut q=db.prepare("SELECT position,version,goal,response,refs,bound_task,linked FROM linked_turns t
             WHERE owner_id=?1 AND space_id=?2 AND session_id=?3 AND (?4 IS NULL OR position<?4)
             AND version=(SELECT max(version) FROM session_turns u WHERE u.owner_id=?1 AND u.space_id=?2
                 AND u.session_id=?3 AND u.position=t.position)
@@ -258,7 +263,7 @@ impl Store {
             let version: i64 = r.get(1).map_err(db_error)?;
             let task: Option<String> = r.get(5).map_err(db_error)?;
             let refs: Value = serde_json::from_str(&val(4)?).map_err(|_| DENIED)?;
-            turns.push(json!({"position":position,"version":version,"goal":val(2)?,"response":val(3)?,"refs":refs,"task":task}));
+            turns.push(json!({"position":position,"version":version,"goal":val(2)?,"response":val(3)?,"refs":refs,"task":task,"linked":r.get::<_,bool>(6).map_err(db_error)?}));
             if turns.len() == PAGE {
                 cursor = Some(position);
             }
@@ -349,9 +354,17 @@ impl Store {
         let mut title = None;
         let mut summary = None;
         if let Some(m) = &input.message {
-            if m.edit && pos == 0 {
+            if (m.edit && pos == 0) || (m.separate && !m.edit) {
                 return Err(STALE);
             }
+            if m.edit && db.query_row("SELECT EXISTS(SELECT 1 FROM linked_turns l JOIN tasks t
+                ON t.owner_id=l.owner_id AND t.space_id=l.space_id AND t.task_id=l.bound_task
+                WHERE l.owner_id=? AND l.space_id=? AND l.session_id=? AND l.position=? AND l.version=?
+                AND (t.state='needs_review' OR EXISTS(SELECT 1 FROM unsettled_roots u
+                WHERE u.owner_id=t.owner_id AND u.space_id=t.space_id AND u.task_id=t.task_id)
+                OR l.linked=1 OR json_extract(t.grant_json,'$.hold') IS NOT NULL
+                OR (json_extract(t.grant_json,'$.lifecycle')=1 AND t.outcome='pending' AND NOT (?6 AND t.state='completed'))))",
+                params![owner,space,id,pos,version,m.separate],|r|r.get::<_,bool>(0)).map_err(db_error)?{return Err(STALE)}
             let (position, v) = if m.edit {
                 (pos, version + 1)
             } else {

@@ -21,6 +21,7 @@ const api: Desktop = {
     stopLoop: ref => ipcRenderer.invoke("project-loop-stop",ref),
     draft: () => ipcRenderer.invoke("project-draft"),
     run: (ticket,input) => ipcRenderer.invoke("project-run",{ticket,input}),
+    control: input => ipcRenderer.invoke("project-control",input),
     detail: ref => ipcRenderer.invoke("project-detail",ref),
     review: intent => ipcRenderer.invoke("project-review",intent),
     export: ref => ipcRenderer.invoke("project-export",ref),

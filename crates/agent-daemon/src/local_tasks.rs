@@ -107,6 +107,13 @@ enum Request {
         space: String,
         sources: Vec<Source>,
     },
+    #[serde(rename = "loop.mark")]
+    LoopMark {
+        space: String,
+        id: String,
+        stage: String,
+        step: Option<i64>,
+    },
     #[serde(rename = "loop.step")]
     LoopStep {
         id: String,
@@ -114,6 +121,10 @@ enum Request {
         action: String,
         reason: Option<String>,
     },
+    #[serde(rename = "task.receipt")]
+    Receipt { input: store::Control },
+    #[serde(rename = "task.control")]
+    Control { input: store::Control },
     #[serde(rename = "task.detail")]
     Detail { space: String, id: String },
     #[serde(rename = "task.review")]
@@ -162,8 +173,12 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
         } => db.archive(&space, &id, generation, archived),
         Files {} => db.files(),
         Create { id, name } if hex(&id, 32) => db.create_space(&id, &name),
-        Preview { draft } if valid(&draft) => db.preview(&draft),
-        Submit { draft, digest } if valid(&draft) && hex(&digest, 64) => db.submit(&draft, &digest),
+        Preview { draft } if valid(&draft) && draft.generation.is_some() => db.preview(&draft),
+        Submit { draft, digest }
+            if valid(&draft) && draft.generation.is_some() && hex(&digest, 64) =>
+        {
+            db.submit(&draft, &digest)
+        }
         PlanSave { plan } => db.save_plan(plan),
         PlanPreview { id, space, sources } if hex(&id, 32) && hex(&space, 32) => {
             db.preview_plan(&space, &id, sources)
@@ -180,6 +195,12 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
         LoopStart { id, space, sources } if hex(&id, 32) && hex(&space, 32) => {
             db.loop_start(&space, &id, sources)
         }
+        LoopMark {
+            space,
+            id,
+            stage,
+            step,
+        } if hex(&id, 32) && hex(&space, 32) => db.mark_loop(&space, &id, &stage, step),
         LoopStep {
             id,
             space,
@@ -188,6 +209,8 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
         } if hex(&id, 32) && hex(&space, 32) => {
             db.loop_step(&space, &id, &action, reason.as_deref())
         }
+        Receipt { input } => db.receipt(input),
+        Control { input } => db.control(input),
         Detail { space, id } if hex(&space, 32) && hex(&id, 32) => db.detail(&space, &id),
         Review {
             space,

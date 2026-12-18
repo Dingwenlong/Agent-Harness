@@ -111,6 +111,8 @@ export class ProjectLoop {
         for(let step=1;step<=6;step++){
           await resume()
           this.view={stage:"planning",facts:current.facts}
+          await send({op:"loop.mark",...ref,stage:"request",step})
+          await resume()
           const call=await rpc("text.loop_step",current)
           ensure(call?.status==="running"&&/^[0-9a-f]{32}$/.test(call.id))
           let result
@@ -124,9 +126,14 @@ export class ProjectLoop {
             if(signal.aborted)await rpc("text.stop",{id:call.id}).catch(()=>{})
           }
           await resume()
-          if(result?.status==="failed")throw result.error||"ERR_LOOP_MODEL"
+          if(result?.status==="failed"){
+            await send({op:"loop.mark",...ref,stage:"failed",step})
+            throw result.error||"ERR_LOOP_MODEL"
+          }
           const action:Choice=result?.action
           ensure(result?.status==="done"&&current.allowed.includes(action))
+          await send({op:"loop.mark",...ref,stage:"completed",step})
+          await resume()
           if(action==="stop"){declined=true;return null}
           if(action==="finish"){
             ensure(current.facts.at(-1)?.action==="verify")

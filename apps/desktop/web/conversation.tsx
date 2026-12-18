@@ -29,10 +29,11 @@ export function inferGoal(text:string,files:string[]=[]):Intent{
 type EditProps={
   text:string; busy?:boolean
   pause?:(paused:boolean)=>Promise<void>
+  separate?:(next:string)=>Promise<void>
   apply?:(next:string)=>Promise<void>|void
 }
 // Editing never submits the composer or mutates a committed task record.
-export function GoalBubble({text,busy,pause,apply}:EditProps){
+export function GoalBubble({text,busy,pause,apply,separate}:EditProps){
   const [value,change]=useState<string>()
   const [waiting,wait]=useState(false)
   const [error,fail]=useState("")
@@ -85,10 +86,14 @@ export function GoalBubble({text,busy,pause,apply}:EditProps){
       <div className="row">
         {held.current&&<small role="status">已暂停后续步骤</small>}
         <span className="grow"/>
+        {separate&&<button className="ct-minor" disabled={waiting||!value.trim()} onClick={()=>perform(async()=>{
+          await separate(value.trim());held.current=undefined;change(undefined)
+        })}>另建关联任务</button>}
         <button aria-label="取消编辑" title="取消编辑 (Esc)" onClick={cancel} disabled={waiting}><X size={15}/></button>
         <button className="goal-check" aria-label="提交修改并重新执行" title="提交并重新执行 (Ctrl + Enter)" onClick={save} disabled={!value.trim()||waiting}><Check size={17}/></button>
       </div>
     </div>}
+    {waiting&&value===undefined&&pause&&<small role="status">正在核对并暂停后续步骤…</small>}
     {error&&<p role="alert" className="project-error">{error}</p>}
   </div>
 }

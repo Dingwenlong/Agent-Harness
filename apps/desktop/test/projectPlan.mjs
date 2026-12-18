@@ -111,6 +111,7 @@ console.log("Project plan grammar, isolated request, copy, evidence changes and 
 for(const mode of ["forged","wrong-goal","early-finish","overflow","quota","stop","paused"]){
   const loop=new ProjectLoop(id,home)
   const events=[]
+  const markers=[]
   let count=0
   const channel=(confirm,signal,invoke)=>invoke(async(method,p)=>{
     if(method==="text.loop_open"){
@@ -131,6 +132,11 @@ for(const mode of ["forged","wrong-goal","early-finish","overflow","quota","stop
   })
   const send=async cmd=>{
     if(cmd.op==="loop.source")return {origin,hash}
+    if(cmd.op==="loop.mark"){
+      assert.deepEqual(cmd,{op:"loop.mark",space:home,id,stage:cmd.stage,step:1})
+      markers.push(cmd.stage)
+      return true
+    }
     events.push(cmd.action??cmd.op)
     if(cmd.op==="loop.start"){
       if(mode==="paused")setTimeout(()=>loop.stop(),20)
@@ -146,6 +152,8 @@ for(const mode of ["forged","wrong-goal","early-finish","overflow","quota","stop
   else await assert.rejects(promise,mode==="quota"?/ERR_PLAN_LIMIT/:/ERR_LOOP_INVALID/)
   const denied=["forged","wrong-goal"].includes(mode)
   assert.equal(count,denied||mode==="paused"?0:1)
+  assert.deepEqual(markers,denied||mode==="paused"?[]:mode==="early-finish"?["request"]:
+    ["request",mode==="quota"?"failed":"completed"])
   assert.deepEqual(events,denied?[]:mode==="overflow"?["loop.start","inspect","stop"]:["loop.start","stop"])
 }
 console.log("Project decisions require a scoped grant, foreground, valid feedback and human handoff")

@@ -1,6 +1,6 @@
 import React, {useEffect,useRef,useState} from "react"
 import {ArrowLeft,Check,CheckCircle2,ChevronRight,ClipboardCheck,CodeXml,Download,FileText,Folder,Plus,Sparkles,ArrowUpDown} from "lucide-react"
-import {localLabels,type ProjectState,type TaskDetail,type TaskRow,type LocalAction} from "../projectTasks"
+import {localLabels,taskStatus,type ProjectState,type TaskDetail,type TaskRow,type LocalAction} from "../projectTasks"
 import type {Snapshot,WorkExit,WorkSurface,ModeDraft,TaskMode} from "../shared"
 import {DesktopFrame,RailSplitter} from "./shell"
 import {WorkspaceSearch,type ProjectNavigation,type ProjectHit,type SearchHit} from "./workspaceEntries"
@@ -13,6 +13,7 @@ import {SettingsPage} from "./settings"
 import {useAppearance} from "./appearancePanel"
 import {PlanEvidence,ProjectPlanView} from "./projectPlanView"
 import {History,SessionRail,useProjectSessions} from "./projectSessions"
+import {Attempts,TaskActions,TaskGoal} from "./taskLifecycle"
 import "./projectDesk.css"
 
 export type StudioEntry={page:Page;create?:boolean;folder?:boolean;board?:number;detail?:string;indexGoal?:string;assetId?:number;atomId?:number;saved?:Extract<WorkExit,{status:"closed"}>}
@@ -20,15 +21,15 @@ type Leave=(page:"home"|"tasks",goal?:string,board?:number,ids?:number[])=>void
 type Props={studio:(entry:StudioEntry,leave:Leave,appearance:ReturnType<typeof useAppearance>,projects:ProjectNavigation)=>React.ReactNode}
 const api=window.harness.projects
 const desktop=window.harness
-const labels={pending:"待验收",accepted:"已验收",rejected:"未采用"}
 const maxSources=(action:LocalAction)=>action==="patch"?2:action==="checklist"?0:8
 const time=(value:number)=>new Date(value).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})
 const refOf=(r:TaskRow)=>({space:r.space,id:r.id})
 const titleOf=(r:TaskRow)=>r.goal.replace(/\s+/g," ")
 
-function Delivery({task,project,back,review,save,revise,source}:{
+function Delivery({task,project,back,review,save,revise,source,changed,run,resume,open}:{
+  changed:(task:TaskDetail)=>Promise<void>;run:(fn:()=>Promise<void>)=>Promise<void>;resume:()=>void;open:(task:TaskRow)=>void
   source?:number
-  task:TaskDetail;project:string;back:()=>void;review:(accept:boolean)=>void;save:()=>void;revise:(text:string)=>Promise<void>
+  task:TaskDetail;project:string;back:()=>void;review:(accept:boolean)=>void;save:()=>void;revise:(text:string,separate?:boolean)=>Promise<void>
 }){
   const selected=useRef<HTMLDetailsElement>(null)
   useEffect(()=>{
@@ -42,36 +43,38 @@ function Delivery({task,project,back,review,save,revise,source}:{
     <article>
       <div className="row spread">
         <button className="ct-minor" onClick={back}><ArrowLeft size={16}/>返回任务中心</button>
-        <span className="project-path ct-cut">{project} · {localLabels[task.action]}</span>
+        <span className="project-path ct-cut">{project} · {localLabels[task.action]}{task.related?" · 关联任务":""}</span>
       </div>
-      <GoalBubble key={task.id} text={task.goal} apply={revise}/>
-      <div className="row project-state"><CheckCircle2 size={17}/>执行完成
+      <TaskGoal key={task.id} task={task} fallback={revise} changed={changed} disabled={!!task.parent||!!task.planTask&&task.state!=="completed"}/>
+      <div className="row project-state">{task.state==="completed"?<><CheckCircle2 size={17}/>执行完成</>:taskStatus(task)}
         <span className="grow"/><small>{time(task.created)} · 本机工具</small></div>
-      <div className="ct-result">
-        <div className="row project-file"><FileText size={17}/>{task.filename} · v1<span className="grow"/>
+      {task.state==="completed"&&task.filename&&<div className="ct-result">
+        <div className="row project-file"><FileText size={17}/>{task.filename} · v{task.attempt??1}<span className="grow"/>
           <button className="ct-minor" onClick={save}><Download size={15}/>导出副本</button>
         </div>
         <div className="ct-result-body"><pre className={task.mode==="coding"?"project-code":""}>{task.output}</pre></div>
-      </div>
-      <div className="ct-decisions row">
-        <strong className={"project-outcome "+task.outcome}>{labels[task.outcome]}</strong><span className="grow"/>
-        {task.outcome==="pending"&&<>
+      </div>}
+      {task.state==="completed"&&<div className="ct-decisions row">
+        <strong className={"project-outcome "+task.outcome}>{taskStatus(task)}</strong><span className="grow"/>
+        {task.outcome==="pending"&&!!task.hash&&!task.paused&&<>
           <button className="outline" onClick={()=>review(false)}>不采用</button>
           <button className="primary" onClick={()=>review(true)}><Check size={16}/>验收通过</button>
         </>}
-      </div>
+      </div>}
+      <TaskActions key={task.id} task={task} changed={changed} run={run} resume={resume}/>
     </article>
     <aside className="ct-proof">
       <h2>验收依据</h2>
       <h3>验收条件</h3><p>{task.criterion}</p>
-      <h3>执行证据</h3><p>{task.evidence}</p>
-      <h3>输入快照 · v1</h3>
+      {task.evidence&&<><h3>执行证据</h3><p>{task.evidence}</p></>}
+      <Attempts task={task} open={open}/>
+      <h3>输入快照 · v{task.attempt??1}</h3>
       <details><summary>任务目标</summary><pre>{task.goal}</pre></details>
       {task.plan&&<PlanEvidence plan={task.plan}/>}
       {task.sources.map((s,i)=><details key={task.id+"/"+i} ref={source===i?selected:undefined}>
         <summary>{i+1}. {s.name}</summary><code>{s.hash}</code><pre>{s.text}</pre>
       </details>)}
-      <h3>成果 SHA-256</h3><code>{task.hash}</code>
+      {task.hash&&<><h3>成果 SHA-256</h3><code>{task.hash}</code></>}
     </aside>
   </section>
 }
@@ -109,7 +112,7 @@ export function ProjectDesk({studio}:Props){
   const project=data?.spaces.find(s=>s.id===id)
   const tasks=data?.tasks??[]
   const plans=data?.plans??[]
-  const saved=plans.filter(p=>!p.delivered)
+  const saved=plans.filter(p=>!p.delivered&&!p.blocked)
   const currentPlan=plans.find(p=>p.id===planId&&p.space===id)
   const projectName=(key:string)=>data?.spaces.find(p=>p.id===key)?.name??""
   const boards=snapshot?.boards??[]
@@ -118,6 +121,7 @@ export function ProjectDesk({studio}:Props){
   const draftKey=keyFor(id,canvas)
   const draft=canvas!=null?drafts[draftKey]??fresh():thread.space&&thread.space!==id?fresh():thread.draft
   const last=canvas==null&&thread.space===id?thread.turns.at(-1):undefined
+  const lastTask=last?.task?tasks.find(t=>t.space===id&&t.id===last.task):undefined
   useEffect(()=>{
     if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight
   },[draftKey,draft.sent,last?.position,page])
@@ -340,11 +344,11 @@ export function ProjectDesk({studio}:Props){
     if(!state.mode_preview)throw Error("请重新核对输入。")
     prepare({draft:value,preview:state.mode_preview})
   }
-  const send=(text:string,replace=false)=>run(async()=>{
+  const send=(text:string,replace=false,separate=false)=>run(async()=>{
     if(canvas!=null&&!board)throw Error("原画布暂不可用，请重新选择。")
     const previous=canvas!=null&&!replace&&draft.sent?[...draft.previous??[],draft.sent]:draft.previous
     const next={...draft,previous,sent:text.trim(),goal:replace?draft.goal:"",ticket:undefined}
-    if(canvas==null)await sessions.record(id,next,route(next).note,replace)
+    if(canvas==null)await sessions.record(id,next,route(next).note,replace,separate)
     else change(next)
     await dispatch(next)
   })
@@ -374,13 +378,13 @@ export function ProjectDesk({studio}:Props){
     const next:RequestDraft={...fresh(),model:"chatgpt",sent:text}
     await sessions.record(id,next,route(next).note,false)
   }
-  const reviseProject=(text:string)=>run(async()=>{
+  const reviseProject=(text:string,separate=false)=>run(async()=>{
     if(!detail)return
     if(detail.plan){await revisePlan(text);return}
     const saved=await sessions.open({space:detail.space,id:detail.session})
     if(saved.turns.at(-1)?.task!==detail.id)throw Error("只有会话中的最后一条消息可以修改。")
     const next={...saved.draft,sent:text,ticket:undefined}
-    await sessions.record(detail.space,next,route(next).note,true)
+    await sessions.record(detail.space,next,route(next).note,true,separate)
     go("home")
     await dispatch(next,detail.space)
   })
@@ -400,6 +404,14 @@ export function ProjectDesk({studio}:Props){
         await dispatch(next,id,boardId,state)
       }
     })
+  }
+  async function taskChanged(task:TaskDetail){
+    if(page==="detail")inspect(task)
+    if(page==="home"&&thread.id===task.session&&id===task.space&&task.goal!==last?.goal){
+      await sessions.flush()
+      await sessions.open({space:id,id:thread.id})
+    }
+    await refresh()
   }
   const review=(accept:boolean)=>run(async()=>{
     if(!detail)return
@@ -421,7 +433,7 @@ export function ProjectDesk({studio}:Props){
     })
   }
   if(entry)return studio(entry,leave,appearance,{state:data,open:openProject})
-  const pending=tasks.filter(t=>t.outcome==="pending").length+rows.filter(t=>t.pending).length
+  const pending=tasks.filter(t=>t.outcome==="pending"&&t.state==="completed").length+rows.filter(t=>t.pending).length
   const spaces=data?.spaces.filter(s=>s.name.toLowerCase().includes(query.trim().toLowerCase()))??[]
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
   const pageTitle=settings?"设置":page==="home"?(draft.sent?"任务对话":"新建任务"):page==="tasks"?"任务中心":page==="plan"?"已保存的计划":"任务详情"
@@ -439,11 +451,11 @@ export function ProjectDesk({studio}:Props){
     else if(hit.type==="asset")enter({page:"library",assetId:hit.id})
   }
   const items=[
-    ...tasks.map(t=>({scope:"p/"+t.space,status:labels[t.outcome],mode:t.mode,created:t.created,element:
+    ...tasks.map(t=>({scope:"p/"+t.space,status:taskStatus(t),mode:t.mode,created:t.created,element:
       <button key={"p/"+t.space+"/"+t.id} className="ct-line project-row" onClick={()=>open(t)}>
         <span className="ct-glyph">{t.mode==="coding"?<CodeXml/>:<FileText/>}</span><span className="ct-cut">{titleOf(t)}</span>
         <small className="ct-cut">{projectName(t.space)}</small><span className="grow"/>
-        <span className={"ct-status "+t.outcome}>{labels[t.outcome]}</span><time>{time(t.created)}</time></button>})),
+        <span className={"ct-status "+t.outcome}>{taskStatus(t)}</span><time>{time(t.created)}</time></button>})),
     ...saved.map(p=>({scope:"p/"+p.space,status:p.blocked?"执行受阻":"待执行",mode:p.action==="patch"||p.action==="review"?"coding":"work",created:Infinity,element:
       <button key={"plan/"+p.id} className="ct-line project-row project-plan-row" onClick={()=>run(()=>resume(p.id))}>
         <span className="ct-glyph"><Sparkles/></span><span className="ct-cut">{p.title}</span>
@@ -497,10 +509,13 @@ export function ProjectDesk({studio}:Props){
                     detail={key=>void run(async()=>delivered(await api.detail({space:id,id:key})))}/>
                 </>}
                 {canvas!=null&&draft.previous?.map((text,i)=><GoalBubble key={i} text={text}/>)}
-                <GoalBubble key={draftKey} text={draft.sent} busy={busy} apply={text=>send(text,true)}/>
+                {lastTask?<TaskGoal key={draftKey+lastTask.id} task={lastTask} disabled={!!last?.linked||busy}
+                  changed={taskChanged} fallback={(text,separate)=>send(text,true,separate)}/>:
+                  <GoalBubble key={draftKey} text={draft.sent} busy={busy} apply={last?.task?undefined:text=>send(text,true)}/>}
+
                 <div className="row ct-sender"><Mark/><b>Centaurus</b></div>
                 {last?.task?<button className="ct-minor" onClick={()=>void run(async()=>delivered(await api.detail({space:id,id:last.task!})))}>
-                  查看任务成果<ChevronRight size={14}/></button>:
+                  查看任务{lastTask?" · "+taskStatus(lastTask):""}<ChevronRight size={14}/></button>:
                   <p>{canvas==null&&action.intent&&!busy?"目标已保存，继续执行前会再次确认。":action.note}</p>}
                 <div className="row">
                   {!last?.task&&action.remote&&<>
@@ -534,6 +549,7 @@ export function ProjectDesk({studio}:Props){
               back={()=>go("tasks")} run={run} refresh={refresh} delivered={delivered}
               revise={text=>void revisePlan(text).catch(()=>fail("修改未保存，请重新打开会话。"))}/>}
             {page==="detail"&&detail&&<Delivery task={detail} source={sourceIndex} project={projectName(detail.space)} review={review} save={save}
+              changed={taskChanged} run={run} open={open} resume={()=>void resumeSession(detail.space,detail.session)}
               revise={reviseProject} back={()=>go("tasks")}/>}
           </div>}
       </main>

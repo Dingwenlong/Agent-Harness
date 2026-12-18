@@ -26,6 +26,9 @@ pub(in crate::local_tasks::store) struct Run {
 }
 
 impl Run {
+    pub(in crate::local_tasks::store) fn owns(&self, space: &str, id: &str) -> bool {
+        self.draft.space == space && self.draft.id == id
+    }
     fn fact(&self, action: &str) -> Option<&Fact> {
         self.facts.iter().find(|f| f.action == action)
     }
@@ -337,6 +340,62 @@ impl Store {
         Ok(progress)
     }
 
+    // Keep external request accounting separate from the local decision and its tool step.
+    // Only this connection's original, live capability may acknowledge a pending call.
+    pub(in crate::local_tasks) fn mark_loop(
+        &mut self,
+        space: &str,
+        id: &str,
+        stage: &str,
+        step: Option<i64>,
+    ) -> Result<Value> {
+        let run = self.active.as_ref().ok_or(BLOCKED)?;
+        if run.draft.space != space || run.draft.id != id {
+            return Err(DENIED);
+        }
+        let owner = &self.owner;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        if matches!(stage, "pause" | "resume") {
+            let sql = if stage == "pause" {
+                "UPDATE tasks SET grant_json=json_set(grant_json,'$.hold','loop') WHERE owner_id=? AND space_id=? AND task_id=? AND state='running'"
+            } else {
+                "UPDATE tasks SET grant_json=json_remove(grant_json,'$.hold') WHERE owner_id=? AND space_id=? AND task_id=? AND state='running'"
+            };
+            if tx.execute(sql, [owner, space, id]).map_err(db_error)? != 1 {
+                return Err(STALE);
+            }
+        } else {
+            let step = step
+                .filter(|n| *n == run.facts.len() as i64 + 1 && *n <= 6)
+                .ok_or(STALE)?;
+            let token = digest(&("model_call", owner, &run.binding, step));
+            if stage == "request" {
+                let req = json!({"binding":run.binding,"step":step});
+                if tx.execute("UPDATE tasks SET budget_json=json_set(budget_json,'$.max_model_attempts',6,'$.attempts.'||?4,?5)
+                    WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND state='running'
+                    AND json_extract(grant_json,'$.hold') IS NULL AND json_extract(budget_json,'$.attempts.'||?4) IS NULL",
+                    params![owner,space,id,step,token]).map_err(db_error)?!=1{return Err(STALE)}
+                if tx.execute("INSERT INTO tool_journal(execution_id,owner_id,space_id,task_id,session_id,turn_id,
+                    step,tool_call_id,tool_name,tool_version,request_json,request_hash,policy_revision,idempotency_key,state,privacy_mode,scope_json)
+                    SELECT ?1,owner_id,space_id,task_id,session_id,task_id,?2,?1,'model','project_loop_call_v1',?3,?4,1,?1,
+                    'dispatched','local_only',scope_json FROM tasks WHERE owner_id=?5 AND space_id=?6 AND task_id=?7 AND submit_hash=?8",
+                    params![token,step,req.to_string(),digest(&req),owner,space,id,run.binding]).map_err(db_error)?!=1{return Err(STALE)}
+            } else if matches!(stage, "completed" | "failed") {
+                let result = json!({"state":stage});
+                if tx.execute("UPDATE tool_journal SET state=?1,result_json=?2,result_hash=?3
+                    WHERE execution_id=?4 AND state='dispatched' AND owner_id=?5 AND space_id=?6 AND task_id=?7",
+                    params![stage,result.to_string(),digest(&result),token,owner,space,id]).map_err(db_error)?!=1{return Err(STALE)}
+            } else {
+                return Err(INVALID);
+            }
+        }
+        tx.commit().map_err(db_error)?;
+        Ok(json!(true))
+    }
+
     pub(in crate::local_tasks) fn loop_step(
         &mut self,
         space: &str,
@@ -348,6 +407,10 @@ impl Store {
         if active.draft.id != id || active.draft.space != space {
             return Err(DENIED);
         }
+        if action!="stop" && self.db.query_row("SELECT EXISTS(SELECT 1 FROM tasks t
+            WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND (json_extract(grant_json,'$.hold') IS NOT NULL
+                OR EXISTS(SELECT 1 FROM unsettled_roots WHERE owner_id=?1 AND space_id=?2 AND task_id=?3)))",
+            params![self.owner,space,id],|r|r.get::<_,bool>(0)).map_err(db_error)?{return Err(BLOCKED)}
         // Invalid/expired replies and transaction failures never restore a
         // capability. The already consumed plan remains blocked on disk.
         let mut run = self.active.take().ok_or(BLOCKED)?;
@@ -379,7 +442,7 @@ impl Store {
                     None => ("cancelled", "cancelled"),
                     _ => return Err(INVALID),
                 };
-                tx.execute("UPDATE tasks SET state=?,outcome=? WHERE owner_id=? AND space_id=? AND task_id=?",
+                tx.execute("UPDATE tasks SET state=?,outcome=?,grant_json=json_remove(grant_json,'$.hold') WHERE owner_id=? AND space_id=? AND task_id=?",
                     params![state,outcome,owner,space,id]).map_err(db_error)?;
                 run.journal(&tx, owner, allowed, json!({"state":state}), "completed")?;
                 event(

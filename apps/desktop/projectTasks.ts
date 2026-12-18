@@ -12,9 +12,9 @@ export type SessionRow=SessionKey & {
   generation:number; first:boolean; title:string; summary:string; draft:boolean
 }
 export type SessionPage={entries:SessionRow[]; before:number|null}
-export type SessionMessage={goal:string; response:string; edit:boolean}
+export type SessionMessage={goal:string; response:string; edit:boolean; separate?:boolean}
 export type SessionTurn={
-  position:number; version:number; goal:string; response:string; task:string|null
+  position:number; version:number; goal:string; response:string; task:string|null; linked?:boolean
   refs:{name:string;hash:string}[]
 }
 export type SessionDraft={
@@ -30,7 +30,18 @@ export type LocalInput = {
 }
 export type TaskRow = TaskRef & {
   goal:string; mode:"work"|"coding"; action:LocalAction; created:number; revision:number
-  state:"completed"; outcome:"pending"|"accepted"|"rejected"; hash:string
+  state:"queued"|"running"|"waiting_approval"|"blocked"|"needs_review"|"completed"|"failed"|"cancelled"
+  outcome:"pending"|"accepted"|"rejected"|"partial"|"inconclusive"|"cancelled"; hash:string
+  paused?:number; planTask?:number; managed?:number; attempt?:number; reason?:string; root?:string; parent?:string; related?:string
+}
+export type TaskAction="pause"|"resume"|"stop"|"advance"|"amend"|"link"
+export type TaskControl=TaskRef & {revision:number; action:TaskAction; goal?:string}
+export function taskStatus(t:TaskRow){
+  if(t.state==="needs_review")return "待核对"
+  if(t.paused)return "已暂停"
+  if(t.state==="completed")return {pending:"待验收",accepted:"已验收",rejected:"未采用",partial:"部分通过",
+    inconclusive:"待核对",cancelled:"已取消"}[t.outcome]
+  return {queued:"排队中",running:"执行中",waiting_approval:"待授权",blocked:"受阻",failed:"执行失败",cancelled:"已取消"}[t.state]
 }
 export type PlanRow = TaskRef & {
   goal:string; answer:string; action:LocalAction; title:string; hash:string
@@ -49,6 +60,10 @@ export type LoopProgress = {
 export type ProjectState = {home:string; spaces:Project[]; tasks:TaskRow[]; plans:PlanRow[]}
 export type TaskDetail = TaskRow & {
   session:string
+  spent?:number; limit?:number
+  runs?:{attempt:number; position:number; version:number; goal:string; criterion:string; reason:string; state:string; approval:string; hash?:string; evidence?:string}[]
+  steps?:{step:number;name:string;state:string;ordinal:number|null}[]
+  children?:TaskRow[]
   criterion:string; output:string; filename:string; evidence:string
   plan?:PlanRow
   sources:{name:string;text:string;hash:string}[]
@@ -73,6 +88,7 @@ export type ProjectAPI = {
   stopLoop:(ref:TaskRef)=>Promise<boolean>
   draft:()=>Promise<string>
   run:(ticket:string,input:LocalInput)=>Promise<TaskDetail|null>
+  control:(input:TaskControl)=>Promise<TaskDetail|null>
   detail:(ref:TaskRef)=>Promise<TaskDetail>
   review:(value:ReviewIntent)=>Promise<TaskDetail|null>
   export:(ref:TaskRef)=>Promise<boolean>

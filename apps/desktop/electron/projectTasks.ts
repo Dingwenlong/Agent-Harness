@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { lstat, mkdir, open, readFile, writeFile } from "node:fs/promises"
 import { basename, extname, join } from "node:path"
 import { localLabels, type LocalInput, type ProjectState, type ReviewIntent,
-  type PlanRow, type ProjectSource, type TaskDetail, type TaskRef, type SessionWrite, type SessionKey, type Conversation } from "../projectTasks"
+  type PlanRow, type ProjectSource, type TaskDetail, type TaskRef, type TaskControl, type SessionWrite, type SessionKey, type Conversation } from "../projectTasks"
 import {parseProjectPlan} from "../projectPlan"
 import type {ProjectBridge} from "./projectCopy"
 import {ProjectLoop, type LoopChannel} from "./projectLoop"
@@ -24,6 +24,7 @@ const errors:Record<string,string> = {
   ERR_SCOPE_INVALID:"无法核对本机项目或会话，已停止操作。请检查原资料库。",
   ERR_INVALID_REQUEST:"输入不符合要求，请检查后重试。",
   ERR_IDEMPOTENCY_CONFLICT:"这次提交已有记录，请先到任务中心核对。",
+  ERR_ATTEMPT_LIMIT:"本次任务的执行预算已用完，请查看各次验收证据。",
   ERR_PLAN_BLOCKED:"这份计划已有执行记录，请到任务中心核对。不会重复执行。",
   ERR_LOOP_ACCOUNT:"无法开启多步执行。请在个人版中核对原计划的账号、授权和模型选择。",
   ERR_PLAN_LIMIT:"ChatGPT 套餐已达用量上限。已停止请求，不会改用其他计费方式。",
@@ -88,6 +89,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   let epoch=0,busy=false
   let loop:ProjectLoop|undefined,loopChannel:LoopChannel|undefined
   const drafts=new Map<string,string>()
+  const holds=new Map<string,string>()
   // The renderer can reorder or remove selected versions, never supply file bytes.
   const selected=new Map<string,{space:string;action:string;plan?:string;name:string;text:string}>()
   const confirmedPlans=new Set<string>()
@@ -97,7 +99,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     drafts.clear()
     for(const [id,file] of selected)if(!file.plan||file.plan.startsWith("session:"))selected.delete(id)
   }
-  const reset=()=>{epoch++;loop?.stop();release();selected.clear()}
+  const reset=()=>{epoch++;loop?.stop();release();selected.clear();holds.clear()}
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
   win.once("closed",reset)
@@ -126,10 +128,14 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     requireValid(live(version)&&performance.now()<until,"ERR_APPROVAL_STALE")
     return answer.response===1
   }
+  function verifyTask(task:TaskDetail,ref:TaskRef){
+    requireValid(task.space===ref.space&&task.id===ref.id&&valid(task.session)&&
+      (task.state!=="completed"||!task.filename&&!task.hash||sha(task.output)===task.hash),"ERR_SCOPE_INVALID")
+  }
   async function detail(ref:TaskRef) {
     requireValid(valid(ref?.id)&&valid(ref.space))
     const task=await send<TaskDetail>({op:"task.detail",space:ref.space,id:ref.id})
-    requireValid(task.space===ref.space&&task.id===ref.id&&sha(task.output)===task.hash,"ERR_SCOPE_INVALID")
+    verifyTask(task,ref)
     return task
   }
   bind("list",false,async input=>{requireValid(input===undefined);return list()})
@@ -209,7 +215,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     requireValid(exact(input,["space","id","generation","goal","model","kind","sources","message"])&&
       valid(input.space)&&valid(input.id)&&Number.isSafeInteger(input.generation)&&input.generation>=0&&
       typeof input.goal==="string"&&input.goal.length<=32768&&typeof input.kind==="string"&&
-      (input.message===null||exact(input.message,["goal","response","edit"])&&
+      (input.message===null||(exact(input.message,["goal","response","edit"])||
+        exact(input.message,["goal","response","edit","separate"])&&input.message.edit===true&&input.message.separate===true)&&
         typeof input.message.goal==="string"&&input.message.goal.length<=32768&&
         typeof input.message.response==="string"&&input.message.response.length<=2048&&typeof input.message.edit==="boolean"))
     requireValid(same(input.space,input.id)||!active&&input.generation===0,"ERR_SCOPE_INVALID")
@@ -260,7 +267,16 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   bind("loop-status",false,async ref=>activeLoop(ref)?.status()??null)
   bind("loop-hold",false,async input=>{
     requireValid(exact(input,["ref","paused"])&&typeof input.paused==="boolean")
-    return activeLoop(input.ref)?.hold(input.paused)??false
+    const current=activeLoop(input.ref)
+    if(!current||!input.paused&&current.status().stage!=="paused")return false
+    if(input.paused&&!current.hold(true))return false
+    try{
+      await send({op:"loop.mark",...input.ref,stage:input.paused?"pause":"resume"})
+      return input.paused||current.hold(false)
+    }catch(error){
+      current.stop()
+      throw error
+    }
   })
   bind("loop-stop",false,async ref=>activeLoop(ref)?.stop()??false)
   bind("loop-run",true,async(value,v)=>{
@@ -328,6 +344,58 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     drafts.set(ticket,"")
     return ticket
   })
+  // Only the main process issues operation keys and approves local work. A
+  // missing reply is reconciled by reading the original key, never re-running.
+  async function control(input:Omit<TaskControl,"action">&{action:TaskControl["action"]|"recover"},v:number){
+    const {space,id,revision,action,goal}=input
+    const ref={space,id}
+    const token=key(),binding=space+"/"+id
+    const hold=holds.get(binding)
+    requireValid(live(v),"ERR_APPROVAL_STALE")
+    const request={...ref,revision,action,op_key:token,goal,hold:action==="link"?undefined:hold}
+    let task:TaskDetail
+    try{task=await send<TaskDetail>({op:"task.control",input:request})}
+    catch(error){
+      // The daemon matches the full request fingerprint, including the edit lease.
+      const receipt=await send<TaskDetail|null>({op:"task.receipt",input:request}).catch(()=>null)
+      if(!receipt)throw error
+      task=receipt
+    }
+    verifyTask(task,ref)
+    if(action==="pause")holds.set(binding,token)
+    if(action==="resume"||action==="recover"||action==="amend")holds.delete(binding)
+    return task
+  }
+  async function dispatch(task:TaskDetail,v:number){
+    verifyTask(task,task)
+    if(task.state!=="queued"||task.paused)return task
+    return control({space:task.space,id:task.id,revision:task.revision,action:"advance"},v)
+  }
+  bind("control",true,async(input:TaskControl,v)=>{
+    const hasGoal=input?.action==="amend"||input?.action==="link"
+    requireValid(exact(input,["space","id","revision","action",...(hasGoal?["goal"]:[])])&&
+      ["pause","resume","stop","advance","amend","link"].includes(input.action)&&Number.isSafeInteger(input.revision))
+    const {space,id,action,goal}=input
+    const task=await detail({space,id})
+    requireValid(task.revision===input.revision&&task.state!=="needs_review","ERR_APPROVAL_STALE")
+    if(action==="link"){
+      requireValid(valid(goal),"ERR_SCOPE_INVALID")
+      if(!await confirm(v,"引用任务",task.goal,"仅在所选同项目会话中添加引用，保留原任务和原验收。","添加引用"))return null
+    }else if(action==="amend"||action==="advance"){
+      if(action==="amend")requireValid(typeof goal==="string"&&!!goal.trim()&&[...goal].length<=500)
+      requireValid(task.managed===1&&task.outcome==="pending","ERR_APPROVAL_STALE")
+      const files=task.sources.map(s=>s.name+" · "+s.hash.slice(0,12))
+      const summary=[goal??task.goal,...files,"仅在本机执行，保留旧证据，共用原任务预算。不会向模型发送内容。"].join("\n")
+      if(!await confirm(v,"任务预览",localLabels[task.action],summary,"确认执行"))return null
+    }else if(action==="stop"){
+      if(!await confirm(v,"停止任务",task.goal,"保留已有记录，停止尚未执行的工作。","停止任务"))return null
+    }else if(action==="resume"&&!holds.has(space+"/"+id)){
+      if(!await confirm(v,"解除暂停",task.goal,"仅解除上次编辑留下的暂停，不会自动重发。","解除暂停"))return null
+      return control({...input,action:"recover"},v)
+    }
+    const result=await control(input,v)
+    return action==="amend"?dispatch(result,v):result
+  })
   bind("run",true,async(value,v)=>{
     requireValid(exact(value,["ticket","input"])&&drafts.has(value.ticket),"ERR_APPROVAL_STALE")
     const d:LocalInput=value.input
@@ -354,15 +422,23 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     const summary=[d.goal,criterion,names,"仅在本机处理，保存输入快照和成果。不会向模型发送内容。"].filter(Boolean).join("\n\n")
     if(!await confirm(v,"任务预览",space.name+" · "+localLabels[d.action],summary,"确认执行"))return null
     drafts.set(value.ticket,digest)
-    const task=await send<TaskDetail>({op:"task.mode.submit",draft,digest})
-    requireValid(task.session===d.session&&task.space===space.id&&task.id===value.ticket&&sha(task.output)===task.hash,"ERR_SCOPE_INVALID")
-    return task
+    const ref={space:d.space,id:value.ticket}
+    let task:TaskDetail
+    try{task=await send<TaskDetail>({op:"task.mode.submit",draft,digest})}
+    catch(error){
+      const saved=await detail(ref).catch(()=>null)
+      if(!saved||saved.session!==d.session||saved.action!==d.action||saved.goal!==d.goal)throw error
+      return saved
+    }
+    verifyTask(task,ref)
+    requireValid(task.session===d.session,"ERR_SCOPE_INVALID")
+    return dispatch(task,v)
   })
   bind("detail",false,async ref=>{requireValid(exact(ref,["space","id"]));return detail(ref)})
   bind("review",true,async(ref:ReviewIntent,v)=>{
     requireValid(exact(ref,["space","id","hash","revision","decision"])&&["accept","reject"].includes(ref.decision))
     const current=await detail(ref)
-    requireValid(current.revision===ref.revision&&current.hash===ref.hash&&current.outcome==="pending","ERR_APPROVAL_STALE")
+    requireValid(current.state==="completed"&&!current.paused&&current.revision===ref.revision&&current.hash===ref.hash&&current.outcome==="pending","ERR_APPROVAL_STALE")
     const project=(await list()).spaces.find(s=>s.id===ref.space)
     requireValid(project,"ERR_SCOPE_INVALID")
     const accept=ref.decision==="accept",action=accept?"验收通过":"不采用"
@@ -373,6 +449,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   bind("export",true,async(ref,v)=>{
     requireValid(exact(ref,["space","id"]))
     const task=await detail(ref)
+    requireValid(task.state==="completed"&&task.filename&&task.hash,"ERR_SCOPE_INVALID")
     const ext=extname(task.filename)
     requireValid([".md",".patch"].includes(ext)&&basename(task.filename)===task.filename)
     const path=await dialog.showSaveDialog(win,{title:"导出成果副本",defaultPath:task.filename,filters:[{name:"纯文本成果",extensions:[ext.slice(1)]}]})

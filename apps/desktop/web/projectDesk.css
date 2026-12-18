@@ -57,3 +57,10 @@
   .project-tasks{padding:28px 22px}
   .project-row time{display:none}
 }
+.task-controls{margin-top:18px;color:var(--secondary);font-size:var(--read-label)}
+.task-controls p{margin:0 0 8px;line-height:1.7;overflow-wrap:anywhere}
+.task-controls>.row{gap:8px;flex-wrap:wrap}
+.task-controls .ct-minor{padding:6px 8px}
+.task-link-list{display:flex;flex-direction:column;align-items:stretch;max-height:214px;overflow:auto;background:var(--sheet);border-radius:12px;padding:6px;margin-top:6px}
+.task-link-list button{justify-content:flex-start;padding:8px 12px;overflow-wrap:anywhere}
+.task-link-list button:hover{background:var(--hover)}

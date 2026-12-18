@@ -392,7 +392,7 @@ fn failed_publish_keeps_consumed_plan_across_restart() {
         db.submit_plan(&home, id, vec![], digest),
         Err("ERR_PLAN_BLOCKED")
     );
-    assert!(db.list().unwrap()["tasks"].as_array().unwrap().is_empty());
+    assert_eq!(db.list().unwrap()["tasks"][0]["id"], id);
 }
 
 #[test]
@@ -492,7 +492,12 @@ fn decisions_use_only_counts_and_grouped_sources_remain_reviewable() {
     assert_eq!(fifth["allowed"], json!(["finish", "stop"]));
     assert!(!fifth.to_string().contains("秘密"));
     assert!(!fifth.to_string().contains("private"));
-    assert_eq!(peer.detail(&home, id), Err(DENIED));
+    let progress = peer.detail(&home, id).unwrap();
+    assert_eq!(progress["state"], "needs_review");
+    assert_eq!(progress["sources"], json!([]));
+    assert_eq!(progress["output"], "");
+    assert!(!progress.to_string().contains("秘密"));
+    assert!(!progress.to_string().contains("private"));
     let task = step("finish")["task"].clone();
     assert_eq!(task["outcome"], "pending");
     assert_eq!(task["sources"][1]["text"], "秘密\n");
@@ -584,7 +589,7 @@ fn interrupted_or_stopped_runs_cannot_be_replayed() {
         drop(db);
         let mut db = Store::open(&path.0, OWNER, false).unwrap();
         let list = db.list().unwrap();
-        assert_eq!(list["tasks"], json!([]));
+        assert_eq!(list["tasks"][0]["id"], id);
         assert_eq!(list["plans"][0]["blocked"], true);
         assert_eq!(list["plans"][0]["interruption"], reason);
         assert_eq!(list["plans"][0]["lastTool"], "prepare");
@@ -619,7 +624,10 @@ fn no_early_finish_repeated_tool_or_free_form_action() {
             db.loop_step(&home, id, "prepare", None),
             Err("ERR_PLAN_BLOCKED")
         );
-        assert_eq!(db.detail(&home, id), Err(DENIED));
+        let progress = db.detail(&home, id).unwrap();
+        assert_eq!(progress["state"], "needs_review");
+        assert_eq!(progress["hash"], "");
+        assert_eq!(progress["steps"].as_array().unwrap().len(), 1);
     }
 }
 
@@ -722,7 +730,7 @@ fn session_upgrade_checked_copy_and_reopen() {
         assert_eq!(db.detail(&d.space, TASK).unwrap()["goal"], d.goal);
     }
     assert_eq!(version(&original), 1);
-    assert_eq!(version(&copy), 2);
+    assert_eq!(version(&copy), 3);
     Connection::open(&original.0)
         .unwrap()
         .execute_batch("CREATE TABLE unrelated(x);")
@@ -824,14 +832,22 @@ fn session_approval_bound_to_revision_and_archive_preserves_receipt() {
     assert_eq!(db.list().unwrap()["tasks"], json!([]));
     d.generation = Some(2);
     let token = db.preview(&d).unwrap();
-    let task = db.submit(&d, token["digest"].as_str().unwrap()).unwrap();
+    let queued = db.submit(&d, token["digest"].as_str().unwrap()).unwrap();
+    assert_eq!(queued["state"], "queued");
+    let task = db.control(control(&queued, "advance", 1)).unwrap();
     assert_eq!(task["session"], OTHER);
     db.archive(&d.space, OTHER, 3, true).unwrap();
     assert_eq!(db.detail(&d.space, TASK).unwrap(), task);
     assert_eq!(db.files().unwrap()[0]["id"], TASK);
     assert_eq!(
-        db.review(&d.space, TASK, 1, task["hash"].as_str().unwrap(), true)
-            .unwrap()["outcome"],
+        db.review(
+            &d.space,
+            TASK,
+            task["revision"].as_i64().unwrap(),
+            task["hash"].as_str().unwrap(),
+            true
+        )
+        .unwrap()["outcome"],
         "accepted"
     );
     assert_eq!(db.preview(&d), Err(DENIED));
@@ -913,4 +929,324 @@ fn two_writers_share_one_home_and_keep_their_turns() {
             .len(),
         2
     );
+}
+fn control(row: &Value, action: &str, key: usize) -> Control {
+    Control {
+        space: row["space"].as_str().unwrap().into(),
+        id: row["id"].as_str().unwrap().into(),
+        revision: row["revision"].as_i64().unwrap(),
+        action: action.into(),
+        op_key: format!("{key:032x}"),
+        goal: None,
+        hold: None,
+    }
+}
+fn enqueue(db: &mut Store, n: usize) -> (Draft, Value) {
+    let mut d = draft();
+    d.id = format!("{:032x}", n + 1000);
+    d.goal = format!("整理第{n}组；核对");
+    let g = sessions::head(&db.db, OWNER, &d.space, &d.session)
+        .unwrap()
+        .0;
+    let saved = db
+        .write_session(writing(&d.space, &d.session, g, "", Some((&d.goal, false))))
+        .unwrap();
+    d.generation = saved.as_i64();
+    let preview = db.preview(&d).unwrap();
+    let queued = db.submit(&d, preview["digest"].as_str().unwrap()).unwrap();
+    assert_eq!(queued["spent"], 0);
+    assert_eq!(
+        db.submit(&d, preview["digest"].as_str().unwrap()).unwrap(),
+        queued
+    );
+    (d, queued)
+}
+
+#[test]
+fn lifecycle_five_roots_and_independent_reference() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let home = project_id(OWNER);
+    let sid = session(OWNER, &home);
+    for n in 1..=2 {
+        db.write_session(writing(&home, &sid, n, "", Some(("仅咨询", false))))
+            .unwrap();
+    }
+    assert_eq!(db.list().unwrap()["tasks"], json!([]));
+    let mut latest = Value::Null;
+    for n in 1..=5 {
+        let (d, row) = enqueue(&mut db, n);
+        let t = db.control(control(&row, "advance", n)).unwrap();
+        let saved = db
+            .review(
+                &home,
+                &d.id,
+                t["revision"].as_i64().unwrap(),
+                t["hash"].as_str().unwrap(),
+                true,
+            )
+            .unwrap();
+        assert_eq!(saved["outcome"], "accepted");
+        latest = saved;
+    }
+    db.write_session(writing(&home, OTHER, 0, "草稿", None))
+        .unwrap();
+    let mut link = control(&latest, "link", 20);
+    link.goal = Some(OTHER.into());
+    db.control(link).unwrap();
+    let other = db.open_session(&home, OTHER, None).unwrap();
+    assert_eq!(other["turns"][0]["task"], latest["id"]);
+    assert_eq!(other["draft"]["goal"], "草稿");
+    db.archive(&home, &sid, 13, true).unwrap();
+    assert_eq!(db.list().unwrap()["tasks"].as_array().unwrap().len(), 5);
+    assert_eq!(db.files().unwrap().as_array().unwrap().len(), 5);
+}
+#[test]
+fn lifecycle_versioned_rework_budget_and_late_approval() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let (d, first) = enqueue(&mut db, 1);
+    let mut delivered = db.control(control(&first, "advance", 1)).unwrap();
+    let hash = delivered["hash"].as_str().unwrap().to_string();
+    for n in 2..=4 {
+        let held = db.control(control(&delivered, "pause", n * 10)).unwrap();
+        assert_eq!(held["paused"], 1);
+        assert_eq!(db.review(&d.space, &d.id, 3, &hash, true), Err(STALE));
+        let amend = || {
+            let mut c = control(&held, "amend", n * 10 + 1);
+            c.goal = Some(format!("修改清单第{n}版；再核对"));
+            c.hold = Some(format!("{:032x}", n * 10));
+            c
+        };
+        let next = db.control(amend()).unwrap();
+        assert_eq!(db.control(amend()).unwrap(), next);
+        delivered = db.control(control(&next, "advance", n * 10 + 2)).unwrap();
+        assert_eq!(delivered["attempt"], n);
+        assert_eq!(delivered["spent"], n);
+        assert_eq!(delivered["runs"].as_array().unwrap().len(), n);
+        assert_eq!(db.review(&d.space, &d.id, 3, &hash, true), Err(STALE));
+    }
+    assert_eq!(
+        db.open_session(&d.space, &d.session, None).unwrap()["turns"][0]["version"],
+        4
+    );
+    assert_eq!(db.list().unwrap()["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(db.files().unwrap().as_array().unwrap().len(), 1);
+    let held = db.control(control(&delivered, "pause", 72)).unwrap();
+    let mut attempt = control(&held, "amend", 73);
+    attempt.goal = Some("禁止第五轮".into());
+    attempt.hold = Some(format!("{:032x}", 72));
+    assert_eq!(db.control(attempt), Err("ERR_ATTEMPT_LIMIT"));
+    let mut release = control(&held, "resume", 74);
+    release.hold = Some(format!("{:032x}", 72));
+    let t = db.control(release).unwrap();
+    let review = db
+        .review(
+            &d.space,
+            &d.id,
+            t["revision"].as_i64().unwrap(),
+            t["hash"].as_str().unwrap(),
+            true,
+        )
+        .unwrap();
+    assert_eq!(review["outcome"], "accepted");
+    assert_eq!(review["spent"], 4);
+}
+#[test]
+fn lifecycle_racing_keys_pauses_and_unknown_results() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let (d, queued) = enqueue(&mut db, 1);
+    let mut peer = Store::open(&path.0, OWNER, false).unwrap();
+    let mut swapped = d.clone();
+    swapped.id = OTHER.to_owned();
+    let seal = record::preview_digest(OWNER, &swapped, &criterion(&swapped).unwrap(), None);
+    assert!(peer.submit(&swapped, &seal).is_err());
+    let held = db.control(control(&queued, "pause", 1)).unwrap();
+    assert_eq!(peer.control(control(&queued, "advance", 2)), Err(STALE));
+    assert_eq!(peer.control(control(&queued, "stop", 1)), Err(CONFLICT));
+    let (_, other) = enqueue(&mut peer, 2);
+    let stopped = peer.control(control(&other, "stop", 30)).unwrap();
+    assert_eq!(stopped["state"], "cancelled");
+    drop(db);
+    let mut db = Store::open(&path.0, OWNER, false).unwrap();
+    assert_eq!(db.control(control(&queued, "pause", 1)).unwrap(), held);
+    let mut resume = control(&held, "resume", 3);
+    resume.hold = Some(format!("{:032x}", 1));
+    let ready = db.control(resume).unwrap();
+    db.db.execute_batch("CREATE TEMP TRIGGER crash BEFORE INSERT ON main.deliverables BEGIN SELECT RAISE(ABORT,'fault'); END;").unwrap();
+    assert_eq!(db.control(control(&ready, "advance", 4)), Err(UNAVAILABLE));
+    drop(db);
+    let mut db = Store::open(&path.0, OWNER, false).unwrap();
+    let unresolved = db.control(control(&ready, "advance", 4)).unwrap();
+    assert_eq!(unresolved["state"], "needs_review");
+    assert_eq!(unresolved["spent"], 1);
+    assert_eq!(db.control(control(&unresolved, "advance", 5)), Err(STALE));
+    assert_eq!(db.files().unwrap(), json!([]));
+}
+#[test]
+fn lifecycle_nested_pending_callback_never_replays() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let (d, row) = enqueue(&mut db, 1);
+    // Real journal constraints, including the parent script and distinct callback ordinals.
+    db.db.execute("INSERT INTO tool_journal(execution_id,owner_id,space_id,task_id,session_id,turn_id,step,tool_call_id,
+        tool_name,tool_version,request_json,request_hash,policy_revision,idempotency_key,state,privacy_mode,scope_json,
+        script_ref,script_hash,vm_version,toolset_version)
+        SELECT 'script',owner_id,space_id,task_id,session_id,turn_id,2,'ptc','run_code','1','{}',request_hash,1,
+        'script','dispatched',privacy_mode,scope_json,'script',request_hash,'1','1' FROM tool_journal WHERE task_id=?",[&d.id]).unwrap();
+    for n in 1..=2 {
+        db.db.execute("INSERT INTO tool_journal(execution_id,owner_id,space_id,task_id,session_id,turn_id,step,parent_execution_id,call_ordinal,
+            tool_name,tool_version,request_json,request_hash,policy_revision,idempotency_key,state,privacy_mode,scope_json,result_ref,result_hash)
+            SELECT ?1,owner_id,space_id,task_id,session_id,turn_id,2,'script',?2,'host','1','{}',request_hash,1,?1,
+            CASE WHEN ?2=1 THEN 'completed' ELSE 'pending_approval' END,privacy_mode,scope_json,
+            CASE WHEN ?2=1 THEN 'fact' END, CASE WHEN ?2=1 THEN request_hash END FROM tool_journal WHERE execution_id='script'",
+            params![format!("callback{n}"),n]).unwrap();
+    }
+    db.db
+        .execute(
+            "UPDATE tool_journal SET state='suspended' WHERE execution_id='script'",
+            [],
+        )
+        .unwrap();
+    drop(db);
+    let mut db = Store::open(&path.0, OWNER, false).unwrap();
+    let state = db.detail(&d.space, &d.id).unwrap();
+    assert_eq!(state["state"], "needs_review");
+    assert_eq!(state["steps"][2]["state"], "completed");
+    assert_eq!(state["steps"][3]["state"], "pending_approval");
+    assert_eq!(db.control(control(&row, "advance", 9)), Err(STALE));
+    assert_eq!(db.control(control(&row, "pause", 10)), Err(STALE));
+    assert_eq!(db.detail(&d.space, &d.id).unwrap(), state);
+}
+#[test]
+fn lifecycle_model_hold_and_crash_preserve_call() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let home = project_id(OWNER);
+    let saved = db.save_plan(copy(CHECKLIST)).unwrap();
+    let id = saved["id"].as_str().unwrap();
+    db.loop_source(&home, id).unwrap();
+    db.loop_start(&home, id, vec![]).unwrap();
+    db.mark_loop(&home, id, "request", Some(1)).unwrap();
+    db.mark_loop(&home, id, "pause", None).unwrap();
+    assert!(db.mark_loop(&home, id, "request", Some(1)).is_err());
+    assert!(db.loop_step(&home, id, "inspect", None).is_err());
+    drop(db);
+    let mut db = Store::open(&path.0, OWNER, false).unwrap();
+    let task = db.detail(&home, id).unwrap();
+    assert_eq!(task["state"], "needs_review");
+    assert_eq!(task["paused"], 1);
+    assert_eq!(task["steps"].as_array().unwrap().len(), 1);
+    assert!(db.loop_source(&home, id).is_err());
+    assert!(db.mark_loop(&home, id, "completed", Some(1)).is_err());
+}
+#[test]
+fn lifecycle_session_v2_upgrade_and_known_failure() {
+    let path = Temp::new();
+    {
+        let mut db = Connection::open(&path.0).unwrap();
+        initialize(&mut db, OWNER).unwrap();
+        db.execute_batch(SESSIONS).unwrap();
+    }
+    let mut db = Store::open(&path.0, OWNER, false).unwrap();
+    let (d, row) = enqueue(&mut db, 1);
+    let (_, exec, _) = lifecycle::current(&db.db, OWNER, &d.space, &d.id).unwrap();
+    let tx = db.db.transaction().unwrap();
+    lifecycle::begin(&tx, OWNER, &d, &exec, 1).unwrap();
+    lifecycle::finish(&tx, OWNER, &d, &exec, 1, 2, Err("ERR_RESULT_LIMIT")).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(db.list().unwrap()["tasks"][0]["state"], "failed");
+    assert_eq!(
+        db.detail(&d.space, &d.id).unwrap()["reason"],
+        "ERR_RESULT_LIMIT"
+    );
+    assert_eq!(db.control(control(&row, "advance", 40)), Err(STALE));
+    assert_eq!(db.files().unwrap(), json!([]));
+}
+#[test]
+fn lifecycle_related_goal_and_return_to_earlier_turn() {
+    let file = Temp::new();
+    let mut db = Store::open(&file.0, OWNER, true).unwrap();
+    let (d, row) = enqueue(&mut db, 1);
+    let first = db.control(control(&row, "advance", 1)).unwrap();
+    let replacement = |separate: bool| {
+        serde_json::from_value(json!({
+        "space":d.space,"id":d.session,"generation":3,"goal":"","model":"auto","kind":"","sources":[],
+        "message":{"goal":"独立目标","response":"准备","edit":true,"separate":separate}
+    })).unwrap()
+    };
+    assert_eq!(db.write_session(replacement(false)), Err(STALE));
+    db.write_session(replacement(true)).unwrap();
+    let related = Draft {
+        goal: "独立目标".into(),
+        id: TASK.into(),
+        generation: Some(4),
+        ..d.clone()
+    };
+    let seal = db.preview(&related).unwrap();
+    let new = db
+        .submit(&related, seal["digest"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(new["related"], d.id);
+    assert_eq!(db.detail(&d.space, &d.id).unwrap(), first);
+    let held = db.control(control(&first, "pause", 2)).unwrap();
+    let mut amended = control(&held, "amend", 3);
+    amended.hold = Some(format!("{:032x}", 2));
+    amended.goal = Some("修订原任务；保留另一轮".into());
+    let queued = db.control(amended).unwrap();
+    let done = db.control(control(&queued, "advance", 4)).unwrap();
+    assert_eq!(done["spent"], 2);
+    let turns = db.open_session(&d.space, &d.session, None).unwrap();
+    assert_eq!(turns["turns"][0]["task"], new["id"]);
+    assert_eq!(turns["turns"][1]["task"], d.id);
+    assert_eq!(db.list().unwrap()["tasks"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn lifecycle_root_budget_and_stale_edit_receipts() {
+    let file = Temp::new();
+    let mut db = Store::open(&file.0, OWNER, true).unwrap();
+    let (d, row) = enqueue(&mut db, 1);
+    db.db
+        .execute(
+            "UPDATE tasks SET budget_json=json_set(budget_json,'$.limit',1) WHERE task_id=?",
+            [&d.id],
+        )
+        .unwrap();
+    let first = db.control(control(&row, "advance", 1)).unwrap();
+    assert_eq!(db.receipt(control(&row, "advance", 1)).unwrap(), first);
+    assert_eq!(db.receipt(control(&row, "stop", 1)), Err(CONFLICT));
+    let held = db.control(control(&first, "pause", 2)).unwrap();
+    let mut amend = control(&held, "amend", 3);
+    amend.hold = Some(format!("{:032x}", 2));
+    amend.goal = Some("修订第二次".into());
+    assert_eq!(db.control(amend), Err("ERR_ATTEMPT_LIMIT"));
+    assert_eq!(db.detail(&d.space, &d.id).unwrap()["spent"], 1);
+    drop(db);
+    let mut db = Store::open(&file.0, OWNER, false).unwrap();
+    let result = db.control(control(&held, "recover", 4)).unwrap();
+    assert_eq!(result["paused"], 0);
+    assert_eq!(result["spent"], 1);
+    assert_eq!(db.control(control(&first, "stop", 5)), Err(STALE));
+}
+
+#[test]
+fn lifecycle_child_rollup_without_file() {
+    let file = Temp::new();
+    let mut db = Store::open(&file.0, OWNER, true).unwrap();
+    let (d, row) = enqueue(&mut db, 1);
+    db.db.execute("INSERT INTO tasks(owner_id,space_id,task_id,session_id,root_space_id,root_task_id,
+        parent_space_id,parent_task_id,goal,grant_json,state,acceptance_json,privacy_mode,scope_json)
+        SELECT owner_id,space_id,?1,session_id,space_id,task_id,space_id,task_id,'核对明细',
+        json_remove(grant_json,'$.lifecycle'),'completed',acceptance_json,privacy_mode,scope_json
+        FROM tasks WHERE task_id=?2",params![OTHER,d.id]).unwrap();
+    assert_eq!(db.list().unwrap()["tasks"].as_array().unwrap().len(), 1);
+    let parent = db.detail(&d.space, &d.id).unwrap();
+    assert_eq!(parent["children"][0]["id"], OTHER);
+    let child = db.detail(&d.space, OTHER).unwrap();
+    assert_eq!(child["root"], row["id"]);
+    assert_eq!(child["state"], "completed");
+    assert_eq!(child["filename"], "");
+    assert_eq!(db.files().unwrap(), json!([]));
 }

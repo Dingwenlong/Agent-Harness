@@ -4,8 +4,11 @@ use super::{criterion, digest, json, produce, sha256, Draft, Result, Value};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::path::Path;
 
+mod lifecycle;
 mod plans;
 mod record;
+pub(super) use lifecycle::Control;
+const LIFECYCLE: &str = include_str!("store/lifecycle.sql");
 mod sessions;
 pub(super) use sessions::SessionWrite;
 const SESSIONS: &str = include_str!("store/sessions.sql");
@@ -182,10 +185,13 @@ impl Store {
         let version: i64 = tx
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(db_error)?;
-        if version == 2 {
+        if matches!(version, 2 | 3) {
             reference.execute_batch(SESSIONS).map_err(db_error)?;
         } else if version != 1 {
             return Err(DENIED);
+        }
+        if version == 3 {
+            reference.execute_batch(LIFECYCLE).map_err(db_error)?;
         }
         if definition(&tx).map_err(db_error)? != definition(&reference).map_err(db_error)? {
             return Err(DENIED);
@@ -226,6 +232,21 @@ impl Store {
             }
         }
         sessions::check_bindings(&tx, owner)?;
+        if version < 3 {
+            tx.execute_batch(LIFECYCLE).map_err(db_error)?;
+            reference.execute_batch(LIFECYCLE).map_err(db_error)?;
+            if definition(&tx).map_err(db_error)? != definition(&reference).map_err(db_error)?
+                || !tx
+                    .query_row(
+                        "SELECT NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+                        [],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .map_err(db_error)?
+            {
+                return Err(DENIED);
+            }
+        }
         tx.commit().map_err(db_error)?;
         Ok(Self {
             db,
@@ -233,6 +254,21 @@ impl Store {
             loop_ref: None,
             active: None,
         })
+    }
+
+    // A connection without the live one-shot grant can inspect a plan, never resume it.
+    fn project_progress(&self, row: &mut Value) {
+        if row["planTask"] == 1
+            && row["state"] == "running"
+            && !self.active.as_ref().is_some_and(|run| {
+                run.owns(
+                    row["space"].as_str().unwrap_or(""),
+                    row["id"].as_str().unwrap_or(""),
+                )
+            })
+        {
+            row["state"] = json!("needs_review");
+        }
     }
 
     pub(super) fn list(&self) -> Result<Value> {
@@ -254,7 +290,10 @@ impl Store {
             "SELECT json_object('id',space_id,'name',name,'session',session_id,'revision',revision)
             FROM local_spaces JOIN visible_sessions USING(owner_id,space_id,session_id) WHERE owner_id=?1 AND first_session=1 ORDER BY name,space_id",
         )?;
-        let tasks=rows("SELECT summary FROM visible_entries WHERE owner_id=?1 ORDER BY created_at_ms DESC,task_id")?;
+        let mut tasks=rows("SELECT summary FROM project_status WHERE owner_id=?1 AND parent_task_id IS NULL ORDER BY created_at_ms DESC,task_id")?;
+        for row in &mut tasks {
+            self.project_progress(row)
+        }
         let plans = plans::list(&db, &self.owner, &home)?;
         db.commit().map_err(db_error)?;
         Ok(json!({"home":home,"spaces":spaces,"tasks":tasks,"plans":plans}))
