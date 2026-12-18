@@ -1,8 +1,8 @@
 # Centaurus 实施与验收矩阵
 
-**核对日期 2026-12-17**　[当前架构](architecture-current.md) · [AD 决策编号](architecture-decisions.md) · [v2.8 封存决议](phase-2/BASELINE.md)
+**核对日期 2026-12-18**　[当前架构](architecture-current.md) · [AD 决策编号](architecture-decisions.md) · [v2.8 封存决议](phase-2/BASELINE.md)
 
-[v2.8.0-preview.1](phase-2/g0-preview.md) 保留原有能力，另有 [v2.9.0-preview.1 个人授权试用包](v2.9/p0-ab/preview.md)。设计基线为 **v2.8**。按 AD27，桌面 UI 已接入，[G0 六项离线契约](phase-2/g0-verification.md)已实现并通过开发自测。G1 暂缓，工程执行和原目录写回均关闭。
+[v2.8.0-preview.1](phase-2/g0-preview.md) 保留原有能力，另有 [v2.9.0-preview.2 个人文本试用包](v2.9/p0-c/preview.md)。设计基线为 **v2.8**。按 AD27，桌面 UI 已接入，[G0 六项离线契约](phase-2/g0-verification.md)已实现并通过开发自测。G1 暂缓，工程执行和原目录写回均关闭。
 
 [共用约束](#共用约束与后续能力) · [基础能力与模型](#1-基础能力与模型) · [工作空间和双模式](#2-工作空间和双模式) · [知识与插件](#3-知识与插件) · [工程执行与写回](#4-工程执行与写回) · [更新方式](#5-如何更新一项能力)
 
@@ -47,7 +47,7 @@
 | I01、I03 | 个人离线启动 · AD02 | 预览 | [轻量版与离线版](phase-1/plugin-preview-271.md) · [模型包用例](../../apps/desktop/test/modelPack.mjs) | 可无模型管理资料或用固定本机模型。正式个人身份、无企业探测和无模型全场景仍需验收 |
 | I02、I06、I07 | 凭据轮换、授权代次与旧库 · AD03、AD04、AD19 | 离线 | [身份用例](phase-1/check_identity.py) · [路由](../../crates/agent-kernel/src/routing.rs) | 对接系统凭据库和真实撤权。旧库缺身份时拒绝自动认领 |
 | I04、I05 | 个人与企业区切换 · AD05 | 暂缓 | [工作区协议](phase-1/identity.md) | 后续用真实 SSO、换租户和离线失效验证隔离，个人资产不随企业绑定迁移 |
-| B01、B02、B03、B04、B05、B06、B07 | 个人云模型与计费 · AD04、AD28 | 部分 | [授权契约](phase-1/provider-auth.md) · [授权用例](phase-1/check_provider_auth.py) · [路由夹具](phase-1/gateway-fixtures.json) · [P0-A/B 契约](v2.9/p0-ab/README.md) · [离线记录](v2.9/p0-ab/verification.md) | **产品 P0** · [先做 ChatGPT 套餐授权](v2.9/personal-models.md)，验证主任务主动推理、续期、用量限制与断开，随后分别验证 OpenAI 与 Gemini Key 和兼容接口。[个人授权与选模可试用](v2.9/p0-ab/preview.md)，真实账号待验，推理未放行 |
+| B01、B02、B03、B04、B05、B06、B07 | 个人云模型与计费 · AD04、AD28 | 部分 | [授权契约](phase-1/provider-auth.md) · [授权用例](phase-1/check_provider_auth.py) · [路由夹具](phase-1/gateway-fixtures.json) · [P0-A/B 契约](v2.9/p0-ab/README.md) · [离线记录](v2.9/p0-ab/verification.md) | **产品 P0** · [先做 ChatGPT 套餐授权](v2.9/personal-models.md)，验证主任务主动推理、续期、用量限制与断开，随后分别验证 OpenAI 与 Gemini Key 和兼容接口。[授权与选模](v2.9/p0-ab/preview.md)及 [P0-C 单次套餐文本推理](v2.9/p0-c/preview.md)可在专用 Windows 包中试用。真实账号、实际用量和正式发行待验 |
 | R01、R02、R03、R04、R05、R06 | 分阶段选模与限次复验 · AD07 | 预览 | [审查循环](../../crates/agent-kernel/src/runtime.rs) · [离线用例](../../crates/agent-daemon/tests/review.rs) · [本机双模型](../../apps/desktop/test/chief.mjs) | 已有固定本机组合和独立内核用例。真实多提供方路由、升级授权和端到端逐项复验需另验 |
 | R07、R08、R09、R10 | 根预算、恢复与迟到结果 · AD07、AD19 | 离线 | [事务](../../crates/agent-storage/src/lib.rs) · [内核测试](../../crates/agent-daemon/tests/review.rs) | 接入正式服务和多任务并发，验证实际用量未知、收紧驻留、崩溃及取消后不重复结算 |
 

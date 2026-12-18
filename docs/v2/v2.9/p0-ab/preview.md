@@ -2,6 +2,8 @@
 
 [授权契约](chatgpt.md) · [个人区](storage.md) · [故障恢复](vault.md) · [分阶段验收](../acceptance.md)
 
+本文仅描述 preview.1。当前构建与个人库兼容性见 [preview.2 套餐文本任务](../p0-c/preview.md)。
+
 这个 Windows x64 试用包支持连接、续期、选择模型、切换与断开。**尚未开放云端任务。** 选择模型后仍由原有本机流程处理 Work 和 Coding。当前版本不会发测试提示词，不会自动改用 API Key。
 
 ## 试用步骤

@@ -1,12 +1,13 @@
 //! One private, short-lived control channel per trusted desktop document.
 //! The workspace FIFO has no operation that can reach this module.
+mod channel;
+mod ledger;
 mod oauth;
 mod store;
-pub(crate) mod vault;
-// Work text roots have no external submission or inference endpoint in P0-B.
-mod channel;
-#[allow(dead_code)]
+#[allow(dead_code)] // Frozen P0-A submissions stay internal.
 mod tasks;
+mod text;
+pub(crate) mod vault;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -106,6 +107,7 @@ fn emit(v: Value) -> Result<()> {
 type Inbox = mpsc::Receiver<Vec<u8>>;
 struct Native<'a> {
     rx: &'a Inbox,
+    peer: channel::Peer,
     backlog: std::collections::VecDeque<Request>,
 }
 impl Native<'_> {
@@ -188,6 +190,7 @@ fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(120)
 }
 fn begin(s: &Store, ui: &mut Native, reauth: bool) -> Result<Flow> {
+    channel::connect_enabled()?;
     let known = &s.index.registrations;
     let prior = if reauth {
         Some(s.index.active.as_ref().ok_or(UNBOUND)?.registration)
@@ -219,6 +222,7 @@ fn begin(s: &Store, ui: &mut Native, reauth: bool) -> Result<Flow> {
         1,
         deadline(),
     )?;
+    channel::connect_enabled()?;
     let cancel = Arc::new(AtomicBool::new(false));
     let stop = cancel.clone();
     let host = s.index.host.clone();
@@ -395,8 +399,8 @@ fn handle(s: &mut Store, f: &mut Option<Flow>, ui: &mut Native, r: &Request) -> 
     }
 }
 pub(crate) fn serve() -> Result<()> {
-    channel::verify()?;
-    emit(json!({"capability":"plan_connect_v1"}))?;
+    let peer = channel::open()?;
+    emit(json!({"capability":"plan_connect_v1","text":"personal_text_v1"}))?;
     let (tx, rx) = mpsc::sync_channel(8);
     thread::spawn(move || {
         let mut input = io::stdin().lock();
@@ -415,11 +419,13 @@ pub(crate) fn serve() -> Result<()> {
         }
     });
     let mut ui = Native {
+        peer,
         rx: &rx,
         backlog: Default::default(),
     };
     let mut store: Option<Store> = None;
     let mut flow = None;
+    let mut work = text::Runtime::default();
     loop {
         let request = if let Some(req) = ui.backlog.pop_front() {
             req
@@ -433,6 +439,7 @@ pub(crate) fn serve() -> Result<()> {
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if let Some(s) = store.as_mut() {
+                        work.settle(s)?;
                         if let Err(e) = settle(s, &mut flow, &mut ui) {
                             emit(json!({"notice":e}))?
                         }
@@ -447,7 +454,9 @@ pub(crate) fn serve() -> Result<()> {
                 if store.is_some() {
                     return Err(STALE);
                 }
-                store = Some(Store::open(vault::Vault::open()?)?);
+                let opened = Store::open(vault::Vault::open()?)?;
+                opened.with_core(ledger::recover)?;
+                store = Some(opened);
                 Ok(json!({}))
             })
         } else if let Some(s) = store.as_mut() {
@@ -456,7 +465,22 @@ pub(crate) fn serve() -> Result<()> {
                     emit(json!({"notice":e}))?;
                 }
             }
-            handle(s, &mut flow, &mut ui, &request)
+            if request.method != "text.stop" {
+                work.settle(s)?;
+            }
+            if request.method.starts_with("text.") {
+                if flow.is_some() {
+                    Err(BUSY)
+                } else {
+                    work.call(s, &mut ui, &request)
+                }
+            } else if work.active()
+                && !matches!(request.method.as_str(), "plan.status" | "model.status")
+            {
+                Err(BUSY)
+            } else {
+                handle(s, &mut flow, &mut ui, &request)
+            }
         } else {
             Err("ERR_AUTH_REQUIRED")
         };

@@ -6,6 +6,8 @@ import { readFile } from "node:fs/promises"
 import { createInterface } from "node:readline"
 import type { PersonalView, PersonalAction } from "../shared"
 
+import { confirmText, textHost } from "./textHost"
+
 type Register = (channel: string, handler: (input: any)=>Promise<unknown>)=>void
 const actions:PersonalAction[] = ["status","connect","reauthorize","cancel","configure","disconnect","usage"]
 const stopped = "ERR_PLAN_UNAVAILABLE"
@@ -52,7 +54,7 @@ export async function prompt(win: BrowserWindow, kind: string, d: any, live:()=>
     (d.selection?"\n当前选择  "+d.selection:"")+
     "\n\n仅向 OpenAI 获取此注册的模型目录。必要时将安全续期。不发送任何任务。",["读取目录"])
   if(kind==="select") return show("保存此模型？",d.model.display_name+"\n"+d.model.slug+
-    "\n\n"+d.account+" · ChatGPT 套餐\n个人空间 · Work 文本任务\n\n此版本仅保存选择，现有本机任务保持不变。",["确认选择"])
+    "\n\n"+d.account+" · ChatGPT 套餐\n个人空间 · Work 文本任务\n\n保存后可另开文本任务。每次发送前都需要单独确认。",["确认选择"])
   if(kind==="disconnect") return show("断开 "+(d.account??"ChatGPT")+"？",
     "立即停用本机授权并尝试撤销远端会话。你的本机资料和订阅不受影响。",["断开连接"])
   if(kind==="models" || kind==="accounts"){
@@ -81,12 +83,12 @@ async function packageBinary() {
   if(!app.isPackaged || process.platform!=="win32") throw stopped
   const file=join(process.resourcesPath,"agent-daemon.exe")
   const pair=JSON.parse(await readFile(join(process.resourcesPath,"personal-preview.json"),"utf8"))
-  if(pair.capability!=="plan_connect_v1" || pair.channel!=="personal-local-preview" ||
+  if(pair.text_capability!=="personal_text_v1" || pair.capability!=="plan_connect_v1" || pair.channel!=="personal-local-preview" ||
      pair.daemon!==createHash("sha256").update(await readFile(file)).digest("hex")) throw stopped
   return file
 }
 
-function attach(win:BrowserWindow, file:string, valid:()=>boolean){
+function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>BrowserWindow|undefined){
   const child=spawn(file,["personal"],{windowsHide:true,shell:false,stdio:["pipe","pipe","ignore"]})
   let closed=false, opening=true, prompting=false
   let pending:{id:string, resolve:(v:any)=>void, reject:(why:string)=>void}|undefined
@@ -116,12 +118,13 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean){
     try{
       const m=JSON.parse(line)
       if(opening){
-        if(m.capability!=="plan_connect_v1")return close()
+        if(m.text!=="personal_text_v1"||m.capability!=="plan_connect_v1")return close()
         clearTimeout(timer);opening=false;pending?.resolve(null);pending=undefined
       }else if(m.challenge){
         if(prompting || !/^[a-f0-9]{32}$/.test(m.challenge))return close()
         prompting=true
-        prompt(win,m.kind,m.details,live)
+        const decision=m.kind==="send" ? confirmText(textOwner(),m.details,live) : prompt(win,m.kind,m.details,live)
+        decision
           .then(choice=>{if(live())write({challenge:m.challenge,choice})})
           .catch(close).finally(()=>{prompting=false})
       }else if(m.notice){
@@ -180,7 +183,7 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean){
     notice=undefined
     return result
   }
-  return {open,close,act,live}
+  return {open,close,act,live,rpc}
 }
 
 async function promptUsage(win:BrowserWindow){
@@ -190,21 +193,44 @@ async function promptUsage(win:BrowserWindow){
 
 export function registerPersonal(win:BrowserWindow,handle:Register){
   let generation=0, busy=false, channel:ReturnType<typeof attach>|undefined
-  const reset=()=>{generation++;channel?.close();channel=undefined;busy=false}
+  const text=textHost(async(owner,method,p)=>{
+    if(!channel?.live())return {error:"ERR_SERVICE_CLOSED"}
+    if(busy)return {error:"ERR_PLAN_BUSY"}
+    const doc=generation
+    busy=true
+    try{
+      if(method==="usage"){
+        if(await promptUsage(owner)&&channel?.live()&&text.owner()===owner)
+          await shell.openExternal("https://chatgpt.com/settings/usage")
+        return {}
+      }
+      return await channel.rpc("text."+method,p)
+    }catch(e){return {error:channel?.live()?safe(e):"ERR_SERVICE_CLOSED"}}
+    finally{if(generation===doc)busy=false}
+  })
+  const reset=()=>{generation++;text.close();channel?.close();channel=undefined;busy=false}
+  handle("personal-text-open",async()=>{
+    if(busy||text.owner()||!channel?.live()||!win.isFocused())return false
+    const doc=generation
+    // Closing this foreground surface also terminates the private session.
+    // The next open reconciles any durable attempt without resending it.
+    try{return await text.open(win)}
+    finally{if(doc===generation)reset()}
+  })
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
   win.once("closed",reset)
   app.once("before-quit",reset)
   handle("personal-plan",async value=>{
     if(!validPersonalAction(value))return failure("ERR_INVALID_REQUEST")
-    if(busy)return failure("ERR_PLAN_BUSY")
+    if(busy||text.owner())return failure("ERR_PLAN_BUSY")
     const doc=generation
     busy=true
     try{
       if(!channel?.live()){
         const binary=await packageBinary()
         if(doc!==generation)throw stopped
-        channel=attach(win,binary,()=>doc===generation)
+        channel=attach(win,binary,()=>doc===generation,text.owner)
         await channel.open()
       }
       return await channel.act(value.action,value.revision,value.flow)

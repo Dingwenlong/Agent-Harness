@@ -93,12 +93,17 @@ fn validate(path: &Path, owner: &str, init: &str) -> rusqlite::Result<bool> {
     }
     let db = connect(path, false)?;
     db.execute_batch("BEGIN;")?;
+    match db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
+        4 => {}
+        5 => reference.execute_batch(super::super::ledger::V5)?,
+        _ => return Ok(false),
+    }
     if definition(&db)? != definition(&reference)? {
         return Ok(false);
     }
     let ready:bool=db.query_row("SELECT
         (SELECT application_id FROM pragma_application_id)=1129599041
-        AND (SELECT user_version FROM pragma_user_version)=4
+        AND (SELECT user_version FROM pragma_user_version) IN (4,5)
         AND (SELECT foreign_keys FROM pragma_foreign_keys)=1
         AND (SELECT recursive_triggers FROM pragma_recursive_triggers)=1
         AND (SELECT synchronous FROM pragma_synchronous)=2
@@ -207,7 +212,6 @@ impl Vault {
 impl Vault {
     /// Revalidate scope and SQLite schema on each private connection. Only
     /// trusted code in this daemon may provide the operation.
-    #[cfg_attr(not(test), allow(dead_code))] // Internal text submissions remain gated.
     pub fn with_core<T>(
         &self,
         owner: &str,

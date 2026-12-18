@@ -81,9 +81,9 @@ pub(super) struct Receipt {
     pub projection_version: i64,
 }
 
-struct Home<'a> {
-    owner: &'a str,
-    space: String,
+pub(super) struct Home<'a> {
+    pub owner: &'a str,
+    pub space: String,
     session: String,
     origin: String,
 }
@@ -104,11 +104,18 @@ impl<'a> Home<'a> {
         {
             return Err(DENIED);
         }
+        Self::from_profile(db, &c.owner, &c.init)
+    }
+
+    pub(super) fn from_profile(db: &Connection, owner: &'a str, init: &str) -> Result<Self> {
+        if !valid(owner) || !valid(init) {
+            return Err(DENIED);
+        }
         let h = Self {
-            owner: &c.owner,
-            space: digest(&json!([c.init, "space"])),
-            session: digest(&json!([c.init, "session"])),
-            origin: digest(&json!([c.init, "origin"])),
+            owner,
+            space: digest(&json!([init, "space"])),
+            session: digest(&json!([init, "session"])),
+            origin: digest(&json!([init, "origin"])),
         };
         let allowed: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM personal_home h JOIN spaces w USING(owner_id,space_id)
@@ -118,7 +125,7 @@ impl<'a> Home<'a> {
              AND w.deleted_at_ms IS NULL AND w.policy_revision=1 AND w.revision=1 AND w.profile_revision=1
              AND s.policy_revision=1 AND s.state='open' AND s.privacy_mode=w.privacy_mode
              AND w.privacy_mode='sync_to_platform')",
-            params![h.owner, c.init, h.space, h.session, h.scope("sync_to_platform", json!([])).to_string()],
+            params![h.owner, init, h.space, h.session, h.scope("sync_to_platform", json!([])).to_string()],
             |r|r.get(0)).map_err(storage)?;
         if !allowed {
             return Err(DENIED);
@@ -126,12 +133,18 @@ impl<'a> Home<'a> {
         Ok(h)
     }
 
-    fn scope(&self, privacy: &str, refs: Value) -> Value {
+    pub(super) fn scope(&self, privacy: &str, refs: Value) -> Value {
         json!({"owner_id":self.owner, "source_spaces":[self.space], "source_refs":refs,
             "privacy_mode":privacy, "policy_revision":1})
     }
 
-    fn event(&self, db: &Connection, task: &str, kind: &str, payload: Value) -> Result<()> {
+    pub(super) fn event(
+        &self,
+        db: &Connection,
+        task: &str,
+        kind: &str,
+        payload: Value,
+    ) -> Result<()> {
         let id = digest(&json!([{"owner_id":self.owner,"space_id":self.space},kind,task]));
         let scope = self.scope("local_only", json!([])).to_string();
         let body = payload.to_string();
@@ -166,6 +179,116 @@ impl<'a> Home<'a> {
             return Err(CONFLICT);
         }
         Ok(receipt)
+    }
+}
+
+/// A checked P0-A preview or an explicit P0-C one-shot authorization.
+/// In both cases the caller owns the enclosing IMMEDIATE transaction.
+pub(super) struct Submission<'a> {
+    pub task: &'a str,
+    pub operation: &'a str,
+    pub intent: &'a str,
+    pub text: &'a str,
+    pub config: u64,
+    pub expires_ms: i64,
+}
+
+impl Home<'_> {
+    pub(super) fn insert(
+        &self,
+        tx: &Connection,
+        item: Submission<'_>,
+        budget: Value,
+        now_ms: i64,
+    ) -> Result<Receipt> {
+        let h = self;
+        let task = item.task;
+        let operation = item.operation;
+        let msg = digest(&json!([h.owner, task, "input"]));
+        let source =
+            json!({"space_id":h.space,"resource_ref":msg,"revision":1,"policy_revision":1});
+        let mut criterion = json!({"criterion_id":"answer","kind":"human","required":true,
+            "rule":{"prompt":"是否接受该任务的交付结果？"}});
+        let profile = digest(
+            &json!({"task_mode":"work","revision":1,"prompt_ref":"plain@1",
+            "context_rule":"one-human","tool_set_ref":"empty","environment_rule":"none",
+            "acceptance_template":"human@1","recall_rule":"none","layout_ref":"text@1"}),
+        );
+        let binding = json!({"task_mode":"work","space_revision":1,"profile_revision":1,"profile_digest":profile});
+        // Only fixed ASCII object keys, strings, booleans and JS-safe integers.
+        let mut request = json!({"space_id":h.space,"session_id":h.session,"task_id":task,
+            "task_mode":"work","goal":item.text,"acceptance":{"criteria":[criterion]},
+            "source_refs":[source],"knowledge_refs":[],"expected_space_revision":1,"expected_profile_revision":1});
+        request["preview_digest"] = json!(digest(&json!([
+            request,
+            binding,
+            "space_reasoning",
+            budget,
+            item.config
+        ])));
+        let hash = digest(&request);
+        let expected = Some((hash.as_str(), operation, item.intent));
+        let prior: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE owner_id=?1 AND space_id=?2 AND task_id=?3)",
+            params![h.owner, h.space, task], |r| r.get(0)).map_err(storage)?;
+        if prior {
+            return h.lookup(tx, task, expected);
+        }
+        if now_ms <= 0 || now_ms >= item.expires_ms {
+            return Err(EXPIRED);
+        }
+        let used: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM personal_text
+            WHERE owner_id=?1 AND (operation_key=?2 OR intent_id=?3))",
+                params![h.owner, operation, item.intent],
+                |r| r.get(0),
+            )
+            .map_err(storage)?;
+        if used {
+            return Err(CONFLICT);
+        }
+
+        let scope = h.scope("sync_to_platform", json!([source]));
+        let encoded = scope.to_string();
+        criterion["scope"] = scope.clone();
+        let acceptance = json!({"revision":1,"scope":scope,"criteria":[criterion]});
+        tx.execute("INSERT INTO messages(owner_id,space_id,session_id,message_id,turn_id,ordinal,role,body_json,
+            operation_id,origin_device_id,privacy_mode,scope_json)
+            VALUES(?1,?2,?3,?4,?5,(SELECT coalesce(max(ordinal),0)+1 FROM messages
+                WHERE owner_id=?1 AND space_id=?2 AND session_id=?3),'human',?6,?4,?7,'sync_to_platform',?8)",
+            params![h.owner,h.space,h.session,msg,digest(&json!(["turn",msg])),
+                json!({"text":item.text}).to_string(),h.origin,encoded]).map_err(storage)?;
+        tx.execute(
+            "INSERT INTO tasks(owner_id,space_id,session_id,task_id,root_space_id,root_task_id,
+            submit_hash,goal,state,outcome,acceptance_json,budget_json,privacy_mode,scope_json)
+            VALUES(?1,?2,?3,?4,?2,?4,?5,?6,'blocked','pending',?7,?8,'sync_to_platform',?9)",
+            params![
+                h.owner,
+                h.space,
+                h.session,
+                task,
+                hash,
+                item.text,
+                acceptance.to_string(),
+                budget.to_string(),
+                encoded
+            ],
+        )
+        .map_err(storage)?;
+        let projection = digest(&json!(["projection",{"owner_id":h.owner,"space_id":h.space,
+            "session_id":h.session,"task_id":task}]));
+        tx.execute("INSERT INTO personal_text(owner_id,space_id,session_id,task_id,message_id,operation_key,
+            intent_id,projection_ref,projection_version,task_mode,purpose,space_revision,profile_revision,profile_digest,policy_revision)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,'work','space_reasoning',1,1,?9,1)",
+            params![h.owner, h.space, h.session, task, msg, operation, item.intent, projection, profile]).map_err(storage)?;
+        h.event(
+            tx,
+            task,
+            "task.acceptance",
+            json!({"projection_ref":projection,"revision":1,
+            "acceptance_digest":digest(&acceptance)}),
+        )?;
+        h.lookup(tx, task, expected)
     }
 }
 
@@ -218,96 +341,21 @@ impl Tasks {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(storage)?;
         let h = Home::load(&tx, active)?;
-        let task = &item.task;
-        let msg = digest(&json!([h.owner, task, "input"]));
-        let source =
-            json!({"space_id":h.space,"resource_ref":msg,"revision":1,"policy_revision":1});
-        let mut criterion = json!({"criterion_id":"answer","kind":"human","required":true,
-            "rule":{"prompt":"是否接受该任务的交付结果？"}});
-        let profile = digest(
-            &json!({"task_mode":"work","revision":1,"prompt_ref":"plain@1",
-            "context_rule":"one-human","tool_set_ref":"empty","environment_rule":"none",
-            "acceptance_template":"human@1","recall_rule":"none","layout_ref":"text@1"}),
-        );
-        let binding = json!({"task_mode":"work","space_revision":1,"profile_revision":1,"profile_digest":profile});
         let budget = json!({"version":"personal_text_v1","max_model_attempts":1,"attempts":{},
             "enforcement":"local_guard","max_total_tokens":2048,"deadline_ms":item.deadline_ms});
-        // Only fixed ASCII object keys, strings, booleans and JS-safe integers.
-        let mut request = json!({"space_id":h.space,"session_id":h.session,"task_id":task,
-            "task_mode":"work","goal":item.text,"acceptance":{"criteria":[criterion]},
-            "source_refs":[source],"knowledge_refs":[],"expected_space_revision":1,"expected_profile_revision":1});
-        request["preview_digest"] = json!(digest(&json!([
-            request,
-            binding,
-            "space_reasoning",
-            budget,
-            active.config_revision
-        ])));
-        let hash = digest(&request);
-        let expected = Some((hash.as_str(), operation, item.intent.as_str()));
-        let prior: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE owner_id=?1 AND space_id=?2 AND task_id=?3)",
-            params![h.owner, h.space, task], |r| r.get(0)).map_err(storage)?;
-        if prior {
-            let receipt = h.lookup(&tx, task, expected)?;
-            tx.commit().map_err(storage)?;
-            return Ok(receipt);
-        }
-        if now_ms <= 0 || now_ms >= item.expires_ms.min(item.deadline_ms) {
-            return Err(EXPIRED);
-        }
-        let used: bool = tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM personal_text
-            WHERE owner_id=?1 AND (operation_key=?2 OR intent_id=?3))",
-                params![h.owner, operation, item.intent],
-                |r| r.get(0),
-            )
-            .map_err(storage)?;
-        if used {
-            return Err(CONFLICT);
-        }
-
-        let scope = h.scope("sync_to_platform", json!([source]));
-        let encoded = scope.to_string();
-        criterion["scope"] = scope.clone();
-        let acceptance = json!({"revision":1,"scope":scope,"criteria":[criterion]});
-        tx.execute("INSERT INTO messages(owner_id,space_id,session_id,message_id,turn_id,ordinal,role,body_json,
-            operation_id,origin_device_id,privacy_mode,scope_json)
-            VALUES(?1,?2,?3,?4,?5,(SELECT coalesce(max(ordinal),0)+1 FROM messages
-                WHERE owner_id=?1 AND space_id=?2 AND session_id=?3),'human',?6,?4,?7,'sync_to_platform',?8)",
-            params![h.owner,h.space,h.session,msg,digest(&json!(["turn",msg])),
-                json!({"text":item.text}).to_string(),h.origin,encoded]).map_err(storage)?;
-        tx.execute(
-            "INSERT INTO tasks(owner_id,space_id,session_id,task_id,root_space_id,root_task_id,
-            submit_hash,goal,state,outcome,acceptance_json,budget_json,privacy_mode,scope_json)
-            VALUES(?1,?2,?3,?4,?2,?4,?5,?6,'blocked','pending',?7,?8,'sync_to_platform',?9)",
-            params![
-                h.owner,
-                h.space,
-                h.session,
-                task,
-                hash,
-                item.text,
-                acceptance.to_string(),
-                budget.to_string(),
-                encoded
-            ],
-        )
-        .map_err(storage)?;
-        let projection = digest(&json!(["projection",{"owner_id":h.owner,"space_id":h.space,
-            "session_id":h.session,"task_id":task}]));
-        tx.execute("INSERT INTO personal_text(owner_id,space_id,session_id,task_id,message_id,operation_key,
-            intent_id,projection_ref,projection_version,task_mode,purpose,space_revision,profile_revision,profile_digest,policy_revision)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,'work','space_reasoning',1,1,?9,1)",
-            params![h.owner, h.space, h.session, task, msg, operation, item.intent, projection, profile]).map_err(storage)?;
-        h.event(
+        let receipt = h.insert(
             &tx,
-            task,
-            "task.acceptance",
-            json!({"projection_ref":projection,"revision":1,
-            "acceptance_digest":digest(&acceptance)}),
+            Submission {
+                task: &item.task,
+                text: &item.text,
+                intent: &item.intent,
+                operation,
+                config: active.config_revision,
+                expires_ms: item.expires_ms.min(item.deadline_ms),
+            },
+            budget,
+            now_ms,
         )?;
-        let receipt = h.lookup(&tx, task, expected)?;
         tx.commit().map_err(storage)?;
         Ok(receipt)
     }
@@ -357,10 +405,10 @@ impl Tasks {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn fixture() -> (Connection, Context, Tasks) {
+    pub(in crate::personal) fn fixture() -> (Connection, Context, Tasks) {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("../../../../docs/v2/phase-1/schema.sql"))
             .unwrap();

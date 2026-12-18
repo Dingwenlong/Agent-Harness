@@ -11,10 +11,11 @@ const descriptions = {
   disconnected:"使用你的 ChatGPT 账号登录，授权 Centaurus 使用套餐额度。无需填写 API Key。",
   authorizing:"请在系统浏览器中完成登录。返回 Centaurus 后，确认保存这次授权。",
   identity_only:"已验证账号身份。若要使用套餐，请另行授予用量权限。",
-  authorized:"套餐权限已确认。可以到此结束，也可以读取此账号的可用模型。",
+  authorized:"选择模型后即可单独发送文本任务。画布内容和附件留在本机。",
   reauth_required:"会话已失效或上一次续期未完成。请使用原账号重新授权。",
 }
 const messages:Record<string,string>={
+  ERR_PLAN_DISABLED:"此安装包已暂停新授权。本机数据仍可查看。",
   ERR_PLAN_CANCELLED:"操作已取消，原配置保持不变。",
   ERR_PLAN_EXPIRED:"授权或确认已超时，请重新开始。",
   ERR_PLAN_CALLBACK:"无法完成浏览器回调。请允许默认浏览器访问本机回环地址，再重试。",
@@ -34,12 +35,17 @@ const messages:Record<string,string>={
   ERR_ISOLATED_PROFILE:"自定义数据目录与个人凭据隔离。请直接打开 Centaurus 个人试用版。",
   LOCAL_ONLY:"本机已断开，远端撤销未确认。可在 ChatGPT 设置中检查授权。",
   REVOKED:"本机已断开，远端会话已撤销。",
-  MODEL_SAVED:"已在本机保存选择。暂未启用云端任务。",
+  MODEL_SAVED:"已保存选择。打开文本任务后，核对本次内容再发送。",
 }
 
 export function PersonalSettings(){
   const [opened,open]=useState(false)
   const [state,set]=useState<PersonalView>()
+  useEffect(()=>{
+    const show=()=>open(true)
+    window.addEventListener("centaurus-personal",show)
+    return ()=>window.removeEventListener("centaurus-personal",show)
+  },[])
   return <>
     <button className="ct-personal-link" onClick={()=>open(true)} aria-label="个人模型">
       个人模型<small>{state?.auth_state==="authorized"?"已授权":"ChatGPT"}</small>
@@ -82,6 +88,15 @@ function PlanDialog({state,update,dismiss}:{state?:PersonalView;update:(v:Person
     const timer=setInterval(()=>void perform("status"),900)
     return ()=>clearInterval(timer)
   },[waiting,fault,loading])
+  async function openText(){
+    if(busy.current)return
+    busy.current=true
+    let ok=false
+    try{ok=await window.harness.openText()}catch{}
+    finally{busy.current=false}
+    if(ok)await perform("status")
+    else error(true)
+  }
   async function close(){
     if(locked||busy.current)return
     if(waiting)await perform("cancel")
@@ -109,6 +124,10 @@ function PlanDialog({state,update,dismiss}:{state?:PersonalView;update:(v:Person
       </>}
       {fault?<p role="alert">无法读取本机服务，请重试。</p>:!loading&&notice&&
         <p className="ct-plan-note" role="status">{messages[notice]??"请检查当前连接状态后重试。"}</p>}
+      {!loading&&!fault&&!unavailable&&!waiting&&<div className="ct-plan-actions">
+        <button className={state?.configured?"ct-save":""} disabled={locked} onClick={openText}>
+          {auth==="authorized"&&state?.configured?"ChatGPT 文本任务":"查看本机文本记录"}</button>
+      </div>}
       <div className="ct-plan-actions">
         {loading?null:fault||unavailable?
           <button disabled={locked} onClick={()=>perform("status")}>重新检查</button>:
@@ -128,8 +147,8 @@ function PlanDialog({state,update,dismiss}:{state?:PersonalView;update:(v:Person
         <button disabled={locked} onClick={()=>perform("disconnect")}>断开连接</button>
       </div>}
     </section>
-    <aside><b>仅授权与选模</b>
-      <p>登录和续期凭据由 Windows 加密保存在本机。不会上传任务、读取 ChatGPT 历史或自动调用模型。现有任务仍在本机运行。</p>
+    <aside><b>每次发送都需要确认</b>
+      <p>登录和续期凭据由 Windows 加密保存在本机。只向 OpenAI 发送单独确认的文本和固定指令。不读取 ChatGPT 历史，不自动调用模型。</p>
     </aside>
   </dialog>
 }

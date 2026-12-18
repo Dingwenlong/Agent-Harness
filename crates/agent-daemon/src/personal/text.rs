@@ -1,0 +1,326 @@
+//! One user-confirmed Work message. No Studio IDs, previous messages, tools,
+//! credentials or URLs are accepted from the desktop.
+use super::{
+    channel, deadline, ledger, now,
+    oauth::inference::{self, Usage},
+    Native, Request, Result, Store, BUSY, CANCEL, CONSENT, INVALID, STALE, TIMEOUT, VAULT,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc, Arc, Mutex,
+};
+use std::time::{Duration, Instant};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Submit {
+    id: String,
+    text: String,
+    expected_config_revision: u64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stop {
+    id: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Review {
+    id: String,
+    accept: bool,
+}
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
+}
+fn validate(request: &Submit, config: u64) -> Result<()> {
+    if request.expected_config_revision != config {
+        return Err(STALE);
+    }
+    if !valid_id(&request.id)||request.text.trim().is_empty()||request.text.len()>inference::MAX_INPUT
+        ||request.text.chars().any(|c| (c.is_control() && !matches!(c,'\n'|'\t')) ||
+            matches!(c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')) {
+        return Err(INVALID)
+    }
+    Ok(())
+}
+type Response = std::result::Result<inference::Output, inference::Failure>;
+struct Active {
+    id: String,
+    config: u64,
+    endpoint: String,
+    expire: Instant,
+    cancel: Arc<AtomicBool>,
+    partial: Arc<Mutex<String>>,
+    rx: mpsc::Receiver<Response>,
+}
+impl Drop for Active {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release)
+    }
+}
+#[derive(Default)]
+pub(super) struct Runtime {
+    run: Option<Active>,
+}
+impl Runtime {
+    pub fn active(&self) -> bool {
+        self.run.is_some()
+    }
+    fn view(&self, s: &Store) -> Result<Value> {
+        let account = s.registration();
+        let model = s.text_model().ok();
+        let partial = if let Some(r) = &self.run {
+            let draft = r.partial.lock().map_err(|_| VAULT)?;
+            json!({"id":r.id,"partial":if r.cancel.load(Ordering::Acquire){""}else{draft.as_str()},"stopping":r.cancel.load(Ordering::Acquire)})
+        } else {
+            Value::Null
+        };
+        Ok(json!({
+            "config":s.index.config,
+            "account":account.map(|r|&r.alias),
+            "model":model.map(|m|&m.slug),
+            "quota":account.map(|r|r.quota.as_str()).unwrap_or("unknown"),
+            "auth":s.index.active.as_ref().map(|a|a.state()).unwrap_or("disconnected"),
+            "run":partial
+        }))
+    }
+    fn start(&mut self, s: &mut Store, ui: &mut Native, p: Submit) -> Result<()> {
+        validate(&p, s.index.config)?;
+        channel::text_enabled()?;
+        let reg = s.registration().ok_or(CONSENT)?;
+        match reg.quota.as_str() {
+            "limit_reached" => return Err("ERR_PLAN_LIMIT"),
+            "unavailable" => return Err("ERR_PLAN_UNAVAILABLE"),
+            "available" | "unknown" => {}
+            _ => return Err(STALE),
+        }
+        let account = reg.alias.clone();
+        let model = s.text_model()?.clone();
+        let until = deadline();
+        // The challenge is generated privately. The renderer cannot alter any
+        // parameter while the user is reviewing the exact disclosure.
+        ui.ask(
+            "send",
+            json!({"account":reg.alias,"model":model.slug,"text":p.text,
+            "instructions":inference::INSTRUCTIONS,"seconds":inference::TIMEOUT_SECS,
+            "maxBytes":inference::MAX_OUTPUT}),
+            1,
+            until,
+        )?;
+        ui.peer.verify_send()?;
+        let grant = s.ready()?;
+        if !grant.scopes.iter().any(|v| v == "resource.invoke") {
+            return Err(CONSENT);
+        }
+        if Instant::now() >= until
+            || s.index.config != p.expected_config_revision
+            || s.text_model()?.endpoint_id != model.endpoint_id
+        {
+            return Err(STALE);
+        }
+        let t = now()?;
+        if grant.expires_at_ms <= t || t < grant.received_at_ms {
+            return Err(TIMEOUT);
+        }
+        channel::text_enabled()?;
+        let expire = Instant::now() + Duration::from_secs(inference::TIMEOUT_SECS);
+        let claim = ledger::Claim {
+            id: &p.id,
+            text: &p.text,
+            model: &model.slug,
+            account: &account,
+            instructions: inference::INSTRUCTIONS,
+            now_ms: t,
+        };
+        if !s.with_core(|db, scope| ledger::claim(db, scope, &claim))? {
+            return Err("ERR_IDEMPOTENCY_CONFLICT");
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let partial = Arc::new(Mutex::new(String::new()));
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.run = Some(Active {
+            id: p.id,
+            config: s.index.config,
+            endpoint: model.endpoint_id,
+            expire,
+            cancel: cancel.clone(),
+            partial: partial.clone(),
+            rx,
+        });
+        // A lost reply or failed thread startup cannot grant another attempt.
+        let _ = std::thread::Builder::new().spawn(move || {
+            if cancel.load(Ordering::Acquire) {
+                return;
+            }
+            if Instant::now() >= until
+                || Instant::now() >= expire
+                || !now().is_ok_and(|ms| (t..t + 120_000).contains(&ms))
+            {
+                let _ = tx.send(Err(inference::Failure {
+                    code: TIMEOUT,
+                    usage: Usage::default(),
+                }));
+                return;
+            }
+            let result = inference::send(&grant, &model.slug, &p.text, &cancel, |piece| {
+                if cancel.load(Ordering::Acquire) {
+                    return false;
+                }
+                let Ok(mut out) = partial.lock() else {
+                    return false;
+                };
+                if out.len() + piece.len() > inference::MAX_OUTPUT {
+                    return false;
+                }
+                out.push_str(piece);
+                true
+            });
+            let _ = tx.send(result);
+        });
+        Ok(())
+    }
+    pub fn settle(&mut self, s: &mut Store) -> Result<()> {
+        let Some(run) = self.run.as_ref() else {
+            return Ok(());
+        };
+        let expired = Instant::now() >= run.expire;
+        let stopped = run.cancel.load(Ordering::Acquire);
+        let (mut answer, mut err, usage) = match run.rx.try_recv() {
+            Ok(Ok(v)) => (Some(v.text), None, v.usage),
+            Ok(Err(e)) => (None, Some(e.code), e.usage),
+            Err(mpsc::TryRecvError::Empty) if !expired => return Ok(()),
+            Err(_) => (None, Some("ERR_MODEL_STREAM"), Usage::default()),
+        };
+        if expired {
+            run.cancel.store(true, Ordering::Release)
+        }
+        if err == Some("ERR_PLAN_LIMIT") {
+            s.restrict("limit_reached")?;
+        }
+        if err == Some("ERR_PLAN_UNAVAILABLE") {
+            s.restrict("unavailable")?;
+        }
+        let t = now()?;
+        if stopped {
+            err = Some(CANCEL)
+        } else if expired {
+            err = Some(TIMEOUT)
+        } else if s.index.config != run.config
+            || !s.text_model().is_ok_and(|m| m.endpoint_id == run.endpoint)
+            || !s.grant().is_ok_and(|g| {
+                g.authorized()
+                    && g.scopes.iter().any(|v| v == "resource.invoke")
+                    && (g.received_at_ms..g.expires_at_ms).contains(&t)
+            })
+        {
+            err = Some(STALE)
+        }
+        if err.is_some() {
+            answer = None
+        }
+        let state = if stopped {
+            "stopped"
+        } else if err.is_some() {
+            "failed"
+        } else {
+            "completed"
+        };
+        s.with_core(|db, scope| {
+            ledger::finish(db, scope, &run.id, state, answer.as_deref(), err, usage, t)
+        })?;
+        self.run.take();
+        Ok(())
+    }
+    pub fn call(&mut self, s: &mut Store, ui: &mut Native, r: &Request) -> Result<Value> {
+        if s.sealed {
+            return Err(VAULT);
+        }
+        match r.method.as_str() {
+            "text.status" => r.empty()?,
+            "text.history" => {
+                r.empty()?;
+                return Ok(json!({"items":s.with_core(ledger::history)?}));
+            }
+            "text.stop" => {
+                let Stop { id } = r.params()?;
+                if !valid_id(&id) {
+                    return Err(INVALID);
+                }
+                if let Some(run) = self.run.as_ref().filter(|v| v.id == id) {
+                    run.cancel.store(true, Ordering::Release);
+                }
+                self.settle(s)?;
+            }
+            "text.send" => {
+                if self.active() {
+                    return Err(BUSY);
+                }
+                self.start(s, ui, r.params()?)?;
+            }
+            "text.review" => {
+                if self.active() {
+                    return Err(BUSY);
+                }
+                let Review { id, accept } = r.params()?;
+                if !valid_id(&id) {
+                    return Err(INVALID);
+                }
+                s.with_core(|db, scope| ledger::review(db, scope, &id, accept))?;
+            }
+            _ => return Err(INVALID),
+        }
+        self.view(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample() -> Submit {
+        Submit {
+            id: "a".repeat(32),
+            text: "今天\n明天".to_string(),
+            expected_config_revision: 3,
+        }
+    }
+    #[test]
+    fn accepts_only_explicit_single_text_and_current_revision() {
+        let mut p = sample();
+        assert!(validate(&p, 3).is_ok());
+        assert_eq!(validate(&p, 4), Err(STALE));
+        for bad in ["", "  ", "a\0b", "a\u{202e}b"] {
+            p.text = bad.into();
+            assert!(validate(&p, 3).is_err());
+        }
+        p.text = "a".repeat(inference::MAX_INPUT);
+        assert!(validate(&p, 3).is_ok());
+        p.text.push('a');
+        assert!(validate(&p, 3).is_err());
+        for key in [
+            "url",
+            "approved",
+            "model",
+            "scope",
+            "source_refs",
+            "files",
+            "billing_source",
+            "credentials",
+            "history",
+            "instructions",
+            "tools",
+            "board",
+            "local_only",
+            "max_output_tokens",
+        ] {
+            let mut v = json!({"id":sample().id,"text":"hello","expected_config_revision":3});
+            v[key] = json!(true);
+            assert!(serde_json::from_value::<Submit>(v).is_err())
+        }
+    }
+}

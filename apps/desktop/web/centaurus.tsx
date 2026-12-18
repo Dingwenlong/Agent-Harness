@@ -300,6 +300,7 @@ export function Home({ state, board, boards, mode, draft, busy, rows, running, o
           </button>
           <button onClick={()=>setSheet("scope")}><ShieldCheck size={16}/>权限范围</button>
           <span className="grow"/>
+          {work&&<button onClick={()=>window.dispatchEvent(new Event("centaurus-personal"))} title="另开个人文本任务，不带入画布内容">ChatGPT</button>}
           <button onClick={()=>setSheet("models")} aria-label="本机能力"><Monitor size={16}/>
             {model&&state.modelsReady?work?"Qwen2.5":"Qwen2.5 Coder":"本机工具"}<ChevronDown size={12}/>
           </button>

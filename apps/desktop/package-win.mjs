@@ -79,7 +79,11 @@ if (personal) {
     return h.digest("hex")
   }
   const digest = name => hash(join(app, "dist", name))
+  const text_files = {}
+  for (const name of ["textPreload.cjs","reviewPreload.cjs","text.html","text.js","text.css","review.html","review.css"])
+    text_files[name] = await digest(name)
   await writeFile(join(dest, "resources", "personal-preview.json"), JSON.stringify({
+    text_capability: "personal_text_v1", text_files,
     capability: "plan_connect_v1", channel: "personal-local-preview",
     desktop: await hash(join(dest, "Centaurus.exe")),
     daemon: await hash(join(dest, "resources", "agent-daemon.exe")),

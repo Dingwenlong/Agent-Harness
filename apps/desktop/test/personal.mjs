@@ -19,7 +19,9 @@ try{
   page.setDefaultTimeout(12000)
   const button=name=>page.getByRole("button",{name,exact:true})
   await button("个人模型").waitFor()
-  for (const action of ["plan.callback","https://invalid.example","approve",{url:"bad"}]){
+  assert.equal(await page.evaluate(()=>typeof window.personalText),"undefined")
+  assert.equal(await page.evaluate(()=>window.harness.openText()),false)
+  for (const action of ["text.send","text.review","text.status","plan.callback","https://invalid.example","approve",{url:"bad"}]){
     const v=await page.evaluate(k=>window.harness.personal(k),action)
     assert.equal(v.notice,"ERR_INVALID_REQUEST")
   }
@@ -35,6 +37,11 @@ try{
   assert.equal(await pane.getByRole("button",{name:"Continue with ChatGPT"}).count(),0)
   await button("关闭个人模型").click()
   assert.equal(await pane.count(),0)
+  await button("ChatGPT").click()
+  await pane.getByText(/自定义数据目录/).waitFor()
+  assert.equal(await pane.getByRole("button",{name:"ChatGPT 文本任务"}).count(),0)
+  assert.equal(await page.evaluate(()=>window.harness.openText()),false)
+  await button("关闭个人模型").click()
   assert.deepEqual(errors,[])
   console.log("Personal package pairing, input limits and isolation passed")
 }finally{

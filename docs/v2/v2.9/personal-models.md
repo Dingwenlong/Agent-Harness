@@ -4,7 +4,7 @@
 
 **第一项可交付结果**　个人用户在桌面连接自己的 ChatGPT，选择该注册可用的模型，主动发送一条获准的前台纯文本请求，看到完整答案和用量状态，重启后能安全续期、切换和断开。仅完成浏览器登录不能通过这项验收。
 
-[P0-A/B 精确契约](p0-ab/README.md)已覆盖个人库、受保护索引、[ChatGPT 套餐授权](p0-ab/chatgpt.md)和选模。[离线记录](p0-ab/verification.md)与真实渠道验收分列。[Windows 个人试用包](p0-ab/preview.md)已接入授权与选模。P0-C 推理仍关闭。本页记录完整候选设计，沿用 [Phase 1 身份](../phase-1/identity.md)、[服务商授权](../phase-1/provider-auth.md)、[Gateway](../phase-1/gateway.md)、[控制面](../phase-1/execution.md)和[存储](../phase-1/storage.md)。既有个人离线入口保持独立。ChatGPT 先行，OpenAI 项目 Key、Google Gemini Key 和兼容服务按各自契约后续接入。用户可以一直不配置云模型。
+[P0-A/B 精确契约](p0-ab/README.md)已覆盖个人库、受保护索引、[ChatGPT 套餐授权](p0-ab/chatgpt.md)和选模。[离线记录](p0-ab/verification.md)与真实渠道验收分列。[Windows 个人试用包](p0-ab/preview.md)已接入授权与选模。[P0-C 试用包](p0-c/preview.md)已接入逐次确认的 Work 文本推理，真实账号和用量仍待验。本页记录完整候选设计，沿用 [Phase 1 身份](../phase-1/identity.md)、[服务商授权](../phase-1/provider-auth.md)、[Gateway](../phase-1/gateway.md)、[控制面](../phase-1/execution.md)和[存储](../phase-1/storage.md)。既有个人离线入口保持独立。ChatGPT 先行，OpenAI 项目 Key、Google Gemini Key 和兼容服务按各自契约后续接入。用户可以一直不配置云模型。
 
 ## 1 产品范围与放行顺序
 

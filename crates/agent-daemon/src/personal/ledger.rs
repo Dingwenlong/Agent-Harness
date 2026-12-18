@@ -1,0 +1,387 @@
+//! One consent, one human input, one root, one durable send claim.
+//! Called only by the exclusive personal executor, inside Vault::with_core.
+//! Network work can begin only after claim returns Ok(true) AND the vault
+//! closes successfully. Neither reopening nor looking up a receipt sends.
+use super::{
+    oauth::inference::Usage,
+    tasks::{Home, Submission},
+    Result,
+};
+use agent_proto::digest;
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde_json::{json, Value};
+
+mod record;
+
+pub(super) const V5: &str = include_str!("ledger/005.sql");
+const DENIED: &str = "ERR_SCOPE_INVALID";
+const CONFLICT: &str = "ERR_IDEMPOTENCY_CONFLICT";
+const UNAVAILABLE: &str = "ERR_STORAGE_UNAVAILABLE";
+
+fn storage(_: rusqlite::Error) -> &'static str {
+    UNAVAILABLE
+}
+
+pub(super) struct Scope {
+    pub owner: String,
+    pub init: String,
+    pub config: u64,
+}
+
+pub(super) struct Claim<'a> {
+    pub id: &'a str,
+    pub text: &'a str,
+    pub model: &'a str,
+    pub account: &'a str,
+    pub instructions: &'a str,
+    pub now_ms: i64,
+}
+
+fn valid_alias(s: &str) -> bool {
+    s.strip_prefix("ChatGPT ")
+        .is_some_and(|n| n.len() == 4 && n.bytes().all(|c| c.is_ascii_digit()))
+}
+
+fn request_digest(h: &Home<'_>, config: u64, c: &Claim<'_>) -> String {
+    digest(&json!([
+        "personal_text_v1",
+        "chatgpt_plan",
+        h.owner,
+        h.space,
+        config,
+        c.id,
+        c.account,
+        c.model,
+        c.instructions,
+        c.text
+    ]))
+}
+
+fn version(db: &Connection) -> Result<i64> {
+    db.query_row("SELECT user_version FROM pragma_user_version
+        WHERE user_version IN (4,5) AND (SELECT application_id FROM pragma_application_id)=1129599041",
+        [], |r| r.get(0)).map_err(storage)
+}
+
+fn active(db: &Connection, h: &Home<'_>) -> Result<Option<String>> {
+    db.query_row("SELECT task_id FROM personal_inference WHERE owner_id=?1 AND space_id=?2 AND status='running'",
+        params![h.owner,h.space], |r| r.get(0)).optional().map_err(storage)
+}
+
+pub(super) fn claim(db: &mut Connection, s: &Scope, c: &Claim<'_>) -> Result<bool> {
+    if c.id.len() != 32
+        || !c
+            .id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        || !valid_alias(c.account)
+        || c.text.trim().is_empty()
+        || c.text.len() > 16 * 1024
+        || c.text.contains('\0')
+        || !(1..=128).contains(&c.model.len())
+        || !c
+            .model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':'))
+        || !(1..(1_i64 << 53) - 120_000).contains(&c.now_ms)
+        || !(1..1_u64 << 53).contains(&s.config)
+    {
+        return Err(DENIED);
+    }
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(storage)?;
+    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
+    if version(&tx)? == 4 {
+        // No DDL at sign-in, startup or preview. This is part of the same
+        // FULL-synchronous WAL commit as the root, reservation and receipt.
+        tx.execute_batch(V5).map_err(storage)?;
+    }
+    let binding = request_digest(&h, s.config, c);
+    let prior:Option<(String,i64)>=tx.query_row(
+        "SELECT request_digest,p.grant_revision FROM personal_inference JOIN personal_text p USING(owner_id,space_id,task_id)
+        WHERE owner_id=?1 AND space_id=?2 AND task_id=?3",
+        params![s.owner,h.space,c.id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(storage)?;
+    if let Some((hash, grant)) = prior {
+        return if grant != 1 {
+            Err(DENIED)
+        } else if hash != binding {
+            Err(CONFLICT)
+        } else {
+            Ok(false)
+        };
+    }
+    if active(&tx, &h)?.is_some() {
+        return Err("ERR_PLAN_BUSY");
+    }
+    let deadline = c.now_ms + 120_000;
+    let mut budget = json!({"version":"personal_text_v1","max_model_attempts":1,"attempts":{},
+        "request_digest":binding,"account_label":c.account,"instructions":c.instructions,"enforcement":"local_guard","deadline_ms":deadline,
+        "max_input_bytes":16384,"max_output_bytes":65536});
+    h.insert(
+        &tx,
+        Submission {
+            task: c.id,
+            operation: c.id,
+            intent: c.id,
+            text: c.text,
+            config: s.config,
+            expires_ms: deadline,
+        },
+        budget.clone(),
+        c.now_ms,
+    )?;
+    let scope = h.scope("local_only", record::source(&h, c.id));
+    tx.execute("INSERT INTO personal_inference(owner_id,space_id,task_id,config_revision,request_digest,model,scope_json,created_at_ms)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![h.owner,h.space,c.id,s.config,binding,c.model,scope.to_string(),c.now_ms]).map_err(storage)?;
+    budget["attempts"][c.id] = json!({"status":"running","dispatch":"may_have_sent",
+        "purpose":"space_reasoning","channel":"chatgpt_plan","config_revision":s.config,
+        "usage_pending":true,"usage":{"input":null,"output":null,"total":null,"cost_micros":null}});
+    if tx
+        .execute(
+            "UPDATE tasks SET state='running', revision=revision+1,budget_json=?4
+        WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND state='blocked'",
+            params![h.owner, h.space, c.id, budget.to_string()],
+        )
+        .map_err(storage)?
+        != 1
+    {
+        return Err(CONFLICT);
+    }
+    h.event(&tx,c.id,"personal.claimed",json!({"attempt_id":c.id,"config_revision":s.config,"purpose":"space_reasoning","usage_pending":true}))?;
+    tx.commit().map_err(storage)?;
+    Ok(true)
+}
+
+struct Settlement<'a> {
+    state: &'a str,
+    answer: Option<&'a str>,
+    error: Option<&'a str>,
+    usage: Usage,
+    now_ms: i64,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish(
+    db: &mut Connection,
+    s: &Scope,
+    id: &str,
+    state: &str,
+    answer: Option<&str>,
+    error: Option<&str>,
+    usage: Usage,
+    now_ms: i64,
+) -> Result<()> {
+    match (state, answer, error) {
+        ("completed", Some(text), None)
+            if !text.trim().is_empty() && text.len() <= 65536 && !text.contains('\0') => {}
+        (
+            "failed" | "stopped",
+            None,
+            Some(
+                "ERR_PLAN_LIMIT"
+                | "ERR_PLAN_UNAVAILABLE"
+                | "ERR_PLAN_TEMPORARY"
+                | "ERR_PLAN_CANCELLED"
+                | "ERR_PLAN_EXPIRED"
+                | "ERR_PLAN_REAUTH_REQUIRED"
+                | "ERR_PLAN_CONSENT_REQUIRED"
+                | "ERR_MODEL_CONFIG"
+                | "ERR_MODEL_CAPABILITY"
+                | "ERR_MODEL_STREAM"
+                | "ERR_MODEL_LIMIT"
+                | "ERR_POLICY_CHANGED",
+            ),
+        ) => {}
+        _ => return Err(DENIED),
+    }
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(storage)?;
+    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
+    settle(
+        &tx,
+        &h,
+        s.config,
+        id,
+        Settlement {
+            state,
+            answer,
+            error,
+            usage,
+            now_ms,
+        },
+    )?;
+    tx.commit().map_err(storage)
+}
+
+pub(super) fn recover(db: &mut Connection, s: &Scope) -> Result<()> {
+    if version(db)? == 4 {
+        return Ok(());
+    }
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(storage)?;
+    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
+    if let Some(id) = active(&tx, &h)? {
+        settle(
+            &tx,
+            &h,
+            s.config,
+            &id,
+            Settlement {
+                state: "interrupted",
+                answer: None,
+                error: Some("ERR_PLAN_INTERRUPTED"),
+                usage: Usage::default(),
+                now_ms: super::now()?,
+            },
+        )?;
+    }
+    tx.commit().map_err(storage)
+}
+
+fn settle(
+    tx: &Connection,
+    h: &Home<'_>,
+    config: u64,
+    id: &str,
+    mut end: Settlement<'_>,
+) -> Result<()> {
+    let (raw,scope,revision,grant,created):(String,String,u64,i64,i64)=tx.query_row(
+        "SELECT t.budget_json,i.scope_json,i.config_revision,p.grant_revision,i.created_at_ms
+        FROM personal_inference i JOIN personal_text p USING(owner_id,space_id,task_id)
+        JOIN tasks t USING(owner_id,space_id,task_id)
+        WHERE i.owner_id=?1 AND i.space_id=?2 AND i.task_id=?3 AND i.status='running' AND t.state='running'
+            AND length(cast(t.budget_json as blob))<=8192 AND length(cast(i.scope_json as blob))<=8192",
+        params![h.owner,h.space,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))
+        .optional().map_err(storage)?.ok_or(CONFLICT)?;
+    let mut budget: Value = serde_json::from_str(&raw).map_err(|_| UNAVAILABLE)?;
+    let scope: Value = serde_json::from_str(&scope).map_err(|_| UNAVAILABLE)?;
+    if !(1..(1_i64 << 53) - 120_000).contains(&created)
+        || budget["attempts"][id]["status"] != "running"
+        || scope != h.scope("local_only", record::source(h, id))
+    {
+        return Err(DENIED);
+    }
+    if grant == 1 && end.state == "completed" {
+        record::read(tx, h, id)?;
+    }
+    if end.state != "interrupted" && (revision != config || grant != 1) {
+        end.state = "failed";
+        end.error = Some("ERR_POLICY_CHANGED");
+        end.answer = None;
+    } else if end.state == "completed" && !(created..created + 120_000).contains(&end.now_ms) {
+        end.state = "failed";
+        end.error = Some("ERR_PLAN_EXPIRED");
+        end.answer = None;
+    }
+    let usage = end.usage;
+    let attempt = &mut budget["attempts"][id];
+    attempt["status"] = json!(end.state);
+    // Null denotes an unknown dimension. Never invent zero cost or infer
+    // provider charge from token counts or the local cancellation time.
+    attempt["usage"] =
+        json!({"input":usage.input,"output":usage.output,"total":usage.total,"cost_micros":null});
+    let (state, outcome) = match end.state {
+        "completed" => ("needs_review", "pending"),
+        "stopped" => ("cancelled", "cancelled"),
+        _ => ("failed", "pending"),
+    };
+    let result = end.answer.map(|answer| digest(&json!([id, answer])));
+    let evidence = match &result {
+        Some(hash) => json!([{"kind":"text","result_ref":hash,"scope":scope}]),
+        None => json!([]),
+    };
+    if tx
+        .execute(
+            "UPDATE personal_inference SET status=?4,answer=?5,error_code=?6,finished_at_ms=?7
+        WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND status='running'",
+            params![h.owner, h.space, id, end.state, end.answer, end.error, end.now_ms],
+        )
+        .map_err(storage)?
+        != 1
+    {
+        return Err(CONFLICT);
+    }
+    if tx.execute("UPDATE tasks SET state=?4,outcome=?5,budget_json=?6,evidence_json=?7,result_ref=?8,revision=revision+1
+        WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND state='running'",
+        params![h.owner,h.space,id,state,outcome,budget.to_string(),evidence.to_string(),result]).map_err(storage)?!=1{return Err(CONFLICT);}
+    h.event(
+        tx,
+        id,
+        "personal.settled",
+        json!({"attempt_id":id,"status":end.state,"error":end.error,
+        "usage_pending":true,"tokens_known":usage.total.is_some()}),
+    )
+}
+
+pub(super) fn history(db: &mut Connection, s: &Scope) -> Result<Vec<Value>> {
+    if version(db)? == 4 {
+        return Ok(Vec::new());
+    }
+    let tx = db.transaction().map_err(storage)?;
+    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
+    // Local owner history remains accessible after disconnect. A revoked
+    // source, conversely, is no longer readable even from its projection.
+    let mut stmt=tx.prepare(
+        "SELECT i.task_id FROM personal_inference i JOIN personal_text p USING(owner_id,space_id,task_id)
+         WHERE i.owner_id=?1 AND i.space_id=?2 AND p.grant_revision=1
+         ORDER BY i.created_at_ms DESC,i.rowid DESC LIMIT 8").map_err(storage)?;
+    let mut rows = stmt.query(params![h.owner, h.space]).map_err(storage)?;
+    let mut out = Vec::new();
+    let mut size = 2;
+    while let Some(r) = rows.next().map_err(storage)? {
+        let id: String = r.get(0).map_err(storage)?;
+        let entry = record::read(&tx, &h, &id)?.entry;
+        size += entry.to_string().len() + 1;
+        if size >= 900 * 1024 {
+            break;
+        }
+        out.push(entry);
+    }
+    Ok(out)
+}
+
+pub(super) fn review(db: &mut Connection, s: &Scope, id: &str, accept: bool) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(storage)?;
+    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
+    if version(&tx)? != 5 {
+        return Err(DENIED);
+    }
+    let record::Record {
+        entry,
+        evidence,
+        scope,
+    } = record::read(&tx, &h, id)?;
+    if entry["status"] != "completed" {
+        return Err(DENIED);
+    }
+    let outcome = entry["outcome"].as_str().ok_or(DENIED)?;
+    let decision = if accept { "accepted" } else { "rejected" };
+    if outcome == decision {
+        return Ok(());
+    }
+    if outcome != "pending" {
+        return Err(CONFLICT);
+    }
+    let evaluation = json!({"task_id":id,"acceptance_revision":1,"evaluation_revision":1,
+        "checks":[{"criterion_id":"answer","kind":"human","passed":accept}],
+        "outcome":decision,"scope":scope,"evaluated_at_ms":super::now()?,"evidence_digest":digest(&evidence)});
+    if tx.execute("UPDATE tasks SET state='completed',outcome=?4,evaluation_json=?5,
+        evaluation_revision=1,revision=revision+1
+        WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND state='needs_review' AND outcome='pending'",
+        params![h.owner,h.space,id,decision,evaluation.to_string()]).map_err(storage)?!=1{return Err(CONFLICT);}
+    h.event(
+        &tx,
+        id,
+        "personal.reviewed",
+        json!({"attempt_id":id,"outcome":decision}),
+    )?;
+    tx.commit().map_err(storage)
+}
+
+#[cfg(test)]
+mod tests;

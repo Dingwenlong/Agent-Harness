@@ -279,6 +279,7 @@ export type PersonalView = {
   flow?: string
 }
 export type Desktop = {
+  openText: ()=>Promise<boolean>
   personal: (action:PersonalAction, revision?:number, flow?:string)=>Promise<PersonalView>
   previewBundle:(board:number,kind:"file"|"folder")=>Promise<ImportReview|null>
   saveBundle:(token:string)=>Promise<BundleRow[]|null>

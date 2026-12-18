@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 
 const require = createRequire(import.meta.url)
 
-for (const name of ["main", "preload", "indexWorker", "verify"]) {
+for (const name of ["main", "preload", "textPreload", "reviewPreload", "indexWorker", "verify"]) {
   await build({
     entryPoints: ["electron/" + name + ".ts"],
     bundle: true,
@@ -27,7 +27,12 @@ await build({
   outfile: "dist/app.js",
   define: { "process.env.NODE_ENV": '"production"' },
 })
-await copyFile("web/index.html", "dist/index.html")
+await build({
+  entryPoints:["web/text.tsx"],bundle:true,minify:true,target:"chrome136",
+  outfile:"dist/text.js",define:{ "process.env.NODE_ENV": '"production"' },
+})
+for(const file of ["text.html","review.html","review.css","index.html"])
+  await copyFile("web/"+file,"dist/"+file)
 await copyFile("web/centaurus.ico", "dist/centaurus.ico")
 
 // The verifier uses only the pinned compiler's ECMAScript declarations.

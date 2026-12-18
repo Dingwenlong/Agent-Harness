@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <title>Centaurus · 核对发送内容</title>
+  <link rel="stylesheet" href="review.css">
+</head>
+<body>
+  <header>
+    <small>Centaurus &nbsp; / &nbsp; Work</small>
+    <h1>这次要发给 OpenAI 的内容</h1>
+    <div><b id="account"></b> &nbsp; · &nbsp; <span id="model"></span> &nbsp; · &nbsp; ChatGPT 套餐</div>
+  </header>
+  <main tabindex="0" id="disclosure" aria-label="完整发送预览">
+    <h2>固定指令</h2><pre id="instructions"></pre>
+    <h2>本次输入</h2><pre id="text"></pre>
+    <small>以上是全部正文。不会附加历史、画布、文件或工具。</small>
+  </main>
+  <footer>
+    <p>仅发送一次。使用套餐额度，也可能消耗你在 ChatGPT 中开启的额外点数。本机最多接收 64 KiB 文本，最长等待 120 秒。停止后仍可能产生用量。本机限制无法保证服务端用量或费用上限。</p>
+    <p>输入和回答保存在本机。首次发送会升级个人库，旧版无法再管理此库。原画布不受影响。</p>
+    <section><small id="hint">请滚动到正文末尾</small><button id="no">取消</button><button id="yes" disabled>确认发送一次</button></section>
+  </footer>
+</body>
+</html>

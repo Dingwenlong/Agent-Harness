@@ -13,6 +13,7 @@ sha2.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = {version = "=0.59.0", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Memory", "Win32_System_Com", "Win32_UI_Shell", "Win32_Security_Cryptography", "Win32_Security_Authorization", "Win32_UI_WindowsAndMessaging", "Win32_Networking_WinSock", "Win32_System_Pipes", "Win32_System_Console"]}
+tokio = { version = "1", features = ["rt", "time", "macros", "net"] }
 serde.workspace = true
 rusqlite.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }

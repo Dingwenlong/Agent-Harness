@@ -9,7 +9,7 @@
 | P0-A 个人区 | [初始化和提交事务](storage.md) · [候选 DDL](core.sql) | 无企业账号、无模型也能建立个人区。任务留在 `blocked + pending`，没有可消费的推理队列 |
 | P0-A 控制面 | [Rust 类型和 Port](contracts.rs) · [RPC Schema](rpc.schema.json) · [状态测试](transitions.rs) | 本机身份、连接代次和权限可核验。受保护索引决定哪个注册生效 |
 | P0-B 首选渠道 | [ChatGPT 端点、字段和生命周期](chatgpt.md) · [离线签名与传输检查](check_oauth.py) | 注册、只授权、主动列模与选模、续期和断开可分开验收 |
-| P0-C 后续 | [首次请求契约](../personal-models.md) · [根预算](../workspace-contracts.md#7-预留派发与恢复) | `personal_text_v1` 发送能力关闭。目录不提供 `ModelPort`、推理许可、工具、后台任务或自动改用 Key 的入口 |
+| P0-C 后续 | [首次请求契约](../personal-models.md) · [根预算](../workspace-contracts.md#7-预留派发与恢复) | P0-A/B 不启用 `personal_text_v1`。后续试用见 [P0-C](../p0-c/preview.md)。目录不提供 `ModelPort`、推理许可、工具、后台任务或自动改用 Key 的入口 |
 
 ## 1. 调用者与能力协商
 

@@ -1,7 +1,8 @@
 //! Sign in with ChatGPT for a user-controlled, local desktop app.
-//! Only the daemon handles browser material and grants. No inference transport.
+//! Only the daemon handles browser material and grants. Inference is limited to a confirmed foreground text request.
 mod callback;
 mod http;
+pub(super) mod inference;
 mod oidc;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};

@@ -211,6 +211,41 @@ impl Store {
         }
         Ok(s)
     }
+    pub fn with_core<T>(
+        &self,
+        op: impl FnOnce(&mut rusqlite::Connection, &super::ledger::Scope) -> Result<T>,
+    ) -> Result<T> {
+        if self.sealed || self.index.clearing || self.index.refreshing.is_some() {
+            return Err(VAULT);
+        }
+        let scope = super::ledger::Scope {
+            owner: self.index.owner.clone(),
+            init: self.index.init.clone(),
+            config: self.index.config,
+        };
+        self.vault.with_core(
+            &scope.owner,
+            &scope.init,
+            self.index.core.as_deref().ok_or(UNBOUND)?,
+            |db| op(db, &scope),
+        )
+    }
+
+    pub fn text_model(&self) -> Result<&Choice> {
+        let a = self.index.active.as_ref().ok_or(UNBOUND)?;
+        if a.state() == "reauth_required" {
+            return Err(REAUTH);
+        }
+        if !a.direct {
+            return Err(CONSENT);
+        }
+        let m = self.index.selection.as_ref().ok_or("ERR_MODEL_CONFIG")?;
+        if m.binding != a.binding || m.home != self.index.init || m.purpose != "space_reasoning" {
+            return Err(STALE);
+        }
+        Ok(m)
+    }
+
     pub fn registration(&self) -> Option<&Registration> {
         self.index
             .active
