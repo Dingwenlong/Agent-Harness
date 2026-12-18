@@ -1,81 +1,87 @@
 # Centaurus
 
-**[Windows ChatGPT 多步自主执行 v2.9.0-preview.12](docs/v2/v2.9/chatgpt-loop-preview.md)** · 个人项目里点「ChatGPT 规划」，采纳并保存计划后选择「多步自主执行」。ChatGPT 逐轮根据本机工具的统计结果决定下一步，最终成果由你验收。无需画布或本机模型。
+<img align="right" src="docs/ui/centaurus.png" width="72" height="72" alt="">
 
-**[Windows 本机工具发现 v2.9.0-preview.11](docs/v2/v2.9/tool-discovery-preview.md)** · 在「画布工作台 → 任务中心」打开已验收的资料检查或报告，点「让模型规划下一步」，试试「统计清单」和「排查覆盖缺口」。可按授权排除无法覆盖的资料并重新预览一次，原件不变。
+Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工具整理资料、检查代码，也可以让 ChatGPT 根据每一步的结果继续规划。**任务按项目（Space）组织，无需创建画布，最终成果由你验收。**
 
-**[Windows ChatGPT 项目规划 v2.9.0-preview.10](docs/v2/v2.9/chatgpt-project-preview.md)** · 在个人项目点「ChatGPT 规划」，输入目标并核对发送内容。采纳并保存计划后，在本机确认执行，最后到任务中心验收。全程无需画布。
+**Windows x64 · v2.9.0-preview.12**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
 
-**[Windows 多步工具预览 v2.9.0-preview.9](docs/v2/v2.9/tool-loop-preview.md)** · 在「画布工作台 → 任务中心」打开已验收的资料检查或报告，点「让模型规划下一步」。本机模型根据每步结果选择获准的工具，保存报告前单独确认。
+## 选择一种工作方式
 
-**[Windows 本机任务预览 v2.9.0-preview.8](docs/v2/v2.9/project-tasks-preview.md)** · 首页点「填入示例」→「预览并执行」→「确认执行」，核对生成的清单后点「验收通过」。也可选文件生成资料覆盖报告、静态检查源码或对比两版生成补丁。全程无需画布或模型账号。
+| 想做什么 | 从哪里开始 | 需要什么 |
+| --- | --- | --- |
+| [在本机完成任务](docs/v2/v2.9/project-tasks-preview.md) | 首页用 **Work** 整理清单、生成资料覆盖报告，用 **Coding** 检查源码、对比版本并生成补丁 | 无需账号、模型或画布 |
+| [让 ChatGPT 逐步规划](docs/v2/v2.9/chatgpt-loop-preview.md) | 在「个人项目」点「ChatGPT 规划」，采纳并保存计划后，选择本机单步或多步自主执行 | Windows 个人试用包、ChatGPT 套餐授权和已选模型 |
+| [让本机模型使用画布工具](docs/v2/v2.9/tool-discovery-preview.md) | 在「画布工作台 → 任务中心」打开已验收的资料检查或报告，点「让模型规划下一步」 | 已启用的本机模型和同一画布上的资料，无需登录 |
 
-**[v2.9 候选架构](docs/v2/architecture-v2.9.md)** · 从首页直接发起任务，按项目（Space）管理工作，按需创建画布。参见[任务与项目契约](docs/v2/v2.9/task-space.md)和[无画布验收场景](docs/v2/v2.9/acceptance.md#项目与任务)。
+## 快速开始
 
-**[Windows 个人试用 v2.9.0-preview.7](docs/v2/v2.9/p0-c/preview.md)** · Work 可用 ChatGPT 规划资料报告或检查任务。验收工具结果后，点「根据结果继续」，授权本机模型写稿、复核和自动返工。已有合格结果可直接试用，不消耗套餐额度。首次确认向 ChatGPT 发送会升级个人库。
+### 在本机整理清单
 
-**[桌面预览 v2.8.0-preview.1](docs/v2/phase-2/g0-preview.md)** · [实际首页](docs/ui/runtime/home.png) · [任务验收](docs/ui/runtime/writing.png)　Centaurus 已接入本机工作空间。Work 与 Coding 在同一首页切换。工程执行的 [G0 六项离线契约](docs/v2/phase-2/g0-verification.md)已通过开发自测。
+已有 Windows 试用包时，保留完整目录并打开 `Centaurus.exe`。如果刚克隆仓库，请先[从源码启动](#从源码启动)。
 
-**[v2.8 本机验证与剩余验收](docs/v2/phase-2/local-verification.md)** · 已验证隔离准入、两轮回归、审批与恢复的离线逻辑。G1 等待专用实验环境，G2 真实工程执行和 G3 原目录写回继续关闭。
+1. 在首页选择 **Work → 整理清单**，点「填入示例」。示例中有两条「检查安装包」。
+2. 点「预览并执行」，核对项目和验收条件后点「确认执行」。
+3. 检查生成的 Markdown 清单。清单应保留 3 项，按首次出现的顺序排列。
+4. 任务此时为**待验收**。查看输入快照和执行证据，选择「验收通过」或「不采用」。之后可在「任务中心」重看结果或导出副本。
 
-**[界面交互稿](docs/ui/centaurus.html)** · [设计说明](docs/ui/README.md) · [首页预览](docs/ui/screens/home.png) · [应用图标](docs/ui/centaurus.svg)　Centaurus 是个人桌面 Agent Harness 的产品名。HTML 仅供离线体验示例任务，真实决定在桌面应用中完成。
+### 用 ChatGPT 规划资料报告
 
-**[当前架构 · v2.8](docs/v2/architecture-current.md)** · [架构决策记录](docs/v2/architecture-decisions.md) · [实施与验收矩阵](docs/v2/implementation-matrix.md)　补齐历史需求前，先核对有效决策、现有实现与放行条件。
+在「设置 → 个人模型」登录 ChatGPT，授权使用套餐额度并选择模型。回到「个人项目 → ChatGPT 规划」，输入一个目标。
 
-桌面 Agent 的架构蓝图、Phase 1 契约与本机原型。按目标架构，个人区首次启动无需企业账号，可连接 ChatGPT 套餐、使用 OpenAI 或 Google Gemini API Key、接入兼容服务、选择本机模型或稍后配置。企业区使用独立的 SSO 和 Gateway。两者共用 Electron + React + TypeScript 客户端与 Rust `agent-daemon`，数据和凭据分别保存。
+> 请把我选的文件整理成资料覆盖报告，统计输入规模。如果有重复正文，就合并并保留每份资料的来源。
 
-**[架构 v2.8 · 工程执行与隔离验证](docs/v2/architecture-v2.8.md)** · [执行契约](docs/v2/phase-2/project-execution.md) · [安全评审](docs/v2/phase-2/security-review.md) · [验收 E01–E33](docs/v2/phase-2/acceptance.md)　[本版设计已封存](docs/v2/phase-2/BASELINE.md)。Docker 工程执行和原目录写回尚未开放。
+1. 点「核对并发送」。收到计划后，点「采纳回答 → 保存到个人项目」。
+2. 选择「多步自主执行」，再选两份文件名不同、正文相同的测试文本，点「授权并开始」。
+3. 查看模型是否根据重复份数选择合并，检查最终报告能否追溯到两份原件。[查看完整操作和停止规则](docs/v2/v2.9/chatgpt-loop-preview.md)
 
-**[架构 v2.7 · 轻量运行时与插件](docs/v2/architecture-v2.7.md)** · **[v2.6 任务知识](docs/v2/architecture-v2.6.md)** · **[定版基线 v2.5 · Work 与 Coding](docs/v2/architecture-v2.5.md)** · **[工作区身份与模型授权](docs/v2/phase-1/identity.md)** · **[Phase 1 契约与验证入口](docs/v2/phase-1/README.md)**
+## 数据与权限
 
-v2.7 设计让 Work 与 Coding 按需使用插件，由同一个 Rust 核心管理授权、预算、恢复与验收。可从[九项决策](docs/v2/architecture-v2.7.md#13-插件架构的九项决策)、[插件契约草案](docs/v2/phase-1/plugins.md)和[验收 P01–P20](docs/v2/architecture-v2.7.md#811-插件建设顺序与验收)了解边界。DSH 仅考虑可移植内容，不引入 Cordis。[v2.7.1 桌面预览](docs/v2/phase-1/plugin-preview-271.md)支持资料检查、受限 Wasm 海报排版、离线模型包导入和空闲索引回收。[v2.7.0](docs/v2/phase-1/plugin-preview.md)记录首版的工具发现和进度增量。[v2.7.2](docs/v2/phase-1/plugin-preview-272.md)新增个人技能库和可选的本机文件夹连接。技能导入一次，各画布独立选择启用版本。第三方可执行插件安装尚未开放。
+- **本机任务**使用选定的文件快照。目标、快照和成果按原文保存在本机。首页文件任务接受非空 UTF-8 文本，每份最多 128 KiB。源码检查不运行代码，生成补丁不改动原件。
+- **ChatGPT 规划**需要确认发送目标。保存后的计划默认在本机单步执行。另行授权多步执行后，每轮会发送原目标、任务类型、固定说明、可选动作和步骤统计。应用不会自动附带文件名、路径、文件或成果正文。
+- **多步授权**最多追加 6 次套餐请求，限时 10 分钟。执行中可以停止，已发出的请求可能消耗额度。开始后中断的计划不能重跑。真实账号的多轮表现和用量仍待验证。
+- **尚未开放**的功能包括 Docker 工程执行、原目录写回和第三方可执行插件安装。[查看本机验证与剩余验收](docs/v2/phase-2/local-verification.md)
 
-**一套本地核心，两种工作模式，共享持续进化能力。** v2.6 沿用 v2.5 的定位，设计 Work 与 Coding 如何主动查找知识、识别强制规则、按原标准返工并追溯交付证据。见[任务知识契约草案](docs/v2/phase-1/task-knowledge.md)与[验收场景 K01–K20](docs/v2/architecture-v2.6.md#810-知识驱动的任务验收)。这些增量尚未进入桌面预览。
+## 开发与验证
 
-**[试用 v2.5 桌面预览](docs/v2/phase-1/desktop-modes.md)**　右侧「AI 管家」可切换 Work 与 Coding。Work 可核对文档覆盖率。Coding 可在[项目工作区](docs/v2/phase-1/desktop-modes.md#项目工作区)按目标检索已授权目录、定位符号、查看依赖并选择源码。可对比两份源码，也可用[本机 AI 改代码](docs/v2/phase-1/desktop-modes.md#本机-ai-改代码)自动定位单行，或[选择多份文件和修改区间](docs/v2/phase-1/desktop-modes.md#多行和多文件)生成一份项目补丁。只读参考文件不进入补丁。可选[函数隔离验证](docs/v2/phase-1/desktop-modes.md#函数隔离验证)，对照运行所选 JS/TS 快照的原版和修改版。未通过可限次返工，审查通过后由用户验收。不会写回项目。桌面预览使用独立的本机资料目录。
+桌面端使用 Electron、React 和 TypeScript，Rust `agent-daemon` 负责本机执行，SQLite 保存任务与验收记录。参见[桌面入口](apps/desktop/web/app.tsx)和 [Rust 工作区](Cargo.toml)。
 
-v2.5 让 [Work 和 Coding](docs/v2/architecture-v2.5.md#37-work-与-coding-工作台) 共用本地核心。工作线提供默认值，每项任务固定自己的工作方式、输入和验收条件。Work 核对资料与业务结果，Coding 核对代码差异与测试证据。两者按已验收的具体版本[协作](docs/v2/architecture-v2.5.md#65-跨模式任务协作)，各自核验权限。
+### 从源码启动
 
-可从[一份月报如何成为可复用工具](docs/v2/architecture-v2.5.md#88-从一次月报到可复用工具)了解流程。首版目标支持读取项目快照、生成补丁和用例，任意项目构建与测试留到隔离执行阶段。详见[任务模式契约](docs/v2/phase-1/task-modes.md)与[验收 D01–D15](docs/v2/architecture-v2.5.md#89-双模式建设顺序与验收)。
+在 Windows x64 上安装 Rust、MSVC C++ 构建工具、Node.js 和 npm。用 PowerShell 打开仓库根目录，依次执行以下命令。
 
-[v2.4 个人智能工作空间](docs/v2/architecture-v2.4.md)以 [AI 管家](docs/v2/architecture-v2.4.md#34-ai-管家与任务中心)统一管理任务与提醒。[资料空间](docs/v2/architecture-v2.4.md#35-资料空间)保存可跨会话引用的版本，[无限画布](docs/v2/architecture-v2.4.md#36-无限画布)支持框选素材、派发任务和对照成果。[多媒体生成](docs/v2/architecture-v2.4.md#411-多媒体生成)按能力接入服务，[Mini App](docs/v2/architecture-v2.4.md#55-mini-app-插件)通过插件提供。企业区通过[执行权交接](docs/v2/architecture-v2.4.md#64-端云协同)接入已有服务端 Harness。
-
-这些是产品设计目标。可从[发布会主视觉示例](docs/v2/architecture-v2.4.md#87-贯通示例与发布边界)查看完整流程，或按[建设顺序与 W01–W15](docs/v2/architecture-v2.4.md#86-工作空间建设顺序与验收)核对实施范围。当前仓库包含下方的 v2.3 离线内核、[桌面原型](apps/desktop/web/app.tsx)和[知识原子](docs/v2/phase-1/knowledge-atoms.md)。v2.5 已支持同画布内逐项交付、人工验收与前置成果引用。自动拆分混合任务、隔离执行与跨端协作仍在设计中。
-
-v2.3 加入[多模型协同与迭代验收](docs/v2/architecture-v2.3.md#47-多模型协同与迭代验收)。高能力模型负责规划、关键决策和逐项审查，低成本模型负责执行、测试和修正。Kernel 保留原验收标准，按轮核验证据，管理返工次数和任务总预算。
-
-## 运行 v2.3 本地内核
-
-在仓库根目录使用 Rust 2021 工具链、Cargo 和可编译内置 SQLite 的 C 工具链。Windows 离线验证使用 Rust 1.88。首次构建需取得锁定的依赖。
-
-```shell
-cargo run --locked -p agent-daemon -- review-demo
-cargo run --locked -p agent-daemon -- review-demo --repeat-bug --max-rework 2
-cargo test --locked --workspace --all-targets
+```powershell
+cargo build --release --locked -p agent-daemon
+Set-Location apps/desktop
+npm ci
+npm run build
+npm start
 ```
 
-第一条运行旧接口兼容性案例。首轮已运行的 3 个测试全部通过，但缺少旧接口留空用例。第二轮修正后运行 4 个测试，逐项复验通过。第二条让缺陷持续存在，首次提交加两次返工后得到 `Rejected`。命令使用真实 Rust 编排与内存 SQLite，两个模型均为确定性替身，不联网、不收费、不执行项目脚本。详见[运行时契约与接入边界](docs/v2/phase-1/review-runtime.md)。
+`npm start` 可体验本机任务。连接真实 ChatGPT 需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v29-autonomy-p12/Centaurus.exe`。打包目录须尚不存在。此包未签名，不含本机模型。
 
-## 一项任务如何验收
+要验证画布工具，请按[画布工具构建说明](docs/v2/v2.9/tool-discovery-preview.md#开发验证)准备符合[模型清单](apps/desktop/models-win.json)的文件并单独打包。
 
-用户要求汇总 40 份报表，其中 2 份加密。即使已经生成报告，系统仍应显示「已交付，覆盖 38/40」。执行状态为 `completed`，验收结论为 `partial`。用户可以补齐输入或确认调整范围。缺少解密权限不会降低技能评分。
+<details>
+<summary>运行 Rust 工作区测试、桌面回归和离线契约检查</summary>
 
-| 关注点 | 设计与样本 |
-|---|---|
-| 测试全绿却破坏旧接口兼容性时，如何发现、返工和复验 | [v2.3 接口校验示例](docs/v2/architecture-v2.3.md#410-旧接口允许参数留空的验收示例) |
-| 谁拆解任务、谁核验证据、谁做主观裁决 | [任务验收与角色分工](docs/v2/phase-1/task.md) |
-| 如何处理反复纠错、失效技能和闲置偏好 | [经验治理](docs/v2/phase-1/learning.md) |
-| 工具如何授权，脚本中断后如何续办 | [执行与恢复协议](docs/v2/phase-1/execution.md) |
-| 个人工作区如何使用 ChatGPT 套餐或 Gemini API Key | [模型授权、额度和计费](docs/v2/phase-1/provider-auth.md) |
-| 模型提供方、认证方式与计费来源怎样组合 | [七种允许组合与路由规则](docs/v2/phase-1/gateway.md) |
-| Rust 模块如何协作 | [Port 与 DTO](docs/v2/phase-1/ports.md) · [Rust 签名](docs/v2/phase-1/contracts.rs) |
-| 如何存储任务、审批、记忆及待投事件 | [事务契约](docs/v2/phase-1/storage.md) · [SQLite DDL](docs/v2/phase-1/schema.sql) |
+先完成上方构建，再从仓库根目录运行。
 
-## 本地验证
+```powershell
+cargo test --release --locked --workspace
+npm --prefix apps/desktop test
+```
 
-在仓库根目录使用 Python 3 和支持 JSON、FTS5 的 SQLite 运行以下离线检查。
+[内核验收演示](docs/v2/phase-1/review-runtime.md)使用确定性模型替身和内存 SQLite，不联网。第一条命令演示发现旧接口兼容性缺陷并返工通过，第二条演示耗尽返工次数后拒绝交付。
 
-```shell
+```powershell
+cargo run --locked -p agent-daemon -- review-demo
+cargo run --locked -p agent-daemon -- review-demo --repeat-bug --max-rework 2
+```
+
+Phase 1 离线检查需要 Python 3 和支持 JSON、FTS5 的 SQLite。
+
+```powershell
 python -B docs/v2/phase-1/check_identity.py
 python -B docs/v2/phase-1/check_tasks.py
 python -B docs/v2/phase-1/check_storage.py
@@ -83,12 +89,65 @@ python -B docs/v2/phase-1/check_gateway.py
 python -B docs/v2/phase-1/check_provider_auth.py
 ```
 
-当前交付包含四个 Rust crate、离线命令、建表和迁移脚本及契约测试。桌面原型使用本机专用通信通道。目标常驻服务、完整工具权限链、真实提供商和企业平台联调仍需单独验证。
+</details>
 
-## 版本与历史资料
+## 文档导航
 
-[v2.2 蓝图](docs/v2/architecture-v2.2.md)保留为基线。v2.3 的[验收场景 R01–R10](docs/v2/architecture-v2.3.md#83-phase-1-验收场景)已有[离线集成测试](crates/agent-daemon/tests/review.rs)，真实多模型端到端验收仍需独立证据。
+**当前生效的架构基线是 [v2.8](docs/v2/architecture-current.md)**。[v2.9 候选设计](docs/v2/architecture-v2.9.md)中的部分能力已进入桌面预览。各项功能的实现进度和放行条件见[实施与验收矩阵](docs/v2/implementation-matrix.md)与[架构决策记录](docs/v2/architecture-decisions.md)。
 
-[v2.1 冻结蓝图](docs/v2/architecture-v2.md) 保持原文。配套的[初版 Phase 1 契约](https://github.com/Dingwenlong/Agent-Harness/tree/9becf2431e39abe4a84c945f131b9d5c97c4650e/docs/v2/phase-1)可按提交查阅。
+| 主题 | 阅读入口 |
+| --- | --- |
+| 项目、任务与画布 | [任务与项目契约](docs/v2/v2.9/task-space.md) · [无画布验收场景](docs/v2/v2.9/acceptance.md#项目与任务) · [个人模型](docs/v2/v2.9/personal-models.md) |
+| 执行与验收 | [角色分工](docs/v2/phase-1/task.md) · [执行与恢复](docs/v2/phase-1/execution.md) · [任务模式](docs/v2/phase-1/task-modes.md) · [经验治理](docs/v2/phase-1/learning.md) |
+| 账号与模型 | [工作区身份](docs/v2/phase-1/identity.md) · [模型授权与计费](docs/v2/phase-1/provider-auth.md) · [路由规则](docs/v2/phase-1/gateway.md) |
+| 接口与存储 | [Phase 1 契约](docs/v2/phase-1/README.md) · [Port 与 DTO](docs/v2/phase-1/ports.md) · [Rust 签名](docs/v2/phase-1/contracts.rs) · [事务契约](docs/v2/phase-1/storage.md) · [SQLite DDL](docs/v2/phase-1/schema.sql) |
+| 工程隔离 | [v2.8 蓝图](docs/v2/architecture-v2.8.md) · [执行契约](docs/v2/phase-2/project-execution.md) · [安全评审](docs/v2/phase-2/security-review.md) · [验收 E01–E33](docs/v2/phase-2/acceptance.md) · [封存决议](docs/v2/phase-2/BASELINE.md) |
+| 界面设计 | [设计说明](docs/ui/README.md) · [离线交互稿](docs/ui/centaurus.html) · [首页设计稿](docs/ui/screens/home.png) · [应用图标](docs/ui/centaurus.svg) |
 
-[早期架构](docs/v1/architecture.md)、[主规格 v20](docs/桌面Agent最小设计/主规格文件.md)、[旧版 API 拆分](docs/v2/minimal-api-breakdown.md) 和[角色时序图](docs/角色时序图/)用于追溯设计背景。
+<details>
+<summary>报告已交付，为什么还没通过验收？</summary>
+
+在[任务验收契约](docs/v2/phase-1/task.md)的示例中，40 份报表有 2 份加密。系统交付了报告，仍须显示 **覆盖 38/40**。执行状态为 `completed`，验收结论为 `partial`。用户可以补齐输入或确认调整范围，原始覆盖记录会保留。
+
+</details>
+
+<details>
+<summary>个人与企业如何接入模型</summary>
+
+个人区无需企业账号即可使用本机任务。当前预览优先支持 ChatGPT 套餐。OpenAI 和 Google Gemini API Key、兼容服务及企业 SSO 与 Gateway 属于后续接入范围。按[身份与授权设计](docs/v2/phase-1/identity.md)，个人区与企业区共用本机核心，分别保存数据和凭据。
+
+</details>
+
+<details>
+<summary>桌面预览记录与历史截图</summary>
+
+| 版本 | 主要变化 |
+| --- | --- |
+| [v2.9.0-preview.12](docs/v2/v2.9/chatgpt-loop-preview.md) | ChatGPT 根据每轮工具反馈决定下一步，提交成果供用户验收 |
+| [v2.9.0-preview.11](docs/v2/v2.9/tool-discovery-preview.md) | 画布工具发现、清单统计和覆盖缺口返工 |
+| [v2.9.0-preview.10](docs/v2/v2.9/chatgpt-project-preview.md) | ChatGPT 规划与个人项目单步执行 |
+| [v2.9.0-preview.9](docs/v2/v2.9/tool-loop-preview.md) | 本机模型根据工具结果继续规划 |
+| [v2.9.0-preview.8](docs/v2/v2.9/project-tasks-preview.md) | 从首页直接发起本机任务并验收 |
+| [v2.9.0-preview.7](docs/v2/v2.9/p0-c/preview.md) | 工具结果接续本机写作、复核和返工 |
+| [v2.8.0-preview.1](docs/v2/phase-2/g0-preview.md) | [桌面首页](docs/ui/runtime/home.png) · [任务验收](docs/ui/runtime/writing.png) · [G0 离线验证](docs/v2/phase-2/g0-verification.md) |
+| v2.7 | [工具发现与进度](docs/v2/phase-1/plugin-preview.md) · [资料检查与海报排版](docs/v2/phase-1/plugin-preview-271.md) · [技能库与文件夹连接](docs/v2/phase-1/plugin-preview-272.md) |
+| [v2.5 双模式](docs/v2/phase-1/desktop-modes.md) | [项目工作区](docs/v2/phase-1/desktop-modes.md#项目工作区) · [本机 AI 改代码](docs/v2/phase-1/desktop-modes.md#本机-ai-改代码) · [多文件补丁](docs/v2/phase-1/desktop-modes.md#多行和多文件) · [函数隔离验证](docs/v2/phase-1/desktop-modes.md#函数隔离验证) |
+
+</details>
+
+<details>
+<summary>历版架构、设计示例与验收依据</summary>
+
+| 版本 | 设计与契约 | 示例与验收 |
+| --- | --- | --- |
+| [v2.7 轻量运行时与插件](docs/v2/architecture-v2.7.md) | [九项决策](docs/v2/architecture-v2.7.md#13-插件架构的九项决策) · [插件契约](docs/v2/phase-1/plugins.md) | [P01–P20](docs/v2/architecture-v2.7.md#811-插件建设顺序与验收) |
+| [v2.6 任务知识](docs/v2/architecture-v2.6.md) | [知识原子](docs/v2/phase-1/knowledge-atoms.md) · [任务知识契约](docs/v2/phase-1/task-knowledge.md) | [K01–K20](docs/v2/architecture-v2.6.md#810-知识驱动的任务验收) |
+| [v2.5 Work 与 Coding](docs/v2/architecture-v2.5.md) | [双模式工作台](docs/v2/architecture-v2.5.md#37-work-与-coding-工作台) · [跨模式协作](docs/v2/architecture-v2.5.md#65-跨模式任务协作) | [月报如何成为可复用工具](docs/v2/architecture-v2.5.md#88-从一次月报到可复用工具) · [D01–D15](docs/v2/architecture-v2.5.md#89-双模式建设顺序与验收) |
+| [v2.4 个人智能工作空间](docs/v2/architecture-v2.4.md) | [AI 管家](docs/v2/architecture-v2.4.md#34-ai-管家与任务中心) · [资料空间](docs/v2/architecture-v2.4.md#35-资料空间) · [无限画布](docs/v2/architecture-v2.4.md#36-无限画布) · [多媒体生成](docs/v2/architecture-v2.4.md#411-多媒体生成) · [Mini App](docs/v2/architecture-v2.4.md#55-mini-app-插件) · [端云协同](docs/v2/architecture-v2.4.md#64-端云协同) | [发布会主视觉](docs/v2/architecture-v2.4.md#87-贯通示例与发布边界) · [W01–W15](docs/v2/architecture-v2.4.md#86-工作空间建设顺序与验收) |
+| [v2.3 多模型协同](docs/v2/architecture-v2.3.md#47-多模型协同与迭代验收) | [旧接口兼容性示例](docs/v2/architecture-v2.3.md#410-旧接口允许参数留空的验收示例) | [R01–R10](docs/v2/architecture-v2.3.md#83-phase-1-验收场景) · [离线集成测试](crates/agent-daemon/tests/review.rs) |
+
+更早的设计可查阅 [v2.2 架构基线](docs/v2/architecture-v2.2.md)、[v2.1 冻结蓝图](docs/v2/architecture-v2.md)和[初版 Phase 1 契约](https://github.com/Dingwenlong/Agent-Harness/tree/9becf2431e39abe4a84c945f131b9d5c97c4650e/docs/v2/phase-1)。
+
+[早期架构](docs/v1/architecture.md) · [主规格 v20](docs/桌面Agent最小设计/主规格文件.md) · [旧版 API 拆分](docs/v2/minimal-api-breakdown.md) · [角色时序图](docs/角色时序图/)
+
+</details>
