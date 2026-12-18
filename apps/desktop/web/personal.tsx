@@ -38,17 +38,12 @@ const messages:Record<string,string>={
   MODEL_SAVED:"已保存选择。打开文本任务后，核对本次内容再发送。",
 }
 
-export function PersonalSettings(){
-  const [opened,open]=useState(false)
+export function PersonalSettings({initialOpen, disabled}:{initialOpen:boolean;disabled:boolean}){
+  const [opened,open]=useState(initialOpen)
   const [state,set]=useState<PersonalView>()
-  useEffect(()=>{
-    const show=()=>open(true)
-    window.addEventListener("centaurus-personal",show)
-    return ()=>window.removeEventListener("centaurus-personal",show)
-  },[])
   return <>
-    <button className="ct-personal-link" onClick={()=>open(true)} aria-label="个人模型">
-      个人模型<small>{state?.auth_state==="authorized"?"已授权":"ChatGPT"}</small>
+    <button className="outline" onClick={()=>open(true)} disabled={disabled} aria-haspopup="dialog" title="管理 ChatGPT 授权与模型选择">
+      个人模型
     </button>
     {opened&&createPortal(<PlanDialog state={state} update={set} dismiss={()=>open(false)}/>,document.body)}
   </>

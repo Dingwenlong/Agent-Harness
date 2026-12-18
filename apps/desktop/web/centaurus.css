@@ -1,4 +1,6 @@
 :root {
+  --ui-font:"Segoe UI","Microsoft YaHei UI",sans-serif;
+  --code-font:Consolas,"Microsoft YaHei UI",monospace;
   --ink:#191d27;
   --secondary:#434956;
   --muted:#5e687a;
@@ -11,7 +13,7 @@
   --hover:#eef0f4;
   --edge:#dee2e9;
   --float:0 12px 34px -10px #15214b14, 0 2px 7px #121f4108;
-  font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei",sans-serif;
+  font-family:var(--ui-font);
 }
 :root[data-theme="dark"] {
   color-scheme:dark;
@@ -29,28 +31,24 @@
   --float:0 12px 35px #0003;
 }
 body,.shell {background:var(--paper)}
-.shell nav{width:244px;padding:0 13px;gap:0;background:var(--sheet);overflow:auto;scrollbar-width:thin}
-.shell.ct-fold nav {display:none}
-.shell .brand{height:74px;flex:none;min-height:0;padding:0 2px 0 11px;letter-spacing:-.85px;font:700 23px "Segoe UI Variable Display","Segoe UI",sans-serif}
-.shell .brand button,.shell .nav-label button{margin-left:auto;font-size:12px;font-weight:400;color:var(--muted);padding:5px 9px}
+.shell nav{gap:0;background:var(--sheet);overflow:auto;scrollbar-width:thin}
+.shell .nav-label button{margin-left:auto;color:var(--muted)}
 .shell .menu{gap:4px}
 .shell .menu button{padding:0 12px;height:39px;gap:8px}
 .shell .boards button,.shell .menu button{color:var(--secondary)}
 .shell .boards button:hover,.shell nav button:hover,.ct-switch button:hover,.ct-quick button:hover,.ct-tools button:not(.ct-send):hover,.ct-option:hover{background:var(--hover);color:var(--ink)}
-.shell .menu button.active,.shell .boards button.current{color:var(--primary);background:var(--tint);box-shadow:none;font-weight:600}
-.shell .menu :is(kbd,small){margin-left:auto;font:12px "Segoe UI","Microsoft YaHei",sans-serif;color:var(--muted)}
-.shell .menu em {min-width:19px;padding:0 4px;border-radius:6px;text-align:center;color:var(--primary);background:var(--tint);font:600 11px/19px "Segoe UI",sans-serif}
+.shell .menu button.active,.shell .boards button.current{color:var(--primary);background:var(--tint);box-shadow:none;font-weight:400}
+.shell .menu :is(kbd,small){margin-left:auto;font:12px var(--ui-font);color:var(--muted)}
+.shell .menu em {min-width:19px;padding:0 4px;border-radius:6px;text-align:center;color:var(--primary);background:var(--tint);font:600 11px/19px var(--ui-font)}
 .shell .menu .active em{background:var(--paper)}
 .shell .nav-label{padding:6px 3px 0 12px;height:44px;margin:20px 0 3px;flex:none}
 .shell .boards{gap:0;min-height:110px;flex:1;scrollbar-width:thin}
-.shell .boards button{width:100%;height:35px;padding:0 12px;font-weight:600}
+.shell .boards button{width:100%;height:35px;padding:0 12px;font-weight:400}
 .ct-branch{border-left:1px solid var(--edge);padding-left:6px;margin:2px 0 10px 13px}
 .shell .ct-branch button{height:33px;font-weight:400;padding:0 9px}
-.shell .ct-branch button.here{background:var(--hover);font-weight:600}
+.shell .ct-branch button.here{background:var(--tint);color:var(--primary)}
 .shell nav footer{padding:19px 9px 19px 12px;justify-content:space-between}
 .shell main>header{min-height:58px;height:58px;gap:9px;font-size:13px;padding:0 24px}
-.shell main>header.ct-top{border:0}
-.ct-top>small{border-right:1px solid var(--edge);padding-right:14px;color:var(--muted)}
 .ct-start{flex:1;overflow:auto;min-width:0;padding:0;background:var(--paper);color:var(--ink)}
 .ct-home{max-width:796px;padding:clamp(38px,calc(22vh - 91px),176px) 28px 46px;margin:auto}
 .ct-hero{display:flex;flex-direction:column;align-items:center;gap:16px;margin:0 0 30px}
@@ -119,7 +117,6 @@ body,.shell {background:var(--paper)}
 .ct-proof .mode-details,.ct-proof details{max-height:none;overflow-wrap:anywhere}
 .ct-proof .mode-details code{word-break:break-all}
 @media(max-width:1200px){
-  .shell nav{width:211px}
   .ct-thread article{padding:18px 22px 36px}
   .ct-home{max-width:740px}
   .ct-tools .ct-cut{max-width:115px}
@@ -131,9 +128,8 @@ body,.shell {background:var(--paper)}
   .ct-hero .centaurus-mark{height:54px;width:54px}
   .ct-quick{margin-top:16px}
   .ct-resume{margin-top:32px}
-  .shell .brand{height:58px}
 }
-:root[data-theme="dark"] :is(.outline,.field,select,input,textarea,.modal,.viewer,.job,.resource,.chief,.canvas-tools,.tile,.filters button,.app-card,.knowledge,.k-card) {
+:root[data-theme="dark"] :is(.outline,.field,select:where(:not(.appearance *)),input:where(:not(.appearance *)),textarea,.modal,.viewer,.job,.resource,.chief,.canvas-tools,.tile,.filters button,.app-card,.knowledge,.k-card) {
   background-color:var(--paper);
   border-color:var(--edge);
   color:var(--ink);
@@ -155,7 +151,7 @@ body,.shell {background:var(--paper)}
   .code-method [aria-pressed="true"]){background-color:var(--paper);color:var(--ink);border-color:var(--edge)}
 :root[data-theme="dark"] :is(.k-kind,.canvas-tools .on,.chief-heading small,em,.picked>span,.actions button.active,
   .project-form .code-source .in-range,.index-source .in-range,.index-list button[aria-current=true],
-  .index-chosen>.row,.index-modal [data-role=edit],.patch-row.range,.probe-editor.enabled,.inbox-badge){
+  .index-chosen>.row,.index-modal [data-role=edit],.patch-row.range,.probe-editor.enabled){
   background:var(--tint);color:var(--primary)
 }
 :root[data-theme="dark"] :is(.k-warning,.k-state.amber,.mode-attention,.mode-state.blocked,
@@ -182,23 +178,17 @@ body,.shell {background:var(--paper)}
 .ct-thread :is(.ct-proof,.ai-progress,.ai-details summary,.ct-note),.ct-target{font-size:var(--read-label)}
 .shell :is(.ct-thread,.ct-line,.ct-sheet,.ct-board,footer) small,.shell .ct-line time,
 .shell .ct-status,.ct-proof :is(h3,.ai-details,.mode-details p),.ct-proof .mode-evidence,
-.ct-thread .ai-round p,.shell .patch-row span,.shell .ct-top>small{font-size:var(--read-meta)}
+.ct-thread .ai-round p,.shell .patch-row span, .shell-bar small{font-size:var(--read-meta)}
 .ct-thread article,.ct-result-body,.shell .viewer pre,.ct-sheet-body p{font-size:var(--read-body)}
 .ct-thread .ct-option,.ct-thread .ct-decisions button,.ct-thread .row .link{font-size:var(--read-label)}
 .shell :is(.viewer,.ct-result-body) :is(.patch-plain,.patch-body),
-.shell .code-source code,.ct-proof code{font-size:var(--read-label);font-family:Consolas,"Microsoft YaHei UI",monospace}
+.shell .code-source code,.ct-proof code{font-size:var(--read-label);font-family:var(--code-font)}
 .ct-thread .ai-progress div{color:var(--secondary)}
 .ct-thread .ai-progress .now{color:var(--primary)}
-.ct-sheet-body .type-options + small{white-space:normal;font-size:var(--read-meta)}
-.shell .ct-type-button{font-size:var(--read-label);color:var(--secondary);padding:6px 8px}
-.shell .ct-type-button:hover{background:var(--hover);color:var(--ink)}
-.type-options{margin:0 0 16px;padding:0;border:none;min-width:0}
-.type-options legend{font-size:14px;font-weight:600;margin-bottom:9px;padding:0}
-.type-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-.type-choices label{display:flex;align-items:center;justify-content:center;gap:6px;min-height:42px;border-radius:9px;cursor:pointer;font-size:14px;border:1px solid var(--edge);color:var(--ink)}
-.type-choices input{margin:0;width:15px;height:15px;accent-color:var(--primary)}
-.type-choices label:has(:checked){background:var(--tint);color:var(--primary);border-color:var(--primary);font-weight:600}
-.type-choices label:focus-within{outline:2px solid var(--primary);outline-offset:2px}
-.type-preview{border-radius:11px;padding:14px 16px;margin:15px 0 0;background:var(--sheet);font-size:var(--read-body);color:var(--ink);line-height:1.75}
-.type-preview code{display:block;font:var(--read-label)/1.8 Consolas,monospace}
-.type-preview small{display:block;margin-top:6px;color:var(--muted);font-size:var(--read-meta);white-space:normal}
+
+:root[data-palette] :is(.canvas-shell,.workspace>.apps,.workspace>.k-page){background-color:var(--sheet)}
+:root[data-palette] :where(.outline,.field,.modal,.viewer,.job,.resource,.chief,.canvas-tools,.tile,.app-card,.k-card,.plugin-browser,.extension-card,.apps article){background-color:var(--paper);border-color:var(--edge);color:var(--ink)}
+:root[data-palette] .outline:hover{background-color:var(--hover)}
+:root[data-palette] :is(button.primary,.ai-launch){background-color:var(--accent);color:white}
+:root[data-palette] .primary:enabled:hover{filter:brightness(.92)}
+:root[data-palette] :is(code,pre:where(:not(.ct-result-body *))){font-family:var(--code-font)}

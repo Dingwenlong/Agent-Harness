@@ -1,0 +1,55 @@
+/* The title bar and the rail share one fixed frame. Interactive descendants
+   are never native window drag targets. */
+.desktop{--bar-height:46px;height:100dvh;display:flex;flex-direction:column;background:var(--paper);color:var(--ink)}
+.desktop .shell,.desktop .start{flex:1;min-height:0;height:auto;position:relative}
+.shell-bar{display:flex;align-items:center;flex:none;position:relative;height:var(--bar-height);gap:10px;border-bottom:1px solid var(--stroke);background:var(--sheet);color:var(--secondary);font:13px/1.45 var(--ui-font);user-select:none;app-region:drag}
+.shell-bar button,.shell-bar dialog,.shell-bar [role=dialog],[data-left-grip]{app-region:no-drag}
+.shell-bar button{cursor:pointer}
+.shell-bar button[hidden],[data-left-grip][hidden]{display:none}
+.shell-bar svg,.desktop [data-left-rail] svg,.shell-results svg{stroke-width:1.6;width:17px;height:17px;flex:none}
+.shell-location,.shell-tools,.shell-brand{display:flex;align-items:center;gap:8px;min-width:0}
+.shell-location{padding-left:16px;max-width:calc(50% - 176px);white-space:nowrap}
+.shell-brand{color:var(--ink);font:650 17px/1 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.45px;flex:none}
+.shell-brand img{width:24px;height:24px;-webkit-user-drag:none}
+/* Leave the caption area clear even when Windows changes its width. */
+.shell-tools{margin-left:auto;margin-right:calc(10px + 100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw));gap:3px;flex:none}
+.shell-bar .shell-find,.shell-bar .shell-tools>button,.shell-bar .shell-restore{display:inline-flex;align-items:center;justify-content:center;border:0;background:transparent;color:var(--secondary);padding:0;width:32px;height:32px;border-radius:7px}
+.shell-bar .shell-find{position:absolute;left:50%;transform:translateX(-50%);width:clamp(230px,23vw,328px);height:29px;gap:8px;padding:0 9px;justify-content:flex-start;font:inherit;background:var(--paper);color:var(--muted);border:1px solid var(--edge)}
+.shell-find kbd{margin-left:auto;font:12px var(--ui-font)}
+.shell-find svg{width:15px;height:15px}
+.shell-inbox{position:relative}
+.shell-inbox i{position:absolute;top:5px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--primary)}
+.shell-bar :is(.shell-tools>button,.shell-find,.shell-restore):hover{background:var(--hover);color:var(--ink)}
+.shell-bar button:focus-visible{outline-offset:-3px}
+@media(max-width:1060px){.shell-location{max-width:calc(50% - 138px);gap:5px}}
+.desktop [data-left-rail]{position:relative;width:var(--side-width,244px);flex:none;box-sizing:border-box;min-height:0;background:var(--sheet);border-right:1px solid var(--stroke);padding:15px 12px 0;overflow:auto;scrollbar-width:thin}
+.desktop[data-sidebar="closed"] [data-left-rail]{display:none}
+.desktop[data-sidebar="peek"] [data-left-rail]{display:flex;position:absolute;z-index:7;inset:0 auto 0 0;box-shadow:10px 0 35px #10204019}
+[data-left-grip]{position:absolute;z-index:4;left:calc(var(--side-width,244px) - 5px);top:0;bottom:0;width:10px;cursor:col-resize;touch-action:none;outline:none}
+[data-left-grip]:before{content:"";position:absolute;left:4px;top:0;bottom:0;width:2px;background:transparent}
+[data-left-grip]:hover:before,[data-left-grip]:focus-visible:before,[data-resizing-left] [data-left-grip]:before{background:var(--primary)}
+[data-resizing-left]{cursor:col-resize;user-select:none}
+[data-collapse-preview] [data-left-rail]{opacity:.48}
+[data-resizing-left] [data-left-grip]:after{content:attr(aria-valuetext);position:absolute;left:15px;top:48%;white-space:nowrap;border-radius:7px;padding:5px 9px;background:var(--ink);color:var(--paper);font-size:13px}
+[data-collapse-preview] [data-left-grip]:after{content:"松开隐藏侧栏"}
+.desktop .shell nav{container:rail / inline-size}
+.desktop .shell nav .menu button,.desktop .shell nav .boards button{font:400 var(--read-label)/1.5 var(--ui-font);gap:10px;justify-content:flex-start}
+.desktop .shell nav .menu button{height:38px}
+.desktop .shell .menu :is(kbd,small,em){margin-left:auto}
+.desktop .shell nav .boards{flex:1 0 94px;min-height:94px;overflow:auto}
+.desktop .shell nav .boards svg{width:15px;height:15px}
+.desktop .shell nav .nav-label{padding-top:0;margin-top:14px;height:40px}
+.desktop .shell nav footer{justify-content:flex-start;gap:8px;padding:14px 4px 14px 10px;flex:none}
+.desktop .shell nav footer b{font-weight:400}
+.desktop .shell nav footer .settings-entry{margin-left:auto;padding:7px 9px;gap:7px;font-size:var(--read-label);color:var(--secondary)}
+.desktop .shell nav footer .settings-entry[aria-current=page]{background:var(--tint);color:var(--primary)}
+@container rail (max-width:208px){.desktop .shell nav :is(.settings-entry span,.menu small,.menu kbd){display:none}}
+:root[data-reading=large] .desktop .shell nav .menu small{display:none}
+.desktop .shell main>header.page-actions{height:48px;min-height:48px}
+.desktop .k-card:focus{outline:2px solid var(--primary);outline-offset:-2px}
+.shell-results{max-height:48vh;overflow:auto;scrollbar-gutter:stable;margin-top:8px}
+.shell-results button{display:flex;text-align:left;justify-content:flex-start;width:100%;gap:10px;font-size:var(--read-label);padding:8px 10px}
+.shell-results button[aria-selected=true]{background:var(--tint);color:var(--primary)}
+.shell-results span,.shell-results small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.shell-results small{margin-left:auto;max-width:42%}
+.shell-group{font-size:var(--read-meta);color:var(--muted);padding:9px 10px 4px}

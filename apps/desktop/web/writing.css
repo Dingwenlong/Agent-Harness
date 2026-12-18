@@ -99,7 +99,7 @@
   grid-template-columns: minmax(0, 1fr) 130px;
 }
 .code-form .ai-params textarea.field {
-  font: 13px/1.5 Consolas, "Microsoft YaHei UI", monospace;
+  font: 13px/1.5 var(--code-font);
   height: 78px;
 }
 .code-form .field {
@@ -134,7 +134,7 @@
   user-select: text;
 }
 .code-source code {
-  font: 13px/1.65 Consolas, "Microsoft YaHei UI", monospace;
+  font: 13px/1.65 var(--code-font);
 }
 .code-source code::before {
   content: attr(data-line);

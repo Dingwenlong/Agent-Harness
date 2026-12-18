@@ -2,8 +2,7 @@
 .extension-heading,
 .extension-actions,
 .inbox-row,
-.bundle-pane h3,
-.inbox-badge {
+.bundle-pane h3 {
   display: flex;
   gap: 10px;
   align-items: center;
@@ -121,13 +120,6 @@
   border-radius: 8px;
   color: #106954;
   margin-top: 14px;
-}
-.inbox-badge {
-  color: #146957;
-  background: #e7f6f0;
-  font-size: 12px;
-  margin: 0 8px;
-  gap: 6px;
 }
 .inbox-row {
   border-top: 1px solid var(--stroke);

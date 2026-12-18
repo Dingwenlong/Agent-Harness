@@ -22,11 +22,26 @@ async function session(test) {
     const errors = []
     page.on("pageerror",e=>errors.push(e.message))
     page.on("request", r=>{if (/^(https?|wss?):/.test(r.url())) errors.push("external request")})
-    const resize = (w,h) => app.evaluate(({BrowserWindow}, [w,h]) => {
-      BrowserWindow.getAllWindows()[0].setContentSize(w,h)
-    },[w,h])
+    const resize = async (w,h) => {
+      const size=await app.evaluate(({BrowserWindow}, [w,h]) => {
+        const win=BrowserWindow.getAllWindows()[0]
+        win.setContentSize(w,h)
+        return win.getContentSize()
+      },[w,h])
+      // The native resize arrives asynchronously. Dragging before it is
+      // delivered cancels pointer capture in the sidebar.
+      await page.waitForFunction(([w,h])=>Math.abs(innerWidth-w)<=1&&Math.abs(innerHeight-h)<=1,size)
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+    }
     const userData = await app.evaluate(({app})=>app.getPath("userData"))
     assert.equal(resolve(userData),profile)
+    // Keep native pointer movement out of the isolated automation window.
+    // Playwright still drives the renderer, including pointer capture.
+    const park = ()=>app.evaluate(({BrowserWindow,screen})=>{
+      const left=Math.min(...screen.getAllDisplays().map(display=>display.bounds.x))
+      BrowserWindow.getAllWindows()[0].setPosition(left-1800, 20)
+    })
+    await park()
     const button = name=>page.getByRole("button",{name,exact:true})
     const click = name=>button(name).click()
     const state = ()=>page.evaluate(()=>window.harness.command({op:"state"}))
@@ -35,9 +50,13 @@ async function session(test) {
     }
     await page.getByRole("heading",{name:"今天想完成什么？"}).waitFor()
     assert.equal(await page.title(),"Centaurus")
-    assert.equal(await page.locator("nav svg,nav img,main>header svg,main>header img").count(),0)
+    assert.equal(await page.locator("nav .menu button > svg").count(),6)
+    assert.equal(await page.locator("nav .menu").getByText("搜索").count(),0)
+    assert.equal(await page.getByRole("button",{name:"收起侧栏"}).count(),0)
+    assert.equal(await page.locator(".frame-actions").count(), 0)
+    assert.equal(await page.evaluate(() => "windowAction" in window.harness), false)
     assert.equal(await page.locator(".centaurus-mark").evaluate(i=>i.complete&&i.naturalWidth>0),true)
-    await test({app,page,click,button,state,resize,shot})
+    await test({app,page,click,button,state,resize,shot,park})
     assert.deepEqual(errors,[])
   } finally {
     await app.close()
@@ -45,13 +64,92 @@ async function session(test) {
 }
 
 try {
-  await session(async ({app,page,click,button,state,resize,shot})=>{
+  await session(async ({app,page,click,button,state,resize,shot,park})=>{
     await resize(1440,900)
+    const rail=page.getByRole("navigation",{name:"主菜单"})
+    const dragRail=async x=>{
+      const grip=await page.locator("[data-left-grip]").boundingBox()
+      await page.mouse.move(grip.x+grip.width/2,200)
+      await page.mouse.down()
+      await page.mouse.move(x,200,{steps:8})
+      await page.mouse.up()
+    }
+    await dragRail(304)
+    assert.equal((await rail.boundingBox()).width,304)
+    await dragRail(110)
+    await rail.waitFor({state:"hidden"})
+    const peek=page.locator('.desktop[data-sidebar="peek"]')
+    // Real mouse movements can interrupt the dwell in a headed Electron window.
+    for(let attempt=0;attempt<3;attempt++){
+      await page.mouse.move(8,190)
+      try {await peek.waitFor({timeout:1200});break}
+      catch (e) {
+        const stillAtEdge=await page.evaluate(()=>document.elementFromPoint(8,190)?.matches(":hover"))
+        if(stillAtEdge || attempt===2) throw e
+      }
+    }
+    const content=await page.locator("main").boundingBox()
+    assert.equal(content.x,0)
+    await page.mouse.move(620,190)
+    await rail.waitFor({state:"hidden"})
+    await click("展开侧栏")
+    assert.equal((await rail.boundingBox()).width,304)
+    await page.locator("[data-left-grip]").dblclick()
+    assert.equal((await rail.boundingBox()).width,244)
+    await click("收件提醒")
+    await page.getByRole("dialog",{name:"收件提醒"}).waitFor()
+    await page.keyboard.press("Escape")
+    await click("全局搜索")
+    const search=page.getByRole("dialog",{name:"全局搜索"})
+    await search.getByText("画布",{exact:true}).first().waitFor()
+    await search.getByText("资料",{exact:true}).first().waitFor()
+    const initial=await state()
+    await page.getByLabel("搜索目标").fill(initial.assets[0].name)
+    await page.keyboard.press("Enter")
+    await page.locator(".viewer").waitFor()
+    await page.keyboard.press("Escape")
+    await click("新建任务")
+    if (process.platform === "win32") {
+      await page.waitForFunction(() => navigator.windowControlsOverlay?.visible)
+      for (const maximized of [true, false]) {
+        await app.evaluate(({BrowserWindow}, next) => {
+          const win = BrowserWindow.getAllWindows()[0]
+          return new Promise(resolve => {
+            if (win.isMaximized() === next) return resolve()
+            win.once(next ? "maximize" : "unmaximize", () => resolve())
+            if (next) win.maximize()
+            else win.unmaximize()
+          })
+        }, maximized)
+        await page.waitForFunction(() => {
+          const rect = navigator.windowControlsOverlay.getTitlebarAreaRect()
+          const bell = document.querySelector(".shell-inbox").getBoundingClientRect()
+          return rect.right < innerWidth && bell.right <= rect.right && bell.bottom <= rect.bottom
+        })
+      }
+    }
+    await park()
     const font = selector => page.locator(selector).first().evaluate(el => getComputedStyle(el).fontSize)
     assert.equal(await font(".ct-composer textarea"), "16px")
-    await click("字号设置")
-    const sizes = page.getByRole("dialog", {name:"字号设置"})
+    await click("设置")
+    const sizes = page.getByRole("region", {name:"设置"})
+    await sizes.getByRole("heading", {name:"模型选择"}).waitFor()
+    assert.equal(await page.locator(".shell-location").innerText(), "Centaurus")
     assert.equal(await sizes.getByLabel("标准").isChecked(), true)
+    const theme = sizes.getByLabel("主题", {exact:true})
+    await click("浅色")
+    await theme.selectOption("xcode")
+    await sizes.getByLabel("界面字体").selectOption("song")
+    await sizes.getByLabel("强调色预设").selectOption("#8651CB")
+    await click("深色")
+    assert.equal(await theme.inputValue(),"xcode")
+    assert.notEqual(await sizes.getByLabel("强调色 HEX").inputValue(),"#8651CB")
+    await click("浅色")
+    assert.equal(await sizes.getByLabel("强调色 HEX").inputValue(),"#8651CB")
+    assert.equal(await sizes.getByLabel("界面字体").inputValue(),"song")
+    await click("重置外观")
+    assert.equal(await theme.inputValue(),"centaurus")
+    await click("浅色")
     for (const [name, body, code, meta] of [
       ["紧凑", "14px", "13px", "12px"], ["大号", "18px", "16px", "15px"], ["标准", "16px", "14px", "13px"],
     ]) {
@@ -64,14 +162,18 @@ try {
     await shot("desktop")
     await resize(960,660)
     assert.equal(await page.locator(".ct-start").evaluate(el=>el.scrollWidth<=el.clientWidth),true)
+    await click("设置")
     await click("深色")
+    await click("返回")
     assert.equal(await page.locator(".ct-start").evaluate(el=>getComputedStyle(el).backgroundColor===getComputedStyle(document.body).backgroundColor),true)
     await shot("compact")
     await click("无限画布")
     await page.getByText("已保存",{exact:true}).waitFor()
     await shot("canvas")
     await click("新建任务")
+    await click("设置")
     await click("浅色")
+    await click("返回")
     await resize(1360,840)
     const prompt=page.getByLabel("任务目标")
     const denied = await page.evaluate(async () => {
@@ -155,28 +257,46 @@ try {
       dialog.showMessageBox=async()=>({response:0,checkboxChecked:false})
     })
     await click("验收通过")
-    await page.locator(".ct-decisions button.primary").waitFor({state:"visible"})
+    await page.locator(".toast").filter({hasText:"已取消操作"}).waitFor()
+    await page.locator(".ct-decisions button.primary:enabled").waitFor({state:"visible"})
     assert.equal((await state()).mode_tasks[0].outcome,"pending")
     await click("新建任务")
+    await page.locator(".ct-composer textarea").waitFor()
     await page.locator(".toast").waitFor({state:"hidden"})
+    await click("设置")
     await click("深色")
+    await click("返回")
+    await page.locator(".ct-composer textarea").waitFor()
     await shot("pending")
-    await click("字号设置")
+    await click("设置")
     await sizes.getByLabel("大号").check()
-    await sizes.getByRole("button",{name:"关闭"}).click()
+    assert.equal(await font(".type-preview"),"18px")
+    await click("返回")
     assert.equal(await font(".ct-composer textarea"), "18px")
-    await click("收起侧栏")
-    await click("菜单")
+    const handle=page.getByRole("separator",{name:"调整左侧栏宽度"})
+    await handle.focus()
+    await page.keyboard.press("Home")
+    await click("展开侧栏")
     await click("任务中心")
     await page.getByLabel("工作方式筛选").selectOption("work")
     assert.equal(await page.locator(".job").count(),2)
     await shot("jobs")
+    await resize(1440,900)
+    await handle.focus()
+    await page.keyboard.press("Shift+ArrowRight")
+    await page.keyboard.press("Home")
+    await button("展开侧栏").waitFor()
   })
   await session(async({page,button,click,state,shot})=>{
-    await button("浅色").waitFor()
-    await click("字号设置")
-    assert.equal(await page.getByRole("dialog").getByLabel("大号").isChecked(), true)
-    await page.getByRole("dialog").getByLabel("标准").check()
+    assert.equal(await page.locator("html").getAttribute("data-theme"),"dark")
+    await page.locator('.desktop[data-sidebar="closed"]').waitFor()
+    await click("展开侧栏")
+    assert.equal((await page.locator("[data-left-rail]").boundingBox()).width,284)
+    await page.locator("[data-left-grip]").dblclick()
+    await page.keyboard.press("Control+,")
+    await page.getByRole("region", {name:"设置"}).waitFor()
+    assert.equal(await page.getByLabel("大号", {exact:true}).isChecked(), true)
+    await page.getByLabel("标准", {exact:true}).check()
     await page.keyboard.press("Escape")
     const s=await state()
     assert.equal(s.jobs.filter(j=>j.state==="accepted").length,2)
@@ -185,7 +305,9 @@ try {
     await page.locator(".ct-resume .ct-line").filter({hasText:"检查定价入口"}).waitFor()
     assert.equal(await page.getByLabel("任务目标").inputValue(),"")
     if (s.modelsReady) {
+      await click("设置")
       await click("浅色")
+      await click("返回")
       await click("本机写作")
       await click("添加资料")
       await page.getByRole("dialog").getByRole("button",{name:/创意方向/}).click()

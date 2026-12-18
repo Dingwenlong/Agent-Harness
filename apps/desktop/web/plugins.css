@@ -139,13 +139,6 @@
   font-size: 12px;
 }
 .plugin-center article + article,
-.plugin-center article.local-pack {
-  margin-top: 12px;
-}
-.plugin-center .local-pack .app-icon {
-  color: var(--aqua);
-  background: #e9f7f3;
-}
 .plugin-center .plugin-actions {
   flex-wrap: wrap;
 }

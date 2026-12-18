@@ -1,24 +1,23 @@
 import { useEffect, useState } from "react"
-import { ChevronDown, HardDrive, ImagePlus, Power, ScanSearch, Search } from "lucide-react"
-import type { ModelSource, ModelPack, PluginRegistry, TaskMode, ToolDetails, ToolHit } from "../shared"
+import { ChevronDown, ImagePlus, Power, ScanSearch, Search } from "lucide-react"
+import type { PluginRegistry, TaskMode, ToolDetails, ToolHit } from "../shared"
 import "./plugins.css"
 import { PortablePane, FolderPane } from "./portable"
 import type { Snapshot, InboxState } from "../shared"
 
+export type PluginTab = "tools" | "skills" | "folder"
 type Props = {
+  tab: PluginTab
+  setTab: (tab: PluginTab) => void
   inbox: InboxState | null
   onImport: (snapshot: Snapshot) => void
   registry: PluginRegistry
   board: number
   boardName: string
   boardRevision: number
-  modelsReady: boolean
   busy: boolean
   configure: (id: string, enabled: boolean) => void
   open: (kind: "inspect" | "poster") => void
-  models: ModelPack
-  modelBusy: boolean
-  onModel: (action: ModelSource | "import") => Promise<boolean>
 }
 
 function ToolInfo({ hit }: { hit: ToolHit }) {
@@ -70,30 +69,18 @@ function ToolInfo({ hit }: { hit: ToolHit }) {
 }
 
 export function PluginCenter({
+  tab,
+  setTab,
   inbox,
   onImport,
   registry,
   board,
   boardName,
   boardRevision,
-  modelsReady,
-  models,
-  modelBusy,
-  onModel,
   busy,
   configure,
   open,
 }: Props) {
-  const [action, setAction] = useState<ModelSource | "import">()
-  const choose = async (value: ModelSource | "import") => {
-    setAction(value)
-    try {
-      await onModel(value)
-    } finally {
-      setAction(undefined)
-    }
-  }
-  const [tab, setTab] = useState<"tools" | "skills" | "folder">("tools")
   const [mode, setMode] = useState<TaskMode>("work")
   const [query, setQuery] = useState("")
   const [results, setResults] = useState<ToolHit[]>()
@@ -217,91 +204,6 @@ export function PluginCenter({
               </p>
             )}
           </div>
-          <div className="tool-filter">
-            <h3>离线模型</h3>
-          </div>
-          <article className="local-pack">
-            <div className="app-icon">
-              <HardDrive size={24} />
-            </div>
-            <div className="plugin-summary">
-              <h3>
-                Qwen 2.5 · 1.5B + 0.5B
-                <small data-on={modelsReady}>
-                  {models.blocked
-                    ? "校验失败"
-                    : modelsReady
-                      ? models.source === "installed"
-                        ? "使用导入包"
-                        : "使用随附包"
-                      : models.source === "off"
-                        ? "已停用"
-                        : "未安装"}
-                </small>
-              </h3>
-              <p role="status">
-                {action === "import"
-                  ? "正在导入并校验文件，请稍候…"
-                  : action
-                    ? "正在更新模型配置…"
-                    : modelBusy
-                      ? "任务运行中，结束后可以切换模型包。"
-                      : models.blocked
-                        ? "文件未通过校验，已阻止本机推理。"
-                        : modelsReady
-                          ? "任务开始前校验组件，任务结束后释放进程。"
-                          : "可从完整离线包的 resources/models 文件夹导入。"}
-              </p>
-              <span>仅本机推理 · 导入需约 1.65 GB 空间 · 停用保留文件</span>
-            </div>
-            <div className="plugin-actions">
-              {action === "import" ? (
-                <button className="outline" onClick={() => window.harness.cancelModelImport()}>
-                  取消导入
-                </button>
-              ) : (
-                <>
-                  {modelsReady && (
-                    <button
-                      className="outline"
-                      disabled={busy || modelBusy}
-                      onClick={() => choose("off")}
-                    >
-                      停用模型
-                    </button>
-                  )}
-                  {models.bundled && (!modelsReady || models.source !== "bundled") && (
-                    <button
-                      className="outline"
-                      disabled={busy || modelBusy}
-                      onClick={() => choose("bundled")}
-                    >
-                      启用随附包
-                    </button>
-                  )}
-                  {models.installed
-                    ? (!modelsReady || models.source !== "installed") && (
-                        <button
-                          className="primary"
-                          disabled={busy || modelBusy}
-                          onClick={() => choose("installed")}
-                        >
-                          启用导入包
-                        </button>
-                      )
-                    : !models.bundled && (
-                        <button
-                          className="primary"
-                          disabled={busy || modelBusy}
-                          onClick={() => choose("import")}
-                        >
-                          导入模型包
-                        </button>
-                      )}
-                </>
-              )}
-            </div>
-          </article>
         </>
       )}
     </section>

@@ -160,16 +160,6 @@ nav {
   border-right: 1px solid var(--stroke);
   padding: 0 15px;
 }
-.brand {
-  height: 70px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-left: 6px;
-  font-weight: 700;
-  font-size: 18px;
-  letter-spacing: -0.6px;
-}
 .menu,
 .boards {
   display: flex;
@@ -940,10 +930,6 @@ section p {
     width: 185px;
     padding: 0 10px;
   }
-  .brand {
-    font-size: 16px;
-    gap: 7px;
-  }
   .chief {
     width: 254px;
   }
@@ -984,7 +970,6 @@ section p {
   .task-link {
     padding: 9px;
   }
-  .brand,
   header {
     min-height: 59px;
     height: 59px;

@@ -28,7 +28,7 @@ async function session(test) {
     p.on("pageerror", (e) => errors.push(e.message))
     await p.getByRole("button", { name: "无限画布", exact: true }).click()
     await p.getByText("已保存", { exact: true }).waitFor()
-    await button(p, "Mini App").click()
+    await button(p, "设置").click()
     const choose = (folder) =>
       app.evaluate(({ dialog }, path) => {
         dialog.showOpenDialog = async () => ({ canceled: !path, filePaths: path ? [path] : [] })

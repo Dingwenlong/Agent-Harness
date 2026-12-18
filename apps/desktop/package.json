@@ -25,6 +25,7 @@
     "esbuild": "0.27.3",
     "playwright-core": "1.58.2",
     "quickjs-emscripten-core": "0.32.0",
+    "resedit": "3.1.1",
     "typescript": "5.9.3"
   }
 }

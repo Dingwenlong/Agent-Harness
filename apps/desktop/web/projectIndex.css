@@ -165,7 +165,7 @@
   color: var(--secondary);
 }
 .index-list code {
-  font: 12px/1.6 Consolas, monospace;
+  font: 12px/1.6 var(--code-font);
 }
 .index-list em,
 .index-chosen > .row {
@@ -221,7 +221,7 @@
   width: max-content;
   min-width: 100%;
   padding-right: 12px;
-  font: 13px/22px Consolas, "Microsoft YaHei UI", monospace;
+  font: 13px/22px var(--code-font);
 }
 .index-source code::before {
   content: attr(data-line);

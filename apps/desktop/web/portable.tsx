@@ -344,21 +344,7 @@ export function useInbox(board?: number) {
   return info?.board === board ? info : null
 }
 
-const watchText = { manual: "手动刷新", watching: "监听中", retrying: "重连中", stopped: "已停止重连" }
-export function InboxBadge({ info }: { info: InboxState }) {
-  return (
-    <button
-      className="inbox-badge"
-      aria-label="断开收件箱"
-      title="断开本机文件夹授权"
-      onClick={() => void api.inboxAction(info.session, "close").catch(() => {})}
-    >
-      收件箱 · {watchText[info.watch]}
-      {info.changed ? " · 有变化" : ""}
-    </button>
-  )
-}
-
+export const watchText = { manual: "手动刷新", watching: "监听中", retrying: "重连中", stopped: "已停止重连" }
 export function FolderPane({
   board,
   inbox: s,

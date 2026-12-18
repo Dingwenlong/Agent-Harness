@@ -1,6 +1,8 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react"
+import React, { useEffect, useRef, useState } from "react"
 import {
   ArrowUp, BriefcaseBusiness, Check, ChevronDown, ChevronRight,
+  SquarePen, ListChecks, FolderOpen, BookOpen, Blocks, LayoutDashboard,
+  PanelsTopLeft, MessageSquare, UserRound, Settings,
   CodeXml, FileSearch, FileText, Folder, Grid2x2Plus,
   Monitor, Paperclip, PenLine, Plus, ShieldCheck, X,
 } from "lucide-react"
@@ -11,15 +13,14 @@ import { RunCard, RunDetails, isActive, stage } from "./writing"
 import { Citations } from "./knowledge"
 import mark from "./centaurus.svg"
 import "./centaurus.css"
-import { PersonalSettings } from "./personal"
 
 export const labels = {
   home: "新建任务", tasks: "任务中心", library: "资料空间",
   knowledge: "知识库", board: "无限画布", apps: "Mini App",
-  detail: "任务详情",
+  detail: "任务详情", settings: "设置",
 }
 export type Page = keyof typeof labels
-type Row = {
+export type Row = {
   key: string
   board: number
   title: string
@@ -76,18 +77,17 @@ type Navigation = { rows: Row[]; boards: Board[]; go: (page: Page) => void; open
 type RailProps = Navigation & {
   view: Page; board: Board; detail?: string; busy: boolean
   pending: number; candidates: number; create: () => void
-  switchBoard: (id: number) => void; fold: () => void; find: () => void
+  switchBoard: (id: number) => void
 }
-export function Rail({ rows, boards, view, board, pending, detail, busy, candidates, go, open, create, switchBoard, fold, find }: RailProps) {
+export function Rail({ rows, boards, view, board, pending, detail, busy, candidates, go, open, create, switchBoard }: RailProps) {
   return <>
-    <div className="brand">Centaurus<button onClick={fold} aria-label="收起侧栏">收起</button></div>
     <div className="menu">
       <button onClick={() => go("home")} className={view === "home" ? "active" : ""} aria-label="新建任务">
-        新建任务<kbd>Alt N</kbd>
+        <SquarePen/>新建任务<kbd>Alt N</kbd>
       </button>
-      <button onClick={find} aria-label="搜索任务">搜索<kbd>Ctrl K</kbd></button>
       {(["tasks", "library", "knowledge", "apps", "board"] as const).map(k => (
         <button key={k} aria-label={labels[k]} className={view === k ? "active" : ""} onClick={() => go(k)}>
+          {React.createElement({tasks:ListChecks, library:FolderOpen, knowledge:BookOpen, apps:Blocks, board:LayoutDashboard}[k])}
           {labels[k]}
           {k === "knowledge" && !!candidates && <em>{candidates}</em>}
           {k === "tasks" && !!pending && <em>{pending}</em>}
@@ -95,86 +95,29 @@ export function Rail({ rows, boards, view, board, pending, detail, busy, candida
         </button>
       ))}
     </div>
-    <div className="nav-label">我的画布<button disabled={busy} aria-label="新建画布" onClick={create}>新建</button></div>
+    <div className="nav-label">我的画布<button disabled={busy} aria-label="新建画布" title="新建画布" onClick={create}><Plus/></button></div>
     <div className="boards">
       {boards.map(b => {
         const lines = rows.filter(r => r.board === b.id).slice(0, 4)
         return <div className="ct-board" key={b.id}>
           <button className={b.id === board.id && view === "board" ? "current" : ""}
             disabled={busy} onClick={() => switchBoard(b.id)}>
-            <span>{b.name}</span>
+            <PanelsTopLeft/><span>{b.name}</span>
           </button>
           {!!lines.length && <div className="ct-branch">
             {lines.map(r => <button key={r.key} title={r.title}
               aria-label={"打开任务 · " + r.title}
               className={view === "detail" && r.key === detail ? "here" : ""}
-              onClick={() => open(r.key)}><span>{r.title}</span></button>)}
+              onClick={() => open(r.key)}><MessageSquare/><span>{r.title}</span></button>)}
           </div>}
         </div>
       })}
     </div>
-    <PersonalSettings />
     <footer>
-      <div><b>个人空间</b><small>仅在本机</small></div>
-      <ReadingSettings />
+      <UserRound/><div><b>个人空间</b><small>仅在本机</small></div>
+      <button className="settings-entry" aria-label="设置" title="设置 (Ctrl + ,)"
+        aria-current={view==="settings"?"page":undefined} onClick={()=>go("settings")}><Settings/><span>设置</span></button>
     </footer>
-  </>
-}
-
-const readingOptions = [
-  ["compact", "紧凑", 14, 13, 12],
-  ["standard", "标准", 16, 14, 13],
-  ["large", "大号", 18, 16, 15],
-] as const
-const readingKey = "centaurus.readingSize"
-
-function ReadingSettings() {
-  const [open, setOpen] = useState(false)
-  const [saved, setSaved] = useState(true)
-  const [size, setSize] = useState(() => {
-    try {
-      const stored = localStorage.getItem(readingKey)
-      return readingOptions.find(([id]) => id === stored) ?? readingOptions[1]
-    } catch {
-      return readingOptions[1]
-    }
-  })
-  useLayoutEffect(() => {
-    document.documentElement.dataset.reading = size[0]
-  }, [size])
-
-  function selectSize(option: typeof readingOptions[number]) {
-    setSize(option)
-    try {
-      localStorage.setItem(readingKey, option[0])
-      setSaved(true)
-    } catch {
-      setSaved(false)
-    }
-  }
-
-  return <>
-    <button className="ct-type-button" aria-haspopup="dialog" onClick={() => setOpen(true)}>字号设置</button>
-    {open && <Sheet title="字号设置" close={() => setOpen(false)}>
-      <fieldset className="type-options">
-        <legend>阅读字号</legend>
-        <div className="type-choices">
-          {readingOptions.map(option => (
-            <label key={option[0]}>
-              <input type="radio" name="reading" value={option[0]} checked={size === option}
-                onChange={() => selectSize(option)} />
-              {option[1]}
-            </label>
-          ))}
-        </div>
-        <div className="type-preview">
-          示例正文与代码
-          <code>return price * count</code>
-          <small aria-live="polite">正文 {size[2]} · 步骤与代码 {size[3]} · 辅助文字 {size[4]} px</small>
-        </div>
-      </fieldset>
-      <small role="status">{saved ? "默认为标准字号，更改后自动保存在本机。" : "无法保存字号，本次更改仅在当前窗口生效。"}</small>
-    </Sheet>}
   </>
 }
 
@@ -210,19 +153,6 @@ function Line({ row, boards, open }: { row: Row; boards: Board[]; open: (k: stri
   </button>
 }
 
-export function SearchTasks({ rows, boards, open, close }: Omit<Navigation,"go"> & {close:()=>void}) {
-  const [query, set] = useState("")
-  const found = rows.filter(r =>
-    [r.title, boards.find(b=>b.id===r.board)?.name, r.status].join(" ").toLowerCase().includes(query.trim().toLowerCase()))
-  return <Sheet title="搜索任务" close={close}>
-    <input className="field" autoFocus placeholder="搜索目标、画布或状态" aria-label="搜索目标" value={query}
-      onChange={e=>set(e.target.value)}
-      onKeyDown={e=>{ if (!e.nativeEvent.isComposing && e.key==="Enter" && found[0]) open(found[0].key) }}/>
-    {found.map(r=><Line row={r} boards={boards} key={r.key} open={open}/>)}
-    {!found.length && <p className="ct-note">{rows.length ? "没有匹配的任务" : "还没有任务"}</p>}
-  </Sheet>
-}
-
 const intents = {
   write: "本机写作", brief: "资料简报", todo: "新建待办", report: "覆盖报告",
   index: "项目工作区", code: "AI 改代码", review: "源码检查", patch: "生成补丁",
@@ -233,10 +163,10 @@ export const blank = ():Draft=>({ goal:"", ids:[] })
 type HomeProps = Navigation & {
   state:Snapshot; board:Board; mode:TaskMode; draft:Draft; busy:boolean; running?:ChiefRun
   switchMode:(m:TaskMode)=>void; chooseBoard:(id:number)=>void; change:(d:Draft)=>void
-  submit:(intent:Intent)=>void; upload:()=>void
+  submit:(intent:Intent)=>void; upload:()=>void; personal:()=>void
 }
 export function Home({ state, board, boards, mode, draft, busy, rows, running, open, go,
-  switchMode, chooseBoard, change, submit, upload }:HomeProps) {
+  switchMode, chooseBoard, change, submit, upload, personal }:HomeProps) {
   const work = mode === "work"
   const [sheet,setSheet]=useState<"sources"|"board"|"action"|"scope"|"models">()
   const ref=useRef<HTMLTextAreaElement>(null)
@@ -300,7 +230,7 @@ export function Home({ state, board, boards, mode, draft, busy, rows, running, o
           </button>
           <button onClick={()=>setSheet("scope")}><ShieldCheck size={16}/>权限范围</button>
           <span className="grow"/>
-          {work&&<button onClick={()=>window.dispatchEvent(new Event("centaurus-personal"))} title="另开个人文本任务，不带入画布内容">ChatGPT</button>}
+          {work&&<button onClick={personal} disabled={busy} title="前往设置中的 ChatGPT 个人模型，不带入画布内容">ChatGPT</button>}
           <button onClick={()=>setSheet("models")} aria-label="本机能力"><Monitor size={16}/>
             {model&&state.modelsReady?work?"Qwen2.5":"Qwen2.5 Coder":"本机工具"}<ChevronDown size={12}/>
           </button>
@@ -367,8 +297,8 @@ export function Home({ state, board, boards, mode, draft, busy, rows, running, o
       <p>函数验证只运行选定的 JS / TS 快照。工程执行、原目录写回和自动发布均未开放。</p>
     </Sheet>}
     {sheet==="models"&&<Sheet title="本机能力" close={close}>
-      <p>{state.modelsReady?"已启用 Qwen2.5 本机写作与编程模型。":"当前可使用资料简报、待办、源码检查等本机工具。使用模型前需在 Mini App 导入或启用本机模型包。"}</p>
-      <button className="outline" onClick={()=>go("apps")}>管理本机能力</button>
+      <p>{state.modelsReady?"已启用 Qwen2.5 本机写作与编程模型。":"当前可使用资料简报、待办、源码检查等本机工具。可在设置中导入或启用本机模型包。"}</p>
+      <button className="outline" onClick={()=>{close();go("settings")}}>模型设置</button>
     </Sheet>}
   </section>
 }

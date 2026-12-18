@@ -278,7 +278,9 @@ export type PersonalView = {
   notice?: string
   flow?: string
 }
+export type WorkAppearance = {theme:"light"|"dark"; size:"compact"|"standard"|"large"}
 export type Desktop = {
+  setCaptionTheme: (theme: WorkAppearance["theme"],size:WorkAppearance["size"]) => Promise<void>
   openText: ()=>Promise<boolean>
   personal: (action:PersonalAction, revision?:number, flow?:string)=>Promise<PersonalView>
   previewBundle:(board:number,kind:"file"|"folder")=>Promise<ImportReview|null>

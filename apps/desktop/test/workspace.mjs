@@ -80,7 +80,10 @@ async function exercise(p, app) {
   assert.ok((await tiles.nth(1).boundingBox()).x > before.x + 20)
   await p.getByTitle("撤销").click()
   await saved(p)
-  assert.ok(Math.abs((await tiles.nth(1).boundingBox()).x - before.x) < 1)
+  await p.waitForFunction(x => {
+    const tile = document.querySelectorAll(".tile")[1]
+    return tile && Math.abs(tile.getBoundingClientRect().x - x) < 1
+  }, before.x)
   await p.getByTitle("重做").click()
   await saved(p)
   await click("生成资料简报")
@@ -252,9 +255,12 @@ async function knowledge(p, app) {
 try {
   await inside(exercise)
   await inside(async (p) => {
-    await p.locator("header h1").filter({ hasText: "本地素材" }).waitFor()
+    await p.locator(".ct-board > button.current").filter({ hasText: "本地素材" }).waitFor()
     assert.equal(await p.locator(".tile").count(), 6)
-    await button(p, "潮汐发布会 · 示例").click()
+    await p.keyboard.press("Control+k")
+    await p.getByLabel("搜索目标").fill("潮汐发布会 · 示例")
+    await p.keyboard.press("Enter")
+    await p.locator(".ct-board > button.current").filter({hasText:"潮汐发布会 · 示例"}).waitFor()
     await p.getByTitle("适应画布").click()
     await saved(p)
     assert.equal(await p.locator(".group-badge").count(), 2)
@@ -265,8 +271,13 @@ try {
   })
   await inside(knowledge)
   await inside(async (p) => {
-    await p.locator(".menu").getByText("知识库").click()
-    await p.locator(".k-card").filter({ hasText: "需复核" }).waitFor()
+    await button(p, "全局搜索").click()
+    assert.deepEqual(await p.locator(".shell-group").allTextContents(), ["任务", "画布", "资料", "知识"])
+    await p.getByLabel("搜索目标").fill("新版海报需保留地平线")
+    await waitFor(p, "没有匹配的内容")
+    await p.getByLabel("搜索目标").fill("发布前的核对流程")
+    await p.keyboard.press("Enter")
+    await p.locator(".k-card:focus").filter({ hasText: "需复核" }).waitFor()
     await p.locator(".menu").getByText("任务中心").click()
     await p.locator(".job").first().getByText("查看成果").click()
     const result = await p

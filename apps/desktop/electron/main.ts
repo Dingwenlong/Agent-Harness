@@ -87,6 +87,13 @@ function connect() {
     })
   }
 }
+// Keep the native caption buttons on the same row as the workspace header.
+const caption = (dark: boolean) => ({
+  height: 46,
+  color: "#00000000",
+  symbolColor: dark ? "#f2f4f9" : "#191d27",
+})
+
 async function open() {
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
@@ -100,6 +107,10 @@ async function open() {
     minWidth: 960,
     minHeight: 660,
     title: "Centaurus",
+    ...(process.platform === "win32" && {
+      titleBarStyle: "hidden",
+      titleBarOverlay: caption(false),
+    }),
     icon: join(__dirname, "centaurus.ico"),
     backgroundColor: "#f5f7fa",
     show: false,
@@ -125,6 +136,14 @@ async function open() {
       )
         throw Error("无权访问")
       return fn(value)
+    })
+  }
+  if (process.platform === "win32") {
+    handle("shell-caption-theme", async value => {
+      const {theme,size}=value??{}
+      if ((theme!=="light"&&theme!=="dark")||!["compact","standard","large"].includes(size))
+        throw Error("无效的外观")
+      win.setTitleBarOverlay(caption(theme === "dark"))
     })
   }
   registerPersonal(win, handle)

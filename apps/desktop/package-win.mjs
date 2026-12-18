@@ -1,8 +1,10 @@
-import { cp, mkdir, copyFile, writeFile, rename, lstat, readFile } from "node:fs/promises"
+import { cp, mkdir, copyFile, writeFile, lstat, readFile } from "node:fs/promises"
 import { createReadStream } from "node:fs"
 import { createHash } from "node:crypto"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
+import { Data, NtExecutable, NtExecutableResource, Resource } from "resedit"
+
 const require = createRequire(import.meta.url)
 const dest = resolve(process.argv[2] || "../../target/desktop")
 const binary = resolve(process.argv[3] || "../../target/release/agent-daemon.exe")
@@ -27,12 +29,29 @@ if (models) {
     if (hash.digest("hex") !== manifest[file]) throw Error("Model checksum mismatch: " + file)
   }
 }
+// Explorer reads the executable's icon group. Embed it before computing the
+// personal package digest, without changing the shared Electron installation.
+async function writeDesktop(runtime) {
+  const exe = NtExecutable.from(await readFile(runtime))
+  const resources = NtExecutableResource.from(exe)
+  const groups = Resource.IconGroupEntry.fromEntries(resources.entries)
+  const icons = Data.IconFile.from(await readFile("dist/centaurus.ico")).icons.map(item => item.data)
+  if (!groups.length || !icons.length) throw Error("Missing desktop icon resources")
+  for (const group of groups) {
+    if (group.id === groups[0].id)
+      Resource.IconGroupEntry.replaceIconsForResource(resources.entries, group.id, group.lang, icons)
+  }
+  resources.outputResource(exe)
+  await writeFile(join(dest, "Centaurus.exe"), Buffer.from(exe.generate()), { flag: "wx" })
+}
+
+const runtime = require("electron")
 await mkdir(dest)
-await cp(dirname(require("electron")), dest, {
+await cp(dirname(runtime), dest, {
   recursive: true,
-  filter: (file) => !file.endsWith("default_app.asar"),
+  filter: file => file !== runtime && !file.endsWith("default_app.asar"),
 })
-await rename(join(dest, "electron.exe"), join(dest, "Centaurus.exe"))
+await writeDesktop(runtime)
 const app = join(dest, "resources", "app")
 await mkdir(app)
 await cp("dist", join(app, "dist"), { recursive: true })

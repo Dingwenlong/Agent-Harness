@@ -68,7 +68,7 @@
 }
 .probe-fields input,
 .probe-report code {
-  font-family: Consolas, "Microsoft YaHei UI", monospace;
+  font-family: var(--code-font);
 }
 .ai-round > .probe-report {
   display: block;

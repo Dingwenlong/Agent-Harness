@@ -270,6 +270,7 @@ export function AtomEditor({
 }
 
 export function Knowledge({
+  target,
   board,
   state,
   sources,
@@ -282,6 +283,7 @@ export function Knowledge({
   board: Board
   state: Snapshot
   sources: Asset[]
+  target?: { id:number }
   edit: (e: Editor) => void
   open: (a: Asset) => void
   save: Save
@@ -291,6 +293,19 @@ export function Knowledge({
   const [filter, setFilter] = useState("当前")
   const [query, setQuery] = useState("")
   const atoms = state.atoms.filter((a) => a.board === board.id)
+  useEffect(()=>{
+    if (!target) return
+    const chosen=atoms.find(a=>a.id===target.id)
+    if (!chosen) return
+    setFilter(["active","candidate"].includes(chosen.state) ? "当前" : "历史")
+    setQuery("")
+    const frame=requestAnimationFrame(()=>{
+      const card=document.getElementById("knowledge-"+target.id)
+      card?.focus({preventScroll:true})
+      card?.scrollIntoView({block:"center"})
+    })
+    return ()=>cancelAnimationFrame(frame)
+  },[target])
   const tabs = ["当前", "待确认", "已生效", "需复核", "历史"]
   const shown = atoms.filter((a) => {
     const live = ["active", "candidate"].includes(a.state)
@@ -365,7 +380,7 @@ export function Knowledge({
         const review = (decision: "approve" | "reject" | "retire") =>
           save({ op: "review_atom", id: a.id, board: board.id, decision })
         return (
-          <article className="k-card" key={a.id}>
+          <article className="k-card" tabIndex={-1} id={"knowledge-"+a.id} key={a.id}>
             <div className="row">
               <span className="k-kind">{types[a.kind]}</span>
               <h3>{a.name}</h3>

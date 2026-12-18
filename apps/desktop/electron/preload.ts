@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer } from "electron"
 import type { Desktop } from "../shared"
 const api: Desktop = {
+  setCaptionTheme: async (theme,size) => {
+    if (process.platform === "win32") await ipcRenderer.invoke("shell-caption-theme", {theme,size})
+  },
   openText: () => ipcRenderer.invoke("personal-text-open"),
   personal: (action, revision, flow) => ipcRenderer.invoke("personal-plan", { action, revision, flow }),
   previewBundle:(board,kind)=>ipcRenderer.invoke("portable-preview",{board,kind}),

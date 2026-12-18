@@ -40,8 +40,10 @@ import type {
 } from "../shared"
 import { ModelDialog, RunCard, RunDetails, isActive, stage } from "./writing"
 import "./style.css"
-import { PluginCenter } from "./plugins"
-import { useInbox, InboxBadge } from "./portable"
+import { SettingsPage } from "./settings"
+import { useAppearance } from "./appearancePanel"
+import { PluginCenter, type PluginTab } from "./plugins"
+import { useInbox } from "./portable"
 import { mergeProgress } from "./progress"
 import { ProjectIndex } from "./projectIndex"
 import type { ProjectSeed } from "./codeSource"
@@ -60,7 +62,9 @@ import {
 import { AtomEditor, Knowledge, KnowledgePicker, Citations, type Editor } from "./knowledge"
 
 const api = window.harness
-import { Home, Rail, TaskDetail, SearchTasks, Sheet, blank, labels, Mark, taskRows, type Intent, type Draft, type Page } from "./centaurus"
+import { Home, Rail, TaskDetail, Sheet, blank, labels, Mark, taskRows, type Intent, type Draft, type Page } from "./centaurus"
+
+import { DesktopFrame, RailSplitter, WorkspaceSearch, type SearchHit } from "./shell"
 
 const modes: Record<Kind, string> = {
   brief: "资料简报",
@@ -397,16 +401,15 @@ function Chief({
 function App() {
   const [data, update] = useState<Snapshot>()
   const [view, setView] = useState<Page>("home")
-  const [folded, fold] = useState(false)
-  const [dark, setDark] = useState(() => localStorage.getItem("centaurus.theme") === "dark")
+  const [pluginTab, setPluginTab] = useState<PluginTab>("tools")
+  const [knowledgeTarget, focusKnowledge] = useState<{ id:number }>()
+  const appearance = useAppearance()
+  const [settings, setSettings] = useState<"main" | "personal">()
+  const currentPage = settings ? "settings" : view
   const [searching, setSearching] = useState(false)
   const [detailKey, setDetailKey] = useState("")
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [confirmation, confirm] = useState<"todo" | "brief">()
-  useEffect(() => {
-    document.documentElement.dataset.theme = dark ? "dark" : "light"
-    localStorage.setItem("centaurus.theme", dark ? "dark" : "light")
-  }, [dark])
   const [active, setActive] = useState(() => Number(localStorage.getItem("board")))
   const [selected, select] = useState<number[]>([])
   const [preview, show] = useState<Asset>()
@@ -594,6 +597,11 @@ function App() {
     const keys = (e: KeyboardEvent) => {
       if (showProject || document.querySelector("dialog[open]") || e.isComposing) return
       if (!prepared && !modelDialog && !editor && !dialog && !preview && !busy) {
+        if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+          e.preventDefault()
+          setSettings(settings ? undefined : "main")
+          return
+        }
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
           e.preventDefault()
           setSearching(true)
@@ -601,11 +609,16 @@ function App() {
         }
         if (e.altKey && e.key.toLowerCase() === "n") {
           e.preventDefault()
+          setSettings(undefined)
           setView("home")
           setCited([])
           requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".ct-composer textarea")?.focus())
           return
         }
+      }
+      if (settings) {
+        if (e.key === "Escape" && !busy) setSettings(undefined)
+        return
       }
       if (e.key === "Escape") {
         if (prepared) {
@@ -640,13 +653,13 @@ function App() {
   })
   if (!state || !board)
     return (
-      <div className="start">
+      <DesktopFrame><div className="start">
         <Mark />
         <h2>{toast || "正在打开本机工作空间…"}</h2>
         <button className="outline" onClick={() => location.reload()}>
           重新载入
         </button>
-      </div>
+      </div></DesktopFrame>
     )
   const { jobs, boards, assets, mode_tasks: modeTasks = [] } = state
   const currentMode = modeOverride ?? board.default_task_mode ?? "work"
@@ -708,7 +721,14 @@ function App() {
       notify(cmd.op === "propose" ? "已保存候选，请核对原文并确认。" : "知识状态已更新")
     })
   function go(v: Page) {
+    if (v === "settings") {
+      if (!busy) setSettings("main")
+      return
+    }
+    setSettings(undefined)
     setCited([])
+    focusKnowledge(undefined)
+    if (v !== "apps" || view !== "apps") setPluginTab("tools")
     setView(v)
     show(undefined)
     filterJobs("全部")
@@ -921,42 +941,68 @@ function App() {
         task_mode:currentMode, action:intent, title:goal, inputs:draft.ids, atoms:[], after:null })
     }
   }
+  function openHit(hit:SearchHit) {
+    if (busy) return
+    setSearching(false)
+    if (hit.type==="task" && rows.some(row=>row.key===hit.key)) return openRow(hit.key)
+    if (hit.type==="board" && boards.some(b=>b.id===hit.id))
+      return hit.id===board!.id ? go("board") : changeBoard(hit.id)
+    if (hit.type==="asset") {
+      const asset = latest.find(a=>a.id===hit.id)
+      if (asset) { go("library"); show(asset); return }
+    }
+    if (hit.type==="atom") {
+      const atom = data?.atoms.find(a=>a.id===hit.id)
+      if (atom && boards.some(b=>b.id===atom.board)) {
+        if (atom.board!==board!.id) changeBoard(atom.board,"knowledge")
+        else go("knowledge")
+        focusKnowledge({id:atom.id})
+        return
+      }
+    }
+    notify("内容已变化，请重新搜索")
+  }
   const modalOpen = !!prepared || !!modelDialog || showProject || !!editor || !!dialog || !!preview
   return (
-    <div className={"shell" + (folded ? " ct-fold" : "")}>
-      <nav inert={modalOpen} aria-label="主菜单">
-        <Rail view={view} rows={rows} boards={boards} board={board} busy={busy}
+    <DesktopFrame
+      openFolder={()=>{go("apps");setPluginTab("folder")}}
+      inbox={inbox} find={()=>setSearching(true)} blocked={modalOpen || busy}>
+    <div className="shell">
+      <nav id="left-navigation" data-left-rail="" inert={modalOpen || (!!settings && busy)} aria-label="主菜单">
+        <Rail view={currentPage} rows={rows} boards={boards} board={board} busy={busy}
           detail={detailKey} pending={pending} candidates={atoms.filter(a=>a.state==="candidate").length}
-          go={go} open={openRow} create={()=>openDialog("new")} switchBoard={changeBoard}
-          fold={()=>fold(true)} find={()=>setSearching(true)}/>
+          go={go} open={openRow} create={()=>openDialog("new")} switchBoard={changeBoard}/>
       </nav>
-      <main inert={modalOpen}>
-        <header className={view==="home"?"ct-top":""}>
-          {folded && <button onClick={()=>fold(false)}>菜单</button>}
-          {view === "board" ? (
-            <>
-              <h1>{board.name}</h1>
-              <button title="重命名画布" onClick={() => openDialog("rename")}>重命名</button>
-              <span className="saved">{busy ? "保存中…" : "已保存"}</span>
-            </>
-          ) : view!=="home" && <h1>{labels[view]}</h1>}
-          <div className="grow" />
-          {inbox && <InboxBadge info={inbox} />}
-          {view==="home" && <small>本机工作空间</small>}
-          <button onClick={()=>setDark(!dark)}>{dark?"浅色":"深色"}</button>
-          {(view === "board" || view === "library") && (
-            <>
-              <button className="outline" onClick={() => openDialog("note")}>新建笔记</button>
-              <button className="primary" onClick={() => importFiles()} disabled={busy}>导入资料</button>
-            </>
-          )}
-        </header>
+      <RailSplitter/>
+      <main aria-label={labels[currentPage]} className={settings ? "show-settings" : undefined} inert={modalOpen}>
+        {settings && <SettingsPage appearance={appearance} personal={settings==="personal"}
+          busy={busy} back={()=>setSettings(undefined)}
+          modelsReady={state.modelsReady}
+          models={state.modelPack}
+          modelBusy={!!working}
+          onModel={(action) => safely(async () => {
+            const next = await api.modelPack(action)
+            if (next) {
+              update(next)
+              notify(action === "off" ? "已停用本机模型" : "模型包校验通过，已启用")
+            } else notify("已取消导入")
+          })}
+        />}
+        {(view==="board" || view==="library") && <header className="page-actions">
+          {view==="board" && <>
+            <button title="重命名画布" onClick={()=>openDialog("rename")}>重命名</button>
+            <span className="saved">{busy?"保存中…":"已保存"}</span>
+          </>}
+          <div className="grow"/>
+          <button className="outline" onClick={()=>openDialog("note")}>新建笔记</button>
+          <button className="primary" onClick={()=>importFiles()} disabled={busy}>导入资料</button>
+        </header>}
         <div className="workspace">
           {view==="home" && <Home key={draftKey} state={state} board={board} boards={boards}
             mode={currentMode} busy={busy} running={working} draft={draft} rows={rows}
             open={openRow} go={go} change={changeDraft} submit={submitHome}
             switchMode={m=>{setModeOverride(m);setCited([])}} chooseBoard={id=>changeBoard(id,"home")}
-            upload={()=>importFiles()}/>}
+            personal={()=>setSettings("personal")} upload={()=>importFiles()}/>}
           {view==="detail" && (detail?
             <TaskDetail key={detailKey} row={detail} state={state} show={show} decide={decide}
               decideMode={decideMode} busy={busy} back={()=>go("tasks")}
@@ -1012,7 +1058,7 @@ function App() {
             </>
           )}
           {view === "knowledge" && (
-            <Knowledge
+            <Knowledge target={knowledgeTarget}
               board={board}
               state={state}
               sources={sources}
@@ -1237,6 +1283,8 @@ function App() {
           )}
           {view === "apps" && (
             <PluginCenter
+              tab={pluginTab}
+              setTab={setPluginTab}
               key={board.id}
               boardName={board.name}
               inbox={inbox}
@@ -1247,16 +1295,6 @@ function App() {
               registry={state.plugins}
               board={board.id}
               boardRevision={board.revision}
-              modelsReady={state.modelsReady}
-              models={state.modelPack}
-              modelBusy={!!working}
-              onModel={(action) => safely(async () => {
-                const next = await api.modelPack(action)
-                if (next) {
-                  update(next)
-                  notify(action === "off" ? "已停用本机模型" : "模型包校验通过，已启用")
-                } else notify("已取消导入")
-              })}
               busy={busy}
               configure={(id, enabled) =>
                 safely(async () => {
@@ -1273,7 +1311,7 @@ function App() {
           )}
         </div>
       </main>
-      {searching&&<SearchTasks rows={rows} boards={boards} open={openRow} close={()=>setSearching(false)}/>}
+      {searching&&<WorkspaceSearch rows={rows} boards={boards} assets={latest} atoms={state.atoms} open={openHit} close={()=>setSearching(false)}/>}
       {confirmation&&<Sheet title={confirmation==="todo"?"创建待办":"生成资料简报"} close={()=>{if(!busy)confirm(undefined)}}>
         <p className="ct-target">{draft.goal}</p>
         <p>{board.name} · 本机处理 · {draft.ids.length} 份输入</p>
@@ -1562,6 +1600,7 @@ function App() {
         </div>
       )}
     </div>
+    </DesktopFrame>
   )
 }
 createRoot(document.getElementById("root")!).render(<App />)
