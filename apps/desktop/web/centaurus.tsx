@@ -1,10 +1,9 @@
 import React, { useEffect, useRef, useState } from "react"
 import {
-  ArrowUp, BriefcaseBusiness, Check, ChevronDown, ChevronRight,
+  ChevronRight,
   SquarePen, ListChecks, FolderOpen, BookOpen, Blocks, LayoutDashboard,
   PanelsTopLeft, MessageSquare, UserRound, Settings,
-  CodeXml, FileSearch, FileText, Folder, Grid2x2Plus,
-  Monitor, Paperclip, PenLine, Plus, ShieldCheck, X,
+  CodeXml, FileText, Plus, X,
 } from "lucide-react"
 import type { Asset, Board, ChiefRun, Job, ModeTask, Snapshot, TaskMode } from "../shared"
 import { clean, isImage, Picture } from "./board"
@@ -12,8 +11,9 @@ import { ModeDecisions, ModeEvidence, PatchViewer, type ModeDecision } from "./t
 import { invalidRoundJobs, roundSource, parentSource, findFollowup, roundTitle, type RoundRequest } from "../rounds"
 import { RoundPanel } from "./rounds"
 import { ToolLoopPanel } from "./toolLoop"
-import { RunCard, RunDetails, isActive, stage } from "./writing"
+import { RunCard, RunDetails, stage } from "./writing"
 import { Citations } from "./knowledge"
+import {GoalBubble} from "./conversation"
 import mark from "./centaurus.svg"
 import "./centaurus.css"
 
@@ -79,11 +79,12 @@ export function Mark() {
 
 type Navigation = { rows: Row[]; boards: Board[]; go: (page: Page) => void; open: (key: string) => void }
 type RailProps = Navigation & {
-  view: Page; board: Board; detail?: string; busy: boolean
+  view: Page; board?: Board; detail?: string; busy: boolean
   pending: number; candidates: number; create: () => void
+  sessions?: React.ReactNode
   switchBoard: (id: number) => void
 }
-export function Rail({ rows, boards, view, board, pending, detail, busy, candidates, go, open, create, switchBoard }: RailProps) {
+export function Rail({ rows, boards, view, board, pending, detail, busy, candidates, go, open, create, switchBoard, sessions }: RailProps) {
   return <>
     <div className="menu">
       <button onClick={() => go("home")} className={view === "home" ? "active" : ""} aria-label="新建任务" aria-keyshortcuts="Alt+N">
@@ -95,16 +96,17 @@ export function Rail({ rows, boards, view, board, pending, detail, busy, candida
           {labels[k]}
           {k === "knowledge" && !!candidates && <em>{candidates}</em>}
           {k === "tasks" && !!pending && <em>{pending}</em>}
-          {k === "apps" && <small>技能与插件</small>}
+          {k === "apps" && <small>个人技能库</small>}
         </button>
       ))}
     </div>
-    <div className="nav-label">我的画布<button disabled={busy} aria-label="新建画布" title="新建画布" onClick={create}><Plus/></button></div>
     <div className="boards">
+      {sessions}
+      <div className="nav-label">我的画布<button disabled={busy} aria-label="新建画布" title="新建画布" onClick={create}><Plus/></button></div>
       {boards.map(b => {
         const lines = rows.filter(r => r.board === b.id).slice(0, 4)
         return <div className="ct-board" key={b.id}>
-          <button className={b.id === board.id && view === "board" ? "current" : ""}
+          <button className={b.id === board?.id && view === "board" ? "current" : ""}
             disabled={busy} onClick={() => switchBoard(b.id)}>
             <PanelsTopLeft/><span>{b.name}</span>
           </button>
@@ -145,7 +147,7 @@ export function Sheet({ title, close, children }: {
   </dialog>
 }
 
-function Line({ row, boards, open }: { row: Row; boards: Board[]; open: (k: string) => void }) {
+export function Line({ row, boards, open }: { row: Row; boards: Board[]; open: (k: string) => void }) {
   const coding = row.mode === "coding"
   return <button className="ct-line" onClick={() => open(row.key)}>
     <span className={coding ? "ct-glyph code" : "ct-glyph"}>{coding ? <CodeXml/> : <FileText/>}</span>
@@ -157,163 +159,10 @@ function Line({ row, boards, open }: { row: Row; boards: Board[]; open: (k: stri
   </button>
 }
 
-const intents = {
-  write: "本机写作", brief: "资料简报", todo: "新建待办", report: "覆盖报告",
-  index: "项目工作区", code: "AI 改代码", review: "源码检查", patch: "生成补丁",
-}
-export type Intent = keyof typeof intents
-export type Draft = { goal:string; ids:number[]; intent?: Intent }
-export const blank = ():Draft=>({ goal:"", ids:[] })
-type HomeProps = Navigation & {
-  state:Snapshot; board:Board; mode:TaskMode; draft:Draft; busy:boolean; running?:ChiefRun
-  switchMode:(m:TaskMode)=>void; chooseBoard:(id:number)=>void; change:(d:Draft)=>void
-  submit:(intent:Intent)=>void; upload:()=>void; personal:()=>void
-}
-export function Home({ state, board, boards, mode, draft, busy, rows, running, open, go,
-  switchMode, chooseBoard, change, submit, upload, personal }:HomeProps) {
-  const work = mode === "work"
-  const [sheet,setSheet]=useState<"sources"|"board"|"action"|"scope"|"models">()
-  const ref=useRef<HTMLTextAreaElement>(null)
-  const options:Intent[]=work?["write","brief","report","todo"]:["index","code","review","patch"]
-  const intent=draft.intent ?? (work ? state.modelsReady ? "write":"todo" : "index")
-  const items=board.scene.nodes.map(n=>state.assets.find(a=>a.id===n.id)).filter((a):a is Asset=>!!a)
-  const model=intent==="write"||intent==="code"
-  const selected=draft.ids.map(i=>items.find(a=>a.id===i)).filter((a):a is Asset=>!!a)
-  const unsuited=selected.length!==draft.ids.length || selected.some(a=>state.mode_tasks?.some(t=>t.output===a.id))
-  const pending=rows.filter(r=>r.pending)
-  const visible=rows.filter(r=>r.pending||r.run&&isActive(r.run))
-  const close=()=>setSheet(undefined)
-  const choose=(action:Intent)=>{
-    change({...draft,intent:action})
-    close()
-    ref.current?.focus()
-  }
-  const toggle=(id:number)=>change({...draft,ids:draft.ids.includes(id)?draft.ids.filter(i=>i!==id):[...draft.ids,id]})
-  const hasGoal=!!draft.goal.trim()
-  const max=intent==="todo"||intent==="brief"?90:500
-  const blocked=busy||(!hasGoal && intent!=="index")||draft.goal.trim().length>max
-  const send=()=>{
-    if (blocked) return
-    if (intent!=="index" && unsuited) return setSheet("sources")
-    if (model && !state.modelsReady) return setSheet("models")
-    if (intent!=="index" && !["todo","write"].includes(intent) && !selected.length) return setSheet("sources")
-    submit(intent)
-  }
-  return <section className="ct-start">
-    <div className="ct-home">
-      <div className="ct-hero"><Mark/><h1>今天想完成什么？</h1></div>
-      <div className="ct-composer">
-        <div className="row">
-          <div className="ct-switch">
-            {(["work","coding"] as const).map(m=><button key={m} aria-pressed={mode===m} disabled={busy}
-              onClick={()=>{switchMode(m);requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>(".ct-composer textarea")?.focus())}}>
-              {m==="work"?<BriefcaseBusiness/>:<CodeXml/>}{m==="work"?"Work":"Coding"}
-            </button>)}
-          </div>
-          <span className="grow"/>
-          <button onClick={()=>setSheet("action")} className="ct-action" aria-label="选择任务类型">
-            {intents[intent]}<ChevronDown size={14}/>
-          </button>
-        </div>
-        <textarea ref={ref} rows={2} aria-label="任务目标" value={draft.goal}
-          placeholder={work?"描述你要完成的任务，或输入 / 选择操作":"描述需要检查或修改的代码，或输入 / 选择操作"}
-          onChange={e=>{
-            if(e.target.value==="/")setSheet("action")
-            else change({...draft,goal:e.target.value})
-          }}
-          onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/>
-        {!!selected.length && intent!=="index" && <div className="ct-attachments">
-          {selected.map(a=><button key={a.id} onClick={()=>toggle(a.id)} title="移除资料">
-            <span className="ct-cut">{clean(a)} · v{a.version}</span><X size={13}/>
-          </button>)}
-        </div>}
-        <div className="ct-tools row">
-          <button aria-label="添加资料" title="添加资料" onClick={()=>setSheet("sources")}><Plus size={19}/></button>
-          <button aria-label="选择画布" onClick={()=>setSheet("board")} title={board.name}>
-            <Folder size={16}/><span className="ct-cut">{board.name}</span><ChevronDown size={12}/>
-          </button>
-          <button onClick={()=>setSheet("scope")}><ShieldCheck size={16}/>权限范围</button>
-          <span className="grow"/>
-          {work&&<button className="ct-chat" onClick={personal} disabled={busy}
-            title="在此工作台新建 ChatGPT 任务。本机草稿和资料不会带入。">ChatGPT<ChevronRight size={13}/></button>}
-          <button onClick={()=>setSheet("models")} aria-label="本机能力"><Monitor size={16}/>
-            {model&&state.modelsReady?work?"Qwen2.5":"Qwen2.5 Coder":"本机工具"}<ChevronDown size={12}/>
-          </button>
-          <button className="ct-send" aria-label="继续任务" disabled={blocked}
-            title={intent==="index"?"打开只读项目工作区":"预览任务"} onClick={send}><ArrowUp size={20}/></button>
-        </div>
-      </div>
-      {draft.goal.trim().length>max && <p role="alert" className="ct-note">请将本次目标缩短至 {max} 字以内。</p>}
-      {unsuited && intent!=="index" && <p className="ct-note">输入已变化或包含需单独引用的前置成果，请重新选取。</p>}
-      {model && !!running && <button className="ct-note" onClick={()=>open(running.task.key)}>本机正在执行任务，查看进度</button>}
-      <div className="ct-quick">
-        {options.slice(0,3).map((id,i)=>{
-          const Icon=[work?PenLine:Folder,work?FileText:CodeXml,FileSearch][i]
-          return <button key={id} onClick={()=>id==="index"?submit(id):choose(id)} disabled={busy||(id==="index"&&draft.goal.trim().length>500)}>
-            <Icon size={16}/>{intents[id]}
-          </button>
-        })}
-        <button onClick={()=>setSheet("action")}><Grid2x2Plus size={15}/>更多</button>
-      </div>
-      <div className="ct-resume">
-        <div className="row spread"><h3>{pending.length?"待你处理":visible.length?"进行中":rows.length?"最近任务":"从当前画布开始"}</h3>
-          <button className="ct-minor" onClick={()=>go(rows.length?"tasks":"board")}>{rows.length?"全部任务":"打开画布"}<ChevronRight size={14}/></button>
-        </div>
-        {(visible.length?visible:rows).slice(0,4).map(r=><Line key={r.key} row={r} boards={boards} open={open}/>)}
-        {!rows.length && <>
-          <button className="ct-line" onClick={()=>setSheet("sources")}><span className="ct-glyph"><Paperclip/></span>选择资料
-            <small className="ct-cut">{board.name} · {items.length} 份资料</small><span className="grow"/><ChevronRight size={15}/></button>
-          <button className="ct-line" onClick={()=>go("apps")}><span className="ct-glyph code"><Grid2x2Plus/></span>管理技能与插件
-            <small>查看本机能力</small><span className="grow"/><ChevronRight size={15}/></button>
-        </>}
-      </div>
-    </div>
-    {sheet==="action"&&<Sheet title="选择任务类型" close={close}>
-      {options.map(id=><button className="ct-option" key={id} onClick={()=>choose(id)}>
-        {intents[id]}<span className="grow"/>{intent===id&&<Check size={16}/>}
-      </button>)}
-      {work&&<button className="ct-option" disabled={busy} onClick={()=>{close();personal()}}>
-        ChatGPT 文本任务<span className="grow"/><small>独立输入，逐次确认</small>
-      </button>}
-      <button className="ct-option" onClick={()=>go("apps")}>技能与插件</button>
-    </Sheet>}
-    {sheet==="board"&&<Sheet title="选择画布" close={close}>
-      <p className="ct-note">每个画布独立保留本次会话的草稿和选区。选择画布不会授予目录访问权。</p>
-      {boards.map(b=><button className="ct-option" key={b.id} onClick={()=>{chooseBoard(b.id);close()}}>
-        {b.name}<span className="grow"/>{board.id===b.id&&<Check size={16}/>}
-      </button>)}
-    </Sheet>}
-    {sheet==="sources"&&<Sheet title="本次输入" close={close}>
-      <p className="ct-note">{intent==="index"?"项目工作区另行选择目录。带入画布快照时将切换到源码检查。":"仅使用本画布所选快照。可在资料空间将其他版本加入画布。"}</p>
-      {items.map(a=><button key={a.id} aria-pressed={draft.ids.includes(a.id)} className="ct-option"
-        disabled={!draft.ids.includes(a.id)&&state.mode_tasks?.some(t=>t.output===a.id)}
-        onClick={()=>toggle(a.id)}>
-        <span className="ct-cut">{clean(a)}</span><small>v{a.version}</small><span className="grow"/>
-        {draft.ids.includes(a.id)&&<Check size={16}/>}
-      </button>)}
-      <div className="row">
-        <button className="link" onClick={()=>change({...draft,ids:[]})}>清空</button>
-        <button onClick={()=>{close();upload()}} disabled={busy}>导入资料</button>
-        <span className="grow"/><button className="primary" onClick={()=>{
-          if(intent==="index"&&draft.ids.length)choose("review")
-          else close()
-        }}>完成</button>
-      </div>
-    </Sheet>}
-    {sheet==="scope"&&<Sheet title="权限范围" close={close}>
-      <p>处理范围限于选中的本机资料。项目目录须通过系统窗口单独选择，只读索引不会修改项目。</p>
-      {work&&<p>ChatGPT 从空白任务开始，确认后只发送本次输入和固定指令。本机草稿、资料和知识不会带入。</p>}
-      <p>函数验证只运行选定的 JS / TS 快照。工程执行、原目录写回和自动发布均未开放。</p>
-    </Sheet>}
-    {sheet==="models"&&<Sheet title="本机能力" close={close}>
-      <p>{state.modelsReady?"已启用 Qwen2.5 本机写作与编程模型。":"当前可使用资料简报、待办、源码检查等本机工具。可在设置中导入或启用本机模型包。"}</p>
-      <button className="outline" onClick={()=>{close();go("settings")}}>模型设置</button>
-    </Sheet>}
-  </section>
-}
-
 export function TaskDetail({ row, state, show, busy, decide, decideMode, stop, back,
-  startRounds, openRound, roundMessage, suggestion, refresh }: {
+  startRounds, openRound, roundMessage, suggestion, refresh, revise, pause }: {
+  revise?:(goal:string)=>Promise<void>
+  pause?:(paused:boolean)=>Promise<void>
   refresh:()=>Promise<unknown>
   startRounds:(request:RoundRequest)=>void; openRound:(key:string)=>void
   roundMessage:string; suggestion?:string
@@ -360,7 +209,7 @@ export function TaskDetail({ row, state, show, busy, decide, decideMode, stop, b
         <span className="grow"/>
         <button className="link" onClick={()=>setExpanded(!expanded)}>{expanded?"收起详情":"任务详情"}</button>
       </div>
-      <h1>{row.title}</h1>
+      <GoalBubble text={run?.task.goal??row.title} busy={busy} pause={pause} apply={revise}/>
       <div className="row ct-sender"><Mark/><b>Centaurus</b><small>{row.status}</small></div>
       {parent&&<button className="link" disabled={busy} onClick={()=>openRound((parent.kind==="report"?"mode:":"job:")+parent.id)}>
         查看来源任务 · {parent.title}

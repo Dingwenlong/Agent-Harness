@@ -1,0 +1,180 @@
+import React,{useEffect,useRef,useState} from "react"
+import {Archive,ArchiveRestore,ChevronDown,ChevronRight,Folder,MessageSquare,Plus} from "lucide-react"
+import {fresh,GoalBubble,type RequestDraft} from "./conversation"
+import type {Project,SessionKey,SessionMessage,SessionPage,SessionRow,SessionTurn} from "../projectTasks"
+import "./projectSessions.css"
+
+const api=window.harness.projects
+const newId=()=>crypto.randomUUID().replaceAll("-","")
+type Thread=SessionKey & {generation:number;draft:RequestDraft;turns:SessionTurn[];before:number|null}
+const blank=(space:string):Thread=>({space,id:newId(),generation:0,draft:fresh(),turns:[],before:null})
+
+// One writer per window. A later keystroke can coalesce draft changes, never a sent turn.
+// Navigation waits for the current write before invalidating the picker handles.
+export function useProjectSessions(fail:(s:string)=>void){
+  const [thread,set]=useState(()=>blank(""))
+  const current=useRef(thread)
+  const [revision,invalidate]=useState(0)
+  const refresh=()=>invalidate(n=>n+1)
+  const pending=useRef<Promise<void>|null>(null)
+  const dirty=useRef(false)
+  const display=(next:Thread)=>{current.current=next;set(next)}
+  async function write(message:SessionMessage|null){
+    const t=current.current
+    const {goal,model,sources,sourceKind}=t.draft
+    const generation=await api.saveSession({space:t.space,id:t.id,generation:t.generation,
+      goal,model,sources,kind:sources.length&&sourceKind?sourceKind:"",message})
+    if(t.id!==current.current.id)throw Error("会话已经切换，请重新打开。")
+    const turns=[...t.turns]
+    if(message){
+      const last=turns.at(-1)
+      if(message.edit)turns.pop()
+      turns.push({goal:message.goal,response:message.response,task:null,refs:[],
+        position:message.edit&&last?last.position:(last?.position??0)+1,
+        version:message.edit&&last?last.version+1:1})
+    }
+    display({...current.current,generation,turns})
+    refresh()
+  }
+  async function flush(){
+    if(pending.current)return pending.current
+    if(!dirty.current)return
+    pending.current=(async()=>{
+      while(dirty.current){
+        dirty.current=false
+        try{await write(null)}catch(e){dirty.current=true;throw e}
+      }
+    })().finally(()=>{pending.current=null})
+    return pending.current
+  }
+  function change(space:string,draft:RequestDraft){
+    const t=current.current
+    if(t.space&&t.space!==space)throw Error("请重新打开目标项目。")
+    display({...t,space,draft})
+    dirty.current=true
+    void flush().catch(()=>fail("草稿未保存，请核对会话状态后重试。"))
+  }
+  async function start(space:string){
+    await flush()
+    await api.releaseSession()
+    display(blank(space))
+  }
+  async function open(ref:SessionKey){
+    await flush()
+    const saved=await api.openSession({space:ref.space,id:ref.id})
+    const {goal,model,kind,sources}=saved.draft
+    const draft={...fresh(),goal,model,sources,sourceKind:kind||undefined,sent:saved.turns.at(-1)?.goal}
+    display({...saved,draft})
+    return current.current
+  }
+  async function older(){
+    const t=current.current
+    if(!t.before)return
+    const saved=await api.openSession({space:t.space,id:t.id},t.before)
+    if(saved.generation!==t.generation)throw Error("会话已变化，请重新打开。")
+    display({...t,turns:[...saved.turns,...t.turns],before:saved.before})
+  }
+  async function record(space:string,draft:RequestDraft,response:string,edit:boolean){
+    await flush()
+    const t=current.current
+    if(t.space&&t.space!==space)throw Error("请重新打开目标项目。")
+    current.current={...t,space,draft}
+    try{await write({goal:draft.sent!,response,edit})}catch(e){current.current=t;throw e}
+  }
+  function ticket(ticket:string){
+    const t=current.current
+    display({...t,draft:{...t.draft,ticket}})
+  }
+  async function archive(row:SessionRow,archived:boolean){
+    await flush()
+    const {space,id}=row
+    const active=current.current.id===id&&current.current.space===space
+    await api.archiveSession({space,id},active?current.current.generation:row.generation,archived)
+    if(active)display(blank(space))
+    refresh()
+    return active
+  }
+  return {thread,latest:()=>current.current,revision,refresh,change,start,open,older,archive,record,ticket,flush}
+}
+
+type NavProps={
+  projects:Project[]; selected:string; session?:string; revision:number
+  open:(row:SessionRow)=>void; create:(space:string)=>void; add:()=>void
+  archive:(row:SessionRow,archived:boolean)=>void
+}
+
+export function SessionRail({projects,selected,session,revision,open,create,add,archive}:NavProps){
+  const [scope,filter]=useState<string|null>(null)
+  const [archived,history]=useState(false)
+  const [page,show]=useState<SessionPage>()
+  const [error,fail]=useState(false)
+  const [loading,wait]=useState(false)
+  const request=useRef(0)
+  async function load(before:number|null=null){
+    const seq=++request.current
+    fail(false);wait(true)
+    try{
+      const data=await api.sessions(scope,archived,before)
+      if(seq===request.current)show(prev=>before&&prev?{...data,entries:prev.entries.concat(data.entries)}:data)
+    }catch{if(seq===request.current){fail(true);show(undefined)}}
+    finally{if(seq===request.current)wait(false)}
+  }
+  useEffect(()=>{
+    show(undefined)
+    return ()=>{request.current++}
+  },[scope,archived])
+  useEffect(()=>{
+    const timer=setTimeout(()=>void load(),revision?100:0)
+    return ()=>{clearTimeout(timer);request.current++}
+  },[scope,archived,revision,projects])
+  const list=(page?.entries??[]).map(row=>{
+    const title=row.title||(row.first?"首个会话":"新会话")
+    const project=projects.find(p=>p.id===row.space)?.name
+    const active=session===row.id&&selected===row.space
+    return <div className="session-line" key={row.space+row.id}>
+      <button className={active?"current":""} aria-current={active?"page":undefined}
+        title={[project,title,row.summary].filter(Boolean).join(" · ")} aria-label={(archived?"恢复会话 · ":"打开会话 · ")+title}
+        onClick={()=>archived?archive(row,false):open(row)}>
+        {archived?<ArchiveRestore/>:<MessageSquare/>}
+        <span>{title}</span>{row.draft&&<small>草稿</small>}
+      </button>
+      {!archived&&<button className="session-icon" title="归档会话" aria-label={"归档会话 · "+title} onClick={()=>archive(row,true)}><Archive/></button>}
+    </div>
+  })
+  const entries=<div className="session-list" aria-label={archived?"已归档会话":scope?"项目会话":"最近会话"}>
+    {list}
+    {error?<button onClick={()=>void load()}>重试加载会话</button>:page?.before?
+      <button disabled={loading} onClick={()=>void load(page.before)}>加载更多</button>:
+      !list.length&&!loading&&<small>{archived?"暂无归档":"暂无会话"}</small>}
+  </div>
+  return <div className="session-tree">
+    <div className="nav-label">项目
+      <button className="session-icon" title="创建项目" aria-label="添加项目" onClick={add}><Plus/></button></div>
+    {projects.map(p=><React.Fragment key={p.id}>
+      <div className="session-line">
+        <button aria-expanded={scope===p.id} aria-label={"项目 · "+p.name}
+          onClick={()=>{history(false);filter(scope===p.id?null:p.id)}}>
+          {scope===p.id?<ChevronDown/>:<Folder/>}<span>{p.name}</span></button>
+        <button className="session-icon" aria-label={"新建会话 · "+p.name} title="新建会话" onClick={()=>create(p.id)}><Plus/></button>
+      </div>
+      {scope===p.id&&entries}
+    </React.Fragment>)}
+    <div className="session-line session-tabs">
+      <button aria-pressed={!scope&&!archived} onClick={()=>{history(false);filter(null)}}>最近会话</button>
+      <button aria-pressed={archived} title={archived?"查看活跃会话":"查看归档会话"}
+        onClick={()=>history(!archived)}><Archive/>{archived?"已归档":"归档"}</button>
+    </div>
+    {!scope&&entries}
+  </div>
+}
+
+export function History({turns,more,older,detail}:{turns:SessionTurn[];more:boolean;older:()=>void;detail:(id:string)=>void}){
+  return <>
+    {more&&<button className="ct-minor" onClick={older}>加载更早消息</button>}
+    {turns.slice(0,-1).map(t=><div key={t.position}>
+      <GoalBubble text={t.goal}/>
+      {t.refs.length>0&&<small>{t.refs.map(f=>f.name).join(" · ")}</small>}
+      {t.task?<button className="ct-minor" onClick={()=>detail(t.task!)}>查看任务成果<ChevronRight size={14}/></button>:<p>{t.response}</p>}
+    </div>)}
+  </>
+}

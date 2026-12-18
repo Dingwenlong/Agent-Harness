@@ -116,6 +116,10 @@ pub fn serve(path: &Path) -> Result<()> {
                         chief.start(&mut db, task, TaskKind::Project(targets))?;
                         Command::State
                     }
+                    Command::ChiefHold { key, paused } => {
+                        chief.hold(&key, paused)?;
+                        Command::State
+                    }
                     Command::ChiefCancel { key } => {
                         chief.cancel(&mut db, &key)?;
                         Command::State

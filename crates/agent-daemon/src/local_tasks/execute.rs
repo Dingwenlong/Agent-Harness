@@ -259,6 +259,7 @@ mod tests {
 
     fn draft(mode: &str, action: &str, goal: &str, inputs: &[(&str, &str)]) -> Draft {
         Draft {
+            generation: None,
             id: "task".into(),
             space: "space".into(),
             session: "session".into(),

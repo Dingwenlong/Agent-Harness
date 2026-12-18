@@ -58,8 +58,8 @@ export function SettingsPage({appearance, back, personal, modelsReady, models, b
       <div className="settings-row setting-model">
         <HardDrive/>
         {openStudio ? <>
-          <div><h3>本机模型</h3><p>项目任务使用本机工具。离线写作和编程模型由画布工作台管理。</p></div>
-          <button className="outline" onClick={openStudio}>前往画布工作台</button>
+          <div><h3>本机模型</h3><p>可在本机管理用于画布写作和编程的模型包。</p></div>
+          <button className="outline" onClick={openStudio}>管理本机模型</button>
         </> : <>
         <div><h3>本机模型 <small>{status}</small></h3><p role="status">{detail}</p></div>
         <div className="settings-actions">

@@ -221,6 +221,7 @@ async function open() {
         "code_start",
         "project_start",
         "chief_cancel",
+        "chief_hold",
       ].includes(cmd.op)
     )
       throw Error("操作无效")

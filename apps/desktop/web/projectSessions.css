@@ -1,0 +1,19 @@
+.desktop .shell nav .boards > *{flex-shrink:0}
+.desktop .shell nav .boards .nav-label button{width:28px;height:28px;justify-content:center;padding:0}
+.desktop .shell nav .session-tree .nav-label{margin-top:4px}
+.session-line{display:flex;align-items:center;min-width:0;gap:2px}
+.session-line>button:first-child{flex:1;min-width:0}
+.session-line span{min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.session-line svg,.session-line small{flex:none}
+.desktop .shell nav .session-line .session-icon{width:27px;height:28px;justify-content:center;padding:0;color:var(--muted);opacity:0}
+.desktop .shell nav .session-line:is(:hover,:focus-within) .session-icon{opacity:1}
+.session-line small,.session-list>small{font-size:var(--read-small,13px);color:var(--muted)}
+.session-list>small{display:block;padding:5px 12px}
+.session-line small{margin-left:auto}
+.session-list[aria-label="项目会话"]{padding-left:5px;border-left:1px solid var(--edge);margin-left:15px}
+.session-tabs{margin:8px 0 2px}
+.desktop .shell nav .session-tabs button{width:auto;gap:4px;color:var(--muted);font-size:var(--read-small,13px);white-space:nowrap}
+.desktop .shell nav .session-tabs button[aria-pressed=true]{color:var(--ink)}
+.desktop .shell nav .session-tabs button:last-child{padding-inline:6px}
+@media(hover:none){.desktop .shell nav .session-line .session-icon{opacity:1}}
+.turn-scroll .session-context{font-size:var(--read-small,13px);color:var(--muted);margin:0 0 12px}

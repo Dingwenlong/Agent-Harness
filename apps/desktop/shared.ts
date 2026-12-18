@@ -206,6 +206,7 @@ export type Command =
   | { op: "chief_start"; task: ChiefTask }
   | { op: "code_start"; task: CodeTask }
   | { op: "project_start"; task: CodeTask; targets: EditRange[] }
+  | { op: "chief_hold"; key: string; paused: boolean }
   | { op: "chief_cancel"; key: string }
   | { op: "propose"; board: number; draft: AtomDraft }
   | { op: "review_atom"; board: number; id: number; decision: "approve" | "reject" | "retire" }

@@ -6,6 +6,9 @@ use std::path::Path;
 
 mod plans;
 mod record;
+mod sessions;
+pub(super) use sessions::SessionWrite;
+const SESSIONS: &str = include_str!("store/sessions.sql");
 #[cfg(test)]
 mod tests;
 
@@ -173,14 +176,23 @@ impl Store {
         for sql in [BASE, REVIEW, LOCAL] {
             reference.execute_batch(sql).map_err(db_error)?;
         }
-        let tx = db.transaction().map_err(db_error)?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        let version: i64 = tx
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(db_error)?;
+        if version == 2 {
+            reference.execute_batch(SESSIONS).map_err(db_error)?;
+        } else if version != 1 {
+            return Err(DENIED);
+        }
         if definition(&tx).map_err(db_error)? != definition(&reference).map_err(db_error)? {
             return Err(DENIED);
         }
         let valid: bool = tx
             .query_row(
                 "SELECT (SELECT application_id FROM pragma_application_id)=0x4354534b
-              AND (SELECT user_version FROM pragma_user_version)=1
               AND (SELECT journal_mode FROM pragma_journal_mode)='wal'
               AND (SELECT foreign_keys FROM pragma_foreign_keys)=1
               AND (SELECT synchronous FROM pragma_synchronous)=2
@@ -197,6 +209,23 @@ impl Store {
             return Err(DENIED);
         }
         home(&tx, owner)?;
+        if version == 1 {
+            sessions::upgrade(&tx, owner)?;
+            reference.execute_batch(SESSIONS).map_err(db_error)?;
+            if definition(&tx).map_err(db_error)? != definition(&reference).map_err(db_error)?
+                || !tx
+                    .query_row(
+                        "SELECT NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)
+                    AND (SELECT integrity_check FROM pragma_integrity_check LIMIT 1)='ok'",
+                        [],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .map_err(db_error)?
+            {
+                return Err(DENIED);
+            }
+        }
+        sessions::check_bindings(&tx, owner)?;
         tx.commit().map_err(db_error)?;
         Ok(Self {
             db,
@@ -223,9 +252,9 @@ impl Store {
         };
         let spaces = rows(
             "SELECT json_object('id',space_id,'name',name,'session',session_id,'revision',revision)
-            FROM local_spaces WHERE owner_id=?1 ORDER BY name,space_id",
+            FROM local_spaces JOIN visible_sessions USING(owner_id,space_id,session_id) WHERE owner_id=?1 AND first_session=1 ORDER BY name,space_id",
         )?;
-        let tasks=rows("SELECT summary FROM local_entries WHERE owner_id=?1 ORDER BY created_at_ms DESC,task_id")?;
+        let tasks=rows("SELECT summary FROM visible_entries WHERE owner_id=?1 ORDER BY created_at_ms DESC,task_id")?;
         let plans = plans::list(&db, &self.owner, &home)?;
         db.commit().map_err(db_error)?;
         Ok(json!({"home":home,"spaces":spaces,"tasks":tasks,"plans":plans}))
@@ -248,7 +277,7 @@ impl Store {
         }
         let prior: Option<String> = tx
             .query_row(
-                "SELECT name FROM local_spaces WHERE owner_id=? AND space_id=?",
+                "SELECT name FROM local_spaces JOIN visible_sessions USING(owner_id,space_id,session_id) WHERE owner_id=? AND space_id=? AND first_session=1",
                 params![self.owner, id],
                 |r| r.get(0),
             )

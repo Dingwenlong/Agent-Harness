@@ -27,6 +27,7 @@ impl Drop for Temp {
 fn draft() -> Draft {
     let space = project_id(OWNER);
     Draft {
+        generation: None,
         id: TASK.into(),
         session: session(OWNER, &space),
         space,
@@ -671,4 +672,245 @@ fn optional_analysis_preserves_checklist_review_and_patch_formats() {
             _ => assert_eq!(text, "# 待办清单\n\n- [ ] 核对包名\n- [ ] 核对测试记录\n"),
         }
     }
+}
+
+fn writing(
+    space: &str,
+    id: &str,
+    generation: i64,
+    goal: &str,
+    msg: Option<(&str, bool)>,
+) -> SessionWrite {
+    serde_json::from_value(json!({"space":space,"id":id,"generation":generation,"goal":goal,"model":"auto",
+        "kind":"","sources":[],"message":msg.map(|(g,edit)|json!({"goal":g,"edit":edit,"response":"请补充目标"}))})).unwrap()
+}
+
+#[test]
+fn session_upgrade_checked_copy_and_reopen() {
+    let original = Temp::new();
+    let copy = Temp::new();
+    let d = draft();
+    {
+        let mut db = Connection::open(&original.0).unwrap();
+        initialize(&mut db, OWNER).unwrap();
+        // Build a real v1 ledger with the unchanged message, grant and digest format.
+        let prompt = criterion(&d).unwrap();
+        let expected = record::preview_digest(OWNER, &d, &prompt, None);
+        db.execute_batch(SESSIONS).unwrap();
+        let tx = db.transaction().unwrap();
+        record::prepare(&tx, OWNER, &d, &prompt, &expected, None).unwrap();
+        record::finish(&tx, OWNER, &d, &expected, None, produce(&d).unwrap()).unwrap();
+        tx.commit().unwrap();
+        db.execute_batch("DROP VIEW visible_entries; DROP VIEW visible_sessions; DROP TRIGGER session_new; DROP TABLE session_turns;
+            DROP TABLE session_files; DROP TABLE session_heads;
+            CREATE UNIQUE INDEX local_session ON sessions(owner_id,space_id); PRAGMA user_version=1;").unwrap();
+    }
+    std::fs::copy(&original.0, &copy.0).unwrap();
+    let version = |p: &Temp| {
+        Connection::open(&p.0)
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert!(Store::open(&copy.0, OTHER, false).is_err());
+    assert_eq!(version(&copy), 1);
+    for _ in 0..2 {
+        let db = Store::open(&copy.0, OWNER, false).unwrap();
+        let state = db.open_session(&d.space, &d.session, None).unwrap();
+        assert_eq!(state["turns"][0]["task"], TASK);
+        assert_eq!(state["turns"].as_array().unwrap().len(), 1);
+        assert_eq!(db.detail(&d.space, TASK).unwrap()["goal"], d.goal);
+    }
+    assert_eq!(version(&original), 1);
+    assert_eq!(version(&copy), 2);
+    Connection::open(&original.0)
+        .unwrap()
+        .execute_batch("CREATE TABLE unrelated(x);")
+        .unwrap();
+    assert!(Store::open(&original.0, OWNER, false).is_err());
+    assert_eq!(version(&original), 1);
+}
+
+#[test]
+fn conversations_restore_independent_drafts_and_versions() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let d = draft();
+    db.create_space(OTHER, "并行").unwrap();
+    for n in 0..10 {
+        let id = if n == 0 {
+            d.session.clone()
+        } else {
+            format!("{n:032x}")
+        };
+        let make = || {
+            serde_json::from_value(json!({"space":d.space,"id":id,"generation":if n==0{1}else{0},
+            "goal":format!("草稿{n}"),"model":"auto","kind":"report","sources":[{"name":"same.txt","text":format!("文档{n}")}],
+            "message":{"goal":format!("问题{n}"),"edit":false,"response":"待补充"}})).unwrap()
+        };
+        let saved = db.write_session(make()).unwrap();
+        assert_eq!(db.write_session(make()).unwrap(), saved);
+        assert_eq!(db.open_session(OTHER, &id, None), Err(DENIED));
+    }
+    let a = db.sessions(Some(&d.space), false, None).unwrap();
+    assert_eq!(a["entries"].as_array().unwrap().len(), 10);
+    assert_eq!(db.list().unwrap()["spaces"].as_array().unwrap().len(), 2);
+    let first = &d.session;
+    db.archive(&d.space, first, 2, true).unwrap();
+    assert_eq!(db.open_session(&d.space, first, None), Err(DENIED));
+    assert_eq!(
+        db.sessions(Some(OTHER), true, None).unwrap()["entries"],
+        json!([])
+    );
+    drop(db);
+    let mut db = Store::open(&path.0, OWNER, false).unwrap();
+    db.archive(&d.space, first, 3, false).unwrap();
+    for n in 0..10 {
+        let id = if n == 0 {
+            first.clone()
+        } else {
+            format!("{n:032x}")
+        };
+        let s = db.open_session(&d.space, &id, None).unwrap();
+        assert_eq!(s["draft"]["goal"], format!("草稿{n}"));
+        assert_eq!(s["draft"]["sources"][0]["text"], format!("文档{n}"));
+        assert_eq!(s["turns"][0]["goal"], format!("问题{n}"));
+    }
+    assert_eq!(db.list().unwrap()["tasks"], json!([]));
+    db.write_session(writing(&d.space, first, 4, "", Some(("更正", true))))
+        .unwrap();
+    for i in 0..21 {
+        db.write_session(writing(&d.space, first, 5 + i, "", Some(("继续", false))))
+            .unwrap();
+        db.write_session(writing(
+            &d.space,
+            &format!("{:032x}", i + 20),
+            0,
+            "独立草稿",
+            None,
+        ))
+        .unwrap();
+    }
+    let turns = db.open_session(&d.space, first, None).unwrap();
+    assert_eq!(turns["turns"].as_array().unwrap().len(), 20);
+    let older = db
+        .open_session(&d.space, first, turns["before"].as_i64())
+        .unwrap();
+    assert_eq!(older["turns"][0]["goal"], "更正");
+    assert_eq!(older["turns"][0]["version"], 2);
+    let front = db.sessions(Some(&d.space), false, None).unwrap();
+    let rest = db
+        .sessions(Some(&d.space), false, front["before"].as_i64())
+        .unwrap();
+    assert_eq!(rest["entries"].as_array().unwrap().len(), 11);
+}
+
+#[test]
+fn session_approval_bound_to_revision_and_archive_preserves_receipt() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let mut d = draft();
+    d.session = OTHER.to_string();
+    d.generation = Some(1);
+    let send = |n| writing(&d.space, OTHER, n, "", Some((&d.goal, n > 0)));
+    db.write_session(send(0)).unwrap();
+    let preview = db.preview(&d).unwrap();
+    let mut peer = Store::open(&path.0, OWNER, false).unwrap();
+    peer.write_session(send(1)).unwrap();
+    assert_eq!(
+        db.submit(&d, preview["digest"].as_str().unwrap()),
+        Err(STALE)
+    );
+    assert_eq!(db.list().unwrap()["tasks"], json!([]));
+    d.generation = Some(2);
+    let token = db.preview(&d).unwrap();
+    let task = db.submit(&d, token["digest"].as_str().unwrap()).unwrap();
+    assert_eq!(task["session"], OTHER);
+    db.archive(&d.space, OTHER, 3, true).unwrap();
+    assert_eq!(db.detail(&d.space, TASK).unwrap(), task);
+    assert_eq!(db.files().unwrap()[0]["id"], TASK);
+    assert_eq!(
+        db.review(&d.space, TASK, 1, task["hash"].as_str().unwrap(), true)
+            .unwrap()["outcome"],
+        "accepted"
+    );
+    assert_eq!(db.preview(&d), Err(DENIED));
+}
+
+#[test]
+fn project_views_stop_after_loss_of_first_session() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    db.create_space(OTHER, "隔离").unwrap();
+    let mut d = draft();
+    d.space = OTHER.into();
+    d.session = "dddddddddddddddddddddddddddddddd".into();
+    d.generation = Some(1);
+    db.write_session(writing(OTHER, &d.session, 0, "", Some((&d.goal, false))))
+        .unwrap();
+    let token = db.preview(&d).unwrap();
+    let mut changed = d.clone();
+    changed.session = session(OWNER, OTHER);
+    assert!(db
+        .submit(&changed, token["digest"].as_str().unwrap())
+        .is_err());
+    assert_eq!(db.list().unwrap()["tasks"], json!([]));
+    db.submit(&d, token["digest"].as_str().unwrap()).unwrap();
+    db.db
+        .execute(
+            "UPDATE sessions SET state='closed' WHERE owner_id=? AND space_id=? AND session_id=?",
+            params![OWNER, OTHER, session(OWNER, OTHER)],
+        )
+        .unwrap();
+    assert_eq!(db.list().unwrap()["tasks"], json!([]));
+    assert_eq!(db.files().unwrap(), json!([]));
+    assert_eq!(
+        db.sessions(None, false, None).unwrap()["entries"],
+        json!([])
+    );
+    assert_eq!(db.open_session(OTHER, &d.session, None), Err(DENIED));
+    assert_eq!(db.detail(OTHER, TASK), Err(DENIED));
+    assert_eq!(
+        db.write_session(writing(OTHER, OWNER, 0, "草稿", None)),
+        Err(DENIED)
+    );
+}
+
+#[test]
+fn two_writers_share_one_home_and_keep_their_turns() {
+    let path = Temp::new();
+    let db = Store::open(&path.0, OWNER, true).unwrap();
+    let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let threads: Vec<_> = (1..=2)
+        .map(|n| {
+            let gate = gate.clone();
+            let file = path.0.clone();
+            std::thread::spawn(move || {
+                let mut writer = Store::open(&file, OWNER, false).unwrap();
+                let d = draft();
+                let id = format!("{n:032x}");
+                gate.wait();
+                writer
+                    .write_session(writing(&d.space, &id, 0, "", Some((&id, false))))
+                    .unwrap();
+                assert_eq!(
+                    writer.open_session(&d.space, &id, None).unwrap()["turns"][0]["goal"],
+                    id
+                );
+                writer.list().unwrap()["home"].clone()
+            })
+        })
+        .collect();
+    for h in threads {
+        assert_eq!(h.join().unwrap(), project_id(OWNER));
+    }
+    assert_eq!(db.list().unwrap()["spaces"].as_array().unwrap().len(), 1);
+    assert_eq!(db.list().unwrap()["tasks"], json!([]));
+    assert_eq!(
+        db.sessions(None, false, None).unwrap()["entries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 }

@@ -39,7 +39,6 @@ try{
   },simulate)
   const click=name=>page.getByRole("button",{name,exact:true}).click()
   const studio=async()=>{
-    if(await page.evaluate(()=>!!window.harness.projects))await click("画布工作台")
     await page.getByLabel("任务目标").waitFor()
   }
   const command=cmd=>page.evaluate(cmd=>window.harness.command(cmd),cmd)

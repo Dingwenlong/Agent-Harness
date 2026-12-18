@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import {
   BookOpen,
@@ -20,8 +20,6 @@ import {
   ImagePlus,
   Sparkles,
   ChevronRight,
-  Clock3,
-  CheckCircle2,
 } from "lucide-react"
 import { Canvas, CardFace, Picture, isImage, format, size, fitScene, clean } from "./board"
 import type {
@@ -35,11 +33,10 @@ import type {
   ChiefRun,
   Board,
   TaskMode,
-  WorkSurface,
   ModeDraft,
   IndexInfo,
 } from "../shared"
-import { ModelDialog, RunCard, RunDetails, isActive, stage } from "./writing"
+import { ModelDialog, RunDetails, isActive, stage } from "./writing"
 import "./style.css"
 import { SettingsPage } from "./settings"
 import { useAppearance } from "./appearancePanel"
@@ -54,20 +51,18 @@ import type { ProjectSeed } from "./codeSource"
 import {
   ModeSwitch,
   ModeComposer,
-  ModeJob,
   ModeEvidence,
   ModeDecisions,
   PatchViewer,
   TaskPreview,
-  modeStatus,
   type ModeDecision,
   type Prepared,
 } from "./taskModes"
 import { AtomEditor, Knowledge, KnowledgePicker, Citations, type Editor } from "./knowledge"
 
 const api = window.harness
-import { invalidRoundJobs, roundTitle, type RoundRequest } from "../rounds"
-import { Home, Rail, TaskDetail, Sheet, blank, labels, Mark, taskRows, type Intent, type Draft, type Page } from "./centaurus"
+import { invalidRoundJobs, type RoundRequest } from "../rounds"
+import { Rail, TaskDetail, labels, Mark, taskRows, type Page } from "./centaurus"
 
 import { DesktopFrame, RailSplitter } from "./shell"
 import { WorkspaceSearch, type ProjectNavigation, type SearchHit } from "./workspaceEntries"
@@ -406,15 +401,14 @@ function Chief({
 
 function Studio({entry,leave,appearance,projects}:{
   projects:ProjectNavigation
-  entry:StudioEntry;leave:(plan?:string)=>void;appearance:ReturnType<typeof useAppearance>
+  entry:StudioEntry;leave:(page:"home"|"tasks",goal?:string,board?:number,ids?:number[])=>void;appearance:ReturnType<typeof useAppearance>
 }) {
   const [data, update] = useState<Snapshot>()
   const [view, setView] = useState<Page>(entry.page)
-  const [pluginTab, setPluginTab] = useState<PluginTab>("tools")
+  const [pluginTab, setPluginTab] = useState<PluginTab>(entry.folder?"folder":"tools")
   const [knowledgeTarget, focusKnowledge] = useState<{ id:number }>()
   const [settings, setSettings] = useState<"main" | "personal">()
   const currentPage = settings ? "settings" : view
-  const [personalView, setPersonalView] = useState<WorkSurface>()
   const [savedCopy, setSavedCopy] = useState<number>()
   const [proposal, setProposal] = useState<PlanOffer>()
   const [reviewPlan, setReviewPlan] = useState(false)
@@ -423,22 +417,18 @@ function Studio({entry,leave,appearance,projects}:{
   const [roundNote,setRoundNote]=useState<{key:string;text:string}>()
   const [searching, setSearching] = useState(false)
   const [detailKey, setDetailKey] = useState(entry.detail??"")
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
-  const [confirmation, confirm] = useState<"todo" | "brief">()
   const [active, setActive] = useState(() => entry.board??Number(localStorage.getItem("board")))
   const [selected, select] = useState<number[]>([])
   const [preview, show] = useState<Asset>()
   const [body, setBody] = useState("")
   const [filter, filterBy] = useState("全部")
-  const [status, filterJobs] = useState("全部")
   const [mode, setMode] = useState<Kind>("brief")
   const [modeOverride, setModeOverride] = useState<TaskMode>()
-  const [taskFilter, setTaskFilter] = useState("all")
   const [prepared, prepare] = useState<Prepared>()
   const [editor, setEditor] = useState<Editor>()
   const [modelDialog, setModelDialog] = useState<{ mode: TaskMode; seed?: ProjectSeed; goal?: string; inputs?: number[] }>()
   const [project, setProject] = useState<IndexInfo>()
-  const [showProject, setShowProject] = useState(false)
+  const [showProject, setShowProject] = useState(!!entry.indexGoal)
   const [revealCode,setRevealCode]=useState<Extract<SearchHit,{type:"code"}>>()
   const [revealInbox,setRevealInbox]=useState<Extract<SearchHit,{type:"inbox"}>>()
   useEffect(()=>api.onIndexClosed(session=>{
@@ -473,6 +463,7 @@ function Studio({entry,leave,appearance,projects}:{
   const msg = useCallback((e: unknown) => notify(errText(e)), [])
   useEffect(() => {
     commit({ op: "state" }).then(snapshot=>{
+      if(entry.create)openDialog("new")
       if(entry.atomId)focusKnowledge({id:entry.atomId})
       if(entry.assetId)show(snapshot.assets.find(a=>a.id===entry.assetId))
       if(!entry.saved?.asset)return
@@ -637,7 +628,7 @@ function Studio({entry,leave,appearance,projects}:{
   }
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (personalView || showProject || document.querySelector("dialog[open]") || e.isComposing) return
+      if (showProject || document.querySelector("dialog[open]") || e.isComposing) return
       if (!prepared && !modelDialog && !editor && !dialog && !preview && !busy) {
         if ((e.ctrlKey || e.metaKey) && e.key === ",") {
           e.preventDefault()
@@ -652,7 +643,7 @@ function Studio({entry,leave,appearance,projects}:{
         if (e.altKey && e.key.toLowerCase() === "n") {
           e.preventDefault()
           setSettings(undefined)
-          setView("home")
+          go("home")
           setCited([])
           requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".ct-composer textarea")?.focus())
           return
@@ -705,46 +696,21 @@ function Studio({entry,leave,appearance,projects}:{
     )
   const { jobs, boards, assets, mode_tasks: modeTasks = [] } = state
   const currentMode = modeOverride ?? board.default_task_mode ?? "work"
-  const legacy = taskFilter === "all" || taskFilter === "legacy" || taskFilter === "work"
   const rows = taskRows(state)
   const invalidRounds = invalidRoundJobs(state)
   const detail = rows.find(r => r.key === detailKey)
-  const draftKey = board.id + ":" + currentMode
-  const draft = drafts[draftKey] ?? blank()
-  const changeDraft = (value: Draft) => setDrafts(prev => ({...prev, [draftKey]: value}))
   const openRow = (key: string) => {
     setDetailKey(key)
     setSearching(false)
     go("detail")
   }
-  const visibleModeTasks = modeTasks.filter(
-    (t) =>
-      (taskFilter === "all" || taskFilter === t.task_mode) &&
-      (status === "全部" || status === modeStatus(t.outcome)),
-  )
-  const visibleJobs = legacy
-    ? jobs.filter(
-        (j) =>
-          status === "全部" ||
-          status === (invalidRounds.has(j.id) ? "已关闭" : { accepted: "已验收", pending: "待处理", rejected: "已关闭" }[j.state]),
-      )
-    : []
   const writingJobs = new Map(state.runs.filter((r) => r.job).map((r) => [r.job, r]))
   const codingJobs = new Map(state.runs.filter((r) => r.mode_task).map((r) => [r.mode_task, r]))
-  const standalone = state.runs.filter((r) => !r.job && !r.mode_task)
-  const visibleRuns = standalone.filter(
-    (r) =>
-      (r.coding ? taskFilter === "all" || taskFilter === "coding" : legacy) &&
-      (status === "全部" || (status === "已关闭" && !isActive(r))),
-  )
   const lookup = (id: number) => assets.find((a) => a.id === id)!
   const selectedAssets = selected.map(lookup).filter(Boolean)
   const pending =
     jobs.filter((j) => j.state === "pending" && !invalidRounds.has(j.id)).length +
     modeTasks.filter((t) => t.outcome === "pending").length
-  const accepted =
-    jobs.filter((j) => j.state === "accepted" && !invalidRounds.has(j.id)).length +
-    modeTasks.filter((t) => t.outcome === "accepted").length
   const series = new Set<number>()
   const latest = assets.filter((a) => {
     if (series.has(a.series)) return false
@@ -764,6 +730,10 @@ function Studio({entry,leave,appearance,projects}:{
       notify(cmd.op === "propose" ? "已保存候选，请核对原文并确认。" : "知识状态已更新")
     })
   function go(v: Page) {
+    if(v==="home"||v==="tasks"){
+      void safely(()=>leaveStudio(v))
+      return
+    }
     if (v === "settings") {
       if (!busy) setSettings("main")
       return
@@ -774,8 +744,6 @@ function Studio({entry,leave,appearance,projects}:{
     if (v !== "apps" || view !== "apps") setPluginTab("tools")
     setView(v)
     show(undefined)
-    filterJobs("全部")
-    setTaskFilter("all")
   }
   function changeBoard(id: number, destination: Page = "board") {
     if (project && project.board !== id) {
@@ -797,7 +765,7 @@ function Studio({entry,leave,appearance,projects}:{
     setNote(d === "version" ? body : "")
     setPrevious(d === "version" ? preview!.id : undefined)
   }
-  async function place(ids: number[], b = board!, forHome = false) {
+  async function place(ids: number[], b = board!) {
     const adding = ids.filter((i) => !b.scene.nodes.some((n) => n.id === i))
     if (b.scene.nodes.length + adding.length > 250)
       throw Error("资料已保留。画布最多容纳 250 个节点，请改用其他画布。")
@@ -814,13 +782,8 @@ function Studio({entry,leave,appearance,projects}:{
     await commit({ op: "save", board: b.id, revision: b.revision, scene: next })
     setUndo((s) => [...s.slice(-39), b.scene])
     setRedo([])
-    if (forHome) {
-      changeDraft({ ...draft, ids: Array.from(new Set([...draft.ids, ...ids])),
-        intent: currentMode==="coding" && (!draft.intent || draft.intent==="index") ? "review" : draft.intent })
-    } else {
-      select(ids)
-      go("board")
-    }
+    select(ids)
+    go("board")
   }
   const importFiles = (prev?: number) =>
     safely(async () => {
@@ -829,14 +792,13 @@ function Studio({entry,leave,appearance,projects}:{
       update(result.snapshot)
       show(undefined)
       if (view === "board" && !prev) await place(result.ids)
-      if (view === "home" && !prev) await place(result.ids, board, true)
       notify(
         prev ? "已保存新版本，画布上的原引用保持不变" : "已导入 " + result.ids.length + " 份资料",
       )
     })
-  function run(k: Kind, t: string, after?: number, homeInputs?: number[]) {
+  function run(k: Kind, t: string, after?: number) {
     return safely(async () => {
-      const task = { key: crypto.randomUUID(), title: t, inputs: homeInputs ?? selected }
+      const task = { key: crypto.randomUUID(), title: t, inputs: selected }
       let r: Snapshot
       if (k === "inspect" || k === "poster") {
         const tool = k === "inspect" ? "harness.asset-inspector.inspect" : "harness.poster.compose"
@@ -851,19 +813,14 @@ function Studio({entry,leave,appearance,projects}:{
           ...task,
           kind: k,
           after,
-          atoms: k === "brief" && !homeInputs ? cited : [],
+          atoms: k === "brief" ? cited : [],
           board: board!.id,
           revision: board!.revision,
         })
       }
       const job = r.jobs.find((j) => j.id === r.result)!
       setCited([])
-      if (homeInputs) {
-        if (job.output) { setUndo([]); setRedo([]) }
-        changeDraft(blank())
-        confirm(undefined)
-        openRow("job:" + job.id)
-      } else if (job.output) {
+      if (job.output) {
         const updated = r.boards.find((b) => b.id === board!.id)!
         const node = updated.scene.nodes.find((n) => n.id === job.output)
         if (node) {
@@ -874,7 +831,7 @@ function Studio({entry,leave,appearance,projects}:{
         show(r.assets.find((a) => a.id === job.output))
       } else {
         notify("待办已创建")
-        go("tasks")
+        openRow("job:"+job.id)
       }
     })
   }
@@ -904,10 +861,7 @@ function Studio({entry,leave,appearance,projects}:{
       if (!asset) throw Error("请在任务中心核对本次交付。")
       prepare(undefined)
       setCited([])
-      if (view === "home" && task) {
-        changeDraft(blank())
-        openRow("mode:" + task.id)
-      } else show(asset)
+      show(asset)
     })
   const decideMode: ModeDecision = (task, decision) =>
     safely(async () => {
@@ -939,7 +893,6 @@ function Studio({entry,leave,appearance,projects}:{
   }
   function openTasks() {
     go("tasks")
-    filterJobs("待处理")
   }
   const visible = (filter === "全部版本" || filter === "收藏" ? assets : latest).filter(
     (a) =>
@@ -961,65 +914,14 @@ function Studio({entry,leave,appearance,projects}:{
       show(undefined)
       notify(accept ? "任务已验收" : "任务已关闭，资料将保留")
     })
-  const submitHome = (intent: Intent) => {
-    if (busy) return
-    const goal=draft.goal.trim()
-    if (intent === "index") {
-      setShowProject(true)
-      return
-    }
-    if (!goal) return
-    if (draft.ids.some(id => !board.scene.nodes.some(n => n.id === id))) {
-      notify("画布已变化，请重新选择输入")
-      return
-    }
-    if (intent === "write" || intent === "code") {
-      if (working) return openRow(working.task.key)
-      setCited([])
-      setModelDialog({mode:currentMode,goal,inputs:draft.ids})
-    } else if (intent === "todo" || intent === "brief") {
-      confirm(intent)
-    } else {
-      previewTask({ key:crypto.randomUUID(), board:board.id, revision:board.revision,
-        task_mode:currentMode, action:intent, title:goal, inputs:draft.ids, atoms:[], after:null })
-    }
-  }
-  // Opening a personal surface carries no draft, selection or knowledge.
-  // A locally saved proposal is untrusted until separate native approval.
   async function disconnectFolders(){
     if(project)await api.indexClose(project.session)
     if(inbox)await api.inboxAction(inbox.session,"close")
   }
-  const leaveStudio = async (plan?:string)=>{
+  async function leaveStudio(page:"home"|"tasks",goal?:string,boardId?:number,ids?:number[]){
     await disconnectFolders()
-    leave(plan)
+    leave(page,goal,boardId,ids)
   }
-  const openWork = (surface:WorkSurface) => safely(async()=>{
-    setPersonalView(surface)
-    try{
-      const result=await api.openWork(surface)
-      if(result.status==="setup"){setSettings("personal");return}
-      if(result.status!=="closed"){notify("无法打开 ChatGPT 任务，请回到当前窗口后重试。");return}
-      if(result.projectPlan){
-        if(working)notify("计划已保存。本机任务结束后，返回项目任务即可查看。")
-        else await leaveStudio(result.projectPlan)
-        return
-      }
-      if(result.asset!==undefined){
-        const fresh=await commit({op:"state"})
-        const asset=fresh.assets.find(a=>a.id===result.asset&&a.mime==="text/plain"&&a.origin==="import")
-        if(!asset){notify("请到资料空间核对已保存的副本。");return}
-        setSavedCopy(asset.id)
-        search("");filterBy("全部")
-        go("library")
-        setProposal(result.offer)
-        if(result.offer&&result.offer.asset===asset.id){
-          setPlanNote("")
-          setReviewPlan(true)
-        }else show(asset)
-      }
-    }finally{setPersonalView(undefined)}
-  })
   const submitPlan=(selection:PlanSelection)=>safely(async()=>{
     setPlanNote("")
     const result=await api.runWorkPlan(selection).catch(()=>({status:"unknown" as const}))
@@ -1110,15 +1012,51 @@ function Studio({entry,leave,appearance,projects}:{
     }
     notify("内容已变化，请重新搜索")
   }
+  // Editing a local model request fences the worker at its next safe boundary.
+  // Retire its old key before starting a revision. Never mutate the earlier evidence.
+  const pauseRun=async(paused:boolean)=>{
+    if(!detail?.run)return
+    const next=await api.command({op:"chief_hold",key:detail.run.task.key,paused})
+    update(next)
+  }
+  const revise=async(goal:string)=>{
+    if(!detail||locking.current)throw Error("请先等待当前操作完成。")
+    const old=detail.run
+    const success=await safely(async()=>{
+      if(old&&isActive(old)){
+        let next=await commit({op:"chief_cancel",key:old.task.key})
+        for(let n=0;n<100&&next.runs.some(r=>r.task.key===old.task.key&&isActive(r));n++){
+          await new Promise(r=>setTimeout(r,100))
+          next=await commit({op:"state"})
+        }
+        if(next.runs.find(r=>r.task.key===old.task.key)?.state!=="cancelled")
+          throw Error("原任务停止状态未确认，请先在任务中心核对。")
+      }
+      if(old){
+        const snapshot=await api.command({op:"state"})
+        const bound=snapshot.boards.find(b=>b.id===old.task.board)
+        if(!bound||!old.task.inputs.every(id=>bound.scene.nodes.some(n=>n.id===id)))
+          throw Error("原任务选材已变化，请重新选择。")
+        const {max_chars,...base}=old.task
+        const task={...base,goal,key:crypto.randomUUID(),revision:bound.revision}
+        if(!old.coding&&max_chars!=null)await commit({op:"chief_start",task:{...task,max_chars}})
+        else if(old.coding)await commit(old.targets?.length?{op:"project_start",task,targets:old.targets}:{op:"code_start",task})
+        else throw Error("无法核对原任务约束。")
+        openRow(task.key)
+      }else await leaveStudio("home",goal,detail.board,detail.job?.inputs??detail.task?.inputs??[])
+    })
+    if(!success)throw Error("请核对原任务状态后重新提交。")
+  }
+  const canEdit=detail&&!detail.run?.task.key.startsWith("wp")&&!detail.task?.key.startsWith("wp")
+    &&!detail.job?.after&&!detail.job?.plugin&&!detail.task?.after&&!detail.job?.atoms?.length&&!detail.task?.atoms?.length
+    &&detail.run?.state!=="stopping"
   const modalOpen = reviewPlan || !!prepared || !!modelDialog || showProject || !!editor || !!dialog || !!preview
   return (
     <DesktopFrame
       openFolder={()=>{go("apps");setPluginTab("folder")}}
       inbox={inbox} find={()=>setSearching(true)} blocked={modalOpen || busy}>
-    <div className="shell" inert={!!personalView}>
+    <div className="shell">
       <nav id="left-navigation" data-left-rail="" inert={modalOpen || (!!settings && busy)} aria-label="主菜单">
-        <button className="project-return" disabled={busy||!!working||!!personalView}
-          onClick={()=>safely(()=>leaveStudio())}><ChevronRight size={15}/>返回项目任务</button>
         <Rail view={currentPage} rows={rows} boards={boards} board={board} busy={busy}
           detail={detailKey} pending={pending} candidates={atoms.filter(a=>a.state==="candidate").length}
           go={go} open={openRow} create={()=>openDialog("new")} switchBoard={changeBoard}/>
@@ -1148,14 +1086,10 @@ function Studio({entry,leave,appearance,projects}:{
           <button className="primary" onClick={()=>importFiles()} disabled={busy}>导入资料</button>
         </header>}
         <div className="workspace">
-          {view==="home" && <Home key={draftKey} state={state} board={board} boards={boards}
-            mode={currentMode} busy={busy} running={working} draft={draft} rows={rows}
-            open={openRow} go={go} change={changeDraft} submit={submitHome}
-            switchMode={m=>{setModeOverride(m);setCited([])}} chooseBoard={id=>changeBoard(id,"home")}
-            personal={()=>void openWork("work")} upload={()=>importFiles()}/>}
           {view==="detail" && (detail?
             <TaskDetail key={detailKey} row={detail} state={state} show={show} decide={decide}
               decideMode={decideMode} busy={busy} back={()=>go("tasks")}
+              revise={canEdit?revise:undefined} pause={canEdit&&detail.run&&isActive(detail.run)?pauseRun:undefined}
               startRounds={startRounds} openRound={openRow} refresh={()=>safely(()=>commit({op:"state"}))}
               roundMessage={roundNote?.key===detail.key?roundNote.text:""}
               suggestion={stepHint?.key===detail.key?stepHint.text:undefined}
@@ -1292,152 +1226,6 @@ function Studio({entry,leave,appearance,projects}:{
               )}
             </section>
           )}
-          {view === "tasks" && (
-            <section className="tasks">
-              <div className="row spread">
-                <div>
-                  <h2>工作简报</h2>
-                  <p>
-                    共 {jobs.length + standalone.length + modeTasks.length} 项任务，
-                    {working ? "1 项进行中，" : ""}
-                    {pending} 项待处理，
-                    {accepted} 项已验收。
-                  </p>
-                </div>
-                <div className="ct-task-actions">
-                <button className="outline" disabled={busy} onClick={()=>void openWork("history")}
-                  title="在隔离的工作台查看最近 8 项个人文本任务">ChatGPT 任务记录</button>
-                <button
-                  className="outline"
-                  onClick={() => {
-                    go("board")
-                    select([])
-                    setModeOverride("work")
-                    setMode("todo")
-                  }}
-                >
-                  <Plus size={16} />
-                  新建待办
-                </button>
-                </div>
-              </div>
-              <div className="filters">
-                {["全部", "待处理", "已验收", "有缺口", "已关闭"].map((s) => (
-                  <button
-                    key={s}
-                    className={status === s ? "active" : ""}
-                    onClick={() => filterJobs(s)}
-                  >
-                    {s}
-                  </button>
-                ))}
-                {Array.isArray(state.mode_tasks) && (
-                  <select
-                    className="mode-filter"
-                    aria-label="工作方式筛选"
-                    value={taskFilter}
-                    onChange={(e) => setTaskFilter(e.target.value)}
-                  >
-                    <option value="all">全部工作方式</option>
-                    <option value="work">Work</option>
-                    <option value="coding">Coding</option>
-                    <option value="legacy">常规操作与写作</option>
-                  </select>
-                )}
-              </div>
-              {visibleRuns.map((r) => (
-                <RunCard
-                  key={r.task.key}
-                  run={r}
-                  sources={r.coding ? r.task.inputs.map(lookup) : []}
-                  stop={() => safely(() => commit({ op: "chief_cancel", key: r.task.key }))}
-                />
-              ))}
-              <div className="job-list">
-                {visibleModeTasks.map((t) => (
-                  <ModeJob
-                    key={"mode-" + t.id}
-                    state={state}
-                    task={t}
-                    run={codingJobs.get(t.id)}
-                    date={displayDate(t.created)}
-                    show={show}
-                  />
-                ))}
-                {visibleJobs.map((j) => (
-                  <article key={j.id} className="job">
-                    <div className={"job-icon " + (invalidRounds.has(j.id)?"rejected":j.state)}>
-                      {invalidRounds.has(j.id)?<X/>:j.state === "accepted" ? (
-                        <CheckCircle2 />
-                      ) : j.state === "rejected" ? (
-                        <X />
-                      ) : (
-                        <Clock3 />
-                      )}
-                    </div>
-                    <div className="job-info">
-                      <h3>{writingJobs.has(j.id)?roundTitle(writingJobs.get(j.id)!):j.title}</h3>
-                      <p>
-                        {writingJobs.has(j.id) ? "多模型写作" : modes[j.kind]} ·{" "}
-                        {displayDate(j.created)} · {boards.find((b) => b.id === j.board)?.name}
-                      </p>
-                      {j.plugin && (
-                        <span title={j.plugin.package}>插件来源 · {j.plugin.tool} · {j.plugin.package.slice(0, 12)}</span>
-                      )}
-                      {j.after && (
-                        <span>
-                          前置任务 · {jobs.find((p) => p.id === j.after)?.title}{" "}
-                          {blocked(j) ? "（未完成）" : "（已完成）"}
-                        </span>
-                      )}
-                      <div className="chips">
-                        {j.inputs.map((i) => (
-                          <button key={i} onClick={() => show(lookup(i))}>
-                            {clean(lookup(i))} · v{lookup(i).version}
-                          </button>
-                        ))}
-                      </div>
-                      <Citations job={j} atoms={state.atoms} open={(id) => show(lookup(id))} />
-                      {writingJobs.has(j.id) && <RunDetails run={writingJobs.get(j.id)!} />}
-                    </div>
-                    <div className="row">
-                      {j.output && (
-                        <button className="outline" onClick={() => show(lookup(j.output!))}>
-                          查看成果
-                        </button>
-                      )}
-                      {invalidRounds.has(j.id)?<small>来源失效</small>:j.state === "pending" ? (
-                        <>
-                          <button
-                            className="primary"
-                            disabled={blocked(j)}
-                            onClick={() => (j.output ? show(lookup(j.output)) : decide(j, true))}
-                          >
-                            {blocked(j) ? "等待前置任务" : j.output ? "验收" : "完成"}
-                          </button>
-                          <button className="link" onClick={() => decide(j, false)}>
-                            关闭
-                          </button>
-                        </>
-                      ) : (
-                        <small>{j.state === "accepted" ? "已验收" : "已关闭"}</small>
-                      )}
-                    </div>
-                  </article>
-                ))}
-              </div>
-              {!visibleRuns.length && !visibleJobs.length && !visibleModeTasks.length && (
-                <div className="empty">
-                  <ListChecks />
-                  <h2>暂无任务</h2>
-                  <p>在画布上选中资料，使用管家创建任务。</p>
-                  <button className="primary" onClick={() => go("board")}>
-                    打开画布
-                  </button>
-                </div>
-              )}
-            </section>
-          )}
           {view === "apps" && (
             <PluginCenter
               tab={pluginTab}
@@ -1468,7 +1256,6 @@ function Studio({entry,leave,appearance,projects}:{
           )}
         </div>
       </main>
-      {personalView&&<div className="ct-work-wait" role="status">正在打开 ChatGPT 工作台…</div>}
       {searching&&<WorkspaceSearch rows={rows} boards={boards} assets={latest} atoms={state.atoms}
         projects={projects.state} inbox={inbox} project={project?.board===board.id?project:undefined}
         open={openHit} close={()=>setSearching(false)}/>}
@@ -1477,16 +1264,6 @@ function Studio({entry,leave,appearance,projects}:{
           setReviewPlan(false)
           show(state.assets.find(a=>a.id===proposal.asset))
         }}/>}
-      {confirmation&&<Sheet title={confirmation==="todo"?"创建待办":"生成资料简报"} close={()=>{if(!busy)confirm(undefined)}}>
-        <p className="ct-target">{draft.goal}</p>
-        <p>{board.name} · 本机处理 · {draft.ids.length} 份输入</p>
-        {draft.ids.map(id=><p key={id}>{lookup(id)?.name} · v{lookup(id)?.version}</p>)}
-        <div className="row">
-          <button className="outline" disabled={busy} onClick={()=>confirm(undefined)}>返回编辑</button>
-          <button className="primary" disabled={busy}
-            onClick={()=>run(confirmation,draft.goal.trim(),undefined,draft.ids)}>确认提交</button>
-        </div>
-      </Sheet>}
       {prepared && (
         <TaskPreview
           prepared={prepared}
@@ -1713,7 +1490,7 @@ function Studio({entry,leave,appearance,projects}:{
           reveal={revealCode}
           setInfo={setProject}
           visible={showProject}
-          initialGoal={view==="home"?draft.goal.trim():""}
+          initialGoal={entry.indexGoal??""}
           close={() => {setRevealCode(undefined);setShowProject(false)}}
           busy={busy || !!working}
           review={({ snapshot, ids }, seed) => {
@@ -1756,10 +1533,7 @@ function Studio({entry,leave,appearance,projects}:{
                     ? { op: "project_start", task: { ...selection, ...draft }, targets }
                     : { op: "code_start", task: { ...selection, ...draft } },
               )
-              if (view==="home") {
-                changeDraft(blank())
-                openRow(selection.key)
-              } else go("tasks")
+              openRow(selection.key)
             })
           }
         />

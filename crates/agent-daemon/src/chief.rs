@@ -218,6 +218,7 @@ fn drive(
     input: &FrozenTask,
     base: PathBuf,
     stop: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
 ) -> Result<()> {
     let (spec, auth, budget) = spec(input);
     let key = spec.key.clone();
@@ -232,6 +233,10 @@ fn drive(
     };
     let mut job = store.load(&key)?;
     loop {
+        // An in-flight inference may finish. Do not start another step or deliver while editing.
+        while paused.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
+            thread::park_timeout(Duration::from_millis(200));
+        }
         if stop.load(Ordering::Acquire) {
             if job.stage != Stage::Stopped {
                 let _ = cancel(&mut store, &key, job.revision);
@@ -280,6 +285,7 @@ fn drive(
 struct Worker {
     key: String,
     stop: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
     join: thread::JoinHandle<Result<()>>,
 }
 pub enum TaskKind {
@@ -334,11 +340,13 @@ impl Chief {
         let path = self.path.clone();
         let flag = Arc::new(AtomicBool::new(false));
         let stop = flag.clone();
+        let paused = Arc::new(AtomicBool::new(false));
+        let hold = paused.clone();
         let join = thread::spawn(move || {
             let mut db = Studio::open(&path, vec![])?;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let _verified = guard(&base, &stop)?;
-                drive(&mut db, &path, &input, base, stop.clone())
+                drive(&mut db, &path, &input, base, stop.clone(), hold)
             }))
             .unwrap_or(Err(Error::Invalid));
             if let Err(err) = result {
@@ -372,6 +380,7 @@ impl Chief {
         self.worker = Some(Worker {
             key,
             stop: flag,
+            paused,
             join,
         });
         Ok(())
@@ -383,6 +392,16 @@ impl Chief {
                     db.close_chief(&w.key, "failed", "任务进程异常退出。")?;
                 }
             }
+        }
+        Ok(())
+    }
+    pub fn hold(&self, key: &str, paused: bool) -> Result<()> {
+        let w = self.worker.as_ref().filter(|w| {
+            w.key == key && !w.join.is_finished() && !w.stop.load(Ordering::Acquire)
+        }).ok_or(Error::Stale)?;
+        w.paused.store(paused, Ordering::Release);
+        if !paused {
+            w.join.thread().unpark();
         }
         Ok(())
     }

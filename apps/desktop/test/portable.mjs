@@ -186,7 +186,7 @@ try {
     await writeFile(join(inbox, "review.md"), "second version")
     await p.getByText("文件夹有变化，刷新后查看最新版本。").waitFor()
     assert.equal((await state(p)).assets.length, base)
-    await click(p, "新建任务")
+    await click(p, "资料空间")
     await click(p, "收件提醒，有变化")
     assert.equal((await current()).session, first.session)
     await click(p, "打开收件箱")

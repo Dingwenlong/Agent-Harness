@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { lstat, mkdir, open, readFile, writeFile } from "node:fs/promises"
 import { basename, extname, join } from "node:path"
 import { localLabels, type LocalInput, type ProjectState, type ReviewIntent,
-  type PlanRow, type ProjectSource, type TaskDetail, type TaskRef } from "../projectTasks"
+  type PlanRow, type ProjectSource, type TaskDetail, type TaskRef, type SessionWrite, type SessionKey, type Conversation } from "../projectTasks"
 import {parseProjectPlan} from "../projectPlan"
 import type {ProjectBridge} from "./projectCopy"
 import {ProjectLoop, type LoopChannel} from "./projectLoop"
@@ -91,7 +91,13 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   // The renderer can reorder or remove selected versions, never supply file bytes.
   const selected=new Map<string,{space:string;action:string;plan?:string;name:string;text:string}>()
   const confirmedPlans=new Set<string>()
-  const reset=()=>{epoch++;loop?.stop();drafts.clear();selected.clear()}
+  let active:SessionKey|undefined
+  function release(){
+    active=undefined
+    drafts.clear()
+    for(const [id,file] of selected)if(!file.plan||file.plan.startsWith("session:"))selected.delete(id)
+  }
+  const reset=()=>{epoch++;loop?.stop();release();selected.clear()}
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
   win.once("closed",reset)
@@ -157,6 +163,9 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
       }finally{await f.close()}
     }))
     requireValid(live(v),"ERR_APPROVAL_STALE")
+    return issue(files,space,action,plan)
+  }
+  function issue(files:{name:string;text:string}[],space:string,action:string,plan?:string){
     return files.map(file=>{
       if(selected.size>=128)selected.delete(selected.keys().next().value!)
       const snapshot=key()
@@ -174,10 +183,56 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
       return {name:picked.name,text:picked.text}
     })
   }
+  const same=(space:string,id:string)=>active?.space===space&&active.id===id
+  const sessionScope=(id:string)=>"session:"+id
+  const refOK=(ref:SessionKey)=>exact(ref,["space","id"])&&valid(ref.space)&&valid(ref.id)
+  const pageOK=(n:number|null)=>n===null||Number.isSafeInteger(n)&&n>0
+  bind("sessions",false,async input=>{
+    requireValid(exact(input,["space","archived","before"])&&(input.space===null||valid(input.space))&&
+      typeof input.archived==="boolean"&&pageOK(input.before))
+    return send({op:"session.list",...input})
+  })
+  bind("release-session",true,async input=>{requireValid(input===undefined);release()})
+  bind("open-session",true,async(input,v)=>{
+    requireValid(exact(input,["ref","before"])&&refOK(input.ref)&&pageOK(input.before))
+    const {space,id}=input.ref
+    requireValid(input.before===null||same(space,id),"ERR_SCOPE_INVALID")
+    type Stored=Omit<Conversation,"draft">&{draft:Omit<Conversation["draft"],"sources">&{sources:{name:string;text:string}[]}}
+    const data=await send<Stored>({op:"session.open",space,id,before:input.before})
+    requireValid(live(v)&&data.space===space&&data.id===id,"ERR_SCOPE_INVALID")
+    // Only the active session can mint new, purpose-bound handles. Never send snapshot bodies.
+    if(input.before===null){release();active={space,id}}
+    const {goal,model,kind,sources}=data.draft
+    return {...data,draft:{goal,model,kind,sources:input.before===null?issue(sources,space,kind,sessionScope(id)):[]}}
+  })
+  bind("save-session",true,async(input:SessionWrite,v)=>{
+    requireValid(exact(input,["space","id","generation","goal","model","kind","sources","message"])&&
+      valid(input.space)&&valid(input.id)&&Number.isSafeInteger(input.generation)&&input.generation>=0&&
+      typeof input.goal==="string"&&input.goal.length<=32768&&typeof input.kind==="string"&&
+      (input.message===null||exact(input.message,["goal","response","edit"])&&
+        typeof input.message.goal==="string"&&input.message.goal.length<=32768&&
+        typeof input.message.response==="string"&&input.message.response.length<=2048&&typeof input.message.edit==="boolean"))
+    requireValid(same(input.space,input.id)||!active&&input.generation===0,"ERR_SCOPE_INVALID")
+    const sources=resolveSources(input.sources,input.space,input.kind,sessionScope(input.id))
+    const version=await send<number>({op:"session.save",input:{...input,sources}})
+    requireValid(live(v)&&version===input.generation+1,"ERR_APPROVAL_STALE")
+    active={space:input.space,id:input.id}
+    return version
+  })
+  bind("archive-session",true,async input=>{
+    requireValid(exact(input,["ref","generation","archived"])&&refOK(input.ref)&&
+      Number.isSafeInteger(input.generation)&&typeof input.archived==="boolean")
+    const {ref,generation,archived}=input
+    const result=await send({op:"session.archive",...ref,generation,archived})
+    if(same(ref.space,ref.id))release()
+    return result
+  })
   bind("sources",true,async(input,v)=>{
-    requireValid(exact(input,["space","action"])&&valid(input.space))
-    requireValid((await list()).spaces.some(s=>s.id===input.space),"ERR_SCOPE_INVALID")
-    return pick(input.space,input.action,v)
+    requireValid(exact(input,["space","action","session"])&&valid(input.space))
+    const {space,action,session}=input
+    if(session!==undefined)requireValid(valid(session)&&(!active||same(space,session)),"ERR_SCOPE_INVALID")
+    requireValid((await list()).spaces.some(s=>s.id===space),"ERR_SCOPE_INVALID")
+    return pick(space,action,v,session?sessionScope(session):undefined)
   })
   async function savedPlan(ref:TaskRef){
     requireValid(exact(ref,["id","space"])&&valid(ref.id)&&valid(ref.space))
@@ -203,6 +258,10 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     return loop?.id===ref.id&&loop.space===ref.space?loop:undefined
   }
   bind("loop-status",false,async ref=>activeLoop(ref)?.status()??null)
+  bind("loop-hold",false,async input=>{
+    requireValid(exact(input,["ref","paused"])&&typeof input.paused==="boolean")
+    return activeLoop(input.ref)?.hold(input.paused)??false
+  })
   bind("loop-stop",false,async ref=>activeLoop(ref)?.stop()??false)
   bind("loop-run",true,async(value,v)=>{
     requireValid(exact(value,["ref","sources"])&&Array.isArray(value.sources))
@@ -272,28 +331,32 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   bind("run",true,async(value,v)=>{
     requireValid(exact(value,["ticket","input"])&&drafts.has(value.ticket),"ERR_APPROVAL_STALE")
     const d:LocalInput=value.input
-    requireValid(exact(d,["space","action","goal","sources"])&&valid(d.space)&&typeof d.action==="string"&&
+    requireValid(exact(d,["space","action","goal","sources","session","generation"])&&valid(d.space)&&typeof d.action==="string"&&
       Object.hasOwn(localLabels,d.action)&&typeof d.goal==="string"&&d.goal.length<=1000)
-    const sources=resolveSources(d.sources,d.space,d.action)
+    requireValid(valid(d.session)&&same(d.space,d.session)&&Number.isSafeInteger(d.generation)&&d.generation>0,"ERR_SCOPE_INVALID")
+    const sources=resolveSources(d.sources,d.space,d.action,sessionScope(d.session))
     const state=await list()
     const space=state.spaces.find(s=>s.id===d.space)
     requireValid(space,"ERR_SCOPE_INVALID")
     const mode=d.action==="review"||d.action==="patch"?"coding":"work"
-    const draft={...d,sources,id:value.ticket,mode,session:space.session,revision:space.revision}
-    const {digest,criterion}=await send<{digest:string;criterion:string}>({op:"task.mode.preview",draft})
-    const prior=drafts.get(value.ticket)
-    requireValid(prior===""||prior===digest,"ERR_IDEMPOTENCY_CONFLICT")
-    if(!prior){
-      const names=sources.map((s,i)=>(i+1)+". "+s.name+"  ·  "+sha(s.text).slice(0,12)).join("\n")
-      const summary=[d.goal,criterion,names,"仅在本机处理，保存输入快照和成果。不会向模型发送内容。"].filter(Boolean).join("\n\n")
-      if(!await confirm(v,"任务预览",space.name+" · "+localLabels[d.action],summary,"确认执行"))return null
-      drafts.set(value.ticket,digest)
-      const task=await send<TaskDetail>({op:"task.mode.submit",draft,digest})
-      requireValid(task.space===space.id&&task.id===value.ticket&&sha(task.output)===task.hash,"ERR_SCOPE_INVALID")
-      return task
+    const draft={...d,sources,id:value.ticket,mode,revision:space.revision}
+    // A completed turn advances the generation. Reconcile a lost reply without re-previewing it.
+    if(drafts.get(value.ticket)){
+      const saved=await detail({id:value.ticket,space:space.id})
+      requireValid(saved.session===d.session&&saved.action===d.action&&saved.goal===d.goal&&
+        saved.sources.length===sources.length&&saved.sources.every((s,i)=>s.name===sources[i].name&&s.hash===sha(sources[i].text)),
+        "ERR_IDEMPOTENCY_CONFLICT")
+      return saved
     }
-    // A lost submit reply can only be reconciled by reading, never dispatched again.
-    return detail({id:value.ticket,space:space.id})
+    const {digest,criterion}=await send<{digest:string;criterion:string}>({op:"task.mode.preview",draft})
+    requireValid(drafts.get(value.ticket)==="","ERR_APPROVAL_STALE")
+    const names=sources.map((s,i)=>(i+1)+". "+s.name+"  ·  "+sha(s.text).slice(0,12)).join("\n")
+    const summary=[d.goal,criterion,names,"仅在本机处理，保存输入快照和成果。不会向模型发送内容。"].filter(Boolean).join("\n\n")
+    if(!await confirm(v,"任务预览",space.name+" · "+localLabels[d.action],summary,"确认执行"))return null
+    drafts.set(value.ticket,digest)
+    const task=await send<TaskDetail>({op:"task.mode.submit",draft,digest})
+    requireValid(task.session===d.session&&task.space===space.id&&task.id===value.ticket&&sha(task.output)===task.hash,"ERR_SCOPE_INVALID")
+    return task
   })
   bind("detail",false,async ref=>{requireValid(exact(ref,["space","id"]));return detail(ref)})
   bind("review",true,async(ref:ReviewIntent,v)=>{

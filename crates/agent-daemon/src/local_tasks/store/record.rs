@@ -14,13 +14,13 @@ pub(super) fn preview_digest(owner: &str, d: &Draft, prompt: &str, plan: Option<
 fn authorize(db: &Connection, owner: &str, d: &Draft, plan: Option<&str>) -> Result<()> {
     let valid: bool = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM local_spaces
+            "SELECT EXISTS(SELECT 1 FROM local_spaces JOIN visible_sessions USING(owner_id,space_id,session_id)
          WHERE owner_id=? AND space_id=? AND session_id=? AND revision=?)",
             params![owner, d.space, d.session, d.revision],
             |r| r.get(0),
         )
         .map_err(db_error)?;
-    if !valid || session(owner, &d.space) != d.session {
+    if !valid || (plan.is_some() && session(owner, &d.space) != d.session) {
         return Err(DENIED);
     }
     if plan.is_none() && plans::reserved(db, owner, &d.id)? {
@@ -188,6 +188,7 @@ pub(super) fn finish(
           sha256,state,privacy_mode,scope_json) VALUES(?1,?2,?3,?4,1,?4,?5,'ready','local_only',?6)",
         params![owner,d.space,d.id,output,hash,local]
     ).map_err(db_error)?;
+    sessions::completed(db, owner, d)?;
     event(
         db,
         owner,
@@ -246,6 +247,7 @@ pub(super) fn read(db: &Connection, owner: &str, space: &str, id: &str) -> Resul
         .iter()
         .map(|s| json!({"name":s.name,"text":s.text,"hash":sha256(s.text.as_bytes())}))
         .collect();
+    result["session"] = json!(d.session);
     result["criterion"] = json!(prompt);
     result["sources"] = json!(sources);
     for key in ["filename", "output", "evidence"] {
@@ -269,8 +271,9 @@ impl Store {
                 "SELECT space_id,task_id,json_extract(candidate,'$.filename'),
                     (SELECT json_group_array(json_extract(s.value,'$.name') ORDER BY s.key)
                      FROM json_each(draft,'$.sources') s),
-                    json_extract(grant_json,'$.plan_ref'),scope_json,json_extract(draft,'$.session')
-                 FROM local_entries e
+                    json_extract(grant_json,'$.plan_ref'),scope_json,json_extract(draft,'$.session'),
+                    (SELECT session_id FROM tasks t WHERE t.owner_id=e.owner_id AND t.space_id=e.space_id AND t.task_id=e.task_id)
+                 FROM visible_entries e
                  WHERE owner_id=?1 AND json_extract(draft,'$.space')=space_id
                    AND json_extract(draft,'$.id')=task_id AND json_extract(draft,'$.revision')=1
                    AND (json_extract(grant_json,'$.plan_ref') IS NOT NULL
@@ -295,7 +298,8 @@ impl Store {
             if !valid_id(&space)
                 || !valid_id(&id)
                 || field(5)? != expected_scope.to_string()
-                || field(6)? != session(owner, &space)
+                || field(6)? != field(7)?
+                || (plan.is_some() && field(6)? != session(owner, &space))
                 || !valid_target(&filename)
                 || sources.len() > 8
                 || !sources.iter().all(|name| valid_target(name))
@@ -313,6 +317,7 @@ impl Store {
     pub(in crate::local_tasks) fn preview(&self, d: &Draft) -> Result<Value> {
         let prompt = criterion(d)?;
         authorize(&self.db, &self.owner, d, None)?;
+        sessions::pending(&self.db, &self.owner, d)?;
         Ok(json!({"digest":preview_digest(&self.owner,d,&prompt,None),"criterion":prompt}))
     }
 
@@ -342,6 +347,7 @@ impl Store {
         if let Some(old) = previous(&tx, owner, d, expected)? {
             return Ok(old);
         }
+        sessions::pending(&tx, owner, d)?;
         prepare(&tx, owner, d, &prompt, expected, None)?;
         finish(&tx, owner, d, expected, None, out)?;
         let result = read(&tx, owner, &d.space, &d.id)?;

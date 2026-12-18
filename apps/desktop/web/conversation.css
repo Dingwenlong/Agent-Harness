@@ -1,0 +1,48 @@
+.goal-turn{display:flex;flex-direction:column;align-items:flex-end;margin:20px 0 12px}
+.goal-message{position:relative;max-width:88%;padding-bottom:34px}
+.goal-body{padding:12px 17px;background:var(--hover);border-radius:20px 20px 6px 20px;line-height:1.7;font-size:var(--read-body);overflow-wrap:anywhere;white-space:pre-wrap;color:var(--ink)}
+.shell .goal-pen,.shell .goal-editor button{height:29px;width:29px;border-radius:8px;padding:0;color:var(--muted);display:grid;place-items:center}
+.shell .goal-pen{position:absolute;right:0;bottom:1px;opacity:0;pointer-events:none}
+.goal-message:hover .goal-pen,.goal-pen:focus-visible{opacity:1;pointer-events:auto}
+@media (hover:none){.shell .goal-pen{opacity:1;pointer-events:auto}}
+.shell .goal-pen:hover,.shell .goal-editor button:hover{color:var(--ink);background:var(--sheet)}
+.goal-editor{width:min(88%,710px);padding:12px 13px 10px 17px;box-shadow:0 0 0 1px var(--primary);white-space:normal}
+.goal-editor textarea{display:block;color:inherit;background:none;border:0;outline:0;font:inherit;resize:none;width:100%;max-height:32vh;min-height:2em;padding:0}
+.goal-editor .row{gap:6px;margin-top:7px}
+.shell .goal-editor .goal-check{border-radius:50%;background:var(--primary);color:var(--paper)}
+.goal-editor small{color:var(--muted)}
+.ct-home.single-home{padding-top:clamp(72px,calc(37vh - 130px),290px);max-width:816px}
+.single-home .ct-hero{margin-bottom:34px;gap:20px}
+.ct-start:has(.unified){overflow:visible;min-height:0}
+.unified{position:relative;z-index:1}
+.unified .ct-tools{margin-top:9px;flex-wrap:nowrap}
+.unified .ct-tools button{font-weight:400;min-width:0}
+.unified .ct-send{flex:none;padding:0;display:grid;place-items:center}
+.unified .choice{position:relative;min-width:0}
+.unified .choice>button{padding-inline:7px;max-width:100%}
+.unified .choice svg{flex:none}
+.unified .add-source{padding-inline:7px}
+.unified .choice-menu{position:absolute;top:calc(100% + 6px);left:0;min-width:236px;max-height:min(32vh,320px);max-width:310px;overflow:auto;padding:6px;background:var(--paper);border:1px solid var(--edge);border-radius:13px;box-shadow:0 10px 32px #0002}
+.unified .choice-menu button{display:flex;justify-content:flex-start;text-align:left;width:100%;padding:9px 10px;height:auto;gap:8px;line-height:1.5;color:var(--secondary)}
+.unified .choice-menu button[aria-pressed=true]{color:var(--primary);background:var(--tint)}
+.unified .choice-menu small{display:block;color:var(--muted);font-size:12px}
+.unified .model-choices{left:auto;right:0;width:275px}
+.unified .choice-menu .project-choose{color:var(--muted);font-size:12px;border-bottom:1px solid var(--stroke);border-radius:0}
+.turn-page{display:flex;flex-direction:column;flex:1;max-width:856px;width:100%;min-width:0;padding:20px 28px;margin:0 auto}
+.turn-scroll{overflow:auto;flex:1;min-height:0;padding:0 5px 16px}
+.turn-scroll p{line-height:1.8;color:var(--secondary);font-size:var(--read-body);white-space:pre-wrap;overflow-wrap:anywhere}
+.turn-page .choice-menu{top:auto;bottom:calc(100% + 8px)}
+.turn-page .ct-composer textarea{height:64px}
+.turn-page .ct-tools{margin-top:0}
+.shell .turn-scroll .row{flex-wrap:wrap;gap:10px;margin:14px 0}
+.turn-page .ct-sender{margin-block:8px}
+.turn-page .ct-sender img{width:24px}
+.unified-center .ct-line{padding-block:13px;width:100%;height:auto;min-height:57px}
+.unified-center .ct-line:hover{background:var(--hover)}
+.unified-center .ct-status,.unified-center time{flex:none}
+.unified-center .ct-line>small{max-width:25%}
+.unified-center .filters{flex-wrap:wrap;gap:6px}
+.shell .unified-center .filters button{font-weight:400}
+.shell .unified-center .filters select{background:var(--paper);color:var(--secondary);padding:4px 8px;border:1px solid var(--edge);border-radius:8px;max-width:200px}
+@media(max-height:760px){.single-home .choice-menu{top:auto;bottom:calc(100% + 6px)}.ct-home.single-home{padding-top:clamp(20px,14vh,100px)}}
+@media(max-width:880px){.turn-page{padding-inline:16px}.ct-home.single-home{padding-inline:16px}.unified .ct-cut{max-width:108px}}

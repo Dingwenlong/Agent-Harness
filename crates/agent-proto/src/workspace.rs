@@ -226,6 +226,10 @@ pub enum Command {
         task: ChiefTask,
         targets: Vec<EditRange>,
     },
+    ChiefHold {
+        key: String,
+        paused: bool,
+    },
     ChiefCancel {
         key: String,
     },

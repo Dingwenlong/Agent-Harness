@@ -39,7 +39,13 @@ export class ProjectLoop {
   private readonly abort=new AbortController()
   private view:LoopProgress={stage:"authorizing",facts:[]}
   constructor(readonly id:string,readonly space:string){}
-  status(){return this.view}
+  private editing=false
+  status(){return this.editing&&!this.abort.signal.aborted?{...this.view,stage:"paused" as const}:this.view}
+  hold(paused:boolean){
+    if(this.abort.signal.aborted||this.view.stage==="saving"||this.view.stage==="authorizing")return false
+    this.editing=paused
+    return true
+  }
   stop(reason="ERR_LOOP_STOPPED"){
     if(this.view.stage==="saving"||this.abort.signal.aborted)return false
     this.view={...this.view,stage:"stopping"}
@@ -61,7 +67,7 @@ export class ProjectLoop {
     const resume=async()=>{
       check()
       const current=this.view
-      while(!foreground()){
+      while(this.editing||!foreground()){
         this.view={...current,stage:"paused"}
         await delay(200)
         check()
@@ -117,12 +123,11 @@ export class ProjectLoop {
           }finally{
             if(signal.aborted)await rpc("text.stop",{id:call.id}).catch(()=>{})
           }
-          check()
+          await resume()
           if(result?.status==="failed")throw result.error||"ERR_LOOP_MODEL"
           const action:Choice=result?.action
           ensure(result?.status==="done"&&current.allowed.includes(action))
           if(action==="stop"){declined=true;return null}
-          await resume()
           if(action==="finish"){
             ensure(current.facts.at(-1)?.action==="verify")
             this.view={stage:"saving",facts:current.facts}

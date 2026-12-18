@@ -22,6 +22,8 @@ struct Source {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Draft {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<i64>,
     id: String,
     space: String,
     session: String,
@@ -53,6 +55,27 @@ enum Request {
     Open { owner: String, create: bool },
     #[serde(rename = "space.list")]
     List {},
+    #[serde(rename = "session.list")]
+    Sessions {
+        space: Option<String>,
+        archived: bool,
+        before: Option<i64>,
+    },
+    #[serde(rename = "session.open")]
+    ReadSession {
+        space: String,
+        id: String,
+        before: Option<i64>,
+    },
+    #[serde(rename = "session.save")]
+    SaveSession { input: store::SessionWrite },
+    #[serde(rename = "session.archive")]
+    Archive {
+        space: String,
+        id: String,
+        generation: i64,
+        archived: bool,
+    },
     #[serde(rename = "task.files")]
     Files {},
     #[serde(rename = "space.create")]
@@ -124,6 +147,19 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
     let db = db.as_mut().ok_or("ERR_SCOPE_INVALID")?;
     match r {
         List {} => db.list(),
+        Sessions {
+            space,
+            archived,
+            before,
+        } => db.sessions(space.as_deref(), archived, before),
+        ReadSession { space, id, before } => db.open_session(&space, &id, before),
+        SaveSession { input } => db.write_session(input),
+        Archive {
+            space,
+            id,
+            generation,
+            archived,
+        } => db.archive(&space, &id, generation, archived),
         Files {} => db.files(),
         Create { id, name } if hex(&id, 32) => db.create_space(&id, &name),
         Preview { draft } if valid(&draft) => db.preview(&draft),

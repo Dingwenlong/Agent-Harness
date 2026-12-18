@@ -74,6 +74,7 @@ impl Plan {
             _ => "coding",
         };
         Draft {
+            generation: None,
             id: self.id.clone(),
             space: self.space.clone(),
             session: session(owner, &self.space),

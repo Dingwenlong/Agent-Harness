@@ -53,7 +53,6 @@ async function session(expected,test){
       await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
       await page.waitForFunction(()=>document.hasFocus())
     }
-    if(await page.evaluate(()=>!!window.harness.projects))await button(page,"画布工作台").click()
     await page.getByLabel("任务目标").waitFor()
     assert((await state()).modelsReady,"Use a package with both real local models")
     const panel=page.getByRole("region",{name:"多步工具"})
@@ -120,7 +119,6 @@ try{
     },{board:boards[0].id,input,title})
     assert.equal((await state()).mode_tasks.length,0)
     await page.reload()
-    if(await page.evaluate(()=>!!window.harness.projects))await button(page,"画布工作台").click()
     await button(page,"打开任务 · "+title).click()
     await button(panel,"让模型规划下一步").click()
     assert.equal(await panel.getByLabel("规划目标").inputValue(),goal)

@@ -46,6 +46,13 @@ v2.3 的 [002-review.sql](../../../crates/agent-storage/migrations/002-review.sq
 
 `sessions` 绑定空间和会话权限上限。`messages.body_json` 保存输入或输出，`plan_json` 保存完整有序调用数组。`context_compactions` 绑定原消息序号区间和上下文摘要，`session_summaries` 保存可失效的摘要。读缓存时再校验来源。撤销、权限或隐私变化后标记相关行的 `invalidated_at_ms` 并停止复用旧缓存。
 
+**v2.9 多会话与交付演进。** [统一任务契约](../v2.9/task-space.md) 在现有 Space 和 TaskKey 上增加逻辑关联。以下为迁移约束，本文不分配新的库版本，也不改动初始化 DDL。
+
+- [项目预览库](../../../crates/agent-daemon/src/local_tasks/store/tasks.sql) 的 `local_session` 索引限制每项目一个会话。迁移先验证首会话绑定，再分别提供每项目一行的项目查询与按会话键分页的会话查询。不得仅移除索引而保留会复制项目行的连接。只读旧库或未迁移库保持原约束，不能把首会话兼作所有新会话的身份。
+- 新任务列表直接从已授权任务集起查。交付、消息、验收和画布关联独立查询或按任务键聚合。旧 `local_entries` 只读已完成且满足首版消息和成果约束的记录，不能据其判断新任务是否存在。无成果任务、受阻任务和新版本不得漏计。
+- 保存消息版本与触发关系、暂停代次、任务尝试、步骤回执及成果版本来源。复用 `deliverables` 不可变版本语义，按任务修订核验引用，保留内容驻留。核心事务写入交付和可选回填待办，布局及插入回执由视图库在独立事务中提交。
+- 项目预览库、Studio、个人模型库和审查库分别核验类型、主体、版本及结构。按[迁移边界](../v2.9/workspace-contracts.md#61-核心记录与-studio)在可恢复副本验证。跨库只按唯一映射交接，保留原始事件和未决动作。已有新写入时禁止用旧快照覆盖。
+
 新任务使用 `(owner_id,space_id,task_id)`。根行的 `root_space_id,root_task_id` 指向自身，父列均为空。子行携带真实父工作线和父任务 ID，继承该父记录的根身份。先插父再插子，仅同一 owner 内已授权的派单可跨工作线。父子关系不授予原文访问。入口提交校验 `submit_hash`。重用任务身份时摘要、请求范围及来源必须一致。
 
 [任务契约](task.md) 中的 `TaskAcceptance` 和 `OutcomeEvaluation` 分别对应 `acceptance_json` 与 `evaluation_json`。`ExecutionEvidence` 按提交顺序追加到 `evidence_json` 数组。保存证据时固定对象字段顺序，已有元素保留原始 JSON 值。按 `evidence_id` 排重，禁止拿新内容覆盖旧 ID。DDL 检查数组前缀、修订与外层字段是否一致。Kernel 还需验证每条条件、原始清单、证据归属、内容摘要和验证结果。

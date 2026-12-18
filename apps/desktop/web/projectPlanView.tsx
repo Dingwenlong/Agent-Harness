@@ -1,5 +1,6 @@
-import React, {useEffect, useState} from "react"
+import React, {useEffect, useRef, useState} from "react"
 import {ArrowLeft, ArrowRight, ArrowUpDown, CheckCircle2, FileText, Paperclip, ShieldCheck, Sparkles, Square, X} from "lucide-react"
+import {GoalBubble} from "./conversation"
 import {parseProjectPlan} from "../projectPlan"
 import {localLabels, projectTools, type LoopProgress, type PlanRow, type ProjectSource, type TaskDetail, type ToolFact} from "../projectTasks"
 
@@ -31,11 +32,12 @@ function statistics(f:ToolFact,checklist:boolean){
   }
 }
 
-function Running({plan}:{plan:PlanRow}){
+function Running({plan,replace}:{plan:PlanRow;replace:(text:string)=>Promise<void>}){
   const api=window.harness.projects
   const [state,set]=useState<LoopProgress>({stage:"authorizing",facts:[]})
   const [error,fail]=useState(false)
   const {id,space}=plan
+  const [editing,setEditing]=useState(false)
   useEffect(()=>{
     let live=true, timer:ReturnType<typeof setTimeout>
     async function update(){
@@ -51,11 +53,16 @@ function Running({plan}:{plan:PlanRow}){
   const message={
     authorizing:"等待本次授权", planning:"ChatGPT 正在选择下一步",
     executing:state.tool?projectTools[state.tool]:"执行本机工具",
-    paused:"已暂停，返回当前窗口后继续",saving:"正在保存待验收成果",stopping:"正在停止执行",
+    paused:editing?"已暂停，等待修改":"已暂停，返回当前窗口后继续",saving:"正在保存待验收成果",stopping:"正在停止执行",
   }[state.stage]
   return <section className="ct-start"><article className="project-plan">
     <p className="row project-plan-origin"><Sparkles size={16}/>ChatGPT · 多步自主执行</p>
-    <h1>{plan.title}</h1>
+    <GoalBubble text={plan.goal} busy={state.stage==="authorizing"||state.stage==="saving"||state.stage==="stopping"}
+      pause={async paused=>{
+        if(!await api.holdLoop({id,space},paused))throw Error("当前步骤无法暂停，请等待状态更新。")
+        setEditing(paused)
+      }} apply={replace}/>
+    {editing&&<p className="ct-note">提交修改会停止旧计划。新目标需要在独立窗口中重新规划和授权，已发送的请求仍可能消耗额度。</p>}
     <div className="project-plan-body">
       {state.facts.map(f=><div className="row project-fact" key={f.action}>
         <CheckCircle2 size={16}/><strong>{projectTools[f.action]}</strong><span className="grow"/>
@@ -68,15 +75,15 @@ function Running({plan}:{plan:PlanRow}){
     </div>
     <div className="row project-plan-footer">
       <span>限时 10 分钟 · 停止后不会重跑，已发出的请求可能消耗额度</span><span className="grow"/>
-      <button className="outline" disabled={state.stage==="saving"||state.stage==="stopping"}
+      <button className="outline" disabled={editing||state.stage==="saving"||state.stage==="stopping"}
         onClick={()=>void api.stopLoop({id,space}).then(ok=>{if(!ok)fail(true)}).catch(()=>fail(true))}><Square size={14}/>停止执行</button>
     </div>
   </article></section>
 }
 
-export function ProjectPlanView({plan,back,run,refresh,delivered,busy}:{
+export function ProjectPlanView({plan,back,run,refresh,delivered,busy,revise}:{
   plan:PlanRow;back:()=>void;run:(fn:()=>Promise<void>)=>Promise<void>;busy:boolean
-  refresh:()=>Promise<void>;delivered:(task:TaskDetail)=>void
+  revise:(text:string)=>void;refresh:()=>Promise<void>;delivered:(task:TaskDetail)=>void
 }){
   const api=window.harness.projects
   const ref={id:plan.id,space:plan.space}
@@ -85,6 +92,14 @@ export function ProjectPlanView({plan,back,run,refresh,delivered,busy}:{
   const [cancelled,setCancelled]=useState(false)
   const [multi,setMulti]=useState(false)
   const [running,setRunning]=useState(false)
+  const replacement=useRef<string|undefined>(undefined)
+  const replace=async(text:string)=>{
+    replacement.current=text
+    if(!await api.stopLoop(ref).catch(()=>false)){
+      replacement.current=undefined
+      throw Error("无法确认旧计划停止，未发送新目标。")
+    }
+  }
   const switchMode=(next:boolean)=>{
     if(multi===next)return
     setMulti(next);setSources([]);setCancelled(false)
@@ -100,17 +115,25 @@ export function ProjectPlanView({plan,back,run,refresh,delivered,busy}:{
     setSources([...sources,...added])
   })
   const submit=()=>run(async()=>{
+    replacement.current=undefined
     setCancelled(false)
     try{
       setRunning(multi)
       const task=await (multi?api.runLoop(ref,sources):api.runPlan(ref,sources))
-      if(!task){setCancelled(true);return}
+      if(!task){
+        if(replacement.current){
+          const old=(await api.list()).plans.find(p=>p.id===ref.id&&p.space===ref.space)
+          if(!old?.blocked||old.delivered||old.interruption!=="cancelled")throw Error("原计划状态待核对，未重新发起请求。")
+          revise(replacement.current)
+        }else setCancelled(true)
+        return
+      }
       delivered(task)
     }finally{
       try{await refresh()}finally{setRunning(false)}
     }
   })
-  if(running)return <Running plan={plan}/>
+  if(running)return <Running plan={plan} replace={replace}/>
   return <section className="ct-start">
     <article className="project-plan" inert={busy}>
       <div className="row spread">
@@ -119,7 +142,7 @@ export function ProjectPlanView({plan,back,run,refresh,delivered,busy}:{
       </div>
       <p className="row project-plan-origin"><Sparkles size={16}/>ChatGPT 规划</p>
       <h1>{plan.title}</h1>
-      <p className="project-plan-goal">{plan.goal}</p>
+      <GoalBubble text={plan.goal} apply={revise}/>
       {!plan.blocked&&<>
         <div className="row project-actions project-mode" role="group" aria-label="执行方式">
           <button aria-pressed={!multi} onClick={()=>switchMode(false)}>本机单步执行</button>
