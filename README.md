@@ -1,5 +1,7 @@
 # Centaurus
 
+**[Windows 多步工具预览 v2.9.0-preview.9](docs/v2/v2.9/tool-loop-preview.md)** · 在「画布工作台 → 任务中心」打开已验收的资料检查或报告，点「让模型规划下一步」。本机模型根据每步结果选择获准的工具，保存报告前单独确认。
+
 **[Windows 本机任务预览 v2.9.0-preview.8](docs/v2/v2.9/project-tasks-preview.md)** · 首页点「填入示例」→「预览并执行」→「确认执行」，核对生成的清单后点「验收通过」。也可选文件生成资料覆盖报告、静态检查源码或对比两版生成补丁。全程无需画布或模型账号。
 
 **[v2.9 候选架构](docs/v2/architecture-v2.9.md)** · 从首页直接发起任务，按项目（Space）管理工作，按需创建画布。参见[任务与项目契约](docs/v2/v2.9/task-space.md)和[无画布验收场景](docs/v2/v2.9/acceptance.md#项目与任务)。

@@ -3,6 +3,7 @@
 mod coding;
 mod inference;
 mod packs;
+mod planning;
 mod process_guard;
 mod project;
 mod sandbox;
@@ -291,6 +292,7 @@ pub struct Chief {
     path: PathBuf,
     packs: packs::Packs,
     worker: Option<Worker>,
+    selector: Option<planning::Selector>,
 }
 impl Chief {
     pub fn new(path: &Path, source: workspace::ModelSource) -> Result<Self> {
@@ -298,10 +300,11 @@ impl Chief {
             path: path.into(),
             packs: packs::Packs::new(path, source)?,
             worker: None,
+            selector: None,
         })
     }
     pub fn model_select(&mut self, db: &mut Studio, source: workspace::ModelSource) -> Result<()> {
-        if self.worker.is_some() {
+        if self.worker.is_some() || self.choosing() {
             return Err(Error::Stale);
         }
         self.packs.select(db, source)
@@ -316,7 +319,7 @@ impl Chief {
         let base = self.packs.active().ok_or(Error::Denied)?;
         let guard = self.packs.guard();
         self.reap(studio)?;
-        if self.worker.as_ref().is_some_and(|w| w.key != t.key) {
+        if self.choosing() || self.worker.as_ref().is_some_and(|w| w.key != t.key) {
             return Err(Error::Stale);
         }
         let frozen = match mode {

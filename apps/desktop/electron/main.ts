@@ -12,6 +12,7 @@ import { registerModels } from "./modelPack"
 import { registerPersonal } from "./personal"
 import { reservedPlanKey } from "./planGate"
 import { createRoundGate } from "./roundGate"
+import { createToolLoop } from "./toolLoop"
 import { captionHeight } from "./textHost"
 import { registerIndex } from "./indexHost"
 import { registerProjectTasks } from "./projectTasks"
@@ -159,17 +160,30 @@ async function open() {
   }
   registerProjectTasks(win, handle, connect)
   registerPersonal(win, handle, send, ()=>appearance)
+  const workFocused=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()&&!win.contentView.children.length
+  const loop=createToolLoop(send,async(message,detail)=>{
+    const save=message==="将这份报告保存为待验收任务？"
+    const {response}=await dialog.showMessageBox(win,{
+      type:"question",title:save?"Centaurus · 保存工具报告":"Centaurus · 本机工具规划",
+      message,detail,buttons:["取消",save?"保存这一次":"允许本次规划"],defaultId:0,cancelId:0,noLink:true,
+    })
+    return response===1
+  },workFocused)
+  handle("tool-loop-start",value=>loop.start(value))
+  handle("tool-loop-status",value=>loop.status(value))
+  handle("tool-loop-stop",value=>loop.stop(value))
   const rounds=createRoundGate(send,async(message,detail)=>{
     const {response}=await dialog.showMessageBox(win,{
       type:"question",title:"Centaurus · 授权本机迭代",message,detail,
       buttons:["取消","启动本机迭代"],defaultId:0,cancelId:0,noLink:true,
     })
     return response===1
-  },()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()&&!win.contentView.children.length)
+  },workFocused)
   handle("work-rounds-start", value=>rounds.start(value))
-  win.webContents.on("did-start-navigation",(_event,_url,_same,main)=>{if(main)rounds.reset()})
-  win.webContents.on("render-process-gone",rounds.reset)
-  win.on("closed",rounds.reset)
+  const resetLocal=()=>{rounds.reset();loop.reset()}
+  win.webContents.on("did-start-navigation",(_event,_url,_same,main)=>{if(main)resetLocal()})
+  win.webContents.on("render-process-gone",resetLocal)
+  win.on("closed",resetLocal)
   registerIndex(win, handle, send)
   registerModels(win, handle, send)
   registerPortable(win,handle,send)

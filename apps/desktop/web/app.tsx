@@ -1110,7 +1110,7 @@ function Studio({entry,leave,appearance}:{
           {view==="detail" && (detail?
             <TaskDetail key={detailKey} row={detail} state={state} show={show} decide={decide}
               decideMode={decideMode} busy={busy} back={()=>go("tasks")}
-              startRounds={startRounds} openRound={openRow}
+              startRounds={startRounds} openRound={openRow} refresh={()=>safely(()=>commit({op:"state"}))}
               roundMessage={roundNote?.key===detail.key?roundNote.text:""}
               suggestion={stepHint?.key===detail.key?stepHint.text:undefined}
               stop={r=>safely(()=>commit({op:"chief_cancel",key:r.task.key}))}/>

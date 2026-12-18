@@ -11,6 +11,7 @@ import { clean, isImage, Picture } from "./board"
 import { ModeDecisions, ModeEvidence, PatchViewer, type ModeDecision } from "./taskModes"
 import { invalidRoundJobs, roundSource, parentSource, findFollowup, roundTitle, type RoundRequest } from "../rounds"
 import { RoundPanel } from "./rounds"
+import { ToolLoopPanel } from "./toolLoop"
 import { RunCard, RunDetails, isActive, stage } from "./writing"
 import { Citations } from "./knowledge"
 import mark from "./centaurus.svg"
@@ -312,7 +313,8 @@ export function Home({ state, board, boards, mode, draft, busy, rows, running, o
 }
 
 export function TaskDetail({ row, state, show, busy, decide, decideMode, stop, back,
-  startRounds, openRound, roundMessage, suggestion }: {
+  startRounds, openRound, roundMessage, suggestion, refresh }: {
+  refresh:()=>Promise<unknown>
   startRounds:(request:RoundRequest)=>void; openRound:(key:string)=>void
   roundMessage:string; suggestion?:string
   row: Row; state: Snapshot; show:(a:Asset)=>void; busy:boolean
@@ -390,6 +392,8 @@ export function TaskDetail({ row, state, show, busy, decide, decideMode, stop, b
             onClick={()=>decide(job,true)}>{asset?"验收通过":"完成待办"}</button>
         </>}
       </div>
+      {source?.accepted&&!task?.key.startsWith("wp3-")&&
+        <ToolLoopPanel source={source} state={state} busy={busy||failed} open={openRound} refresh={refresh}/>}
       {source&&(row.pending||source.accepted||findFollowup(state,source))&&
         <RoundPanel state={state} source={source} busy={busy||failed||(text&&body===undefined)}
           start={startRounds} open={openRound} suggestion={suggestion} message={roundMessage}/>}

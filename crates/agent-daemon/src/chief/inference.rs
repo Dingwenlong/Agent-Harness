@@ -106,120 +106,142 @@ impl Local<'_> {
         n: u32,
         format: Option<String>,
     ) -> Result<String> {
-        let weights = match ticket.model.model.as_str() {
-            HIGH => BIG,
-            LOW => SMALL,
-            _ => return Err(Error::Denied),
-        };
-        // Exactly one input line. Prevent embedded chat control tokens in untrusted documents.
-        let prompt = payload
-            .to_string()
-            .replace("<|", "< |")
-            .replace('\u{1a}', " ");
-        if prompt.len() + system.len() + n as usize > 15500 {
-            return Err(Error::Budget);
-        }
-        if self.stop.load(Ordering::Acquire) {
-            return Err(Error::Denied);
-        }
-        packs::check_directory(&self.base)?;
-        let mut cmd = Command::new(self.base.join(ENGINE));
-        cmd.current_dir(&self.base).env_clear();
-        for k in [
-            "SystemRoot",
-            "WINDIR",
-            "TEMP",
-            "TMP",
-            "NUMBER_OF_PROCESSORS",
-        ] {
-            if let Some(v) = std::env::var_os(k) {
-                cmd.env(k, v);
-            }
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000);
-        }
-        cmd.args([
-            "-m",
-            weights,
-            "-cnv",
-            "-st",
-            "--offline",
-            "--no-display-prompt",
-            "--no-warmup",
-            "--simple-io",
-            "--no-escape",
-            "--no-context-shift",
-            "--color",
-            "off",
-            "--temp",
-            "0",
-            "-t",
-            "4",
-            "-c",
-            "16384",
-            "-n",
-            // In single-turn interactive mode the input also consumes the prediction limit.
-            &(prompt.len() + n as usize).to_string(),
-            "-sys",
+        generate_local(
+            &self.base,
+            &self.stop,
+            &ticket.model.model,
             system,
-        ]);
-        if let Some(g) = format {
-            cmd.arg("--grammar").arg(g);
+            payload,
+            n,
+            format,
+        )
+    }
+}
+
+// Both the bounded step selector and the review loop use the same pinned
+// engines, one-line framing, OS process guard and cancellation checks.
+pub(super) fn generate_local(
+    base: &Path,
+    stop: &AtomicBool,
+    model: &str,
+    system: &str,
+    payload: Value,
+    n: u32,
+    format: Option<String>,
+) -> Result<String> {
+    let weights = match model {
+        HIGH => BIG,
+        LOW => SMALL,
+        _ => return Err(Error::Denied),
+    };
+    // Exactly one input line. Prevent embedded chat control tokens in untrusted documents.
+    let prompt = payload
+        .to_string()
+        .replace("<|", "< |")
+        .replace('\u{1a}', " ");
+    if prompt.len() + system.len() + n as usize > 15500 {
+        return Err(Error::Budget);
+    }
+    if stop.load(Ordering::Acquire) {
+        return Err(Error::Denied);
+    }
+    packs::check_directory(base)?;
+    let mut cmd = Command::new(base.join(ENGINE));
+    cmd.current_dir(base).env_clear();
+    for k in [
+        "SystemRoot",
+        "WINDIR",
+        "TEMP",
+        "TMP",
+        "NUMBER_OF_PROCESSORS",
+    ] {
+        if let Some(v) = std::env::var_os(k) {
+            cmd.env(k, v);
         }
-        let mut child = cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| Error::Storage("engine".into()))?;
-        let _guard = process_guard::attach(&mut child)?;
-        let mut stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let writer = thread::spawn(move || writeln!(stdin, "{prompt}"));
-        let reader = thread::spawn(move || {
-            let mut text = String::new();
-            stdout.take(65536).read_to_string(&mut text).map(|_| text)
-        });
-        let began = Instant::now();
-        let status = loop {
-            if self.stop.load(Ordering::Acquire) || began.elapsed() > Duration::from_secs(150) {
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd.args([
+        "-m",
+        weights,
+        "-cnv",
+        "-st",
+        "--offline",
+        "--no-display-prompt",
+        "--no-warmup",
+        "--simple-io",
+        "--no-escape",
+        "--no-context-shift",
+        "--color",
+        "off",
+        "--temp",
+        "0",
+        "-t",
+        "4",
+        "-c",
+        "16384",
+        "-n",
+        // In single-turn interactive mode the input also consumes the prediction limit.
+        &(prompt.len() + n as usize).to_string(),
+        "-sys",
+        system,
+    ]);
+    if let Some(g) = format {
+        cmd.arg("--grammar").arg(g);
+    }
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| Error::Storage("engine".into()))?;
+    let _guard = process_guard::attach(&mut child)?;
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let writer = thread::spawn(move || writeln!(stdin, "{prompt}"));
+    let reader = thread::spawn(move || {
+        let mut text = String::new();
+        stdout.take(65536).read_to_string(&mut text).map(|_| text)
+    });
+    let began = Instant::now();
+    let status = loop {
+        if stop.load(Ordering::Acquire) || began.elapsed() > Duration::from_secs(150) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break Err(Error::Budget);
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
+            Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                break Err(Error::Budget);
+                break Err(Error::Invalid);
             }
-            match child.try_wait() {
-                Ok(Some(status)) => break Ok(status),
-                Ok(None) => thread::sleep(Duration::from_millis(50)),
-                Err(_) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break Err(Error::Invalid);
-                }
-            }
-        };
-        let wrote = writer.join();
-        let output = reader.join();
-        if !status?.success() || !matches!(wrote, Ok(Ok(()))) {
-            return Err(Error::Storage("engine".into()));
         }
-        let text = output
-            .map_err(|_| Error::Invalid)?
-            .map_err(|_| Error::Invalid)?;
-        // A length stop, crash or invalid UTF-8 must not be mistaken for a complete draft.
-        let raw = text
-            .trim()
-            .strip_prefix('>')
-            .and_then(|s| s.strip_suffix("[end of text]"))
-            .ok_or(Error::Invalid)?
-            .trim();
-        if raw.is_empty() || raw.contains("[end of text]") {
-            return Err(Error::Invalid);
-        }
-        Ok(raw.into())
+    };
+    let wrote = writer.join();
+    let output = reader.join();
+    if !status?.success() || !matches!(wrote, Ok(Ok(()))) {
+        return Err(Error::Storage("engine".into()));
     }
+    let text = output
+        .map_err(|_| Error::Invalid)?
+        .map_err(|_| Error::Invalid)?;
+    // A length stop, crash or invalid UTF-8 must not be mistaken for a complete draft.
+    let raw = text
+        .trim()
+        .strip_prefix('>')
+        .and_then(|s| s.strip_suffix("[end of text]"))
+        .ok_or(Error::Invalid)?
+        .trim();
+    if raw.is_empty() || raw.contains("[end of text]") {
+        return Err(Error::Invalid);
+    }
+    Ok(raw.into())
 }
 
 impl Host for Local<'_> {

@@ -107,9 +107,31 @@ fn no_arguments<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> 
     Ok(())
 }
 
+// Only a proposed action crosses back to the main process. No tool arguments,
+// file access, automatic dispatch or provider selection in this protocol.
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkAction {
+    Dedupe,
+    Measure,
+    Preview,
+    Save,
+    Stop,
+}
+
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    WorkStepStart {
+        key: String,
+        goal: String,
+        facts: Vec<String>,
+        allowed: Vec<WorkAction>,
+    },
+    WorkStepPoll {
+        key: String,
+        cancel: bool,
+    },
     PortableList {
         board: i64,
     },

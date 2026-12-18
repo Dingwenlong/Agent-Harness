@@ -282,11 +282,15 @@ export type WorkAppearance = {theme:"light"|"dark"; size:"compact"|"standard"|"l
 export type WorkSurface = "work" | "history"
 import type { PlanOffer, PlanResult, PlanSelection } from "./workPlan"
 export type WorkExit = {status:"setup"|"unavailable"} | {status:"closed"; asset?:number; offer?:PlanOffer}
+import type { LoopRequest, LoopRef, LoopView } from "./toolLoop"
 export type Desktop = {
   projects: import("./projectTasks").ProjectAPI
   setCaptionTheme: (theme: WorkAppearance["theme"],size:WorkAppearance["size"]) => Promise<void>
   openText: ()=>Promise<boolean>
   openWork: (surface:WorkSurface)=>Promise<WorkExit>
+  loopStart:(request:LoopRequest)=>Promise<LoopView>
+  loopStatus:(source:LoopRef)=>Promise<LoopView>
+  loopStop:(source:LoopRef)=>Promise<LoopView>
   startRounds:(request:import("./rounds").RoundRequest)=>Promise<import("./rounds").RoundResult>
   runWorkPlan:(selection:PlanSelection)=>Promise<PlanResult>
   personal: (action:PersonalAction, revision?:number, flow?:string)=>Promise<PersonalView>

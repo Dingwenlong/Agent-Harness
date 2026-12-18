@@ -20,7 +20,7 @@ const prefix="wp1_"
 export function reservedPlanKey(cmd:unknown){
   if(!cmd||typeof cmd!=="object")return false
   const c=cmd as Record<string,any>
-  return [c.key,c.draft?.key,c.task?.key].some(k=>k!==undefined&&(typeof k!=="string"||k.startsWith(prefix)||
+  return [c.key,c.draft?.key,c.task?.key].some(k=>k!==undefined&&(typeof k!=="string"||k.startsWith(prefix)||k.startsWith("wp3-")||
     (k.startsWith("wp2-")&&c.op!=="chief_cancel")))
 }
 

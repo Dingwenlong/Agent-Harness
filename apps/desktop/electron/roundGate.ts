@@ -28,13 +28,7 @@ function valid(v:unknown):v is RoundRequest{
       Array.from(s).length<=Math.min(36,p.max_chars))
 }
 
-// No renderer-supplied prompt context, source list, tool name or cloud route.
-// The model sees bounded, recomputed facts; markup in a tool output cannot
-// become a system instruction or a request to run another tool.
-export function createRoundGate(studio:WorkspaceSend,confirm:(message:string,detail:string)=>Promise<boolean>,
-  focused:()=>boolean){
-  let inFlight=false,generation=0
-  const state=()=>studio<Snapshot>({op:"state"})
+export function sourceEvidence(studio:WorkspaceSend){
   async function read(asset:Asset){
     ensure(digest(asset.hash))
     const {data}=await studio<{data:string}>({op:"read",id:asset.id})
@@ -76,6 +70,17 @@ export function createRoundGate(studio:WorkspaceSend,confirm:(message:string,det
     return {board,selected,files,rules,feedback,proof,hash:output.hash}
   }
 
+  return {read,evidence}
+}
+
+// No renderer-supplied prompt context, source list, tool name or cloud route.
+// The model sees bounded, recomputed facts; markup in a tool output cannot
+// become a system instruction or a request to run another tool.
+export function createRoundGate(studio:WorkspaceSend,confirm:(message:string,detail:string)=>Promise<boolean>,
+  focused:()=>boolean){
+  let inFlight=false,generation=0
+  const state=()=>studio<Snapshot>({op:"state"})
+  const {read,evidence}=sourceEvidence(studio)
   async function prepare(s:Snapshot,src:RoundSource,p:RoundRequest){
     ensure(s.modelsReady&&!s.modelPack?.blocked,"unavailable")
     ensure(!s.runs.some(r=>r.state==="running"||r.state==="stopping"),"busy")

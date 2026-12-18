@@ -60,6 +60,12 @@ pub fn serve(path: &Path) -> Result<()> {
                     return db.portable(cmd);
                 }
                 let request = match cmd {
+                    Command::WorkStepStart { key, goal, facts, allowed } => {
+                        return chief.choose(key, goal, facts, allowed);
+                    }
+                    Command::WorkStepPoll { key, cancel } => {
+                        return chief.poll_choice(&key, cancel);
+                    }
                     Command::ChiefProgress { key, known } => {
                         let mut delta = db.chief_delta(&key, known.as_deref())?;
                         if delta["run"]["state"] == "failed" {
