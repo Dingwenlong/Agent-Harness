@@ -101,7 +101,7 @@ function ProjectPreview({plan,answer}:{plan:ProjectPlan;answer:string}){
       <li>{plan.action==="patch"?"生成差异补丁，保留原件":
         plan.action==="review"?"检查合并冲突、TODO、FIXME 和行尾格式":"核对资料覆盖情况，每份最多摘录前 320 个字符"}</li>
     </ol>}
-    <small>{embedded?"采纳并保存后，在个人项目中单独确认执行。":"可返回个人项目，通过 ChatGPT 任务记录保存已采纳的计划。"}本机文件和执行结果不会发送给 ChatGPT。</small>
+    <small>{embedded?"采纳并保存后，在个人项目中单独确认执行。":"可返回个人项目，通过 ChatGPT 任务记录保存已采纳的计划。"}默认仅在本机执行。另行授权多步执行时，会再次发送目标和步骤统计，文件与成果正文留在本机。</small>
     <details className="plan-raw"><summary>查看模型原文</summary><pre>{answer}</pre></details>
   </section>
 }
@@ -334,7 +334,7 @@ function TextWork(){
             <button disabled={!!busy} aria-pressed={planning} onClick={()=>setPlanning(true)}>规划任务</button>
           </div>:<small>WORK &nbsp; / &nbsp; 个人文本任务</small>}
           <h1>{project||planning?"想让 ChatGPT 规划什么任务？":"这次想让 ChatGPT 做什么？"}</h1>
-          <p>{project?"ChatGPT 会根据你的目标建议一种本机工具。只发送规划说明、下方目标和固定指令。文件选择和工具执行留在本机。":
+          <p>{project?"ChatGPT 会根据目标建议一种本机工具。本次只发送规划说明、下方目标和固定指令。保存计划后，可选择单步执行或授权 AI 根据每步结果继续。":
             planning?"只发送规划说明、下方目标和固定指令。工具结果、资料、知识和验收条件留在本机。":
             embedded?"只发送下方正文和固定指令。画布资料、知识与验收条件均留在本机。":"只发送你在这里输入的文字和固定指令。"}请勿粘贴仅限本机的内容。</p>
           {state&&!ready&&!restricted&&<p role="alert">{exit}，在「个人模型」中完成套餐授权并选择模型。</p>}

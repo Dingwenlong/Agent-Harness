@@ -1,7 +1,7 @@
-import React, {useState} from "react"
-import {ArrowLeft, ArrowRight, ArrowUpDown, FileText, Paperclip, ShieldCheck, Sparkles, X} from "lucide-react"
+import React, {useEffect, useState} from "react"
+import {ArrowLeft, ArrowRight, ArrowUpDown, CheckCircle2, FileText, Paperclip, ShieldCheck, Sparkles, Square, X} from "lucide-react"
 import {parseProjectPlan} from "../projectPlan"
-import {localLabels, type PlanRow, type ProjectSource, type TaskDetail} from "../projectTasks"
+import {localLabels, projectTools, type LoopProgress, type PlanRow, type ProjectSource, type TaskDetail, type ToolFact} from "../projectTasks"
 
 const scope = {
   checklist:"按建议的顺序生成 Markdown 清单。清单中的事项仍需你逐项处理。",
@@ -20,8 +20,62 @@ export function PlanEvidence({plan}:{plan:PlanRow}){
   </details>
 }
 
-export function ProjectPlanView({plan,back,run,refresh,delivered}:{
-  plan:PlanRow;back:()=>void;run:(fn:()=>Promise<void>)=>Promise<void>
+function statistics(f:ToolFact,checklist:boolean){
+  const {count,extra}=f
+  switch(f.action){
+    case "inspect":return checklist?count+" 项待办":count+" 份材料，重复 "+extra+" 份"
+    case "measure":return count+(checklist?" 项":" 行")+"，"+extra+" 字符"
+    case "dedupe":return "保留 "+count+" 份正文，合并 "+extra+" 份"
+    case "prepare":return count+" 行，"+extra+" 字符"
+    case "verify":return "已覆盖 "+count+" / "+extra
+  }
+}
+
+function Running({plan}:{plan:PlanRow}){
+  const api=window.harness.projects
+  const [state,set]=useState<LoopProgress>({stage:"authorizing",facts:[]})
+  const [error,fail]=useState(false)
+  const {id,space}=plan
+  useEffect(()=>{
+    let live=true, timer:ReturnType<typeof setTimeout>
+    async function update(){
+      try{
+        const next=await api.loopStatus({id,space})
+        if(live&&next){set(next);fail(false)}
+      }catch{if(live)fail(true)}
+      if(live)timer=setTimeout(update,250)
+    }
+    void update()
+    return ()=>{live=false;clearTimeout(timer)}
+  },[api,id,space])
+  const message={
+    authorizing:"等待本次授权", planning:"ChatGPT 正在选择下一步",
+    executing:state.tool?projectTools[state.tool]:"执行本机工具",
+    paused:"已暂停，返回当前窗口后继续",saving:"正在保存待验收成果",stopping:"正在停止执行",
+  }[state.stage]
+  return <section className="ct-start"><article className="project-plan">
+    <p className="row project-plan-origin"><Sparkles size={16}/>ChatGPT · 多步自主执行</p>
+    <h1>{plan.title}</h1>
+    <div className="project-plan-body">
+      {state.facts.map(f=><div className="row project-fact" key={f.action}>
+        <CheckCircle2 size={16}/><strong>{projectTools[f.action]}</strong><span className="grow"/>
+        <span>{statistics(f,plan.action==="checklist")}</span>
+      </div>)}
+      <div role="status" className="row project-loop-current"><Sparkles size={16}/>{message}
+        <span className="grow"/>{state.stage==="planning"&&<span>第 {state.facts.length+1} / 6 轮</span>}
+      </div>
+      {error&&<p role="alert">暂时无法读取进度，请核对任务中心。</p>}
+    </div>
+    <div className="row project-plan-footer">
+      <span>限时 10 分钟 · 停止后不会重跑，已发出的请求可能消耗额度</span><span className="grow"/>
+      <button className="outline" disabled={state.stage==="saving"||state.stage==="stopping"}
+        onClick={()=>void api.stopLoop({id,space}).then(ok=>{if(!ok)fail(true)}).catch(()=>fail(true))}><Square size={14}/>停止执行</button>
+    </div>
+  </article></section>
+}
+
+export function ProjectPlanView({plan,back,run,refresh,delivered,busy}:{
+  plan:PlanRow;back:()=>void;run:(fn:()=>Promise<void>)=>Promise<void>;busy:boolean
   refresh:()=>Promise<void>;delivered:(task:TaskDetail)=>void
 }){
   const api=window.harness.projects
@@ -29,11 +83,17 @@ export function ProjectPlanView({plan,back,run,refresh,delivered}:{
   const parsed=parseProjectPlan(plan.answer)
   const [sources,setSources]=useState<ProjectSource[]>([])
   const [cancelled,setCancelled]=useState(false)
+  const [multi,setMulti]=useState(false)
+  const [running,setRunning]=useState(false)
+  const switchMode=(next:boolean)=>{
+    if(multi===next)return
+    setMulti(next);setSources([]);setCancelled(false)
+  }
   const patch=plan.action==="patch"
   const max=plan.action==="checklist"?0:patch?2:8
   const ready=!plan.blocked&&parsed&&parsed.action===plan.action&&(!max||(patch?sources.length===2:!!sources.length))
   const select=()=>run(async()=>{
-    const added=await api.selectPlan(ref)
+    const added=await (multi?api.selectLoop(ref):api.selectPlan(ref))
     if(!added.length)return
     if(added.length+sources.length>max)throw Error("本次最多选择 "+max+" 份文件。")
     setCancelled(false)
@@ -42,13 +102,17 @@ export function ProjectPlanView({plan,back,run,refresh,delivered}:{
   const submit=()=>run(async()=>{
     setCancelled(false)
     try{
-      const task=await api.runPlan(ref,sources)
+      setRunning(multi)
+      const task=await (multi?api.runLoop(ref,sources):api.runPlan(ref,sources))
       if(!task){setCancelled(true);return}
       delivered(task)
-    }finally{await refresh()}
+    }finally{
+      try{await refresh()}finally{setRunning(false)}
+    }
   })
+  if(running)return <Running plan={plan}/>
   return <section className="ct-start">
-    <article className="project-plan">
+    <article className="project-plan" inert={busy}>
       <div className="row spread">
         <button className="ct-minor" onClick={back}><ArrowLeft size={16}/>返回任务中心</button>
         <span className="project-path">个人项目 · 计划已保存</span>
@@ -56,6 +120,14 @@ export function ProjectPlanView({plan,back,run,refresh,delivered}:{
       <p className="row project-plan-origin"><Sparkles size={16}/>ChatGPT 规划</p>
       <h1>{plan.title}</h1>
       <p className="project-plan-goal">{plan.goal}</p>
+      {!plan.blocked&&<>
+        <div className="row project-actions project-mode" role="group" aria-label="执行方式">
+          <button aria-pressed={!multi} onClick={()=>switchMode(false)}>本机单步执行</button>
+          <button aria-pressed={multi} onClick={()=>switchMode(true)}><Sparkles size={15}/>多步自主执行</button>
+        </div>
+        {multi&&<p className="project-loop-note">ChatGPT 根据每步结果决定下一步，可在核验前补充统计或合并重复资料。
+          最多追加 6 次套餐请求，限时 10 分钟。{max>0&&"切换模式后需重新选择文件。"}中途停止后不能重跑此计划。</p>}
+      </>}
       <div className="project-plan-body">
         <h2>{localLabels[plan.action]}</h2>
         <p>{scope[plan.action]}</p>
@@ -78,11 +150,13 @@ export function ProjectPlanView({plan,back,run,refresh,delivered}:{
         </>}
       </div>
       <div className="row project-plan-footer">
-        <span className="row"><ShieldCheck size={16}/>本机执行，文件和成果不会发给 ChatGPT</span>
+        <span className="row"><ShieldCheck size={16}/>{multi||plan.interruption?"文件及成果正文留在本机。多步请求含原目标、类型、固定说明、可选操作和步骤统计。":"本机执行，文件和成果不会发给 ChatGPT"}</span>
         <span className="grow"/>
-        <button className="primary" disabled={!ready} onClick={submit}>预览并执行<ArrowRight size={16}/></button>
+        {!plan.blocked&&<button className="primary" disabled={!ready} onClick={submit}>{multi?"授权并开始":"预览并执行"}<ArrowRight size={16}/></button>}
       </div>
-      {plan.blocked?<p role="alert">执行未完成，已暂停这份计划以免重复执行。请在任务中心核对记录。</p>:
+      {plan.blocked?<p role="alert">{plan.interruption==="cancelled"?"已停止执行。":plan.interruption==="declined"?
+        "ChatGPT 选择停止，未提交成果。":plan.interruption==="failed"?"执行失败。":"执行中断。"}
+        {plan.lastTool&&"最后完成的步骤为「"+projectTools[plan.lastTool]+"」。"}为避免重复执行，此计划已停用。需要重试时请重新发起规划。</p>:
         cancelled&&<p role="status">已取消执行。计划仍在任务中心，可稍后继续。</p>}
     </article>
   </section>

@@ -140,6 +140,8 @@ fn initialize(db: &mut Connection, owner: &str) -> Result<()> {
 pub(super) struct Store {
     db: Connection,
     owner: String,
+    loop_ref: Option<String>,
+    active: Option<plans::Run>,
 }
 
 impl Store {
@@ -199,6 +201,8 @@ impl Store {
         Ok(Self {
             db,
             owner: owner.to_owned(),
+            loop_ref: None,
+            active: None,
         })
     }
 

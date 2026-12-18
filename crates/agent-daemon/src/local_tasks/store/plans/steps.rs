@@ -1,0 +1,445 @@
+//! One foreground run owns the snapshots and the only in-memory candidate.
+//! Each tool is a pure function of these inputs. The model-facing projection
+//! has no path, title, text, hash, arbitrary argument, or decision authority.
+use super::*;
+use crate::local_tasks::Output;
+use serde::Serialize;
+use std::collections::HashSet;
+
+const VERIFY: &str = "ERR_RESULT_INVALID";
+
+#[derive(Serialize)]
+struct Fact {
+    action: &'static str,
+    count: usize,
+    extra: usize,
+}
+
+pub(in crate::local_tasks::store) struct Run {
+    plan: Plan,
+    draft: Draft,
+    binding: String,
+    facts: Vec<Fact>,
+    // One original source index per distinct body, in first-occurrence order.
+    representatives: Vec<usize>,
+    candidate: Option<(Output, String)>,
+}
+
+impl Run {
+    fn fact(&self, action: &str) -> Option<&Fact> {
+        self.facts.iter().find(|f| f.action == action)
+    }
+
+    fn allowed(&self) -> Vec<&'static str> {
+        if self.fact("verify").is_some() {
+            return vec!["finish", "stop"];
+        }
+        let Some(inspected) = self.fact("inspect") else {
+            return vec!["inspect", "stop"];
+        };
+        let mut actions = Vec::new();
+        if self.fact("measure").is_none() {
+            actions.push("measure");
+        }
+        if inspected.extra > 0 && self.fact("dedupe").is_none() {
+            actions.push("dedupe");
+        }
+        actions.push(if self.candidate.is_some() {
+            "verify"
+        } else {
+            "prepare"
+        });
+        actions.push("stop");
+        actions
+    }
+
+    fn progress(&self) -> Value {
+        json!({"allowed":self.allowed(),"facts":self.facts})
+    }
+
+    fn units(&self) -> usize {
+        self.draft.sources.len() + self.plan.tool.items.len()
+    }
+
+    fn body_index(&self, source: &Source) -> Result<usize> {
+        self.representatives
+            .iter()
+            .position(|&i| self.draft.sources[i].text == source.text)
+            .ok_or(VERIFY)
+    }
+
+    fn prepare(&self, amendment: Option<&Fact>) -> Result<Output> {
+        let option = |name| {
+            self.fact(name)
+                .or_else(|| amendment.filter(|f| f.action == name))
+        };
+        let mut effective = self.draft.clone();
+        effective.sources = self
+            .representatives
+            .iter()
+            .map(|&i| self.draft.sources[i].clone())
+            .collect();
+        let mut out = produce_planned(&effective, Some(&self.plan.tool))?;
+        if let Some(group) = option("dedupe") {
+            out.output.push_str("\n## 原始资料对应表\n\n");
+            for (i, s) in self.draft.sources.iter().enumerate() {
+                let number = self.body_index(s)? + 1;
+                out.output
+                    .push_str(&format!("- {}. {} · v1 → 正文 #{number}\n", i + 1, s.name));
+            }
+            out.evidence.push_str(&format!(
+                " 按相同内容合并 {} 份，保留全部 {} 份资料的版本对应关系。",
+                group.extra,
+                self.units()
+            ));
+        }
+        if let Some(m) = option("measure") {
+            let unit = if self.draft.action == "checklist" {
+                "项"
+            } else {
+                "行"
+            };
+            let summary = format!("原始输入共 {} {unit}，{} 个字符。", m.count, m.extra);
+            if self.draft.action != "patch" {
+                out.output
+                    .push_str(&format!("\n## 输入统计\n\n{summary}\n"));
+            }
+            out.evidence.push(' ');
+            out.evidence.push_str(&summary);
+        }
+        if out.output.len() > 512 * 1024 {
+            return Err("ERR_RESULT_LIMIT");
+        }
+        Ok(out)
+    }
+
+    // The kernel already requires complete coverage of the effective inputs.
+    // Check the actual candidate and its mapping back to every original input.
+    fn verify(&self) -> Result<usize> {
+        let (out, hash) = self.candidate.as_ref().ok_or(VERIFY)?;
+        if sha256(out.output.as_bytes()) != *hash {
+            return Err(VERIFY);
+        }
+        let valid = match self.draft.action.as_str() {
+            "checklist" => out
+                .output
+                .lines()
+                .filter_map(|s| s.strip_prefix("- [ ] "))
+                .eq(self.plan.tool.items.iter().map(String::as_str)),
+            "report" | "review" => {
+                let sections = self.representatives.iter().enumerate().all(|(i, &index)| {
+                    let name = &self.draft.sources[index].name;
+                    let n = i + 1;
+                    let heading = if self.draft.action == "report" {
+                        format!("## {n}. {name} · v1 · #{n}")
+                    } else {
+                        format!("## {name} · v1 · #{n}")
+                    };
+                    out.output.lines().any(|line| line == heading)
+                });
+                sections
+                    && (self.fact("dedupe").is_none()
+                        || self.draft.sources.iter().enumerate().all(|(i, s)| {
+                            self.body_index(s).is_ok_and(|index| {
+                                out.output.contains(&format!(
+                                    "- {}. {} · v1 → 正文 #{}\n",
+                                    i + 1,
+                                    s.name,
+                                    index + 1
+                                ))
+                            })
+                        }))
+            }
+            "patch" => {
+                let name = &self.draft.sources[0].name;
+                let tab = if name.contains(' ') { "\t" } else { "" };
+                out.output
+                    .starts_with(&format!("--- a/{name}{tab}\n+++ b/{name}{tab}\n@@ -"))
+                    && out
+                        .output
+                        .lines()
+                        .skip(3)
+                        .any(|s| s.starts_with(['+', '-']))
+            }
+            _ => false,
+        };
+        valid.then(|| self.units()).ok_or(VERIFY)
+    }
+
+    fn execute(&mut self, action: &'static str) -> Result<Fact> {
+        let sources = &self.draft.sources;
+        let (count, extra) = match action {
+            "inspect" => {
+                let unique = sources.iter().map(|s| &s.text).collect::<HashSet<_>>();
+                (self.units(), sources.len() - unique.len())
+            }
+            "measure" => {
+                let items = &self.plan.tool.items;
+                let lines = items.len()
+                    + sources
+                        .iter()
+                        .map(|s| s.text.lines().count())
+                        .sum::<usize>();
+                let chars = items
+                    .iter()
+                    .chain(sources.iter().map(|s| &s.text))
+                    .map(|s| s.chars().count())
+                    .sum();
+                (lines, chars)
+            }
+            "dedupe" => {
+                let mut seen = HashSet::new();
+                self.representatives
+                    .retain(|&i| seen.insert(&sources[i].text));
+                let n = self.representatives.len();
+                (n, sources.len() - n)
+            }
+            "prepare" => {
+                let out = self.prepare(None)?;
+                let size = (out.output.lines().count(), out.output.chars().count());
+                let hash = sha256(out.output.as_bytes());
+                self.candidate = Some((out, hash));
+                size
+            }
+            "verify" => (self.verify()?, self.units()),
+            _ => return Err(INVALID),
+        };
+        let fact = Fact {
+            action,
+            count,
+            extra,
+        };
+        if self.candidate.is_some() && matches!(action, "measure" | "dedupe") {
+            // The planner may revise a candidate after seeing its size. Rebuild
+            // only in memory from the frozen inputs, never by editing the output
+            // as text. Only the revised version can go through verify and finish.
+            let out = self.prepare(Some(&fact))?;
+            let hash = sha256(out.output.as_bytes());
+            self.candidate = Some((out, hash));
+        }
+        Ok(fact)
+    }
+
+    fn delivery(&mut self) -> Result<Output> {
+        let (mut out, hash) = self.candidate.take().ok_or(VERIFY)?;
+        if self.fact("verify").is_none() || sha256(out.output.as_bytes()) != hash {
+            return Err(VERIFY);
+        }
+        let mut steps = Vec::new();
+        for f in &self.facts {
+            steps.push(match f.action {
+                "inspect" => format!("检查输入（{} 份或项，重复 {}）", f.count, f.extra),
+                "measure" => "统计规模".into(),
+                "dedupe" => "归并正文".into(),
+                "prepare" => format!("生成候选（{} 行，{} 字符）", f.count, f.extra),
+                "verify" => format!("核对结构和覆盖（{}/{}）", f.count, f.extra),
+                _ => return Err(INVALID),
+            });
+        }
+        out.evidence.push_str(&format!(
+            " ChatGPT 决策顺序为{} → 提交验收。",
+            steps.join(" → ")
+        ));
+        Ok(out)
+    }
+
+    // The run itself was committed before the first decision. No external
+    // effects occur here. Journal the chosen action in the same transaction
+    // as any local change, before returning even a scalar to the caller.
+    fn journal(
+        &self,
+        db: &Connection,
+        owner: &str,
+        action: &str,
+        result: Value,
+        state: &str,
+    ) -> Result<()> {
+        let step = self.facts.len() + 1;
+        let id = digest(&("project_loop_v1", owner, &self.binding, step));
+        let req = json!({"action":action,"step":step,"binding":self.binding});
+        db.execute(
+            "INSERT INTO tool_journal(execution_id,owner_id,space_id,task_id,session_id,turn_id,
+                step,tool_call_id,tool_name,tool_version,request_json,request_hash,policy_revision,
+                idempotency_key,state,result_json,result_hash,privacy_mode,scope_json)
+             SELECT ?1,owner_id,space_id,task_id,session_id,task_id,?2,?1,?3,'project_loop_v1',?4,?5,
+                1,?1,?6,?7,?8,'local_only',scope_json FROM tasks
+             WHERE owner_id=?9 AND space_id=?10 AND task_id=?11 AND submit_hash=?12",
+            params![id,step,action,req.to_string(),digest(&req),state,result.to_string(),digest(&result),
+                    owner,self.draft.space,self.draft.id,self.binding]
+        ).map_err(db_error).and_then(|n| if n==1 {Ok(())} else {Err(STALE)})
+    }
+}
+
+impl Store {
+    pub(in crate::local_tasks) fn loop_source(&mut self, space: &str, id: &str) -> Result<Value> {
+        if self.active.is_some() {
+            return Err(BLOCKED);
+        }
+        self.loop_ref = None;
+        let p = get(&self.db, &self.owner, space, id)?;
+        if p.state.is_some() {
+            return Err(BLOCKED);
+        }
+        self.loop_ref = Some(p.reference);
+        Ok(json!({"origin":p.copy.origin,"hash":sha256(p.copy.answer.as_bytes())}))
+    }
+
+    pub(in crate::local_tasks) fn loop_start(
+        &mut self,
+        space: &str,
+        id: &str,
+        sources: Vec<Source>,
+    ) -> Result<Value> {
+        if self.active.is_some() {
+            return Err(BLOCKED);
+        }
+        let reference = self.loop_ref.take().ok_or(DENIED)?;
+        let owner = &self.owner;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        let plan = get(&tx, owner, space, id)?;
+        if reference != plan.reference {
+            return Err(STALE);
+        }
+        if plan.state.is_some() {
+            return Err(BLOCKED);
+        }
+        let draft = plan.draft(owner, sources);
+        let mut prompt = planned_criterion(&draft, Some(&plan.tool))?;
+        prompt.push_str(" 多步执行需核对候选结构和输入覆盖，可附输入统计。");
+        if matches!(draft.action.as_str(), "report" | "review") {
+            prompt.push_str(" 相同正文可合并处理，须保留每份资料与正文的对应关系。");
+        }
+        let binding = record::preview_digest(owner, &draft, &prompt, Some(&reference));
+        record::prepare(&tx, owner, &draft, &prompt, &binding, Some(&reference))?;
+        event(
+            &tx,
+            owner,
+            space,
+            Some(id),
+            "loop.started",
+            json!({"task_id":id,"max_steps":6}),
+        )?;
+        tx.commit().map_err(db_error)?;
+
+        let run = Run {
+            plan,
+            representatives: (0..draft.sources.len()).collect(),
+            draft,
+            binding,
+            facts: vec![],
+            candidate: None,
+        };
+        let progress = run.progress();
+        self.active = Some(run);
+        Ok(progress)
+    }
+
+    pub(in crate::local_tasks) fn loop_step(
+        &mut self,
+        space: &str,
+        id: &str,
+        action: &str,
+        reason: Option<&str>,
+    ) -> Result<Value> {
+        let active = self.active.as_ref().ok_or(BLOCKED)?;
+        if active.draft.id != id || active.draft.space != space {
+            return Err(DENIED);
+        }
+        // Invalid/expired replies and transaction failures never restore a
+        // capability. The already consumed plan remains blocked on disk.
+        let mut run = self.active.take().ok_or(BLOCKED)?;
+        let owner = &self.owner;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        let current = get(&tx, owner, space, id)?;
+        if current.reference != run.plan.reference
+            || current.state.as_deref() != Some("running")
+            || current.submitted.as_deref() != Some(&run.binding)
+        {
+            return Err(STALE);
+        }
+        let allowed = run
+            .allowed()
+            .into_iter()
+            .find(|a| *a == action)
+            .ok_or(INVALID)?;
+        if allowed != "stop" && reason.is_some() {
+            return Err(INVALID);
+        }
+        let reply = match allowed {
+            "stop" => {
+                let (state, outcome) = match reason {
+                    Some("failed") => ("failed", "pending"),
+                    Some("declined") => ("blocked", "pending"),
+                    None => ("cancelled", "cancelled"),
+                    _ => return Err(INVALID),
+                };
+                tx.execute("UPDATE tasks SET state=?,outcome=? WHERE owner_id=? AND space_id=? AND task_id=?",
+                    params![state,outcome,owner,space,id]).map_err(db_error)?;
+                run.journal(&tx, owner, allowed, json!({"state":state}), "completed")?;
+                event(
+                    &tx,
+                    owner,
+                    space,
+                    Some(id),
+                    "loop.stopped",
+                    json!({"task_id":id,"state":state}),
+                )?;
+                json!({"stopped":true})
+            }
+            "finish" => {
+                let out = run.delivery()?;
+                record::finish(
+                    &tx,
+                    owner,
+                    &run.draft,
+                    &run.binding,
+                    Some(&run.plan.reference),
+                    out,
+                )?;
+                let task = record::read(&tx, owner, space, id)?;
+                run.journal(
+                    &tx,
+                    owner,
+                    allowed,
+                    json!({"hash":task["hash"]}),
+                    "completed",
+                )?;
+                json!({"task":task})
+            }
+            _ => {
+                let fact = match run.execute(allowed) {
+                    Ok(f) => f,
+                    Err(code) => {
+                        tx.execute("UPDATE tasks SET state='failed' WHERE owner_id=? AND space_id=? AND task_id=?",
+                            params![owner,space,id]).map_err(db_error)?;
+                        run.journal(&tx, owner, allowed, json!({"error":code}), "failed")?;
+                        event(
+                            &tx,
+                            owner,
+                            space,
+                            Some(id),
+                            "loop.failed",
+                            json!({"task_id":id,"error":code}),
+                        )?;
+                        tx.commit().map_err(db_error)?;
+                        return Err(code);
+                    }
+                };
+                run.journal(&tx, owner, allowed, json!(fact), "completed")?;
+                run.facts.push(fact);
+                tx.commit().map_err(db_error)?;
+                let progress = run.progress();
+                self.active = Some(run);
+                return Ok(progress);
+            }
+        };
+        tx.commit().map_err(db_error)?;
+        Ok(reply)
+    }
+}

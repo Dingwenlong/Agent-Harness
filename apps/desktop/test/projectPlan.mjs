@@ -5,11 +5,11 @@ import { build } from "esbuild"
 // Test the same parser used by the isolated UI and the main process, without
 // opening a model session or touching a personal library.
 const {outputFiles}=await build({
-  stdin:{resolveDir:process.cwd(),contents:'export * from "./projectPlan"; export * from "./workPlan"; export * from "./electron/projectCopy"; export * from "./electron/workCopy"'},
+  stdin:{resolveDir:process.cwd(),contents:'export * from "./projectPlan"; export * from "./workPlan"; export * from "./electron/projectCopy"; export * from "./electron/workCopy"; export * from "./electron/projectLoop"'},
   bundle:true,format:"esm",platform:"node",write:false
 })
 const {projectInput,projectGoal,isProjectInput,parseProjectPlan:parse,planningInput,planningGoal,parseWorkPlan,
-  copyProjectAnswer,copyWorkAnswer}=
+  copyProjectAnswer,copyWorkAnswer,ProjectLoop}=
   await import("data:text/javascript;base64,"+Buffer.from(outputFiles[0].contents).toString("base64"))
 
 const goal="帮我准备周五的例会\n列一份有先后顺序的清单。"
@@ -105,3 +105,47 @@ assert.equal(writes,0)
 assert.equal(await copyProjectAnswer(async()=>original,bridge,yes,summary=>summary.includes(hash)),id)
 assert.equal(writes,1)
 console.log("Project plan grammar, isolated request, copy, evidence changes and legacy route rejection passed")
+
+// Both peers are untrusted here. Neither can grant itself execution or add
+// arbitrary strings to the feedback, even if the other peer misbehaves.
+for(const mode of ["forged","wrong-goal","early-finish","overflow","quota","stop","paused"]){
+  const loop=new ProjectLoop(id,home)
+  const events=[]
+  let count=0
+  const channel=(confirm,signal,invoke)=>invoke(async(method,p)=>{
+    if(method==="text.loop_open"){
+      if(mode!=="forged")await confirm({goal:mode==="wrong-goal"?"changed":goal,
+        account:"ChatGPT 0001",model:"example",action:"report",maxCalls:6,seconds:600})
+      return {ready:true}
+    }
+    if(method==="text.loop_step"){
+      count++
+      assert.deepEqual(p,{allowed:["inspect","stop"],facts:[]})
+      return {status:"running",id}
+    }
+    if(method==="text.loop_result"){
+      if(mode==="quota")return {status:"failed",error:"ERR_PLAN_LIMIT"}
+      return {status:"done",action:mode==="early-finish"?"finish":mode==="stop"?"stop":"inspect"}
+    }
+    throw Error("Unexpected dispatch")
+  })
+  const send=async cmd=>{
+    if(cmd.op==="loop.source")return {origin,hash}
+    events.push(cmd.action??cmd.op)
+    if(cmd.op==="loop.start"){
+      if(mode==="paused")setTimeout(()=>loop.stop(),20)
+      return {allowed:["inspect","stop"],facts:[],privateText:"never send"}
+    }
+    if(cmd.action==="inspect")return {allowed:["prepare","stop"],facts:[{action:"inspect",count:1048577,extra:0}]}
+    assert.equal(cmd.action,"stop")
+    assert.equal(cmd.reason,mode==="paused"?undefined:mode==="stop"?"declined":"failed")
+  }
+  const promise=loop.run({id,space:home,hash,goal,action:"report",title:"资料"},[],channel,send,yes,
+    ()=>mode!=="paused"||!events.length,()=>{})
+  if(["stop","paused"].includes(mode))assert.equal(await promise,null)
+  else await assert.rejects(promise,mode==="quota"?/ERR_PLAN_LIMIT/:/ERR_LOOP_INVALID/)
+  const denied=["forged","wrong-goal"].includes(mode)
+  assert.equal(count,denied||mode==="paused"?0:1)
+  assert.deepEqual(events,denied?[]:mode==="overflow"?["loop.start","inspect","stop"]:["loop.start","stop"])
+}
+console.log("Project decisions require a scoped grant, foreground, valid feedback and human handoff")

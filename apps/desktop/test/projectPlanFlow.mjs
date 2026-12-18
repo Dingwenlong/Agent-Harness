@@ -15,6 +15,7 @@ const root = await mkdtemp(join(parent, "centaurus-project-plan-"))
 const profile = join(root, "profile")
 const dir = join(root, "apps", "desktop")
 const material = join(root, "local-only.txt")
+const duplicate = join(root, "local-copy.txt")
 const localDraft = "仅保存在工作台的草稿"
 const contents = "仅在本机读取的发布记录"
 const report = {
@@ -25,6 +26,15 @@ const checklist = {
   goal: "安排一场产品测试，列出准备步骤。",
   answer: JSON.stringify([["checklist","安排测试",["准备材料","核对清单"]]]),
 }
+const multiple = {
+  goal: "先核对两份资料，再合并重复项生成进展报告。",
+  answer: JSON.stringify([["materials","*"],["report","合并进展报告"]]),
+  steps: ["inspect","measure","dedupe","prepare","verify","finish"],
+}
+const interrupted = {
+  ...multiple, goal:"核对并整理测试报告。", holdAt:2,
+  answer:JSON.stringify([["materials","*"],["report","测试报告"]]),
+}
 const sha = text => createHash("sha256").update(text).digest("hex")
 
 const channel = `
@@ -34,17 +44,49 @@ async function packageBinary(){
   app.trace.opened++
   return "offline"
 }
-function attach(win,file,valid,textOwner) {
+function attach(win,file,valid,textOwner,confirmLoop) {
   let active=true
   const live=()=>active&&valid()
   const state={config:2,account:"ChatGPT 0001",model:"example",auth:"authorized",quota:"unknown",run:null}
   const {scenario,trace}=app
   const expected=fixtureInput(scenario.goal)
   const items=[]
-  return {open:async()=>{},close:()=>{active=false},live,
+  let authorized=false, turn=0, pending
+  return {open:async()=>{},close:()=>{if(active)trace.closed++; active=false},live,
     act:async()=>({auth_state:"authorized",configured:true,config_revision:2}),
     rpc:async(method,p={})=>{
-      trace.calls.push({method,p})
+      trace.calls.push({method,p:structuredClone(p)})
+      if(method==="text.loop_open"){
+        if(!scenario.steps||authorized||p.origin!==trace.sent[0].id.repeat(2))throw "ERR_INVALID_REQUEST"
+        const choice=await confirmLoop({account:state.account,model:state.model,goal:scenario.goal,
+          action:"report",maxCalls:6,seconds:600})
+        if(!choice)throw "ERR_PLAN_CANCELLED"
+        authorized=true
+        return {ready:true}
+      }
+      if(method==="text.loop_step"){
+        if(!authorized||pending||!live())throw "ERR_INVALID_REQUEST"
+        const action=scenario.steps[turn]
+        if(!action||!p.allowed.includes(action))throw "ERR_INVALID_REQUEST"
+        const id=(++turn).toString(16).padStart(32,"0")
+        pending={id,action,polled:false}
+        return {status:"running",id}
+      }
+      if(method==="text.loop_result"){
+        if(!authorized||!pending||!live())throw "ERR_INVALID_REQUEST"
+        if(!pending.polled||turn===scenario.holdAt){
+          pending.polled=true
+          return {status:"running"}
+        }
+        const action=pending.action
+        pending=undefined
+        return {status:"done",action}
+      }
+      if(method==="text.stop"&&pending&&p.id===pending.id){
+        pending=undefined
+        authorized=false
+        return state
+      }
       if(method==="text.status")return state
       if(method==="text.history")return {items}
       if(method==="text.send"){
@@ -77,6 +119,7 @@ async function prepare() {
   await copyFile(resolve("../../target/release",bin),join(release,bin))
   await mkdir(dir,{recursive:true})
   await writeFile(material,contents)
+  await writeFile(duplicate,contents)
   await cp("dist",join(dir,"dist"),{recursive:true})
   await writeFile(join(dir,"package.json"),JSON.stringify({name:"project-plan-offline",version:"1.0.0",main:"dist/main.cjs"}))
   let substituted=false
@@ -116,11 +159,11 @@ async function session(scenario,test){
     await app.evaluate(({app,dialog,BrowserWindow},args)=>{
       const win=BrowserWindow.getAllWindows()[0]
       app.scenario=args.scenario
-      app.trace={sent:[],calls:[],prompts:[],picks:0,opened:0}
+      app.trace={sent:[],calls:[],prompts:[],picks:0,opened:0,closed:0}
       dialog.showOpenDialog=async owner=>{
         if(owner!==win)throw Error("invalid picker")
         app.trace.picks++
-        return {canceled:false,filePaths:[args.material]}
+        return {canceled:false,filePaths:args.scenario?.steps?[args.material,args.duplicate]:[args.material]}
       }
       dialog.showMessageBox=async(owner,d)=>{
         if(owner!==win || d.defaultId!==0 || d.cancelId!==0 || d.buttons[0]!=="取消")throw Error("invalid prompt")
@@ -130,8 +173,14 @@ async function session(scenario,test){
         return {response}
       }
       win.focus()
-    },{scenario,material})
-    const click=name=>page.getByRole("button",{name,exact:true}).click()
+    },{scenario,material,duplicate})
+    const click=async name=>{
+      if(name==="授权并开始"){
+        await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
+        await page.waitForFunction(()=>document.hasFocus())
+      }
+      await page.getByRole("button",{name,exact:true}).click()
+    }
     const allow=name=>app.evaluate(({app},name)=>{app.allow=name},name)
     const trace=()=>app.evaluate(({app})=>app.trace)
     const list=()=>page.evaluate(()=>window.harness.projects.list())
@@ -174,6 +223,7 @@ async function plan({app,page,home,click,trace,list,allow},scenario,checkCancel=
     document.querySelector("textarea").value]),["project","undefined","undefined",""])
   assert(!await view(draft=>document.body.innerText.includes(draft),localDraft))
   for(const [method,p] of [["send",{id:"d".repeat(32),text:localDraft,expected_config_revision:2}],
+      ["loop_open",{}],["loop_step",{allowed:["finish"],facts:[]}],["loop_result",{}],
       ["saveProject",{id:"a".repeat(32),answer:scenario.answer}],["project_copy",{id:"b".repeat(32)}]]){
     assert.equal(await view(async(m,args)=>(await window.personalText.request(m,args)).error,method,p),"ERR_INVALID_REQUEST")
   }
@@ -227,9 +277,9 @@ async function plan({app,page,home,click,trace,list,allow},scenario,checkCancel=
   return {space:saved.space,id:saved.id}
 }
 
-async function deliver({page,allow,click,list,trace},ref,expected,decision){
-  await allow("仅执行这一次")
-  await click("预览并执行")
+async function deliver({page,allow,click,list,trace},ref,expected,decision,loop=false){
+  await allow(loop?"允许本次执行":"仅执行这一次")
+  await click(loop?"授权并开始":"预览并执行")
   const result=page.locator(".project-detail")
   await result.getByText("待验收",{exact:true}).first().waitFor()
   const before=await list()
@@ -243,7 +293,7 @@ async function deliver({page,allow,click,list,trace},ref,expected,decision){
   assert.equal(detail.goal,saved.goal)
   assert.equal(detail.hash,sha(detail.output))
   assert(detail.output.includes(expected))
-  assert.equal(detail.sources.length,saved.action==="report"?1:0)
+  if(!loop)assert.equal(detail.sources.length,saved.action==="report"?1:0)
   await allow(decision)
   await click(decision)
   const accepted=decision==="验收通过"
@@ -256,6 +306,60 @@ async function deliver({page,allow,click,list,trace},ref,expected,decision){
   assert.equal(replay.outcome,accepted?"accepted":"rejected")
   assert.deepEqual(await list(),receipt)
   assert.deepEqual((await trace()).prompts,prompts)
+  return detail
+}
+
+const loopCalls=(trace,name)=>trace.calls.filter(c=>c.method==="text.loop_"+name).map(c=>c.p)
+const progress=(page,ref)=>page.evaluate(r=>window.harness.projects.loopStatus(r),ref)
+
+async function openLoop(ctx,scenario){
+  const ref=await plan(ctx,scenario)
+  const {click,page,trace}=ctx
+  // Switching mode must invalidate the earlier file selection.
+  await click("选择文件")
+  await click("多步自主执行")
+  const start=page.getByRole("button",{name:"授权并开始",exact:true})
+  await start.waitFor()
+  assert(await start.isDisabled())
+  await click("选择文件")
+  await until(()=>start.isEnabled(),"fresh multi-step selection")
+  assert.equal((await trace()).picks,2)
+  return ref
+}
+
+function verifyFeedback(trace,scenario,approvals) {
+  const {sent,prompts,opened,closed}=trace
+  const consent=prompts.filter(p=>p.buttons[1]==="允许本次执行")
+  assert.equal(consent.length,approvals)
+  for(const prompt of consent){
+    assert.equal(prompt.message,"允许 ChatGPT 根据每一步结果继续？")
+    for(const fragment of [scenario.goal,basename(material),basename(duplicate),sha(scenario.answer),"6","10"])
+      assert(prompt.detail.includes(fragment))
+    assert(!prompt.detail.includes(contents))
+  }
+  assert.equal(sent.length,1)
+  assert.equal(opened,closed)
+  assert.deepEqual(loopCalls(trace,"open"),Array.from({length:approvals},()=>
+    ({origin:sent[0].id.repeat(2),hash:sha(scenario.answer)})))
+  const steps=loopCalls(trace,"step")
+  assert.equal(steps.length,scenario.holdAt??scenario.steps.length)
+  assert(steps.length<=6)
+  for(const [i,step] of steps.entries()){
+    assert.deepEqual(Object.keys(step).sort(),["allowed","facts"])
+    assert(step.allowed.includes(scenario.steps[i])&&step.allowed.includes("stop"))
+    assert(step.allowed.every(a=>[...scenario.steps,"stop"].includes(a)))
+    assert.equal(new Set(step.allowed).size,step.allowed.length)
+    assert.deepEqual(step.facts.map(f=>f.action),scenario.steps.slice(0,i))
+    if(i)assert.deepEqual(step.facts.slice(0,-1),steps[i-1].facts)
+    for(const fact of step.facts){
+      assert.deepEqual(Object.keys(fact).sort(),["action","count","extra"])
+      for(const n of [fact.count,fact.extra])assert(Number.isSafeInteger(n)&&n>=0&&n<=1048576)
+    }
+  }
+  for(const poll of loopCalls(trace,"result"))assert.deepEqual(poll,{})
+  const feedback=JSON.stringify(steps)
+  for(const privateValue of [material,basename(material),basename(duplicate),localDraft,contents,sha(contents),scenario.answer])
+    assert(!feedback.includes(privateValue))
 }
 
 try{
@@ -304,7 +408,82 @@ try{
     assert.deepEqual(prompts.map(d=>d.buttons[1]),["保存计划","仅执行这一次","不采用"])
     assert.equal((await ctx.list()).tasks.length,2)
   })
-  console.log("Offline project planning, disclosure, saved copy, cancellation, restart, report, checklist, review and replay passed")
+  let completed,stopped
+  await session(multiple,async ctx=>{
+    const {page,click,trace,list}=ctx
+    completed=await openLoop(ctx,multiple)
+    const saved=await list()
+    // Decline first. No loop claim, tool or follow-up request can be created.
+    await click("授权并开始")
+    await page.locator(".project-plan [role=status]").filter({hasText:"已取消执行"}).waitFor()
+    assert.deepEqual(await list(),saved)
+    assert.equal(await progress(page,completed),null)
+    const denied=await trace()
+    assert.equal(loopCalls(denied,"open").length,1)
+    assert.deepEqual(loopCalls(denied,"step"),[])
+    assert.deepEqual(loopCalls(denied,"result"),[])
+
+    const detail=await deliver(ctx,completed,contents,"验收通过",true)
+    const run=await trace()
+    verifyFeedback(run,multiple,2)
+    const steps=loopCalls(run,"step")
+    assert.deepEqual(steps.at(-1).facts,[
+      {action:"inspect",count:2,extra:1},
+      {action:"measure",count:2,extra:2*Array.from(contents).length},
+      {action:"dedupe",count:1,extra:1},
+      {action:"prepare",count:detail.output.replace(/\n$/,"").split("\n").length,extra:Array.from(detail.output).length},
+      {action:"verify",count:2,extra:2},
+    ])
+    assert.deepEqual(steps.at(-1).allowed,["finish","stop"])
+    assert.deepEqual(detail.sources.map(s=>s.name),[basename(material),basename(duplicate)])
+    assert.equal(detail.output.split(contents).length,2)
+    for(const field of ["原始资料对应表","输入统计",basename(material),basename(duplicate)])assert(detail.output.includes(field))
+    assert.match(detail.evidence,/ChatGPT 决策顺序.*归并正文.*核对结构和覆盖（2\/2）/)
+    assert.equal(await progress(page,completed),null)
+    assert.equal((await list()).tasks.length,saved.tasks.length+1)
+    assert.equal((await page.evaluate(r=>window.harness.projects.runLoop(r,[]),completed)).hash,detail.hash)
+    assert.deepEqual(await trace(),run)
+  })
+  await session(interrupted,async ctx=>{
+    const {page,click,allow,trace,list}=ctx
+    stopped=await openLoop(ctx,interrupted)
+    const original=await list()
+    await allow("允许本次执行")
+    await click("授权并开始")
+    // Hold the second response until stop. The first local step must survive.
+    await until(async()=>loopCalls(await trace(),"step").length===2,"second decision")
+    const state=await progress(page,stopped)
+    assert.equal(state.stage,"planning")
+    assert.deepEqual(state.facts,[{action:"inspect",count:2,extra:1}])
+    assert.equal(await progress(page,completed),null)
+    assert.equal(await page.evaluate(r=>window.harness.projects.stopLoop(r),completed),false)
+    await click("停止执行")
+    await page.getByRole("alert").filter({hasText:"已停止执行"}).first().waitFor()
+    const after=await list()
+    const interruptedPlan=after.plans.find(p=>p.id===stopped.id)
+    assert.equal(interruptedPlan.delivered,false)
+    assert.equal(interruptedPlan.blocked,true)
+    assert.equal(interruptedPlan.lastTool,"inspect")
+    assert.equal(interruptedPlan.interruption,"cancelled")
+    assert.deepEqual(after.tasks,original.tasks)
+    assert.equal(await progress(page,stopped),null)
+    const run=await trace()
+    verifyFeedback(run,interrupted,1)
+    assert.deepEqual(run.calls.filter(c=>c.method==="text.stop").map(c=>c.p),[{id:"2".padStart(32,"0")}])
+    await assert.rejects(page.evaluate(r=>window.harness.projects.runLoop(r,[]),stopped))
+    await assert.rejects(page.evaluate(r=>window.harness.projects.runPlan(r,[]),stopped))
+    assert.deepEqual(await trace(),run)
+  })
+  await session(null,async({page,list,trace})=>{
+    const after=await list()
+    assert.equal(after.plans.find(p=>p.id===stopped.id).interruption,"cancelled")
+    await assert.rejects(page.evaluate(r=>window.harness.projects.selectLoop(r),stopped))
+    const task=await page.evaluate(r=>window.harness.projects.runLoop(r,[]),completed)
+    assert.equal(task.outcome,"accepted")
+    assert.equal((await trace()).opened,0)
+    assert.deepEqual(await list(),after)
+  })
+  console.log("Offline project planning, bounded feedback, stop, restart, report, checklist, review and replay passed")
 }finally{
   if(dirname(root)===parent&&basename(root).startsWith("centaurus-project-plan-"))
     await rm(root,{recursive:true,maxRetries:5,retryDelay:200})

@@ -254,13 +254,13 @@ export function ProjectDesk({studio}:Props){
         {settings?<SettingsPage appearance={appearance} back={()=>configure(undefined)} personal={settings==="personal"}
           busy={busy} openStudio={()=>enter("home")}/>:
           !project?<div className="start"><Mark/>{!problem?"正在打开本机项目…":<button onClick={()=>location.reload()}>重新载入</button>}</div>:
-          <div className="workspace" inert={busy}>
+          <div className="workspace" inert={busy&&page!=="plan"}>
             {page==="home"&&<section className="ct-start">
               <div className="ct-home">
                 <div className="ct-hero"><Mark/><h1>今天想完成什么？</h1></div>
                 {id===data?.home&&<button className="project-planner" aria-label="ChatGPT 规划" onClick={()=>openPersonal("project")}>
                   <Sparkles size={19}/><strong>ChatGPT 规划</strong>
-                  <span>单独输入目标，AI 拆解步骤或选择本机工具</span>
+                  <span>单独输入目标，保存计划后可授权 AI 多步执行</span>
                   <ArrowRight size={17}/>
                 </button>}
                 <div className="ct-composer">
@@ -317,7 +317,7 @@ export function ProjectDesk({studio}:Props){
               {rows(filtered)}
               {!filtered.length&&(filter!=="all"||!saved.length)&&<div className="project-empty"><ClipboardCheck size={20}/>暂无符合条件的任务</div>}
             </div></section>}
-            {page==="plan"&&currentPlan&&<ProjectPlanView key={currentPlan.id} plan={currentPlan}
+            {page==="plan"&&currentPlan&&<ProjectPlanView key={currentPlan.id} plan={currentPlan} busy={busy}
               back={()=>go("tasks")} run={run} refresh={refresh} delivered={delivered}/>}
             {page==="detail"&&detail&&<Delivery task={detail} project={projectName(detail.space)} review={review} save={save} back={()=>go("tasks")}/>}
           </div>}

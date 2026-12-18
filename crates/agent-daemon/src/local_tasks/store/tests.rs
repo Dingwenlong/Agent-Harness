@@ -377,3 +377,255 @@ fn plan_accepts_only_the_declared_grammar() {
     let too_long = json!([["checklist", "清单", vec!["x".repeat(81)]]]).to_string();
     assert!(ToolPlan::parse(&copy(&too_long)).is_err());
 }
+
+fn inputs(texts: &[&str]) -> Vec<Source> {
+    texts
+        .iter()
+        .enumerate()
+        .map(|(i, text)| Source {
+            name: format!("private {i}.txt"),
+            text: (*text).into(),
+        })
+        .collect()
+}
+
+#[test]
+fn decisions_use_only_counts_and_grouped_sources_remain_reviewable() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let home = project_id(OWNER);
+    let saved = db.save_plan(copy(REPORT)).unwrap();
+    let id = saved["id"].as_str().unwrap();
+    let files = inputs(&["秘密\n", "秘密\n", "另外一行"]);
+    assert_eq!(db.loop_start(&home, id, files.clone()), Err(DENIED));
+    assert_eq!(db.loop_source(OTHER, id), Err(DENIED));
+    let matched = json!({"origin":copy(REPORT).origin,"hash":saved["hash"]});
+    assert_eq!(db.loop_source(&home, id).unwrap(), matched);
+    assert_eq!(db.loop_start(&home, id, vec![]), Err("ERR_INPUT_INVALID"));
+    assert_eq!(db.loop_source(&home, id).unwrap(), matched);
+    let mut peer = Store::open(&path.0, OWNER, false).unwrap();
+    assert_eq!(peer.loop_source(&home, id).unwrap(), matched);
+    assert_eq!(
+        db.loop_start(&home, id, files.clone()).unwrap(),
+        json!({"allowed":["inspect","stop"],"facts":[]})
+    );
+    assert_eq!(
+        peer.loop_start(&home, id, files.clone()),
+        Err("ERR_PLAN_BLOCKED")
+    );
+    assert_eq!(
+        peer.loop_step(&home, id, "inspect", None),
+        Err("ERR_PLAN_BLOCKED")
+    );
+    assert_eq!(db.preview_plan(&home, id, files), Err("ERR_PLAN_BLOCKED"));
+    assert_eq!(db.loop_step(OTHER, id, "stop", None), Err(DENIED));
+    let mut step = |action| db.loop_step(&home, id, action, None).unwrap();
+    let first = step("inspect");
+    assert_eq!(
+        first,
+        json!({"allowed":["measure","dedupe","prepare","stop"],
+        "facts":[{"action":"inspect","count":3,"extra":1}]})
+    );
+    let second = step("dedupe");
+    assert_eq!(second["allowed"], json!(["measure", "prepare", "stop"]));
+    assert_eq!(
+        second["facts"][1],
+        json!({"action":"dedupe","count":2,"extra":1})
+    );
+    let third = step("measure");
+    assert_eq!(third["allowed"], json!(["prepare", "stop"]));
+    assert_eq!(
+        third["facts"][2],
+        json!({"action":"measure","count":3,"extra":10})
+    );
+    let fourth = step("prepare");
+    assert_eq!(fourth["allowed"], json!(["verify", "stop"]));
+    let fifth = step("verify");
+    assert_eq!(
+        fifth["facts"][4],
+        json!({"action":"verify","count":3,"extra":3})
+    );
+    assert_eq!(fifth["allowed"], json!(["finish", "stop"]));
+    assert!(!fifth.to_string().contains("秘密"));
+    assert!(!fifth.to_string().contains("private"));
+    assert_eq!(peer.detail(&home, id), Err(DENIED));
+    let task = step("finish")["task"].clone();
+    assert_eq!(task["outcome"], "pending");
+    assert_eq!(task["sources"][1]["text"], "秘密\n");
+    let output = task["output"].as_str().unwrap();
+    assert_eq!(output.matches("秘密").count(), 1);
+    assert!(output.contains("private 1.txt · v1 → 正文 #1"));
+    assert!(output.contains("private 2.txt · v1 → 正文 #2"));
+    assert!(output.contains("原始输入共 3 行，10 个字符"));
+    assert_eq!(
+        fourth["facts"][3],
+        json!({"action":"prepare","count":output.lines().count(),
+        "extra":output.chars().count()})
+    );
+    assert!(task["evidence"]
+        .as_str()
+        .unwrap()
+        .contains("核对结构和覆盖（3/3）"));
+    assert_eq!(
+        db.loop_step(&home, id, "finish", None),
+        Err("ERR_PLAN_BLOCKED")
+    );
+    let journal:bool=db.db.query_row(
+        "SELECT count(*)=6 AND max(step)=6 AND min(step)=1 AND count(DISTINCT idempotency_key)=6
+            AND min(state='completed' AND privacy_mode='local_only'
+              AND instr(result_json,'秘密')=0 AND instr(request_json,'private')=0)
+         FROM tool_journal WHERE task_id=?", [id],|r|r.get(0)).unwrap();
+    assert!(journal);
+    drop(db);
+    drop(peer);
+    let mut db = Store::open(&path.0, OWNER, false).unwrap();
+    assert_eq!(db.detail(&home, id).unwrap(), task);
+    assert_eq!(
+        db.review(&home, id, 1, task["hash"].as_str().unwrap(), true)
+            .unwrap()["outcome"],
+        "accepted"
+    );
+}
+
+#[test]
+fn planner_can_revise_the_candidate_after_observing_its_size() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let home = project_id(OWNER);
+    let saved = db.save_plan(copy(REPORT)).unwrap();
+    let id = saved["id"].as_str().unwrap();
+    db.loop_source(&home, id).unwrap();
+    db.loop_start(&home, id, inputs(&["same body", "same body"]))
+        .unwrap();
+    let mut step = |action| db.loop_step(&home, id, action, None).unwrap();
+    step("inspect");
+    let first = step("prepare");
+    assert_eq!(
+        first["allowed"],
+        json!(["measure", "dedupe", "verify", "stop"])
+    );
+    let revised = step("dedupe");
+    assert_eq!(revised["allowed"], json!(["measure", "verify", "stop"]));
+    assert_eq!(revised["facts"][1], first["facts"][1]);
+    assert_eq!(step("measure")["allowed"], json!(["verify", "stop"]));
+    assert_eq!(step("verify")["facts"][4]["count"], 2);
+    let result = step("finish");
+    let text = result["task"]["output"].as_str().unwrap();
+    assert_eq!(text.matches("same body").count(), 1);
+    assert!(text.contains("原始资料对应表") && text.contains("输入统计"));
+    assert_eq!(result["task"]["outcome"], "pending");
+}
+
+#[test]
+fn interrupted_or_stopped_runs_cannot_be_replayed() {
+    for reason in ["cancelled", "declined", "failed", "interrupted"] {
+        let path = Temp::new();
+        let mut db = Store::open(&path.0, OWNER, true).unwrap();
+        let home = project_id(OWNER);
+        let saved = db.save_plan(copy(CHECKLIST)).unwrap();
+        let id = saved["id"].as_str().unwrap();
+        let preview = db.preview_plan(&home, id, vec![]).unwrap();
+        db.loop_source(&home, id).unwrap();
+        db.loop_start(&home, id, vec![]).unwrap();
+        let inspect = db.loop_step(&home, id, "inspect", None).unwrap();
+        assert_eq!(inspect["allowed"], json!(["measure", "prepare", "stop"]));
+        db.loop_step(&home, id, "prepare", None).unwrap();
+        if reason != "interrupted" {
+            assert_eq!(
+                db.loop_step(&home, id, "stop", (reason != "cancelled").then_some(reason))
+                    .unwrap(),
+                json!({"stopped":true})
+            );
+        }
+        drop(db);
+        let mut db = Store::open(&path.0, OWNER, false).unwrap();
+        let list = db.list().unwrap();
+        assert_eq!(list["tasks"], json!([]));
+        assert_eq!(list["plans"][0]["blocked"], true);
+        assert_eq!(list["plans"][0]["interruption"], reason);
+        assert_eq!(list["plans"][0]["lastTool"], "prepare");
+        assert_eq!(db.loop_source(&home, id), Err("ERR_PLAN_BLOCKED"));
+        assert_eq!(
+            db.loop_step(&home, id, "verify", None),
+            Err("ERR_PLAN_BLOCKED")
+        );
+        // The single-step preview has a different criterion and grant digest.
+        // It may neither resume this run nor claim another delivery.
+        assert_eq!(
+            db.submit_plan(&home, id, vec![], preview["digest"].as_str().unwrap()),
+            Err("ERR_IDEMPOTENCY_CONFLICT")
+        );
+        assert_eq!(db.list().unwrap(), list);
+    }
+}
+
+#[test]
+fn no_early_finish_repeated_tool_or_free_form_action() {
+    for action in ["inspect", "verify", "finish", "dedupe", "shell"] {
+        let path = Temp::new();
+        let mut db = Store::open(&path.0, OWNER, true).unwrap();
+        let home = project_id(OWNER);
+        let saved = db.save_plan(copy(CHECKLIST)).unwrap();
+        let id = saved["id"].as_str().unwrap();
+        db.loop_source(&home, id).unwrap();
+        db.loop_start(&home, id, vec![]).unwrap();
+        db.loop_step(&home, id, "inspect", None).unwrap();
+        assert_eq!(db.loop_step(&home, id, action, None), Err(INVALID));
+        assert_eq!(
+            db.loop_step(&home, id, "prepare", None),
+            Err("ERR_PLAN_BLOCKED")
+        );
+        assert_eq!(db.detail(&home, id), Err(DENIED));
+    }
+}
+
+#[test]
+fn optional_analysis_preserves_checklist_review_and_patch_formats() {
+    for (answer, files) in [
+        (CHECKLIST, vec![]),
+        (
+            r#"[["materials","*"],["review","检查"]]"#,
+            inputs(&["// TODO", "// TODO"]),
+        ),
+        (
+            r#"[["materials","*"],["patch","比较"]]"#,
+            inputs(&["base\n", "changed\n"]),
+        ),
+    ] {
+        let path = Temp::new();
+        let mut db = Store::open(&path.0, OWNER, true).unwrap();
+        let home = project_id(OWNER);
+        let saved = db.save_plan(copy(answer)).unwrap();
+        let id = saved["id"].as_str().unwrap();
+        db.loop_source(&home, id).unwrap();
+        db.loop_start(&home, id, files).unwrap();
+        let mut step = |action| db.loop_step(&home, id, action, None).unwrap();
+        step("inspect");
+        if saved["action"] != "checklist" {
+            step("measure");
+        }
+        if saved["action"] == "review" {
+            step("dedupe");
+        }
+        step("prepare");
+        step("verify");
+        let result = step("finish");
+        let task = &result["task"];
+        let text = task["output"].as_str().unwrap();
+        match saved["action"].as_str().unwrap() {
+            "patch" => {
+                assert!(text.ends_with("-base\n+changed\n"));
+                assert!(!text.contains("输入统计"));
+                assert!(task["evidence"]
+                    .as_str()
+                    .unwrap()
+                    .contains("原始输入共 2 行"));
+            }
+            "review" => {
+                assert_eq!(text.matches("L1 · 含 TODO").count(), 1);
+                assert!(text.contains("原始资料对应表"));
+            }
+            _ => assert_eq!(text, "# 待办清单\n\n- [ ] 核对包名\n- [ ] 核对测试记录\n"),
+        }
+    }
+}

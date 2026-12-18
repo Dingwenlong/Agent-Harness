@@ -6,6 +6,7 @@ import { localLabels, type LocalInput, type ProjectState, type ReviewIntent,
   type PlanRow, type ProjectSource, type TaskDetail, type TaskRef } from "../projectTasks"
 import {parseProjectPlan} from "../projectPlan"
 import type {ProjectBridge} from "./projectCopy"
+import {ProjectLoop, type LoopChannel} from "./projectLoop"
 
 type Send = <T>(cmd:unknown)=>Promise<T>
 type Register = (channel:string,fn:(value:any)=>Promise<unknown>)=>void
@@ -24,6 +25,11 @@ const errors:Record<string,string> = {
   ERR_INVALID_REQUEST:"输入不符合要求，请检查后重试。",
   ERR_IDEMPOTENCY_CONFLICT:"这次提交已有记录，请先到任务中心核对。",
   ERR_PLAN_BLOCKED:"这份计划已有执行记录，请到任务中心核对。不会重复执行。",
+  ERR_LOOP_ACCOUNT:"无法开启多步执行。请在个人版中核对原计划的账号、授权和模型选择。",
+  ERR_PLAN_LIMIT:"ChatGPT 套餐已达用量上限。已停止请求，不会改用其他计费方式。",
+  ERR_LOOP_MODEL:"本轮未取得可用的 ChatGPT 决策，已停止。已发出的请求可能消耗套餐额度。",
+  ERR_LOOP_INVALID:"本轮决策或工具结果未通过核对，已停止执行。",
+  ERR_LOOP_TIMEOUT:"已达到本次授权的时间或轮数上限，执行停止。",
   ERR_APPROVAL_STALE:"确认已失效，请重新打开任务核对。",
   ERR_STORAGE_UNAVAILABLE:"本机任务库不可用，请检查磁盘空间和原资料库。",
 }
@@ -80,14 +86,16 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   const send=async<T>(cmd:unknown)=> (await (init??=initialize(connect)))<T>(cmd)
   const list=()=>send<ProjectState>({op:"space.list"})
   let epoch=0,busy=false
+  let loop:ProjectLoop|undefined,loopChannel:LoopChannel|undefined
   const drafts=new Map<string,string>()
   // The renderer can reorder or remove selected versions, never supply file bytes.
   const selected=new Map<string,{space:string;action:string;plan?:string;name:string;text:string}>()
   const confirmedPlans=new Set<string>()
-  const reset=()=>{epoch++;drafts.clear();selected.clear()}
+  const reset=()=>{epoch++;loop?.stop();drafts.clear();selected.clear()}
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
   win.once("closed",reset)
+  app.once("before-quit",()=>loop?.stop())
   const live=(version:number)=>version===epoch&&!win.isDestroyed()&&!win.contentView.children.length
   const bind=(channel:string,exclusive:boolean,fn:(value:any,v:number)=>Promise<unknown>)=>{
     handle("project-"+channel,async input=>{
@@ -126,7 +134,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   })
   async function pick(space:string,action:string,v:number,plan?:string){
     requireValid(live(v)&&["report","patch","review"].includes(action))
-    const selection=await dialog.showOpenDialog(win,{title:"选择本次任务的文本快照",properties:["openFile","multiSelections"]})
+    const title=plan?.startsWith("loop:")?"为多步执行选择文本 · 授权后仅反馈统计值":"选择本次任务的文本快照"
+    const selection=await dialog.showOpenDialog(win,{title,properties:["openFile","multiSelections"]})
     if(selection.canceled)return []
     requireValid(live(v)&&selection.filePaths.length<=8,"ERR_INPUT_INVALID")
     const files=await Promise.all(selection.filePaths.map(async path=>{
@@ -182,6 +191,48 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     const {plan}=await savedPlan(ref)
     requireValid(!plan.delivered&&!plan.blocked&&!confirmedPlans.has(plan.id),"ERR_PLAN_BLOCKED")
     return pick(plan.space,plan.action,v,plan.id)
+  })
+  bind("loop-sources",true,async(ref,v)=>{
+    const {plan}=await savedPlan(ref)
+    requireValid(!plan.delivered&&!plan.blocked&&!confirmedPlans.has(plan.id),"ERR_PLAN_BLOCKED")
+    return pick(plan.space,plan.action,v,"loop:"+plan.id)
+  })
+  function activeLoop(ref:TaskRef){
+    requireValid(exact(ref,["id","space"])&&valid(ref.id)&&valid(ref.space))
+    return loop?.id===ref.id&&loop.space===ref.space?loop:undefined
+  }
+  bind("loop-status",false,async ref=>activeLoop(ref)?.status()??null)
+  bind("loop-stop",false,async ref=>activeLoop(ref)?.stop()??false)
+  bind("loop-run",true,async(value,v)=>{
+    requireValid(exact(value,["ref","sources"])&&Array.isArray(value.sources))
+    requireValid(exact(value.ref,["id","space"])&&valid(value.ref.id)&&valid(value.ref.space))
+    const foreground=()=>live(v)&&win.isVisible()&&win.isFocused()&&win.isEnabled()
+    loop=new ProjectLoop(value.ref.id,value.ref.space)
+    try{
+      const {plan}=await savedPlan(value.ref)
+      if(plan.delivered)return detail(value.ref)
+      if(loop.status().stage==="stopping")return null
+      requireValid(!plan.blocked&&!confirmedPlans.has(plan.id),"ERR_PLAN_BLOCKED")
+      const sources=resolveSources(value.sources,plan.space,plan.action,"loop:"+plan.id)
+      requireValid(new Set(value.sources.map((s:ProjectSource)=>s.snapshot)).size===sources.length)
+      requireValid(loopChannel,"ERR_LOOP_ACCOUNT")
+      const {criterion}=await send<{criterion:string}>({op:"plan.preview",...value.ref,sources})
+      if(loop.status().stage==="stopping")return null
+      requireValid(foreground(),"ERR_APPROVAL_STALE")
+      return await loop.run(plan,sources,loopChannel,send,
+        summary=>confirm(v,"Centaurus · 多步自主执行","允许 ChatGPT 根据每一步结果继续？",
+          summary+"\n\n"+criterion+" 核验前可修订候选，合并相同正文时保留全部来源对应关系。","允许本次执行"),
+        foreground,()=>{
+          confirmedPlans.add(plan.id)
+          for(const s of value.sources)selected.delete(s.snapshot)
+        })
+    }catch(error){
+      if(loop.status().stage==="saving"&&live(v)){
+        const current=await savedPlan(value.ref)
+        if(current.plan.delivered)return detail(value.ref)
+      }
+      throw error
+    }finally{loop=undefined}
   })
   bind("plan-run",true,async(value,v)=>{
     requireValid(exact(value,["ref","sources"])&&Array.isArray(value.sources))
@@ -269,6 +320,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   // This object stays in the main process. Only the authenticated personal
   // window can initiate a copy. It cannot supply a project or task key.
   return {
+    bindLoop:channel=>{requireValid(!loopChannel);loopChannel=channel},
     home:async()=>{
       requireValid(!busy,"ERR_APPROVAL_STALE")
       return (await list()).home

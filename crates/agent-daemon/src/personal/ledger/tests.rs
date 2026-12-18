@@ -24,7 +24,92 @@ fn ask(id: &str) -> Claim<'_> {
         account: "ChatGPT 0001",
         instructions: "plain",
         now_ms: 1000,
+        decision_for: None,
     }
+}
+
+#[test]
+fn planning_receipts_are_bound_to_an_accepted_source_and_never_work_answers() {
+    let (mut db, s) = fixture();
+    let original = ask(ID);
+    let plan = "accepted answer";
+    let decision = Claim {
+        decision_for: Some(ID),
+        text: "internal decision statistics",
+        ..ask(SECOND)
+    };
+    assert_eq!(claim(&mut db, &s, &original), Ok(true));
+    finish(
+        &mut db,
+        &s,
+        ID,
+        "completed",
+        Some(plan),
+        None,
+        Usage::default(),
+        None,
+        1010,
+    )
+    .unwrap();
+    assert_eq!(claim(&mut db, &s, &decision), Err(DENIED));
+    review(&mut db, &s, ID, true).unwrap();
+    let copy = project_copy(&mut db, &s, ID).unwrap();
+    let origin = copy["origin"].as_str().unwrap();
+    let hash = agent_proto::sha256(plan.as_bytes());
+    for (key, answer, account, model) in [
+        ("another", &hash, original.account, original.model),
+        (origin, &"0".repeat(64), original.account, original.model),
+        (origin, &hash, "ChatGPT 0002", original.model),
+        (origin, &hash, original.account, "other"),
+    ] {
+        assert_eq!(
+            loop_source(&mut db, &s, key, answer, account, model),
+            Err(DENIED)
+        );
+    }
+    assert_eq!(
+        loop_source(&mut db, &s, origin, &hash, original.account, original.model).unwrap()["id"],
+        ID
+    );
+    assert_eq!(claim(&mut db, &s, &decision), Ok(true));
+    let persisted: String = db
+        .query_row("SELECT goal FROM tasks WHERE task_id=?1", [SECOND], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(persisted, agent_proto::sha256(decision.text.as_bytes()));
+    assert_eq!(
+        claim(
+            &mut db,
+            &s,
+            &Claim {
+                text: "changed statistics",
+                ..decision
+            }
+        ),
+        Err(CONFLICT)
+    );
+    finish(
+        &mut db,
+        &s,
+        SECOND,
+        "completed",
+        Some("inspect"),
+        None,
+        Usage::default(),
+        None,
+        1010,
+    )
+    .unwrap();
+    assert_eq!(check_decision(&mut db, &s, SECOND, "inspect"), Ok(()));
+    assert_eq!(check_decision(&mut db, &s, SECOND, "finish"), Err(DENIED));
+    assert_eq!(claim(&mut db, &s, &decision), Ok(false));
+    assert_eq!(claim(&mut db, &s, &ask(SECOND)), Err(CONFLICT));
+    let history = history(&mut db, &s).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0]["id"], ID);
+    assert_eq!(project_copy(&mut db, &s, SECOND), Err(DENIED));
+    assert_eq!(review(&mut db, &s, SECOND, true), Err(DENIED));
 }
 
 #[test]

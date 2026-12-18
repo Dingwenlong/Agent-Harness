@@ -1,4 +1,4 @@
-//! Private task_space_v1 pipe. No Studio, model, tool or credential commands.
+//! Private task_space_v1 pipe. No Studio, model, filesystem or credential commands.
 use agent_proto::{digest, sha256};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -74,6 +74,21 @@ enum Request {
         sources: Vec<Source>,
         digest: String,
     },
+    #[serde(rename = "loop.source")]
+    LoopSource { id: String, space: String },
+    #[serde(rename = "loop.start")]
+    LoopStart {
+        id: String,
+        space: String,
+        sources: Vec<Source>,
+    },
+    #[serde(rename = "loop.step")]
+    LoopStep {
+        id: String,
+        space: String,
+        action: String,
+        reason: Option<String>,
+    },
     #[serde(rename = "task.detail")]
     Detail { space: String, id: String },
     #[serde(rename = "task.review")]
@@ -121,6 +136,18 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
             digest,
         } if hex(&id, 32) && hex(&space, 32) && hex(&digest, 64) => {
             db.submit_plan(&space, &id, sources, &digest)
+        }
+        LoopSource { id, space } if hex(&id, 32) && hex(&space, 32) => db.loop_source(&space, &id),
+        LoopStart { id, space, sources } if hex(&id, 32) && hex(&space, 32) => {
+            db.loop_start(&space, &id, sources)
+        }
+        LoopStep {
+            id,
+            space,
+            action,
+            reason,
+        } if hex(&id, 32) && hex(&space, 32) => {
+            db.loop_step(&space, &id, &action, reason.as_deref())
         }
         Detail { space, id } if hex(&space, 32) && hex(&id, 32) => db.detail(&space, &id),
         Review {
@@ -178,6 +205,10 @@ mod tests {
             r#"{"op":"plan.preview","space":"x","id":"y","sources":[],"action":"report"}"#,
             r#"{"op":"plan.save","plan":{"origin":"x","goal":"x","answer":"x","accepted":true}}"#,
             r#"{"op":"plan.submit","space":"x","id":"y","sources":[],"digest":"d","approved":true}"#,
+            r#"{"op":"loop.source","space":"x","id":"y","owner":"forged"}"#,
+            r#"{"op":"loop.start","space":"x","id":"y","sources":[],"answer":"forged"}"#,
+            r#"{"op":"loop.step","space":"x","id":"y","action":"finish","sources":[]}"#,
+            r#"{"op":"loop.step","space":"x","id":"y","action":"verify","passed":true}"#,
         ] {
             assert!(serde_json::from_str::<Request>(s).is_err());
         }

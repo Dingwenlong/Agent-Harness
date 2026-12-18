@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto"
 import { projectGoal, parseProjectPlan } from "../projectPlan"
 import { localLabels, type PlanRow } from "../projectTasks"
+import type { LoopChannel } from "./projectLoop"
 
 type PersonalCopy = {origin:string; text:string; answer:string}
 export type PlanCopy = {origin:string; goal:string; answer:string}
 export type ProjectBridge = {
+  bindLoop:(channel:LoopChannel)=>void
   home:()=>Promise<string>
   save:(home:string,plan:PlanCopy,live:()=>boolean)=>Promise<PlanRow>
 }

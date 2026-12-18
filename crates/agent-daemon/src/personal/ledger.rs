@@ -35,6 +35,8 @@ pub(super) struct Claim<'a> {
     pub account: &'a str,
     pub instructions: &'a str,
     pub now_ms: i64,
+    // Private planning turns are metered attempts, never Work candidates.
+    pub decision_for: Option<&'a str>,
 }
 
 fn valid_alias(s: &str) -> bool {
@@ -43,7 +45,7 @@ fn valid_alias(s: &str) -> bool {
 }
 
 fn request_digest(h: &Home<'_>, config: u64, c: &Claim<'_>) -> String {
-    digest(&json!([
+    let binding = digest(&json!([
         "personal_text_v1",
         "chatgpt_plan",
         h.owner,
@@ -54,7 +56,11 @@ fn request_digest(h: &Home<'_>, config: u64, c: &Claim<'_>) -> String {
         c.model,
         c.instructions,
         c.text
-    ]))
+    ]));
+    match c.decision_for {
+        Some(source) => digest(&("personal_decision_v1", source, binding)),
+        None => binding,
+    }
 }
 
 fn version(db: &Connection) -> Result<i64> {
@@ -88,6 +94,15 @@ pub(super) fn claim(db: &mut Connection, s: &Scope, c: &Claim<'_>) -> Result<boo
     {
         return Err(DENIED);
     }
+    // The v5 input table is sync-eligible. Bind a private decision to its
+    // exact prompt by digest only; never copy counters or a goal into that table.
+    let prompt_hash = c
+        .decision_for
+        .map(|_| agent_proto::sha256(c.text.as_bytes()));
+    let c = &Claim {
+        text: prompt_hash.as_deref().unwrap_or(c.text),
+        ..*c
+    };
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;
@@ -118,6 +133,14 @@ pub(super) fn claim(db: &mut Connection, s: &Scope, c: &Claim<'_>) -> Result<boo
     let mut budget = json!({"version":"personal_text_v1","max_model_attempts":1,"attempts":{},
         "request_digest":binding,"account_label":c.account,"instructions":c.instructions,"enforcement":"local_guard","deadline_ms":deadline,
         "max_input_bytes":16384,"max_output_bytes":65536});
+    if let Some(source) = c.decision_for {
+        // Also re-check the original grant and evidence inside every claim.
+        let original = accepted(&tx, &h, source)?;
+        if original["account"] != c.account || original["model"] != c.model {
+            return Err(DENIED);
+        }
+        budget["decision_for"] = json!(source);
+    }
     h.insert(
         &tx,
         Submission {
@@ -214,6 +237,7 @@ pub(super) fn finish(
                 | "ERR_STREAM_EOF"
                 | "ERR_STREAM_WORKER"
                 | "ERR_MODEL_LIMIT"
+                | "ERR_PLAN_ACTION"
                 | "ERR_POLICY_CHANGED",
             ),
         ) => {}
@@ -355,7 +379,8 @@ pub(super) fn history(db: &mut Connection, s: &Scope) -> Result<Vec<Value>> {
     // source, conversely, is no longer readable even from its projection.
     let mut stmt=tx.prepare(
         "SELECT i.task_id FROM personal_inference i JOIN personal_text p USING(owner_id,space_id,task_id)
-         WHERE i.owner_id=?1 AND i.space_id=?2 AND p.grant_revision=1
+         JOIN tasks t USING(owner_id,space_id,task_id)
+         WHERE i.owner_id=?1 AND i.space_id=?2 AND p.grant_revision=1 AND json_type(t.budget_json,'$.decision_for') IS NULL
          ORDER BY i.created_at_ms DESC,i.rowid DESC LIMIT 8").map_err(storage)?;
     let mut rows = stmt.query(params![h.owner, h.space]).map_err(storage)?;
     let mut out = Vec::new();
@@ -380,9 +405,19 @@ pub(super) fn project_copy(db: &mut Connection, s: &Scope, id: &str) -> Result<V
         return Err(DENIED);
     }
     let h = Home::from_profile(&tx, &s.owner, &s.init)?;
-    let record = record::read(&tx, &h, id)?;
+    let row = accepted(&tx, &h, id)?;
+    let origin = project_origin(&h, id);
+    Ok(json!({"origin":origin,"text":row["text"],"answer":row["answer"]}))
+}
+
+fn project_origin(h: &Home<'_>, id: &str) -> String {
+    digest(&json!(["personal_project_v1", h.owner, h.space, id]))
+}
+
+fn accepted(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Value> {
+    let record = record::read(tx, h, id)?;
     let row = record.entry;
-    if row["status"] != "completed" || row["outcome"] != "accepted" {
+    if record.decision || row["status"] != "completed" || row["outcome"] != "accepted" {
         return Err(DENIED);
     }
     let verified: bool = tx
@@ -404,8 +439,53 @@ pub(super) fn project_copy(db: &mut Connection, s: &Scope, id: &str) -> Result<V
     if !verified {
         return Err(DENIED);
     }
-    let origin = digest(&json!(["personal_project_v1", h.owner, h.space, id]));
-    Ok(json!({"origin":origin,"text":row["text"],"answer":row["answer"]}))
+    Ok(row)
+}
+
+/// The local project stores only an opaque commitment. Resolve the accepted
+/// source here so a caller cannot inject a replacement prompt or a file body.
+pub(super) fn loop_source(
+    db: &mut Connection,
+    s: &Scope,
+    origin: &str,
+    hash: &str,
+    account: &str,
+    model: &str,
+) -> Result<Value> {
+    let tx = db.transaction().map_err(storage)?;
+    if version(&tx)? != 5 {
+        return Err(DENIED);
+    }
+    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
+    let mut stmt = tx.prepare(
+        "SELECT t.task_id FROM tasks t JOIN personal_inference i USING(owner_id,space_id,task_id)
+         WHERE t.owner_id=?1 AND t.space_id=?2 AND t.outcome='accepted' AND i.model=?3
+         ORDER BY i.created_at_ms DESC").map_err(storage)?;
+    let mut rows = stmt
+        .query(params![h.owner, h.space, model])
+        .map_err(storage)?;
+    while let Some(r) = rows.next().map_err(storage)? {
+        let id: String = r.get(0).map_err(storage)?;
+        if project_origin(&h, &id) == origin {
+            let row = accepted(&tx, &h, &id)?;
+            if row["account"] != account
+                || agent_proto::sha256(row["answer"].as_str().ok_or(DENIED)?.as_bytes()) != hash
+            {
+                return Err(DENIED);
+            }
+            return Ok(row);
+        }
+    }
+    Err(DENIED)
+}
+
+pub(super) fn check_decision(db: &mut Connection, s: &Scope, id: &str, word: &str) -> Result<()> {
+    let h = Home::from_profile(db, &s.owner, &s.init)?;
+    let record = record::read(db, &h, id)?;
+    if !record.decision || record.entry["status"] != "completed" || record.entry["answer"] != word {
+        return Err(DENIED);
+    }
+    Ok(())
 }
 
 pub(super) fn review(db: &mut Connection, s: &Scope, id: &str, accept: bool) -> Result<()> {
@@ -420,8 +500,9 @@ pub(super) fn review(db: &mut Connection, s: &Scope, id: &str, accept: bool) -> 
         entry,
         evidence,
         scope,
+        decision,
     } = record::read(&tx, &h, id)?;
-    if entry["status"] != "completed" {
+    if decision || entry["status"] != "completed" {
         return Err(DENIED);
     }
     let outcome = entry["outcome"].as_str().ok_or(DENIED)?;

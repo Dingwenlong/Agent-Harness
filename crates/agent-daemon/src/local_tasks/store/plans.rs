@@ -6,6 +6,8 @@ use crate::local_tasks::{
     execute::{planned_criterion, produce_planned, ToolPlan},
     PlanCopy, Source,
 };
+mod steps;
+pub(super) use steps::Run;
 
 const BLOCKED: &str = "ERR_PLAN_BLOCKED";
 
@@ -26,6 +28,7 @@ struct Plan {
     tool: ToolPlan,
     state: Option<String>,
     submitted: Option<String>,
+    last_tool: Option<String>,
 }
 
 impl Plan {
@@ -41,6 +44,7 @@ impl Plan {
             tool,
             state: None,
             submitted: None,
+            last_tool: None,
         })
     }
 
@@ -49,8 +53,17 @@ impl Plan {
         let mut row = json!({"id":self.id,"space":self.space,"goal":self.copy.goal,
             "answer":self.copy.answer,"action":self.tool.action,"title":self.tool.title,
             "hash":sha256(self.copy.answer.as_bytes()),"delivered":delivered});
-        if self.state.is_some() && !delivered {
+        if let Some(state) = self.state.as_deref().filter(|_| !delivered) {
             row["blocked"] = json!(true);
+            row["interruption"] = json!(match state {
+                "cancelled" => "cancelled",
+                "failed" => "failed",
+                "blocked" => "declined",
+                _ => "interrupted",
+            });
+            if let Some(action) = &self.last_tool {
+                row["lastTool"] = json!(action);
+            }
         }
         row
     }
@@ -86,7 +99,14 @@ fn load(db: &Connection, owner: &str, space: &str, id: Option<&str>) -> Result<V
         .prepare(
             "SELECT m.message_id,m.turn_id,m.operation_id,json_extract(m.body_json,'$.origin'),
                 json_extract(m.body_json,'$.goal'),m.plan_json,t.state,t.submit_hash,
-                json_extract(t.grant_json,'$.plan_ref')
+                json_extract(t.grant_json,'$.plan_ref'),
+                CASE WHEN t.state <> 'completed' THEN (
+                    SELECT j.tool_name FROM tool_journal j
+                    WHERE j.owner_id=t.owner_id AND j.space_id=t.space_id AND j.task_id=t.task_id
+                      AND j.state='completed' AND j.tool_version='project_loop_v1'
+                      AND j.tool_name IN ('inspect','measure','dedupe','prepare','verify')
+                    ORDER BY j.step DESC LIMIT 1
+                ) END
          FROM messages m LEFT JOIN tasks t
            ON t.owner_id=m.owner_id AND t.space_id=m.space_id AND t.task_id=m.turn_id
          WHERE m.owner_id=?1 AND m.space_id=?2 AND m.session_id=?3 AND m.scope_json=?4
@@ -115,6 +135,7 @@ fn load(db: &Connection, owner: &str, space: &str, id: Option<&str>) -> Result<V
         let mut plan = Plan::new(owner, space, copy).map_err(|_| DENIED)?;
         plan.state = row.get(6).map_err(db_error)?;
         plan.submitted = row.get(7).map_err(db_error)?;
+        plan.last_tool = row.get(9).map_err(db_error)?;
         if field(0)? != plan.reference
             || field(1)? != plan.id
             || field(2)? != format!("plan:{}", plan.id)

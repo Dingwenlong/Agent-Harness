@@ -6,6 +6,7 @@ pub(super) struct Record {
     pub entry: Value,
     pub evidence: Value,
     pub scope: Value,
+    pub decision: bool,
 }
 
 pub(super) fn source(h: &Home<'_>, id: &str) -> Value {
@@ -71,6 +72,10 @@ pub(super) fn read(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Record> {
         .filter(|s| valid_alias(s))
         .ok_or(DENIED)?;
     let instructions = budget["instructions"].as_str().ok_or(DENIED)?;
+    let decision_for = budget
+        .get("decision_for")
+        .map(|v| v.as_str().ok_or(DENIED))
+        .transpose()?;
     let request = Claim {
         id,
         text: &text,
@@ -78,6 +83,7 @@ pub(super) fn read(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Record> {
         account,
         instructions,
         now_ms: created,
+        decision_for,
     };
     let attempt = &budget["attempts"][id];
     let usage = &attempt["usage"];
@@ -112,5 +118,6 @@ pub(super) fn read(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Record> {
         entry,
         evidence,
         scope,
+        decision: decision_for.is_some(),
     })
 }

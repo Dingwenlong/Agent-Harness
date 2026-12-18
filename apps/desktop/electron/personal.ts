@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises"
 import { createInterface } from "node:readline"
 import { copyWorkAnswer, type WorkspaceSend } from "./workCopy"
 import { copyProjectAnswer, type ProjectBridge } from "./projectCopy"
+import type { ConfirmLoop } from "./projectLoop"
 import { isProjectInput } from "../projectPlan"
 import { createPlanGate } from "./planGate"
 import type { PlanOffer, PlanResult } from "../workPlan"
@@ -59,7 +60,7 @@ export async function prompt(win: BrowserWindow, kind: string, d: any, live:()=>
     (d.selection?"\n当前选择  "+d.selection:"")+
     "\n\n仅向 OpenAI 获取此注册的模型目录。必要时将安全续期。不发送任何任务。",["读取目录"])
   if(kind==="select") return show("保存此模型？",d.model.display_name+"\n"+d.model.slug+
-    "\n\n"+d.account+" · ChatGPT 套餐\n个人空间 · Work 文本任务\n\n保存后可另开文本任务。每次发送前都需要单独确认。",["确认选择"])
+    "\n\n"+d.account+" · ChatGPT 套餐\n个人空间 · 文本与任务规划\n\n普通请求逐次确认。多步执行需单独授权本次范围和轮数。",["确认选择"])
   if(kind==="disconnect") return show("断开 "+(d.account??"ChatGPT")+"？",
     "立即停用本机授权并尝试撤销远端会话。你的本机资料和订阅不受影响。",["断开连接"])
   if(kind==="models" || kind==="accounts"){
@@ -93,7 +94,7 @@ async function packageBinary() {
   return file
 }
 
-function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>BrowserWindow|undefined){
+function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>BrowserWindow|undefined,confirmLoop:ConfirmLoop){
   const child=spawn(file,["personal"],{windowsHide:true,shell:false,stdio:["pipe","pipe","ignore"]})
   let closed=false, opening=true, prompting=false
   let pending:{id:string, resolve:(v:any)=>void, reject:(why:string)=>void}|undefined
@@ -106,6 +107,7 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
   function close(){
     if(closed)return
     closed=true
+    clearTimeout(timer)
     pending?.reject(stopped)
     pending=undefined
     child.stdin.end()
@@ -128,7 +130,8 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
       }else if(m.challenge){
         if(prompting || !/^[a-f0-9]{32}$/.test(m.challenge))return close()
         prompting=true
-        const decision=m.kind==="send" ? confirmText(textOwner(),m.details,live) : prompt(win,m.kind,m.details,live)
+        const decision=m.kind==="loop" ? confirmLoop(m.details) :
+          m.kind==="send" ? confirmText(textOwner(),m.details,live) : prompt(win,m.kind,m.details,live)
         decision
           .then(choice=>{if(live())write({challenge:m.challenge,choice})})
           .catch(close).finally(()=>{prompting=false})
@@ -209,6 +212,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     return response===1
   },foreground,app.getPath("userData"))
   let generation=0, busy=false, channel:ReturnType<typeof attach>|undefined
+  let loopConsent:ConfirmLoop|undefined
   const text=textHost(async(owner,method,p)=>{
     if(!channel?.live())return {error:"ERR_SERVICE_CLOSED"}
     if(busy)return {error:"ERR_PLAN_BUSY"}
@@ -266,7 +270,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     }catch(e){return {error:channel?.live()?safe(e):"ERR_SERVICE_CLOSED"}}
     finally{if(generation===doc)busy=false}
   })
-  const reset=()=>{generation++;text.close();channel?.close();channel=undefined;busy=false;plans.reset();lastOffer=undefined}
+  const reset=()=>{generation++;loopConsent=undefined;text.close();channel?.close();channel=undefined;busy=false;plans.reset();lastOffer=undefined}
   handle("work-plan-run",async (value:unknown):Promise<PlanResult>=>{
     if(busy||text.owner())return {status:"busy"}
     const doc=generation
@@ -292,13 +296,40 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     if(!channel?.live()){
       const binary=await packageBinary()
       if(doc!==generation)throw stopped
-      channel=attach(win,binary,()=>doc===generation,text.owner)
+      channel=attach(win,binary,()=>doc===generation,text.owner,d=>loopConsent?.(d)??Promise.resolve(0))
       const opening=channel
       try{await opening.open()}catch(e){opening.close();throw e}
     }
     if(doc!==generation||!channel?.live())throw stopped
     return channel
   }
+  // Exclusively lease the authenticated channel to one foreground project.
+  // This callback is main-process only, outside both renderer method lists.
+  projects.bindLoop(async (confirm,signal,execute)=>{
+    if(busy||text.owner()||!foreground()||signal.aborted)throw "ERR_PLAN_BUSY"
+    const doc=generation
+    busy=true
+    // Give an in-flight vault operation time to settle. The loop checks the
+    // signal before dispatch and asks the daemon to cancel the active turn.
+    let watchdog:ReturnType<typeof setTimeout>|undefined
+    const cancel=()=>{watchdog=setTimeout(()=>{if(doc===generation)channel?.close()},30_000)}
+    signal.addEventListener("abort",cancel,{once:true})
+    try{
+      const bound=await connected(doc)
+      if(signal.aborted||!foreground())throw stopped
+      loopConsent=confirm
+      return await execute(bound.rpc)
+    }finally{
+      signal.removeEventListener("abort",cancel)
+      clearTimeout(watchdog)
+      if(doc===generation){
+        loopConsent=undefined
+        channel?.close()
+        channel=undefined
+        busy=false
+      }
+    }
+  })
   handle("personal-work-open",async (mode:unknown):Promise<WorkExit>=>{
     if((mode!=="work"&&mode!=="history"&&mode!=="project")||busy||text.owner()||!win.isFocused()||!win.isEnabled())
       return {status:"unavailable"}

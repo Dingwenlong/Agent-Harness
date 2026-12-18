@@ -1,5 +1,6 @@
-//! One user-confirmed Work message. No Studio IDs, previous messages, tools,
-//! credentials or URLs are accepted from the desktop.
+//! One user-confirmed Work message or a separately authorized project loop.
+//! No generic tools, credentials or URLs are accepted from the desktop.
+mod planning;
 use super::{
     channel, deadline, ledger, now,
     oauth::inference::{self, Usage},
@@ -67,10 +68,22 @@ impl Drop for Active {
 #[derive(Default)]
 pub(super) struct Runtime {
     run: Option<Active>,
+    plan: Option<planning::Session>,
+}
+fn target(s: &Store) -> Result<(String, super::store::Choice)> {
+    channel::text_enabled()?;
+    let reg = s.registration().ok_or(CONSENT)?;
+    match reg.quota.as_str() {
+        "limit_reached" => return Err("ERR_PLAN_LIMIT"),
+        "unavailable" => return Err("ERR_PLAN_UNAVAILABLE"),
+        "available" | "unknown" => {}
+        _ => return Err(STALE),
+    }
+    Ok((reg.alias.clone(), s.text_model()?.clone()))
 }
 impl Runtime {
     pub fn active(&self) -> bool {
-        self.run.is_some()
+        self.run.is_some() || self.plan.is_some()
     }
     fn view(&self, s: &Store) -> Result<Value> {
         let account = s.registration();
@@ -90,29 +103,32 @@ impl Runtime {
             "run":partial
         }))
     }
-    fn start(&mut self, s: &mut Store, ui: &mut Native, p: Submit) -> Result<()> {
+    fn start(&mut self, s: &mut Store, ui: &mut Native, r: &Request) -> Result<()> {
+        let until = self
+            .plan
+            .as_ref()
+            .map_or_else(deadline, |session| session.expires);
+        let (p, decision_for) = match (&mut self.plan, r.method.as_str()) {
+            (Some(session), "text.loop_step") => {
+                (session.submit(r.params()?)?, Some(session.source.as_str()))
+            }
+            (None, "text.send") => (r.params()?, None),
+            _ => return Err(BUSY),
+        };
         validate(&p, s.index.config)?;
-        channel::text_enabled()?;
-        let reg = s.registration().ok_or(CONSENT)?;
-        match reg.quota.as_str() {
-            "limit_reached" => return Err("ERR_PLAN_LIMIT"),
-            "unavailable" => return Err("ERR_PLAN_UNAVAILABLE"),
-            "available" | "unknown" => {}
-            _ => return Err(STALE),
-        }
-        let account = reg.alias.clone();
-        let model = s.text_model()?.clone();
-        let until = deadline();
+        let (account, model) = target(s)?;
         // The challenge is generated privately. The renderer cannot alter any
         // parameter while the user is reviewing the exact disclosure.
-        ui.ask(
-            "send",
-            json!({"account":reg.alias,"model":model.slug,"text":p.text,
+        if decision_for.is_none() {
+            ui.ask(
+                "send",
+                json!({"account":account,"model":model.slug,"text":p.text,
             "instructions":inference::INSTRUCTIONS,"seconds":inference::TIMEOUT_SECS,
             "maxBytes":inference::MAX_OUTPUT}),
-            1,
-            until,
-        )?;
+                1,
+                until,
+            )?;
+        }
         ui.peer.verify_send()?;
         let grant = s.ready()?;
         if !grant.scopes.iter().any(|v| v == "resource.invoke") {
@@ -130,6 +146,11 @@ impl Runtime {
         }
         channel::text_enabled()?;
         let expire = Instant::now() + Duration::from_secs(inference::TIMEOUT_SECS);
+        let expire = if decision_for.is_some() {
+            expire.min(until)
+        } else {
+            expire
+        };
         let claim = ledger::Claim {
             id: &p.id,
             text: &p.text,
@@ -137,6 +158,7 @@ impl Runtime {
             account: &account,
             instructions: inference::INSTRUCTIONS,
             now_ms: t,
+            decision_for,
         };
         if !s.with_core(|db, scope| ledger::claim(db, scope, &claim))? {
             return Err("ERR_IDEMPOTENCY_CONFLICT");
@@ -222,6 +244,16 @@ impl Runtime {
         {
             err = Some(STALE)
         }
+        let decision = self.plan.as_ref().map(|session| {
+            answer
+                .as_deref()
+                .filter(|_| err.is_none())
+                .ok_or(err.unwrap_or(STALE))
+                .and_then(|word| session.parse(word))
+        });
+        if let Some(Err(e)) = decision {
+            err = Some(e);
+        }
         if err.is_some() {
             answer = None
         }
@@ -243,8 +275,15 @@ impl Runtime {
                 usage,
                 response_info.as_deref(),
                 t,
-            )
+            )?;
+            if let (Some(_), Some(word)) = (&self.plan, answer.as_deref()) {
+                ledger::check_decision(db, scope, &run.id, word)?;
+            }
+            Ok(())
         })?;
+        if let (Some(session), Some(decision)) = (&mut self.plan, decision) {
+            session.settle(decision);
+        }
         self.run.take();
         Ok(())
     }
@@ -252,7 +291,40 @@ impl Runtime {
         if s.sealed {
             return Err(VAULT);
         }
+        if self.plan.is_some()
+            && !matches!(
+                r.method.as_str(),
+                "text.loop_step" | "text.loop_result" | "text.stop"
+            )
+        {
+            return Err(BUSY);
+        }
         match r.method.as_str() {
+            "text.loop_open" => {
+                if self.active() {
+                    return Err(BUSY);
+                }
+                self.plan = Some(planning::Session::open(s, ui, r.params()?)?);
+                return Ok(json!({"ready":true}));
+            }
+            "text.loop_step" => {
+                if self.run.is_some() {
+                    return Err(BUSY);
+                }
+                if let Err(error) = self.start(s, ui, r) {
+                    self.plan.take();
+                    return Err(error);
+                }
+                return Ok(json!({"status":"running","id":self.run.as_ref().ok_or(STALE)?.id}));
+            }
+            "text.loop_result" => {
+                r.empty()?;
+                let (result, ended) = self.plan.as_mut().ok_or(INVALID)?.poll()?;
+                if ended {
+                    self.plan.take();
+                }
+                return Ok(result);
+            }
             "text.status" => r.empty()?,
             "text.history" => {
                 r.empty()?;
@@ -274,12 +346,18 @@ impl Runtime {
                     run.cancel.store(true, Ordering::Release);
                 }
                 self.settle(s)?;
+                if let Some(session) = &mut self.plan {
+                    if self.run.is_none() {
+                        session.cancel_between_steps(&id);
+                    }
+                    return Ok(json!({}));
+                }
             }
             "text.send" => {
                 if self.active() {
                     return Err(BUSY);
                 }
-                self.start(s, ui, r.params()?)?;
+                self.start(s, ui, r)?;
             }
             "text.review" => {
                 if self.active() {

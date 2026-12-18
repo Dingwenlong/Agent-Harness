@@ -27,6 +27,15 @@
 .project-plan-source button{padding:5px}
 .project-plan p[role]{margin-top:12px;color:var(--secondary)}
 .project-plan p[role="alert"]{color:var(--danger,#be4141)}
+.project-plan .project-mode{margin:20px 0 10px;gap:6px;flex-wrap:wrap}
+.project-mode button{min-height:36px;padding:7px 12px}
+.project-plan .project-loop-note{font-size:var(--read-label);color:var(--secondary);line-height:1.7}
+.project-fact,.project-loop-current{padding:12px 0;gap:10px;flex-wrap:wrap;font-size:var(--read-label)}
+.project-fact{border-bottom:1px solid var(--stroke)}
+.project-fact svg{color:var(--aqua)}
+.project-fact span{color:var(--secondary)}
+.project-loop-current{color:var(--primary);font-weight:600}
+.project-detail .ct-proof p{white-space:pre-line;overflow-wrap:anywhere}
 .project-shell .ct-composer>.row:first-child{flex-wrap:wrap}
 .project-actions{display:flex;align-items:center;gap:4px}
 .project-actions button{border-radius:9px;color:var(--secondary);font-size:var(--read-label);padding:6px 10px}
