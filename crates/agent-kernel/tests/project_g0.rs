@@ -1,6 +1,6 @@
-//! Offline G0 only. The adapter does not open files, execute commands or
+//! Offline G0 ledger and v2.8 gate fixtures. The adapter does not open files, execute commands or
 //! communicate externally. The model does not issue any of these facts.
-use agent_kernel::project::*;
+use agent_kernel::project::{delivery::*, *};
 use agent_proto::{
     project::*, project_plan::*, sha256, workspace::TaskMode, ActiveIdentity, DataScope, Error,
     PrivacyMode, Result, SourceRef, TaskKey, WorkspaceMode,
@@ -247,6 +247,10 @@ impl Effects {
 }
 #[derive(Default)]
 struct Port {
+    behavior: Option<[[&'static str; 4]; 2]>,
+    patch: Option<String>,
+    builds: usize,
+    cases: usize,
     counters: Effects,
     corrupt: bool,
     wrong_dependency: bool,
@@ -301,14 +305,24 @@ impl ProjectPort for Port {
             } else {
                 "deps"
             })),
-            "project.build" => Some(h("compiled")),
-            "project.diff" => Some(h("patch")),
+            "project.build" => {
+                self.builds += 1;
+                Some(h("compiled"))
+            }
+            "project.diff" => Some(self.patch.clone().unwrap_or_else(|| h("patch"))),
             "project.case" if self.extra_artifact => Some(h("unexpected")),
             _ => None,
         };
         let case = if action.stage == "project.case" {
             let bad = self.regress && action.unit_id == "required";
-            let value = if action.side == Side::Baseline {
+            self.cases += 1;
+            let value = if let Some(values) = self.behavior {
+                let index = LEGACY_CASES
+                    .iter()
+                    .position(|&name| action.unit_id == name)
+                    .unwrap();
+                values[usize::from(action.side == Side::Candidate)][index]
+            } else if action.side == Side::Baseline {
                 "old"
             } else if bad {
                 "regression"
@@ -853,4 +867,367 @@ fn e03_new_preview_changes_plan_and_always_requires_a_new_grant() {
     next.advance(&mut db, &w, &mut p).unwrap();
     next.cancel(&mut db, &w).unwrap();
     assert_eq!(p.counters.started, 0);
+}
+
+fn byte_inventory(
+    before: &'static str,
+    after: &'static str,
+) -> (ChangeSet, [FileBytes<'static>; 2]) {
+    let mut changes = proposal(&world()).changes;
+    let pair = &mut changes.files[0];
+    pair.original.raw_sha256 = h(before);
+    pair.original.byte_length = before.len() as u64;
+    pair.candidate.raw_sha256 = h(after);
+    pair.candidate.byte_length = after.len() as u64;
+    changes.replayed_tree_digest = tree_digest(
+        &changes
+            .files
+            .iter()
+            .map(|p| p.candidate.clone())
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    // The broker's enumeration order is deliberately different from the plan.
+    let inventory = [
+        FileBytes {
+            path: "test.ts",
+            original: b"test",
+            candidate: b"test",
+        },
+        FileBytes {
+            path: "src/a.ts",
+            original: before.as_bytes(),
+            candidate: after.as_bytes(),
+        },
+    ];
+    (changes, inventory)
+}
+
+#[test]
+fn e20_exact_replay_preserves_bom_crlf_and_unterminated_lines() {
+    for (before, after) in [
+        ("\u{feff}a\r\nb", "\u{feff}a\nb\n"),
+        ("", "\n"),
+        ("x\n", ""),
+        ("a\r\n", "a\n"),
+    ] {
+        let (mut changes, inventory) = byte_inventory(before, after);
+        let patch = prepare_patch(&changes.files, &inventory).unwrap();
+        if before.starts_with('\u{feff}') {
+            assert_eq!(patch, "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,2 @@\n-\u{feff}a\r\n-b\n\\ No newline at end of file\n+\u{feff}a\n+b\n".as_bytes());
+        }
+        changes.patch_digest = sha256(&patch);
+        verify_patch(&changes, &inventory, &patch).unwrap();
+        let mut tampered = patch.clone();
+        tampered.extend_from_slice(b"extra");
+        changes.patch_digest = sha256(&tampered);
+        assert!(verify_patch(&changes, &inventory, &tampered).is_err());
+        let mut altered = patch;
+        let last = altered.len() - 1;
+        altered[last] = b'!';
+        changes.patch_digest = sha256(&altered);
+        assert!(verify_patch(&changes, &inventory, &altered).is_err());
+    }
+}
+
+#[test]
+fn e20_scope_mode_binary_and_inventory_drift_are_rejected() {
+    for role in [
+        FileRole::ProtectedTest,
+        FileRole::Dependency,
+        FileRole::BuildInput,
+        FileRole::ReadOnly,
+        FileRole::Fixture,
+    ] {
+        let (mut changes, inventory) = byte_inventory("old", "new");
+        changes.files[0].role = role;
+        assert!(prepare_patch(&changes.files, &inventory).is_err());
+    }
+    let (mut changes, mut inventory) = byte_inventory("old", "new");
+    changes.files[0].candidate.executable = true;
+    assert!(prepare_patch(&changes.files, &inventory).is_err());
+    changes.files[0].candidate.executable = false;
+    assert!(prepare_patch(&changes.files, &inventory[..1]).is_err());
+    inventory[0].candidate = b"EDIT";
+    assert!(prepare_patch(&changes.files, &inventory).is_err());
+    let (changes, inventory) = byte_inventory("old", "new\0");
+    assert!(prepare_patch(&changes.files, &inventory).is_err());
+    for path in [
+        "../a.ts",
+        "C:/a.ts",
+        "s/a.ts\n+",
+        "src/.git/config",
+        "AUX.ts",
+        "a. /b",
+    ] {
+        let (mut changes, mut inventory) = byte_inventory("old", "new");
+        changes.files[0].original.path = path.into();
+        changes.files[0].candidate.path = path.into();
+        inventory[1].path = path;
+        assert!(prepare_patch(&changes.files, &inventory).is_err());
+    }
+}
+
+// Synthetic collector observations. No compiler or project runs on the host.
+const LEGACY_CASES: [&str; 4] = ["new-empty", "old-empty", "new-name", "old-name"];
+const BASELINE: [&str; 4] = ["true", "true", "true", "true"];
+const A: [&str; 4] = ["false", "false", "true", "true"];
+const B: [&str; 4] = ["false", "true", "true", "true"];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Fault {
+    None,
+    Reject,
+    Unit,
+    Replay,
+    Executable,
+    Case,
+    Baseline,
+    Roles,
+}
+
+fn regression_round(
+    w: &mut World,
+    db: &mut Ledger,
+    port: &mut Port,
+    round: u32,
+    key: &str,
+    fault: Fault,
+) -> Result<DeliveryReport> {
+    let candidate = if round == 1 { A } else { B };
+    let (mut changes, inventory) = byte_inventory(
+        "return true;",
+        if round == 1 {
+            "return !!name;"
+        } else {
+            "return legacy || !!name;"
+        },
+    );
+    let patch = prepare_patch(&changes.files, &inventory)?;
+    changes.patch_digest = sha256(&patch);
+    let mut preview_input = proposal(w);
+    preview_input.round = round;
+    preview_input.changes = changes.clone();
+    preview_input.suite.optional_cases.clear();
+    preview_input.suite.required_cases = LEGACY_CASES
+        .iter()
+        .enumerate()
+        .map(|(i, &name)| Case {
+            case_id: name.into(),
+            input_digest: h(name),
+            expected_baseline: h(BASELINE[i]),
+            expected_candidate: h(B[i]),
+            comparison_revision: 1,
+            timeout_ms: 1000,
+            disclose_to_repair: false,
+        })
+        .collect();
+    let plan = preview(&w.auth, preview_input, w.now_ms())?;
+    let request = plan.submit_request(key.into());
+    let mut run = Run::submit(plan, &request, db, w)?;
+    let context = w.auth.context()?;
+    if fault == Fault::Reject {
+        let view = run.inspect(db, w)?;
+        let id = view.execution_id.clone();
+        run.decide(db, w, view, Decision::Reject)?;
+        assert!(run.advance(db, w, port).is_err());
+        w.auth.binding.task_revision = db.snapshot(&context, &id)?.task_revision;
+        return Err(Error::Denied);
+    }
+    approve(&mut run, db, w);
+    let mut old = BASELINE;
+    if fault == Fault::Baseline {
+        old[1] = "false";
+    }
+    port.behavior = Some([old, candidate]);
+    port.patch = Some(changes.patch_digest.clone());
+    let mut builds = Vec::new();
+    let mut last_revision = 0;
+    for i in 0..run.plan().actions().len() {
+        let id = run.prepare(db, w)?;
+        run.advance(db, w, port)?;
+        let snapshot = db.snapshot(&context, &id)?;
+        last_revision = snapshot.task_revision;
+        if run.plan().actions()[i].stage == "project.build" {
+            builds.push(snapshot.receipt_digest.unwrap());
+        }
+    }
+    assert_eq!(builds.len(), 2);
+    let before: Vec<_> = changes.files.iter().map(|p| p.original.clone()).collect();
+    let mut after: Vec<_> = changes.files.iter().map(|p| p.candidate.clone()).collect();
+    if fault == Fault::Unit {
+        after.pop();
+    }
+    let proof =
+        |i: usize, units: &[TreeEntry]| unit_frame_digest("collector", 42, &builds[i], units);
+    let old_frame = proof(0, &before)?;
+    let new_frame = proof(if fault == Fault::Replay { 0 } else { 1 }, &after)?;
+    let outputs = old.map(str::as_bytes);
+    let mut observed = candidate.map(str::as_bytes);
+    if fault == Fault::Case {
+        observed[0] = b"JUnit: passed";
+    }
+    if fault == Fault::Roles {
+        changes.files[1].role = FileRole::ReadOnly;
+    }
+    let result = run.review_delivery(
+        w,
+        db,
+        &changes,
+        &inventory,
+        &patch,
+        [
+            BuildReadback {
+                authenticated_unit_frame: &old_frame,
+                units: &before,
+                executable: b"compiled",
+                observations: &outputs,
+            },
+            BuildReadback {
+                authenticated_unit_frame: &new_frame,
+                units: &after,
+                executable: if fault == Fault::Executable {
+                    b"swapped"
+                } else {
+                    b"compiled"
+                },
+                observations: &observed,
+            },
+        ],
+    );
+    w.auth.binding.task_revision = last_revision;
+    result
+}
+
+#[test]
+fn e21_paired_observations_reject_a_require_new_approval_and_recheck_b() {
+    let mut w = world();
+    let mut db = Ledger::memory(&w.auth.context().unwrap(), 1_200_000).unwrap();
+    let mut port = Port::default();
+    let a = regression_round(&mut w, &mut db, &mut port, 1, "a", Fault::None).unwrap();
+    assert_eq!(a.state, DeliveryState::CandidateRegression);
+    assert_eq!(
+        a.coverage.candidate.required.results["old-empty"],
+        CaseOutcome::Failed
+    );
+    assert_eq!(a.coverage.candidate.required.verified(), 4);
+    let counts = port.counters.counts();
+    assert!(matches!(
+        regression_round(&mut w, &mut db, &mut port, 2, "deny-b", Fault::Reject),
+        Err(Error::Denied)
+    ));
+    assert_eq!(counts, port.counters.counts());
+    let b = regression_round(&mut w, &mut db, &mut port, 2, "b", Fault::None).unwrap();
+    assert_eq!(b.state, DeliveryState::AwaitingReview);
+    assert_eq!(a.binding.baseline_digest, b.binding.baseline_digest);
+    assert_eq!(a.binding.suite_digest, b.binding.suite_digest);
+    assert_ne!(a.binding.plan_digest, b.binding.plan_digest);
+    assert_ne!(a.binding.patch_digest, b.binding.patch_digest);
+    assert_eq!(port.builds, 4);
+    assert_eq!(port.cases, 16);
+    assert_eq!(port.counters.counts(), [24, 24, 24, 0, 0, 0]); // includes 2 local diff calls
+}
+
+#[test]
+fn e17_e19_e20_readback_mismatch_never_reaches_review() {
+    for fault in [
+        Fault::Case,
+        Fault::Unit,
+        Fault::Replay,
+        Fault::Executable,
+        Fault::Roles,
+    ] {
+        let mut w = world();
+        let mut db = Ledger::memory(&w.auth.context().unwrap(), 1_200_000).unwrap();
+        let mut port = Port::default();
+        assert!(matches!(
+            regression_round(&mut w, &mut db, &mut port, 2, "b", fault),
+            Err(Error::Stale)
+        ));
+    }
+}
+
+#[test]
+fn e22_baseline_mismatch_blocks_candidate_regression_attribution() {
+    let mut w = world();
+    let mut db = Ledger::memory(&w.auth.context().unwrap(), 1_200_000).unwrap();
+    let mut port = Port::default();
+    let report = regression_round(&mut w, &mut db, &mut port, 1, "a", Fault::Baseline).unwrap();
+    assert_eq!(report.state, DeliveryState::BaselineMismatch);
+    assert_eq!(port.cases, 8);
+}
+
+#[path = "project_g0/isolation.rs"]
+mod isolation;
+
+#[test]
+fn e22_execution_and_objective_failures_take_precedence_over_acceptance() {
+    use agent_proto::{Outcome as O, TaskState as T, Verdict as V};
+    use delivery::evaluate;
+    for state in [
+        T::Queued,
+        T::Running,
+        T::WaitingApproval,
+        T::Blocked,
+        T::NeedsReview,
+    ] {
+        assert_eq!(evaluate(state, None, &[V::Fail]), O::Pending);
+    }
+    assert_eq!(evaluate(T::Cancelled, None, &[V::Fail]), O::Cancelled);
+    assert_eq!(evaluate(T::Failed, None, &[V::Fail]), O::Rejected);
+    assert_eq!(evaluate(T::Failed, None, &[V::Pass]), O::Inconclusive);
+    assert_eq!(evaluate(T::Completed, None, &[V::Pass]), O::Inconclusive);
+    let mut w = world();
+    let mut db = Ledger::memory(&w.auth.context().unwrap(), 1_200_000).unwrap();
+    let mut port = Port::default();
+    let a = regression_round(&mut w, &mut db, &mut port, 1, "a", Fault::None).unwrap();
+    assert_eq!(evaluate(T::Completed, Some(&a), &[V::Pass]), O::Rejected);
+    let b = regression_round(&mut w, &mut db, &mut port, 2, "b", Fault::None).unwrap();
+    for (check, result) in [
+        (V::Unknown, O::Inconclusive),
+        (V::Partial, O::Partial),
+        (V::WaitingHuman, O::Pending),
+        (V::Pass, O::Accepted),
+        (V::Fail, O::Rejected),
+    ] {
+        assert_eq!(evaluate(T::Completed, Some(&b), &[check]), result)
+    }
+}
+
+#[test]
+fn e23_only_same_domain_progress_receives_minimal_counts() {
+    use delivery::Destination::*;
+    let mut w = world();
+    let mut db = Ledger::memory(&w.auth.context().unwrap(), 1_200_000).unwrap();
+    let a = regression_round(
+        &mut w,
+        &mut db,
+        &mut Port::default(),
+        1,
+        "private-marker",
+        Fault::None,
+    )
+    .unwrap();
+    let counts = a.counts(&w.auth, LocalProgress).unwrap();
+    assert_eq!(
+        serde_json::to_value(counts).unwrap(),
+        serde_json::json!({
+            "required":4,"baseline_started":4,"candidate_started":4,"candidate_verified":4
+        })
+    );
+    for sink in [Model, Chief, Library, Learning, Log, Crash, Audit, Engine] {
+        assert_eq!(a.counts(&w.auth, sink), Err(Error::Denied));
+    }
+    for n in 0..6 {
+        let mut other = w.auth.clone();
+        match n {
+            0 => other.binding.scope.privacy_mode = PrivacyMode::SyncToPlatform,
+            1 => other.binding.active_identity.session_epoch += 1,
+            2 => other.binding.scope.owner_id = "another".into(),
+            3 => other.binding.grant_revision += 1,
+            4 => other.binding.task_revision += 1,
+            _ => other.binding.scope.source_spaces.push("another".into()),
+        }
+        assert!(a.counts(&other, LocalProgress).is_err());
+    }
 }

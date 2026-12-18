@@ -1,7 +1,14 @@
 //! Offline project contracts. There is intentionally no Docker, filesystem,
 //! shell, network, or renderer adapter in this module.
+pub mod admission;
+pub mod capture;
+pub mod delivery;
+pub mod dependencies;
+pub mod learning;
+pub mod limits;
 mod plan;
 mod run;
+pub mod writeback;
 pub use plan::{preview, FrozenPlan, Preview};
 pub use run::{
     Decision, Inspection, Live, Observation, ProjectPort, Reservation, Resource, Run, Ticket,
@@ -191,10 +198,7 @@ pub fn negotiate(auth: &Authority, target: &TaskKey) -> std::result::Result<&'st
         ]
         .iter()
         .any(|v| !hash(v))
-        || !(1..=2).contains(&p.limits.vcpus)
-        || !(1..=128).contains(&p.limits.pids)
-        || !(1..=2 * 1024 * 1024 * 1024).contains(&p.limits.memory_bytes)
-        || !(1..=1200).contains(&p.limits.root_seconds)
+        || !limits::valid(&p.limits)
     {
         return Err(Blocker::Profile);
     }

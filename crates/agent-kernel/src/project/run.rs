@@ -63,6 +63,8 @@ pub struct Reservation<'a> {
     pub execution_id: &'a str,
     pub intent_digest: &'a str,
     pub expected_spec: &'a str,
+    pub(super) authority_digest: &'a str,
+    pub(super) frozen_tree: &'a str,
 }
 #[non_exhaustive]
 pub struct Ticket<'a> {
@@ -361,9 +363,7 @@ impl Run {
         Ok(())
     }
 
-    /// G0 can compare the two complete sets. It cannot accept, publish,
-    /// authorize a subsequent round or infer a file write.
-    pub fn coverage(mut self, live: &impl Live) -> Result<RoundCoverage> {
+    pub(super) fn completed_cases(&self, live: &impl Live) -> Result<&[Vec<CaseReceiptV1>; 2]> {
         if self.closed || self.receipts.len() != self.plan.actions.len() {
             return Err(Error::NeedsReview);
         }
@@ -372,6 +372,13 @@ impl Run {
         if now < self.last_time || now >= self.plan.expires {
             return Err(Error::Stale);
         }
+        Ok(&self.cases)
+    }
+
+    /// G0 can compare the two complete sets. It cannot accept, publish,
+    /// authorize a subsequent round or infer a file write.
+    pub fn coverage(mut self, live: &impl Live) -> Result<RoundCoverage> {
+        self.completed_cases(live)?;
         let cases = self
             .plan
             .cases()
@@ -450,6 +457,8 @@ impl Flight<'_> {
             execution_id: &step.execution_id,
             intent_digest: &self.claim.intent_digest,
             expected_spec: &spec,
+            authority_digest: &plan.context.binding_digest,
+            frozen_tree: plan.tree(self.index),
         };
         let resource = port.prepare(&reservation)?;
         if !valid_id(&resource.identity)

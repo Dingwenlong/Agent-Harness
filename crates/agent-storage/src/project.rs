@@ -404,6 +404,17 @@ impl Ledger {
         tx.commit().map_err(db)
     }
 
+    /// Pin a post-settlement view to the plan's own CAS cursor. Do not
+    /// authorize an unrelated edit simply because it is the latest task row.
+    pub fn completed_revision(&self, c: &Context, plan_id: &str) -> Result<u64> {
+        let plan = authorized(&self.conn, c, plan_id)?;
+        if plan.state != "completed" {
+            return Err(Error::NeedsReview);
+        }
+        source(&self.conn, c, plan.cursor)?;
+        Ok(plan.cursor)
+    }
+
     pub fn snapshot(&self, c: &Context, execution: &str) -> Result<Snapshot> {
         read(&self.conn, c, execution)
     }

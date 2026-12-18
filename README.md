@@ -14,7 +14,9 @@
 
 **[Windows 个人试用 v2.9.0-preview.7](docs/v2/v2.9/p0-c/preview.md)** · Work 可用 ChatGPT 规划资料报告或检查任务。验收工具结果后，点「根据结果继续」，授权本机模型写稿、复核和自动返工。已有合格结果可直接试用，不消耗套餐额度。首次确认向 ChatGPT 发送会升级个人库。
 
-**[桌面预览 v2.8.0-preview.1](docs/v2/phase-2/g0-preview.md)** · [实际首页](docs/ui/runtime/home.png) · [任务验收](docs/ui/runtime/writing.png)　Centaurus 已接入本机工作空间。Work 与 Coding 在同一首页切换。工程执行的 [G0 六项离线契约](docs/v2/phase-2/g0-verification.md)已通过开发自测，真实工程执行和写回仍关闭。
+**[桌面预览 v2.8.0-preview.1](docs/v2/phase-2/g0-preview.md)** · [实际首页](docs/ui/runtime/home.png) · [任务验收](docs/ui/runtime/writing.png)　Centaurus 已接入本机工作空间。Work 与 Coding 在同一首页切换。工程执行的 [G0 六项离线契约](docs/v2/phase-2/g0-verification.md)已通过开发自测。
+
+**[v2.8 本机验证与剩余验收](docs/v2/phase-2/local-verification.md)** · 已验证隔离准入、两轮回归、审批与恢复的离线逻辑。G1 等待专用实验环境，G2 真实工程执行和 G3 原目录写回继续关闭。
 
 **[界面交互稿](docs/ui/centaurus.html)** · [设计说明](docs/ui/README.md) · [首页预览](docs/ui/screens/home.png) · [应用图标](docs/ui/centaurus.svg)　Centaurus 是个人桌面 Agent Harness 的产品名。HTML 仅供离线体验示例任务，真实决定在桌面应用中完成。
 

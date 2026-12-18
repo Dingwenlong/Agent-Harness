@@ -31,6 +31,17 @@ pub struct FrozenPlan {
 }
 
 impl FrozenPlan {
+    pub(super) fn verify_changes(&self, changes: &ChangeSet) -> Result<()> {
+        let trees = freeze_trees(changes)?;
+        if self.binding.baseline_digest != trees.baseline
+            || self.binding.candidate_digest != trees.candidate
+            || self.binding.patch_digest != changes.patch_digest
+        {
+            return Err(Error::Stale);
+        }
+        Ok(())
+    }
+
     pub fn binding(&self) -> &RoundBinding {
         &self.binding
     }

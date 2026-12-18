@@ -8,16 +8,16 @@
 |---|---|---|
 | 按哪一版设计 | v2.8 规定工程执行增量，其余沿用 v2.7 汇总的 v2.1–v2.7 有效条款。十个 crate 是目标结构 | [v2.8 蓝图](architecture-v2.8.md) · [v2.7 全景](architecture-v2.7.md) |
 | 目前能体验什么 | [Centaurus v2.8.0-preview.1](phase-2/g0-preview.md) 已接入本机任务、双模式、选定快照补丁、函数验证和个人技能库。现有 Rust 工作区有四个 crate | [桌面范围](phase-1/desktop-modes.md) · [插件预览](phase-1/plugin-preview-272.md) · [Cargo 工作区](../../Cargo.toml) |
-| 现在可以推进什么 | 桌面界面已接入，G0 六项离线契约已实现并通过开发自测。G1 合成实验仍暂缓。[独立 UI](../ui/README.md) 的示例审批不产生权限 | [实施顺序变更 AD27](architecture-decisions.md) · [G0 验证记录](phase-2/g0-verification.md) |
+| 现在可以推进什么 | 桌面已接入，G0 六项契约和后续离线验证已完成。G1 等待专用环境。工程执行和原目录写回关闭。[独立 UI](../ui/README.md) 的示例审批不产生权限 | [AD27–29](architecture-decisions.md) · [G0 记录](phase-2/g0-verification.md) · [本机验证与缺口](phase-2/local-verification.md) |
 | 哪些操作仍关闭 | Docker 工程执行、原目录写回、工具安装均未放行。现有只读索引、导出补丁和选定函数验证继续可用 | [安全评审](phase-2/security-review.md) · [工程验收](phase-2/acceptance.md) |
 
-**当前产品 P0**　按 [AD28](architecture-decisions.md) 优先接入[个人模型](v2.9/personal-models.md)，先完成 ChatGPT 套餐授权、首次主动推理与断开。[P0-A/B 精确契约](v2.9/p0-ab/README.md)已完成[首轮离线检查](v2.9/p0-ab/verification.md)。[P0-C Windows 个人试用](v2.9/p0-c/preview.md)记录一次真实文本推理及后续规划工具的验证边界。G1 继续暂缓。
+**当前产品 P0**　按 [AD28](architecture-decisions.md) 优先接入[个人模型](v2.9/personal-models.md)，先完成 ChatGPT 套餐授权、首次主动推理与断开。[P0-A/B 精确契约](v2.9/p0-ab/README.md)已完成[首轮离线检查](v2.9/p0-ab/verification.md)。[P0-C Windows 个人试用](v2.9/p0-c/preview.md)记录一次真实文本推理。[画布工具发现与覆盖修复](v2.9/tool-discovery-preview.md)和[无画布多步执行](v2.9/chatgpt-loop-preview.md)均已进入预览。后者的真实账号多轮表现和用量仍待验证。
 
 **v2.9 候选设计**　[项目组织任务，画布按需使用](architecture-v2.9.md#11-项目组织任务)。新任务可从首页直接发起，沿用默认 Space 或明确选择项目，完整流程见[任务与项目契约](v2.9/task-space.md)。本次[安全增量复核](v2.9/security-review.md)和[新增验收](v2.9/acceptance.md#项目与任务)尚待运行验证。下文仍按 v2.8 生效规则说明，旧 Studio 的画布授权不自动转为项目授权。
 
 ## 如何裁决冲突
 
-1. **先看决议的范围。** [封存清单](phase-2/BASELINE.md)记录 v2.8 生效范围和实施顺序，优先于四份归档原文中的“评审稿”“建议先做”。保留归档原文及标签 `design/v2.8`。变更封存条款须另开版本并列出重验范围。桌面预览的实施顺序增量见 [AD27](phase-2/g0-preview.md)，只解除 G0 暂缓。
+1. **先看决议的范围。** [封存清单](phase-2/BASELINE.md)记录 v2.8 生效范围和实施顺序，优先于四份归档原文中的“评审稿”“建议先做”。保留归档原文及标签 `design/v2.8`。变更封存条款须另开版本并列出重验范围。桌面预览的实施顺序增量见 [AD27](phase-2/g0-preview.md)，只解除 G0 暂缓。[AD29](architecture-decisions.md)补充本机验证范围，G1 实验仍暂缓。
 2. **同一问题按最新有效决议处理。** 工程执行看 [v2.8 蓝图](architecture-v2.8.md)，字段、事务和恢复以[执行契约](phase-2/project-execution.md)为准，放行还要满足安全评审和验收矩阵。未涉及的内容沿用 [v2.7 不变量](architecture-v2.7.md#12-十一项架构不变量)及相应 Phase 1 契约。文档日期、预览版号、已存在的代码都不能自行扩大权限。
 3. **按需求补缺。** 在[决策记录](architecture-decisions.md)查继承、修订、替代或延期，再在[实施矩阵](implementation-matrix.md)查已交付范围与缺口。发现未裁决冲突时保留已授权的低风险路径，阻断有争议的高权限动作，记录待决事项。禁止静默改变任务承诺。
 4. **保持历史可读。** 新规则用于新任务或显式修订。读旧成果沿用原版本、依据和结论，重新使用须核对现时授权。旧记录缺少身份、模式或审批时，不从当前界面或画布补猜。

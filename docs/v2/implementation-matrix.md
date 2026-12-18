@@ -2,7 +2,7 @@
 
 **核对日期 2026-12-18**　[当前架构](architecture-current.md) · [AD 决策编号](architecture-decisions.md) · [v2.8 封存决议](phase-2/BASELINE.md)
 
-[v2.8.0-preview.1](phase-2/g0-preview.md) 保留原有能力，另有 [v2.9 个人文本与规划试用包](v2.9/p0-c/preview.md)。设计基线为 **v2.8**。按 AD27，桌面 UI 已接入，[G0 六项离线契约](phase-2/g0-verification.md)已实现并通过开发自测。G1 暂缓，工程执行和原目录写回均关闭。
+[v2.8.0-preview.1](phase-2/g0-preview.md) 保留原有能力，另有 [v2.9 个人文本与规划试用包](v2.9/p0-c/preview.md)。设计基线为 **v2.8**。按 AD27，桌面 UI 已接入，[G0 六项离线契约](phase-2/g0-verification.md)已实现并通过开发自测。按 AD29 完成[本机离线验证](phase-2/local-verification.md)。G1 实验暂缓，工程执行和原目录写回均关闭。
 
 [共用约束](#共用约束与后续能力) · [基础能力与模型](#1-基础能力与模型) · [工作空间和双模式](#2-工作空间和双模式) · [知识与插件](#3-知识与插件) · [工程执行与写回](#4-工程执行与写回) · [更新方式](#5-如何更新一项能力)
 
@@ -97,7 +97,7 @@
 
 ## 4 工程执行与写回
 
-**33 项均未完成全场景验收。** 按 [AD27](architecture-decisions.md) 完成 G0 契约与替身自测。E01、E02、E03、E15 待 G1 复验，E19、E24 待 G2 复验。沿用 [G0–G3 顺序](architecture-v2.8.md#7-上线顺序)，G1 合成实验暂缓。G2 真实工程交付、G3 独立写回关闭。跨阶段场景要保留每个阶段的证据。G0 成功不会自动开放 G1，后续同理。
+**33 项均未完成全场景验收。** [AD27、AD29](architecture-decisions.md) 分别覆盖 G0 契约与后续离线验证。按编号查看[本机证据、可复验命令和剩余缺口](phase-2/local-verification.md)。E01、E02、E03、E15 待 G1 复验，E19、E24 待 G2 复验。沿用 [G0–G3 顺序](architecture-v2.8.md#7-上线顺序)，G1 合成实验暂缓。G2 真实工程交付、G3 独立写回关闭。跨阶段场景要保留每个阶段的证据。G0 成功不会自动开放 G1，后续同理。
 
 [S01–S15 风险原文](phase-2/security-review.md)保留 P0 八项、P1 五项、P2 两项。下表列出核验重点，完整步骤、复核角色及计数以 [E01–E33 原始矩阵](phase-2/acceptance.md)为准。[G0 离线验证](phase-2/g0-verification.md)列明复验命令、计数和未验范围。[桌面预览记录](phase-2/g0-preview.md)保留首批结果。按[工程执行契约](phase-2/project-execution.md)定位目标接口。
 

@@ -8,7 +8,7 @@ pub(super) struct Frozen<'a> {
     pub cap: u64,
     pub state: String,
     pub actions: Vec<String>,
-    cursor: u64,
+    pub(super) cursor: u64,
 }
 
 pub(super) fn one(rows: usize) -> Result<()> {

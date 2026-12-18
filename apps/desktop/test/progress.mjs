@@ -55,3 +55,44 @@ assert.equal(codeResult.jobs, initial.jobs)
 console.log(
   "Progress merge, cancellation, duplicate delivery, stale board and cross-task rejection passed",
 )
+
+// E33. Only synthetic authorized summaries. No subscription, IPC or VM.
+const projection = await readFile(new URL("../web/projectProgress.ts", import.meta.url), "utf8")
+const compiled = await transform(projection, { loader: "ts", format: "esm", target: "node22" })
+const { resetProject, projectProgress, projectSummary } = await import(
+  "data:text/javascript;base64," + Buffer.from(compiled.code).toString("base64")
+)
+const frame = {
+  view: "owner-1/session-1/task", sequence: 1, scope: "function", executed: 4, required: 4,
+  approval: "approved", outcome: "verified", unresolvedSinceMs: null, privateText: "omit",
+}
+const snapshot = projectProgress(resetProject(frame.view), "snapshot", frame)
+assert.equal(projectSummary(snapshot, 20).projectVerified, false)
+assert.equal("privateText" in snapshot.status, false)
+const project = { ...frame, scope: "project", sequence: 2, executed: 3 }
+const partial = projectProgress(snapshot, "delta", project)
+assert.equal(projectSummary(partial, 20).outcome, "pending")
+assert.equal(projectSummary(partial, 20).executed, 3)
+assert.equal(projectProgress(partial, "delta", project), partial)
+const gap = projectProgress(partial, "delta", { ...project, sequence: 4 })
+assert.deepEqual(projectSummary(gap, 20), { refresh: true, writeback: "disabled" })
+assert.equal(projectProgress(gap, "snapshot", project), gap)
+assert.equal(projectProgress(gap, "delta", { ...project, sequence: 5 }).snapshotRequired, true)
+const cleaning = projectProgress(gap, "snapshot",
+  { ...project, sequence: 5, executed: 4, unresolvedSinceMs: 12 })
+assert.equal(projectSummary(cleaning, 20).unresolvedAgeMs, 8)
+assert.equal(projectSummary(cleaning, 20).projectVerified, false)
+assert.equal(projectSummary(cleaning, 20).reviewRequired, true)
+const verified = projectProgress(cleaning, "delta", { ...project, sequence: 6, executed: 4 })
+assert.equal(projectSummary(verified, 20).projectVerified, true)
+assert.equal(projectSummary(verified, 20).writeback, "disabled")
+for (const view of ["owner-2/session-1/task", "owner-1/session-2/task"]) {
+  const switched = resetProject(view)
+  assert.equal(projectProgress(switched, "snapshot", project), switched)
+  assert.equal(projectProgress(switched, "delta", project), switched)
+  assert.equal(projectSummary(switched, 20).refresh, true)
+}
+for (const invalid of [{ approval: "revoked" }, { executed: 5 }, { required: -1 }]) {
+  assert.equal(projectProgress(verified, "delta", { ...project, sequence: 7, ...invalid }).status, undefined)
+}
+console.log("Project scope, sequence gaps, cleanup and account isolation checks passed")
