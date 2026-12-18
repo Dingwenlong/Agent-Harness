@@ -643,13 +643,13 @@ select:focus {
   margin-left: auto;
   color: var(--primary);
 }
-section {
-  background: #fafbfe;
+:where(.workspace) > section {
+  background: var(--sheet);
   overflow: auto;
   flex: 1;
   padding: 30px 34px;
 }
-section p {
+:where(.workspace) > section p {
   color: var(--secondary);
   margin-top: 5px;
   font-size: 13px;

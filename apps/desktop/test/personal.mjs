@@ -19,6 +19,7 @@ try{
   page.setDefaultTimeout(12000)
   const button=name=>page.getByRole("button",{name,exact:true})
   await button("设置").click()
+  await button("深色").click()
   await button("个人模型").waitFor()
   assert.equal(await page.evaluate(()=>typeof window.personalText),"undefined")
   assert.equal(await page.evaluate(()=>window.harness.openText()),false)
@@ -35,6 +36,9 @@ try{
   await button("个人模型").click()
   const pane=page.getByRole("dialog",{name:"个人模型"})
   await pane.getByText(/自定义数据目录/).waitFor()
+  assert.ok(await pane.locator("section").evaluate(card =>
+    getComputedStyle(card).backgroundColor === getComputedStyle(document.getElementById("left-navigation")).backgroundColor
+  ))
   assert.equal(await pane.getByRole("button",{name:"Continue with ChatGPT"}).count(),0)
   await button("关闭个人模型").click()
   assert.equal(await pane.count(),0)

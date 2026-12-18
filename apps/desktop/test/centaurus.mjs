@@ -49,12 +49,16 @@ async function session(test) {
       if (snapshot) await page.screenshot({path:join(snapshot,name+".png"), animations:"disabled"})
     }
     await page.getByLabel("任务目标").waitFor()
+    // Read the label even when the rail is collapsed on restart.
+    const newTaskLabel = page.locator('nav .menu [aria-keyshortcuts="Alt+N"]')
+    assert.equal((await newTaskLabel.textContent()).trim(),"新建任务")
     // Peek on restart so entering Studio preserves the saved collapsed state.
     if (await button("展开侧栏").isVisible()) await page.mouse.move(8,190)
     await click("画布工作台")
     await page.getByRole("heading",{name:"今天想完成什么？"}).waitFor()
     assert.equal(await page.title(),"Centaurus")
     assert.equal(await page.locator("nav .menu button > svg").count(),6)
+    assert.equal((await newTaskLabel.textContent()).trim(),"新建任务")
     assert.equal(await page.locator("nav .menu").getByText("搜索").count(),0)
     assert.equal(await page.getByRole("button",{name:"收起侧栏"}).count(),0)
     assert.equal(await page.locator(".frame-actions").count(), 0)
@@ -147,6 +151,9 @@ try {
     await sizes.getByLabel("强调色预设").selectOption("#8651CB")
     await click("深色")
     assert.equal(await theme.inputValue(),"xcode")
+    assert.ok(await sizes.locator(".appearance").evaluate(panel =>
+      getComputedStyle(panel).backgroundColor === getComputedStyle(panel.closest(".settings-page")).backgroundColor
+    ))
     assert.notEqual(await sizes.getByLabel("强调色 HEX").inputValue(),"#8651CB")
     await click("浅色")
     assert.equal(await sizes.getByLabel("强调色 HEX").inputValue(),"#8651CB")

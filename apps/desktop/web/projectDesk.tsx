@@ -198,7 +198,7 @@ export function ProjectDesk({studio}:Props){
     <div className="shell project-shell" inert={personal}>
       <nav id="left-navigation" data-left-rail="" inert={busy} aria-label="主菜单">
         <div className="menu">
-          <button onClick={start} className={pageTitle==="新建任务"?"active":""} aria-keyshortcuts="Alt+N" aria-label="新建任务"><SquarePen/>新建任务<kbd>Alt N</kbd></button>
+          <button onClick={start} className={pageTitle==="新建任务"?"active":""} aria-keyshortcuts="Alt+N" aria-label="新建任务"><SquarePen/>新建任务</button>
           <button onClick={()=>go("tasks")} className={pageTitle==="任务中心"?"active":""} aria-label="任务中心"><ListChecks/>任务中心{!!pending&&<em>{pending}</em>}</button>
           <button onClick={()=>enter("home")}><PanelsTopLeft/>画布工作台</button>
           <button onClick={()=>enter("board")}><LayoutDashboard/>无限画布</button>

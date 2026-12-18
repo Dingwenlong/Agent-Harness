@@ -85,8 +85,8 @@ type RailProps = Navigation & {
 export function Rail({ rows, boards, view, board, pending, detail, busy, candidates, go, open, create, switchBoard }: RailProps) {
   return <>
     <div className="menu">
-      <button onClick={() => go("home")} className={view === "home" ? "active" : ""} aria-label="新建任务">
-        <SquarePen/>新建任务<kbd>Alt N</kbd>
+      <button onClick={() => go("home")} className={view === "home" ? "active" : ""} aria-label="新建任务" aria-keyshortcuts="Alt+N">
+        <SquarePen/>新建任务
       </button>
       {(["tasks", "library", "knowledge", "apps", "board"] as const).map(k => (
         <button key={k} aria-label={labels[k]} className={view === k ? "active" : ""} onClick={() => go(k)}>

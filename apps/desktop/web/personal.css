@@ -1,19 +1,20 @@
-.ct-plan{box-sizing:border-box;width:min(484px,90vw);border:1px solid var(--edge);border-radius:18px;padding:24px;background:var(--paper);color:var(--ink);box-shadow:var(--float);max-height:88vh;overflow:auto;line-height:1.65}
+.ct-plan{box-sizing:border-box;width:min(484px,90vw);border:1px solid var(--edge);border-radius:18px;padding:24px;background:var(--paper);color:var(--ink);box-shadow:var(--float);max-height:90vh;overflow:auto;scrollbar-width:thin;line-height:1.65}
 .ct-plan::backdrop{background:#09132d4a;backdrop-filter:blur(4px)}
 .ct-plan header,.ct-plan-line,.ct-plan dl div{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.ct-plan header{min-height:0;padding:0 0 14px}
+.ct-plan header{height:auto;min-height:0;padding:0 0 14px}
 .ct-plan h2{font-size:20px;font-weight:650;margin:0}
 .ct-plan button{font:inherit;color:var(--secondary);font-size:var(--read-label);padding:6px 10px;border-radius:9px}
 .ct-plan button:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
 .ct-plan button:hover{background:var(--hover)}
 .ct-plan header button{margin-right:-6px}
-.ct-plan section{margin:20px 0;padding:20px;border:1px solid var(--edge);border-radius:14px}
+.ct-plan section{margin:18px 0;padding:20px;border:1px solid var(--stroke);border-radius:14px;background:var(--sheet);color:var(--ink)}
+.ct-plan [role=status]{overflow-wrap:anywhere}
 .ct-plan-line strong{font-size:20px;letter-spacing:-.4px}
-.ct-plan-line span{font-size:var(--read-meta);color:var(--muted);background:var(--sheet);padding:3px 10px;border-radius:18px}
+.ct-plan-line span{font-size:var(--read-meta);color:var(--muted);background:var(--paper);padding:3px 10px;border-radius:18px}
 .ct-plan-line [data-active=true]{color:var(--primary);background:var(--tint)}
 .ct-plan p{font-size:var(--read-label);margin:12px 0;color:var(--secondary);line-height:1.8}
-.ct-plan p.ct-plan-note{background:var(--sheet);padding:10px 12px;border-radius:8px}
-.ct-plan p.ct-plan-id{margin-bottom:-6px;font-weight:600;color:var(--ink)}
+.ct-plan p.ct-plan-note{background:var(--paper);padding:10px 12px;border-radius:8px}
+.ct-plan p.ct-plan-id{margin-bottom:-6px;overflow-wrap:anywhere;font-weight:600;color:var(--ink)}
 .ct-plan-actions,.ct-plan-secondary{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:16px}
 .ct-plan .ct-signin,.ct-plan .ct-save{width:100%;font:600 15px var(--ui-font);background:var(--ink);color:var(--paper);min-height:44px;border-radius:22px}
 .ct-plan .ct-save{background:var(--accent);color:white;flex:1;width:auto;border-radius:10px}
@@ -24,5 +25,15 @@
 .ct-plan aside p{margin:4px 0 0;font-size:var(--read-meta);color:var(--muted)}
 .ct-plan dl{font-size:var(--read-label);margin:16px 0 0;padding:10px 0;border:solid var(--stroke);border-width:1px 0}
 .ct-plan dl div{padding:4px 0}
-.ct-plan dt{color:var(--muted)}
-.ct-plan dd{margin:0}
+.ct-plan dt{color:var(--muted);flex:none}
+.ct-plan dd{margin:0;text-align:right;color:var(--ink)}
+.ct-plan .ct-plan-actions:empty{display:none}
+.ct-plan .ct-plan-actions:has(.ct-save)+.ct-plan-actions{margin-top:10px}
+.ct-plan-actions:has(.ct-save)+.ct-plan-actions .ct-save{background:var(--paper);color:var(--ink);border:1px solid var(--edge)}
+.ct-plan-actions:has(.ct-save)+.ct-plan-actions .ct-save:hover{background:var(--hover);opacity:1}
+@media(max-width:480px){
+  .ct-plan{width:94vw;padding:16px}
+  .ct-plan section{padding:14px}
+  .ct-plan .ct-plan-secondary{gap:2px}
+  .ct-plan-secondary button{padding-inline:6px}
+}
