@@ -45,7 +45,7 @@ async function session(run) {
   }
 }
 try {
-  let binding, job
+  let binding
   await session(async (p) => {
     const base = await state(p)
     assert.equal(base.plugins.items.length, 2)
@@ -94,30 +94,26 @@ try {
       inputs: [1, 2],
       title: "资料核对",
     }
-    const result = await command(p, cmd)
-    job = result.jobs[0]
-    assert.deepEqual(job.plugin, binding)
-    assert.equal((await command(p, cmd)).result, result.result)
+    await assert.rejects(command(p, cmd), /新建任务/)
+    assert.deepEqual((await state(p)).jobs, [])
     await button(p, "停用").click()
     await button(p, "启用").waitFor()
     assert.deepEqual(await find(p), [])
     await assert.rejects(p.evaluate((b) => window.harness.toolDescribe(b), binding))
-    assert.deepEqual((await command(p, cmd)).jobs, [job])
+    await assert.rejects(command(p, cmd), /新建任务/)
     assert.ok(await button(p, "在画布中使用").isDisabled())
   })
   await session(async (p) => {
     await button(p, "启用").waitFor()
     const s = await state(p)
     assert.equal(s.inspect, false)
-    assert.deepEqual(s.jobs, [job])
-    const raw = await p.evaluate((id) => window.harness.read(id), job.output)
-    assert.match(Buffer.from(raw, "base64").toString("utf8"), /2 个版本/)
+    assert.deepEqual(s.jobs, [])
     await button(p, "启用").click()
     await button(p, "停用").waitFor()
     assert.notEqual((await find(p))[0].binding.revision, binding.revision)
     await assert.rejects(p.evaluate((b) => window.harness.toolDescribe(b), binding))
   })
-  console.log("Plugin discovery, capability boundaries, idempotency, receipts and restart passed")
+  console.log("Plugin discovery, capability boundaries, submission fence and restart passed")
 } finally {
   if (dirname(scratch) === root && basename(scratch).startsWith("agent-plugins-"))
     await rm(scratch, { recursive: true, maxRetries: 4, retryDelay: 250 })

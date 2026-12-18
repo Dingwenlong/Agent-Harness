@@ -1,6 +1,6 @@
 //! Owner-scoped local conversations. Drafts and turns cannot authorize execution.
 use super::*;
-use crate::local_tasks::Source;
+use crate::local_tasks::{OutcomeBinding, Source};
 use agent_proto::workspace::valid_target;
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -13,6 +13,8 @@ pub(in crate::local_tasks) struct SessionWrite {
     model: String,
     kind: String,
     sources: Vec<Source>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    bindings: Vec<OutcomeBinding>,
     message: Option<Message>,
 }
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -86,7 +88,7 @@ pub(super) fn upgrade(db: &Connection, owner: &str) -> Result<()> {
         if d.generation.is_some() || d.session != session(owner, &d.space) {
             return Err(DENIED);
         }
-        record::read(db, owner, &field(0)?, &field(1)?)?;
+        record::verify_legacy(db, owner, &field(0)?, &field(1)?)?;
         completed(db, owner, &d)?;
     }
     Ok(())
@@ -99,6 +101,23 @@ pub(super) fn refs(files: &[Source]) -> Value {
             .map(|f| json!({"name":f.name,"hash":sha256(f.text.as_bytes())}))
             .collect(),
     )
+}
+fn draft_refs(files: &[Source], bindings: &[OutcomeBinding]) -> Result<Value> {
+    let mut result = refs(files);
+    let mut versions = std::collections::HashSet::new();
+    let mut revising = false;
+    for binding in bindings {
+        let entry = result.get_mut(binding.index).ok_or(INVALID)?;
+        if entry.get("binding").is_some()
+            || !versions.insert((&binding.artifact, binding.version))
+            || (binding.purpose == "revise" && revising)
+        {
+            return Err(INVALID);
+        }
+        revising |= binding.purpose == "revise";
+        entry["binding"] = json!(binding);
+    }
+    Ok(result)
 }
 pub(super) fn brief(s: &str, max: usize) -> String {
     s.split_whitespace()
@@ -142,11 +161,23 @@ pub(super) fn pending(db: &Connection, owner: &str, d: &Draft) -> Result<()> {
     if matches!(current, Some((_, Some(_)))) {
         return Err(CONFLICT);
     }
+    // Canvas selection is authorized and frozen independently of the draft.
+    let prefix = projections::prefix(db, owner, d)?;
+    let sources = d.sources.get(prefix..).ok_or(INVALID)?;
+    let mut bindings = d.bindings.clone();
+    for binding in &mut bindings {
+        binding.index = binding.index.checked_sub(prefix).ok_or(INVALID)?;
+    }
     if generation != expected
         || current != Some((d.goal.clone(), None))
-        || draft["sources"] != refs(&d.sources)
-        || (!d.sources.is_empty() && draft["kind"] != d.action)
-        || draft["model"] != "auto"
+        || draft["sources"] != draft_refs(sources, &bindings)?
+        || (!sources.is_empty() && draft["kind"] != d.action)
+        || !(draft["model"] == "auto"
+            || draft["model"] == "local"
+                && (matches!(
+                    d.executor.as_deref(),
+                    Some("write" | "repair" | "inspect" | "skill" | "poster" | "checked_patch")
+                ) || (d.action == "patch" && d.executor.as_deref() == Some("tool"))))
     {
         return Err(STALE);
     }
@@ -236,15 +267,49 @@ impl Store {
         let (generation, body) = head(&db, &self.owner, space, id)?;
         let mut draft: Value = serde_json::from_str(&body).map_err(|_| DENIED)?;
         let mut files = vec![];
-        for f in draft["sources"].as_array().ok_or(DENIED)? {
+        let mut bindings = vec![];
+        let mut invalidated = false;
+        for (index, f) in draft["sources"]
+            .as_array()
+            .ok_or(DENIED)?
+            .iter()
+            .enumerate()
+        {
             let hash = f["hash"].as_str().ok_or(DENIED)?;
             let name = f["name"].as_str().ok_or(DENIED)?;
+            if let Some(raw) = f.get("binding") {
+                let mut binding: OutcomeBinding =
+                    serde_json::from_value(raw.clone()).map_err(|_| DENIED)?;
+                if binding.index != index || binding.hash != hash {
+                    return Err(DENIED);
+                }
+                let action = draft["kind"].as_str().ok_or(DENIED)?;
+                match outcomes::draft_input(&db, &self.owner, space, action, &binding) {
+                    Ok(source) if source.name == name => {
+                        binding.index = files.len();
+                        files.push(json!(source));
+                        bindings.push(binding);
+                    }
+                    Ok(_) | Err(DENIED | STALE) => invalidated = true,
+                    Err(e) => return Err(e),
+                }
+                continue;
+            }
             let text:String=db.query_row("SELECT body FROM session_files WHERE owner_id=? AND space_id=? AND session_id=? AND hash=?",
                 [&self.owner,space,id,hash],|r|r.get(0)).map_err(|_|DENIED)?;
             if sha256(text.as_bytes()) != hash || !valid_target(name) {
                 return Err(DENIED);
             }
             files.push(json!({"name":name,"text":text}))
+        }
+        if invalidated {
+            draft["invalidated"] = json!(true);
+            if files.is_empty() {
+                draft["kind"] = json!("");
+            }
+        }
+        if !bindings.is_empty() {
+            draft["bindings"] = json!(bindings);
         }
         draft["sources"] = Value::Array(files);
         let mut q=db.prepare("SELECT position,version,goal,response,refs,bound_task,linked FROM linked_turns t
@@ -262,7 +327,14 @@ impl Store {
             let position: i64 = r.get(0).map_err(db_error)?;
             let version: i64 = r.get(1).map_err(db_error)?;
             let task: Option<String> = r.get(5).map_err(db_error)?;
-            let refs: Value = serde_json::from_str(&val(4)?).map_err(|_| DENIED)?;
+            let mut refs: Value = serde_json::from_str(&val(4)?).map_err(|_| DENIED)?;
+            if let Some(key) = &task {
+                if refs.as_array().is_some_and(|items| !items.is_empty())
+                    && outcomes::readable(&db, &self.owner, space, key).is_err()
+                {
+                    refs = json!([]);
+                }
+            }
             turns.push(json!({"position":position,"version":version,"goal":val(2)?,"response":val(3)?,"refs":refs,"task":task,"linked":r.get::<_,bool>(6).map_err(db_error)?}));
             if turns.len() == PAGE {
                 cursor = Some(position);
@@ -291,6 +363,7 @@ impl Store {
                 && !matches!(input.kind.as_str(), "report" | "review" | "patch"))
             || (input.sources.is_empty() && !input.kind.is_empty())
             || input.sources.len() > 8
+            || (!input.bindings.is_empty() && input.model == "chatgpt")
             || input.sources.iter().any(|f| {
                 !valid_target(&f.name)
                     || f.text.len() > 131072
@@ -335,7 +408,18 @@ impl Store {
             }
         }
         let files = refs(&input.sources);
-        for (file, reference) in input.sources.iter().zip(files.as_array().ok_or(INVALID)?) {
+        let bound = draft_refs(&input.sources, &input.bindings)?;
+        for binding in &input.bindings {
+            let source = outcomes::draft_input(&db, owner, space, &input.kind, binding)?;
+            let file = &input.sources[binding.index];
+            if source.name != file.name || source.text != file.text {
+                return Err(DENIED);
+            }
+        }
+        for (file, reference) in input.sources.iter().zip(bound.as_array().ok_or(INVALID)?) {
+            if reference.get("binding").is_some() {
+                continue;
+            }
             db.execute(
                 "INSERT INTO session_files VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
                 params![
@@ -349,7 +433,7 @@ impl Store {
             .map_err(db_error)?;
         }
         let draft =
-            json!({"goal":input.goal,"model":input.model,"kind":input.kind,"sources":files});
+            json!({"goal":input.goal,"model":input.model,"kind":input.kind,"sources":bound});
         let (pos, version) = latest(&db, owner, space, id)?;
         let mut title = None;
         let mut summary = None;

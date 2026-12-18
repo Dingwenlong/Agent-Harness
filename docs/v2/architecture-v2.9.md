@@ -1,6 +1,6 @@
 # Centaurus v2.9 架构 · 项目、会话、任务、画布与成果
 
-**统一任务架构已采纳 · 分阶段实施与验证 · v2.8 工程放行条件保持有效**
+**统一任务核心本机专项 6/6 · 扩展能力独立验收 · v2.8 工程放行条件保持有效**
 
 [十项决策 AD30](architecture-decisions.md#ad30-统一任务架构) · [六阶段实施清单](v2.9/unification-plan.md) · [核心对象与任务契约](v2.9/task-space.md) · [会话与网页契约](v2.9/workspace-contracts.md) · [个人模型 P0](v2.9/personal-models.md) · [P0-A/B 精确契约](v2.9/p0-ab/README.md) · [离线交互稿](../ui/v2.9/workspace-panel.html) · [安全评审](v2.9/security-review.md) · [验收场景](v2.9/acceptance.md) · [当前生效架构](architecture-current.md)
 
@@ -71,7 +71,7 @@ Coding 同样可从项目资料直接选源码快照、核对允许修改的范�
 | 结果 | 项目库记录消息、交付和验收 | Studio 保存作业、资料和决定 | 按任务修订归并证据和结论，保存成果版本，按需投影到画布 |
 | 兼容 | 既有项目库及个人模型通道各自核权 | 原库保留旧作业和许可 | 旧记录按来源回读，未决动作先核对。新任务不回落到旧执行入口 |
 
-[preview.6](v2.9/p0-c/preview.md)、[preview.8](v2.9/project-tasks-preview.md)、[preview.11](v2.9/tool-discovery-preview.md)和[preview.12](v2.9/chatgpt-loop-preview.md)分别记录过渡能力。首页和任务中心共用界面时，底层仍可能分别提交。按[六阶段清单](v2.9/unification-plan.md)逐类切换，先统一事实归属，保留原库，不要求一次物理合库。
+[preview.6](v2.9/p0-c/preview.md)、[preview.8](v2.9/project-tasks-preview.md)、[preview.11](v2.9/tool-discovery-preview.md)和[preview.12](v2.9/chatgpt-loop-preview.md)分别记录过渡能力。当前本机新提交共用项目核心。旧 Studio 保留历史和未完工作结算，不再新建。新项目库使用 CTSK 4，具体范围与验证边界见[实施与复核记录](v2.9/unification-review.md)。
 
 ## 2 一次典型工作
 

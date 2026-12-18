@@ -21,6 +21,16 @@ struct Source {
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct OutcomeBinding {
+    index: usize,
+    artifact: String,
+    version: i64,
+    hash: String,
+    decision: i64,
+    purpose: String,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Draft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     generation: Option<i64>,
@@ -32,6 +42,14 @@ struct Draft {
     action: String,
     goal: String,
     sources: Vec<Source>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    bindings: Vec<OutcomeBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    delivery: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    policy: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    executor: Option<String>,
 }
 // Only the trusted personal channel may hand an accepted, re-read answer to
 // the local ledger. No account label, credential or executable tool payload.
@@ -78,6 +96,14 @@ enum Request {
     },
     #[serde(rename = "task.files")]
     Files {},
+    #[serde(rename = "context.command")]
+    Context { input: Value },
+    #[serde(rename = "outcome.command")]
+    Outcome { input: Value },
+    #[serde(rename = "projection.command")]
+    Projection { input: Value },
+    #[serde(rename = "transition.command")]
+    Transition { input: Value },
     #[serde(rename = "space.create")]
     Create { id: String, name: String },
     #[serde(rename = "task.mode.preview")]
@@ -172,6 +198,10 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
             archived,
         } => db.archive(&space, &id, generation, archived),
         Files {} => db.files(),
+        Context { input } => db.context(input),
+        Outcome { input } => db.outcomes(input),
+        Projection { input } => db.projections(input),
+        Transition { input } => db.transition(input),
         Create { id, name } if hex(&id, 32) => db.create_space(&id, &name),
         Preview { draft } if valid(&draft) && draft.generation.is_some() => db.preview(&draft),
         Submit { draft, digest }

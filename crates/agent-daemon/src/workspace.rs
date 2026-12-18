@@ -11,6 +11,55 @@ use serde_json::json;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 
+// This is a protocol boundary, independent of the Electron UI and its IPC
+// checks. Keep the list exhaustive so a new Studio command needs a decision.
+// Already submitted work can still be inspected, stopped and reviewed.
+fn legacy_submission(cmd: &Command) -> bool {
+    use Command::*;
+    match cmd {
+        Run { .. }
+        | ModePreview { .. }
+        | ModeSubmit { .. }
+        | InspectSelection { .. }
+        | PosterSelection { .. }
+        | ChiefStart { .. }
+        | CodeStart { .. }
+        | ProjectStart { .. }
+        | WorkStepStart { .. }
+        | WorkInspectGroups { .. } => true,
+        State
+        | ProjectCapabilities
+        | WorkStepPoll { .. }
+        | ChiefProgress { .. }
+        | ChiefHold { .. }
+        | ChiefCancel { .. }
+        | ModeDecide { .. }
+        | Decide { .. }
+        | ModeDefault { .. }
+        | PortableList { .. }
+        | PortableRead { .. }
+        | PortableSave { .. }
+        | PortableUse { .. }
+        | PortableSwitch { .. }
+        | App { .. }
+        | PluginConfigure { .. }
+        | ToolSearch { .. }
+        | ToolDescribe { .. }
+        | ModelSelect { .. }
+        | Search { .. }
+        | Read { .. }
+        | Board { .. }
+        | Save { .. }
+        | Rename { .. }
+        | Note { .. }
+        | Propose { .. }
+        | ReviewAtom { .. }
+        | IndexImport { .. }
+        | Import { .. }
+        | Favorite { .. } => false,
+    }
+}
+
 /// Only the launching main process owns the pipes. No ports, browser tokens or shell.
 pub fn serve(path: &Path) -> Result<()> {
     let mut db = Studio::open(path, samples())?;
@@ -42,6 +91,9 @@ pub fn serve(path: &Path) -> Result<()> {
         let reply = match serde_json::from_slice(&line)
             .map_err(|_| Error::Invalid)
             .and_then(|cmd| {
+                if legacy_submission(&cmd) {
+                    return Err(Error::Storage("task-entry-closed".into()));
+                }
                 // Studio has no authoritative core task binding. Do not infer
                 // one from a canvas, reap work, or probe providers for this query.
                 if matches!(cmd, Command::ProjectCapabilities) {
@@ -150,6 +202,7 @@ pub fn serve(path: &Path) -> Result<()> {
             }) {
             Ok(data) => json!({"ok":data}),
             Err(error) => json!({"error":match error {
+                Error::Storage(ref code) if code=="task-entry-closed"=>"请从「新建任务」提交。旧画布保留历史记录和验收。",
                 Error::Storage(ref code) if code=="model-pack"=>"模型包不完整、包含额外组件或摘要不符。原配置保持不变。",
                 Error::Storage(ref code) if code=="portable-conflict"=>"同名同版本的内容已不同。请核对来源并使用新版本号。",
                 Error::Storage(ref code) if code=="portable-capacity"=>"个人技能库已达 64 个版本上限。",

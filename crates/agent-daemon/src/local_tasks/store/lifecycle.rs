@@ -14,6 +14,8 @@ pub(in crate::local_tasks) struct Control {
     pub(super) action: String,
     pub(super) goal: Option<String>,
     pub(super) hold: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) candidate: Option<crate::local_tasks::Source>,
 }
 fn one(n: rusqlite::Result<usize>) -> Result<()> {
     if n.map_err(db_error)? == 1 {
@@ -123,7 +125,7 @@ fn history(db: &Connection, owner: &str, space: &str, id: &str) -> Result<Vec<Va
     Ok(result)
 }
 
-fn proof(d: &Draft, reference: &str, hash: &str, report: &str, version: i64) -> Value {
+pub(super) fn proof(d: &Draft, reference: &str, hash: &str, report: &str, version: i64) -> Value {
     let mut v = record::evidence(&d.id, &d.space, reference, hash, report);
     v["source"]["revision"] = json!(version);
     v["acceptance_revision"] = json!(version);
@@ -132,6 +134,7 @@ fn proof(d: &Draft, reference: &str, hash: &str, report: &str, version: i64) -> 
 
 pub(super) fn detail(db: &Connection, owner: &str, space: &str, id: &str) -> Result<Value> {
     let mut row = status(db, owner, space, id)?;
+    outcomes::readable(db, owner, space, id)?;
     if row["managed"] != 1
         && row["state"] == "completed"
         && row["hash"] != ""
@@ -172,9 +175,18 @@ pub(super) fn detail(db: &Connection, owner: &str, space: &str, id: &str) -> Res
         return Err(DENIED);
     }
     row["runs"] = json!(runs);
+    context::show(db, &mut row, &execution)?;
+    if d.executor.as_deref() == Some("checked_patch")
+        && row["state"] == "failed"
+        && d.bindings.is_empty()
+    {
+        row["canCorrect"] = json!(projections::prefix(db, owner, &d) == Ok(0));
+    }
     let budget = parse(&budget)?;
     row["limit"] = budget["limit"].clone();
     row["spent"] = budget["spent"].clone();
+    row["modelLimit"] = budget["max_model_attempts"].clone();
+    row["modelSpent"] = budget["model_spent"].clone();
     row["sources"] = Value::Array(
         d.sources
             .iter()
@@ -203,6 +215,7 @@ pub(super) fn detail(db: &Connection, owner: &str, space: &str, id: &str) -> Res
         for key in ["output", "filename", "evidence"] {
             row[key] = candidate[key].clone()
         }
+        row["artifacts"] = outcomes::for_task(db, owner, space, id, attempt)?;
     }
     Ok(row)
 }
@@ -239,6 +252,9 @@ pub(super) fn queue(
     attempt: i64,
     reason: &str,
 ) -> Result<()> {
+    transition::enabled(db, owner, &d.space)?;
+    let route = context::resolve(db, owner, d)?;
+    let model_limit = route["maxModelCalls"].as_i64().ok_or(INVALID)? * LIMIT;
     let (input, local) = source(owner, &d.space, &d.id, None, attempt);
     let (mut position, mut version) = sessions::latest(db, owner, &d.space, &d.session)?;
     if attempt == 1 {
@@ -265,7 +281,7 @@ pub(super) fn queue(
             .flatten();
         one(db.execute("UPDATE tasks SET state='queued',budget_json=?4,
             grant_json=json_set(grant_json,'$.lifecycle',1,'$.related',?5) WHERE owner_id=?1 AND space_id=?2 AND task_id=?3",
-            params![owner,d.space,d.id,json!({"attempts":{},"limit":LIMIT,"spent":0,"network":false,"max_model_attempts":0}).to_string(),previous]))?;
+            params![owner,d.space,d.id,json!({"attempts":{},"limit":LIMIT,"spent":0,"network":false,"max_model_attempts":model_limit,"model_spent":0}).to_string(),previous]))?;
         op(db, owner, &d.space, &d.id, &d.id, "submit", hash)?;
     } else {
         let current: Option<String> = db
@@ -335,10 +351,15 @@ pub(super) fn queue(
     one(db.execute("INSERT INTO task_runs(owner_id,space_id,task_id,session_id,position,version,attempt,execution_id,
         input_ref,request_hash,criterion,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
         params![owner,d.space,d.id,d.session,position,version,attempt,execution,input,hash,prompt,reason]))?;
-    Ok(())
+    context::freeze(db, owner, d, &execution)
 }
 
 fn invalidate(db: &Connection, execution: &str) -> Result<()> {
+    db.execute(
+        "UPDATE task_units SET state='cancelled' WHERE execution_id=? AND state='queued'",
+        [execution],
+    )
+    .map_err(db_error)?;
     db.execute("UPDATE approvals SET state='invalidated' WHERE execution_id=? AND state IN ('pending','approved')",[execution]).map_err(db_error)?;
     db.execute("UPDATE tool_journal SET state='cancelled' WHERE execution_id=? AND state IN ('planned','pending_approval')",[execution]).map_err(db_error)?;
     Ok(())
@@ -351,6 +372,10 @@ pub(super) fn begin(
     execution: &str,
     attempt: i64,
 ) -> Result<()> {
+    projections::readable(db, owner, &d.space, &d.id)?;
+    outcomes::validate(db, owner, d)?;
+    transition::enabled(db, owner, &d.space)?;
+    context::pinned(db, owner, d, execution)?;
     let at = now(db)?;
     one(db.execute("UPDATE approvals SET state='consumed',consumed_at_ms=? WHERE execution_id=? AND state='approved' AND expires_at_ms>?",
         params![at,execution,at]))?;
@@ -383,8 +408,19 @@ pub(super) fn finish(
     if !binding {
         return Err(STALE);
     }
-    let out = match result {
+    let mut out = match result.and_then(|out| {
+        projections::readable(db, owner, &d.space, &d.id)?;
+        outcomes::validate(db, owner, d)?;
+        let route = context::pinned(db, owner, d, execution)?;
+        context::verify_units(db, d, execution, &route, &out)?;
+        let required = route["required"].as_str().ok_or(DENIED)?;
+        if !required.is_empty() && !out.output.contains(required) {
+            return Err("ERR_PROJECT_RULE");
+        }
+        Ok(out)
+    }) {
         Err(error) => {
+            db.execute("UPDATE task_units SET state=CASE WHEN state='running' THEN 'failed' ELSE 'blocked' END,evidence=? WHERE execution_id=? AND state IN ('queued','running')",params![error,execution]).map_err(db_error)?;
             one(db.execute("UPDATE tool_journal SET state='failed',result_json=? WHERE execution_id=? AND state='dispatched'",
                 params![json!({"error":error}).to_string(),execution]))?;
             one(db.execute("UPDATE tasks SET state='failed',revision=revision+1,grant_json=json_set(grant_json,'$.reason',?)
@@ -393,6 +429,9 @@ pub(super) fn finish(
         }
         Ok(value) => value,
     };
+    if d.delivery.as_deref() == Some("message") {
+        out.filename.clear();
+    }
     let output = digest(&(owner, &d.space, &d.id, "output", attempt));
     let hash = sha256(out.output.as_bytes());
     let candidate = json!({"filename":out.filename,"output":out.output,"evidence":out.evidence});
@@ -406,26 +445,13 @@ pub(super) fn finish(
         candidate.clone(),
         &local.to_string(),
     )?;
-    one(db.execute(
-        "INSERT INTO deliverables(owner_id,space_id,task_id,deliverable_id,version,resource_ref,
-        sha256,state,privacy_mode,scope_json) VALUES(?,?,?,?,?,?,?,'ready','local_only',?)",
-        params![
-            owner,
-            d.space,
-            d.id,
-            digest(&(owner, &d.space, &d.id, "deliverable")),
-            attempt,
-            output,
-            hash,
-            local.to_string()
-        ],
-    ))?;
     one(db.execute("UPDATE tool_journal SET state='completed',result_ref=?,result_hash=? WHERE execution_id=? AND state='dispatched'",
         params![output,hash,execution]))?;
     one(db.execute("UPDATE tasks SET state='completed',revision=revision+1,result_ref=?1,
         evidence_json=json_insert(evidence_json,'$[#]',json(?2)),grant_json=json_set(grant_json,'$.candidate_digest',?3)
         WHERE owner_id=?4 AND space_id=?5 AND task_id=?6 AND revision=?7",
         params![output,fact.to_string(),digest(&candidate),owner,d.space,d.id,revision]))?;
+    outcomes::deliver(db, owner, d, attempt, revision + 1, &output, &candidate)?;
     event(
         db,
         owner,
@@ -506,6 +532,9 @@ impl Store {
         if row["revision"] != c.revision || row["state"] == "needs_review" {
             return Err(STALE);
         }
+        if (c.action == "correct") != c.candidate.is_some() {
+            return Err(INVALID);
+        }
         if c.action == "link" {
             link(&tx, owner, &c, &row)?;
             op(
@@ -551,11 +580,42 @@ impl Store {
             "stop" if hold.is_none() && row["state"] != "completed" => {
                 invalidate(&tx, &execution)?;
                 one(tx.execute("UPDATE tasks SET state='cancelled',outcome='cancelled',revision=revision+1
-                    WHERE owner_id=? AND space_id=? AND task_id=? AND state IN ('queued','blocked','failed')",key))?;
+                    WHERE owner_id=? AND space_id=? AND task_id=? AND state IN ('queued','blocked','failed','waiting_approval')",key))?;
             }
             "advance" if hold.is_none() && row["state"] == "queued" => {
                 begin(&tx, owner, &d, &execution, attempt)?;
                 dispatch = true;
+            }
+            "correct" if hold.is_none() && row["state"] == "failed" => {
+                if attempt >= LIMIT || number(&row, "spent")? >= number(&row, "limit")? {
+                    return Err("ERR_ATTEMPT_LIMIT");
+                }
+                // A user-selected replacement can revise only a local candidate.
+                // Never erase the identity of a board selection or artifact.
+                if d.executor.as_deref() != Some("checked_patch")
+                    || d.sources.len() != 2
+                    || !d.bindings.is_empty()
+                    || projections::prefix(&tx, owner, &d)? != 0
+                {
+                    return Err(DENIED);
+                }
+                let candidate = c.candidate.as_ref().ok_or(INVALID)?;
+                if candidate.text == d.sources[1].text {
+                    return Err(INVALID);
+                }
+                d.sources[1] = candidate.clone();
+                d.generation = Some(sessions::head(&tx, owner, &d.space, &d.session)?.0);
+                let prompt = criterion(&d)?;
+                let hash = record::preview_digest(owner, &d, &prompt, None);
+                queue(
+                    &tx,
+                    owner,
+                    &d,
+                    &prompt,
+                    &hash,
+                    attempt + 1,
+                    "修正候选并复验",
+                )?;
             }
             "amend" if hold.is_some() || row["state"] == "waiting_approval" => {
                 if attempt >= LIMIT || number(&row, "spent")? >= number(&row, "limit")? {
@@ -581,6 +641,7 @@ impl Store {
                     return Err(STALE);
                 }
                 let prompt = criterion(&d)?;
+                outcomes::validate(&tx, owner, &d)?;
                 let hash = record::preview_digest(owner, &d, &prompt, None);
                 queue(
                     &tx,
@@ -610,7 +671,7 @@ impl Store {
         tx.commit().map_err(db_error)?;
         if dispatch {
             // The consumed grant and debit survive a crash before the result transaction.
-            let result = produce(&d);
+            let result = context::execute(&self.db, owner, &d, &execution);
             let tx = self
                 .db
                 .transaction_with_behavior(TransactionBehavior::Immediate)

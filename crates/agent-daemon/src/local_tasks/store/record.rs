@@ -123,11 +123,16 @@ pub(super) fn prepare(
     plan: Option<&str>,
 ) -> Result<()> {
     authorize(db, owner, d, plan)?;
+    // All live submissions carry either a session generation or a verified plan.
+    // The v1 migration fixture predates the per-project submission gate.
+    if d.generation.is_some() || plan.is_some() {
+        transition::enabled(db, owner, &d.space)?;
+    }
     let (input, scope) = source(owner, d, plan);
     let acceptance = json!({"revision":1,"scope":scope,"criteria":[{"criterion_id":"review",
         "required":true,"kind":"human","scope":scope,"rule":{"prompt":prompt}}]});
     let mut grant = json!({"input":input,"action":d.action,"task_mode":d.mode,"space_revision":d.revision,
-        "profile_revision":1,"policy_revision":1});
+        "profile_revision":1,"policy_revision":1,"writer_protocol":4});
     if let Some(reference) = plan {
         grant["plan_ref"] = json!(reference);
     }
@@ -217,13 +222,34 @@ pub(super) fn parse(text: &str) -> Result<Value> {
 // Re-read the authoritative versions for display and acceptance. Never use a
 // filename, bytes, title or verdict supplied by the renderer as evidence.
 pub(super) fn read(db: &Connection, owner: &str, space: &str, id: &str) -> Result<Value> {
-    let mut q = db
-        .prepare(
-            "SELECT summary,draft,candidate,criterion,submit_hash,scope_json,evidence_json,
+    read_entry(db, owner, space, id, true)
+}
+
+// The v1 session migration verifies receipts before v4 views are installed.
+pub(super) fn verify_legacy(db: &Connection, owner: &str, space: &str, id: &str) -> Result<()> {
+    read_entry(db, owner, space, id, false).map(|_| ())
+}
+
+fn read_entry(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    id: &str,
+    include_withdrawn: bool,
+) -> Result<Value> {
+    const BASE: &str = "SELECT summary,draft,candidate,criterion,submit_hash,scope_json,evidence_json,
         json_extract(grant_json,'$.candidate_digest'),json_extract(grant_json,'$.plan_ref') FROM local_entries
-        WHERE owner_id=? AND space_id=? AND task_id=?",
-        )
-        .map_err(db_error)?;
+        WHERE owner_id=?1 AND space_id=?2 AND task_id=?3";
+    const WITHDRAWN: &str =
+        " UNION ALL SELECT summary,draft,candidate,criterion,submit_hash,scope_json,evidence_json,
+        json_extract(grant_json,'$.candidate_digest'),json_extract(grant_json,'$.plan_ref')
+        FROM withdrawn_plan_entries WHERE owner_id=?1 AND space_id=?2 AND task_id=?3";
+    let mut q = if include_withdrawn {
+        db.prepare(&[BASE, WITHDRAWN].concat())
+    } else {
+        db.prepare(BASE)
+    }
+    .map_err(db_error)?;
     let mut rows = q.query(params![owner, space, id]).map_err(db_error)?;
     let row = rows.next().map_err(db_error)?.ok_or(DENIED)?;
     let field = |n: usize| row.get::<_, String>(n).map_err(db_error);
@@ -252,6 +278,25 @@ pub(super) fn read(db: &Connection, owner: &str, space: &str, id: &str) -> Resul
     authorize(db, owner, &d, plan)?;
     if let Some(key) = plan {
         result["plan"] = plans::for_detail(db, owner, &d, key)?;
+        if let Some(run) = plans::production(db, owner, &d, &field(4)?)? {
+            let status = if result["outcome"] == "inconclusive" {
+                "withdrawn"
+            } else {
+                result["outcome"].as_str().ok_or(DENIED)?
+            };
+            let decision = match status {
+                "pending" => 0,
+                "accepted" | "rejected" => 1,
+                "withdrawn" => 2,
+                _ => return Err(DENIED),
+            };
+            let proof = digest(&(&parse(&field(6)?)?[0], parse(&field(5)?)?));
+            result["artifacts"] = json!([{"space":space,"artifact":reference,"version":1,"hash":hash,
+                "task":id,"attempt":1,"revision":1,"run":run,"kind":"file","filename":candidate["filename"],
+                "goal":d.goal,"privacy":"local_only","status":status,"decision":decision,
+                "complete":true,"usable":status=="accepted","proof":proof}]);
+            result["root"] = json!(id);
+        }
     }
     let sources: Vec<_> = d
         .sources
@@ -285,7 +330,9 @@ impl Store {
                     json_extract(grant_json,'$.plan_ref'),scope_json,json_extract(draft,'$.session'),
                     (SELECT session_id FROM tasks t WHERE t.owner_id=e.owner_id AND t.space_id=e.space_id AND t.task_id=e.task_id),
                     (SELECT acceptance_revision FROM tasks t WHERE t.owner_id=e.owner_id AND t.space_id=e.space_id AND t.task_id=e.task_id)
-                 FROM project_files e
+                 FROM (SELECT * FROM project_files
+                       UNION ALL SELECT owner_id,space_id,task_id,created_at_ms,candidate,draft,grant_json,scope_json
+                       FROM withdrawn_plan_entries) e
                  WHERE owner_id=?1 AND json_extract(draft,'$.space')=space_id
                    AND json_extract(draft,'$.id')=task_id AND json_extract(draft,'$.revision')=1
                    AND (json_extract(grant_json,'$.plan_ref') IS NOT NULL
@@ -305,6 +352,13 @@ impl Store {
                 continue;
             }
             let filename = field(2)?;
+            if outcomes::readable(&db, owner, &space, &id).is_err() {
+                continue;
+            }
+            if filename.is_empty() {
+                // A message-only delivery is still visible in the artifact library.
+                continue;
+            }
             let sources: Vec<String> = serde_json::from_str(&field(3)?).map_err(|_| DENIED)?;
             let (_, expected_scope) = lifecycle::source(
                 owner,
@@ -336,7 +390,12 @@ impl Store {
         let prompt = criterion(d)?;
         authorize(&self.db, &self.owner, d, None)?;
         sessions::pending(&self.db, &self.owner, d)?;
-        Ok(json!({"digest":preview_digest(&self.owner,d,&prompt,None),"criterion":prompt}))
+        outcomes::validate(&self.db, &self.owner, d)?;
+        let routing = context::resolve(&self.db, &self.owner, d)?;
+        let base = preview_digest(&self.owner, d, &prompt, None);
+        let challenge =
+            context::challenge(d, projections::binding(&self.db, &self.owner, d, &base)?)?;
+        Ok(json!({"digest":challenge,"criterion":prompt,"routing":routing}))
     }
 
     pub(in crate::local_tasks) fn submit(&mut self, d: &Draft, expected: &str) -> Result<Value> {
@@ -345,13 +404,15 @@ impl Store {
         authorize(&self.db, owner, d, None)?;
         let binding = preview_digest(owner, d, &prompt, None);
         if let Some(old) = previous(&self.db, owner, d, &binding)? {
-            return if expected == binding {
+            return if expected
+                == context::challenge(d, projections::binding(&self.db, owner, d, &binding)?)?
+            {
                 Ok(old)
             } else {
                 Err(CONFLICT)
             };
         }
-        if binding != expected {
+        if context::challenge(d, projections::binding(&self.db, owner, d, &binding)?)? != expected {
             return Err(STALE);
         }
         if d.generation.is_some() {
@@ -359,28 +420,42 @@ impl Store {
                 .db
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(db_error)?;
-            if let Some(old) = previous(&tx, owner, d, expected)? {
+            if context::challenge(d, projections::binding(&tx, owner, d, &binding)?)? != expected {
+                return Err(STALE);
+            }
+            if let Some(old) = previous(&tx, owner, d, &binding)? {
                 return Ok(old);
             }
             sessions::pending(&tx, owner, d)?;
-            prepare(&tx, owner, d, &prompt, expected, None)?;
-            lifecycle::queue(&tx, owner, d, &prompt, expected, 1, "")?;
+            prepare(&tx, owner, d, &prompt, &binding, None)?;
+            outcomes::bind(&tx, owner, d)?;
+            projections::consume(&tx, owner, d)?;
+            lifecycle::queue(&tx, owner, d, &prompt, &binding, 1, "")?;
             let result = lifecycle::detail(&tx, owner, &d.space, &d.id)?;
             tx.commit().map_err(db_error)?;
             return Ok(result);
         }
         // This path admits only bounded, deterministic transformations of
         // frozen bytes. Never move model, filesystem or plugin I/O here.
+        transition::enabled(&self.db, owner, &d.space)?;
+        outcomes::validate(&self.db, owner, d)?;
+        context::resolve(&self.db, owner, d)?;
+        if binding != expected {
+            return Err(STALE);
+        }
         let out = produce(d)?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
         authorize(&tx, owner, d, None)?;
+        transition::enabled(&tx, owner, &d.space)?;
+        context::resolve(&tx, owner, d)?;
         if let Some(old) = previous(&tx, owner, d, expected)? {
             return Ok(old);
         }
         sessions::pending(&tx, owner, d)?;
+        transition::enabled(&tx, owner, &d.space)?;
         prepare(&tx, owner, d, &prompt, expected, None)?;
         finish(&tx, owner, d, expected, None, out)?;
         let result = read(&tx, owner, &d.space, &d.id)?;
@@ -430,36 +505,21 @@ impl Store {
             .map_err(db_error)?;
         let mut facts = parse(&raw)?;
         let attempt = entry["attempt"].as_i64().unwrap_or(1);
-        let item = facts.as_array().and_then(|a| a.last()).ok_or(DENIED)?;
-        if item["kind"] != "deliverable" || item["acceptance_revision"] != attempt {
-            return Err(DENIED);
+        if entry["managed"] == 1 && accept {
+            let (draft, _, _) = lifecycle::current(&tx, owner, space, id)?;
+            outcomes::validate(&tx, owner, &draft)?;
         }
-        let version = attempt.to_string();
-        let mut bytes = Vec::new();
-        for field in [
-            owner,
-            space,
-            id,
-            &version,
-            item["evidence_id"].as_str().ok_or(DENIED)?,
-            "review",
-            space,
-            item["source"]["resource_ref"].as_str().ok_or(DENIED)?,
-            &version,
-            "1",
-            hash,
-        ] {
-            bytes.extend_from_slice(&(field.len() as u32).to_be_bytes());
-            bytes.extend_from_slice(field.as_bytes());
-        }
-        let proof = sha256(&bytes);
+        let (proof, mut evidence_ids) =
+            outcomes::evidence_digest(owner, space, id, attempt, &facts, &entry)?;
         let decision = digest(&(owner, space, id, revision, hash, accept));
+        evidence_ids.push(decision.clone());
         let receipt = json!({"review_id":decision,"task_id":id,"acceptance_revision":attempt,
-            "criterion_id":"review","evidence_digest":proof,"hash":hash,"outcome":outcome});
+            "criterion_id":"review","evidence_digest":proof,"hash":hash,"outcome":outcome,
+            "candidate_set":digest(&entry["artifacts"])});
         let evaluation = json!({"task_id":id,"acceptance_revision":attempt,"evaluation_revision":1,
             "outcome":outcome,"scope":parse(&local)?,"evaluated_at_ms":now,"evidence_digest":proof,
             "checks":[{"criterion_id":"review","verdict":if accept {"pass"}else{"fail"},
-                "evidence_ids":[item["evidence_id"],decision]}]});
+                "evidence_ids":evidence_ids}]});
         facts.as_array_mut().ok_or(DENIED)?.push(json!({"evidence_id":decision,"kind":"review",
             "task_id":id,"criterion_id":"review","acceptance_revision":attempt,"content_hash":digest(&receipt),
             "source":{"space_id":space,"resource_ref":decision,"revision":1,"policy_revision":1}}));
@@ -472,6 +532,9 @@ impl Store {
              WHERE owner_id=?4 AND space_id=?5 AND task_id=?6 AND revision=?7 AND state='completed' AND outcome='pending'",
             params![outcome,facts.to_string(),evaluation.to_string(),owner,space,id,revision]
         ).map_err(db_error)?!=1 {return Err(STALE)}
+        if accept {
+            outcomes::contribute(&tx, owner, &entry, &decision, &local)?;
+        }
         event(
             &tx,
             owner,

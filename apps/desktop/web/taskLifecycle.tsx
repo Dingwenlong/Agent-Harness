@@ -33,7 +33,9 @@ export function TaskGoal({task,changed,fallback,disabled=false}:{
     const held=lease.current
     if(!held)throw Error("未能核对暂停记录。")
     const intent=inferGoal(text,held.sources.map(s=>s.name))
-    if(intent!==held.action&&!(intent==="brief"&&held.action==="report")&&intent!=="clarify")
+    const sameExecutor=(intent==="write"&&held.routing?.executor==="write")||
+      (intent==="code"&&held.routing?.executor==="repair")
+    if(!sameExecutor&&intent!==held.action&&!(intent==="brief"&&held.action==="report")&&intent!=="clarify")
       throw Error("工作类型已改变，请使用「另建关联任务」。")
     if(text.trim()===held.goal)throw Error("请修改目标，或取消编辑以保留本次结果。")
     const updated=await api.control({...ref(held),action:"amend",goal:text.trim()})
@@ -100,6 +102,8 @@ export function TaskActions({task,changed,resume,run}:{
         <RefreshCw size={14}/>刷新进度</button>}
       {!!task.managed&&!unknown&&!stopped&&(!task.paused?<>
         {task.state==="queued"&&<button className="outline" onClick={()=>act("advance")}>继续执行</button>}
+        {task.state==="failed"&&!exhausted&&task.canCorrect&&
+          <button className="outline" onClick={()=>act("correct")}>选择修正版并复验</button>}
         {awaiting&&!exhausted&&<button className="outline" onClick={()=>act("amend",task.goal)}>重新授权</button>}
         {!done&&<button className="outline" onClick={()=>act("stop")}><Square size={13}/>停止任务</button>}
       </>:<button className="outline" onClick={()=>act("resume")}>解除暂停</button>)}

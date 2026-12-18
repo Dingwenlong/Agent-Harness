@@ -1,4 +1,15 @@
-// Project surface. No Studio IDs, paths, raw model requests or approval flags.
+import type {OutcomeAPI,OutcomeEntry} from "./outcomes"
+import type {ProjectionInput,ProjectionState} from "./projections"
+import type {TransitionAPI} from "./transition"
+// View selection is resolved separately; task payloads never include raw file paths or grants.
+export type Executor="tool"|"inspect"|"poster"|"skill"|"write"|"repair"|"checked_patch"
+export type ProjectCase={symbol:string;args:unknown[];expected:unknown;keep:boolean}
+export type ProjectSettings={model:"off"|"bundled"|"installed";no_model:boolean;skill:boolean;inspector:boolean;poster:boolean;required:string;cases:ProjectCase[]}
+export type Profile={space:string;revision:number;settings:ProjectSettings;skill:string;inspector:string}
+export type ProfileRequest={action:"get";space:string}|{action:"set";space:string;revision:number;settings:ProjectSettings}
+export type RouteUnit={mode:string;unit:string;dependency:number|null;maxCalls:number;criterion:string;returns:string[]}
+export type Routing={mode:string;revision:number;executor:Executor;packageHash?:string|null;model:string;required:string;cases:ProjectCase[];maxModelCalls:number;units:RouteUnit[];delivery:"message"|"file"}
+export type BoardSelection={board:number;revision:number;items:{id:number;version:number}[];backfill:boolean}
 export type Project = { id:string; name:string; revision:number; session:string }
 export type ProjectSource = { name:string; snapshot:string }
 export type LocalAction = "checklist" | "report" | "review" | "patch"
@@ -27,6 +38,7 @@ export type SessionWrite=SessionKey & SessionDraft & {generation:number;message:
 export type LocalInput = {
   session:string; generation:number
   space:string; action:LocalAction; goal:string; sources:ProjectSource[]
+  canvas?:BoardSelection;executor?:Executor;delivery?:"message"
 }
 export type TaskRow = TaskRef & {
   goal:string; mode:"work"|"coding"; action:LocalAction; created:number; revision:number
@@ -34,7 +46,7 @@ export type TaskRow = TaskRef & {
   outcome:"pending"|"accepted"|"rejected"|"partial"|"inconclusive"|"cancelled"; hash:string
   paused?:number; planTask?:number; managed?:number; attempt?:number; reason?:string; root?:string; parent?:string; related?:string
 }
-export type TaskAction="pause"|"resume"|"stop"|"advance"|"amend"|"link"
+export type TaskAction="pause"|"resume"|"stop"|"advance"|"amend"|"link"|"correct"
 export type TaskControl=TaskRef & {revision:number; action:TaskAction; goal?:string}
 export function taskStatus(t:TaskRow){
   if(t.state==="needs_review")return "待核对"
@@ -59,8 +71,10 @@ export type LoopProgress = {
 }
 export type ProjectState = {home:string; spaces:Project[]; tasks:TaskRow[]; plans:PlanRow[]}
 export type TaskDetail = TaskRow & {
+  artifacts?:OutcomeEntry[];routing?:Routing;canCorrect?:boolean
+  units?:{step:number;state:string;used:number;inputHash:string|null;outputHash:string|null;evidence:string|null}[]
   session:string
-  spent?:number; limit?:number
+  spent?:number; limit?:number; modelSpent?:number|null; modelLimit?:number|null
   runs?:{attempt:number; position:number; version:number; goal:string; criterion:string; reason:string; state:string; approval:string; hash?:string; evidence?:string}[]
   steps?:{step:number;name:string;state:string;ordinal:number|null}[]
   children?:TaskRow[]
@@ -69,7 +83,10 @@ export type TaskDetail = TaskRow & {
   sources:{name:string;text:string;hash:string}[]
 }
 export type ReviewIntent = TaskRef & { revision:number; hash:string; decision:"accept"|"reject" }
-export type ProjectAPI = {
+export type ProjectAPI = OutcomeAPI & {
+  profile:(request:ProfileRequest)=>Promise<Profile|null>
+  projection:(input:ProjectionInput)=>Promise<ProjectionState>
+  transition:TransitionAPI
   list:()=>Promise<ProjectState>
   files:()=>Promise<TaskFiles[]>
   create:(name:string)=>Promise<ProjectState|null>

@@ -2,7 +2,7 @@
 
 [架构总稿](../architecture-v2.9.md) · [任务模式](../phase-1/task-modes.md) · [会话与分支](workspace-contracts.md) · [个人模型](personal-models.md) · [安全评审](security-review.md) · [V29-T01–T13](acceptance.md#项目与任务)
 
-**适用范围**　[AD30](../architecture-decisions.md#ad30-统一任务架构) 已采纳核心对象和统一任务路径。本文是同一个人工作区内新任务的目标契约。下文标识与操作描述逻辑约束，不直接变更已有 Rust DTO、IPC 白名单、SQLite 版本或授权。预览差距、分批切换和退出条件见[实施清单](unification-plan.md)。无 Studio、零画布是核心能力的首个验收环境。
+**适用范围**　[AD30](../architecture-decisions.md#ad30-统一任务架构) 已采纳核心对象和统一任务路径。本文是同一个人工作区内新任务的目标契约。下文标识与操作描述逻辑约束，不直接变更已有 Rust DTO、IPC 白名单、SQLite 版本或授权。预览差距、分批切换和退出条件见[实施清单](unification-plan.md)。无 Studio、零画布是核心能力的首个验收环境。[CTSK 4 实现与验证](unification-review.md)记录已开放的本机路径。
 
 ## 1 归属与标识
 

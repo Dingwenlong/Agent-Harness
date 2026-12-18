@@ -3,6 +3,11 @@ import type { Desktop } from "../shared"
 const api: Desktop = {
   hasStudio: () => ipcRenderer.invoke("has-studio"),
   projects: {
+    profile: input=>ipcRenderer.invoke("project-profile",input),
+    outcome: input=>ipcRenderer.invoke("project-outcome",input),
+    reuse: input=>ipcRenderer.invoke("project-reuse",input),
+    projection: input=>ipcRenderer.invoke("project-projection",input),
+    transition: input=>ipcRenderer.invoke("project-transition",input),
     list: () => ipcRenderer.invoke("project-list"),
     files: () => ipcRenderer.invoke("project-files"),
     create: name => ipcRenderer.invoke("project-create",name),

@@ -11,6 +11,50 @@ pub(super) use steps::Run;
 
 const BLOCKED: &str = "ERR_PLAN_BLOCKED";
 
+fn authorized(db: &Connection, owner: &str, d: &Draft) -> Result<()> {
+    transition::enabled(db, owner, &d.space)?;
+    context::check_plan(db, owner, d)?;
+    if d.policy != Some(context::plan_revision(db, owner, &d.space)?) {
+        return Err(STALE);
+    }
+    Ok(())
+}
+
+// One-shot personal channels cannot be resumed by the ordinary local scheduler.
+// Bind their original authorization event to a single identifiable production run.
+fn run_id(owner: &str, d: &Draft, binding: &str, kind: &str) -> String {
+    digest(&(
+        "plan_run_v1",
+        owner,
+        &d.space,
+        &d.id,
+        binding,
+        kind,
+        d.policy,
+    ))
+}
+
+pub(super) fn production(
+    db: &Connection,
+    owner: &str,
+    d: &Draft,
+    binding: &str,
+) -> Result<Option<String>> {
+    let Some(policy) = d.policy else {
+        return Ok(None);
+    };
+    let (kind,run):(String,String)=db.query_row("SELECT event_type,json_extract(payload_json,'$.run')
+        FROM audit_logs WHERE owner_id=? AND space_id=? AND task_id=? AND privacy_mode='local_only'
+        AND event_type IN ('plan.authorized','loop.started') AND json_extract(payload_json,'$.policy')=?
+        AND json_extract(payload_json,'$.binding')=?",
+        params![owner,d.space,d.id,policy,binding],|r|Ok((r.get(0)?,r.get(1)?)))
+        .optional().map_err(db_error)?.ok_or(DENIED)?;
+    if run != run_id(owner, d, binding, &kind) {
+        return Err(DENIED);
+    }
+    Ok(Some(run))
+}
+
 pub(super) fn reserved(db: &Connection, owner: &str, id: &str) -> Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM messages WHERE owner_id=? AND operation_id='plan:'||?)",
@@ -74,6 +118,10 @@ impl Plan {
             _ => "coding",
         };
         Draft {
+            bindings: vec![],
+            delivery: None,
+            policy: None,
+            executor: None,
             generation: None,
             id: self.id.clone(),
             space: self.space.clone(),
@@ -249,7 +297,9 @@ impl Store {
             Some(_) => return Err(BLOCKED),
             None => (),
         }
-        let d = plan.draft(&self.owner, sources);
+        let mut d = plan.draft(&self.owner, sources);
+        d.policy = Some(context::plan_revision(&tx, &self.owner, space)?);
+        authorized(&tx, &self.owner, &d)?;
         let (prompt, binding) = plan.binding(&self.owner, &d)?;
         tx.commit().map_err(db_error)?;
         Ok(json!({"digest":binding,"criterion":prompt}))
@@ -268,7 +318,18 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
         let plan = get(&tx, owner, space, id)?;
-        let d = plan.draft(owner, sources);
+        let mut d = plan.draft(owner, sources);
+        // A receipt lookup uses the frozen policy, even if today's settings
+        // would not allow another execution. Legacy drafts have no policy.
+        d.policy = if plan.submitted.is_some() {
+            tx.query_row("SELECT json_extract(m.body_json,'$.policy') FROM tasks t JOIN messages m
+                USING(owner_id,space_id,session_id) WHERE t.owner_id=? AND t.space_id=? AND t.task_id=?
+                AND m.message_id=json_extract(t.grant_json,'$.input') AND m.turn_id=t.task_id AND m.role='human'
+                AND m.deleted_at_ms IS NULL AND m.privacy_mode='local_only'",
+                [owner,space,id],|r|r.get(0)).optional().map_err(db_error)?.ok_or(DENIED)?
+        } else {
+            Some(context::plan_revision(&tx, owner, space)?)
+        };
         let (prompt, binding) = plan.binding(owner, &d)?;
         if let Some(prior) = &plan.submitted {
             if prior != expected || prior != &binding {
@@ -283,6 +344,7 @@ impl Store {
         if expected != binding {
             return Err(STALE);
         }
+        authorized(&tx, owner, &d)?;
         record::prepare(&tx, owner, &d, &prompt, expected, Some(&plan.reference))?;
         event(
             &tx,
@@ -290,7 +352,8 @@ impl Store {
             space,
             Some(id),
             "plan.authorized",
-            json!({"task_id":id,"revision":1}),
+            json!({"task_id":id,"revision":1,"binding":binding,"policy":d.policy,
+                "run":run_id(owner,&d,&binding,"plan.authorized")}),
         )?;
         tx.commit().map_err(db_error)?;
 
@@ -308,7 +371,10 @@ impl Store {
         {
             return Err(DENIED);
         }
-        let out = match output {
+        let out = match output.and_then(|out| {
+            authorized(&tx, owner, &d)?;
+            Ok(out)
+        }) {
             Ok(value) => value,
             Err(error) => {
                 tx.execute(

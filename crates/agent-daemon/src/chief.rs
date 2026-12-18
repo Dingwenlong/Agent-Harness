@@ -7,6 +7,7 @@ mod planning;
 mod process_guard;
 mod project;
 mod sandbox;
+pub(crate) use sandbox::project_cases;
 #[cfg(test)]
 mod tests;
 use agent_kernel::*;
@@ -27,6 +28,60 @@ use std::{
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+// A project resolves the pack without opening Studio. Only the two application
+// locations known to Packs are admissible. Keep all validated handles alive
+// across planning, generation and review.
+pub(crate) struct ProjectModel {
+    directory: PathBuf,
+    _pins: Vec<std::fs::File>,
+    stop: AtomicBool,
+}
+impl ProjectModel {
+    fn pack(db: &Path, source: &str) -> Result<packs::Packs> {
+        let choice = match source {
+            "installed" => workspace::ModelSource::Installed,
+            "bundled" => workspace::ModelSource::Bundled,
+            _ => return Err(Error::Denied),
+        };
+        let root = db.parent().and_then(Path::parent).ok_or(Error::Denied)?;
+        packs::Packs::new(&root.join("project-tasks"), choice)
+    }
+    pub(crate) fn available(db: &Path, source: &str) -> bool {
+        Self::pack(db, source)
+            .ok()
+            .and_then(|p| p.active())
+            .is_some()
+    }
+    pub(crate) fn open(db: &Path, source: &str) -> Result<Self> {
+        let pack = Self::pack(db, source)?;
+        let directory = pack.active().ok_or(Error::Denied)?;
+        let stop = AtomicBool::new(false);
+        let pins = pack.guard()(&directory, &stop)?;
+        Ok(Self {
+            directory,
+            _pins: pins,
+            stop,
+        })
+    }
+    pub(crate) fn generate(
+        &self,
+        high: bool,
+        system: &str,
+        payload: Value,
+        tokens: u32,
+    ) -> Result<String> {
+        generate_local(
+            &self.directory,
+            &self.stop,
+            if high { HIGH } else { LOW },
+            system,
+            payload,
+            tokens,
+            None,
+        )
+    }
+}
 
 fn now() -> Millis {
     SystemTime::now()
@@ -396,9 +451,11 @@ impl Chief {
         Ok(())
     }
     pub fn hold(&self, key: &str, paused: bool) -> Result<()> {
-        let w = self.worker.as_ref().filter(|w| {
-            w.key == key && !w.join.is_finished() && !w.stop.load(Ordering::Acquire)
-        }).ok_or(Error::Stale)?;
+        let w = self
+            .worker
+            .as_ref()
+            .filter(|w| w.key == key && !w.join.is_finished() && !w.stop.load(Ordering::Acquire))
+            .ok_or(Error::Stale)?;
         w.paused.store(paused, Ordering::Release);
         if !paused {
             w.join.thread().unpark();

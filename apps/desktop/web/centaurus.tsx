@@ -8,9 +8,7 @@ import {
 import type { Asset, Board, ChiefRun, Job, ModeTask, Snapshot, TaskMode } from "../shared"
 import { clean, isImage, Picture } from "./board"
 import { ModeDecisions, ModeEvidence, PatchViewer, type ModeDecision } from "./taskModes"
-import { invalidRoundJobs, roundSource, parentSource, findFollowup, roundTitle, type RoundRequest } from "../rounds"
-import { RoundPanel } from "./rounds"
-import { ToolLoopPanel } from "./toolLoop"
+import { invalidRoundJobs, roundSource, parentSource, findFollowup, roundTitle } from "../rounds"
 import { RunCard, RunDetails, stage } from "./writing"
 import { Citations } from "./knowledge"
 import {GoalBubble} from "./conversation"
@@ -160,17 +158,14 @@ export function Line({ row, boards, open }: { row: Row; boards: Board[]; open: (
 }
 
 export function TaskDetail({ row, state, show, busy, decide, decideMode, stop, back,
-  startRounds, openRound, roundMessage, suggestion, refresh, revise, pause }: {
-  revise?:(goal:string)=>Promise<void>
-  pause?:(paused:boolean)=>Promise<void>
-  refresh:()=>Promise<unknown>
-  startRounds:(request:RoundRequest)=>void; openRound:(key:string)=>void
-  roundMessage:string; suggestion?:string
+  openRound }: {
+  openRound:(key:string)=>void
   row: Row; state: Snapshot; show:(a:Asset)=>void; busy:boolean
   decide:(j:Job, accept:boolean)=>void; decideMode:ModeDecision; stop:(run:ChiefRun)=>void; back:()=>void
 }) {
   const { job, task, run } = row
   const source=run?undefined:task?roundSource(state,"report",task.id):job?roundSource(state,"inspect",job.id):undefined
+  const followup=source&&findFollowup(state,source)
   const parent=run&&parentSource(state,run)
   const unavailable=!!run?.task.key.startsWith("wp2-")&&!parent?.accepted
   const asset = state.assets.find(a=>a.id===(job?.output??task?.output))
@@ -209,7 +204,7 @@ export function TaskDetail({ row, state, show, busy, decide, decideMode, stop, b
         <span className="grow"/>
         <button className="link" onClick={()=>setExpanded(!expanded)}>{expanded?"收起详情":"任务详情"}</button>
       </div>
-      <GoalBubble text={run?.task.goal??row.title} busy={busy} pause={pause} apply={revise}/>
+      <GoalBubble text={run?.task.goal??row.title} busy={busy}/>
       <div className="row ct-sender"><Mark/><b>Centaurus</b><small>{row.status}</small></div>
       {parent&&<button className="link" disabled={busy} onClick={()=>openRound((parent.kind==="report"?"mode:":"job:")+parent.id)}>
         查看来源任务 · {parent.title}
@@ -241,11 +236,7 @@ export function TaskDetail({ row, state, show, busy, decide, decideMode, stop, b
             onClick={()=>decide(job,true)}>{asset?"验收通过":"完成待办"}</button>
         </>}
       </div>
-      {source?.accepted&&!task?.key.startsWith("wp3-")&&
-        <ToolLoopPanel source={source} state={state} busy={busy||failed} open={openRound} refresh={refresh}/>}
-      {source&&(row.pending||source.accepted||findFollowup(state,source))&&
-        <RoundPanel state={state} source={source} busy={busy||failed||(text&&body===undefined)}
-          start={startRounds} open={openRound} suggestion={suggestion} message={roundMessage}/>}
+      {followup&&<button className="link" disabled={busy} onClick={()=>openRound(followup.task.key)}>查看历史后续任务</button>}
     </article>
     {expanded&&<aside aria-label="任务详情" className="ct-proof">
       <h2>任务详情</h2>{detail}

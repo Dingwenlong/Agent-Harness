@@ -133,6 +133,47 @@ fn invoke(payload: Vec<u8>, stop: &AtomicBool) -> Result<Value> {
     serde_json::from_slice(&bytes).map_err(|_| unavailable())
 }
 
+/// Isolated paired checks for the project core. Expectations never cross
+/// the sandbox boundary. A missing helper yields no verification evidence.
+pub(crate) fn project_cases(
+    name: &str,
+    base: &str,
+    candidate: &str,
+    cases: &[Value],
+) -> Result<Value> {
+    let before = json!([{"path":name,"text":base}]);
+    let after = json!([{"path":name,"text":candidate}]);
+    let probes = cases
+        .iter()
+        .map(|c| json!({"path":name,"symbol":c["symbol"],"args":c["args"]}))
+        .collect::<Vec<_>>();
+    let binding = digest(&(PROBE_PROFILE, &before, &after, &probes));
+    let payload = json!({"binding":binding,"before":before,"after":after,"cases":probes});
+    let response = invoke(payload.to_string().into_bytes(), &AtomicBool::new(false))?;
+    if response["binding"] != binding {
+        return Err(unavailable());
+    }
+    let mut evidence = vec![];
+    for side in ["before", "after"] {
+        let result = &response[side];
+        if observation(&result["status"], true)? != "ok" {
+            return Err(Error::Invalid);
+        }
+        let values = result["values"]
+            .as_array()
+            .filter(|v| v.len() == cases.len())
+            .ok_or_else(unavailable)?;
+        for (case, v) in cases.iter().zip(values) {
+            let actual = observation(v, false)?;
+            if (side == "after" || case["keep"] == true) && actual != case["expected"].to_string() {
+                return Err(Error::Invalid);
+            }
+            evidence.push(json!({"side":side,"actual":actual}));
+        }
+    }
+    Ok(json!({"binding":binding,"verified":cases.len(),"observations":evidence}))
+}
+
 fn observation(v: &Value, status: bool) -> Result<String> {
     let s = v.as_str().ok_or_else(unavailable)?;
     if s.is_empty()

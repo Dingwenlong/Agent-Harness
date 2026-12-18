@@ -16,8 +16,18 @@ import { createToolLoop } from "./toolLoop"
 import { captionHeight } from "./textHost"
 import { registerIndex } from "./indexHost"
 import { registerProjectTasks } from "./projectTasks"
+import { retiredTaskMessage } from "../transition"
 
 const page = join(__dirname, "index.html")
+// Also guard non-renderer callers (old plan, round and plug-in helpers).
+// Reject before opening Studio, reading source data or requesting approval.
+const retired = new Set(["run","mode_preview","mode_submit","inspect_selection","poster_selection",
+  "chief_start","code_start","project_start","work_step_start","work_inspect_groups"])
+function checkStudio(cmd:unknown){
+  if(cmd && typeof cmd==="object" && "op" in cmd && typeof cmd.op==="string" && retired.has(cmd.op))
+    throw Error(retiredTaskMessage)
+}
+async function retiredStart():Promise<never>{ throw Error(retiredTaskMessage) }
 // Keep personal assets out of the Windows roaming profile. Preserve explicitly isolated test profiles.
 if (
   process.platform === "win32" &&
@@ -134,6 +144,7 @@ async function open() {
   // Opening the application or completing a project task must not initialize Studio.
   let studio: ReturnType<typeof connect> | undefined
   const send = <T>(cmd:unknown) => {
+    checkStudio(cmd)
     studio ??= connect(["workspace", join(app.getPath("userData"), "studio.sqlite3")])
     return studio<T>(cmd)
   }
@@ -161,26 +172,13 @@ async function open() {
   const projects=registerProjectTasks(win, handle, connect)
   registerPersonal(win, handle, send, ()=>appearance, projects)
   const workFocused=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()&&!win.contentView.children.length
-  const loop=createToolLoop(send,async(message,detail)=>{
-    const save=message==="将这份报告保存为待验收任务？"
-    const {response}=await dialog.showMessageBox(win,{
-      type:"question",title:save?"Centaurus · 保存工具报告":"Centaurus · 本机工具规划",
-      message,detail,buttons:["取消",save?"保存这一次":"允许本次规划"],defaultId:0,cancelId:0,noLink:true,
-    })
-    return response===1
-  },workFocused)
+  const loop=createToolLoop(send,retiredStart,workFocused)
   win.on("blur",()=>{if(!win.isFocused())loop.blur()})
-  handle("tool-loop-start",value=>loop.start(value))
+  handle("tool-loop-start",retiredStart)
   handle("tool-loop-status",value=>loop.status(value))
   handle("tool-loop-stop",value=>loop.stop(value))
-  const rounds=createRoundGate(send,async(message,detail)=>{
-    const {response}=await dialog.showMessageBox(win,{
-      type:"question",title:"Centaurus · 授权本机迭代",message,detail,
-      buttons:["取消","启动本机迭代"],defaultId:0,cancelId:0,noLink:true,
-    })
-    return response===1
-  },workFocused)
-  handle("work-rounds-start", value=>rounds.start(value))
+  const rounds=createRoundGate(send,retiredStart,workFocused)
+  handle("work-rounds-start",retiredStart)
   const resetLocal=()=>{rounds.reset();loop.reset()}
   win.webContents.on("did-start-navigation",(_event,_url,_same,main)=>{if(main)resetLocal()})
   win.webContents.on("render-process-gone",resetLocal)
@@ -197,12 +195,11 @@ async function open() {
     catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return false; throw e }
   })
   handle("workspace", async (cmd: Command) => {
+    checkStudio(cmd)
     if (
       !cmd || reservedPlanKey(cmd) ||
       ![
         "state",
-        "mode_preview",
-        "mode_submit",
         "mode_default",
         "mode_decide",
         "board",
@@ -210,34 +207,15 @@ async function open() {
         "save",
         "note",
         "favorite",
-        "run",
         "decide",
         "plugin_configure",
-        "inspect_selection",
-        "poster_selection",
         "propose",
         "review_atom",
-        "chief_start",
-        "code_start",
-        "project_start",
         "chief_cancel",
         "chief_hold",
       ].includes(cmd.op)
     )
       throw Error("操作无效")
-    if (cmd.op === "project_start" && cmd.task.cases?.length) {
-      const { assets } = await send<Snapshot>({ op: "state" })
-      const files = cmd.task.inputs.map(id => assets.find(a => a.id === id)?.name)
-      if (files.some(name => !name) || files.length > 4) throw Error("请重新选择项目文件。")
-      const { response } = await dialog.showMessageBox(win, {
-        type: "question", title: "确认隔离验证", buttons: ["取消", "开始验证"],
-        defaultId: 0, cancelId: 0,
-        message: "允许在 QuickJS 中运行所选源码的原版和候选版本？",
-        detail: files.join("\n") + "\n\n每轮执行 " + cmd.task.cases.length +
-          " 条函数用例。仅使用本机快照，无主机文件、网络或命令接口。不会写回项目。",
-      })
-      if (response !== 1) throw Error("已取消隔离验证，任务未启动。")
-    }
     if (cmd.op === "mode_decide") {
       const state = await send<Snapshot>({ op: "state" })
       const task = state.mode_tasks.find((t) => t.id === cmd.id && t.revision === cmd.revision)

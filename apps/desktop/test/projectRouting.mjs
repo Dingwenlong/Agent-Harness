@@ -1,0 +1,115 @@
+// Uses a real private pipe, a fresh profile and the packaged QuickJS verifier.
+import assert from "node:assert/strict"
+import {mkdtemp,writeFile,rm,readdir} from "node:fs/promises"
+import {tmpdir} from "node:os"
+import {resolve,join} from "node:path"
+import {createRequire} from "node:module"
+import {_electron} from "playwright-core"
+
+const root=await mkdtemp(join(tmpdir(),"centaurus-routing-"))
+const profile=join(root,"profile")
+const files=["price.ts","next.ts"].map(name=>join(root,name))
+const base="export function price(x?: number) { return x ?? 0 }\n"
+const broken="export function price(x: number) { return x * 2 }\n"
+const fixed="export function price(x?: number) { return (x ?? 0) * 2 }\n"
+const cases=[{symbol:"price",args:[],expected:0,keep:true},{symbol:"price",args:[3],expected:6,keep:false}]
+const packed=process.argv[2]
+let app
+try{
+  await writeFile(files[0],base)
+  await writeFile(files[1],broken)
+  app=await _electron.launch({executablePath:packed?resolve(packed):createRequire(import.meta.url)("electron"),
+    args:[...(packed?[]:["."]),"--user-data-dir="+profile,"--disable-gpu"],timeout:30000})
+  const page=await app.firstWindow()
+  page.setDefaultTimeout(12000)
+  const errors=[]
+  page.on("request",r=>{if(/^(https?|wss?):/.test(r.url()))errors.push("network")})
+  page.on("pageerror",e=>errors.push(e.message))
+  assert.equal(await app.evaluate(({app,dialog,BrowserWindow},paths)=>{
+    BrowserWindow.getAllWindows()[0].setPosition(-2600,0)
+    dialog.showOpenDialog=async()=>({filePaths:paths,canceled:false})
+    dialog.showMessageBox=async (_win,opts)=>({response:["确认执行","保存规则","创建项目"].includes(opts.buttons[1])?1:0})
+    return app.getPath("userData")
+  },files),profile)
+  const button=name=>page.getByRole("button",{name,exact:true})
+  const goal=page.getByLabel("任务目标",{exact:true})
+  await goal.waitFor()
+  const space=await page.evaluate(async()=>(await window.harness.projects.list()).home)
+  const config=async (settings={})=>page.evaluate(async ({space,settings})=>{
+    const api=window.harness.projects
+    const current=await api.profile({action:"get",space})
+    return api.profile({action:"set",space,revision:current.revision,settings:{...current.settings,...settings}})
+  },{space,settings})
+  const setup=await config({cases,skill:true,inspector:true})
+  assert.equal(setup.revision,2)
+  const other=await page.evaluate(async space=>{
+    const api=window.harness.projects
+    const data=await api.create("另一个项目")
+    const second=data.spaces.find(s=>s.id!==space)
+    return api.profile({action:"get",space:second.id})
+  },space)
+  assert.equal(other.settings.skill,false)
+  assert.equal(other.settings.inspector,false)
+  assert.deepEqual(other.settings.cases,[])
+  const execute=async (text,local=false)=>{
+    await button("新建任务").click()
+    if(local){
+      await button("选择模型").click()
+      await button("本机模型").click()
+    }
+    await goal.fill(text)
+    await button("添加资料").click()
+    await page.locator(".ct-attachments button").first().waitFor()
+    await button("发送").click()
+    await page.locator(".project-detail").waitFor()
+    return page.evaluate(async ({space,text})=>{
+      const api=window.harness.projects
+      const task=(await api.list()).tasks.find(t=>t.goal===text)
+      return api.detail({space,id:task.id})
+    },{space,text})
+  }
+  const bad=await execute("检查并修复接口，旧版可留空，再写说明")
+  assert.equal(bad.state,"failed")
+  assert.equal(bad.reason,"ERR_CASE_FAILED")
+  assert.equal(bad.units[2].state,"blocked")
+  assert.equal(bad.output,"")
+  await writeFile(files[1],fixed)
+  await app.evaluate(({dialog},filename)=>{dialog.showOpenDialog=async()=>({filePaths:[filename],canceled:false})},files[1])
+  await button("选择修正版并复验").click()
+  // Wait for the completed delivery to reach the UI before reading the new revision.
+  await page.locator(".project-detail .project-outcome.pending").waitFor()
+  const ok=await page.evaluate(async ref=>window.harness.projects.detail(ref),{space,id:bad.id})
+  assert.equal(ok.id,bad.id)
+  assert.equal(ok.attempt,2)
+  assert.equal(ok.spent,2)
+  assert.equal(ok.sources[0].hash,bad.sources[0].hash)
+  assert.notEqual(ok.sources[1].hash,bad.sources[1].hash)
+  assert.deepEqual(ok.runs.map(r=>r.state),["failed","completed"])
+  await app.evaluate(({dialog},paths)=>{dialog.showOpenDialog=async()=>({filePaths:paths,canceled:false})},files)
+  assert.equal(ok.state,"completed")
+  assert.equal(ok.outcome,"pending")
+  assert.equal(ok.routing.executor,"checked_patch")
+  assert.deepEqual(ok.routing.units.map(u=>u.mode),["coding","coding","work"])
+  assert.equal(ok.units[1].outputHash,ok.units[2].inputHash)
+  assert.equal(ok.artifacts.length,2)
+  assert.match(ok.evidence,/QuickJS.*2 例/)
+  assert.equal(await page.evaluate(async()=> (await window.harness.projects.list()).tasks.length),1)
+  const inspected=await execute("资料查重",true)
+  assert.equal(inspected.routing.executor,"inspect")
+  assert.match(inspected.routing.packageHash,/^[a-f0-9]{64}$/)
+  assert.ok(!inspected.output.includes("function price"))
+  const summary=await execute("逐份摘要",true)
+  assert.equal(summary.routing.executor,"skill")
+  assert.ok(summary.output.includes("function price"))
+  await config({required:"此条未满足"})
+  const gap=await execute("资料覆盖报告")
+  assert.equal(gap.reason,"ERR_PROJECT_RULE")
+  assert.equal(gap.hash,"")
+  assert.equal(gap.spent,1)
+  assert.deepEqual((await readdir(profile)).filter(n=>n.startsWith("studio.sqlite3")),[])
+  assert.deepEqual(errors,[])
+  console.log("Project routing, scoped skills and plugin, mandatory rules and paired QuickJS validation passed")
+}finally{
+  if(app)await app.close()
+  await rm(root,{recursive:true,force:true,maxRetries:5})
+}

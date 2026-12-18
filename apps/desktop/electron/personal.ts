@@ -8,8 +8,7 @@ import { copyWorkAnswer, type WorkspaceSend } from "./workCopy"
 import { copyProjectAnswer, type ProjectBridge } from "./projectCopy"
 import type { ConfirmLoop } from "./projectLoop"
 import { isProjectInput } from "../projectPlan"
-import { createPlanGate } from "./planGate"
-import type { PlanOffer, PlanResult } from "../workPlan"
+import { retiredTaskMessage } from "../transition"
 import type { PersonalView, PersonalAction, WorkExit, WorkAppearance } from "../shared"
 
 import { confirmText, textHost } from "./textHost"
@@ -200,17 +199,9 @@ async function promptUsage(win:BrowserWindow){
 }
 
 export function registerPersonal(win:BrowserWindow,handle:Register,studio:WorkspaceSend,appearance:()=>WorkAppearance,projects:ProjectBridge){
-  let lastAsset:number|undefined, lastOffer:PlanOffer|undefined
+  let lastAsset:number|undefined
   let lastProjectPlan:string|undefined
   const foreground=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()
-  const plans=createPlanGate(studio,async(message,detail)=>{
-    if(!foreground())return false
-    const {response}=await dialog.showMessageBox(win,{
-      type:"question",title:"Centaurus · 授权本机工具",message,detail,
-      buttons:["取消","仅执行这一次"],defaultId:0,cancelId:0,noLink:true
-    })
-    return response===1
-  },foreground,app.getPath("userData"))
   let generation=0, busy=false, channel:ReturnType<typeof attach>|undefined
   let loopConsent:ConfirmLoop|undefined
   const text=textHost(async(owner,method,p)=>{
@@ -246,13 +237,13 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
             if(!live()||!owner.isFocused())return false
             const {response}=await dialog.showMessageBox(owner,{
               type:"question",title:"Centaurus · 保存到资料空间",
-              message:d.planned?"保存计划，返回工作台后选择本机资料？":"将已采纳的回答复制到本机资料空间？",
+              message:d.planned?"仅将旧计划保存为本机资料？":"将已采纳的回答复制到本机资料空间？",
               detail:d.name+"  ·  "+d.chars+" 字\n\n"+d.excerpt+
                 "\n\n仅复制回答正文，不含问题、账号和用量。副本可在本机搜索、引用和导出。断开账号后仍保留。不会联网或执行回答中的指令。\n\nSHA-256  "+d.hash,
               buttons:["取消","保存副本"],defaultId:0,cancelId:0,noLink:true
             })
             return response===1&&live()
-          },studio,(asset,digest,plan)=>{lastOffer=plans.offer(id,asset,digest,plan)})
+          },studio)
         if(asset===undefined)return {cancelled:true}
         lastAsset=asset
         return {saved:true}
@@ -270,14 +261,8 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     }catch(e){return {error:channel?.live()?safe(e):"ERR_SERVICE_CLOSED"}}
     finally{if(generation===doc)busy=false}
   })
-  const reset=()=>{generation++;loopConsent=undefined;text.close();channel?.close();channel=undefined;busy=false;plans.reset();lastOffer=undefined}
-  handle("work-plan-run",async (value:unknown):Promise<PlanResult>=>{
-    if(busy||text.owner())return {status:"busy"}
-    const doc=generation
-    busy=true
-    try{return await plans.run(value)}
-    finally{if(doc===generation)busy=false}
-  })
+  const reset=()=>{generation++;loopConsent=undefined;text.close();channel?.close();channel=undefined;busy=false}
+  handle("work-plan-run",async ()=>{throw Error(retiredTaskMessage)})
   handle("personal-text-open",async()=>{
     if(busy||text.owner()||!channel?.live()||!win.isFocused())return false
     const doc=generation
@@ -344,21 +329,19 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
           (mode!=="history"&&(state.auth_state!=="authorized"||!state.configured)))
         return {status:"setup"}
       lastAsset=undefined
-      lastOffer=undefined
       lastProjectPlan=undefined
       busy=false
       opening=true
       const opened=await text.open(win,mode,appearance())
       if(doc!==generation||!opened)return {status:"unavailable"}
       if(lastProjectPlan)return {status:"closed",projectPlan:lastProjectPlan}
-      return {status:"closed",asset:lastAsset,offer:lastOffer}
+      return {status:"closed",asset:lastAsset}
     }catch{
       return {status:opening?"unavailable":"setup"}
     }finally{
       if(doc===generation){
         if(opening){
-          // Close the private channel before the workspace can review a
-          // saved plan. Keep only the short-lived local proposal.
+          // Saved copies carry no tool grant into the workspace.
           generation++
           channel?.close()
           channel=undefined

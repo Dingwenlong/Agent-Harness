@@ -27,6 +27,10 @@ impl Drop for Temp {
 fn draft() -> Draft {
     let space = project_id(OWNER);
     Draft {
+        bindings: vec![],
+        delivery: None,
+        policy: None,
+        executor: None,
         generation: None,
         id: TASK.into(),
         session: session(OWNER, &space),
@@ -730,7 +734,7 @@ fn session_upgrade_checked_copy_and_reopen() {
         assert_eq!(db.detail(&d.space, TASK).unwrap()["goal"], d.goal);
     }
     assert_eq!(version(&original), 1);
-    assert_eq!(version(&copy), 3);
+    assert_eq!(version(&copy), 4);
     Connection::open(&original.0)
         .unwrap()
         .execute_batch("CREATE TABLE unrelated(x);")
@@ -939,6 +943,7 @@ fn control(row: &Value, action: &str, key: usize) -> Control {
         op_key: format!("{key:032x}"),
         goal: None,
         hold: None,
+        candidate: None,
     }
 }
 fn enqueue(db: &mut Store, n: usize) -> (Draft, Value) {
@@ -960,6 +965,136 @@ fn enqueue(db: &mut Store, n: usize) -> (Draft, Value) {
         queued
     );
     (d, queued)
+}
+
+#[test]
+fn profile_change_fences_queued_and_unjournalled_execution() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let (d, row) = enqueue(&mut db, 1);
+    let mut legacy = draft();
+    let old = db.preview(&legacy).unwrap();
+    let update = json!({"action":"set","space":d.space,"revision":1,
+        "settings":{"no_model":true,"skill":false,"inspector":false,"model":"off","required":"必有证据"}});
+    assert_eq!(db.context(update.clone()).unwrap()["revision"], 2);
+    assert_eq!(db.context(update), Err(STALE));
+    assert_eq!(db.control(control(&row, "advance", 101)), Err(STALE));
+    assert_eq!(db.detail(&d.space, &d.id).unwrap()["spent"], 0);
+    assert_eq!(
+        db.submit(&legacy, old["digest"].as_str().unwrap()),
+        Err(DENIED)
+    );
+    legacy.policy = Some(2);
+    assert_eq!(db.preview(&legacy), Err(DENIED));
+    assert_eq!(
+        db.db
+            .query_row(
+                "SELECT count(*) FROM approvals WHERE state='approved'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        1
+    );
+    let mut requested = d;
+    requested.policy = Some(2);
+    requested.executor = Some("write".into());
+    assert_eq!(
+        context::resolve(&db.db, OWNER, &requested),
+        Err("ERR_EXECUTOR_UNAVAILABLE")
+    );
+    assert_eq!(
+        context::check_plan(&db.db, OWNER, &requested),
+        Err("ERR_PROJECT_RULE")
+    );
+}
+
+#[test]
+fn candidate_without_completed_units_never_becomes_a_delivery() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let (d, _) = enqueue(&mut db, 2);
+    let (_, exec, _) = lifecycle::current(&db.db, OWNER, &d.space, &d.id).unwrap();
+    let tx = db.db.transaction().unwrap();
+    lifecycle::begin(&tx, OWNER, &d, &exec, 1).unwrap();
+    lifecycle::finish(&tx, OWNER, &d, &exec, 1, 2, produce(&d)).unwrap();
+    tx.commit().unwrap();
+    let result = db.detail(&d.space, &d.id).unwrap();
+    assert_eq!(result["state"], "failed");
+    assert_eq!(result["reason"], DENIED);
+    assert_eq!(result["spent"], 1);
+    assert_eq!(result["modelSpent"], 0);
+    assert_eq!(db.files().unwrap(), json!([]));
+}
+
+#[test]
+fn final_result_and_proof_must_match_finished_units() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    for i in 1..=2 {
+        let (d, _) = enqueue(&mut db, i);
+        let (_, exec, _) = lifecycle::current(&db.db, OWNER, &d.space, &d.id).unwrap();
+        lifecycle::begin(&db.db, OWNER, &d, &exec, 1).unwrap();
+        let mut changed = context::execute(&db.db, OWNER, &d, &exec).unwrap();
+        if i == 1 {
+            changed.output.push('!')
+        } else {
+            changed.evidence.push('!')
+        }
+        let tx = db.db.transaction().unwrap();
+        lifecycle::finish(&tx, OWNER, &d, &exec, 1, 2, Ok(changed)).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(db.detail(&d.space, &d.id).unwrap()["state"], "failed");
+    }
+    assert_eq!(db.files().unwrap(), json!([]));
+}
+
+#[test]
+fn compatibility_requires_distinct_old_and_new_behaviors_of_one_symbol() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let mut d = draft();
+    d.generation = Some(1);
+    d.mode = "coding".into();
+    d.action = "patch".into();
+    d.executor = Some("checked_patch".into());
+    d.goal = "检查并修复接口，旧版可留空，再写说明".into();
+    let mut downgraded = d.clone();
+    downgraded.executor = Some("tool".into());
+    assert_eq!(
+        context::resolve(&db.db, OWNER, &downgraded),
+        Err("ERR_VERIFICATION_REQUIRED")
+    );
+    d.sources = vec![
+        Source {
+            name: "old.ts".into(),
+            text: "function f() {return 0}".into(),
+        },
+        Source {
+            name: "next.ts".into(),
+            text: "function f(n=0){return n*2}".into(),
+        },
+    ];
+    let old = json!({"symbol":"f","args":[],"expected":0,"keep":true});
+    let new = json!({"symbol":"f","args":[1],"expected":2,"keep":false});
+    let mut wrong = new.clone();
+    wrong["symbol"] = json!("other");
+    for (i, cases) in [json!([old]), json!([old, wrong]), json!([old, new])]
+        .into_iter()
+        .enumerate()
+    {
+        let policy=db.context(json!({"action":"set","space":d.space,"revision":i+1,
+            "settings":{"no_model":true,"skill":false,"inspector":false,"model":"off","required":"","cases":cases}})).unwrap();
+        d.policy = policy["revision"].as_i64();
+        let r = context::resolve(&db.db, OWNER, &d);
+        if i == 2 {
+            let route = r.unwrap();
+            assert_eq!(route["maxModelCalls"], 0);
+            assert_eq!(route["units"][2]["mode"], "work");
+        } else {
+            assert_eq!(r, Err("ERR_VERIFICATION_REQUIRED"))
+        }
+    }
 }
 
 #[test]

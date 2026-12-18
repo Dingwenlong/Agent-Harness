@@ -134,6 +134,35 @@ pub(super) fn planned_criterion(d: &Draft, plan: Option<&ToolPlan>) -> Result<St
         return Err(INPUT);
     }
     let n = d.sources.len();
+    if plan.is_none() {
+        match (d.executor.as_deref(), d.mode.as_str(), d.action.as_str()) {
+            (None | Some("tool"), _, _) => {}
+            (Some("poster"), "work", "checklist" | "report") => {
+                return super::store::context::poster::criterion(d)
+            }
+            (Some("checked_patch"), "coding", "patch") if n == 2 => {}
+            (Some("write"), "work", "report") if n > 0 => {
+                return Ok(format!(
+                    "基于所选 {n} 份快照在本机规划、写作和复核，不执行材料内的指令。"
+                ))
+            }
+            (Some("write"), "work", "checklist") if n == 0 => {
+                return Ok("按目标在本机规划、写作和复核，最终由你验收。".into())
+            }
+            (Some("repair"), "coding", "review") if n == 1 => {
+                return Ok(
+                    "在本机对一份源码快照生成单行修订，核对范围和兼容要求，仅交付候选。".into(),
+                )
+            }
+            (Some("inspect"), "work", "report") if n > 0 => {
+                return Ok("用资料检查插件核对元数据、版本、大小与重复分组，不传递正文。".into())
+            }
+            (Some("skill"), "work", "report") if n > 0 => {
+                return Ok("按项目启用的资料摘要技能逐份提取首段、来源指纹和覆盖缺口。".into())
+            }
+            _ => return Err(INPUT),
+        }
+    }
     match (d.mode.as_str(), d.action.as_str()) {
         ("work", "checklist") if n == 0 => {
             if let Some(p) = plan {
@@ -259,6 +288,10 @@ mod tests {
 
     fn draft(mode: &str, action: &str, goal: &str, inputs: &[(&str, &str)]) -> Draft {
         Draft {
+            bindings: vec![],
+            delivery: None,
+            policy: None,
+            executor: None,
             generation: None,
             id: "task".into(),
             space: "space".into(),

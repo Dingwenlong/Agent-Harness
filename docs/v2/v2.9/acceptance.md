@@ -2,7 +2,7 @@
 
 [安全评审](security-review.md) · [项目与任务契约](task-space.md) · [个人模型 P0](personal-models.md) · [设计总稿](../architecture-v2.9.md) · [会话与网页契约](workspace-contracts.md) · [离线交互稿](../../ui/v2.9/workspace-panel.html) · [当前基线](../architecture-current.md)
 
-**101 项验收场景，完整运行验收待执行。** 项目与任务 25 项，面板、分支、网页及回归 48 项，个人模型 16 项，安全与恢复 12 项。T01–T13 保留原编号，T14–T25 补充 [AD30](../architecture-decisions.md#ad30-统一任务架构) 的端到端断言。独立于 [v2.8 工程验收](../phase-2/acceptance.md)和既有 144 项基线场景。预览实证仅覆盖其已记录子项。示例业务内容均为合成数据。
+**101 项验收场景，完整运行验收待执行。** [统一任务核心六阶段实证](unification-review.md)覆盖本机子集，按场景记录限制。 项目与任务 25 项，面板、分支、网页及回归 48 项，个人模型 16 项，安全与恢复 12 项。T01–T13 保留原编号，T14–T25 补充 [AD30](../architecture-decisions.md#ad30-统一任务架构) 的端到端断言。独立于 [v2.8 工程验收](../phase-2/acceptance.md)和既有 144 项基线场景。预览实证仅覆盖其已记录子项。示例业务内容均为合成数据。
 
 ## 离线走查
 

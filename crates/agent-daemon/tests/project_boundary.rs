@@ -33,6 +33,13 @@ const QUERY: &str = r#"{"op":"project.capabilities"}"#;
 
 #[test]
 fn e01_unbound_studio_stays_blocked_and_legacy_previews_are_read_only() {
+    use agent_kernel::studio::{modes::produce_mode, produce, samples};
+    use agent_proto::workspace::Command as StudioCommand;
+    use agent_storage::studio::Studio;
+
+    // Keep the historical G0 check below the new external submission gate.
+    let mut legacy = Studio::open(":memory:".as_ref(), samples()).unwrap();
+    let original = legacy.apply(StudioCommand::State, produce).unwrap();
     with_studio(|send| {
         let blocked = json!({"ok":{"capabilities":[],"blocker":"ERR_SANDBOX_UNAVAILABLE"}});
         assert_eq!(send(QUERY), blocked);
@@ -43,20 +50,24 @@ fn e01_unbound_studio_stays_blocked_and_legacy_previews_are_read_only() {
             ("coding", "patch", "pending"),
             ("coding", "verified_patch", "blocked"),
         ] {
-            let preview = send(
-                &json!({
-                    "op":"mode_preview",
-                    "draft":{"key":"legacy-preview","board":1,"revision":1,
-                        "task_mode":mode,"action":action,"title":"Review",
-                        "inputs":[2,3],"atoms":[],"after":null}
-                })
-                .to_string(),
-            );
+            let request = json!({
+                "op":"mode_preview",
+                "draft":{"key":"legacy-preview","board":1,"revision":1,
+                    "task_mode":mode,"action":action,"title":"Review",
+                    "inputs":[2,3],"atoms":[],"after":null}
+            });
+            let denial = send(&request.to_string());
+            assert!(denial["error"].as_str().unwrap().contains("新建任务"));
+            assert!(denial.get("ok").is_none());
+            let preview = legacy
+                .apply_mode(serde_json::from_value(request).unwrap(), produce_mode)
+                .unwrap();
+            assert_eq!(preview["mode_preview"]["outcome"], outcome, "{preview}");
+            assert_eq!(preview["mode_preview"]["tests_executed"], false);
             assert_eq!(
-                preview["ok"]["mode_preview"]["outcome"], outcome,
-                "{preview}"
+                legacy.apply(StudioCommand::State, produce).unwrap(),
+                original
             );
-            assert_eq!(preview["ok"]["mode_preview"]["tests_executed"], false);
             assert_eq!(send(QUERY), blocked);
         }
         assert_eq!(send(STATE), before);

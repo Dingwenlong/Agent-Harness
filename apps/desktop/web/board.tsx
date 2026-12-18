@@ -16,6 +16,8 @@ import {
   Ungroup,
 } from "lucide-react"
 import type { Board, Scene, Asset } from "../shared"
+import type { ProjectNavigation } from "./workspaceEntries"
+import { ProjectionCards } from "./ProjectionCards"
 
 export const size = (n: number) =>
   n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB"
@@ -88,17 +90,19 @@ export function CardFace({ asset: a }: { asset: Asset }) {
     </>
   )
 }
-export function fitScene(scene: Scene): Scene {
-  if (!scene.nodes.length) return { ...scene, x: 0, y: 0, zoom: 1 }
-  const left = Math.min(...scene.nodes.map((n) => n.x)),
-    top = Math.min(...scene.nodes.map((n) => n.y))
-  const right = Math.max(...scene.nodes.map((n) => n.x)) + W,
-    bottom = Math.max(...scene.nodes.map((n) => n.y)) + H
+export function fitScene(scene: Scene, cards: { x: number; y: number }[] = []): Scene {
+  const bounds = [...scene.nodes, ...cards]
+  if (!bounds.length) return { ...scene, x: 0, y: 0, zoom: 1 }
+  const left = Math.min(...bounds.map((n) => n.x)),
+    top = Math.min(...bounds.map((n) => n.y))
+  const right = Math.max(...bounds.map((n) => n.x)) + W,
+    bottom = Math.max(...bounds.map((n) => n.y)) + H
   const zoom = Math.max(0.15, Math.min(1, 690 / (right - left), 540 / (bottom - top)))
   return { ...scene, zoom, x: (340 - (left + right) / 2) * zoom, y: (265 - (top + bottom) / 2) * zoom }
 }
 type Props = {
   board: Board
+  projects?: ProjectNavigation
   assets: Asset[]
   selected: number[]
   select: (ids: number[]) => void
@@ -121,6 +125,8 @@ type Drag = {
 }
 export function Canvas(p: Props) {
   const ref = useRef<HTMLDivElement>(null)
+  const surface = useRef<HTMLDivElement>(null)
+  const [cards, setCards] = useState<{x:number;y:number}[]>([])
   const [dims, setDims] = useState([900, 700])
   const [hand, setHand] = useState(false)
   const [draft, setDraft] = useState<Scene>()
@@ -256,6 +262,7 @@ export function Canvas(p: Props) {
         }}
       >
         <div
+          ref={surface}
           className="surface"
           style={{ transform: "translate(" + x + "px," + y + "px) scale(" + scale + ")" }}
         >
@@ -312,7 +319,13 @@ export function Canvas(p: Props) {
         </div>
         {box && <div className="rubber" style={box} />}
       </div>
-      {!v.nodes.length && (
+      {p.projects?.state?.home && <ProjectionCards
+        space={p.projects.state.home} open={p.projects.open} board={p.board} surface={surface}
+        scale={scale} hand={hand} onCards={setCards} clear={() => p.select([])}
+        fit={() => p.save(fitScene(v, cards))}
+        center={{x:340-v.x/v.zoom, y:265-v.y/v.zoom}}
+      />}
+      {!v.nodes.length && !cards.length && (
         <div className="empty floating">
           <div className="empty-icon">
             <ImageIcon size={25} />
@@ -371,7 +384,7 @@ export function Canvas(p: Props) {
         <button title="放大" onClick={() => zoom(1.18)}>
           <Plus />
         </button>
-        <button title="适应画布" onClick={() => p.save(fitScene(v))}>
+        <button title="适应画布" onClick={() => p.save(fitScene(v, cards))}>
           <Maximize />
         </button>
       </div>

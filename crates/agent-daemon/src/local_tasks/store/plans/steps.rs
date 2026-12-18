@@ -279,11 +279,15 @@ impl Store {
             return Err(BLOCKED);
         }
         self.loop_ref = None;
-        let p = get(&self.db, &self.owner, space, id)?;
+        let tx = self.db.unchecked_transaction().map_err(db_error)?;
+        let p = get(&tx, &self.owner, space, id)?;
         if p.state.is_some() {
             return Err(BLOCKED);
         }
-        self.loop_ref = Some(p.reference);
+        let mut draft = p.draft(&self.owner, vec![]);
+        draft.policy = Some(context::plan_revision(&tx, &self.owner, space)?);
+        authorized(&tx, &self.owner, &draft)?;
+        self.loop_ref = Some(digest(&(&p.reference, draft.policy)));
         Ok(json!({"origin":p.copy.origin,"hash":sha256(p.copy.answer.as_bytes())}))
     }
 
@@ -296,20 +300,23 @@ impl Store {
         if self.active.is_some() {
             return Err(BLOCKED);
         }
-        let reference = self.loop_ref.take().ok_or(DENIED)?;
+        let challenge = self.loop_ref.take().ok_or(DENIED)?;
         let owner = &self.owner;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
         let plan = get(&tx, owner, space, id)?;
-        if reference != plan.reference {
+        let reference = plan.reference.clone();
+        let mut draft = plan.draft(owner, sources);
+        draft.policy = Some(context::plan_revision(&tx, owner, space)?);
+        if challenge != digest(&(&reference, draft.policy)) {
             return Err(STALE);
         }
         if plan.state.is_some() {
             return Err(BLOCKED);
         }
-        let draft = plan.draft(owner, sources);
+        authorized(&tx, owner, &draft)?;
         let mut prompt = planned_criterion(&draft, Some(&plan.tool))?;
         prompt.push_str(" 多步执行需核对候选结构和输入覆盖，可附输入统计。");
         if matches!(draft.action.as_str(), "report" | "review") {
@@ -323,7 +330,8 @@ impl Store {
             space,
             Some(id),
             "loop.started",
-            json!({"task_id":id,"max_steps":6}),
+            json!({"task_id":id,"max_steps":6,"binding":binding,"policy":draft.policy,
+                "run":run_id(owner,&draft,&binding,"loop.started")}),
         )?;
         tx.commit().map_err(db_error)?;
 
@@ -359,6 +367,10 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
         if matches!(stage, "pause" | "resume") {
+            if stage == "resume" {
+                authorized(&tx, owner, &run.draft)?;
+                record::authorize(&tx, owner, &run.draft, Some(&run.plan.reference))?;
+            }
             let sql = if stage == "pause" {
                 "UPDATE tasks SET grant_json=json_set(grant_json,'$.hold','loop') WHERE owner_id=? AND space_id=? AND task_id=? AND state='running'"
             } else {
@@ -373,6 +385,8 @@ impl Store {
                 .ok_or(STALE)?;
             let token = digest(&("model_call", owner, &run.binding, step));
             if stage == "request" {
+                authorized(&tx, owner, &run.draft)?;
+                record::authorize(&tx, owner, &run.draft, Some(&run.plan.reference))?;
                 let req = json!({"binding":run.binding,"step":step});
                 if tx.execute("UPDATE tasks SET budget_json=json_set(budget_json,'$.max_model_attempts',6,'$.attempts.'||?4,?5)
                     WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND state='running'
@@ -407,18 +421,26 @@ impl Store {
         if active.draft.id != id || active.draft.space != space {
             return Err(DENIED);
         }
-        if action!="stop" && self.db.query_row("SELECT EXISTS(SELECT 1 FROM tasks t
-            WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND (json_extract(grant_json,'$.hold') IS NOT NULL
-                OR EXISTS(SELECT 1 FROM unsettled_roots WHERE owner_id=?1 AND space_id=?2 AND task_id=?3)))",
-            params![self.owner,space,id],|r|r.get::<_,bool>(0)).map_err(db_error)?{return Err(BLOCKED)}
-        // Invalid/expired replies and transaction failures never restore a
-        // capability. The already consumed plan remains blocked on disk.
-        let mut run = self.active.take().ok_or(BLOCKED)?;
         let owner = &self.owner;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
+        // A second writer cannot pause or revoke the plan between checking its
+        // permissions and publishing this step. Stop remains available on hold.
+        if action != "stop" {
+            authorized(&tx, owner, &active.draft)?;
+            record::authorize(&tx, owner, &active.draft, Some(&active.plan.reference))?;
+            let blocked: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks t
+                WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND (json_extract(grant_json,'$.hold') IS NOT NULL
+                    OR EXISTS(SELECT 1 FROM unsettled_roots WHERE owner_id=?1 AND space_id=?2 AND task_id=?3)))",
+                params![owner,space,id],|r|r.get(0)).map_err(db_error)?;
+            if blocked {
+                return Err(BLOCKED);
+            }
+        }
+        // Once consumed, invalid replies or journal failures cannot grant a retry.
+        let mut run = self.active.take().ok_or(BLOCKED)?;
         let current = get(&tx, owner, space, id)?;
         if current.reference != run.plan.reference
             || current.state.as_deref() != Some("running")

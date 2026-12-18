@@ -1,0 +1,16 @@
+.ct-sheet:has(.project-reconcile){width:min(620px,92vw)}
+.project-reconcile{font-size:var(--read-label);overflow-wrap:anywhere}
+.project-reconcile .row{gap:12px;align-items:flex-start}
+.project-reconcile .row>button,.project-reconcile small{flex:none}
+.project-reconcile .row>details,.project-reconcile strong{min-width:0;flex:1}
+.reconcile-totals{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0}
+.reconcile-totals>div{border:1px solid var(--stroke);border-radius:10px;padding:9px 12px}
+.reconcile-totals dt,.reconcile-entry details>div{color:var(--secondary);font-size:var(--read-meta)}
+.reconcile-totals dd{margin:0;font-size:18px;font-weight:600}
+.project-reconcile summary{cursor:pointer;padding:5px 0}
+.project-reconcile code{white-space:normal;font-size:var(--read-meta);user-select:text}
+.reconcile-filters{margin-top:18px;flex-wrap:wrap}
+.reconcile-filters select{flex:1;min-width:120px}
+.project-reconcile .reconcile-entry{padding:8px 0;border-top:1px solid var(--stroke)}
+.project-reconcile .reconcile-entry small{padding-block:6px}
+@media(max-width:550px){.reconcile-totals{grid-template-columns:repeat(2,1fr)}}

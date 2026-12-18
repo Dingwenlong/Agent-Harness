@@ -8,6 +8,7 @@ import {WorkspaceFinder} from "./workspaceSearch"
 const api=window.harness
 export type ProjectHit=
   | {kind:"space";space:string}
+  | {kind:"session";ref:TaskRef}
   | {kind:"plan";id:string}
   | {kind:"task";ref:TaskRef;file?:{name:string;source?:number}}
 export type ProjectNavigation={state?:ProjectState;open:(hit:ProjectHit)=>void}

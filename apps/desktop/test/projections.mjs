@@ -1,0 +1,243 @@
+// Exercise the main-process confirmation boundary and the real Studio / CTSK
+// ledgers. Only native confirmation clicks are simulated. No model is needed.
+import assert from "node:assert/strict"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
+import { basename, dirname, join, resolve } from "node:path"
+import { _electron } from "playwright-core"
+
+const parent = resolve(tmpdir())
+const profile = await mkdtemp(join(parent,"centaurus-projections-"))
+const goal = "生成资料报告，摘录本次发布主题"
+const boards = ["潮汐发布会 · 示例", "第二张画布", "第三张画布"]
+const binary = process.argv[2]
+
+async function session(run, directory = profile) {
+  const app = await _electron.launch({
+    executablePath: binary ? resolve(binary) : createRequire(import.meta.url)("electron"),
+    args: [...(binary ? [] : ["."]), "--user-data-dir=" + directory, "--disable-gpu"],
+    timeout: 30000,
+  })
+  try {
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(12000)
+    const errors = []
+    page.on("pageerror", e => errors.push(e.message))
+    page.on("request", r => { if (/^(https?|wss?):/.test(r.url())) errors.push("unexpected network request") })
+    const folder = await app.evaluate(({app, BrowserWindow, dialog}, target) => {
+      const owner = BrowserWindow.getAllWindows()[0]
+      owner.setContentSize(1440, 920)
+      app.prompts = []
+      dialog.showMessageBox = async (win, opts) => {
+        if (win !== owner || opts.defaultId !== 0 || opts.cancelId !== 0 || opts.buttons?.[0] !== "取消" ||
+          !["确认关联","确认执行","验收通过","保存规则"].includes(opts.buttons[1])) throw Error("unexpected confirmation")
+        app.prompts.push({ title: opts.title, detail: opts.detail, action: opts.buttons[1] })
+        return { response: 1 }
+      }
+      dialog.showSaveDialog = async (win, opts) => {
+        if (win !== owner || opts.defaultPath !== "poster.svg" || opts.filters[0].extensions.join() !== "svg")
+          throw Error("unexpected export")
+        app.prompts.push({title:opts.title, action:"导出副本"})
+        return {canceled:false, filePath:target}
+      }
+      return app.getPath("userData")
+    }, join(directory,"export.svg"))
+    assert.equal(resolve(folder), directory)
+    const prompts = () => app.evaluate(({app}) => app.prompts)
+    const projects = () => page.evaluate(() => window.harness.projects.list())
+    const studio = () => page.evaluate(() => window.harness.command({op:"state"}))
+    const button = name => page.getByRole("button", {name, exact:true})
+    const click = name => button(name).click()
+    const input = page.getByLabel("任务目标", {exact:true})
+    await input.waitFor()
+    const card = kind => page.locator(".projection-card.pc-"+kind)
+    const open = async name => {
+      await page.locator("nav .ct-board").getByRole("button", {name, exact:true}).click()
+      await page.locator(".ct-board button.current").filter({hasText:name}).waitFor()
+      await page.locator(".pc-tools button:enabled").filter({hasText:"添加引用"}).waitFor()
+    }
+    const add = async (kind, text) => {
+      await page.locator(".pc-tools button").filter({hasText:"添加引用"}).click()
+      const picker = page.getByRole("dialog", {name:"添加引用"})
+      await picker.getByRole("button",{name:kind,exact:true}).click()
+      await picker.locator(".pc-option").filter({hasText:text}).first().click()
+      await picker.waitFor({state:"detached"})
+    }
+    await run({page,projects,studio,click,input,prompts,card,open,add})
+    assert.deepEqual(errors,[])
+  } finally {
+    await app.close()
+  }
+}
+
+async function posters() {
+  const directory = join(profile, "poster-profile")
+  await session(async ({page,projects,click,input,prompts}) => {
+    assert.equal(await page.evaluate(()=>window.harness.hasStudio()), false)
+    await click("项目规则")
+    const rules = page.getByRole("dialog",{name:"项目规则"})
+    const poster = rules.getByRole("checkbox",{name:/排版海报/})
+    assert.equal(await poster.isChecked(),false)
+    await poster.check()
+    await click("核对并保存")
+    await rules.waitFor({state:"detached"})
+    await input.fill("海报：<script>")
+    await click("发送")
+    const result = page.locator(".ct-result-body pre").filter({hasText:"&lt;script&gt;"})
+    await result.waitFor()
+    const xml = await result.innerText()
+    assert.match(xml,/本机排版/)
+    assert.doesNotMatch(xml,/<script|<image/)
+    assert.equal(await result.locator("*").count(),0)
+    const {tasks} = await projects()
+    assert.equal(tasks.length,1)
+    const row = await page.evaluate(({space,id})=>window.harness.projects.detail({space,id}),tasks[0])
+    assert.equal(row.filename,"poster.svg")
+    assert.equal(row.routing.executor,"poster")
+    assert.equal(row.routing.maxModelCalls,0)
+    assert.equal(row.sources.length,0)
+    assert.equal(row.output,xml)
+    assert.equal(await page.evaluate(()=>window.harness.hasStudio()),false)
+    const path = join(directory,"export.svg")
+    await assert.rejects(readFile(path,"utf8"),{code:"ENOENT"})
+    await click("导出副本")
+    await page.getByText("已导出成果副本",{exact:true}).waitFor()
+    assert.equal(await readFile(path,"utf8"),xml)
+    assert.deepEqual((await prompts()).map(c=>c.action),["保存规则","确认执行","导出副本"])
+  },directory)
+  await session(async ({page,projects,studio,click,input,prompts,open,card}) => {
+    await click("选择画布")
+    await click("启用画布")
+    await click("添加资料")
+    const inputs = page.getByRole("dialog",{name:"本次输入"})
+    await inputs.getByRole("button",{name:/创意方向/}).click()
+    await click("完成")
+    await input.fill("制作海报：潮汐")
+    await click("发送")
+    const result = page.locator(".ct-result-body pre").filter({hasText:"创意方向"})
+    await result.waitFor()
+    const xml = await result.innerText()
+    assert.match(xml,/潮汐/)
+    assert.doesNotMatch(xml,/海岸线|发布清单|<image/)
+    const {tasks} = await projects()
+    assert.equal(tasks.length,2)
+    assert.deepEqual((await prompts()).map(c=>c.action),["确认关联","确认执行"])
+    await open(boards[0])
+    const poster = card("artifact").filter({hasText:"poster.svg"})
+    await poster.waitFor()
+    await click("定位画布引用")
+    await poster.locator(".pc-open").click()
+    const body = page.getByRole("dialog",{name:"成果版本"}).locator(".pc-output")
+    assert.equal(await body.innerText(),xml)
+    assert.equal(await body.locator("*").count(),0)
+    assert.equal((await studio()).jobs.length,0)
+  },directory)
+}
+
+try {
+  let taskId, originalHash
+  await session(async ({page,projects,studio,click,input,prompts,card,open,add}) => {
+    assert.equal((await projects()).tasks.length,0)
+    await click("选择画布")
+    await click("启用画布")
+    await click("添加资料")
+    const inputs = page.getByRole("dialog",{name:"本次输入"})
+    await inputs.getByRole("button",{name:/创意方向/}).click()
+    await click("完成")
+    await input.fill(goal)
+    assert.equal(await page.getByRole("checkbox",{name:"交付后回填画布"}).isChecked(),true)
+    await click("发送")
+    await page.locator(".project-outcome").filter({hasText:"待验收"}).waitFor()
+    const confirmations = await prompts()
+    assert.deepEqual(confirmations.map(c=>c.action),["确认关联","确认执行"])
+    for (const p of confirmations) {
+      assert.match(p.detail,/创意方向/)
+      assert.doesNotMatch(p.detail,/发布清单|清晨主视觉|暮色主视觉/)
+    }
+    const initial = await projects()
+    assert.equal(initial.tasks.length,1)
+    const [task] = initial.tasks
+    taskId = task.id
+    originalHash = task.hash
+    const detail = await page.evaluate(({space,id})=>window.harness.projects.detail({space,id}),task)
+    assert.equal(detail.spent,1)
+    assert.equal(detail.sources.length,1)
+    assert.match(detail.output,/海岸线/)
+    assert.doesNotMatch(detail.output,/发布清单|清晨主视觉|暮色主视觉/)
+    const before = await studio()
+    assert.equal(before.jobs.length,0)
+    assert.equal(before.mode_tasks.length,0)
+    await open(boards[0])
+    await card("artifact").waitFor()
+    assert.equal(await card("artifact").count(),1)
+    assert.match(await card("artifact").innerText(),/v1/)
+    await add("任务",goal)
+    await card("task").waitFor()
+    for (const name of boards.slice(1)) {
+      await click("新建画布")
+      await page.getByPlaceholder("画布名称").fill(name)
+      await click("保存")
+      await page.locator(".ct-board button.current").filter({hasText:name}).waitFor()
+      await add("任务",goal)
+      await add("成果","report.md")
+      await card("artifact").waitFor()
+      assert.equal(await card("task").count(),1)
+      assert.equal(await card("artifact").count(),1)
+    }
+    const handle = card("task").getByRole("button",{name:"移动引用"})
+    const position = await card("task").getAttribute("style")
+    await handle.press("ArrowRight")
+    await page.waitForFunction(before=>document.querySelector(".pc-task")?.getAttribute("style")!==before,position)
+    await add("会话",goal)
+    await card("session").waitFor()
+    await click("定位画布引用")
+    await card("artifact").locator(".pc-open").click()
+    const version = page.getByRole("dialog",{name:"成果版本"})
+    await version.locator(".pc-output").filter({hasText:"海岸线"}).waitFor()
+    await version.getByRole("button",{name:"关闭"}).click()
+    await card("session").getByRole("button",{name:"移除引用"}).click()
+    await card("session").waitFor({state:"detached"})
+    await card("task").locator(".pc-open").click()
+    await click("验收通过")
+    await page.locator(".project-outcome").filter({hasText:"已验收"}).waitFor()
+    assert.deepEqual((await prompts()).map(c=>c.action),["确认关联","确认执行","验收通过"])
+  })
+
+  await session(async ({page,projects,studio,card,open,prompts}) => {
+    for (const board of boards) {
+      await open(board)
+      for (const type of ["task","artifact"]) {
+        await card(type).filter({hasText:"已验收"}).waitFor()
+        assert.equal(await card(type).count(),1)
+      }
+      assert.equal(await card("session").count(),0)
+    }
+    const snapshot = await studio()
+    assert.equal(snapshot.jobs.length,0)
+    assert.equal(snapshot.mode_tasks.length,0)
+    const {home,tasks} = await projects()
+    assert.equal(tasks.length,1)
+    assert.equal(tasks[0].id,taskId)
+    assert.equal(tasks[0].hash,originalHash)
+    const row = await page.evaluate(ref=>window.harness.projects.detail(ref),{space:home,id:taskId})
+    assert.equal(row.outcome,"accepted")
+    assert.equal(row.spent,1)
+    const denied = await page.evaluate(async scope=>{
+      const rejected=[]
+      for (const action of ["sources","select"]) {
+        try {await window.harness.projects.projection({...scope,action,layout:1,items:[]})}
+        catch {rejected.push(action)}
+      }
+      return rejected
+    },{space:home,board:snapshot.boards[0].id,revision:snapshot.boards[0].revision})
+    assert.deepEqual(denied,["sources","select"])
+    assert.deepEqual(await prompts(),[])
+  })
+  console.log("One selected version, one task, one decision across three boards, no legacy jobs or replay")
+  await posters()
+  console.log("Wasm poster with no Studio and with one selected asset, inert SVG source, explicit export only")
+} finally {
+  if (dirname(profile)===parent && basename(profile).startsWith("centaurus-projections-"))
+    await rm(profile,{recursive:true,maxRetries:5,retryDelay:250})
+}

@@ -7,7 +7,7 @@
 | 要回答的问题 | 当前结论 | 核对依据 |
 |---|---|---|
 | 按哪一版设计 | [AD30](architecture-decisions.md#ad30-统一任务架构) 确立 v2.9 新任务的对象与执行关系。工程执行沿用 v2.8，其余未修订规则沿用 v2.7 汇总。十个 crate 是目标结构 | [v2.9 总稿](architecture-v2.9.md) · [v2.8 蓝图](architecture-v2.8.md) · [v2.7 全景](architecture-v2.7.md) |
-| 目前能体验什么 | [Centaurus v2.8.0-preview.1](phase-2/g0-preview.md) 已接入本机任务、双模式、选定快照补丁、函数验证和个人技能库。现有 Rust 工作区有四个 crate | [桌面范围](phase-1/desktop-modes.md) · [插件预览](phase-1/plugin-preview-272.md) · [Cargo 工作区](../../Cargo.toml) |
+| 目前能体验什么 | v2.9 本机统一任务核心已完成六阶段专项。首页和画布选区共用项目任务通道，支持多会话、按步骤核验、版本验收与交接。旧 Studio 保留历史查阅和结算 | [六阶段复核](v2.9/unification-review.md) · [旧库切换](v2.9/legacy-tests.md) · [Cargo 工作区](../../Cargo.toml) |
 | 现在可以推进什么 | 桌面已接入，G0 六项契约和后续离线验证已完成。G1 等待专用环境。工程执行和原目录写回关闭。[独立 UI](../ui/README.md) 的示例审批不产生权限 | [AD27–29](architecture-decisions.md) · [G0 记录](phase-2/g0-verification.md) · [本机验证与缺口](phase-2/local-verification.md) |
 | 哪些操作仍关闭 | Docker 工程执行、原目录写回、工具安装均未放行。现有只读索引、导出补丁和选定函数验证继续可用 | [安全评审](phase-2/security-review.md) · [工程验收](phase-2/acceptance.md) |
 

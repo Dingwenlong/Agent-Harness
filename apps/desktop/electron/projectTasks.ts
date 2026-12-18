@@ -7,6 +7,9 @@ import { localLabels, type LocalInput, type ProjectState, type ReviewIntent,
 import {parseProjectPlan} from "../projectPlan"
 import type {ProjectBridge} from "./projectCopy"
 import {ProjectLoop, type LoopChannel} from "./projectLoop"
+import {projectExtensions,routeNotes} from "./projectExtensions"
+import type {OutcomeBinding,OutcomeDetail,ReuseInput} from "../outcomes"
+import type {Routing} from "../projectTasks"
 
 type Send = <T>(cmd:unknown)=>Promise<T>
 type Register = (channel:string,fn:(value:any)=>Promise<unknown>)=>void
@@ -16,6 +19,15 @@ const valid = (s:unknown)=>typeof s==="string" && /^[0-9a-f]{32}$/.test(s)
 const exact = (o:any,names:string[])=>o && typeof o==="object" && !Array.isArray(o) &&
   Object.keys(o).length===names.length && names.every(n=>Object.hasOwn(o,n))
 const errors:Record<string,string> = {
+  ERR_POSTER_TITLE:"请用「海报」加 1 至 12 字的标题。",
+  ERR_POSTER_SOURCES:"海报仅支持文本快照，副标题含分隔符最多 35 字。",
+  ERR_EXECUTOR_UNAVAILABLE:"执行所需的项目技能、插件或本机模型不可用。请核对项目规则和已安装的模型包。",
+  ERR_PROJECT_RULE:"项目强制规则未满足。请核对必含文字或模型限制。",
+  ERR_VERIFICATION_REQUIRED:"请在项目规则设置 JS 或 TS 行为用例。兼容性任务需要保留旧行为和验证新行为的用例。",
+  ERR_VERIFIER_UNAVAILABLE:"隔离验证器不可用，尚未验证任务结果。",
+  ERR_CASE_FAILED:"编译或行为用例未通过。不会交付未经验证的变更说明。",
+  ERR_REVIEW_FAILED:"本机模型复核未通过。请核对输入和任务要求。",
+  ERR_SUBMISSIONS_DISABLED:"当前项目已暂停新派发，仍可查看记录和核对结果。",
   ERR_INPUT_INVALID:"请检查目标、文件名及正文。文件须为非空 UTF-8 文本。",
   ERR_PATCH_INVALID:"请选择两份内容不同的版本。过大的差异请分段处理。",
   ERR_RESULT_LIMIT:"结果过大，请缩小本次输入。",
@@ -91,7 +103,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   const drafts=new Map<string,string>()
   const holds=new Map<string,string>()
   // The renderer can reorder or remove selected versions, never supply file bytes.
-  const selected=new Map<string,{space:string;action:string;plan?:string;name:string;text:string}>()
+  const selected=new Map<string,{space:string;action:string;plan?:string;name:string;text:string;binding?:OutcomeBinding}>()
   const confirmedPlans=new Set<string>()
   let active:SessionKey|undefined
   function release(){
@@ -171,11 +183,11 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     requireValid(live(v),"ERR_APPROVAL_STALE")
     return issue(files,space,action,plan)
   }
-  function issue(files:{name:string;text:string}[],space:string,action:string,plan?:string){
-    return files.map(file=>{
+  function issue(files:{name:string;text:string}[],space:string,action:string,plan?:string,bindings:OutcomeBinding[]=[]){
+    return files.map((file,index)=>{
       if(selected.size>=128)selected.delete(selected.keys().next().value!)
       const snapshot=key()
-      selected.set(snapshot,{...file,space,action,plan})
+      selected.set(snapshot,{...file,space,action,plan,binding:bindings.find(x=>x.index===index)})
       return {name:file.name,snapshot}
     })
   }
@@ -191,6 +203,29 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   }
   const same=(space:string,id:string)=>active?.space===space&&active.id===id
   const sessionScope=(id:string)=>"session:"+id
+  const ext=projectExtensions(send,confirm)
+  bind("profile",true,ext.settings)
+  bind("projection",false,ext.projection)
+  bind("transition",true,ext.transition)
+  bind("outcome",true,ext.outcome)
+  function authorizedBindings(sources:ProjectSource[],offset=0){
+    return sources.flatMap((s,i)=>{
+      const binding=selected.get(s.snapshot)?.binding
+      return binding?[{...binding,index:i+offset}]:[]
+    })
+  }
+  bind("reuse",true,async(input:ReuseInput,v)=>{
+    requireValid(exact(input,["space","session","artifact","version","hash","decision","action","purpose"]))
+    const {space,session,artifact,version,hash,decision,action,purpose}=input
+    requireValid(valid(session)&&(!active||same(space,session))&&["report","review","patch"].includes(action)&&
+      (purpose==="input"||purpose==="revise"&&action==="report"))
+    const item=await ext.outcome({action:"read",space,artifact,version,hash,decision},v) as OutcomeDetail
+    requireValid(item.usable&&item.status==="accepted"&&item.privacy==="local_only","ERR_SCOPE_INVALID")
+    const name=item.kind==="message"?"message.md":item.filename
+    if(!await confirm(v,"引用已验收成果",name+" · v"+version,
+      [purpose==="revise"?"在这份成果上追加版本":"作为新任务的固定输入",hash,"仅限本项目使用，原审批和执行权限不会转移。"].join("\n"),"确认引用"))return null
+    return issue([{name,text:item.output}],space,action,sessionScope(session),[{index:0,artifact,version,hash,decision,purpose}])[0]
+  })
   const refOK=(ref:SessionKey)=>exact(ref,["space","id"])&&valid(ref.space)&&valid(ref.id)
   const pageOK=(n:number|null)=>n===null||Number.isSafeInteger(n)&&n>0
   bind("sessions",false,async input=>{
@@ -203,13 +238,13 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     requireValid(exact(input,["ref","before"])&&refOK(input.ref)&&pageOK(input.before))
     const {space,id}=input.ref
     requireValid(input.before===null||same(space,id),"ERR_SCOPE_INVALID")
-    type Stored=Omit<Conversation,"draft">&{draft:Omit<Conversation["draft"],"sources">&{sources:{name:string;text:string}[]}}
+    type Stored=Omit<Conversation,"draft">&{draft:Omit<Conversation["draft"],"sources">&{sources:{name:string;text:string}[];bindings?:OutcomeBinding[];invalidated?:boolean}}
     const data=await send<Stored>({op:"session.open",space,id,before:input.before})
     requireValid(live(v)&&data.space===space&&data.id===id,"ERR_SCOPE_INVALID")
     // Only the active session can mint new, purpose-bound handles. Never send snapshot bodies.
     if(input.before===null){release();active={space,id}}
-    const {goal,model,kind,sources}=data.draft
-    return {...data,draft:{goal,model,kind,sources:input.before===null?issue(sources,space,kind,sessionScope(id)):[]}}
+    const {goal,model,kind,sources,bindings,invalidated}=data.draft
+    return {...data,draft:{goal,model,kind,invalidated,sources:input.before===null?issue(sources,space,kind,sessionScope(id),bindings):[]}}
   })
   bind("save-session",true,async(input:SessionWrite,v)=>{
     requireValid(exact(input,["space","id","generation","goal","model","kind","sources","message"])&&
@@ -221,7 +256,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
         typeof input.message.response==="string"&&input.message.response.length<=2048&&typeof input.message.edit==="boolean"))
     requireValid(same(input.space,input.id)||!active&&input.generation===0,"ERR_SCOPE_INVALID")
     const sources=resolveSources(input.sources,input.space,input.kind,sessionScope(input.id))
-    const version=await send<number>({op:"session.save",input:{...input,sources}})
+    const version=await send<number>({op:"session.save",input:{...input,sources,bindings:authorizedBindings(input.sources)}})
     requireValid(live(v)&&version===input.generation+1,"ERR_APPROVAL_STALE")
     active={space:input.space,id:input.id}
     return version
@@ -346,13 +381,13 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   })
   // Only the main process issues operation keys and approves local work. A
   // missing reply is reconciled by reading the original key, never re-running.
-  async function control(input:Omit<TaskControl,"action">&{action:TaskControl["action"]|"recover"},v:number){
+  async function control(input:Omit<TaskControl,"action">&{action:TaskControl["action"]|"recover"},v:number,candidate?:{name:string;text:string}){
     const {space,id,revision,action,goal}=input
     const ref={space,id}
     const token=key(),binding=space+"/"+id
     const hold=holds.get(binding)
     requireValid(live(v),"ERR_APPROVAL_STALE")
-    const request={...ref,revision,action,op_key:token,goal,hold:action==="link"?undefined:hold}
+    const request={...ref,revision,action,op_key:token,goal,hold:action==="link"?undefined:hold,candidate}
     let task:TaskDetail
     try{task=await send<TaskDetail>({op:"task.control",input:request})}
     catch(error){
@@ -374,19 +409,30 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   bind("control",true,async(input:TaskControl,v)=>{
     const hasGoal=input?.action==="amend"||input?.action==="link"
     requireValid(exact(input,["space","id","revision","action",...(hasGoal?["goal"]:[])])&&
-      ["pause","resume","stop","advance","amend","link"].includes(input.action)&&Number.isSafeInteger(input.revision))
+      ["pause","resume","stop","advance","amend","link","correct"].includes(input.action)&&Number.isSafeInteger(input.revision))
     const {space,id,action,goal}=input
     const task=await detail({space,id})
     requireValid(task.revision===input.revision&&task.state!=="needs_review","ERR_APPROVAL_STALE")
-    if(action==="link"){
+    if(action==="correct"){
+      requireValid(task.state==="failed"&&task.routing?.executor==="checked_patch"&&task.sources.length===2&&!task.paused)
+      const selected=await pick(space,"patch",v)
+      if(!selected.length)return null
+      requireValid(selected.length===1,"ERR_INPUT_INVALID")
+      const [candidate]=resolveSources(selected,space,"patch")
+      const summary=[task.goal,"原版 · "+task.sources[0].name+" · "+task.sources[0].hash.slice(0,12),
+        "新候选 · "+candidate.name+" · "+sha(candidate.text).slice(0,12),routeNotes(task.routing),
+        "保留原版和上次失败记录，共用本任务预算。"].join("\n")
+      if(!await confirm(v,"任务预览","替换候选并复验",summary,"确认执行"))return null
+      return dispatch(await control(input,v,candidate),v)
+    }else if(action==="link"){
       requireValid(valid(goal),"ERR_SCOPE_INVALID")
       if(!await confirm(v,"引用任务",task.goal,"仅在所选同项目会话中添加引用，保留原任务和原验收。","添加引用"))return null
     }else if(action==="amend"||action==="advance"){
       if(action==="amend")requireValid(typeof goal==="string"&&!!goal.trim()&&[...goal].length<=500)
       requireValid(task.managed===1&&task.outcome==="pending","ERR_APPROVAL_STALE")
       const files=task.sources.map(s=>s.name+" · "+s.hash.slice(0,12))
-      const summary=[goal??task.goal,...files,"仅在本机执行，保留旧证据，共用原任务预算。不会向模型发送内容。"].join("\n")
-      if(!await confirm(v,"任务预览",localLabels[task.action],summary,"确认执行"))return null
+      const summary=[goal??task.goal,...files,task.routing?routeNotes(task.routing):task.criterion,"仅在本机执行，保留旧证据，共用原任务预算。"].join("\n")
+      if(!await confirm(v,"任务预览",task.routing?.executor==="poster"?"排版海报":localLabels[task.action],summary,"确认执行"))return null
     }else if(action==="stop"){
       if(!await confirm(v,"停止任务",task.goal,"保留已有记录，停止尚未执行的工作。","停止任务"))return null
     }else if(action==="resume"&&!holds.has(space+"/"+id)){
@@ -399,29 +445,40 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   bind("run",true,async(value,v)=>{
     requireValid(exact(value,["ticket","input"])&&drafts.has(value.ticket),"ERR_APPROVAL_STALE")
     const d:LocalInput=value.input
-    requireValid(exact(d,["space","action","goal","sources","session","generation"])&&valid(d.space)&&typeof d.action==="string"&&
+    const optional=["canvas","executor","delivery"].filter(name=>d&&Object.hasOwn(d,name))
+    requireValid(exact(d,["space","action","goal","sources","session","generation",...optional])&&valid(d.space)&&typeof d.action==="string"&&
       Object.hasOwn(localLabels,d.action)&&typeof d.goal==="string"&&d.goal.length<=1000)
+    requireValid((d.executor===undefined||["tool","write","repair","inspect","poster","skill","checked_patch"].includes(d.executor))&&
+      (d.delivery===undefined||d.delivery==="message"))
     requireValid(valid(d.session)&&same(d.space,d.session)&&Number.isSafeInteger(d.generation)&&d.generation>0,"ERR_SCOPE_INVALID")
-    const sources=resolveSources(d.sources,d.space,d.action,sessionScope(d.session))
+    const files=resolveSources(d.sources,d.space,d.action,sessionScope(d.session))
     const state=await list()
     const space=state.spaces.find(s=>s.id===d.space)
     requireValid(space,"ERR_SCOPE_INVALID")
     const mode=d.action==="review"||d.action==="patch"?"coding":"work"
-    const draft={...d,sources,id:value.ticket,mode,revision:space.revision}
     // A completed turn advances the generation. Reconcile a lost reply without re-previewing it.
     if(drafts.get(value.ticket)){
       const saved=await detail({id:value.ticket,space:space.id})
       requireValid(saved.session===d.session&&saved.action===d.action&&saved.goal===d.goal&&
-        saved.sources.length===sources.length&&saved.sources.every((s,i)=>s.name===sources[i].name&&s.hash===sha(sources[i].text)),
+        drafts.get(value.ticket)===sha(JSON.stringify(d)),
         "ERR_IDEMPOTENCY_CONFLICT")
       return saved
     }
-    const {digest,criterion}=await send<{digest:string;criterion:string}>({op:"task.mode.preview",draft})
+    const selectedView=d.canvas?await ext.selected(d.space,d.session,value.ticket,d.canvas,v):undefined
+    if(selectedView===null)return null
+    const sources=[...selectedView?.sources??[],...files]
+    const profile=await ext.profile({space:d.space,action:"get"})
+    const draft={space:d.space,session:d.session,generation:d.generation,action:d.action,goal:d.goal,
+      executor:d.executor,delivery:d.delivery,policy:profile.revision,sources,id:value.ticket,mode,revision:space.revision,
+      bindings:authorizedBindings(d.sources,selectedView?.sources.length)}
+    const {digest,criterion,routing}=await send<{digest:string;criterion:string;routing:Routing}>({op:"task.mode.preview",draft})
     requireValid(drafts.get(value.ticket)==="","ERR_APPROVAL_STALE")
     const names=sources.map((s,i)=>(i+1)+". "+s.name+"  ·  "+sha(s.text).slice(0,12)).join("\n")
-    const summary=[d.goal,criterion,names,"仅在本机处理，保存输入快照和成果。不会向模型发送内容。"].filter(Boolean).join("\n\n")
-    if(!await confirm(v,"任务预览",space.name+" · "+localLabels[d.action],summary,"确认执行"))return null
-    drafts.set(value.ticket,digest)
+    const summary=[d.goal,criterion,names,routeNotes(routing),d.canvas?.backfill?"交付后向所选画布添加版本卡。":"", "保存输入快照和成果，不写回原件。"].filter(Boolean).join("\n\n")
+    if(!await confirm(v,"任务预览",space.name+" · "+(routing.executor==="poster"?"排版海报":localLabels[d.action]),summary,"确认执行"))return null
+    await selectedView?.check()
+    requireValid(live(v)&&drafts.get(value.ticket)==="","ERR_APPROVAL_STALE")
+    drafts.set(value.ticket,sha(JSON.stringify(d)))
     const ref={space:d.space,id:value.ticket}
     let task:TaskDetail
     try{task=await send<TaskDetail>({op:"task.mode.submit",draft,digest})}
@@ -432,7 +489,12 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     }
     verifyTask(task,ref)
     requireValid(task.session===d.session,"ERR_SCOPE_INVALID")
-    return dispatch(task,v)
+    const result=await dispatch(task,v)
+    if(d.canvas?.backfill&&result.state==="completed"){
+      // A projection can be retried on the next view open. Never resubmit the task.
+      await ext.sync(d.space,d.canvas.board,d.canvas.revision).catch(()=>undefined)
+    }
+    return result
   })
   bind("detail",false,async ref=>{requireValid(exact(ref,["space","id"]));return detail(ref)})
   bind("review",true,async(ref:ReviewIntent,v)=>{
@@ -443,7 +505,9 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     requireValid(project,"ERR_SCOPE_INVALID")
     const accept=ref.decision==="accept",action=accept?"验收通过":"不采用"
     if(!await confirm(v,"任务验收",action+" · "+project.name,
-      [current.goal,current.criterion,current.evidence,current.filename+"\nSHA-256  "+current.hash].join("\n\n"),action))return null
+      [current.goal,current.criterion,current.evidence,...(current.artifacts?.length?
+        current.artifacts.map(a=>(a.filename||"消息")+" · v"+a.version+"\nSHA-256  "+a.hash):
+        [current.filename+"\nSHA-256  "+current.hash])].join("\n\n"),action))return null
     return send({op:"task.review",space:ref.space,id:ref.id,revision:ref.revision,hash:ref.hash,accept})
   })
   bind("export",true,async(ref,v)=>{
@@ -451,7 +515,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     const task=await detail(ref)
     requireValid(task.state==="completed"&&task.filename&&task.hash,"ERR_SCOPE_INVALID")
     const ext=extname(task.filename)
-    requireValid([".md",".patch"].includes(ext)&&basename(task.filename)===task.filename)
+    requireValid(([".md",".patch"].includes(ext)||ext===".svg"&&task.routing?.executor==="poster")&&basename(task.filename)===task.filename)
     const path=await dialog.showSaveDialog(win,{title:"导出成果副本",defaultPath:task.filename,filters:[{name:"纯文本成果",extensions:[ext.slice(1)]}]})
     if(!path.filePath||path.canceled)return false
     requireValid(live(v)&&extname(path.filePath).toLowerCase()===ext)

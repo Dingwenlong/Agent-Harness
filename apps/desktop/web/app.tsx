@@ -6,7 +6,6 @@ import {
   FolderOpen,
   ClipboardCheck,
   Plus,
-  ArrowUpRight,
   PencilLine,
   X,
   Star,
@@ -14,66 +13,41 @@ import {
   Check,
   Download,
   FileText,
-  ListChecks,
-  Files,
-  ScanSearch,
-  ImagePlus,
   Sparkles,
-  ChevronRight,
 } from "lucide-react"
 import { Canvas, CardFace, Picture, isImage, format, size, fitScene, clean } from "./board"
 import type {
   Command,
   Scene,
   Job,
-  Kind,
   Asset,
   Snapshot,
-  Atom,
-  ChiefRun,
-  Board,
-  TaskMode,
-  ModeDraft,
   IndexInfo,
 } from "../shared"
-import { ModelDialog, RunDetails, isActive, stage } from "./writing"
+import { RunDetails, isActive, stage } from "./writing"
 import "./style.css"
 import { SettingsPage } from "./settings"
 import { useAppearance } from "./appearancePanel"
 import { ProjectDesk, type StudioEntry } from "./projectDesk"
-import { PlanDialog } from "./planDialog"
-import type { PlanOffer, PlanSelection } from "../workPlan"
 import { PluginCenter, type PluginTab } from "./plugins"
 import { useInbox } from "./portable"
 import { mergeProgress } from "./progress"
 import { ProjectIndex } from "./projectIndex"
-import type { ProjectSeed } from "./codeSource"
 import {
-  ModeSwitch,
-  ModeComposer,
   ModeEvidence,
   ModeDecisions,
   PatchViewer,
-  TaskPreview,
   type ModeDecision,
-  type Prepared,
 } from "./taskModes"
-import { AtomEditor, Knowledge, KnowledgePicker, Citations, type Editor } from "./knowledge"
+import { AtomEditor, Knowledge, Citations, type Editor } from "./knowledge"
 
 const api = window.harness
-import { invalidRoundJobs, type RoundRequest } from "../rounds"
+import { invalidRoundJobs } from "../rounds"
 import { Rail, TaskDetail, labels, Mark, taskRows, type Page } from "./centaurus"
 
 import { DesktopFrame, RailSplitter } from "./shell"
 import { WorkspaceSearch, type ProjectNavigation, type SearchHit } from "./workspaceEntries"
 
-const modes: Record<Kind, string> = {
-  brief: "资料简报",
-  poster: "排版海报",
-  todo: "新建待办",
-  inspect: "资料检查",
-}
-const icons = { brief: FileText, poster: ImagePlus, todo: ListChecks, inspect: ScanSearch }
 const displayDate = (ms: number) =>
   new Date(ms).toLocaleString("zh-CN", {
     month: "2-digit",
@@ -85,318 +59,35 @@ const displayDate = (ms: number) =>
 const textFile = (a: Asset) => a.mime.startsWith("text/") || a.mime === "application/json"
 const isRaster = (a: Asset) => ["image/png", "image/jpeg", "image/webp"].includes(a.mime)
 const errText = (e: unknown) => String(e).split("Error: ").at(-1) || "操作失败"
-function Chief({
-  state,
-  board,
-  taskMode,
-  setTaskMode,
-  setDefault,
-  swap,
-  preview,
-  launch,
-  project,
-  openProject,
-  available,
-  working,
-  atoms,
-  ids,
-  setIds,
-  selected,
-  items,
-  inspect,
-  pending,
-  run,
-  mode,
-  setMode,
-  openTasks,
-  clear,
-  busy,
-}: {
-  state: Snapshot
-  board: Board
-  taskMode: TaskMode
-  setTaskMode: (mode: TaskMode) => void
-  setDefault: () => void
-  swap: () => void
-  preview: (draft: ModeDraft) => void
-  launch: () => void
-  project?: IndexInfo
-  openProject: () => void
-  available: boolean
-  working?: ChiefRun
-  atoms: Atom[]
-  ids: number[]
-  setIds: (ids: number[]) => void
-  selected: Asset[]
-  items: Job[]
-  inspect: boolean
-  pending: number
-  run: (k: Kind, t: string, after?: number) => Promise<boolean>
-  mode: Kind
-  setMode: (k: Kind) => void
-  openTasks: () => void
-  clear: () => void
-  busy: boolean
-}) {
-  const [title, setTitle] = useState("")
-  const [after, setAfter] = useState(0)
-  const [covering, setCovering] = useState(false)
-  const supported =
-    Array.isArray(state.mode_tasks) && ["work", "coding"].includes(board.default_task_mode)
-  const work = !supported || taskMode === "work"
-  const launchLabel = working
-    ? working.coding ? "查看编程任务" : "查看写作任务"
-    : work ? "多模型写作" : "AI 改代码"
-  const selectedModeOutput = selected.some((a) => state.mode_tasks?.some((t) => t.output === a.id))
-  const cover = selected.find(isRaster)
-  const poster = state.plugins.items.some(({ card, enabled }) => card.id === "poster" && enabled)
-  const tooLarge = mode === "poster" && cover && cover.size > 5 * 1024 * 1024
-  const hint = {
-    brief: "按选中版本提取文本摘录，附上图片和文件清单。",
-    poster: tooLarge
-      ? "封面超过 5 MB，请换一张较小的图片。"
-      : cover
-        ? "使用选区内首张照片作为封面。SVG 将包含原图、元数据和素材名称。"
-        : "生成 800 × 500 的潮汐主题海报。选入 PNG、JPG 或 WebP 可使用照片作封面。",
-    todo: "创建一条待办，可关联前置任务和选中的资料。",
-    inspect: "检查所选资料的版本、大小和重复内容。只读取元数据。",
-  }
-  const missing =
-    mode === "brief" &&
-    ids.some((id) => {
-      const a = atoms.find((k) => k.id === id)
-      return !a || !a.fresh || a.state !== "active" || (a.requires && !ids.includes(a.requires))
-    })
-  const disabled =
-    busy ||
-    selectedModeOutput ||
-    tooLarge ||
-    missing ||
-    (mode === "brief" && ids.length > 16) ||
-    (!selected.length && mode !== "todo" && !(mode === "brief" && ids.length)) ||
-    selected.length > 32 ||
-    (mode === "todo" && !title.trim()) ||
-    (mode === "inspect" && !inspect) ||
-    (mode === "poster" && !poster)
-  const defaultTitle =
-    mode === "poster"
-      ? cover
-        ? Array.from(clean(cover)).slice(0, 12).join("") || "照片海报"
-        : "海岸系列"
-      : mode === "todo"
-        ? "输入待办事项"
-        : modes[mode]
-  return (
-    <aside className="chief">
-      <div className="chief-heading">
-        <i>
-          <Sparkles size={19} />
-        </i>
-        <h2>AI 管家</h2>
-        <small>{available ? "本机双模型" : "本机工具"}</small>
-      </div>
-      {supported && (
-        <ModeSwitch
-          mode={taskMode}
-          board={board}
-          busy={busy}
-          pin={setDefault}
-          change={(m) => {
-            if (m !== taskMode) {
-              setTaskMode(m)
-              setAfter(0)
-              setIds([])
-            }
-          }}
-        />
-      )}
-      <div className="chief-body">
-        {!work && (
-          <button className="index-launch" aria-label="项目工作区" onClick={openProject} disabled={busy}>
-            <FolderOpen size={18} />
-            <span>
-              <b>项目工作区</b>
-              <small>{project ? project.name + " · " + project.count + " 份源码" : "查找源码、函数和依赖"}</small>
-            </span>
-            <ChevronRight size={16} />
-          </button>
-        )}
-        <div className="row spread">
-          <h3>
-            本次选区 <em>{selected.length}</em>
-          </h3>
-          {selected.length > 0 && (
-            <button className="link" onClick={clear}>
-              清空
-            </button>
-          )}
+function CanvasTask({selected,busy,clear,swap,initial,submit,index,openTasks}:{
+  selected:Asset[];busy:boolean;clear:()=>void;swap:()=>void;initial:string
+  submit:(goal:string)=>void;index:()=>void;openTasks:()=>void
+}){
+  const [goal,edit]=useState(initial)
+  const input=useRef<HTMLTextAreaElement>(null)
+  useEffect(()=>{edit(initial);if(initial)input.current?.focus()},[initial])
+  return <aside className="chief">
+    <div className="chief-heading"><i><Sparkles size={19}/></i><h2>新建任务</h2><small>个人项目</small></div>
+    <div className="chief-body">
+      <form onSubmit={e=>{e.preventDefault();if(!busy&&goal.trim())submit(goal.trim())}}>
+        <textarea ref={input} className="field board-goal" aria-label="画布任务目标" placeholder="说明要完成的工作…" maxLength={500}
+          value={goal} onChange={e=>edit(e.target.value)}/>
+        <div className="row spread"><h3>本次选择 · {selected.length}</h3>
+          {selected.length===2&&<button type="button" className="link" onClick={swap}>交换顺序</button>}
+          {!!selected.length&&<button type="button" className="link" onClick={clear}>清空</button>}
         </div>
-        <div className="picked">
-          {!selected.length ? (
-            <span>
-              点选或框选画布上的资料
-              <br />
-              按住 Shift 可多选
-            </span>
-          ) : (
-            selected.map((a) => (
-              <div className="pick" key={a.id}>
-                <div>{isImage(a) ? <Picture asset={a} /> : <FileText size={16} />}</div>
-                <span>{clean(a)}</span>
-                <small>v{a.version}</small>
-              </div>
-            ))
-          )}
-        </div>
-        <button
-          className="ai-launch"
-          aria-label={launchLabel}
-          onClick={launch}
-          disabled={busy || (!working && (!available || (work && selectedModeOutput)))}
-        >
-          <Sparkles size={17} />
-          {working ? (working.coding ? "编程中 · " : "写作中 · ") + stage(working) : launchLabel}
-          <div className="grow" />
-          <small>
-            {working ? "查看任务" : !available ? "未安装模型" : work ? "本机运行" : "单行 / 多文件"}
-          </small>
-        </button>
-        {work && (
-          <>
-            <h3>交给管家</h3>
-            <div className="actions">
-              {(Object.keys(modes) as Kind[])
-                .filter((k) => (inspect || k !== "inspect") && (poster || k !== "poster"))
-                .map((k) => {
-                  const Icon = icons[k]
-                  return (
-                    <button
-                      className={!covering && mode === k ? "active" : ""}
-                      key={k}
-                      onClick={() => {
-                        setCovering(false)
-                        setMode(k)
-                        setTitle("")
-                        setAfter(0)
-                      }}
-                    >
-                      <Icon size={17} />
-                      {modes[k]}
-                    </button>
-                  )
-                })}
-              {supported && (
-                <button className={covering ? "active" : ""} onClick={() => setCovering(true)}>
-                  <Files size={17} />
-                  覆盖报告
-                </button>
-              )}
-            </div>
-          </>
-        )}
-        {supported && (!work || covering) ? (
-          <ModeComposer
-            key={taskMode}
-            taskMode={taskMode}
-            board={board}
-            title={title}
-            setTitle={setTitle}
-            selected={selected}
-            swap={swap}
-            tasks={state.mode_tasks}
-            assets={state.assets}
-            atoms={atoms}
-            ids={ids}
-            setIds={setIds}
-            busy={busy}
-            preview={preview}
-          />
-        ) : (
-          <>
-            <p className="hint">
-              {selectedModeOutput
-                ? "请先清空选区，再从覆盖报告或开发任务中引用已验收的前置成果。"
-                : selected.length > 32
-                  ? "每次最多处理 32 份资料，请缩小选区。"
-                  : mode === "brief" && atoms.some((a) => a.state === "active" && a.fresh)
-                    ? "可引用知识，也可同时摘录选中资料。"
-                    : hint[mode]}
-            </p>
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault()
-                if (
-                  !disabled &&
-                  (await run(
-                    mode,
-                    title.trim() || defaultTitle,
-                    mode === "todo" && after ? after : undefined,
-                  ))
-                ) {
-                  setTitle("")
-                  setAfter(0)
-                }
-              }}
-            >
-              <input
-                className="field"
-                placeholder={defaultTitle}
-                aria-label="任务标题"
-                value={title}
-                maxLength={mode === "poster" ? 12 : 90}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-              {mode === "brief" && (
-                <KnowledgePicker
-                  atoms={atoms}
-                  ids={ids}
-                  setIds={setIds}
-                  title={title}
-                  selected={selected}
-                />
-              )}
-              {mode === "brief" && (missing || ids.length > 16) && (
-                <p className="k-warning">
-                  {missing ? "请同时勾选所需约束，或取消该项。" : "最多引用 16 条知识。"}
-                </p>
-              )}
-              {mode === "todo" && (
-                <select
-                  aria-label="前置任务"
-                  className="field"
-                  value={after}
-                  onChange={(e) => setAfter(+e.target.value)}
-                >
-                  <option value={0}>无前置任务</option>
-                  {items
-                    .filter((t) => t.state === "pending")
-                    .map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.title}
-                      </option>
-                    ))}
-                </select>
-              )}
-              <button className="primary wide" disabled={disabled}>
-                {mode === "todo"
-                  ? "创建待办"
-                  : mode === "inspect"
-                    ? "开始检查"
-                    : "生成" + modes[mode]}{" "}
-                <ArrowUpRight size={17} />
-              </button>
-            </form>
-          </>
-        )}
-        <p className="local-tip">仅在本机处理，不调用云端模型。</p>
+        <div className="picked">{selected.map((a,i)=><p className="ct-cut" key={a.id}>{i+1} · {clean(a)} · v{a.version}</p>)}</div>
+        <p className="ct-note">仅带入选中的文本版本。执行前确认权限与验收条件，成果可回填为版本卡。</p>
+        <button className="primary" disabled={busy||!goal.trim()||selected.length>8}>预览任务</button>
+      </form>
+      <div className="board-shortcuts">
+        {["生成资料覆盖报告","资料查重","检查源码","对比两个版本","整理待办清单"].map(s=>
+          <button key={s} className="ct-minor" onClick={()=>{edit(s);input.current?.focus()}}>{s}</button>)}
       </div>
-      <button onClick={openTasks} className="task-link">
-        <ClipboardCheck size={17} />
-        等我处理 <strong>{pending}</strong>
-        <ChevronRight size={16} />
-      </button>
-    </aside>
-  )
+      <button className="ct-minor" onClick={index} disabled={busy}><FolderOpen size={15}/>项目目录</button>
+      <button className="ct-minor" onClick={openTasks} disabled={busy}><ClipboardCheck size={15}/>查看任务</button>
+    </div>
+  </aside>
 }
 
 function Studio({entry,leave,appearance,projects}:{
@@ -410,11 +101,7 @@ function Studio({entry,leave,appearance,projects}:{
   const [settings, setSettings] = useState<"main" | "personal">()
   const currentPage = settings ? "settings" : view
   const [savedCopy, setSavedCopy] = useState<number>()
-  const [proposal, setProposal] = useState<PlanOffer>()
-  const [reviewPlan, setReviewPlan] = useState(false)
-  const [planNote, setPlanNote] = useState("")
-  const [stepHint,setStepHint]=useState<{key:string;text:string}>()
-  const [roundNote,setRoundNote]=useState<{key:string;text:string}>()
+  const [initialGoal,setInitialGoal]=useState("")
   const [searching, setSearching] = useState(false)
   const [detailKey, setDetailKey] = useState(entry.detail??"")
   const [active, setActive] = useState(() => entry.board??Number(localStorage.getItem("board")))
@@ -422,11 +109,7 @@ function Studio({entry,leave,appearance,projects}:{
   const [preview, show] = useState<Asset>()
   const [body, setBody] = useState("")
   const [filter, filterBy] = useState("全部")
-  const [mode, setMode] = useState<Kind>("brief")
-  const [modeOverride, setModeOverride] = useState<TaskMode>()
-  const [prepared, prepare] = useState<Prepared>()
   const [editor, setEditor] = useState<Editor>()
-  const [modelDialog, setModelDialog] = useState<{ mode: TaskMode; seed?: ProjectSeed; goal?: string; inputs?: number[] }>()
   const [project, setProject] = useState<IndexInfo>()
   const [showProject, setShowProject] = useState(!!entry.indexGoal)
   const [revealCode,setRevealCode]=useState<Extract<SearchHit,{type:"code"}>>()
@@ -435,16 +118,6 @@ function Studio({entry,leave,appearance,projects}:{
     setProject(current=>current?.session===session?undefined:current)
     setRevealCode(current=>current?.session===session?undefined:current)
   }),[])
-  const [cited, setCited] = useState<number[]>([])
-  useEffect(() => {
-    if (
-      data &&
-      cited.some((id) => !data.atoms.some((a) => a.id === id && a.fresh && a.state === "active"))
-    ) {
-      setCited([])
-      notify("知识版本已变化，请重新选择依据。")
-    }
-  }, [cited, data])
   const [toast, notify] = useState("")
   const [busy, setBusy] = useState(false)
   const [query, search] = useState("")
@@ -470,10 +143,7 @@ function Studio({entry,leave,appearance,projects}:{
       const asset=snapshot.assets.find(a=>a.id===entry.saved!.asset&&a.origin==="import"&&a.mime==="text/plain")
       if(!asset)return
       setSavedCopy(asset.id)
-      if(entry.saved.offer?.asset===asset.id){
-        setProposal(entry.saved.offer)
-        setReviewPlan(true)
-      }else show(asset)
+      show(asset)
     }).catch(msg)
   }, [])
   useEffect(() => {
@@ -629,7 +299,7 @@ function Studio({entry,leave,appearance,projects}:{
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       if (showProject || document.querySelector("dialog[open]") || e.isComposing) return
-      if (!prepared && !modelDialog && !editor && !dialog && !preview && !busy) {
+      if (!editor && !dialog && !preview && !busy) {
         if ((e.ctrlKey || e.metaKey) && e.key === ",") {
           e.preventDefault()
           setSettings(settings ? undefined : "main")
@@ -644,7 +314,6 @@ function Studio({entry,leave,appearance,projects}:{
           e.preventDefault()
           setSettings(undefined)
           go("home")
-          setCited([])
           requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".ct-composer textarea")?.focus())
           return
         }
@@ -654,10 +323,7 @@ function Studio({entry,leave,appearance,projects}:{
         return
       }
       if (e.key === "Escape") {
-        if (prepared) {
-          if (!locking.current) prepare(undefined)
-        } else if (modelDialog) setModelDialog(undefined)
-        else if (editor) setEditor(undefined)
+        if (editor) setEditor(undefined)
         else if (dialog) edit(undefined)
         else if (preview) show(undefined)
         else select([])
@@ -665,9 +331,7 @@ function Studio({entry,leave,appearance,projects}:{
       }
       if (
         view !== "board" ||
-        prepared ||
         e.target instanceof HTMLSelectElement ||
-        modelDialog ||
         editor ||
         dialog ||
         preview ||
@@ -695,7 +359,6 @@ function Studio({entry,leave,appearance,projects}:{
       </div></DesktopFrame>
     )
   const { jobs, boards, assets, mode_tasks: modeTasks = [] } = state
-  const currentMode = modeOverride ?? board.default_task_mode ?? "work"
   const rows = taskRows(state)
   const invalidRounds = invalidRoundJobs(state)
   const detail = rows.find(r => r.key === detailKey)
@@ -739,7 +402,6 @@ function Studio({entry,leave,appearance,projects}:{
       return
     }
     setSettings(undefined)
-    setCited([])
     focusKnowledge(undefined)
     if (v !== "apps" || view !== "apps") setPluginTab("tools")
     setView(v)
@@ -753,7 +415,7 @@ function Studio({entry,leave,appearance,projects}:{
     }
     localStorage.setItem("board", String(id))
     setActive(id)
-    setModeOverride(undefined)
+    setInitialGoal("")
     select([])
     go(destination)
     setUndo([])
@@ -795,73 +457,6 @@ function Studio({entry,leave,appearance,projects}:{
       notify(
         prev ? "已保存新版本，画布上的原引用保持不变" : "已导入 " + result.ids.length + " 份资料",
       )
-    })
-  function run(k: Kind, t: string, after?: number) {
-    return safely(async () => {
-      const task = { key: crypto.randomUUID(), title: t, inputs: selected }
-      let r: Snapshot
-      if (k === "inspect" || k === "poster") {
-        const tool = k === "inspect" ? "harness.asset-inspector.inspect" : "harness.poster.compose"
-        const [hit] = await api.toolSearch(board!.id, currentMode, tool)
-        if (!hit || hit.binding.board_revision !== board!.revision || hit.binding.revision !== state!.plugins.revision)
-          throw Error("画布或插件授权已变化，请重新选择资料。")
-        await api.toolDescribe(hit.binding)
-        r = await commit({ op: k === "poster" ? "poster_selection" : "inspect_selection", ...task, binding: hit.binding })
-      } else {
-        r = await commit({
-          op: "run",
-          ...task,
-          kind: k,
-          after,
-          atoms: k === "brief" ? cited : [],
-          board: board!.id,
-          revision: board!.revision,
-        })
-      }
-      const job = r.jobs.find((j) => j.id === r.result)!
-      setCited([])
-      if (job.output) {
-        const updated = r.boards.find((b) => b.id === board!.id)!
-        const node = updated.scene.nodes.find((n) => n.id === job.output)
-        if (node) {
-          setUndo((s) => [...s.slice(-39), board!.scene])
-          setRedo([])
-          select([job.output])
-        } else notify("画布已满，成果已存入资料空间")
-        show(r.assets.find((a) => a.id === job.output))
-      } else {
-        notify("待办已创建")
-        openRow("job:"+job.id)
-      }
-    })
-  }
-  const pinMode = () =>
-    safely(async () => {
-      await commit({
-        op: "mode_default",
-        board: board.id,
-        revision: board.revision,
-        task_mode: currentMode,
-      })
-      notify((currentMode === "work" ? "Work" : "Coding") + " 已设为此画布默认")
-    })
-  const previewTask = (draft: ModeDraft) =>
-    safely(async () => {
-      const { mode_preview } = await commit({ op: "mode_preview", draft })
-      if (!mode_preview) throw Error("预览失败，请重新选择输入。")
-      prepare({ draft, preview: mode_preview })
-    })
-  const submitTask = () =>
-    safely(async () => {
-      if (!prepared) return
-      const { draft, preview } = prepared
-      const r = await commit({ op: "mode_submit", draft, digest: preview.digest })
-      const task = r.mode_tasks.find((t) => t.key === draft.key)
-      const asset = r.assets.find((a) => a.id === task?.output)
-      if (!asset) throw Error("请在任务中心核对本次交付。")
-      prepare(undefined)
-      setCited([])
-      show(asset)
     })
   const decideMode: ModeDecision = (task, decision) =>
     safely(async () => {
@@ -922,58 +517,6 @@ function Studio({entry,leave,appearance,projects}:{
     await disconnectFolders()
     leave(page,goal,boardId,ids)
   }
-  const submitPlan=(selection:PlanSelection)=>safely(async()=>{
-    setPlanNote("")
-    const result=await api.runWorkPlan(selection).catch(()=>({status:"unknown" as const}))
-    if("row" in result){
-      const fresh=await commit({op:"state"})
-      const task=taskRows(fresh).find(t=>t.board===result.board&&t.key===result.row)
-      if(!task){setPlanNote("请到任务中心核对交付记录。");return}
-      setReviewPlan(false)
-      setStepHint(proposal?.plan.draft?{key:task.key,text:proposal.plan.draft}:undefined)
-      if(result.status==="created"&&result.row.startsWith("job:")){setUndo([]);setRedo([])}
-      openRow(task.key)
-      notify(result.status==="existing"?"这份计划已有任务，已打开原记录。":"本机工具已执行，请核对结果。")
-      return
-    }
-    setPlanNote({
-      elsewhere:"这份计划已在另一个画布执行。请到任务中心查看原记录。",
-      expired:"计划已失效。请在 ChatGPT 任务记录中重新确认保存该计划。",
-      changed:"画布、选择或权限已变化。请重新核对。",
-      disabled:"资料检查插件不可用。请到 Mini App 检查插件及权限。",
-      incomplete:"请缩小选择范围，并确保每份资料都有可读取的正文。",
-      busy:"另一项操作正在进行，请稍后核对。",
-      cancelled:"已取消授权，未执行工具。",
-      unknown:"无法确认本次结果。请先查看任务中心，系统未自动重试。",
-    }[result.status])
-    if(result.status==="unknown"||result.status==="changed")await commit({op:"state"})
-  })
-  const startRounds=(request:RoundRequest)=>safely(async()=>{
-    const key=(request.kind==="report"?"mode:":"job:")+request.id
-    setRoundNote(undefined)
-    const result=await api.startRounds(request).catch(()=>({status:"unknown" as const}))
-    if("key" in result){
-      const fresh=await commit({op:"state"})
-      if(!fresh.runs.some(r=>r.task.key===result.key&&r.task.board===request.board)){
-        setRoundNote({key,text:"请在任务中心核对记录，系统未自动重试。"})
-        return
-      }
-      openRow(result.key)
-      notify(result.status==="existing"?"已打开原迭代记录。":"已启动本机迭代，可随时停止。")
-      return
-    }
-    setRoundNote({key,text:{
-      changed:"工具结果、资料或画布已变化，请核对来源任务。",
-      expired:"本次授权已过期，请回到当前窗口重新核对。",
-      unavailable:"请先在设置中启用本机模型包。",
-      busy:"已有任务正在启动或执行，请稍后核对。",
-      cancelled:"已取消授权，本机迭代未启动。",
-      oversize:"本机上下文超限。请精简资料与知识后重新生成报告，输入合计限 6000 字节（含格式）。",
-      unknown:"无法确认启动结果，请到任务中心核对。系统未自动重试。",
-      invalid:"请检查目标、必含词及返工设置。",
-    }[result.status]})
-    if(result.status==="unknown"||result.status==="changed")await commit({op:"state"})
-  })
   function openHit(hit:SearchHit) {
     if (busy) return
     setSearching(false)
@@ -1014,43 +557,7 @@ function Studio({entry,leave,appearance,projects}:{
   }
   // Editing a local model request fences the worker at its next safe boundary.
   // Retire its old key before starting a revision. Never mutate the earlier evidence.
-  const pauseRun=async(paused:boolean)=>{
-    if(!detail?.run)return
-    const next=await api.command({op:"chief_hold",key:detail.run.task.key,paused})
-    update(next)
-  }
-  const revise=async(goal:string)=>{
-    if(!detail||locking.current)throw Error("请先等待当前操作完成。")
-    const old=detail.run
-    const success=await safely(async()=>{
-      if(old&&isActive(old)){
-        let next=await commit({op:"chief_cancel",key:old.task.key})
-        for(let n=0;n<100&&next.runs.some(r=>r.task.key===old.task.key&&isActive(r));n++){
-          await new Promise(r=>setTimeout(r,100))
-          next=await commit({op:"state"})
-        }
-        if(next.runs.find(r=>r.task.key===old.task.key)?.state!=="cancelled")
-          throw Error("原任务停止状态未确认，请先在任务中心核对。")
-      }
-      if(old){
-        const snapshot=await api.command({op:"state"})
-        const bound=snapshot.boards.find(b=>b.id===old.task.board)
-        if(!bound||!old.task.inputs.every(id=>bound.scene.nodes.some(n=>n.id===id)))
-          throw Error("原任务选材已变化，请重新选择。")
-        const {max_chars,...base}=old.task
-        const task={...base,goal,key:crypto.randomUUID(),revision:bound.revision}
-        if(!old.coding&&max_chars!=null)await commit({op:"chief_start",task:{...task,max_chars}})
-        else if(old.coding)await commit(old.targets?.length?{op:"project_start",task,targets:old.targets}:{op:"code_start",task})
-        else throw Error("无法核对原任务约束。")
-        openRow(task.key)
-      }else await leaveStudio("home",goal,detail.board,detail.job?.inputs??detail.task?.inputs??[])
-    })
-    if(!success)throw Error("请核对原任务状态后重新提交。")
-  }
-  const canEdit=detail&&!detail.run?.task.key.startsWith("wp")&&!detail.task?.key.startsWith("wp")
-    &&!detail.job?.after&&!detail.job?.plugin&&!detail.task?.after&&!detail.job?.atoms?.length&&!detail.task?.atoms?.length
-    &&detail.run?.state!=="stopping"
-  const modalOpen = reviewPlan || !!prepared || !!modelDialog || showProject || !!editor || !!dialog || !!preview
+  const modalOpen = showProject || !!editor || !!dialog || !!preview
   return (
     <DesktopFrame
       openFolder={()=>{go("apps");setPluginTab("folder")}}
@@ -1089,16 +596,14 @@ function Studio({entry,leave,appearance,projects}:{
           {view==="detail" && (detail?
             <TaskDetail key={detailKey} row={detail} state={state} show={show} decide={decide}
               decideMode={decideMode} busy={busy} back={()=>go("tasks")}
-              revise={canEdit?revise:undefined} pause={canEdit&&detail.run&&isActive(detail.run)?pauseRun:undefined}
-              startRounds={startRounds} openRound={openRow} refresh={()=>safely(()=>commit({op:"state"}))}
-              roundMessage={roundNote?.key===detail.key?roundNote.text:""}
-              suggestion={stepHint?.key===detail.key?stepHint.text:undefined}
+              openRound={openRow}
               stop={r=>safely(()=>commit({op:"chief_cancel",key:r.task.key}))}/>
             :<button onClick={()=>go("tasks")}>任务记录已变化，返回任务中心</button>)}
 
           {view === "board" && (
             <>
               <Canvas
+                projects={projects}
                 key={board.id}
                 board={board}
                 assets={assets}
@@ -1114,34 +619,9 @@ function Studio({entry,leave,appearance,projects}:{
                 importFile={() => importFiles()}
                 note={() => openDialog("note")}
               />
-              <Chief
-                state={state}
-                board={board}
-                taskMode={currentMode}
-                setTaskMode={setModeOverride}
-                setDefault={pinMode}
-                swap={() => select((ids) => [...ids].reverse())}
-                preview={previewTask}
-                available={state.modelsReady}
-                working={working}
-                launch={() => (working ? go("tasks") : setModelDialog({ mode: currentMode }))}
-                project={project}
-                openProject={() => setShowProject(true)}
-                atoms={atoms}
-                ids={cited}
-                setIds={setCited}
-                selected={selectedAssets}
-                key={"chief-" + board.id}
-                items={jobs}
-                inspect={state.inspect}
-                pending={pending}
-                run={run}
-                openTasks={openTasks}
-                clear={() => select([])}
-                mode={mode}
-                setMode={setMode}
-                busy={busy}
-              />
+              <CanvasTask key={"task:"+board.id} selected={selectedAssets} busy={busy} initial={initialGoal}
+                submit={goal=>void safely(()=>leaveStudio("home",goal,board.id,selected))}
+                index={()=>setShowProject(true)} openTasks={openTasks} swap={()=>select(ids=>[...ids].reverse())} clear={()=>select([])}/>
             </>
           )}
           {view === "knowledge" && (
@@ -1156,9 +636,12 @@ function Studio({entry,leave,appearance,projects}:{
               use={(a) => {
                 go("board")
                 select([])
-                setModeOverride("work")
-                setMode("brief")
-                setCited(a.requires ? [a.id, a.requires] : [a.id])
+                const inputs=[...new Set([a.source,...atoms.filter(k=>k.id===a.requires).map(k=>k.source)])]
+                void safely(async()=>{
+                  await place(inputs)
+                  setInitialGoal("生成资料覆盖报告")
+                  notify("已选中知识的原始资料。请核对版本，知识规则需在项目中独立确认。")
+                })
               }}
             />
           )}
@@ -1244,12 +727,10 @@ function Studio({entry,leave,appearance,projects}:{
               configure={(id, enabled) =>
                 safely(async () => {
                   await commit({ op: "plugin_configure", id, enabled, expected_revision: state.plugins.revision })
-                  setMode("brief")
                 })
               }
               open={(kind) => {
-                setModeOverride("work")
-                setMode(kind)
+                setInitialGoal(kind==="poster"?"海报：":"资料查重")
                 go("board")
               }}
             />
@@ -1259,20 +740,6 @@ function Studio({entry,leave,appearance,projects}:{
       {searching&&<WorkspaceSearch rows={rows} boards={boards} assets={latest} atoms={state.atoms}
         projects={projects.state} inbox={inbox} project={project?.board===board.id?project:undefined}
         open={openHit} close={()=>setSearching(false)}/>}
-      {reviewPlan&&proposal&&<PlanDialog offer={proposal} state={state} board={board} busy={busy}
-        message={planNote} submit={submitPlan} close={()=>{
-          setReviewPlan(false)
-          show(state.assets.find(a=>a.id===proposal.asset))
-        }}/>}
-      {prepared && (
-        <TaskPreview
-          prepared={prepared}
-          state={state}
-          busy={busy}
-          close={() => prepare(undefined)}
-          submit={submitTask}
-        />
-      )}
       {preview && !dialog && (
         <div className="overlay" onMouseDown={() => show(undefined)}>
           <div
@@ -1331,11 +798,7 @@ function Studio({entry,leave,appearance,projects}:{
                 </>
               )}
             </div>
-            {proposal?.asset===preview.id?<p className="ct-copy-next">
-              这是已保存的计划。核对「{board.name}」的资料后，仍需单独授权工具。
-            </p>:savedCopy===preview.id&&<p className="ct-copy-next">
-              已保存回答正文。可提炼知识，或将这份副本加入「{board.name}」并在本机选取知识、制作简报。
-            </p>}
+            {savedCopy===preview.id&&<p className="ct-copy-next">原始副本可保留在资料空间，执行前请重新选择来源。</p>}
             <div className="viewer">
               {isImage(preview) ? (
                 <Picture asset={preview} />
@@ -1397,13 +860,9 @@ function Studio({entry,leave,appearance,projects}:{
                 {board.scene.nodes.some((n) => n.id === preview.id) ? "定位到画布" : "加入当前画布"}
               </button>
               <div className="grow" />
-              {proposal?.asset===preview.id?<button className="primary" disabled={busy} onClick={()=>{
-                show(undefined);setPlanNote("");setReviewPlan(true)
-              }}>核对工作计划</button>:savedCopy===preview.id&&<button className="primary" disabled={busy} onClick={()=>safely(async()=>{
+              {savedCopy===preview.id&&<button className="primary" disabled={busy} onClick={()=>safely(async()=>{
                 await place([preview.id])
-                setModeOverride("work")
-                setMode("brief")
-                notify("已选中这份副本。核对引用的知识后，在本机生成简报。")
+                setInitialGoal("生成资料覆盖报告")
               })}>准备本机简报</button>}
               {viewTask && <ModeDecisions task={viewTask} busy={busy} decide={decideMode} />}
               {viewJob&&invalidRounds.has(viewJob.id)&&<small>来源验收已失效，仅供查阅。</small>}
@@ -1500,42 +959,9 @@ function Studio({entry,leave,appearance,projects}:{
             select(ids)
             setRevealCode(undefined)
             setShowProject(false)
-            setModelDialog({ mode: "coding", seed, inputs: ids })
+            setInitialGoal(seed.goal)
+            notify("已选中源码快照。请核对目标和范围，目录权限不会转入任务。")
           }}
-        />
-      )}
-      {modelDialog && (
-        <ModelDialog
-          boardId={board.id}
-          coding={modelDialog.mode === "coding"}
-          seed={modelDialog.seed}
-          initialGoal={modelDialog.goal}
-          available={state.modelsReady}
-          selected={modelDialog.inputs ? modelDialog.inputs.map(lookup) : selectedAssets}
-          atoms={atoms}
-          ids={cited}
-          setIds={setCited}
-          busy={busy || !!working}
-          close={() => setModelDialog(undefined)}
-          start={(draft, targets) =>
-            safely(async () => {
-              const selection = {
-                key: crypto.randomUUID(),
-                board: board.id,
-                revision: board.revision,
-                inputs: modelDialog.inputs ?? selected,
-                atoms: cited,
-              }
-              await commit(
-                "max_chars" in draft
-                  ? { op: "chief_start", task: { ...selection, ...draft } }
-                  : targets
-                    ? { op: "project_start", task: { ...selection, ...draft }, targets }
-                    : { op: "code_start", task: { ...selection, ...draft } },
-              )
-              openRow(selection.key)
-            })
-          }
         />
       )}
       {editor && (

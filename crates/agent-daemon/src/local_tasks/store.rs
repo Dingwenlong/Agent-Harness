@@ -4,11 +4,26 @@ use super::{criterion, digest, json, produce, sha256, Draft, Result, Value};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::path::Path;
 
+pub(super) mod context;
 mod lifecycle;
+mod outcomes;
 mod plans;
+mod projections;
 mod record;
+mod transition;
 pub(super) use lifecycle::Control;
 const LIFECYCLE: &str = include_str!("store/lifecycle.sql");
+const UNIFIED: &str = concat!(
+    include_str!("store/context.sql"),
+    "\n",
+    include_str!("store/outcomes.sql"),
+    "\n",
+    include_str!("store/transition.sql"),
+    "\n",
+    include_str!("store/projections.sql"),
+    "\n",
+    "PRAGMA user_version=4;"
+);
 mod sessions;
 pub(super) use sessions::SessionWrite;
 const SESSIONS: &str = include_str!("store/sessions.sql");
@@ -185,13 +200,16 @@ impl Store {
         let version: i64 = tx
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(db_error)?;
-        if matches!(version, 2 | 3) {
+        if matches!(version, 2..=4) {
             reference.execute_batch(SESSIONS).map_err(db_error)?;
         } else if version != 1 {
             return Err(DENIED);
         }
-        if version == 3 {
+        if version >= 3 {
             reference.execute_batch(LIFECYCLE).map_err(db_error)?;
+        }
+        if version == 4 {
+            reference.execute_batch(UNIFIED).map_err(db_error)?;
         }
         if definition(&tx).map_err(db_error)? != definition(&reference).map_err(db_error)? {
             return Err(DENIED);
@@ -239,6 +257,22 @@ impl Store {
                 || !tx
                     .query_row(
                         "SELECT NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+                        [],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .map_err(db_error)?
+            {
+                return Err(DENIED);
+            }
+        }
+        if version < 4 {
+            tx.execute_batch(UNIFIED).map_err(db_error)?;
+            reference.execute_batch(UNIFIED).map_err(db_error)?;
+            if definition(&tx).map_err(db_error)? != definition(&reference).map_err(db_error)?
+                || !tx
+                    .query_row(
+                        "SELECT NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)
+                     AND (SELECT integrity_check FROM pragma_integrity_check LIMIT 1)='ok'",
                         [],
                         |r| r.get::<_, bool>(0),
                     )
