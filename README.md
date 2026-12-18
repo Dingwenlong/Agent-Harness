@@ -2,6 +2,8 @@
 
 **[Windows ChatGPT 多步自主执行 v2.9.0-preview.12](docs/v2/v2.9/chatgpt-loop-preview.md)** · 个人项目里点「ChatGPT 规划」，采纳并保存计划后选择「多步自主执行」。ChatGPT 逐轮根据本机工具的统计结果决定下一步，最终成果由你验收。无需画布或本机模型。
 
+**[Windows 本机工具发现 v2.9.0-preview.11](docs/v2/v2.9/tool-discovery-preview.md)** · 在「画布工作台 → 任务中心」打开已验收的资料检查或报告，点「让模型规划下一步」，试试「统计清单」和「排查覆盖缺口」。可按授权排除无法覆盖的资料并重新预览一次，原件不变。
+
 **[Windows ChatGPT 项目规划 v2.9.0-preview.10](docs/v2/v2.9/chatgpt-project-preview.md)** · 在个人项目点「ChatGPT 规划」，输入目标并核对发送内容。采纳并保存计划后，在本机确认执行，最后到任务中心验收。全程无需画布。
 
 **[Windows 多步工具预览 v2.9.0-preview.9](docs/v2/v2.9/tool-loop-preview.md)** · 在「画布工作台 → 任务中心」打开已验收的资料检查或报告，点「让模型规划下一步」。本机模型根据每步结果选择获准的工具，保存报告前单独确认。

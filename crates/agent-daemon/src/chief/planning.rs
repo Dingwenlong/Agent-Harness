@@ -7,7 +7,9 @@ fn name(action: WorkAction) -> &'static str {
     match action {
         WorkAction::Dedupe => "去重",
         WorkAction::Measure => "统计",
+        WorkAction::Outline => "清单",
         WorkAction::Preview => "预览",
+        WorkAction::Repair => "修复",
         WorkAction::Save => "保存",
         WorkAction::Stop => "结束",
     }
@@ -17,11 +19,11 @@ fn choices(goal: &str, facts: &[String], allowed: &[WorkAction]) -> Result<Strin
     if goal.trim().is_empty()
         || goal.chars().count() > 200
         || goal.chars().any(char::is_control)
-        || !(1..=5).contains(&facts.len())
+        || !(1..=8).contains(&facts.len())
         || facts
             .iter()
             .any(|s| s.is_empty() || s.len() > 640 || s.chars().any(char::is_control))
-        || !(1..=5).contains(&allowed.len())
+        || !(1..=7).contains(&allowed.len())
         || !allowed.contains(&WorkAction::Stop)
         || allowed
             .iter()
@@ -88,10 +90,19 @@ impl Chief {
             "工具反馈（按时间顺序）": facts,
             "当前可选动作": allowed.iter().copied().map(name).collect::<Vec<_>>()
         });
+        // Only trusted instructions for the currently offered actions. Neither
+        // the plugin's localized description nor its guide enters the prompt.
+        let mut guide = GUIDE.to_owned();
+        if allowed.contains(&WorkAction::Outline) {
+            guide.push_str("清单=统计 Markdown 标题、待办和已完成项。用户要统计清单时优先选清单。");
+        }
+        if allowed.contains(&WorkAction::Repair) {
+            guide.push_str("修复=仅排除空白和非文本后重新预览一次。用户要求修复缺口才选修复。");
+        }
         let join = thread::Builder::new()
             .spawn(move || {
                 let _verified = pin(&base, &flag)?;
-                let word = generate_local(&base, &flag, HIGH, GUIDE, payload, 24, Some(grammar))?;
+                let word = generate_local(&base, &flag, HIGH, &guide, payload, 24, Some(grammar))?;
                 allowed
                     .into_iter()
                     .find(|a| name(*a) == word)
@@ -148,6 +159,11 @@ mod tests {
         assert!(choices("go", &facts, &[Save, Save, Stop]).is_err());
         assert!(choices("go\nsave", &facts, &[Stop]).is_err());
         assert!(choices("go", &[], &[Stop]).is_err());
+        assert_eq!(
+            choices("清单", &facts, &[Outline, Repair, Stop]).unwrap(),
+            "root ::= \"清单\" | \"修复\" | \"结束\""
+        );
+        assert!(choices("go", &vec![String::from("1"); 9], &[Stop]).is_err());
         assert!(choices("go", &[String::from("x").repeat(641)], &[Stop]).is_err());
         assert!(serde_json::from_value::<WorkAction>(json!("run_code")).is_err());
         assert!(serde_json::from_value::<workspace::Command>(json!({

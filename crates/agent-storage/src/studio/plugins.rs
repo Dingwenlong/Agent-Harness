@@ -49,7 +49,7 @@ pub(super) fn install(c: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn generation(c: &Connection) -> Result<i64> {
+pub(super) fn generation(c: &Connection) -> Result<i64> {
     c.query_row(
         "SELECT v FROM preferences WHERE k='plugin_epoch'",
         [],
@@ -185,6 +185,53 @@ impl Studio {
     }
     pub fn validate_tool(&self, packages: &PluginPackages, binding: &ToolBinding) -> Result<()> {
         validate(&self.0, packages, binding)
+    }
+
+    /// Resolve permission, board revision and immutable metadata in one read
+    /// snapshot. No body, excerpt, image or artifact crosses this boundary.
+    pub fn inspect_metadata(
+        &mut self,
+        packages: &PluginPackages,
+        binding: &ToolBinding,
+        inputs: &[i64],
+    ) -> Result<Vec<Material>> {
+        if binding.tool != INSPECT_TOOL || !(1..=8).contains(&inputs.len()) {
+            return Err(Error::Denied);
+        }
+        let tx = self.0.transaction().map_err(db)?;
+        validate(&tx, packages, binding)?;
+        let scene = get_scene(&tx, binding.board, binding.board_revision)?;
+        let mut seen = HashSet::new();
+        let mut items = Vec::with_capacity(inputs.len());
+        for &id in inputs {
+            if id <= 0 || !seen.insert(id) || !scene.nodes.iter().any(|node| node.id == id) {
+                return Err(Error::Denied);
+            }
+            let item = tx
+                .query_row(
+                    "SELECT name,version,mime,length(bytes),hash FROM assets
+                     WHERE id=? AND origin IN ('sample','import','note')",
+                    [id],
+                    |r| {
+                        Ok(Material {
+                            id,
+                            name: r.get(0)?,
+                            version: r.get(1)?,
+                            mime: r.get(2)?,
+                            bytes: r.get(3)?,
+                            hash: r.get(4)?,
+                            text: None,
+                            raster_base64: None,
+                        })
+                    },
+                )
+                .optional()
+                .map_err(db)?
+                .ok_or(Error::Denied)?;
+            items.push(item);
+        }
+        tx.commit().map_err(db)?;
+        Ok(items)
     }
 
     pub fn model_source(&self) -> Result<ModelSource> {

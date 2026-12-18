@@ -4,22 +4,33 @@
 .loop-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
 .loop-line small{flex:1 1 12em}
 .loop-line button{font-size:var(--read-label)}
+.loop-tools,.loop-examples{display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap}
+.loop-tools{margin-top:8px;line-height:1.55}
+.loop-examples{gap:4px 8px;margin-top:-4px}
+.loop-examples button{background:var(--sheet);color:var(--primary);font-size:var(--read-meta);padding:5px 9px}
+.loop-examples button:hover{background:var(--tint)}
 .tool-loop ol{list-style:none;counter-reset:step;margin:12px 0 0;padding:0}
 .tool-loop li{counter-increment:step;display:grid;grid-template-columns:1.6em 5em minmax(0,1fr);align-items:start;gap:8px;line-height:1.6;padding:5px 0}
 .tool-loop li::before{content:counter(step);text-align:center;border-radius:50%;background:var(--tint);color:var(--primary);font-variant-numeric:tabular-nums}
 .tool-loop li span{color:var(--secondary)}
+.loop-coverage{margin-top:10px;padding:10px 12px;border-inline-start:3px solid var(--primary);background:var(--sheet);color:var(--secondary);font-size:var(--read-meta);line-height:1.6}
+.loop-coverage b{color:var(--primary);margin-inline-end:8px}
 .tool-loop form,.loop-goal,.tool-loop fieldset{display:grid;min-width:0;gap:6px}
 .tool-loop form{margin-top:14px;gap:12px;scroll-margin-block:14px}
 .loop-goal span{display:flex;justify-content:space-between;align-items:center}
 .loop-goal textarea.field{height:auto;min-height:4.5em;resize:vertical;font-size:var(--read-label);line-height:1.55;background:var(--paper);border-color:var(--edge)}
 .tool-loop fieldset{margin:0;padding:10px 14px 12px;border:1px solid var(--edge);border-radius:10px;line-height:1.55}
 .tool-loop legend{padding:0 4px;font-weight:600}
+.loop-grants{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 16px}
+.loop-grants label:last-child{grid-column:1/-1;padding-top:8px;border-top:1px solid var(--stroke)}
 .tool-loop fieldset label{display:flex;gap:8px;align-items:center;cursor:pointer}
 .tool-loop input{width:16px;height:16px;flex:none;margin:0;accent-color:var(--accent)}
 .tool-loop fieldset label:has(:disabled){cursor:default;color:var(--muted)}
 .tool-loop :is(textarea,input):focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 .tool-loop [role="alert"]{color:var(--primary);font-size:var(--read-label);margin:0}
 @container (max-width:490px){
+  .loop-grants{grid-template-columns:minmax(0,1fr)}
+  .loop-tools{align-items:flex-start;flex-direction:column}
   .loop-line{justify-content:space-between}
   .loop-line small{order:1;flex-basis:100%}
   .tool-loop form .loop-line{justify-content:flex-end}

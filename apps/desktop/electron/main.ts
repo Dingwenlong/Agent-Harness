@@ -169,6 +169,7 @@ async function open() {
     })
     return response===1
   },workFocused)
+  win.on("blur",()=>{if(!win.isFocused())loop.blur()})
   handle("tool-loop-start",value=>loop.start(value))
   handle("tool-loop-status",value=>loop.status(value))
   handle("tool-loop-stop",value=>loop.stop(value))

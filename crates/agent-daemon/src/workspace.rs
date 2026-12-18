@@ -60,7 +60,12 @@ pub fn serve(path: &Path) -> Result<()> {
                     return db.portable(cmd);
                 }
                 let request = match cmd {
-                    Command::WorkStepStart { key, goal, facts, allowed } => {
+                    Command::WorkStepStart {
+                        key,
+                        goal,
+                        facts,
+                        allowed,
+                    } => {
                         return chief.choose(key, goal, facts, allowed);
                     }
                     Command::WorkStepPoll { key, cancel } => {
@@ -86,6 +91,11 @@ pub fn serve(path: &Path) -> Result<()> {
                     }
                     Command::ToolDescribe { binding } => {
                         return registry.ok_or(Error::Denied)?.describe(&db, &binding)
+                    }
+                    Command::WorkInspectGroups { binding, inputs } => {
+                        return registry
+                            .ok_or(Error::Denied)?
+                            .inspect_groups(&mut db, &binding, &inputs);
                     }
                     Command::ModelSelect { source } => {
                         chief.model_select(&mut db, source)?;

@@ -180,6 +180,24 @@ impl Catalog {
         }
         Ok(Value::Array(hits))
     }
+    /// Only opaque input IDs leave this read-only variant. The report format
+    /// remains hash-ordered, while the planner keeps the first selected copy.
+    pub fn inspect_groups(
+        &self,
+        db: &mut Studio,
+        binding: &ToolBinding,
+        inputs: &[i64],
+    ) -> Result<Value> {
+        let items = db.inspect_metadata(&self.package, binding, inputs)?;
+        let (_, mut indices) = partition(&items)?;
+        indices.sort_by_key(|g| g[0]);
+        let groups: Vec<Vec<i64>> = indices
+            .into_iter()
+            .map(|g| g.into_iter().map(|i| items[i].id).collect())
+            .collect();
+        Ok(json!({"groups":groups}))
+    }
+
     pub fn describe(&self, db: &Studio, binding: &ToolBinding) -> Result<Value> {
         db.validate_tool(&self.package, binding)?;
         let files = self
@@ -230,9 +248,9 @@ pub fn dispatch(db: &mut Studio, cmd: Command, catalog: Option<&Catalog>) -> Res
     )
 }
 
-// Project before crossing the transform boundary. Validate the full partition
-// before the trusted host formats the report or commits any artifact.
-pub(super) fn report(text: &mut String, materials: &[Material]) -> Result<()> {
+// Both preview and report require a complete, disjoint partition of the
+// selection. The plugin sees metadata only, never the material bodies.
+fn partition(materials: &[Material]) -> Result<(i64, Vec<Vec<usize>>)> {
     if !(1..=32).contains(&materials.len()) {
         return Err(Error::Invalid);
     }
@@ -264,31 +282,42 @@ pub(super) fn report(text: &mut String, materials: &[Material]) -> Result<()> {
     let groups = asset_inspector::group(&selection);
     let mut seen = HashSet::new();
     let mut hashes = HashSet::new();
-    let _ = writeln!(
-        text,
-        "{} 个版本 · {} 字节 · {} 个重复副本\n",
-        selection.len(),
-        total,
-        selection
-            .len()
-            .checked_sub(groups.len())
-            .ok_or(Error::Invalid)?
-    );
-    for group in groups {
+    for group in &groups {
         let hash = group
             .first()
             .and_then(|&i| selection.get(i))
             .ok_or(Error::Invalid)?
             .hash;
-        if !hashes.insert(hash) {
+        if !hashes.insert(hash) || !group.is_sorted() {
             return Err(Error::Invalid);
         }
-        let mut names = Vec::new();
-        for i in group {
+        for &i in group {
             let m = selection.get(i).ok_or(Error::Invalid)?;
             if !seen.insert(i) || m.hash != hash {
                 return Err(Error::Invalid);
             }
+        }
+    }
+    if seen.len() != selection.len() {
+        return Err(Error::Invalid);
+    }
+    Ok((total, groups))
+}
+
+pub(super) fn report(text: &mut String, materials: &[Material]) -> Result<()> {
+    let (total, groups) = partition(materials)?;
+    let _ = writeln!(
+        text,
+        "{} 个版本 · {} 字节 · {} 个重复副本\n",
+        materials.len(),
+        total,
+        materials.len() - groups.len()
+    );
+    for group in groups {
+        let hash = &materials[group[0]].hash;
+        let mut names = Vec::new();
+        for i in group {
+            let m = &materials[i];
             names.push(format!("{} v{}", m.name, m.version));
         }
         let _ = writeln!(
@@ -299,8 +328,136 @@ pub(super) fn report(text: &mut String, materials: &[Material]) -> Result<()> {
             if names.len() > 1 { "内容相同" } else { "" }
         );
     }
-    if seen.len() != selection.len() {
-        return Err(Error::Invalid);
-    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inspector(db: &Studio) -> ToolBinding {
+        db.resolve_tool(&catalog().unwrap().package, INSPECT_TOOL, 1, TaskMode::Work)
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn groups_keep_input_order_without_a_job_or_body() {
+        let mut db = Studio::open(
+            ":memory:".as_ref(),
+            vec![
+                (document("first", "private"), 0., 0.),
+                (document("second", "other"), 1., 0.),
+                (document("copy", "private"), 2., 0.),
+            ],
+        )
+        .unwrap();
+        let cat = catalog().unwrap();
+        let binding = inspector(&db);
+        let before = dispatch(&mut db, Command::State, Some(cat)).unwrap();
+        let metadata = db
+            .inspect_metadata(&cat.package, &binding, &[3, 2, 1])
+            .unwrap();
+        assert!(metadata
+            .iter()
+            .all(|m| m.text.is_none() && m.raster_base64.is_none()));
+        assert_eq!(
+            cat.inspect_groups(&mut db, &binding, &[3, 2, 1]).unwrap(),
+            json!({"groups":[[3,1],[2]]})
+        );
+        assert_eq!(
+            cat.inspect_groups(&mut db, &binding, &[2, 3, 1]).unwrap(),
+            json!({"groups":[[2],[3,1]]})
+        );
+        assert_eq!(
+            before,
+            dispatch(&mut db, Command::State, Some(cat)).unwrap()
+        );
+        assert!(serde_json::from_value::<Command>(json!({
+            "op":"work_inspect_groups","binding":binding,"inputs":[1],"key":"forbidden"
+        }))
+        .is_err());
+    }
+
+    #[test]
+    fn groups_reject_disabled_or_reissued_permissions_and_wrong_tools() {
+        let mut db = Studio::open(":memory:".as_ref(), samples()).unwrap();
+        let cat = catalog().unwrap();
+        let binding = inspector(&db);
+        let poster = db
+            .resolve_tool(&cat.package, POSTER_TOOL, 1, TaskMode::Work)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            cat.inspect_groups(&mut db, &poster, &[1]),
+            Err(Error::Denied)
+        );
+        let mut forged = binding.clone();
+        forged.scope.clear();
+        assert_eq!(
+            cat.inspect_groups(&mut db, &forged, &[1]),
+            Err(Error::Stale)
+        );
+        for enabled in [false, true] {
+            let expected_revision = db.plugin_status(&cat.package).unwrap().2;
+            dispatch(
+                &mut db,
+                Command::PluginConfigure {
+                    id: INSPECTOR_ID.into(),
+                    expected_revision,
+                    enabled,
+                },
+                Some(cat),
+            )
+            .unwrap();
+            assert!(cat.inspect_groups(&mut db, &binding, &[1]).is_err());
+        }
+        let current = inspector(&db);
+        assert!(cat.inspect_groups(&mut db, &current, &[1]).is_ok());
+    }
+
+    #[test]
+    fn groups_require_current_board_and_distinct_original_versions() {
+        let mut db = Studio::open(":memory:".as_ref(), samples()).unwrap();
+        let cat = catalog().unwrap();
+        let binding = inspector(&db);
+        let note = dispatch(
+            &mut db,
+            Command::Note {
+                name: "unplaced".into(),
+                text: "private".into(),
+                previous: None,
+            },
+            Some(cat),
+        )
+        .unwrap();
+        let absent = note["result"].as_i64().unwrap();
+        for ids in [vec![], vec![1, 1], vec![1, absent], (1..=9).collect()] {
+            assert_eq!(
+                cat.inspect_groups(&mut db, &binding, &ids),
+                Err(Error::Denied)
+            );
+        }
+        let saved = dispatch(
+            &mut db,
+            Command::InspectSelection {
+                binding: binding.clone(),
+                key: "original-inspect".into(),
+                title: "inspection".into(),
+                inputs: vec![1],
+            },
+            Some(cat),
+        )
+        .unwrap();
+        let output = saved["jobs"][0]["output"].as_i64().unwrap();
+        assert_eq!(
+            cat.inspect_groups(&mut db, &binding, &[1]),
+            Err(Error::Stale)
+        );
+        let current = inspector(&db);
+        assert_eq!(
+            cat.inspect_groups(&mut db, &current, &[output]),
+            Err(Error::Denied)
+        );
+    }
 }

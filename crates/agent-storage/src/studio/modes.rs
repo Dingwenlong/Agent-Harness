@@ -152,7 +152,13 @@ fn prepare(c: &Connection, mut d: ModeDraft, produce: Transform) -> Result<Prepa
         None
     };
     let result = produce(&d, &items, &citations)?;
-    describe(d, dependency_revision, &items, &citations, result, None)
+    let mut prepared = describe(d, dependency_revision, &items, &citations, result, None)?;
+    if prepared.draft.key.starts_with("wp3-") {
+        // Recompute inside the submission transaction, even if the catalog was
+        // disabled and re-enabled after the host's last permission check.
+        prepared.digest = digest(&("work_tools_v1", &prepared.digest, plugins::generation(c)?));
+    }
+    Ok(prepared)
 }
 
 fn describe(

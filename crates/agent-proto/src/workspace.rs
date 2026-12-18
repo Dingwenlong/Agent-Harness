@@ -114,7 +114,9 @@ fn no_arguments<'de, D: serde::Deserializer<'de>>(d: D) -> Result<(), D::Error> 
 pub enum WorkAction {
     Dedupe,
     Measure,
+    Outline,
     Preview,
+    Repair,
     Save,
     Stop,
 }
@@ -191,6 +193,10 @@ pub enum Command {
     },
     ToolDescribe {
         binding: ToolBinding,
+    },
+    WorkInspectGroups {
+        binding: ToolBinding,
+        inputs: Vec<i64>,
     },
     InspectSelection {
         key: String,
