@@ -3,7 +3,9 @@ import { createHash, randomBytes } from "node:crypto"
 import { lstat, mkdir, open, readFile, writeFile } from "node:fs/promises"
 import { basename, extname, join } from "node:path"
 import { localLabels, type LocalInput, type ProjectState, type ReviewIntent,
-  type TaskDetail, type TaskRef } from "../projectTasks"
+  type PlanRow, type ProjectSource, type TaskDetail, type TaskRef } from "../projectTasks"
+import {parseProjectPlan} from "../projectPlan"
+import type {ProjectBridge} from "./projectCopy"
 
 type Send = <T>(cmd:unknown)=>Promise<T>
 type Register = (channel:string,fn:(value:any)=>Promise<unknown>)=>void
@@ -21,6 +23,7 @@ const errors:Record<string,string> = {
   ERR_SCOPE_INVALID:"无法核对本机项目或会话，已停止操作。请检查原资料库。",
   ERR_INVALID_REQUEST:"输入不符合要求，请检查后重试。",
   ERR_IDEMPOTENCY_CONFLICT:"这次提交已有记录，请先到任务中心核对。",
+  ERR_PLAN_BLOCKED:"这份计划已有执行记录，请到任务中心核对。不会重复执行。",
   ERR_APPROVAL_STALE:"确认已失效，请重新打开任务核对。",
   ERR_STORAGE_UNAVAILABLE:"本机任务库不可用，请检查磁盘空间和原资料库。",
 }
@@ -72,14 +75,15 @@ async function initialize(connect:(args:string[])=>Send):Promise<Send> {
   }
 }
 
-export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(args:string[])=>Send){
+export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(args:string[])=>Send):ProjectBridge{
   let init:Promise<Send>|undefined
   const send=async<T>(cmd:unknown)=> (await (init??=initialize(connect)))<T>(cmd)
   const list=()=>send<ProjectState>({op:"space.list"})
   let epoch=0,busy=false
   const drafts=new Map<string,string>()
   // The renderer can reorder or remove selected versions, never supply file bytes.
-  const selected=new Map<string,{space:string;action:string;name:string;text:string}>()
+  const selected=new Map<string,{space:string;action:string;plan?:string;name:string;text:string}>()
+  const confirmedPlans=new Set<string>()
   const reset=()=>{epoch++;drafts.clear();selected.clear()}
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
@@ -120,10 +124,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     if(!await confirm(v,"新建项目",name.trim(),"在本机创建独立的项目和首个会话。不会授权目录或联网。","创建项目"))return null
     return send({op:"space.create",id:key(),name:name.trim()})
   })
-  bind("sources",true,async(input,v)=>{
-    requireValid(exact(input,["space","action"])&&valid(input.space)&&
-      ["report","patch","review"].includes(input.action))
-    requireValid((await list()).spaces.some(s=>s.id===input.space),"ERR_SCOPE_INVALID")
+  async function pick(space:string,action:string,v:number,plan?:string){
+    requireValid(live(v)&&["report","patch","review"].includes(action))
     const selection=await dialog.showOpenDialog(win,{title:"选择本次任务的文本快照",properties:["openFile","multiSelections"]})
     if(selection.canceled)return []
     requireValid(live(v)&&selection.filePaths.length<=8,"ERR_INPUT_INVALID")
@@ -148,9 +150,65 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     return files.map(file=>{
       if(selected.size>=128)selected.delete(selected.keys().next().value!)
       const snapshot=key()
-      selected.set(snapshot,{...file,space:input.space,action:input.action})
+      selected.set(snapshot,{...file,space,action,plan})
       return {name:file.name,snapshot}
     })
+  }
+  function resolveSources(sources:ProjectSource[],space:string,action:string,plan?:string){
+    requireValid(Array.isArray(sources)&&sources.length<=8)
+    return sources.map(s=>{
+      requireValid(exact(s,["name","snapshot"])&&valid(s.snapshot))
+      const picked=selected.get(s.snapshot)
+      requireValid(picked&&picked.space===space&&picked.action===action&&picked.name===s.name&&
+        picked.plan===plan,"ERR_SOURCE_STALE")
+      return {name:picked.name,text:picked.text}
+    })
+  }
+  bind("sources",true,async(input,v)=>{
+    requireValid(exact(input,["space","action"])&&valid(input.space))
+    requireValid((await list()).spaces.some(s=>s.id===input.space),"ERR_SCOPE_INVALID")
+    return pick(input.space,input.action,v)
+  })
+  async function savedPlan(ref:TaskRef){
+    requireValid(exact(ref,["id","space"])&&valid(ref.id)&&valid(ref.space))
+    const state=await list()
+    const plan=state.plans.find(p=>p.id===ref.id&&p.space===ref.space)
+    requireValid(ref.space===state.home&&plan&&sha(plan.answer)===plan.hash,"ERR_SCOPE_INVALID")
+    const parsed=parseProjectPlan(plan.answer)
+    requireValid(parsed&&parsed.action===plan.action&&parsed.title===plan.title,"ERR_SCOPE_INVALID")
+    return {plan,items:parsed.items}
+  }
+  bind("plan-sources",true,async(ref,v)=>{
+    const {plan}=await savedPlan(ref)
+    requireValid(!plan.delivered&&!plan.blocked&&!confirmedPlans.has(plan.id),"ERR_PLAN_BLOCKED")
+    return pick(plan.space,plan.action,v,plan.id)
+  })
+  bind("plan-run",true,async(value,v)=>{
+    requireValid(exact(value,["ref","sources"])&&Array.isArray(value.sources))
+    const {plan,items}=await savedPlan(value.ref)
+    if(plan.delivered)return detail(value.ref)
+    requireValid(!plan.blocked&&!confirmedPlans.has(plan.id),"ERR_PLAN_BLOCKED")
+    const sources=resolveSources(value.sources,plan.space,plan.action,plan.id)
+    const input={id:plan.id,space:plan.space,sources}
+    const {digest,criterion}=await send<{digest:string;criterion:string}>({op:"plan.preview",...input})
+    const names=sources.map((s,i)=>(i+1)+". "+s.name+"  ·  "+sha(s.text).slice(0,12)).join("\n")
+    const summary=[plan.goal,criterion,items?.join("\n"),names,
+      "本机执行一次，保存输入快照和成果。不写回原文件，不再请求 ChatGPT。",
+      "计划 SHA-256  "+plan.hash].filter(Boolean).join("\n\n")
+    if(!await confirm(v,"Centaurus · 授权本机工具","个人项目 · "+localLabels[plan.action],summary,"仅执行这一次"))return null
+    confirmedPlans.add(plan.id)
+    try{
+      const task=await send<TaskDetail>({op:"plan.submit",...input,digest})
+      requireValid(task.id===plan.id&&task.space===plan.space&&task.plan?.hash===plan.hash&&
+        sha(task.output)===task.hash,"ERR_SCOPE_INVALID")
+      return task
+    }catch(error){
+      // A missing reply is never grounds for issuing a second dispatch.
+      const current=await savedPlan(value.ref)
+      if(current.plan.delivered)return detail(value.ref)
+      if(current.plan.blocked)throw Error("ERR_PLAN_BLOCKED")
+      throw error
+    }
   })
   bind("draft",true,async input=>{
     requireValid(input===undefined)
@@ -163,13 +221,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     requireValid(exact(value,["ticket","input"])&&drafts.has(value.ticket),"ERR_APPROVAL_STALE")
     const d:LocalInput=value.input
     requireValid(exact(d,["space","action","goal","sources"])&&valid(d.space)&&typeof d.action==="string"&&
-      Object.hasOwn(localLabels,d.action)&&typeof d.goal==="string"&&d.goal.length<=1000&&Array.isArray(d.sources)&&
-      d.sources.length<=8&&d.sources.every(s=>exact(s,["name","snapshot"])&&valid(s.snapshot)))
-    const sources=d.sources.map(s=>{
-      const picked=selected.get(s.snapshot)
-      requireValid(picked&&picked.space===d.space&&picked.action===d.action&&picked.name===s.name,"ERR_SOURCE_STALE")
-      return {name:picked.name,text:picked.text}
-    })
+      Object.hasOwn(localLabels,d.action)&&typeof d.goal==="string"&&d.goal.length<=1000)
+    const sources=resolveSources(d.sources,d.space,d.action)
     const state=await list()
     const space=state.spaces.find(s=>s.id===d.space)
     requireValid(space,"ERR_SCOPE_INVALID")
@@ -213,4 +266,21 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     await writeFile(path.filePath,task.output,{flag:"wx"}).catch(()=>{throw Error("ERR_EXPORT_EXISTS")})
     return true
   })
+  // This object stays in the main process. Only the authenticated personal
+  // window can initiate a copy. It cannot supply a project or task key.
+  return {
+    home:async()=>{
+      requireValid(!busy,"ERR_APPROVAL_STALE")
+      return (await list()).home
+    },
+    save:async(home,plan,active)=>{
+      requireValid(!busy&&active(),"ERR_APPROVAL_STALE")
+      busy=true
+      try{
+        const state=await list()
+        requireValid(valid(home)&&state.home===home&&active(),"ERR_SCOPE_INVALID")
+        return await send<PlanRow>({op:"plan.save",plan})
+      }finally{busy=false}
+    },
+  }
 }

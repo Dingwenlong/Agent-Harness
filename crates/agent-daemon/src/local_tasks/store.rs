@@ -4,6 +4,7 @@ use super::{criterion, digest, json, produce, sha256, Draft, Result, Value};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::path::Path;
 
+mod plans;
 mod record;
 #[cfg(test)]
 mod tests;
@@ -41,7 +42,11 @@ fn event(
     kind: &str,
     data: Value,
 ) -> Result<()> {
-    let id = digest(&(owner, space, task, kind));
+    let id = if kind == "plan.saved" {
+        digest(&(owner, space, kind, &data))
+    } else {
+        digest(&(owner, space, task, kind))
+    };
     let body = data.to_string();
     let local = scope(owner, space, json!([])).to_string();
     db.execute("INSERT INTO audit_logs(owner_id,space_id,audit_id,task_id,event_type,payload_json,privacy_mode,scope_json)
@@ -217,8 +222,9 @@ impl Store {
             FROM local_spaces WHERE owner_id=?1 ORDER BY name,space_id",
         )?;
         let tasks=rows("SELECT summary FROM local_entries WHERE owner_id=?1 ORDER BY created_at_ms DESC,task_id")?;
+        let plans = plans::list(&db, &self.owner, &home)?;
         db.commit().map_err(db_error)?;
-        Ok(json!({"home":home,"spaces":spaces,"tasks":tasks}))
+        Ok(json!({"home":home,"spaces":spaces,"tasks":tasks,"plans":plans}))
     }
 
     pub(super) fn create_space(&mut self, id: &str, name: &str) -> Result<Value> {

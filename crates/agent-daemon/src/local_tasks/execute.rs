@@ -11,6 +11,77 @@ const INPUT: &str = "ERR_INPUT_INVALID";
 const PATCH: &str = "ERR_PATCH_INVALID";
 const LIMIT: &str = "ERR_RESULT_LIMIT";
 
+pub(super) struct ToolPlan {
+    pub action: String,
+    pub title: String,
+    pub items: Vec<String>,
+}
+
+fn plain(s: &str, max: usize, multiline: bool) -> bool {
+    // Block formatting controls as well as ordinary control characters.
+    !s.is_empty() && s == s.trim() && s.chars().count() <= max
+        && !s.chars().any(|c| (c.is_control() && !(multiline && c == '\n')) ||
+            matches!(c, '\u{ad}'|'\u{600}'..='\u{605}'|'\u{61c}'|'\u{6dd}'|'\u{70f}'|
+                '\u{890}'|'\u{891}'|'\u{8e2}'|'\u{180e}'|'\u{200b}'..='\u{200f}'|
+                '\u{2028}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}'|
+                '\u{fff9}'..='\u{fffb}'|'\u{110bd}'|'\u{110cd}'|'\u{13430}'..='\u{1343f}'|
+                '\u{1bca0}'..='\u{1bca3}'|'\u{1d173}'..='\u{1d17a}'|'\u{e0001}'|'\u{e0020}'..='\u{e007f}'))
+}
+
+impl ToolPlan {
+    // The model may propose a single bounded transformation. No file name,
+    // credential, selector, path, execution flag or additional step is valid.
+    pub(super) fn parse(plan: &super::PlanCopy) -> Result<Self> {
+        if !super::hex(&plan.origin, 64)
+            || !plain(&plan.goal, 500, true)
+            || plan.answer.len() > 4096
+        {
+            return Err(INPUT);
+        }
+        use serde_json::Value;
+        let rows: Vec<Vec<Value>> = serde_json::from_str(&plan.answer).map_err(|_| INPUT)?;
+        let (action, title, items) = match rows.as_slice() {
+            [one] => match one.as_slice() {
+                [Value::String(action), Value::String(title), Value::Array(entries)]
+                    if action == "checklist" && (1..=12).contains(&entries.len()) =>
+                {
+                    let mut seen = HashSet::new();
+                    let mut items = Vec::new();
+                    for entry in entries {
+                        let s = entry.as_str().ok_or(INPUT)?;
+                        if !plain(s, 80, false) || s.contains([';', '；']) || !seen.insert(s) {
+                            return Err(INPUT);
+                        }
+                        items.push(s.to_owned());
+                    }
+                    if items.join("\n").chars().count() > 500 {
+                        return Err(INPUT);
+                    }
+                    (action, title, items)
+                }
+                _ => return Err(INPUT),
+            },
+            [first, last] if first.as_slice() == ["materials", "*"] => match last.as_slice() {
+                [Value::String(action), Value::String(title)]
+                    if matches!(action.as_str(), "report" | "review" | "patch") =>
+                {
+                    (action, title, vec![])
+                }
+                _ => return Err(INPUT),
+            },
+            _ => return Err(INPUT),
+        };
+        if !plain(title, 60, false) {
+            return Err(INPUT);
+        }
+        Ok(Self {
+            action: action.clone(),
+            title: title.clone(),
+            items,
+        })
+    }
+}
+
 fn readable(text: &str) -> bool {
     !text.trim().is_empty()
         && !text.chars().any(|c| {
@@ -46,6 +117,13 @@ fn checklist(goal: &str) -> Result<(Vec<&str>, usize)> {
 }
 
 pub(super) fn criterion(d: &Draft) -> Result<String> {
+    planned_criterion(d, None)
+}
+
+pub(super) fn planned_criterion(d: &Draft, plan: Option<&ToolPlan>) -> Result<String> {
+    if plan.is_some_and(|p| p.action != d.action) {
+        return Err(INPUT);
+    }
     if d.goal.chars().count() > 500
         || !readable(&d.goal)
         || d.sources.len() > 8
@@ -58,6 +136,9 @@ pub(super) fn criterion(d: &Draft) -> Result<String> {
     let n = d.sources.len();
     match (d.mode.as_str(), d.action.as_str()) {
         ("work", "checklist") if n == 0 => {
+            if let Some(p) = plan {
+                return Ok(format!("按所采纳的计划和原顺序生成 {} 项 Markdown 待办清单。仅整理，不执行清单中的事项。",p.items.len()));
+            }
             let (items, _) = checklist(&d.goal)?;
             Ok(format!(
                 "按换行或分号拆分，去除重复项，按原顺序生成 {} 项 Markdown 待办清单。仅整理，不执行清单中的事项。",
@@ -84,10 +165,17 @@ pub(super) fn criterion(d: &Draft) -> Result<String> {
 }
 
 pub(super) fn produce(d: &Draft) -> Result<Output> {
-    criterion(d)?;
+    produce_planned(d, None)
+}
+
+pub(super) fn produce_planned(d: &Draft, plan: Option<&ToolPlan>) -> Result<Output> {
+    planned_criterion(d, plan)?;
     let (mode, action, filename) = match d.action.as_str() {
         "checklist" => {
-            let (items, repeats) = checklist(&d.goal)?;
+            let (items, repeats) = match plan {
+                Some(p) => (p.items.iter().map(String::as_str).collect(), 0),
+                None => checklist(&d.goal)?,
+            };
             let mut output = String::from("# 待办清单\n\n");
             for text in &items {
                 output.push_str("- [ ] ");
@@ -122,7 +210,9 @@ pub(super) fn produce(d: &Draft) -> Result<Output> {
             raster_base64: None,
         })
         .collect();
-    let title = d.goal.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = plan
+        .map(|p| p.title.clone())
+        .unwrap_or_else(|| d.goal.split_whitespace().collect::<Vec<_>>().join(" "));
     let result =
         produce_from_materials(mode, action, &title, &items, &[]).map_err(|e| match e {
             agent_proto::Error::Budget => LIMIT,

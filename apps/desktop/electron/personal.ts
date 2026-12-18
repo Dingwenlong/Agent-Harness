@@ -5,6 +5,8 @@ import { join } from "node:path"
 import { readFile } from "node:fs/promises"
 import { createInterface } from "node:readline"
 import { copyWorkAnswer, type WorkspaceSend } from "./workCopy"
+import { copyProjectAnswer, type ProjectBridge } from "./projectCopy"
+import { isProjectInput } from "../projectPlan"
 import { createPlanGate } from "./planGate"
 import type { PlanOffer, PlanResult } from "../workPlan"
 import type { PersonalView, PersonalAction, WorkExit, WorkAppearance } from "../shared"
@@ -194,8 +196,9 @@ async function promptUsage(win:BrowserWindow){
     detail:"https://chatgpt.com/settings/usage",buttons:["取消","打开"],cancelId:0,defaultId:0})).response===1
 }
 
-export function registerPersonal(win:BrowserWindow,handle:Register,studio:WorkspaceSend,appearance:()=>WorkAppearance){
+export function registerPersonal(win:BrowserWindow,handle:Register,studio:WorkspaceSend,appearance:()=>WorkAppearance,projects:ProjectBridge){
   let lastAsset:number|undefined, lastOffer:PlanOffer|undefined
+  let lastProjectPlan:string|undefined
   const foreground=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()
   const plans=createPlanGate(studio,async(message,detail)=>{
     if(!foreground())return false
@@ -212,6 +215,24 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     const doc=generation
     busy=true
     try{
+      if(method==="saveProject"){
+        const bound=channel
+        const live=()=>generation===doc&&bound.live()&&text.owner()===owner
+        const {id}=p as {id:string}
+        const saved=await copyProjectAnswer(()=>bound.rpc("text.project_copy",{id}),projects,live,
+          async detail=>{
+            if(!live()||!owner.isFocused())return false
+            const until=performance.now()+120000
+            const {response}=await dialog.showMessageBox(owner,{
+              type:"question",title:"Centaurus · 保存计划",message:"保存到个人项目？",detail,
+              buttons:["取消","保存计划"],defaultId:0,cancelId:0,noLink:true,
+            })
+            return response===1&&performance.now()<until&&live()
+          })
+        if(!saved)return {cancelled:true}
+        lastProjectPlan=saved
+        return {saved:true}
+      }
       if(method==="save"){
         const bound=channel
         const live=()=>generation===doc&&bound.live()&&text.owner()===owner
@@ -236,6 +257,10 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
         if(await promptUsage(owner)&&channel?.live()&&text.owner()===owner)
           await shell.openExternal("https://chatgpt.com/settings/usage")
         return {}
+      }
+      if(method==="send"&&isProjectInput((p as {text:string}).text)){
+        await projects.home()
+        if(doc!==generation||!channel?.live()||text.owner()!==owner||!owner.isFocused())throw "ERR_POLICY_CHANGED"
       }
       return await channel.rpc("text."+method,p)
     }catch(e){return {error:channel?.live()?safe(e):"ERR_SERVICE_CLOSED"}}
@@ -275,7 +300,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     return channel
   }
   handle("personal-work-open",async (mode:unknown):Promise<WorkExit>=>{
-    if((mode!=="work"&&mode!=="history")||busy||text.owner()||!win.isFocused()||!win.isEnabled())
+    if((mode!=="work"&&mode!=="history"&&mode!=="project")||busy||text.owner()||!win.isFocused()||!win.isEnabled())
       return {status:"unavailable"}
     const doc=generation
     let opening=false
@@ -285,14 +310,16 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
       const state=await bound.act("status")
       if(!bound.live()||!win.isFocused()||!win.isEnabled())return {status:"unavailable"}
       if(state.auth_state==="authorizing"||!state.config_revision||
-          (mode==="work"&&(state.auth_state!=="authorized"||!state.configured)))
+          (mode!=="history"&&(state.auth_state!=="authorized"||!state.configured)))
         return {status:"setup"}
       lastAsset=undefined
       lastOffer=undefined
+      lastProjectPlan=undefined
       busy=false
       opening=true
       const opened=await text.open(win,mode,appearance())
       if(doc!==generation||!opened)return {status:"unavailable"}
+      if(lastProjectPlan)return {status:"closed",projectPlan:lastProjectPlan}
       return {status:"closed",asset:lastAsset,offer:lastOffer}
     }catch{
       return {status:opening?"unavailable":"setup"}

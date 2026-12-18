@@ -45,7 +45,8 @@ try{
   await button("返回").click()
   const goal=page.getByLabel("任务目标")
   await goal.fill("本机草稿不可外发")
-  for(const value of [null,"send",{mode:"work",text:"must not pass"},{surface:"history",id:"x"}]){
+  for(const value of [null,"send",{mode:"work",text:"must not pass"},{surface:"history",id:"x"},
+    {mode:"project",goal:"must not pass"},{surface:"project",sources:[]}]){
     assert.deepEqual(await page.evaluate(v=>window.harness.openWork(v),value),{status:"unavailable"})
   }
   // Work and history intentionally refuse a background window.
@@ -60,6 +61,13 @@ try{
   await pane.getByText(/自定义数据目录/).waitFor()
   assert.equal(await pane.getByRole("button",{name:"ChatGPT 文本任务"}).count(),0)
   assert.equal(await page.evaluate(()=>window.harness.openText()),false)
+  await button("关闭个人模型").click()
+  await button("返回").click()
+  assert.equal(await goal.inputValue(),"本机草稿不可外发")
+  await foreground()
+  await button("ChatGPT 规划").click()
+  await pane.getByText(/自定义数据目录/).waitFor()
+  assert.equal(await pane.getByRole("button",{name:"Continue with ChatGPT"}).count(),0)
   await button("关闭个人模型").click()
   await button("返回").click()
   assert.equal(await goal.inputValue(),"本机草稿不可外发")

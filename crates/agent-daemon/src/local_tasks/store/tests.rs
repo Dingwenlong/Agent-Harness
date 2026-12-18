@@ -1,5 +1,5 @@
 use super::*;
-use crate::local_tasks::Source;
+use crate::local_tasks::{PlanCopy, Source};
 use std::path::PathBuf;
 
 const OWNER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -202,4 +202,178 @@ fn rollback_and_tamper_denials() {
     assert_eq!(store.list(), Err(DENIED));
     drop(store);
     assert!(Store::open(&path.0, OWNER, true).is_err());
+}
+
+const CHECKLIST: &str = r#"[["checklist","发布准备",["核对包名","核对测试记录"]]]"#;
+const REPORT: &str = r#"[["materials","*"],["report","进展汇总"]]"#;
+
+fn copy(answer: &str) -> PlanCopy {
+    PlanCopy {
+        origin: "d".repeat(64),
+        goal: "帮我拆分发布前的工作".into(),
+        answer: answer.into(),
+    }
+}
+
+#[test]
+fn saved_answer_is_local_one_shot_and_review_is_separate() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let home = project_id(OWNER);
+    let saved = db.save_plan(copy(CHECKLIST)).unwrap();
+    let id = saved["id"].as_str().unwrap();
+    assert_eq!(saved["hash"], sha256(CHECKLIST.as_bytes()));
+    assert!(saved.get("origin").is_none());
+    assert_eq!(db.save_plan(copy(CHECKLIST)).unwrap(), saved);
+    assert_eq!(db.save_plan(copy(REPORT)), Err(CONFLICT));
+    assert_eq!(
+        db.save_plan(PlanCopy {
+            goal: "其他目标".into(),
+            ..copy(CHECKLIST)
+        }),
+        Err(CONFLICT)
+    );
+    let mut forged = draft();
+    forged.id = id.into();
+    assert_eq!(db.preview(&forged), Err(CONFLICT));
+    assert_eq!(db.submit(&forged, &"0".repeat(64)), Err(CONFLICT));
+    db.create_space(OTHER, "其他项目").unwrap();
+    assert_eq!(db.preview_plan(OTHER, id, vec![]), Err(DENIED));
+    let preview = db.preview_plan(&home, id, vec![]).unwrap();
+    let digest = preview["digest"].as_str().unwrap();
+    assert_eq!(db.submit_plan(&home, id, vec![], "wrong"), Err(STALE));
+    drop(db);
+    let mut db = Store::open(&path.0, OWNER, false).unwrap();
+    let list = db.list().unwrap();
+    assert_eq!(list["plans"], json!([saved]));
+    assert_eq!(list["tasks"], json!([]));
+    let task = db.submit_plan(&home, id, vec![], digest).unwrap();
+    assert_eq!(
+        task["output"],
+        "# 待办清单\n\n- [ ] 核对包名\n- [ ] 核对测试记录\n"
+    );
+    assert_eq!(task["goal"], saved["goal"]);
+    assert_eq!(task["outcome"], "pending");
+    assert_eq!(task["plan"]["delivered"], true);
+    assert_eq!(db.save_plan(copy(CHECKLIST)).unwrap(), task["plan"]);
+    assert_eq!(db.preview_plan(&home, id, vec![]), Err(CONFLICT));
+    let reviewed = db
+        .review(&home, id, 1, task["hash"].as_str().unwrap(), true)
+        .unwrap();
+    drop(db);
+    let mut db = Store::open(&path.0, OWNER, false).unwrap();
+    assert_eq!(db.submit_plan(&home, id, vec![], digest).unwrap(), reviewed);
+    let list = db.list().unwrap();
+    assert_eq!(list["plans"][0]["delivered"], true);
+    assert_eq!(list["tasks"][0]["goal"], saved["goal"]);
+    assert_eq!(list["tasks"][0]["outcome"], "accepted");
+    let intact: bool = db
+        .db
+        .query_row(
+            "SELECT (SELECT count(*) FROM tasks)=1 AND (SELECT count(*) FROM messages)=3
+           AND (SELECT count(*) FROM deliverables)=1 AND (SELECT count(*) FROM feedback_events)=1
+           AND (SELECT json_array_length(scope_json,'$.source_refs') FROM tasks)=2
+           AND NOT EXISTS(SELECT 1 FROM audit_logs WHERE instr(payload_json,'核对包名')>0)
+           AND NOT EXISTS(SELECT 1 FROM event_outbox WHERE destination<>'local')
+           AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(intact);
+}
+
+#[test]
+fn plan_inputs_change_before_confirmation_only() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let home = project_id(OWNER);
+    let saved = db.save_plan(copy(REPORT)).unwrap();
+    let id = saved["id"].as_str().unwrap();
+    let file = |text: &str| {
+        vec![Source {
+            name: "stock.txt".into(),
+            text: text.into(),
+        }]
+    };
+    let first = db.preview_plan(&home, id, file("库存一")).unwrap();
+    let second = db.preview_plan(&home, id, file("库存二")).unwrap();
+    let d1 = first["digest"].as_str().unwrap();
+    let d2 = second["digest"].as_str().unwrap();
+    assert_ne!(d1, d2);
+    assert_eq!(db.submit_plan(&home, id, file("库存二"), d1), Err(STALE));
+    let task = db.submit_plan(&home, id, file("库存二"), d2).unwrap();
+    let output = task["output"].as_str().unwrap();
+    assert!(output.contains("进展汇总") && output.contains("库存二") && !output.contains("库存一"));
+    assert_eq!(db.submit_plan(&home, id, file("库存一"), d2), Err(CONFLICT));
+    assert_eq!(db.submit_plan(&home, id, file("库存一"), d1), Err(CONFLICT));
+    assert_eq!(db.submit_plan(&home, id, file("库存二"), d2).unwrap(), task);
+    db.db
+        .execute(
+            "UPDATE messages SET plan_json=? WHERE operation_id GLOB 'plan:*'",
+            [CHECKLIST],
+        )
+        .unwrap();
+    assert_eq!(db.detail(&home, id), Err(DENIED));
+    assert_eq!(
+        db.review(&home, id, 1, task["hash"].as_str().unwrap(), true),
+        Err(DENIED)
+    );
+    assert_eq!(db.save_plan(copy(REPORT)), Err(DENIED));
+}
+
+#[test]
+fn failed_publish_keeps_consumed_plan_across_restart() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let home = project_id(OWNER);
+    let saved = db.save_plan(copy(CHECKLIST)).unwrap();
+    let id = saved["id"].as_str().unwrap();
+    let preview = db.preview_plan(&home, id, vec![]).unwrap();
+    let digest = preview["digest"].as_str().unwrap();
+    db.db
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_delivery BEFORE INSERT ON main.deliverables
+        BEGIN SELECT RAISE(ABORT,'fault'); END;",
+        )
+        .unwrap();
+    assert_eq!(db.submit_plan(&home, id, vec![], digest), Err(UNAVAILABLE));
+    drop(db);
+    let mut db = Store::open(&path.0, OWNER, false).unwrap();
+    let plan = db.save_plan(copy(CHECKLIST)).unwrap();
+    assert_eq!(plan["blocked"], true);
+    assert_eq!(plan["delivered"], false);
+    assert_eq!(db.preview_plan(&home, id, vec![]), Err("ERR_PLAN_BLOCKED"));
+    assert_eq!(
+        db.submit_plan(&home, id, vec![], digest),
+        Err("ERR_PLAN_BLOCKED")
+    );
+    assert!(db.list().unwrap()["tasks"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn plan_accepts_only_the_declared_grammar() {
+    use crate::local_tasks::execute::ToolPlan;
+    for answer in [
+        "[]",
+        "true",
+        r#"[["execute","run"]]"#,
+        r#"[["materials","/"],["review","标题"]]"#,
+        r#"[["materials","*"],["report","标题"],["review","标题"]]"#,
+        r#"[["materials","*"],["delete","标题"]]"#,
+        r#"[["checklist","短标题",["重复","重复"]]]"#,
+        r#"[["checklist","短标题",["第一；第二"]]]"#,
+        r#"[["checklist","短标题",["abc\n123"]]]"#,
+        r#"[["checklist","短标题",["abc\u202e123"]]]"#,
+        r#"[["checklist","短标题",[]]]"#,
+        r#"[["checklist","带空格 ",["待办"]]]"#,
+    ] {
+        assert!(ToolPlan::parse(&copy(answer)).is_err());
+    }
+    for action in ["review", "patch", "report"] {
+        let answer = json!([["materials", "*"], [action, "标题"]]).to_string();
+        assert_eq!(ToolPlan::parse(&copy(&answer)).unwrap().action, action);
+    }
+    let too_long = json!([["checklist", "清单", vec!["x".repeat(81)]]]).to_string();
+    assert!(ToolPlan::parse(&copy(&too_long)).is_err());
 }

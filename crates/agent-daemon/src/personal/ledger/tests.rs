@@ -131,6 +131,7 @@ fn candidate_requires_explicit_owner_review_and_cannot_be_rewritten() {
         let hist = history(&mut db, &s).unwrap();
         assert_eq!(hist.len(), 1);
         assert_eq!(hist[0]["outcome"], "pending");
+        assert_eq!(project_copy(&mut db, &s, ID), Err(DENIED));
         assert_eq!(hist[0]["answer"], "private answer");
         assert_eq!(hist[0]["input"], 23);
         assert_eq!(hist[0]["output"], 0);
@@ -140,6 +141,15 @@ fn candidate_requires_explicit_owner_review_and_cannot_be_rewritten() {
         review(&mut db, &s, ID, accept).unwrap();
         review(&mut db, &s, ID, accept).unwrap();
         assert_eq!(review(&mut db, &s, ID, !accept), Err(CONFLICT));
+        if accept {
+            let copy = project_copy(&mut db, &s, ID).unwrap();
+            assert_eq!(copy["answer"], "private answer");
+            assert_eq!(copy["origin"].as_str().unwrap().len(), 64);
+            assert_eq!(copy.as_object().unwrap().len(), 3);
+            assert_eq!(project_copy(&mut db, &s, ID).unwrap(), copy);
+        } else {
+            assert_eq!(project_copy(&mut db, &s, ID), Err(DENIED));
+        }
         assert_eq!(
             history(&mut db, &s).unwrap()[0]["outcome"],
             if accept { "accepted" } else { "rejected" }
@@ -155,6 +165,7 @@ fn candidate_requires_explicit_owner_review_and_cannot_be_rewritten() {
             0
         );
         s.owner = "wrong".into();
+        assert_eq!(project_copy(&mut db, &s, ID), Err(DENIED));
         assert_eq!(history(&mut db, &s), Err(DENIED));
         assert_eq!(review(&mut db, &s, ID, accept), Err(DENIED));
     }

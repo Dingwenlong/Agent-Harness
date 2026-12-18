@@ -1,5 +1,7 @@
 # Centaurus
 
+**[Windows ChatGPT 项目规划 v2.9.0-preview.10](docs/v2/v2.9/chatgpt-project-preview.md)** · 在个人项目点「ChatGPT 规划」，输入目标并核对发送内容。采纳并保存计划后，在本机确认执行，最后到任务中心验收。全程无需画布。
+
 **[Windows 多步工具预览 v2.9.0-preview.9](docs/v2/v2.9/tool-loop-preview.md)** · 在「画布工作台 → 任务中心」打开已验收的资料检查或报告，点「让模型规划下一步」。本机模型根据每步结果选择获准的工具，保存报告前单独确认。
 
 **[Windows 本机任务预览 v2.9.0-preview.8](docs/v2/v2.9/project-tasks-preview.md)** · 首页点「填入示例」→「预览并执行」→「确认执行」，核对生成的清单后点「验收通过」。也可选文件生成资料覆盖报告、静态检查源码或对比两版生成补丁。全程无需画布或模型账号。

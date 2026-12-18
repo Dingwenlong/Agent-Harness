@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import type { WorkSurface, WorkAppearance } from "../shared"
+import {isProjectInput,projectGoal} from "../projectPlan"
 
 type Page = "text" | "review"
 const file = (name:Page) => join(__dirname, name+".html")
@@ -82,13 +83,13 @@ function allowed(method:string,p:any) {
   const keys=Object.keys(p).sort().join(",")
   if(["status","history","usage","back"].includes(method))return !Object.keys(p).length
   if(typeof p.id!=="string"||!/^[a-f0-9]{32}$/.test(p.id))return false
-  if(method==="stop"||method==="save")return keys==="id"
+  if(method==="stop"||method==="save"||method==="saveProject")return keys==="id"
   if(method==="review")return keys==="accept,id"&&typeof p.accept==="boolean"
   return method==="send"&&keys==="expected_config_revision,id,text"&&Number.isSafeInteger(p.expected_config_revision)
     &&p.expected_config_revision>0&&typeof p.text==="string"&&Buffer.byteLength(p.text)<=16384
 }
 
-type Surface = {owner:BrowserWindow; contents:WebContents; embedded:boolean; close:()=>void}
+type Surface = {owner:BrowserWindow; contents:WebContents; embedded:boolean; mode:WorkSurface|"window"; close:()=>void}
 
 export function textHost(call:(win:BrowserWindow,method:string,p:object)=>Promise<unknown>){
   let current:Surface|undefined
@@ -96,8 +97,11 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object)=>Promis
     const view=current
     if(!view||view.owner.isDestroyed()||!trusted(view.contents,"text",e)||typeof method!=="string"||!allowed(method,p))
       return {error:"ERR_INVALID_REQUEST"}
-    if(!view.embedded&&(method==="back"||method==="save"))return {error:"ERR_INVALID_REQUEST"}
-    if(["send","review","usage","save","back"].includes(method)&&
+    if(!view.embedded&&["back","save","saveProject"].includes(method))return {error:"ERR_INVALID_REQUEST"}
+    if(view.mode==="project"&&method==="save")return {error:"ERR_INVALID_REQUEST"}
+    if(method==="send"&&(view.mode==="project"?!projectGoal(p.text):isProjectInput(p.text)))
+      return {error:"ERR_INVALID_REQUEST"}
+    if(["send","review","usage","save","saveProject","back"].includes(method)&&
         (!view.owner.isVisible()||!view.owner.isFocused()||(view.embedded&&!view.contents.isFocused())))
       return {error:"ERR_POLICY_CHANGED"}
     if(method==="back"){view.close();return {}}
@@ -108,7 +112,7 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object)=>Promis
     if(current||parent.isDestroyed())return Promise.resolve(false)
     if(mode==="window"){
       const win=child(parent,"text")
-      const surface={owner:win,contents:win.webContents,embedded:false,close:()=>{if(!win.isDestroyed())win.destroy()}}
+      const surface:Surface={owner:win,contents:win.webContents,embedded:false,mode,close:()=>{if(!win.isDestroyed())win.destroy()}}
       current=surface
       return new Promise<boolean>(resolve=>{
         let loaded=false
@@ -144,7 +148,7 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object)=>Promis
         if(!parent.isDestroyed()&&!parent.webContents.isDestroyed())parent.webContents.focus()
         resolve(attached)
       }
-      const surface={owner:parent,contents:wc,embedded:true,close}
+      const surface={owner:parent,contents:wc,embedded:true,mode,close}
       current=surface
       parent.once("closed",close)
       wc.once("destroyed",close)

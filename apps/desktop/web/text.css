@@ -72,6 +72,10 @@ textarea{display:block;width:100%;resize:vertical;font-size:var(--reading,16px);
 .criteria + [role=alert]{margin-top:8px;font-size:13px}
 .example{font-size:13px;margin-top:16px;padding:7px 12px;color:var(--muted);border:1px solid var(--line);border-radius:18px;text-align:left}
 .example:disabled{visibility:hidden}
+.project-examples{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:16px 0}
+.project-examples small{padding:0 4px}
+.project-examples button{font-size:13px;padding:5px 12px;color:var(--accent);background:var(--tint);border-radius:18px}
+.box+[role=alert]{margin-top:8px;font-size:13px}
 .privacy{text-align:center;padding:12px 20px 20px}
 .result pre{font:var(--reading,16px)/1.8 "Segoe UI","Microsoft YaHei UI",sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 24px;unicode-bidi:plaintext}
 .result .question{background:var(--soft);padding:14px 18px;border-radius:14px;font-size:var(--reading,15px)}

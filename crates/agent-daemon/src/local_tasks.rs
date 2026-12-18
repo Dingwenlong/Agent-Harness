@@ -31,6 +31,15 @@ struct Draft {
     goal: String,
     sources: Vec<Source>,
 }
+// Only the trusted personal channel may hand an accepted, re-read answer to
+// the local ledger. No account label, credential or executable tool payload.
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct PlanCopy {
+    origin: String,
+    goal: String,
+    answer: String,
+}
 struct Output {
     output: String,
     filename: String,
@@ -50,6 +59,21 @@ enum Request {
     Preview { draft: Draft },
     #[serde(rename = "task.mode.submit")]
     Submit { draft: Draft, digest: String },
+    #[serde(rename = "plan.save")]
+    PlanSave { plan: PlanCopy },
+    #[serde(rename = "plan.preview")]
+    PlanPreview {
+        id: String,
+        space: String,
+        sources: Vec<Source>,
+    },
+    #[serde(rename = "plan.submit")]
+    PlanSubmit {
+        id: String,
+        space: String,
+        sources: Vec<Source>,
+        digest: String,
+    },
     #[serde(rename = "task.detail")]
     Detail { space: String, id: String },
     #[serde(rename = "task.review")]
@@ -86,6 +110,18 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
         Create { id, name } if hex(&id, 32) => db.create_space(&id, &name),
         Preview { draft } if valid(&draft) => db.preview(&draft),
         Submit { draft, digest } if valid(&draft) && hex(&digest, 64) => db.submit(&draft, &digest),
+        PlanSave { plan } => db.save_plan(plan),
+        PlanPreview { id, space, sources } if hex(&id, 32) && hex(&space, 32) => {
+            db.preview_plan(&space, &id, sources)
+        }
+        PlanSubmit {
+            id,
+            space,
+            sources,
+            digest,
+        } if hex(&id, 32) && hex(&space, 32) && hex(&digest, 64) => {
+            db.submit_plan(&space, &id, sources, &digest)
+        }
         Detail { space, id } if hex(&space, 32) && hex(&id, 32) => db.detail(&space, &id),
         Review {
             space,
@@ -139,6 +175,9 @@ mod tests {
             r#"{"op":"task.detail","id":"x","space":"y","board":9}"#,
             r#"{"op":"task.review","id":"x","space":"s","hash":"h","revision":1,"accept":true,"accept":false}"#,
             r#"{"op":"plan.connect"}"#,
+            r#"{"op":"plan.preview","space":"x","id":"y","sources":[],"action":"report"}"#,
+            r#"{"op":"plan.save","plan":{"origin":"x","goal":"x","answer":"x","accepted":true}}"#,
+            r#"{"op":"plan.submit","space":"x","id":"y","sources":[],"digest":"d","approved":true}"#,
         ] {
             assert!(serde_json::from_str::<Request>(s).is_err());
         }

@@ -2,11 +2,16 @@
 use super::*;
 use crate::local_tasks::Output;
 
-fn preview_digest(owner: &str, d: &Draft, prompt: &str) -> String {
-    digest(&("task_space_v1", owner, d, prompt, "local_only", 1))
+pub(super) fn preview_digest(owner: &str, d: &Draft, prompt: &str, plan: Option<&str>) -> String {
+    // Preserve the preview.8 digest exactly for ordinary tasks.
+    let binding = ("task_space_v1", owner, d, prompt, "local_only", 1);
+    match plan {
+        Some(reference) => digest(&(binding, reference)),
+        None => digest(&binding),
+    }
 }
 
-fn authorize(db: &Connection, owner: &str, d: &Draft) -> Result<()> {
+fn authorize(db: &Connection, owner: &str, d: &Draft, plan: Option<&str>) -> Result<()> {
     let valid: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM local_spaces
@@ -18,15 +23,24 @@ fn authorize(db: &Connection, owner: &str, d: &Draft) -> Result<()> {
     if !valid || session(owner, &d.space) != d.session {
         return Err(DENIED);
     }
+    if plan.is_none() && plans::reserved(db, owner, &d.id)? {
+        return Err(CONFLICT);
+    }
     Ok(())
 }
 
-fn source(owner: &str, d: &Draft) -> (String, Value) {
+fn source(owner: &str, d: &Draft, plan: Option<&str>) -> (String, Value) {
     let input = digest(&(owner, &d.space, &d.id, "input"));
     // All attached snapshots are embedded in the same immutable, versioned
     // human message. A text-only task still has one authoritative source.
-    let refs = json!([{"resource_ref":input,"space_id":d.space,"revision":1,"policy_revision":1}]);
-    (input, scope(owner, &d.space, refs))
+    let mut refs =
+        vec![json!({"resource_ref":input,"space_id":d.space,"revision":1,"policy_revision":1})];
+    if let Some(reference) = plan {
+        refs.push(
+            json!({"resource_ref":reference,"space_id":d.space,"revision":1,"policy_revision":1}),
+        );
+    }
+    (input, scope(owner, &d.space, Value::Array(refs)))
 }
 
 fn previous(db: &Connection, owner: &str, d: &Draft, expected: &str) -> Result<Option<Value>> {
@@ -55,56 +69,116 @@ fn evidence(task: &str, space: &str, reference: &str, hash: &str, report: &str) 
         "content_hash":hash,"report_hash":sha256(report.as_bytes())})
 }
 
-fn save(
+fn message(
+    db: &Connection,
+    owner: &str,
+    d: &Draft,
+    reference: &str,
+    role: &str,
+    body: Value,
+    local: &str,
+) -> Result<()> {
+    db.execute(
+        "INSERT INTO messages(owner_id,space_id,session_id,message_id,turn_id,ordinal,role,
+          body_json,privacy_mode,scope_json,operation_id,origin_device_id)
+         VALUES(?1,?2,?3,?4,?5,(SELECT coalesce(max(ordinal),0)+1 FROM messages
+          WHERE owner_id=?1 AND space_id=?2 AND session_id=?3),?6,?7,'local_only',?8,?4,?9)",
+        params![
+            owner,
+            d.space,
+            d.session,
+            reference,
+            d.id,
+            role,
+            body.to_string(),
+            local,
+            digest(&(owner, "device"))
+        ],
+    )
+    .map_err(db_error)?;
+    Ok(())
+}
+
+pub(super) fn prepare(
     db: &Connection,
     owner: &str,
     d: &Draft,
     prompt: &str,
     expected: &str,
+    plan: Option<&str>,
+) -> Result<()> {
+    authorize(db, owner, d, plan)?;
+    let (input, scope) = source(owner, d, plan);
+    let acceptance = json!({"revision":1,"scope":scope,"criteria":[{"criterion_id":"review",
+        "required":true,"kind":"human","scope":scope,"rule":{"prompt":prompt}}]});
+    let mut grant = json!({"input":input,"action":d.action,"task_mode":d.mode,"space_revision":d.revision,
+        "profile_revision":1,"policy_revision":1});
+    if let Some(reference) = plan {
+        grant["plan_ref"] = json!(reference);
+    }
+    let budget =
+        json!({"version":"task_space_v1","attempts":{},"max_model_attempts":0,"network":false});
+    let local = scope.to_string();
+    message(db, owner, d, &input, "human", json!(d), &local)?;
+    db.execute(
+        "INSERT INTO tasks(owner_id,space_id,task_id,session_id,root_space_id,root_task_id,
+         submit_hash,goal,grant_json,state,acceptance_json,budget_json,privacy_mode,scope_json)
+         VALUES(?1,?2,?3,?4,?2,?3,?5,?6,?7,'running',?8,?9,'local_only',?10)",
+        params![
+            owner,
+            d.space,
+            d.id,
+            d.session,
+            expected,
+            d.goal,
+            grant.to_string(),
+            acceptance.to_string(),
+            budget.to_string(),
+            local
+        ],
+    )
+    .map_err(db_error)?;
+    Ok(())
+}
+
+pub(super) fn finish(
+    db: &Connection,
+    owner: &str,
+    d: &Draft,
+    expected: &str,
+    plan: Option<&str>,
     out: Output,
 ) -> Result<()> {
-    let (input, scope) = source(owner, d);
+    authorize(db, owner, d, plan)?;
+    let local = source(owner, d, plan).1.to_string();
     let hash = sha256(out.output.as_bytes());
     let output = digest(&(owner, &d.space, &d.id, "output"));
     let evidence = json!([evidence(&d.id, &d.space, &output, &hash, &out.evidence)]);
     let candidate = json!({"filename":out.filename,"output":out.output,"evidence":out.evidence});
-    let acceptance = json!({"revision":1,"scope":scope,"criteria":[{"criterion_id":"review",
-        "required":true,"kind":"human","scope":scope,"rule":{"prompt":prompt}}]});
-    let grant = json!({"input":input,"action":d.action,"task_mode":d.mode,"space_revision":d.revision,
-        "profile_revision":1,"policy_revision":1,"candidate_digest":digest(&candidate)});
-    let budget =
-        json!({"version":"task_space_v1","attempts":{},"max_model_attempts":0,"network":false});
-    let local = scope.to_string();
-    for (reference, role, body) in [
-        (&input, "human", json!(d)),
-        (&output, "assistant", candidate),
-    ] {
-        db.execute(
-            "INSERT INTO messages(owner_id,space_id,session_id,message_id,turn_id,ordinal,role,
-              body_json,privacy_mode,scope_json,operation_id,origin_device_id)
-             VALUES(?1,?2,?3,?4,?5,(SELECT coalesce(max(ordinal),0)+1 FROM messages
-              WHERE owner_id=?1 AND space_id=?2 AND session_id=?3),?6,?7,'local_only',?8,?4,?9)",
+    let candidate_digest = digest(&candidate);
+    message(db, owner, d, &output, "assistant", candidate, &local)?;
+    if db
+        .execute(
+            "UPDATE tasks SET state='completed',result_ref=?1,evidence_json=?2,
+           grant_json=json_set(grant_json,'$.candidate_digest',?3)
+         WHERE owner_id=?4 AND space_id=?5 AND task_id=?6 AND submit_hash=?7
+           AND state='running' AND revision=1 AND scope_json=?8",
             params![
+                output,
+                evidence.to_string(),
+                candidate_digest,
                 owner,
                 d.space,
-                d.session,
-                reference,
                 d.id,
-                role,
-                body.to_string(),
-                local,
-                digest(&(owner, "device"))
+                expected,
+                local
             ],
         )
-        .map_err(db_error)?;
+        .map_err(db_error)?
+        != 1
+    {
+        return Err(STALE);
     }
-    db.execute(
-        "INSERT INTO tasks(owner_id,space_id,task_id,session_id,root_space_id,root_task_id,
-         submit_hash,goal,grant_json,state,result_ref,acceptance_json,evidence_json,budget_json,privacy_mode,scope_json)
-         VALUES(?1,?2,?3,?4,?2,?3,?5,?6,?7,'completed',?8,?9,?10,?11,'local_only',?12)",
-        params![owner,d.space,d.id,d.session,expected,d.goal,grant.to_string(),output,
-            acceptance.to_string(),evidence.to_string(),budget.to_string(),local]
-    ).map_err(db_error)?;
     db.execute(
         "INSERT INTO deliverables(owner_id,space_id,task_id,deliverable_id,version,resource_ref,
           sha256,state,privacy_mode,scope_json) VALUES(?1,?2,?3,?4,1,?4,?5,'ready','local_only',?6)",
@@ -126,11 +200,11 @@ fn parse(text: &str) -> Result<Value> {
 
 // Re-read the authoritative versions for display and acceptance. Never use a
 // filename, bytes, title or verdict supplied by the renderer as evidence.
-fn read(db: &Connection, owner: &str, space: &str, id: &str) -> Result<Value> {
+pub(super) fn read(db: &Connection, owner: &str, space: &str, id: &str) -> Result<Value> {
     let mut q = db
         .prepare(
             "SELECT summary,draft,candidate,criterion,submit_hash,scope_json,evidence_json,
-        json_extract(grant_json,'$.candidate_digest') FROM local_entries
+        json_extract(grant_json,'$.candidate_digest'),json_extract(grant_json,'$.plan_ref') FROM local_entries
         WHERE owner_id=? AND space_id=? AND task_id=?",
         )
         .map_err(db_error)?;
@@ -144,20 +218,25 @@ fn read(db: &Connection, owner: &str, space: &str, id: &str) -> Result<Value> {
     let hash = sha256(candidate["output"].as_str().ok_or(DENIED)?.as_bytes());
     let report = candidate["evidence"].as_str().ok_or(DENIED)?;
     let reference = digest(&(owner, space, id, "output"));
+    let plan_ref = row.get::<_, Option<String>>(8).map_err(db_error)?;
+    let plan = plan_ref.as_deref();
     if d.id != id
         || d.space != space
         || result["goal"] != d.goal
         || result["mode"] != d.mode
         || result["action"] != d.action
         || result["hash"] != hash
-        || field(4)? != preview_digest(owner, &d, &prompt)
-        || field(5)? != source(owner, &d).1.to_string()
+        || field(4)? != preview_digest(owner, &d, &prompt, plan)
+        || field(5)? != source(owner, &d, plan).1.to_string()
         || parse(&field(6)?)?[0] != evidence(id, space, &reference, &hash, report)
         || field(7)? != digest(&candidate)
     {
         return Err(DENIED);
     }
-    authorize(db, owner, &d)?;
+    authorize(db, owner, &d, plan)?;
+    if let Some(key) = plan {
+        result["plan"] = plans::for_detail(db, owner, &d, key)?;
+    }
     let sources: Vec<_> = d
         .sources
         .iter()
@@ -174,15 +253,15 @@ fn read(db: &Connection, owner: &str, space: &str, id: &str) -> Result<Value> {
 impl Store {
     pub(in crate::local_tasks) fn preview(&self, d: &Draft) -> Result<Value> {
         let prompt = criterion(d)?;
-        authorize(&self.db, &self.owner, d)?;
-        Ok(json!({"digest":preview_digest(&self.owner,d,&prompt),"criterion":prompt}))
+        authorize(&self.db, &self.owner, d, None)?;
+        Ok(json!({"digest":preview_digest(&self.owner,d,&prompt,None),"criterion":prompt}))
     }
 
     pub(in crate::local_tasks) fn submit(&mut self, d: &Draft, expected: &str) -> Result<Value> {
         let owner = &self.owner;
         let prompt = criterion(d)?;
-        authorize(&self.db, owner, d)?;
-        let binding = preview_digest(owner, d, &prompt);
+        authorize(&self.db, owner, d, None)?;
+        let binding = preview_digest(owner, d, &prompt, None);
         if let Some(old) = previous(&self.db, owner, d, &binding)? {
             return if expected == binding {
                 Ok(old)
@@ -200,11 +279,12 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
-        authorize(&tx, owner, d)?;
+        authorize(&tx, owner, d, None)?;
         if let Some(old) = previous(&tx, owner, d, expected)? {
             return Ok(old);
         }
-        save(&tx, owner, d, &prompt, expected, out)?;
+        prepare(&tx, owner, d, &prompt, expected, None)?;
+        finish(&tx, owner, d, expected, None, out)?;
         let result = read(&tx, owner, &d.space, &d.id)?;
         tx.commit().map_err(db_error)?;
         Ok(result)

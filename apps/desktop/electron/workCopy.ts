@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import type { Snapshot } from "../shared"
 import { isPlanningInput, parseWorkPlan, type WorkPlan } from "../workPlan"
+import {isProjectInput} from "../projectPlan"
 
 export type WorkspaceSend = <T>(command:unknown)=>Promise<T>
 type Receipt = {text?:string; id:string; status:string; outcome:string; answer:string|null}
@@ -28,6 +29,7 @@ export async function copyWorkAnswer(
     return {answer:row.answer, text:row.text}
   }
   const {answer,text}=await read()
+  if(text&&isProjectInput(text))throw stale
   const plan=text&&isPlanningInput(text)?parseWorkPlan(answer,text):undefined
   const digest=hash(answer)
   const name="ChatGPT 回答 "+hash("centaurus-work-copy:"+id).slice(0,16)+".txt"

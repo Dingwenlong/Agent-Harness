@@ -404,7 +404,7 @@ function Chief({
 }
 
 function Studio({entry,leave,appearance}:{
-  entry:StudioEntry;leave:()=>void;appearance:ReturnType<typeof useAppearance>
+  entry:StudioEntry;leave:(plan?:string)=>void;appearance:ReturnType<typeof useAppearance>
 }) {
   const [data, update] = useState<Snapshot>()
   const [view, setView] = useState<Page>(entry.page)
@@ -966,12 +966,22 @@ function Studio({entry,leave,appearance}:{
   }
   // Opening a personal surface carries no draft, selection or knowledge.
   // A locally saved proposal is untrusted until separate native approval.
+  const leaveStudio = async (plan?:string)=>{
+    if(project)await api.indexClose(project.session)
+    if(inbox)await api.inboxAction(inbox.session,"close")
+    leave(plan)
+  }
   const openWork = (surface:WorkSurface) => safely(async()=>{
     setPersonalView(surface)
     try{
       const result=await api.openWork(surface)
       if(result.status==="setup"){setSettings("personal");return}
       if(result.status!=="closed"){notify("无法打开 ChatGPT 任务，请回到当前窗口后重试。");return}
+      if(result.projectPlan){
+        if(working)notify("计划已保存。本机任务结束后，返回项目任务即可查看。")
+        else await leaveStudio(result.projectPlan)
+        return
+      }
       if(result.asset!==undefined){
         const fresh=await commit({op:"state"})
         const asset=fresh.assets.find(a=>a.id===result.asset&&a.mime==="text/plain"&&a.origin==="import")
@@ -1068,11 +1078,7 @@ function Studio({entry,leave,appearance}:{
     <div className="shell" inert={!!personalView}>
       <nav id="left-navigation" data-left-rail="" inert={modalOpen || (!!settings && busy)} aria-label="主菜单">
         <button className="project-return" disabled={busy||!!working||!!personalView}
-          onClick={()=>safely(async()=>{
-            if(project)await api.indexClose(project.session)
-            if(inbox)await api.inboxAction(inbox.session,"close")
-            leave()
-          })}><ChevronRight size={15}/>返回项目任务</button>
+          onClick={()=>safely(()=>leaveStudio())}><ChevronRight size={15}/>返回项目任务</button>
         <Rail view={currentPage} rows={rows} boards={boards} board={board} busy={busy}
           detail={detailKey} pending={pending} candidates={atoms.filter(a=>a.state==="candidate").length}
           go={go} open={openRow} create={()=>openDialog("new")} switchBoard={changeBoard}/>

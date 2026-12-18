@@ -3,7 +3,7 @@ import {
   ArrowLeft, ArrowRight, ArrowUpDown, BriefcaseBusiness, Check, CheckCircle2,
   ChevronDown, ChevronRight, ClipboardCheck, CodeXml, Download,
   FileText, Folder, FolderPlus, LayoutDashboard, ListChecks,
-  PanelsTopLeft, Paperclip, Plus, Settings, ShieldCheck, SquarePen, UserRound, X,
+  PanelsTopLeft, Paperclip, Plus, Settings, ShieldCheck, Sparkles, SquarePen, UserRound, X,
 } from "lucide-react"
 import {localLabels, type ProjectState, type TaskDetail, type TaskRow,
   type LocalAction, type ProjectSource} from "../projectTasks"
@@ -12,10 +12,11 @@ import {DesktopFrame,RailSplitter} from "./shell"
 import {Mark,Sheet,type Page} from "./centaurus"
 import {SettingsPage} from "./settings"
 import {useAppearance} from "./appearancePanel"
+import {PlanEvidence,ProjectPlanView} from "./projectPlanView"
 import "./projectDesk.css"
 
 export type StudioEntry={page:Page; saved?:Extract<WorkExit,{status:"closed"}>}
-type Props={studio:(entry:StudioEntry,leave:()=>void,appearance:ReturnType<typeof useAppearance>)=>React.ReactNode}
+type Props={studio:(entry:StudioEntry,leave:(plan?:string)=>void,appearance:ReturnType<typeof useAppearance>)=>React.ReactNode}
 type Draft={goal:string;sources:ProjectSource[];ticket?:string}
 const api=window.harness.projects
 const labels={pending:"待验收",accepted:"已验收",rejected:"未采用"}
@@ -65,6 +66,7 @@ function Delivery({task,project,back,review,save}:{
       <h3>执行证据</h3><p>{task.evidence}</p>
       <h3>输入快照 · v1</h3>
       <details><summary>任务目标</summary><pre>{task.goal}</pre></details>
+      {task.plan&&<PlanEvidence plan={task.plan}/>}
       {task.sources.map((s,i)=><details key={i}>
         <summary>{i+1}. {s.name}</summary><code>{s.hash}</code><pre>{s.text}</pre>
       </details>)}
@@ -78,7 +80,8 @@ export function ProjectDesk({studio}:Props){
   const [legacy,setLegacy]=useState<StudioEntry>()
   const [data,setData]=useState<ProjectState>()
   const [active,choose]=useState("")
-  const [page,navigate]=useState<"home"|"tasks"|"detail">("home")
+  const [page,navigate]=useState<"home"|"tasks"|"detail"|"plan">("home")
+  const [planId,viewPlan]=useState("")
   const [settings,configure]=useState<"main"|"personal">()
   const [sheet,show]=useState<"name"|"switch"|"find">()
   const [filter,filterBy]=useState<"all"|"pending"|"accepted"|"rejected">("all")
@@ -101,6 +104,9 @@ export function ProjectDesk({studio}:Props){
   const draft=drafts[draftKey]??empty
   const edit=(change:Partial<Draft>)=>setDrafts(prev=>({...prev,[draftKey]:{...draft,ticket:undefined,...change}}))
   const tasks=data?.tasks??[]
+  const plans=data?.plans??[]
+  const saved=plans.filter(p=>!p.delivered)
+  const currentPlan=plans.find(p=>p.id===planId&&p.space===id)
   const here=tasks.filter(t=>t.space===id)
   const projectName=(key:string)=>data?.spaces.find(p=>p.id===key)?.name??""
   const setAction=(a:LocalAction)=>{fail("");setTypes(prev=>({...prev,[id]:a}));textarea.current?.focus()}
@@ -133,7 +139,21 @@ export function ProjectDesk({studio}:Props){
     window.addEventListener("keydown",hotkey)
     return ()=>window.removeEventListener("keydown",hotkey)
   })
-  if(legacy)return studio(legacy,()=>{setLegacy(undefined);void run(refresh)},appearance)
+  function delivered(task:TaskDetail){
+    choose(task.space);inspect(task);go("detail")
+  }
+  async function resume(key:string){
+    const state=await api.list()
+    setData(state)
+    const plan=state.plans.find(p=>p.id===key&&p.space===state.home)
+    if(!plan)throw Error("计划不可用，请在个人项目核对记录。")
+    if(plan.delivered){delivered(await api.detail({space:plan.space,id:plan.id}));return}
+    choose(plan.space);viewPlan(key);go("plan")
+  }
+  if(legacy)return studio(legacy,key=>{
+    setLegacy(undefined)
+    void run(()=>key?resume(key):refresh())
+  },appearance)
 
   const enter=(page:Page)=>{configure(undefined);show(undefined);setLegacy({page})}
   const openPersonal=(surface:WorkSurface)=>run(async()=>{
@@ -142,12 +162,12 @@ export function ProjectDesk({studio}:Props){
       const result=await window.harness.openWork(surface)
       if(result.status==="setup")configure("personal")
       else if(result.status!=="closed")fail("无法打开 ChatGPT 任务，请回到当前窗口后重试。")
+      else if(result.projectPlan)await resume(result.projectPlan)
       else if(result.asset!==undefined)setLegacy({page:"library",saved:result})
     }finally{setPersonal(false)}
   })
   const open=(task:TaskRow)=>run(async()=>{
-    const t=await api.detail(refOf(task))
-    choose(t.space);inspect(t);go("detail")
+    delivered(await api.detail(refOf(task)))
   })
   const create=()=>run(async()=>{
     const state=await api.create(name.trim())
@@ -188,12 +208,19 @@ export function ProjectDesk({studio}:Props){
       <time>{time(row.created)}</time>
     </button>)
   const filtered=tasks.filter(t=>filter==="all"||t.outcome===filter)
+  const planRows=(items:typeof saved)=>items.map(p=>
+    <button className="ct-line project-row project-plan-row" key={p.id} onClick={()=>run(()=>resume(p.id))}>
+      <span className="ct-glyph"><Sparkles/></span>
+      <span className="ct-cut">{p.title}</span><small className="ct-cut">{localLabels[p.action]} · 个人项目</small>
+      <span className="grow"/><span className="ct-status pending">{p.blocked?"执行受阻":"待执行"}</span><ChevronRight size={15}/>
+    </button>)
   const pending=tasks.filter(t=>t.outcome==="pending").length
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
   const matches=(value:string)=>value.toLowerCase().includes(query.trim().toLowerCase())
   const results=tasks.filter(t=>matches(titleOf(t))||matches(projectName(t.space))||matches(labels[t.outcome]))
+  const planResults=saved.filter(p=>matches(p.title)||matches(p.goal)||matches(localLabels[p.action]))
   const spaces=data?.spaces.filter(s=>matches(s.name))??[]
-  const pageTitle=settings?"设置":page==="home"?"新建任务":page==="tasks"?"任务中心":"任务详情"
+  const pageTitle=settings?"设置":page==="home"?"新建任务":page==="tasks"?"任务中心":page==="plan"?"已保存的计划":"任务详情"
   return <DesktopFrame find={find} blocked={busy||!!sheet}>
     <div className="shell project-shell" inert={personal}>
       <nav id="left-navigation" data-left-rail="" inert={busy} aria-label="主菜单">
@@ -231,6 +258,11 @@ export function ProjectDesk({studio}:Props){
             {page==="home"&&<section className="ct-start">
               <div className="ct-home">
                 <div className="ct-hero"><Mark/><h1>今天想完成什么？</h1></div>
+                {id===data?.home&&<button className="project-planner" aria-label="ChatGPT 规划" onClick={()=>openPersonal("project")}>
+                  <Sparkles size={19}/><strong>ChatGPT 规划</strong>
+                  <span>单独输入目标，AI 拆解步骤或选择本机工具</span>
+                  <ArrowRight size={17}/>
+                </button>}
                 <div className="ct-composer">
                   <div className="row">
                     <div className="ct-switch">{["Work","Coding"].map((m,i)=><button key={m} aria-pressed={work===(i===0)}
@@ -255,7 +287,7 @@ export function ProjectDesk({studio}:Props){
                     </button>
                     {max>0&&<button aria-label="添加文件" disabled={draft.sources.length>=max} onClick={add}><Paperclip size={15}/>添加文件</button>}
                     <span className="grow"/>
-                    {work&&id===data?.home&&<button className="ct-chat" title="独立输入，逐次确认。不会带入本机项目内容。" onClick={()=>openPersonal("work")}>ChatGPT<ChevronRight size={14}/></button>}
+                    {work&&id===data?.home&&<button className="ct-chat" aria-label="ChatGPT" title="独立文本任务，不带入本机项目内容" onClick={()=>openPersonal("work")}>ChatGPT 文本<ChevronRight size={14}/></button>}
                     <button className="primary project-send" title="Ctrl + Enter" disabled={blocked} onClick={submit}>预览并执行<ArrowRight size={16}/></button>
                   </div>
                 </div>
@@ -266,6 +298,9 @@ export function ProjectDesk({studio}:Props){
                   {!!draft.goal&&<span role={Array.from(draft.goal).length>500?"alert":undefined}>{[...draft.goal].length} / 500</span>}
                 </div>
                 <div className="ct-resume">
+                  {id===data?.home&&!!saved.length&&<div className="project-waiting">
+                    <h3>已保存的计划</h3>{planRows(saved.slice(0,3))}
+                  </div>}
                   <div className="row spread"><h3 className="ct-cut">{project.name} · 最近任务</h3>
                     <button className="ct-minor" onClick={()=>go("tasks")}>全部任务<ChevronRight size={14}/></button></div>
                   {rows(here.slice(0,5))}
@@ -278,9 +313,12 @@ export function ProjectDesk({studio}:Props){
               <div className="filters">{(["all","pending","accepted","rejected"] as const).map(f=>
                 <button key={f} className={filter===f?"active":""} onClick={()=>filterBy(f)}>{f==="all"?"全部项目":labels[f]}</button>
               )}</div>
+              {filter==="all"&&planRows(saved)}
               {rows(filtered)}
-              {!filtered.length&&<div className="project-empty"><ClipboardCheck size={20}/>暂无符合条件的任务</div>}
+              {!filtered.length&&(filter!=="all"||!saved.length)&&<div className="project-empty"><ClipboardCheck size={20}/>暂无符合条件的任务</div>}
             </div></section>}
+            {page==="plan"&&currentPlan&&<ProjectPlanView key={currentPlan.id} plan={currentPlan}
+              back={()=>go("tasks")} run={run} refresh={refresh} delivered={delivered}/>}
             {page==="detail"&&detail&&<Delivery task={detail} project={projectName(detail.space)} review={review} save={save} back={()=>go("tasks")}/>}
           </div>}
       </main>
@@ -298,14 +336,16 @@ export function ProjectDesk({studio}:Props){
         onChange={e=>search(e.target.value)} onKeyDown={e=>{
           if(e.key==="Enter"&&!e.nativeEvent.isComposing){
             if(sheet==="find"&&results.length)void open(results[0])
+            else if(sheet==="find"&&planResults.length)void run(()=>resume(planResults[0].id))
             else if(spaces.length)switchTo(spaces[0].id)
           }
         }}/>
       {alert}
       {sheet==="find"&&rows(results)}
+      {sheet==="find"&&planRows(planResults)}
       {spaces.map(s=><button className="ct-option" key={s.id} onClick={()=>switchTo(s.id)}>
         <Folder size={16}/><span className="ct-cut">{s.name}</span><span className="grow"/>{id===s.id&&<Check size={16}/>}</button>)}
-      {!spaces.length&&(sheet==="switch"||!results.length)&&<p>没有匹配的结果</p>}
+      {!spaces.length&&(sheet==="switch"||!results.length&&!planResults.length)&&<p>没有匹配的结果</p>}
     </Sheet>}
   </DesktopFrame>
 }

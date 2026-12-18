@@ -372,6 +372,42 @@ pub(super) fn history(db: &mut Connection, s: &Scope) -> Result<Vec<Value>> {
     Ok(out)
 }
 
+/// For the main process only. A copy identifies its original root even after
+/// reconnecting. Never release the personal owner, session or account label.
+pub(super) fn project_copy(db: &mut Connection, s: &Scope, id: &str) -> Result<Value> {
+    let tx = db.transaction().map_err(storage)?;
+    if version(&tx)? != 5 {
+        return Err(DENIED);
+    }
+    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
+    let record = record::read(&tx, &h, id)?;
+    let row = record.entry;
+    if row["status"] != "completed" || row["outcome"] != "accepted" {
+        return Err(DENIED);
+    }
+    let verified: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks t JOIN personal_text p
+               USING(owner_id,space_id,task_id,session_id)
+             WHERE t.owner_id=?1 AND t.space_id=?2 AND t.task_id=?3
+               AND p.projection_version=1 AND p.session_id=(
+                 SELECT session_id FROM personal_home WHERE owner_id=?1 AND space_id=?2)
+               AND t.acceptance_revision=1 AND t.evaluation_revision=1
+               AND json_extract(t.evaluation_json,'$.task_id')=?3
+               AND json_extract(t.evaluation_json,'$.outcome')='accepted'
+               AND json_extract(t.evaluation_json,'$.checks[0].passed')=1
+               AND json_extract(t.evaluation_json,'$.evidence_digest')=?4)",
+            params![h.owner, h.space, id, digest(&record.evidence)],
+            |r| r.get(0),
+        )
+        .map_err(storage)?;
+    if !verified {
+        return Err(DENIED);
+    }
+    let origin = digest(&json!(["personal_project_v1", h.owner, h.space, id]));
+    Ok(json!({"origin":origin,"text":row["text"],"answer":row["answer"]}))
+}
+
 pub(super) fn review(db: &mut Connection, s: &Scope, id: &str, accept: bool) -> Result<()> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)

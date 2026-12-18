@@ -1,0 +1,302 @@
+//! A saved answer has one identity for its lifetime, including after rejection.
+//! Its fixed operation id reserves the future local task key. The immutable
+//! plan message id additionally commits to the exact accepted version.
+use super::*;
+use crate::local_tasks::{
+    execute::{planned_criterion, produce_planned, ToolPlan},
+    PlanCopy, Source,
+};
+
+const BLOCKED: &str = "ERR_PLAN_BLOCKED";
+
+pub(super) fn reserved(db: &Connection, owner: &str, id: &str) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE owner_id=? AND operation_id='plan:'||?)",
+        params![owner, id],
+        |r| r.get(0),
+    )
+    .map_err(db_error)
+}
+
+struct Plan {
+    id: String,
+    space: String,
+    reference: String,
+    copy: PlanCopy,
+    tool: ToolPlan,
+    state: Option<String>,
+    submitted: Option<String>,
+}
+
+impl Plan {
+    fn new(owner: &str, space: &str, copy: PlanCopy) -> Result<Self> {
+        let tool = ToolPlan::parse(&copy)?;
+        let id = digest(&("plan_v1", owner, space, &copy.origin))[..32].to_owned();
+        let reference = digest(&("plan_v1", owner, space, &id, &copy, 1));
+        Ok(Self {
+            id,
+            space: space.to_owned(),
+            reference,
+            copy,
+            tool,
+            state: None,
+            submitted: None,
+        })
+    }
+
+    fn row(&self) -> Value {
+        let delivered = self.state.as_deref() == Some("completed");
+        let mut row = json!({"id":self.id,"space":self.space,"goal":self.copy.goal,
+            "answer":self.copy.answer,"action":self.tool.action,"title":self.tool.title,
+            "hash":sha256(self.copy.answer.as_bytes()),"delivered":delivered});
+        if self.state.is_some() && !delivered {
+            row["blocked"] = json!(true);
+        }
+        row
+    }
+
+    fn draft(&self, owner: &str, sources: Vec<Source>) -> Draft {
+        let mode = match self.tool.action.as_str() {
+            "checklist" | "report" => "work",
+            _ => "coding",
+        };
+        Draft {
+            id: self.id.clone(),
+            space: self.space.clone(),
+            session: session(owner, &self.space),
+            revision: 1,
+            mode: mode.to_owned(),
+            action: self.tool.action.clone(),
+            goal: self.copy.goal.clone(),
+            sources,
+        }
+    }
+
+    fn binding(&self, owner: &str, draft: &Draft) -> Result<(String, String)> {
+        let prompt = planned_criterion(draft, Some(&self.tool))?;
+        let expected = record::preview_digest(owner, draft, &prompt, Some(&self.reference));
+        Ok((prompt, expected))
+    }
+}
+
+fn load(db: &Connection, owner: &str, space: &str, id: Option<&str>) -> Result<Vec<Plan>> {
+    // A pending intent is deliberately distinct from a newly saved answer.
+    // Missing or invalid grants never turn an existing task into a fresh intent.
+    let mut stmt = db
+        .prepare(
+            "SELECT m.message_id,m.turn_id,m.operation_id,json_extract(m.body_json,'$.origin'),
+                json_extract(m.body_json,'$.goal'),m.plan_json,t.state,t.submit_hash,
+                json_extract(t.grant_json,'$.plan_ref')
+         FROM messages m LEFT JOIN tasks t
+           ON t.owner_id=m.owner_id AND t.space_id=m.space_id AND t.task_id=m.turn_id
+         WHERE m.owner_id=?1 AND m.space_id=?2 AND m.session_id=?3 AND m.scope_json=?4
+           AND m.privacy_mode='local_only' AND m.role='assistant' AND m.revision=1
+           AND m.deleted_at_ms IS NULL AND m.operation_id GLOB 'plan:*'
+           AND (?5 IS NULL OR m.operation_id='plan:'||?5) ORDER BY m.ordinal DESC",
+        )
+        .map_err(db_error)?;
+    let mut rows = stmt
+        .query(params![
+            owner,
+            space,
+            session(owner, space),
+            scope(owner, space, json!([])).to_string(),
+            id
+        ])
+        .map_err(db_error)?;
+    let mut entries = Vec::new();
+    while let Some(row) = rows.next().map_err(db_error)? {
+        let field = |i: usize| row.get::<_, String>(i).map_err(|_| DENIED);
+        let copy = PlanCopy {
+            origin: field(3)?,
+            goal: field(4)?,
+            answer: field(5)?,
+        };
+        let mut plan = Plan::new(owner, space, copy).map_err(|_| DENIED)?;
+        plan.state = row.get(6).map_err(db_error)?;
+        plan.submitted = row.get(7).map_err(db_error)?;
+        if field(0)? != plan.reference
+            || field(1)? != plan.id
+            || field(2)? != format!("plan:{}", plan.id)
+            || (plan.state.is_some() && (plan.submitted.is_none() || field(8)? != plan.reference))
+        {
+            return Err(DENIED);
+        }
+        entries.push(plan)
+    }
+    Ok(entries)
+}
+
+pub(super) fn list(db: &Connection, owner: &str, space: &str) -> Result<Vec<Value>> {
+    Ok(load(db, owner, space, None)?
+        .into_iter()
+        .map(|p| p.row())
+        .collect())
+}
+
+fn get(db: &Connection, owner: &str, space: &str, id: &str) -> Result<Plan> {
+    if home(db, owner)? != space {
+        return Err(DENIED);
+    }
+    load(db, owner, space, Some(id))?.pop().ok_or(DENIED)
+}
+
+pub(super) fn for_detail(db: &Connection, owner: &str, d: &Draft, key: &str) -> Result<Value> {
+    let p = get(db, owner, &d.space, &d.id)?;
+    if p.reference != key
+        || p.copy.goal != d.goal
+        || p.tool.action != d.action
+        || p.state.as_deref() != Some("completed")
+    {
+        return Err(DENIED);
+    }
+    Ok(p.row())
+}
+
+impl Store {
+    pub(in crate::local_tasks) fn save_plan(&mut self, copy: PlanCopy) -> Result<Value> {
+        let owner = &self.owner;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        let space = home(&tx, owner)?;
+        let plan = Plan::new(owner, &space, copy)?;
+        if reserved(&tx, owner, &plan.id)? {
+            let old = get(&tx, owner, &space, &plan.id)?;
+            return if old.copy == plan.copy {
+                Ok(old.row())
+            } else {
+                Err(CONFLICT)
+            };
+        }
+        let occupied: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE owner_id=? AND task_id=?)",
+                params![owner, plan.id],
+                |r| r.get(0),
+            )
+            .map_err(db_error)?;
+        if occupied {
+            return Err(CONFLICT);
+        }
+        let body = json!({"goal":plan.copy.goal,"origin":plan.copy.origin});
+        tx.execute(
+            "INSERT INTO messages(owner_id,space_id,session_id,message_id,turn_id,ordinal,role,
+               body_json,plan_json,privacy_mode,scope_json,operation_id,origin_device_id)
+             VALUES(?1,?2,?3,?4,?5,(SELECT coalesce(max(ordinal),0)+1 FROM messages
+               WHERE owner_id=?1 AND space_id=?2 AND session_id=?3),'assistant',?6,?7,'local_only',?8,'plan:'||?5,?9)",
+            params![owner,space,session(owner,&space),plan.reference,plan.id,body.to_string(),
+                plan.copy.answer,scope(owner,&space,json!([])).to_string(),digest(&(owner,"device"))]
+        ).map_err(db_error)?;
+        event(
+            &tx,
+            owner,
+            &space,
+            None,
+            "plan.saved",
+            json!({"plan_id":plan.id,"revision":1}),
+        )?;
+        let saved = get(&tx, owner, &space, &plan.id)?.row();
+        tx.commit().map_err(db_error)?;
+        Ok(saved)
+    }
+
+    pub(in crate::local_tasks) fn preview_plan(
+        &self,
+        space: &str,
+        id: &str,
+        sources: Vec<Source>,
+    ) -> Result<Value> {
+        let tx = self.db.unchecked_transaction().map_err(db_error)?;
+        let plan = get(&tx, &self.owner, space, id)?;
+        match plan.state.as_deref() {
+            Some("completed") => return Err(CONFLICT),
+            Some(_) => return Err(BLOCKED),
+            None => (),
+        }
+        let d = plan.draft(&self.owner, sources);
+        let (prompt, binding) = plan.binding(&self.owner, &d)?;
+        tx.commit().map_err(db_error)?;
+        Ok(json!({"digest":binding,"criterion":prompt}))
+    }
+
+    pub(in crate::local_tasks) fn submit_plan(
+        &mut self,
+        space: &str,
+        id: &str,
+        sources: Vec<Source>,
+        expected: &str,
+    ) -> Result<Value> {
+        let owner = &self.owner;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        let plan = get(&tx, owner, space, id)?;
+        let d = plan.draft(owner, sources);
+        let (prompt, binding) = plan.binding(owner, &d)?;
+        if let Some(prior) = &plan.submitted {
+            if prior != expected || prior != &binding {
+                return Err(CONFLICT);
+            }
+            return if plan.state.as_deref() == Some("completed") {
+                record::read(&tx, owner, space, id)
+            } else {
+                Err(BLOCKED)
+            };
+        }
+        if expected != binding {
+            return Err(STALE);
+        }
+        record::prepare(&tx, owner, &d, &prompt, expected, Some(&plan.reference))?;
+        event(
+            &tx,
+            owner,
+            space,
+            Some(id),
+            "plan.authorized",
+            json!({"task_id":id,"revision":1}),
+        )?;
+        tx.commit().map_err(db_error)?;
+
+        // The operation is now consumed. Never redispatch after a crash or
+        // lost reply, even if no deliverable is visible on the next open.
+        let output = produce_planned(&d, Some(&plan.tool));
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        let current = get(&tx, owner, space, id)?;
+        if current.reference != plan.reference
+            || current.state.as_deref() != Some("running")
+            || current.submitted.as_deref() != Some(expected)
+        {
+            return Err(DENIED);
+        }
+        let out = match output {
+            Ok(value) => value,
+            Err(error) => {
+                tx.execute(
+                    "UPDATE tasks SET state='failed' WHERE owner_id=? AND space_id=? AND task_id=?",
+                    params![owner, space, id],
+                )
+                .map_err(db_error)?;
+                event(
+                    &tx,
+                    owner,
+                    space,
+                    Some(id),
+                    "plan.failed",
+                    json!({"task_id":id,"error":error}),
+                )?;
+                tx.commit().map_err(db_error)?;
+                return Err(error);
+            }
+        };
+        record::finish(&tx, owner, &d, expected, Some(&plan.reference), out)?;
+        let result = record::read(&tx, owner, space, id)?;
+        tx.commit().map_err(db_error)?;
+        Ok(result)
+    }
+}

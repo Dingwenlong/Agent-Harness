@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from "react"
 import {createRoot} from "react-dom/client"
 import {parseWorkPlan,planningGoal,planningInput,type WorkPlan} from "../workPlan"
+import {isProjectInput,parseProjectPlan,projectGoal,projectInput,type ProjectPlan} from "../projectPlan"
 import "./text.css"
 
 type Run={id:string,partial:string,stopping:boolean}
@@ -17,12 +18,13 @@ type Item={
 }
 declare global{
   interface Window{personalText:{
-    readonly surface:"window"|"work"|"history"
+    readonly surface:"window"|"work"|"history"|"project"
     request:(method:string,p?:object)=>Promise<any>
   }}
 }
 const surface=window.personalText.surface
-const embedded=surface==="work"||surface==="history"
+const project=surface==="project"
+const embedded=surface==="work"||surface==="history"||project
 const exit=embedded?"返回工作台":"关闭此窗口"
 const notes:Record<string,string>={
   ERR_PLAN_DISABLED:"此安装包已暂停发送，可以继续查看本机记录。",
@@ -72,9 +74,36 @@ const title=(i:Item)=>i.status==="completed"?({accepted:"已采纳",rejected:"�
   ({running:"生成中",stopped:"已停止",failed:"未完成",interrupted:"已中断"}[i.status])
 const sample="将周五例会改为线上，写一条简短通知。"
 const planSample="把我选的资料整理成项目进展报告，再根据报告写一段例会发言稿。"
+const projectSamples=[
+  ["拆解目标","下周要办一场 20 人的产品体验会，帮我把筹备工作拆成待办清单。"],
+  ["整理资料","整理我稍后选择的会议纪要，生成逐份摘录的资料覆盖报告。"],
+  ["检查源码","检查我选的源码，找出未解决的 TODO 和合并冲突。"],
+  ["对比版本","把两份代码快照的改动整理成补丁，保留原文件。"],
+]
 function historyLabel(item:Item){
+  if(isProjectInput(item.text))return "个人项目 · "+(projectGoal(item.text)??"目标不可用")
   const goal=embedded?planningGoal(item.text):undefined
   return goal?"规划 · "+goal:item.text
+}
+function ProjectPreview({plan,answer}:{plan:ProjectPlan;answer:string}){
+  const tool={
+    checklist:"整理清单",report:"资料覆盖报告",review:"源码检查",patch:"生成补丁",
+  }[plan.action]
+  return <section className="plan-preview" aria-label="模型建议的步骤">
+    <small>建议的本机工具 · {tool}</small>
+    <h3><bdi>{plan.title}</bdi></h3>
+    {plan.action==="checklist"?<>
+      <ol>{plan.items.map(item=><li key={item}><bdi>{item}</bdi></li>)}</ol>
+      <p>本机工具会生成 Markdown 清单。清单中的事项由你安排，不会自动执行。</p>
+    </>:<ol>
+      <li>{plan.action==="patch"?"在本机依次选择原版和候选版":
+        plan.action==="review"?"在本机选择 1 至 8 份源码":"在本机选择 1 至 8 份文本资料"}</li>
+      <li>{plan.action==="patch"?"生成差异补丁，保留原件":
+        plan.action==="review"?"检查合并冲突、TODO、FIXME 和行尾格式":"核对资料覆盖情况，每份最多摘录前 320 个字符"}</li>
+    </ol>}
+    <small>{embedded?"采纳并保存后，在个人项目中单独确认执行。":"可返回个人项目，通过 ChatGPT 任务记录保存已采纳的计划。"}本机文件和执行结果不会发送给 ChatGPT。</small>
+    <details className="plan-raw"><summary>查看模型原文</summary><pre>{answer}</pre></details>
+  </section>
 }
 function PlanPreview({plan,answer}:{plan:WorkPlan;answer:string}){
   const {materials,knowledge,action}=plan
@@ -165,15 +194,21 @@ function TextWork(){
   const entry=items.find(i=>i.id===id)
   const restricted=state?.quota==="limit_reached"?"ERR_PLAN_LIMIT":state?.quota==="unavailable"?"ERR_PLAN_UNAVAILABLE":null
   const ready=state?.auth==="authorized"&&state.model&&!restricted
-  const outgoing=planning?planningInput(text):text
+  const goal=project?text.trim():""
+  const outgoing=project?projectInput(goal):planning?planningInput(text):text
+  const invalidGoal=project&&!!goal&&!projectGoal(outgoing)
   const example=planning?planSample:sample
   const bytes=new TextEncoder().encode(outgoing).length
-  const requestedPlan=embedded&&entry?planningGoal(entry.text):undefined
-  const plan=requestedPlan&&!run&&entry?.status==="completed"&&entry.answer?parseWorkPlan(entry.answer,entry.text):undefined
+  const projectRequest=!!entry&&isProjectInput(entry.text)
+  const requestedPlan=entry&&(projectRequest?projectGoal(entry.text):embedded?planningGoal(entry.text):undefined)
+  const planningAnswer=requestedPlan&&!run&&entry?.status==="completed"&&entry.answer
+  const plan=!projectRequest&&planningAnswer?parseWorkPlan(planningAnswer,entry?.text):undefined
+  const proposal=projectRequest&&planningAnswer?parseProjectPlan(planningAnswer):undefined
   const invalidLimit=criteria.limit!==""&&(!/^[0-9]+$/.test(criteria.limit)||Number(criteria.limit)<1||Number(criteria.limit)>65536)
-  const canSend=!!ready&&!busy&&!run&&!invalidLimit&&bytes<=16384&&!!text.trim()
+  const canSend=!!ready&&!busy&&!run&&!invalidLimit&&!invalidGoal&&bytes<=16384&&!!text.trim()
   const rules=entry&&checks.get(entry.id)
-  const canSave=embedded&&entry?.status==="completed"&&entry.outcome==="accepted"&&!!entry.answer
+  const canSave=embedded&&entry?.status==="completed"&&entry.outcome==="accepted"&&!!entry.answer&&
+    (!projectRequest||!!proposal)
   const alreadySaved=!!entry&&saved.has(entry.id)
 
   async function sync(action:string,p?:{id:string;text?:string;expected_config_revision?:number;accept?:boolean}){
@@ -192,8 +227,11 @@ function TextWork(){
         return
       }
       if(action==="save"&&entry){
-        const result=await request<{saved?:boolean;cancelled?:boolean}>("save",{id:entry.id})
-        if(result.saved===true)setSaved(prev=>new Set(prev).add(entry.id))
+        const result=await request<{saved?:boolean;cancelled?:boolean}>(projectRequest?"saveProject":"save",{id:entry.id})
+        if(result.saved===true){
+          setSaved(prev=>new Set(prev).add(entry.id))
+          if(projectRequest)await request("back")
+        }
         else if(result.cancelled===true)setSaveNote("已取消保存。")
         else throw "ERR_SERVICE_CLOSED"
         return
@@ -205,11 +243,13 @@ function TextWork(){
       if(firstLoad.current||action!=="status"||!next.run){
         reading=true
         const history=await request<{items:Item[]}>("history")
+        const visible=project?history.items.filter(item=>isProjectInput(item.text)):history.items
+        if(project&&next.run&&!visible.some(item=>item.id===next.run?.id))throw "ERR_SCOPE_INVALID"
         if(action==="send"&&p){
-          if((next.run&&next.run.id!==p.id)||!history.items.some(i=>i.id===p.id))throw "ERR_SCOPE_INVALID"
+          if((next.run&&next.run.id!==p.id)||!visible.some(i=>i.id===p.id))throw "ERR_SCOPE_INVALID"
           if(embedded){
             const retained=new Map<string,Criteria>()
-            for(const item of history.items){
+            for(const item of visible){
               const value=item.id===p.id?criteria:checks.get(item.id)
               if(value)retained.set(item.id,value)
             }
@@ -222,12 +262,12 @@ function TextWork(){
         }else if(firstLoad.current){
           if(next.run)select(next.run.id)
           else if(surface==="history"){
-            const pending=history.items.find(i=>i.status==="completed"&&i.outcome==="pending")
-            select((pending??history.items[0])?.id)
+            const pending=visible.find(i=>i.status==="completed"&&i.outcome==="pending")
+            select((pending??visible[0])?.id)
           }
         }
         firstLoad.current=false
-        setItems(history.items)
+        setItems(visible)
       }
       setState(next)
     }catch(e){
@@ -240,7 +280,8 @@ function TextWork(){
         setState(undefined);setItems([]);select(undefined);edit("");setPlanning(false)
         setCriteria(emptyCriteria);setChecks(new Map());setSaved(new Set());setSaveNote("")
       }
-      if(!invalid&&action==="save")setSaveNote("未能确认保存结果，请返回工作台检查资料空间。")
+      if(!invalid&&action==="save")setSaveNote(projectRequest?
+        "未能确认保存结果，请返回个人项目查看计划。":"未能确认保存结果，请返回工作台检查资料空间。")
       else note(describe(e))
     }finally{
       gate.current=false
@@ -270,14 +311,14 @@ function TextWork(){
       {embedded?<button className="back" disabled={!!run||!!busy} onClick={()=>sync("back")}>返回工作台</button>
         :<strong>Centaurus</strong>}
       <button className="new" disabled={!!run||!!busy||!state} onClick={()=>open()}>{embedded?"新建任务":"新建文本任务"}</button>
-      <small>最近任务 · 仅在本机</small>
+      <small>{project?"最近规划":"最近任务"} · 仅在本机</small>
       <section>
         {items.length===0&&<p>发送后可在这里查看</p>}
         {items.map(i=><button key={i.id} aria-current={i.id===id} disabled={!!run||!!busy} onClick={()=>open(i.id)}>
           <span>{historyLabel(i)}</span><small>{title(i)} · {new Date(i.created_at_ms).toLocaleDateString("zh-CN")}</small>
         </button>)}
       </section>
-      <small>显示最近 8 条<br/>新任务不会带入历史</small>
+      <small>{project?"仅列出最近 8 条任务中的项目规划":"显示最近 8 条"}<br/>新任务不会带入历史</small>
     </nav>
     <main>
       <header>
@@ -288,30 +329,41 @@ function TextWork(){
         {notice&&<p role="alert">{notice}</p>}
         {restricted&&<p role="alert">{describe(restricted)}</p>}
         {!entry&&!run?<section className="compose">
-          {embedded?<div className="task-kind" role="group" aria-label="任务类型">
+          {project?<small>个人项目 · ChatGPT 规划</small>:embedded?<div className="task-kind" role="group" aria-label="任务类型">
             <button disabled={!!busy} aria-pressed={!planning} onClick={()=>setPlanning(false)}>文本任务</button>
             <button disabled={!!busy} aria-pressed={planning} onClick={()=>setPlanning(true)}>规划任务</button>
           </div>:<small>WORK &nbsp; / &nbsp; 个人文本任务</small>}
-          <h1>{planning?"想让 ChatGPT 规划什么任务？":"这次想让 ChatGPT 做什么？"}</h1>
-          <p>{planning?"只发送规划说明、下方目标和固定指令。工具结果、资料、知识和验收条件留在本机。":
+          <h1>{project||planning?"想让 ChatGPT 规划什么任务？":"这次想让 ChatGPT 做什么？"}</h1>
+          <p>{project?"ChatGPT 会根据你的目标建议一种本机工具。只发送规划说明、下方目标和固定指令。文件选择和工具执行留在本机。":
+            planning?"只发送规划说明、下方目标和固定指令。工具结果、资料、知识和验收条件留在本机。":
             embedded?"只发送下方正文和固定指令。画布资料、知识与验收条件均留在本机。":"只发送你在这里输入的文字和固定指令。"}请勿粘贴仅限本机的内容。</p>
           {state&&!ready&&!restricted&&<p role="alert">{exit}，在「个人模型」中完成套餐授权并选择模型。</p>}
           <div className="box">
             <textarea aria-label="本次输入" ref={input} autoFocus rows={5} spellCheck={false} disabled={!!busy||!ready}
-              placeholder={planning?"例如先整理资料，再根据报告起草一份通知":"输入文字，按 Ctrl + Enter 核对发送内容"} value={text}
+              placeholder={project?"例如，下周要办一场产品体验会，帮我列出筹备步骤":
+                planning?"例如先整理资料，再根据报告起草一份通知":"输入文字，按 Ctrl + Enter 核对发送内容"} value={text}
+              aria-invalid={invalidGoal}
               onChange={e=>edit(e.target.value)}
               onKeyDown={e=>{
                 if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.nativeEvent.isComposing){e.preventDefault();send()}
               }}/>
-            <footer><small className={bytes>16384?"warn":""}>{bytes.toLocaleString("en-US")} / 16,384 字节</small>
+            <footer><small className={invalidGoal||bytes>16384?"warn":""}>
+              {project?Array.from(goal).length+" / 500 字":bytes.toLocaleString("en-US")+" / 16,384 字节"}
+            </small>
               <button className="primary" disabled={!canSend} onClick={send}>{busy==="send"?"等待确认…":"核对并发送"}</button></footer>
           </div>
-          {planning&&<details className="plan-raw">
+          {invalidGoal&&<p role="alert">目标最多 500 字，可分行，请去掉隐藏的控制字符。</p>}
+          {project&&<div className="project-examples" role="group" aria-label="试用示例">
+            <small>填入示例</small>
+            {projectSamples.map(([label,goal])=><button key={label} disabled={!ready||!!busy||!!text}
+              onClick={()=>{edit(goal);input.current?.focus()}}>{label}</button>)}
+          </div>}
+          {(planning||project)&&<details className="plan-raw">
             <summary>核对规划说明和目标</summary>
             <pre>{outgoing}</pre>
-            <small>模型仅提供建议。工具执行和本机写稿需要分别确认。</small>
+            <small>{project?"模型仅提供建议。保存计划后需单独确认本机工具执行。":"模型仅提供建议。工具执行和本机写稿需要分别确认。"}</small>
           </details>}
-          {embedded&&<>
+          {embedded&&!project&&<>
             <details className="criteria">
               <summary>本机验收条件</summary>
               <small>可选，仅用于{planning?"模型返回的计划原文":"本次回答"}。条件不发给模型，返回工作台后清除。</small>
@@ -327,7 +379,7 @@ function TextWork(){
             </details>
             {invalidLimit&&<p role="alert">最多字数请填写 1 到 65,536 之间的整数，或留空。</p>}
           </>}
-          <button className="example" disabled={!ready||!!busy||!!text} onClick={()=>{edit(example);input.current?.focus()}}>试一句　{example}</button>
+          {!project&&<button className="example" disabled={!ready||!!busy||!!text} onClick={()=>{edit(example);input.current?.focus()}}>试一句　{example}</button>}
         </section>:<section className="result" key={id}>
           {requestedPlan&&entry?<><small>本次目标</small><pre className="question">{requestedPlan}</pre>
             <details className="plan-raw"><summary>本次规划说明和目标</summary><pre>{entry.text}</pre></details></>:
@@ -336,8 +388,10 @@ function TextWork(){
           {run?<><small role="status">{run.stopping?"正在停止…":"正在生成，内容尚未核验"}</small>
             <pre>{run.partial}</pre></>:entry&&<>
             {entry.status==="completed"?(
+              proposal&&entry.answer?<ProjectPreview plan={proposal} answer={entry.answer}/>:
               plan&&entry.answer?<PlanPreview plan={plan} answer={entry.answer}/>:<>
-                {requestedPlan&&<p role="alert">模型没有提供可执行的计划。这份回答只能作为普通文本查看和保存。</p>}
+                {projectRequest?<p role="alert">这份回答没有可执行的项目计划。可新建任务，尝试拆解目标、整理资料、检查源码或对比版本。</p>:
+                  requestedPlan&&<p role="alert">模型没有提供可执行的计划。这份回答只能作为普通文本查看和保存。</p>}
                 <pre>{entry.answer}</pre>
               </>
             ):<p>{entry.status==="stopped"?"已停止。":describe(entry.error)} 未自动重发。请求可能已产生用量。</p>}
@@ -352,16 +406,19 @@ function TextWork(){
       {run?<footer><small>停止后仍可能产生用量。</small><button disabled={!!busy||run.stopping} onClick={()=>sync("stop",{id:run.id})}>停止生成</button></footer>:
         entry?<footer><div className="decision">
           <b>{title(entry)}</b>
-          {canSave&&(alreadySaved?<small role="status">{plan?"返回工作台后，选择资料并逐次确认工具调用。":"返回工作台后，可从资料空间提炼知识、制作简报。"}</small>:
+          {canSave&&(projectRequest?<small role="status">{saveNote||(alreadySaved?"计划已保存，请返回个人项目。":"保存后转到个人项目。执行工具仍需单独确认。")}</small>:
+            alreadySaved?<small role="status">{plan?"返回工作台后，选择资料并逐次确认工具调用。":"返回工作台后，可从资料空间提炼知识、制作简报。"}</small>:
             <small role="status">{saveNote||(plan?"先保存计划，再返回工作台确认执行。":"可将回答另存为本机文本资料，不含问题和验收条件。")}</small>)}
         </div>
           {entry.status==="completed"&&entry.outcome==="pending"?<div>
             <button disabled={!!busy} onClick={()=>sync("review",{id:entry.id,accept:false})}>不采纳</button>
-            <button className="primary" disabled={!!busy} onClick={()=>sync("review",{id:entry.id,accept:true})}>采纳回答</button>
+            {projectRequest&&!proposal?<button className="primary" disabled={!!busy} onClick={()=>open()}>开始新任务</button>:
+              <button className="primary" disabled={!!busy} onClick={()=>sync("review",{id:entry.id,accept:true})}>采纳回答</button>}
           </div>:<div>
             <button disabled={!!busy} onClick={()=>open()}>开始新任务</button>
             {canSave&&<button className="primary" disabled={!!busy||alreadySaved} onClick={()=>sync("save")}>
-              {alreadySaved?"已保存到资料空间":busy==="save"?"正在核对…":"保存到资料空间"}
+              {busy==="save"?"正在核对…":projectRequest?(alreadySaved?"已保存到个人项目":"保存到个人项目"):
+                alreadySaved?"已保存到资料空间":"保存到资料空间"}
             </button>}
           </div>}</footer>:
         <div className="privacy">回答保存在本机个人库。每次独立发送，不自动续问或切换到付费 API。</div>}

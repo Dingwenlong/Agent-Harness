@@ -279,9 +279,9 @@ export type PersonalView = {
   flow?: string
 }
 export type WorkAppearance = {theme:"light"|"dark"; size:"compact"|"standard"|"large"}
-export type WorkSurface = "work" | "history"
+export type WorkSurface = "work" | "history" | "project"
 import type { PlanOffer, PlanResult, PlanSelection } from "./workPlan"
-export type WorkExit = {status:"setup"|"unavailable"} | {status:"closed"; asset?:number; offer?:PlanOffer}
+export type WorkExit = {status:"setup"|"unavailable"} | {status:"closed"; asset?:number; offer?:PlanOffer; projectPlan?:string}
 import type { LoopRequest, LoopRef, LoopView } from "./toolLoop"
 export type Desktop = {
   projects: import("./projectTasks").ProjectAPI

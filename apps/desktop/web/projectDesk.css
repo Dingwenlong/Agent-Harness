@@ -1,5 +1,32 @@
 .project-return{display:flex;align-items:center;justify-content:flex-start;color:var(--secondary);margin-bottom:6px}
 .project-return svg{transform:rotate(180deg)}
+.project-shell .project-planner{
+  display:flex;width:100%;align-items:center;justify-content:flex-start;gap:10px;
+  padding:14px 18px;height:auto;border-radius:15px;margin-bottom:16px;
+  background:var(--tint);color:var(--primary);font-size:var(--read-label)
+}
+.project-shell .project-planner:hover{background:color-mix(in srgb,var(--tint),var(--primary) 8%)}
+.project-planner span{font-size:var(--read-meta);color:var(--secondary);white-space:normal;text-align:left}
+.project-planner svg:last-child{margin-left:auto}
+.project-waiting{margin-bottom:24px}
+.project-plan{max-width:804px;padding:28px 38px 44px;margin:auto;overflow-wrap:anywhere}
+.project-plan .ct-minor{padding-left:0}
+.project-plan .project-plan-origin{color:var(--primary);font-size:var(--read-label);margin-top:34px;gap:7px}
+.project-plan h1{max-width:none;font-size:26px;margin:8px 0;white-space:normal}
+.project-plan .project-plan-goal{font-size:var(--read-body);color:var(--secondary);white-space:pre-wrap}
+.project-plan-body{padding:22px;margin:24px 0 18px;border:1px solid var(--edge);border-radius:16px;line-height:1.7}
+.project-plan-body h2{font-size:17px}
+.project-plan-body p{margin:6px 0 10px;color:var(--secondary);font-size:var(--read-label)}
+.project-plan-body ol{padding:0 0 0 1.5em;margin:14px 0 0;font-size:var(--read-body)}
+.project-plan-body li{padding:3px 0 3px 6px}
+.project-plan-body li::marker{color:var(--primary);font-weight:600}
+.project-plan-tools,.project-plan-footer{flex-wrap:wrap;font-size:var(--read-meta);color:var(--secondary)}
+.project-plan-tools{margin-top:20px}
+.project-plan-footer span.row{gap:5px}
+.project-plan-source{padding:7px 10px;background:var(--sheet);border-radius:9px;margin-top:10px}
+.project-plan-source button{padding:5px}
+.project-plan p[role]{margin-top:12px;color:var(--secondary)}
+.project-plan p[role="alert"]{color:var(--danger,#be4141)}
 .project-shell .ct-composer>.row:first-child{flex-wrap:wrap}
 .project-actions{display:flex;align-items:center;gap:4px}
 .project-actions button{border-radius:9px;color:var(--secondary);font-size:var(--read-label);padding:6px 10px}

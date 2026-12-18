@@ -158,8 +158,8 @@ async function open() {
       win.setTitleBarOverlay(caption(theme === "dark"))
     })
   }
-  registerProjectTasks(win, handle, connect)
-  registerPersonal(win, handle, send, ()=>appearance)
+  const projects=registerProjectTasks(win, handle, connect)
+  registerPersonal(win, handle, send, ()=>appearance, projects)
   const workFocused=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()&&!win.contentView.children.length
   const loop=createToolLoop(send,async(message,detail)=>{
     const save=message==="将这份报告保存为待验收任务？"

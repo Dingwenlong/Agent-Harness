@@ -258,6 +258,13 @@ impl Runtime {
                 r.empty()?;
                 return Ok(json!({"items":s.with_core(ledger::history)?}));
             }
+            "text.project_copy" => {
+                let Stop { id } = r.params()?;
+                if !valid_id(&id) || self.active() {
+                    return Err(INVALID);
+                }
+                return s.with_core(|db, scope| ledger::project_copy(db, scope, &id));
+            }
             "text.stop" => {
                 let Stop { id } = r.params()?;
                 if !valid_id(&id) {
