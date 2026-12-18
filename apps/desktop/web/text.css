@@ -57,6 +57,8 @@ textarea{display:block;width:100%;resize:vertical;font-size:var(--reading,16px);
 .plan-preview ol{margin:12px 0;padding-left:24px;font-size:var(--reading,16px)}
 .plan-preview li{padding:2px 0 2px 4px}
 .plan-preview li::marker{color:var(--accent);font-weight:600}
+.plan-preview .draft-goal{display:block;font-weight:600;color:var(--ink);white-space:pre-wrap}
+.plan-preview .draft-consent{padding:10px 12px;border-radius:9px;background:var(--tint);color:var(--ink);font-size:13px;margin:10px 0}
 .plan-preview .plan-raw{margin-bottom:0;padding:12px 0 0;border-top:1px solid var(--line)}
 .criteria{margin:16px 0 0;padding:0 4px}
 .criteria summary{width:fit-content;cursor:pointer;color:var(--muted);font-size:13px;font-weight:600}

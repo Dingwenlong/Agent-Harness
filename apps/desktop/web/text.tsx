@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from "react"
 import {createRoot} from "react-dom/client"
-import {isPlanningInput,parseWorkPlan,planningInput,type WorkPlan} from "../workPlan"
+import {parseWorkPlan,planningGoal,planningInput,type WorkPlan} from "../workPlan"
 import "./text.css"
 
 type Run={id:string,partial:string,stopping:boolean}
@@ -71,10 +71,10 @@ const describe=(e:unknown)=>Object.hasOwn(notes,String(e))?notes[String(e)]:"未
 const title=(i:Item)=>i.status==="completed"?({accepted:"已采纳",rejected:"未采纳"}[i.outcome]??"待验收"):
   ({running:"生成中",stopped:"已停止",failed:"未完成",interrupted:"已中断"}[i.status])
 const sample="将周五例会改为线上，写一条简短通知。"
-const planSample="把我手动选择的资料整理成一份报告，标题为「项目进展」。"
-const planGoal=(text:string)=>text.slice(planningInput("").length)
+const planSample="把我选的资料整理成项目进展报告，再根据报告写一段例会发言稿。"
 function historyLabel(item:Item){
-  return embedded&&isPlanningInput(item.text)?"规划 · "+planGoal(item.text):item.text
+  const goal=embedded?planningGoal(item.text):undefined
+  return goal?"规划 · "+goal:item.text
 }
 function PlanPreview({plan,answer}:{plan:WorkPlan;answer:string}){
   const {materials,knowledge,action}=plan
@@ -85,7 +85,11 @@ function PlanPreview({plan,answer}:{plan:WorkPlan;answer:string}){
       <li>{materials==="*"?"手动选择本机资料":<>按名称查找资料「<bdi>{materials}</bdi>」</>}</li>
       {knowledge!==null&&<li>{knowledge==="*"?"手动选择已确认的知识":<>查找已确认的知识「<bdi>{knowledge}</bdi>」</>}</li>}
       <li>{action==="report"?"生成资料报告":"调用本机资料检查插件"}</li>
+      {plan.draft&&<li>建议在本机写稿<bdi className="draft-goal">{plan.draft}</bdi></li>}
     </ol>
+    {plan.draft&&<p className="draft-consent">
+      工具结果验收后，需另行确认本机写稿。模型会自检、审查，最多返工 2 次。工具结果和文稿不会发回 ChatGPT。
+    </p>}
     <small>采纳和保存不会启动工具。返回工作台后选择资料并确认执行。</small>
     <details className="plan-raw"><summary>查看模型原文</summary><pre>{answer}</pre></details>
   </section>
@@ -164,8 +168,8 @@ function TextWork(){
   const outgoing=planning?planningInput(text):text
   const example=planning?planSample:sample
   const bytes=new TextEncoder().encode(outgoing).length
-  const requestedPlan=embedded&&entry&&isPlanningInput(entry.text)
-  const plan=requestedPlan&&!run&&entry?.status==="completed"&&entry.answer?parseWorkPlan(entry.answer):undefined
+  const requestedPlan=embedded&&entry?planningGoal(entry.text):undefined
+  const plan=requestedPlan&&!run&&entry?.status==="completed"&&entry.answer?parseWorkPlan(entry.answer,entry.text):undefined
   const invalidLimit=criteria.limit!==""&&(!/^[0-9]+$/.test(criteria.limit)||Number(criteria.limit)<1||Number(criteria.limit)>65536)
   const canSend=!!ready&&!busy&&!run&&!invalidLimit&&bytes<=16384&&!!text.trim()
   const rules=entry&&checks.get(entry.id)
@@ -289,12 +293,12 @@ function TextWork(){
             <button disabled={!!busy} aria-pressed={planning} onClick={()=>setPlanning(true)}>规划任务</button>
           </div>:<small>WORK &nbsp; / &nbsp; 个人文本任务</small>}
           <h1>{planning?"想让 ChatGPT 规划什么任务？":"这次想让 ChatGPT 做什么？"}</h1>
-          <p>{planning?"只发送规划说明、下方目标和固定指令。画布资料、知识与验收条件均留在本机。":
+          <p>{planning?"只发送规划说明、下方目标和固定指令。工具结果、资料、知识和验收条件留在本机。":
             embedded?"只发送下方正文和固定指令。画布资料、知识与验收条件均留在本机。":"只发送你在这里输入的文字和固定指令。"}请勿粘贴仅限本机的内容。</p>
           {state&&!ready&&!restricted&&<p role="alert">{exit}，在「个人模型」中完成套餐授权并选择模型。</p>}
           <div className="box">
             <textarea aria-label="本次输入" ref={input} autoFocus rows={5} spellCheck={false} disabled={!!busy||!ready}
-              placeholder={planning?"描述目标，例如整理资料报告或核对重复文件":"输入文字，按 Ctrl + Enter 核对发送内容"} value={text}
+              placeholder={planning?"例如先整理资料，再根据报告起草一份通知":"输入文字，按 Ctrl + Enter 核对发送内容"} value={text}
               onChange={e=>edit(e.target.value)}
               onKeyDown={e=>{
                 if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.nativeEvent.isComposing){e.preventDefault();send()}
@@ -305,7 +309,7 @@ function TextWork(){
           {planning&&<details className="plan-raw">
             <summary>核对规划说明和目标</summary>
             <pre>{outgoing}</pre>
-            <small>模型仅提供建议。使用工具前还需在本机确认。</small>
+            <small>模型仅提供建议。工具执行和本机写稿需要分别确认。</small>
           </details>}
           {embedded&&<>
             <details className="criteria">
@@ -325,7 +329,7 @@ function TextWork(){
           </>}
           <button className="example" disabled={!ready||!!busy||!!text} onClick={()=>{edit(example);input.current?.focus()}}>试一句　{example}</button>
         </section>:<section className="result" key={id}>
-          {requestedPlan&&entry?<><small>本次目标</small><pre className="question">{planGoal(entry.text)}</pre>
+          {requestedPlan&&entry?<><small>本次目标</small><pre className="question">{requestedPlan}</pre>
             <details className="plan-raw"><summary>本次规划说明和目标</summary><pre>{entry.text}</pre></details></>:
             <><small>本次输入</small><pre className="question">{entry?.text}</pre></>}
           <h2>{entry?.model??state?.model} · {entry?.account??state?.account}</h2>

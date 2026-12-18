@@ -9,6 +9,8 @@ import {
 import type { Asset, Board, ChiefRun, Job, ModeTask, Snapshot, TaskMode } from "../shared"
 import { clean, isImage, Picture } from "./board"
 import { ModeDecisions, ModeEvidence, PatchViewer, type ModeDecision } from "./taskModes"
+import { invalidRoundJobs, roundSource, parentSource, findFollowup, roundTitle, type RoundRequest } from "../rounds"
+import { RoundPanel } from "./rounds"
 import { RunCard, RunDetails, isActive, stage } from "./writing"
 import { Citations } from "./knowledge"
 import mark from "./centaurus.svg"
@@ -40,15 +42,16 @@ const outcomes = {
 // A delivered run and its job are one decision. The run key survives the handoff.
 export function taskRows(state: Snapshot) {
   const rows: Row[] = []
+  const invalid=invalidRoundJobs(state)
   const jobs = new Map(state.runs.filter(r => r.job).map(r => [r.job, r]))
   const modes = new Map(state.runs.filter(r => r.mode_task).map(r => [r.mode_task, r]))
   for (const job of state.jobs) {
     const run = jobs.get(job.id)
-    const pending = job.state === "pending"
+    const pending = !invalid.has(job.id) && job.state === "pending"
     rows.push({
       key: run?.task.key ?? "job:" + job.id, mode: "work", board: job.board,
-      title: run?.task.goal ?? job.title, job, run, created: job.created, pending,
-      status: pending ? job.output ? "待验收" : "待处理" : job.state === "accepted" ? "已验收" : "已关闭",
+      title: run ? roundTitle(run) : job.title, job, run, created: job.created, pending,
+      status: invalid.has(job.id) ? "来源失效" : pending ? job.output ? "待验收" : "待处理" : job.state === "accepted" ? "已验收" : "已关闭",
     })
   }
   for (const task of state.mode_tasks ?? []) {
@@ -63,7 +66,7 @@ export function taskRows(state: Snapshot) {
     if (run.job || run.mode_task) continue
     rows.push({
       key: run.task.key, mode: run.coding ? "coding" : "work", board: run.task.board,
-      title: run.task.goal, run, created: run.created, pending: false, status: stage(run),
+      title: roundTitle(run), run, created: run.created, pending: false, status: stage(run),
     })
   }
   return rows.sort((a, b) => b.created - a.created)
@@ -308,17 +311,23 @@ export function Home({ state, board, boards, mode, draft, busy, rows, running, o
   </section>
 }
 
-export function TaskDetail({ row, state, show, busy, decide, decideMode, stop, back }: {
+export function TaskDetail({ row, state, show, busy, decide, decideMode, stop, back,
+  startRounds, openRound, roundMessage, suggestion }: {
+  startRounds:(request:RoundRequest)=>void; openRound:(key:string)=>void
+  roundMessage:string; suggestion?:string
   row: Row; state: Snapshot; show:(a:Asset)=>void; busy:boolean
   decide:(j:Job, accept:boolean)=>void; decideMode:ModeDecision; stop:(run:ChiefRun)=>void; back:()=>void
 }) {
   const { job, task, run } = row
+  const source=run?undefined:task?roundSource(state,"report",task.id):job?roundSource(state,"inspect",job.id):undefined
+  const parent=run&&parentSource(state,run)
+  const unavailable=!!run?.task.key.startsWith("wp2-")&&!parent?.accepted
   const asset = state.assets.find(a=>a.id===(job?.output??task?.output))
   const [body, setBody]=useState<string>()
   const [failed, setFailed]=useState(false)
   const [expanded, setExpanded]=useState(()=>window.innerWidth>=1180)
   const files=(task?.inputs??job?.inputs??run?.task.inputs??[]).map(id=>state.assets.find(a=>a.id===id)).filter((a):a is Asset=>!!a)
-  const blocked=!!job?.after && state.jobs.find(j=>j.id===job.after)?.state!=="accepted"
+  const blocked=!!job?.after && (state.jobs.find(j=>j.id===job.after)?.state!=="accepted"||invalidRoundJobs(state).has(job.after))
   const text=asset?.mime.startsWith("text/") || asset?.mime==="application/json"
   useEffect(()=>{
     let active=true
@@ -351,6 +360,10 @@ export function TaskDetail({ row, state, show, busy, decide, decideMode, stop, b
       </div>
       <h1>{row.title}</h1>
       <div className="row ct-sender"><Mark/><b>Centaurus</b><small>{row.status}</small></div>
+      {parent&&<button className="link" disabled={busy} onClick={()=>openRound((parent.kind==="report"?"mode:":"job:")+parent.id)}>
+        查看来源任务 · {parent.title}
+      </button>}
+      {unavailable&&<p className="k-warning">来源验收已失效，当前记录仅供查阅，不能继续验收。</p>}
       {run&&!job&&!task&&<RunCard run={run} sources={files} stop={()=>stop(run)}/>}
       {asset&&<div className="ct-result">
         <button className="ct-option" onClick={()=>show(asset)}>
@@ -371,12 +384,15 @@ export function TaskDetail({ row, state, show, busy, decide, decideMode, stop, b
       <div className="row ct-decisions">
         <span className="ct-status">{row.status}</span><span className="grow"/>
         {task&&<ModeDecisions task={task} busy={busy||failed||(text&&body===undefined)} decide={decideMode}/>}
-        {job&&job.state==="pending"&&<>
+        {job&&job.state==="pending"&&!unavailable&&<>
           <button className="outline" disabled={busy} onClick={()=>decide(job,false)}>{asset?"不采用":"关闭待办"}</button>
           <button className="primary" disabled={busy||blocked||failed||(text&&body===undefined)}
             onClick={()=>decide(job,true)}>{asset?"验收通过":"完成待办"}</button>
         </>}
       </div>
+      {source&&(row.pending||source.accepted||findFollowup(state,source))&&
+        <RoundPanel state={state} source={source} busy={busy||failed||(text&&body===undefined)}
+          start={startRounds} open={openRound} suggestion={suggestion} message={roundMessage}/>}
     </article>
     {expanded&&<aside aria-label="任务详情" className="ct-proof">
       <h2>任务详情</h2>{detail}

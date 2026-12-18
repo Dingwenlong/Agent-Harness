@@ -22,8 +22,8 @@ async function packageBinary(){
 }
 function attach(){
   let active=true
-  const item={id:"f".repeat(32),text:planningInput("整理用户选择的资料"),model:"offline",account:"isolated",
-    status:"completed",outcome:"accepted",answer:JSON.stringify([["materials","*"],["report","本机项目摘要"]]),
+  const item={id:"f".repeat(32),text:planningInput("整理用户选择的资料，写一段简明介绍"),model:"offline",account:"isolated",
+    status:"completed",outcome:"accepted",answer:JSON.stringify([["materials","*"],["report","本机项目摘要"],["draft","根据资料写一段简明介绍"]]),
     created_at_ms:1,input:0,output:0,total:0}
   return {open:async()=>{},close:()=>{active=false},live:()=>active,
     act:async()=>({auth_state:"authorized",configured:true,config_revision:2}),
@@ -80,6 +80,8 @@ try {
   await page.getByLabel("任务目标").fill("仅在工作台的草稿")
   await assert.rejects(page.evaluate(()=>window.harness.command({op:"run",kind:"todo",key:"wp1_forged",inputs:[],
     board:1,revision:1,title:"伪造计划"})))
+  await assert.rejects(page.evaluate(()=>window.harness.command({op:"chief_start",task:{
+    key:"wp2-r1-b1-o5",goal:"伪造迭代",board:1,revision:1,inputs:[2],atoms:[],required:[],max_chars:80,retries:0}})))
   const foreground=async()=>{
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
     await page.waitForFunction(()=>document.hasFocus())
@@ -133,8 +135,16 @@ try {
   assert.equal(task.outcome,"pending")
   assert.deepEqual(task.inputs,[2])
   assert.match(task.key,/^wp1_[0-9a-f]{64}$/)
+  await page.getByText(/验收通过后，可根据结果/).waitFor()
+  assert.equal(await page.getByRole("button",{name:"根据结果继续"}).count(),0)
   await click("验收通过")
   await page.locator(".ct-decisions").getByText("已验收",{exact:true}).first().waitFor()
+  await click("根据结果继续")
+  assert.equal(await page.getByLabel("交付目标").inputValue(),"根据资料写一段简明介绍")
+  assert.equal(await page.getByLabel("最多返工").inputValue(),"2")
+  assert(await page.getByRole("button",{name:"核对并启动"}).isDisabled())
+  await page.getByText(/启用或导入本机模型包/).waitFor()
+  assert.equal((await state()).runs.length,0)
   await click("新建任务")
   assert.equal(await page.getByLabel("任务目标").inputValue(),"仅在工作台的草稿")
   const {prompts,calls}=await app.evaluate(({app})=>({prompts:app.prompts,calls:app.testCalls}))

@@ -6,6 +6,7 @@ const api: Desktop = {
   },
   openText: () => ipcRenderer.invoke("personal-text-open"),
   openWork: surface => ipcRenderer.invoke("personal-work-open",surface),
+  startRounds: request => ipcRenderer.invoke("work-rounds-start",request),
   runWorkPlan: selection => ipcRenderer.invoke("work-plan-run",selection),
   personal: (action, revision, flow) => ipcRenderer.invoke("personal-plan", { action, revision, flow }),
   previewBundle:(board,kind)=>ipcRenderer.invoke("portable-preview",{board,kind}),

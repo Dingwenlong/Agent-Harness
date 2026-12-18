@@ -65,6 +65,7 @@ import {
 import { AtomEditor, Knowledge, KnowledgePicker, Citations, type Editor } from "./knowledge"
 
 const api = window.harness
+import { invalidRoundJobs, roundTitle, type RoundRequest } from "../rounds"
 import { Home, Rail, TaskDetail, Sheet, blank, labels, Mark, taskRows, type Intent, type Draft, type Page } from "./centaurus"
 
 import { DesktopFrame, RailSplitter, WorkspaceSearch, type SearchHit } from "./shell"
@@ -414,6 +415,8 @@ function App() {
   const [proposal, setProposal] = useState<PlanOffer>()
   const [reviewPlan, setReviewPlan] = useState(false)
   const [planNote, setPlanNote] = useState("")
+  const [stepHint,setStepHint]=useState<{key:string;text:string}>()
+  const [roundNote,setRoundNote]=useState<{key:string;text:string}>()
   const [searching, setSearching] = useState(false)
   const [detailKey, setDetailKey] = useState("")
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
@@ -673,6 +676,7 @@ function App() {
   const currentMode = modeOverride ?? board.default_task_mode ?? "work"
   const legacy = taskFilter === "all" || taskFilter === "legacy" || taskFilter === "work"
   const rows = taskRows(state)
+  const invalidRounds = invalidRoundJobs(state)
   const detail = rows.find(r => r.key === detailKey)
   const draftKey = board.id + ":" + currentMode
   const draft = drafts[draftKey] ?? blank()
@@ -691,7 +695,7 @@ function App() {
     ? jobs.filter(
         (j) =>
           status === "全部" ||
-          status === { accepted: "已验收", pending: "待处理", rejected: "已关闭" }[j.state],
+          status === (invalidRounds.has(j.id) ? "已关闭" : { accepted: "已验收", pending: "待处理", rejected: "已关闭" }[j.state]),
       )
     : []
   const writingJobs = new Map(state.runs.filter((r) => r.job).map((r) => [r.job, r]))
@@ -705,10 +709,10 @@ function App() {
   const lookup = (id: number) => assets.find((a) => a.id === id)!
   const selectedAssets = selected.map(lookup).filter(Boolean)
   const pending =
-    jobs.filter((j) => j.state === "pending").length +
+    jobs.filter((j) => j.state === "pending" && !invalidRounds.has(j.id)).length +
     modeTasks.filter((t) => t.outcome === "pending").length
   const accepted =
-    jobs.filter((j) => j.state === "accepted").length +
+    jobs.filter((j) => j.state === "accepted" && !invalidRounds.has(j.id)).length +
     modeTasks.filter((t) => t.outcome === "accepted").length
   const series = new Set<number>()
   const latest = assets.filter((a) => {
@@ -721,7 +725,7 @@ function App() {
   const sources = latest.filter(
     (a) =>
       textFile(a) &&
-      (a.origin !== "output" || jobs.some((j) => j.output === a.id && j.state === "accepted")),
+      (a.origin !== "output" || jobs.some((j) => j.output === a.id && j.state === "accepted" && !invalidRounds.has(j.id))),
   )
   const saveKnowledge = (cmd: Command) =>
     safely(async () => {
@@ -919,7 +923,7 @@ function App() {
   const viewTask = modeTasks.find((t) => t.output === preview?.id)
   const viewJob = jobs.find((j) => j.output === preview?.id)
   const blocked = (j: Job) =>
-    j.after !== null && jobs.find((t) => t.id === j.after)?.state !== "accepted"
+    j.after !== null && (invalidRounds.has(j.after) || jobs.find((t) => t.id === j.after)?.state !== "accepted")
   const decide = (j: Job, accept: boolean) =>
     safely(async () => {
       await commit({ op: "decide", id: j.id, accept })
@@ -980,6 +984,7 @@ function App() {
       const task=taskRows(fresh).find(t=>t.board===result.board&&t.key===result.row)
       if(!task){setPlanNote("请到任务中心核对交付记录。");return}
       setReviewPlan(false)
+      setStepHint(proposal?.plan.draft?{key:task.key,text:proposal.plan.draft}:undefined)
       if(result.status==="created"&&result.row.startsWith("job:")){setUndo([]);setRedo([])}
       openRow(task.key)
       notify(result.status==="existing"?"这份计划已有任务，已打开原记录。":"本机工具已执行，请核对结果。")
@@ -995,6 +1000,32 @@ function App() {
       cancelled:"已取消授权，未执行工具。",
       unknown:"无法确认本次结果。请先查看任务中心，系统未自动重试。",
     }[result.status])
+    if(result.status==="unknown"||result.status==="changed")await commit({op:"state"})
+  })
+  const startRounds=(request:RoundRequest)=>safely(async()=>{
+    const key=(request.kind==="report"?"mode:":"job:")+request.id
+    setRoundNote(undefined)
+    const result=await api.startRounds(request).catch(()=>({status:"unknown" as const}))
+    if("key" in result){
+      const fresh=await commit({op:"state"})
+      if(!fresh.runs.some(r=>r.task.key===result.key&&r.task.board===request.board)){
+        setRoundNote({key,text:"请在任务中心核对记录，系统未自动重试。"})
+        return
+      }
+      openRow(result.key)
+      notify(result.status==="existing"?"已打开原迭代记录。":"已启动本机迭代，可随时停止。")
+      return
+    }
+    setRoundNote({key,text:{
+      changed:"工具结果、资料或画布已变化，请核对来源任务。",
+      expired:"本次授权已过期，请回到当前窗口重新核对。",
+      unavailable:"请先在设置中启用本机模型包。",
+      busy:"已有任务正在启动或执行，请稍后核对。",
+      cancelled:"已取消授权，本机迭代未启动。",
+      oversize:"本机上下文超限。请精简资料与知识后重新生成报告，输入合计限 6000 字节（含格式）。",
+      unknown:"无法确认启动结果，请到任务中心核对。系统未自动重试。",
+      invalid:"请检查目标、必含词及返工设置。",
+    }[result.status]})
     if(result.status==="unknown"||result.status==="changed")await commit({op:"state"})
   })
   function openHit(hit:SearchHit) {
@@ -1062,6 +1093,9 @@ function App() {
           {view==="detail" && (detail?
             <TaskDetail key={detailKey} row={detail} state={state} show={show} decide={decide}
               decideMode={decideMode} busy={busy} back={()=>go("tasks")}
+              startRounds={startRounds} openRound={openRow}
+              roundMessage={roundNote?.key===detail.key?roundNote.text:""}
+              suggestion={stepHint?.key===detail.key?stepHint.text:undefined}
               stop={r=>safely(()=>commit({op:"chief_cancel",key:r.task.key}))}/>
             :<button onClick={()=>go("tasks")}>任务记录已变化，返回任务中心</button>)}
 
@@ -1269,8 +1303,8 @@ function App() {
                 ))}
                 {visibleJobs.map((j) => (
                   <article key={j.id} className="job">
-                    <div className={"job-icon " + j.state}>
-                      {j.state === "accepted" ? (
+                    <div className={"job-icon " + (invalidRounds.has(j.id)?"rejected":j.state)}>
+                      {invalidRounds.has(j.id)?<X/>:j.state === "accepted" ? (
                         <CheckCircle2 />
                       ) : j.state === "rejected" ? (
                         <X />
@@ -1279,7 +1313,7 @@ function App() {
                       )}
                     </div>
                     <div className="job-info">
-                      <h3>{j.title}</h3>
+                      <h3>{writingJobs.has(j.id)?roundTitle(writingJobs.get(j.id)!):j.title}</h3>
                       <p>
                         {writingJobs.has(j.id) ? "多模型写作" : modes[j.kind]} ·{" "}
                         {displayDate(j.created)} · {boards.find((b) => b.id === j.board)?.name}
@@ -1309,7 +1343,7 @@ function App() {
                           查看成果
                         </button>
                       )}
-                      {j.state === "pending" ? (
+                      {invalidRounds.has(j.id)?<small>来源失效</small>:j.state === "pending" ? (
                         <>
                           <button
                             className="primary"
@@ -1530,12 +1564,13 @@ function App() {
                 notify("已选中这份副本。核对引用的知识后，在本机生成简报。")
               })}>准备本机简报</button>}
               {viewTask && <ModeDecisions task={viewTask} busy={busy} decide={decideMode} />}
-              {viewJob?.state === "pending" && (
+              {viewJob&&invalidRounds.has(viewJob.id)&&<small>来源验收已失效，仅供查阅。</small>}
+              {viewJob?.state === "pending" && !invalidRounds.has(viewJob.id) && (
                 <>
                   <button className="link" onClick={() => decide(viewJob, false)}>
                     不采用
                   </button>
-                  <button className="primary" onClick={() => decide(viewJob, true)}>
+                  <button className="primary" disabled={blocked(viewJob)} onClick={() => decide(viewJob, true)}>
                     <Check size={16} />
                     验收通过
                   </button>

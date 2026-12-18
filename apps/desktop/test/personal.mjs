@@ -44,6 +44,13 @@ try{
   for(const value of [null,"send",{mode:"work",text:"must not pass"},{surface:"history",id:"x"}]){
     assert.deepEqual(await page.evaluate(v=>window.harness.openWork(v),value),{status:"unavailable"})
   }
+  // Work and history intentionally refuse a background window.
+  const foreground=async()=>{
+    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
+    await page.waitForFunction(()=>document.hasFocus())
+    assert(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isEnabled()))
+  }
+  await foreground()
   await button("ChatGPT").click()
   await page.locator('main[aria-label="设置"]').waitFor({state:"attached"})
   await pane.getByText(/自定义数据目录/).waitFor()
@@ -55,6 +62,7 @@ try{
   await button("Coding").click()
   assert.equal(await button("ChatGPT").count(),0)
   await button("任务中心").click()
+  await foreground()
   await button("ChatGPT 任务记录").click()
   await pane.getByText(/自定义数据目录/).waitFor()
   await button("关闭个人模型").click()

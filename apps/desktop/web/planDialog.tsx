@@ -45,6 +45,7 @@ function PlanChoices({ offer, state, board, busy, message, close, submit }: Prop
       {inspect
         ? "只读取所选资料的元数据，核对大小、版本和重复内容。检查结果将保存到本机，并可能加入当前画布。"
         : "在本机生成报告，每份资料只摘录前 320 个字符。" + (plan.knowledge !== null ? "报告将附上你选中的知识。" : "")}
+      {plan.draft&&<p>验收后可另行授权本机写稿。建议目标为「<bdi>{plan.draft}</bdi>」，启动前可修改。</p>}
     </div>
     <fieldset disabled={busy}>
       <legend>{inspect ? "画布资料" : "画布文本资料"} <small>已选 {inputs.length} / 8</small></legend>

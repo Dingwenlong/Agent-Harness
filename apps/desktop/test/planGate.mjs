@@ -49,7 +49,7 @@ try {
     resolveDir:process.cwd(),
     contents:'export * from "./workPlan"; export * from "./electron/workCopy"; export * from "./electron/planGate"'
   }})
-  const {parseWorkPlan:parse,planningInput,isPlanningInput,candidates,copyWorkAnswer,createPlanGate,reservedPlanKey}=
+  const {parseWorkPlan:parse,planningInput,planningGoal,isPlanningInput,candidates,copyWorkAnswer,createPlanGate,reservedPlanKey}=
     await import(pathToFileURL(file).href)
   const report='[["materials","创意"],["knowledge","会议"],["report","准备简报"]]'
   const inspect='[["materials","*"],["inspect","版本核对"]]'
@@ -58,6 +58,40 @@ try {
   assert(!isPlanningInput(planningInput(" ")))
   assert.deepEqual(parse(report),{materials:"创意",knowledge:"会议",action:"report",title:"准备简报"})
   assert.deepEqual(parse(inspect),{materials:"*",knowledge:null,action:"inspect",title:"版本核对"})
+  const draftGoal="根据会议简报写一份发言稿"
+  const draftText=planningInput("准备简报，再"+draftGoal)
+  const legacy=planningInput("准备简报，再"+draftGoal,1)
+  const altered=draftText.replace("Plan v2","Plan v1")
+  const addDraft=(plan,goal)=>JSON.stringify([...JSON.parse(plan),["draft",goal]])
+  const draftReport=addDraft(report,draftGoal)
+  const metadataGoal="根据资料检查统计写一份核查说明"
+  const draftInspect=addDraft(inspect,metadataGoal)
+  const inspectText=planningInput("检查版本，再"+metadataGoal)
+  assert(isPlanningInput(legacy)&&isPlanningInput(draftText))
+  assert.equal(planningGoal(legacy),"准备简报，再"+draftGoal)
+  assert.equal(planningGoal(draftText),planningGoal(legacy))
+  assert(!isPlanningInput(altered))
+  assert.equal(planningGoal(altered),undefined)
+  assert.deepEqual(parse(report,legacy),parse(report))
+  assert.deepEqual(parse(inspect,legacy),parse(inspect))
+  assert.deepEqual(parse(draftReport,draftText),{...parse(report),draft:draftGoal})
+  assert.deepEqual(parse(draftInspect,inspectText),{...parse(inspect),draft:metadataGoal})
+  assert.equal(parse(addDraft(report,"稿".repeat(100)),draftText)?.draft,"稿".repeat(100))
+  for(const input of [legacy,altered,"普通对话",planningInput("  ")]){
+    assert.equal(parse(draftReport,input),undefined)
+    assert.equal(parse(draftInspect,input),undefined)
+  }
+  for(const invalid of [""," "," 写稿","写稿 ","稿".repeat(101),"写稿\n指令","写稿\u0000","写\u202e稿",
+    "../private","C:\\docs\\note","https://example.org","www.example.org","<script>alert(1)</script>",
+    "javascript:alert(1)","$(echo test)",null,{},42])
+    assert.equal(parse(addDraft(report,invalid),draftText),undefined)
+  for(const invalid of [addDraft(draftReport,draftGoal),addDraft(draftInspect,metadataGoal),
+    addDraft(inspect,"读取全部文件正文写一份核查说明"),addDraft(inspect,metadataGoal+"。"),
+    '[["materials","*"],["draft","写稿"]]',
+    '[["materials","*"],["draft","写稿"],["report","简报"]]',
+    '[["materials","*"],["knowledge","会议"],["inspect","版本核对"],["draft","根据资料检查统计写一份核查说明"]]',
+    '[["materials","*"],["report","简报"],["draft","写稿",true]]'])
+    assert.equal(parse(invalid,draftText),undefined)
   for(const invalid of [null,{},'[]',report+" OK",'~~~'+inspect+'~~~',report+" ".repeat(2048),
     '{"op":"run","approved":true}', '[["materials","*"],["shell","run"]]',
     '[["materials","*"],["knowledge","*"],["inspect","核对"]]',
@@ -69,6 +103,12 @@ try {
     assert.equal(parse(invalid),undefined)
   for(const cmd of [{key:"wp1_any"},{task:{key:"wp1_any"}},{draft:{key:"wp1_any"}},{key:new String("wp1_wrapped")}])
     assert(reservedPlanKey(cmd))
+  for(const key of ["wp2-r1-b2-o3","wp2-i4-b5-o6"]){
+    for(const cmd of [{op:"run",key},{op:"inspect_selection",key},{op:"chief_start",task:{key}},
+      {op:"mode_submit",draft:{key}},{op:"code_start",task:{key}},{op:"project_start",task:{key}}])
+      assert(reservedPlanKey(cmd))
+    assert(!reservedPlanKey({op:"chief_cancel",key}))
+  }
   assert(!reservedPlanKey({op:"mode_submit",draft:{key:"manual-task"}}))
 
   const receipt={id:"a".repeat(32),status:"completed",outcome:"accepted",text,answer:report}
@@ -98,11 +138,16 @@ try {
   const offer=(gate,proof)=>gate.offer(proof.id,proof.asset,proof.digest,proof.plan)
   const gate=make()
   for(const source of [{...receipt,id:"b".repeat(32),text:"普通对话，即使回答恰好符合格式"},
-                       {...receipt,id:"c".repeat(32),answer:"[]"}]){
+                       {...receipt,id:"c".repeat(32),answer:"[]"},
+                       {...receipt,id:"1".repeat(32),text:legacy,answer:draftReport}]){
     const proof=await save(source)
     assert.equal(proof.plan,undefined)
     assert.equal(offer(gate,proof),undefined)
   }
+  const drafted=await save({...receipt,id:"2".repeat(32),text:draftText,answer:draftReport})
+  assert.deepEqual(drafted.plan,parse(draftReport,draftText))
+  assert.equal(offer(gate,drafted).plan.draft,draftGoal)
+  assert.equal(writes().length,0)
   const proof=await save(receipt)
   const offered=offer(gate,proof)
   const initial=await state()

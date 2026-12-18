@@ -28,7 +28,7 @@ export async function copyWorkAnswer(
     return {answer:row.answer, text:row.text}
   }
   const {answer,text}=await read()
-  const plan=text&&isPlanningInput(text)?parseWorkPlan(answer):undefined
+  const plan=text&&isPlanningInput(text)?parseWorkPlan(answer,text):undefined
   const digest=hash(answer)
   const name="ChatGPT 回答 "+hash("centaurus-work-copy:"+id).slice(0,16)+".txt"
   const chars=Array.from(answer)

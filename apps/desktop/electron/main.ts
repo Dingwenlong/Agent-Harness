@@ -11,6 +11,7 @@ import { registerInbox } from "./inbox"
 import { registerModels } from "./modelPack"
 import { registerPersonal } from "./personal"
 import { reservedPlanKey } from "./planGate"
+import { createRoundGate } from "./roundGate"
 import { captionHeight } from "./textHost"
 import { registerIndex } from "./indexHost"
 
@@ -151,6 +152,17 @@ async function open() {
     })
   }
   registerPersonal(win, handle, send, ()=>appearance)
+  const rounds=createRoundGate(send,async(message,detail)=>{
+    const {response}=await dialog.showMessageBox(win,{
+      type:"question",title:"Centaurus · 授权本机迭代",message,detail,
+      buttons:["取消","启动本机迭代"],defaultId:0,cancelId:0,noLink:true,
+    })
+    return response===1
+  },()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()&&!win.contentView.children.length)
+  handle("work-rounds-start", value=>rounds.start(value))
+  win.webContents.on("did-start-navigation",(_event,_url,_same,main)=>{if(main)rounds.reset()})
+  win.webContents.on("render-process-gone",rounds.reset)
+  win.on("closed",rounds.reset)
   registerIndex(win, handle, send)
   registerModels(win, handle, send)
   registerPortable(win,handle,send)
@@ -249,6 +261,10 @@ async function open() {
       })
       if (response !== 1) throw Error("已取消操作")
     }
+    if(cmd.op==="decide"&&(!Number.isSafeInteger(cmd.id)||cmd.id<=0||typeof cmd.accept!=="boolean"))
+      throw Error("无效的验收请求。")
+    if(cmd.op==="decide"&&cmd.accept&&!await rounds.canAccept(cmd.id))
+      throw Error("原任务或交付依据已变化，请重新核对。")
     return send(cmd)
   })
   async function bytes(id: number) {

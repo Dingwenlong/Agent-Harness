@@ -286,6 +286,7 @@ export type Desktop = {
   setCaptionTheme: (theme: WorkAppearance["theme"],size:WorkAppearance["size"]) => Promise<void>
   openText: ()=>Promise<boolean>
   openWork: (surface:WorkSurface)=>Promise<WorkExit>
+  startRounds:(request:import("./rounds").RoundRequest)=>Promise<import("./rounds").RoundResult>
   runWorkPlan:(selection:PlanSelection)=>Promise<PlanResult>
   personal: (action:PersonalAction, revision?:number, flow?:string)=>Promise<PersonalView>
   previewBundle:(board:number,kind:"file"|"folder")=>Promise<ImportReview|null>

@@ -1,3 +1,4 @@
+import { budgetFor, feedbackSeparator, roundTitle } from "../rounds"
 import React, { useState } from "react"
 import {
   ArrowUpRight,
@@ -344,7 +345,11 @@ export function RunDetails({ run: r, files = [] }: { run: ChiefRun; files?: Asse
       {p.reason && r.state !== "cancelled" && <p className="k-warning">{p.reason}</p>}
       <details open={isActive(r)}>
         <summary>{r.coding ? "查看修改计划与审查记录" : "查看计划与验收记录"}</summary>
-        <p>目标 · {r.task.goal}</p>
+        <p>目标 · {roundTitle(r)}</p>
+        {r.task.key.startsWith("wp2-")&&<>
+          <p>工具反馈 · {r.task.goal.split(feedbackSeparator)[1]}</p>
+          <p>正文上限 {r.task.max_chars} 字 · 本机调用上限 {budgetFor(r.task.retries)} 次</p>
+        </>}
         <p>
           {r.coding && !r.targets?.length ? "定位 / 独立审查" : "规划 / 审查"} · {p.high || "Qwen2.5-1.5B"}　
           {r.coding ? "修改 / 建议用例" : "写稿 / 自检"} · {p.low || "Qwen2.5-0.5B"}
@@ -411,7 +416,7 @@ export function RunCard({
     <article className="ai-card">
       <div className="row">
         <CircleDot color="#3757d3" size={18} />
-        <h3>{r.task.goal}</h3>
+        <h3>{roundTitle(r)}</h3>
         <div className="grow" />
         {isActive(r) && (
           <button className="outline" onClick={stop} disabled={r.state === "stopping"}>

@@ -13,8 +13,8 @@ const scratch=await mkdtemp(join(tmpdir(),"centaurus-surface-"))
 const profile=join(scratch,"profile")
 const goal="离线摘要 <b>ok</b>"
 const answer="<em>验收样例</em>🌱"
-const planGoal="请把我选的资料整理成会议简报，引用已确认的会议规则。"
-const planAnswer='[["materials","*"],["knowledge","会议"],["report","会议简报"]]'
+const planGoal="请把我选的资料整理成会议简报，引用已确认的会议规则，再根据简报起草一段发言稿。"
+const planAnswer='[["materials","*"],["knowledge","会议"],["report","会议简报"],["draft","根据会议简报起草一段发言稿"]]'
 let app
 try {
   await mkdir(profile)
@@ -76,7 +76,10 @@ try {
         })
         app.fixture={
           parent,host,trace,planned,
-          malformed(){
+          historyCases(){
+            items.unshift(record("1".repeat(32),planningInput("旧版摘要",1),'[["materials","*"],["report","历史摘要"]]',3100))
+            items.unshift(record("2".repeat(32),planningInput("旧版越界",1),'[["materials","*"],["report","旧报告"],["draft","写发言稿"]]',3200))
+            items.unshift(record("3".repeat(32),planningInput("检查版本并写核查说明"),'[["materials","*"],["inspect","版本检查"],["draft","根据资料检查统计写一份核查说明"]]',3300))
             items.unshift(record("d".repeat(32),planningInput("不支持的操作"),'[["materials","*"],["shell","launch"]]',4000))
           },
           open(surface){
@@ -279,16 +282,18 @@ try {
   await view(()=>document.querySelector(".criteria summary").click())
   await fill("必含文字","本机专用标记")
   const planned=await app.evaluate(({app})=>app.fixture.planned)
-  assert(planned.includes("Centaurus Work Plan v1")&&planned.includes(planGoal))
+  assert(planned.startsWith("Centaurus Work Plan v2\n")&&planned.endsWith(planGoal))
   assert(!/local-only-draft|本机专用标记|离线摘要/.test(planned))
   await view(()=>document.querySelector(".compose .plan-raw summary").click())
   assert.equal(await view(()=>document.querySelector(".compose .plan-raw pre").textContent),planned)
   const disclosure=await preview(planned)
   await disclosure.locator("#disclosure").evaluate(el=>{el.scrollTop=el.scrollHeight})
   await disclosure.getByRole("button",{name:"确认发送一次",exact:true}).click()
-  await until(()=>view(()=>document.querySelectorAll(".plan-preview li").length===3),"validated planning response")
+  await until(()=>view(()=>document.querySelectorAll(".plan-preview li").length===4),"validated planning response")
   assert.deepEqual(await view(()=>[...document.querySelectorAll(".plan-preview li")].map(e=>e.textContent)),
-    ["手动选择本机资料","查找已确认的知识「会议」","生成资料报告"])
+    ["手动选择本机资料","查找已确认的知识「会议」","生成资料报告","建议在本机写稿根据会议简报起草一段发言稿"])
+  const consent=await view(()=>document.querySelector(".draft-consent").textContent)
+  assert.match(consent,/另行确认.*最多返工 2 次.*不会发回 ChatGPT/)
   assert.equal(await view(()=>document.querySelector(".plan-preview h3").textContent),"会议简报")
   assert.equal(await view(()=>document.querySelector(".result .question").textContent),planGoal)
   await view(()=>document.querySelector(".plan-preview summary").click())
@@ -305,12 +310,25 @@ try {
   await click("返回工作台")
   await closed(3,fresh)
 
-  await app.evaluate(({app})=>app.fixture.malformed())
+  await app.evaluate(({app})=>app.fixture.historyCases())
   const reopened=await open("history")
   await until(()=>view(()=>document.body.innerText.includes("只能作为普通文本")),"unsupported tool restricted to text")
   assert(!await view(()=>document.querySelector(".plan-preview")))
-  await view(target=>[...document.querySelectorAll("nav section button")].find(b=>b.textContent.includes(target)).click(),planGoal)
+  async function selectHistory(goal){
+    await view(target=>[...document.querySelectorAll("nav section button")].find(b=>b.textContent.includes(target)).click(),goal)
+    await until(()=>view(target=>document.querySelector(".result .question")?.textContent===target,goal),"history restores original goal")
+  }
+  await selectHistory("旧版摘要")
+  assert.equal(await view(()=>document.querySelector(".plan-preview h3").textContent),"历史摘要")
+  assert(!await view(()=>document.querySelector(".draft-goal")))
+  await selectHistory("旧版越界")
+  assert(!await view(()=>document.querySelector(".plan-preview")))
+  assert(await view(()=>document.body.innerText.includes("只能作为普通文本")))
+  await selectHistory("检查版本并写核查说明")
+  assert.equal(await view(()=>document.querySelector(".draft-goal").textContent),"根据资料检查统计写一份核查说明")
+  await selectHistory(planGoal)
   await until(()=>view(()=>document.querySelector(".plan-preview h3")?.textContent==="会议简报"),"history restores plan from the receipt")
+  assert.equal(await view(()=>document.querySelector(".draft-goal").textContent),"根据会议简报起草一段发言稿")
   assert(!await view(()=>document.querySelector(".checks")))
   await click("返回工作台")
   await closed(4,reopened)

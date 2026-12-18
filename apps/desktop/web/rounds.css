@@ -1,0 +1,27 @@
+.round-panel{container-type:inline-size;border-top:1px solid var(--stroke);padding-top:16px;margin:16px 0;font-size:var(--read-label);overflow-wrap:anywhere}
+.round-panel h3{font-size:var(--read-body)}
+.round-panel small,.round-pending{color:var(--muted);font-size:var(--read-meta);white-space:normal}
+.round-heading,.round-launch{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
+.round-heading small,.round-launch small{flex:1 1 12em}
+.round-panel button{font-size:var(--read-label)}
+.round-panel form,.round-panel fieldset,.round-limits{display:grid;gap:12px;min-width:0}
+.round-panel form{margin-top:14px}
+.round-panel fieldset{margin:0;padding:0;border:0}
+.round-scope{background:var(--sheet);border-radius:10px;padding:12px 14px}
+.round-scope p{margin-top:3px;color:var(--secondary)}
+.round-panel label{min-width:0;display:grid;gap:5px}
+.round-panel label span{display:flex;justify-content:space-between;align-items:center}
+.round-limits{grid-template-columns:minmax(0,1fr) 7em 7em}
+.round-panel :is(.field,select){min-width:0;background:var(--paper);border-color:var(--edge);font-size:var(--read-label)}
+.round-panel textarea.field{height:auto;min-height:4.5em;resize:vertical;line-height:1.55}
+.round-panel :is(.field,select):focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+.round-warning{color:var(--primary)}
+.round-launch{border-top:1px solid var(--stroke);padding-top:12px}
+@container (max-width:490px){
+  .round-limits{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .round-limits label:first-child,.round-heading small{grid-column:1/-1}
+  .round-heading{display:grid;grid-template-columns:1fr auto}
+  .round-heading small{grid-row:2}
+  .round-launch small{flex-basis:100%}
+  .round-launch{justify-content:flex-end}
+}
