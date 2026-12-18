@@ -34,6 +34,10 @@ async function session(run) {
     await p.getByRole("button", { name: "无限画布", exact: true }).click()
     await p.getByText("已保存", { exact: true }).waitFor()
     await button(p, "Mini App").click()
+    // The centered column and the gutters must share the same theme surface.
+    assert.ok(await p.locator(".workspace > .plugin-center").evaluate(panel =>
+      getComputedStyle(panel).backgroundColor === getComputedStyle(panel.parentElement).backgroundColor
+    ))
     await run(p)
     assert.deepEqual(errors, [])
   } finally {
