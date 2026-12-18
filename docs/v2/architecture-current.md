@@ -11,7 +11,9 @@
 | 现在可以推进什么 | 桌面界面已接入，G0 六项离线契约已实现并通过开发自测。G1 合成实验仍暂缓。[独立 UI](../ui/README.md) 的示例审批不产生权限 | [实施顺序变更 AD27](architecture-decisions.md) · [G0 验证记录](phase-2/g0-verification.md) |
 | 哪些操作仍关闭 | Docker 工程执行、原目录写回、工具安装均未放行。现有只读索引、导出补丁和选定函数验证继续可用 | [安全评审](phase-2/security-review.md) · [工程验收](phase-2/acceptance.md) |
 
-**当前产品 P0**　按 [AD28](architecture-decisions.md) 优先接入[个人模型](v2.9/personal-models.md)，先完成 ChatGPT 套餐授权、首次主动推理与断开。[P0-A/B 精确契约](v2.9/p0-ab/README.md)已完成[首轮离线检查](v2.9/p0-ab/verification.md)。[P0-C Windows 个人试用](v2.9/p0-c/preview.md)已接入受信确认、单次套餐文本推理、停止和本机验收。真实账号授权、目录、响应及用量仍待本人验证。[v2.9 候选设计](architecture-v2.9.md)已做[架构与安全评审](v2.9/security-review.md)，尚未冻结。G1 继续暂缓。
+**当前产品 P0**　按 [AD28](architecture-decisions.md) 优先接入[个人模型](v2.9/personal-models.md)，先完成 ChatGPT 套餐授权、首次主动推理与断开。[P0-A/B 精确契约](v2.9/p0-ab/README.md)已完成[首轮离线检查](v2.9/p0-ab/verification.md)。[P0-C Windows 个人试用](v2.9/p0-c/preview.md)记录一次真实文本推理及后续规划工具的验证边界。G1 继续暂缓。
+
+**v2.9 候选设计**　[项目组织任务，画布按需使用](architecture-v2.9.md#11-项目组织任务)。新任务可从首页直接发起，沿用默认 Space 或明确选择项目，完整流程见[任务与项目契约](v2.9/task-space.md)。本次[安全增量复核](v2.9/security-review.md)和[新增验收](v2.9/acceptance.md#项目与任务)尚待运行验证。下文仍按 v2.8 生效规则说明，旧 Studio 的画布授权不自动转为项目授权。
 
 ## 如何裁决冲突
 
