@@ -177,6 +177,15 @@ try {
     await click("深色")
     await click("返回")
     assert.equal(await page.locator(".ct-start").evaluate(el=>getComputedStyle(el).backgroundColor===getComputedStyle(document.body).backgroundColor),true)
+    // Check the conversation surface in the active theme without sending a task.
+    assert.ok(await page.locator(".workspace").evaluate(workspace=>{
+      const panel=document.createElement("section")
+      panel.className="turn-page"
+      workspace.append(panel)
+      try {
+        return getComputedStyle(panel).backgroundColor===getComputedStyle(workspace).backgroundColor
+      } finally { panel.remove() }
+    }), "Conversation background must match the workspace gutters")
     await shot("compact")
     await click("无限画布")
     await page.getByText("已保存",{exact:true}).waitFor()

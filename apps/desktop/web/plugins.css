@@ -1,6 +1,3 @@
-.workspace:has(> .plugin-center) {
-  background-color: var(--sheet);
-}
 .plugin-center {
   max-width: 920px;
   margin: 0 auto;

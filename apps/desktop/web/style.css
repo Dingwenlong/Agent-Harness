@@ -281,6 +281,9 @@ header .saved {
   display: flex;
   min-height: 0;
 }
+.workspace:has(> .plugin-center, > .turn-page) {
+  background-color: var(--sheet);
+}
 .canvas-shell {
   position: relative;
   overflow: hidden;
