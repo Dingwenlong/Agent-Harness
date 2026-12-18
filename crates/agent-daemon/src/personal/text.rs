@@ -164,6 +164,7 @@ impl Runtime {
             {
                 let _ = tx.send(Err(inference::Failure {
                     code: TIMEOUT,
+                    response_info: None,
                     usage: Usage::default(),
                 }));
                 return;
@@ -191,11 +192,11 @@ impl Runtime {
         };
         let expired = Instant::now() >= run.expire;
         let stopped = run.cancel.load(Ordering::Acquire);
-        let (mut answer, mut err, usage) = match run.rx.try_recv() {
-            Ok(Ok(v)) => (Some(v.text), None, v.usage),
-            Ok(Err(e)) => (None, Some(e.code), e.usage),
+        let (mut answer, mut err, usage, response_info) = match run.rx.try_recv() {
+            Ok(Ok(v)) => (Some(v.text), None, v.usage, v.response_info),
+            Ok(Err(e)) => (None, Some(e.code), e.usage, e.response_info),
             Err(mpsc::TryRecvError::Empty) if !expired => return Ok(()),
-            Err(_) => (None, Some("ERR_MODEL_STREAM"), Usage::default()),
+            Err(_) => (None, Some("ERR_STREAM_WORKER"), Usage::default(), None),
         };
         if expired {
             run.cancel.store(true, Ordering::Release)
@@ -232,7 +233,17 @@ impl Runtime {
             "completed"
         };
         s.with_core(|db, scope| {
-            ledger::finish(db, scope, &run.id, state, answer.as_deref(), err, usage, t)
+            ledger::finish(
+                db,
+                scope,
+                &run.id,
+                state,
+                answer.as_deref(),
+                err,
+                usage,
+                response_info.as_deref(),
+                t,
+            )
         })?;
         self.run.take();
         Ok(())

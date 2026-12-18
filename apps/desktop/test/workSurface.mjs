@@ -1,0 +1,330 @@
+// Exercise the real WebContentsView and disclosure window in an offline app.
+// The fixture owns a temporary profile, no daemon and no production workspace.
+import assert from "node:assert/strict"
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+import { build } from "esbuild"
+import { _electron } from "playwright-core"
+
+const scratch=await mkdtemp(join(tmpdir(),"centaurus-surface-"))
+const profile=join(scratch,"profile")
+const goal="离线摘要 <b>ok</b>"
+const answer="<em>验收样例</em>🌱"
+const planGoal="请把我选的资料整理成会议简报，引用已确认的会议规则。"
+const planAnswer='[["materials","*"],["knowledge","会议"],["report","会议简报"]]'
+let app
+try {
+  await mkdir(profile)
+  await writeFile(join(scratch,"package.json"),JSON.stringify({name:"centaurus-surface-test",version:"1.0.0",main:"main.cjs"}))
+  for(const file of ["text.html","text.js","text.css","review.html","review.css","textPreload.cjs","reviewPreload.cjs","centaurus.ico"])
+    await copyFile(join("dist",file),join(scratch,file))
+  // Give the test parent an explicit IPC probe to verify sender checks in
+  // main even if an untrusted parent page gains access to that channel.
+  await writeFile(join(scratch,"parent.cjs"),`
+    const {contextBridge,ipcRenderer}=require("electron")
+    contextBridge.exposeInMainWorld("harness",{
+      probe:(method,p)=>ipcRenderer.invoke("personal-text-rpc",method,p)
+    })
+  `)
+  await build({bundle:true,platform:"node",external:["electron"],outfile:join(scratch,"main.cjs"),stdin:{
+    resolveDir:process.cwd(),contents:`
+      import {app,BrowserWindow} from "electron"
+      import {join} from "node:path"
+      import {textHost,confirmText} from "./electron/textHost"
+      import {planningInput} from "./workPlan"
+
+      const planned=planningInput(${JSON.stringify(planGoal)})
+
+      app.whenReady().then(()=>{
+        const parent=new BrowserWindow({width:1140,height:860,autoHideMenuBar:true,
+          webPreferences:{preload:join(__dirname,"parent.cjs"),contextIsolation:true,sandbox:true}})
+        const state={config:7,account:"ChatGPT 0001",model:"example",auth:"authorized",quota:"unknown",run:null}
+        const trace={attempts:[],sent:[],reviews:[],saves:[],closed:[],unexpected:[]}
+        const items=[]
+        const record=(id,text,answer,created_at_ms)=>({id,text,answer,created_at_ms,
+          model:state.model,account:state.account,status:"completed",outcome:"pending",input:3,output:5,total:8})
+        const host=textHost(async(owner,method,p)=>{
+          if(owner!==parent) throw Error("The embedded task lost its window owner")
+          if(method==="status")return state
+          if(method==="history")return {items}
+          if(method==="send"){
+            trace.attempts.push(p)
+            if(p.text!==${JSON.stringify(goal)}&&p.text!==planned)return {error:"ERR_INVALID_REQUEST"}
+            const confirmed=await confirmText(owner,{account:state.account,model:state.model,
+              text:p.text,instructions:"只输出文本",seconds:120,maxBytes:65536},()=>host.owner()===parent)
+            if(!confirmed)return {error:"ERR_PLAN_CANCELLED"}
+            trace.sent.push(p)
+            const reply=p.text===planned?${JSON.stringify(planAnswer)}:${JSON.stringify(answer)}
+            items.unshift(record(p.id,p.text,reply,1000))
+            return {...state,run:{id:p.id,partial:"",stopping:false}}
+          }
+          if(method==="review"){
+            trace.reviews.push(p)
+            items.find(i=>i.id===p.id).outcome=p.accept?"accepted":"rejected"
+            return state
+          }
+          if(method==="save"){
+            trace.saves.push(p)
+            if(!items.some(i=>i.id===p.id&&i.outcome==="accepted"))return {error:"ERR_SCOPE_INVALID"}
+            return {saved:true}
+          }
+          trace.unexpected.push(method)
+          return {error:"ERR_INVALID_REQUEST"}
+        })
+        app.fixture={
+          parent,host,trace,planned,
+          malformed(){
+            items.unshift(record("d".repeat(32),planningInput("不支持的操作"),'[["materials","*"],["shell","launch"]]',4000))
+          },
+          open(surface){
+            parent.focus()
+            host.open(parent,surface,{theme:"dark",size:"large"}).then(ok=>trace.closed.push(ok))
+          },
+          pending(){
+            items.unshift(record("b".repeat(32),"另一个待验任务","待验的合成回答",2000))
+            items.unshift({...record("c".repeat(32),"最新失败任务",null,3000),status:"failed",error:"ERR_STREAM_EOF"})
+          }
+        }
+        parent.loadURL("data:text/html,<title>Studio</title><textarea>local-only-draft</textarea>")
+      })
+    `
+  }})
+  app=await _electron.launch({executablePath:createRequire(import.meta.url)("electron"),
+    args:[scratch,"--user-data-dir="+profile,"--disable-gpu"],timeout:15000})
+  const parent=await app.firstWindow()
+  parent.setDefaultTimeout(8000)
+  await parent.locator("textarea").waitFor()
+  assert.equal(await parent.evaluate(()=>typeof window.personalText),"undefined")
+
+  async function until(test,description){
+    const end=Date.now()+10000
+    do {
+      if(await test())return
+      await delay(40)
+    } while(Date.now()<end)
+    assert.fail("Timed out waiting for "+description)
+  }
+  // A WebContentsView is not a BrowserWindow. Inspect its own document, never
+  // the parent DOM, using only test-authored functions and literal arguments.
+  const view=(fn,...args)=>app.evaluate(({app},js)=>
+    app.fixture.parent.contentView.children[0].webContents.executeJavaScript(js),
+    "("+fn.toString()+")(..."+JSON.stringify(args)+")")
+  const trace=()=>app.evaluate(({app})=>app.fixture.trace)
+  const focus=async()=>{
+    await app.evaluate(({app})=>{
+      const {parent}=app.fixture
+      parent.focus()
+      parent.contentView.children[0].webContents.focus()
+    })
+    await until(()=>app.evaluate(({app})=>{
+      const {parent}=app.fixture
+      return parent.isFocused()&&parent.contentView.children[0].webContents.isFocused()
+    }),"native focus in the embedded view")
+  }
+  const open=async surface=>{
+    await app.evaluate(({app},mode)=>app.fixture.open(mode),surface)
+    await until(()=>app.evaluate(({app})=>{
+      const {parent,host}=app.fixture
+      const [child]=parent.contentView.children
+      return host.owner()===parent&&!!child&&child.webContents.getURL().endsWith("/text.html")
+        &&!child.webContents.isLoadingMainFrame()
+    }),"isolated task document")
+    await focus()
+    await until(()=>view(()=>document.body.innerText.includes("example")),"initial status")
+    assert.equal(await view(()=>window.personalText.surface),surface)
+    assert.deepEqual(await view(()=>[document.documentElement.dataset.theme,document.documentElement.dataset.reading]),["dark","large"])
+    assert.deepEqual(await view(()=>[typeof window.harness,typeof window.require,typeof window.process]),
+      ["undefined","undefined","undefined"])
+    assert(!await view(()=>document.body.innerText.includes("local-only-draft")))
+    return app.evaluate(({app})=>{
+      const {parent}=app.fixture
+      const child=parent.contentView.children[0]
+      return child.webContents.id
+    })
+  }
+  const closed=async(count,id)=>{
+    await until(()=>app.evaluate(({app,webContents},[n,previous])=>{
+      const {parent,host,trace}=app.fixture
+      return trace.closed.length===n&&!host.owner()&&!parent.contentView.children.length&&!webContents.fromId(previous)
+    },[count,id]),"view teardown")
+    assert.equal(await parent.locator("textarea").inputValue(),"local-only-draft")
+    assert(!await parent.evaluate(()=>document.body.innerText.includes("验收样例")))
+  }
+  const click=async name=>{
+    await focus()
+    await until(()=>view(label=>{
+      const button=[...document.querySelectorAll("button")].find(b=>b.textContent.trim()===label||b.getAttribute("aria-label")===label)
+      if(!button||button.disabled)return false
+      // Back destroys this very renderer. Return from the probe first and
+      // wait for the native teardown, rather than racing a disposed frame.
+      if(label==="返回工作台")requestAnimationFrame(()=>button.click())
+      else button.click()
+      return true
+    },name),name)
+  }
+  const fill=async(name,value)=>assert(await view((label,text)=>{
+    const field=[...document.querySelectorAll("textarea,input")].find(e=>e.getAttribute("aria-label")===label||
+      [...e.labels].some(l=>l.textContent.trim()===label))
+    if(!field||field.disabled)return false
+    field.focus()
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),"value").set.call(field,text)
+    field.dispatchEvent(new Event("input",{bubbles:true}))
+    return field.value===text
+  },name,value),name)
+  const first=await open("work")
+  assert.equal(await view(()=>document.querySelector("textarea").value),"")
+  assert.equal(await app.evaluate(({app})=>{
+    const {parent,host}=app.fixture
+    return host.open(parent,"history")
+  }),false)
+  assert(await app.evaluate(({app})=>{
+    const {parent}=app.fixture
+    const child=parent.contentView.children[0]
+    const [width,height]=parent.getContentSize()
+    const box=child.getBounds()
+    return parent.contentView.children.length===1&&child.webContents.session!==parent.webContents.session&&
+      !child.webContents.session.isPersistent()&&box.y>=36&&box.y<=60&&box.x===0&&box.width===width&&box.y+box.height===height
+  }))
+  await app.evaluate(({app})=>{app.fixture.parent.setContentSize(960,720)})
+  await until(()=>app.evaluate(({app})=>{
+    const {parent}=app.fixture
+    const [width,height]=parent.getContentSize()
+    const box=parent.contentView.children[0].getBounds()
+    return width===960&&height===720&&box.width===width&&box.y+box.height===height
+  }),"work surface resize")
+  const fake={id:"a".repeat(32),text:"unauthorized",expected_config_revision:7}
+  for(const [method,p] of [["send",fake],["history",{}],["review",{id:fake.id,accept:true}],["save",{id:fake.id}],["back",{}]]){
+    const reply=await parent.evaluate(([op,args])=>window.harness.probe(op,args),[method,p])
+    assert.equal(reply.error,"ERR_INVALID_REQUEST")
+  }
+  for(const extra of [{approved:true},{board:1},{tools:[]},{history:[]},{url:"x"},{criteria:"local"}]){
+    const reply=await view(p=>window.personalText.request("send",p),{...fake,...extra})
+    assert.equal(reply.error,"ERR_INVALID_REQUEST")
+  }
+  assert.equal((await view(id=>window.personalText.request("save",{id,answer:"replaced"}),fake.id)).error,"ERR_INVALID_REQUEST")
+  assert.deepEqual(await trace(),{attempts:[],sent:[],reviews:[],saves:[],closed:[],unexpected:[]})
+
+  await fill("本次输入",goal)
+  await view(()=>[...document.querySelectorAll("summary")].find(e=>e.textContent.includes("本机验收条件")).click())
+  await fill("必含文字","验收样例")
+  await fill("指定结尾","🌱")
+  await fill("最多字数","0")
+  await until(()=>view(()=>document.querySelector(".box button").disabled),"invalid local limit")
+  await fill("最多字数","14")
+  const preview=async(expected=goal)=>{
+    const next=app.waitForEvent("window",{timeout:10000})
+    await click("核对并发送")
+    const review=await next
+    review.setDefaultTimeout(8000)
+    await review.waitForFunction(()=>document.getElementById("text")?.textContent)
+    assert.equal(await review.locator("#text").textContent(),expected)
+    assert.equal(await review.locator("#text b").count(),0)
+    assert.equal(await review.evaluate(()=>typeof window.personalText),"undefined")
+    assert(!/验收样例|local-only-draft|🌱|本机专用标记/.test(await review.locator("body").innerText()))
+    await app.evaluate(({BrowserWindow})=>{BrowserWindow.getAllWindows().find(w=>w.isModal()).focus()})
+    return review
+  }
+  const cancel=await preview()
+  await cancel.getByRole("button",{name:"取消",exact:true}).click()
+  await until(()=>view(()=>document.body.innerText.includes("已取消，未发送")),"cancelled preview")
+  assert.equal(await view(()=>document.querySelector("textarea").value),goal)
+  assert.equal((await trace()).sent.length,0)
+
+  const confirm=await preview()
+  await confirm.getByRole("button",{name:"确认发送一次",exact:true}).click()
+  await until(()=>view(()=>document.body.innerText.includes("采纳回答")),"completed candidate")
+  assert(await view(text=>document.body.innerText.includes(text)&&!document.querySelector(".result pre em"),answer))
+  assert.deepEqual(await view(()=>[...document.querySelectorAll('[aria-label="本机验收结果"] li strong')].map(el=>el.textContent)),
+    ["通过","通过","通过"])
+  assert(!await view(()=>[...document.querySelectorAll("button")].some(b=>b.textContent.includes("保存到资料空间")&&!b.disabled)))
+  const before=await trace()
+  assert.equal(before.attempts.length,2)
+  assert.equal(before.sent.length,1)
+  const [{id}]=before.sent
+  assert.match(id,/^[a-f0-9]{32}$/)
+  assert.deepEqual(before.sent,[{id,text:goal,expected_config_revision:7}])
+  assert.deepEqual(before.reviews,[])
+  assert.deepEqual(before.saves,[])
+  await click("采纳回答")
+  await click("保存到资料空间")
+  await until(()=>view(()=>[...document.querySelectorAll("button")].some(b=>b.textContent.includes("已保存到资料空间")&&b.disabled)),"saved receipt")
+  assert.deepEqual((await trace()).reviews,[{id,accept:true}])
+  assert.deepEqual((await trace()).saves,[{id}])
+  await click("返回工作台")
+  await closed(1,first)
+  assert.deepEqual((await trace()).closed,[true])
+
+  await app.evaluate(({app})=>app.fixture.pending())
+  const history=await open("history")
+  assert.notEqual(history,first)
+  await until(()=>view(()=>document.body.innerText.includes("待验的合成回答")),"first pending history entry")
+  assert(!await view(()=>document.querySelector('[aria-label="本机验收结果"]')))
+  await app.evaluate(({app})=>app.fixture.host.close())
+  await closed(2,history)
+  const fresh=await open("work")
+  assert.equal(await view(()=>document.querySelector("textarea").value),"")
+  assert(!await view(()=>document.body.innerText.includes("待验的合成回答")))
+  // The same draft can be sent literally, or with the disclosed planning
+  // instructions. The byte budget must include the entire planning template.
+  await click("规划任务")
+  await fill("本次输入","x".repeat(16384))
+  await until(()=>view(()=>document.querySelector(".box button").disabled),"template counts towards input limit")
+  await click("文本任务")
+  await until(()=>view(()=>!document.querySelector(".box button").disabled),"literal text fits the limit")
+  await click("规划任务")
+  await fill("本次输入",planGoal)
+  await view(()=>document.querySelector(".criteria summary").click())
+  await fill("必含文字","本机专用标记")
+  const planned=await app.evaluate(({app})=>app.fixture.planned)
+  assert(planned.includes("Centaurus Work Plan v1")&&planned.includes(planGoal))
+  assert(!/local-only-draft|本机专用标记|离线摘要/.test(planned))
+  await view(()=>document.querySelector(".compose .plan-raw summary").click())
+  assert.equal(await view(()=>document.querySelector(".compose .plan-raw pre").textContent),planned)
+  const disclosure=await preview(planned)
+  await disclosure.locator("#disclosure").evaluate(el=>{el.scrollTop=el.scrollHeight})
+  await disclosure.getByRole("button",{name:"确认发送一次",exact:true}).click()
+  await until(()=>view(()=>document.querySelectorAll(".plan-preview li").length===3),"validated planning response")
+  assert.deepEqual(await view(()=>[...document.querySelectorAll(".plan-preview li")].map(e=>e.textContent)),
+    ["手动选择本机资料","查找已确认的知识「会议」","生成资料报告"])
+  assert.equal(await view(()=>document.querySelector(".plan-preview h3").textContent),"会议简报")
+  assert.equal(await view(()=>document.querySelector(".result .question").textContent),planGoal)
+  await view(()=>document.querySelector(".plan-preview summary").click())
+  assert.equal(await view(()=>document.querySelector(".plan-preview pre").textContent),planAnswer)
+  assert.equal(await view(()=>document.querySelector(".checks .warn").textContent),"未通过")
+  const planningTrace=await trace()
+  assert.deepEqual(planningTrace.saves,[{id}])
+  const planId=planningTrace.sent[1].id
+  assert.notEqual(id,planId)
+  assert.deepEqual(planningTrace.sent[1],{id:planId,text:planned,expected_config_revision:7})
+  await click("采纳回答")
+  await click("保存到资料空间")
+  await until(()=>view(()=>document.body.innerText.includes("已保存到资料空间")),"saved plan receipt")
+  await click("返回工作台")
+  await closed(3,fresh)
+
+  await app.evaluate(({app})=>app.fixture.malformed())
+  const reopened=await open("history")
+  await until(()=>view(()=>document.body.innerText.includes("只能作为普通文本")),"unsupported tool restricted to text")
+  assert(!await view(()=>document.querySelector(".plan-preview")))
+  await view(target=>[...document.querySelectorAll("nav section button")].find(b=>b.textContent.includes(target)).click(),planGoal)
+  await until(()=>view(()=>document.querySelector(".plan-preview h3")?.textContent==="会议简报"),"history restores plan from the receipt")
+  assert(!await view(()=>document.querySelector(".checks")))
+  await click("返回工作台")
+  await closed(4,reopened)
+  const final=await trace()
+  assert.equal(final.sent.length,2)
+  assert.equal(final.attempts.length,3)
+  assert.deepEqual(final.reviews,[{id,accept:true},{id:planId,accept:true}])
+  assert.deepEqual(final.saves,[{id},{id:planId}])
+  assert.deepEqual(final.unexpected,[])
+  console.log("Embedded Work isolation, text and plan disclosure, local checks, review, save and history passed")
+} finally {
+  if(app){
+    for(const win of app.windows().reverse())if(!win.isClosed())await win.close().catch(()=>{})
+    await app.close()
+  }
+  await rm(scratch,{recursive:true,maxRetries:5})
+}

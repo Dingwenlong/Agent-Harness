@@ -1,6 +1,6 @@
 # Centaurus
 
-**[Windows 个人试用 v2.9.0-preview.2](docs/v2/v2.9/p0-c/preview.md)** · 从「个人模型」连接 ChatGPT 并选模，在「ChatGPT 文本任务」逐次核对发送。使用本人套餐，真实账号验收待完成。首次确认发送会升级个人库。
+**[Windows 个人试用 v2.9.0-preview.6](docs/v2/v2.9/p0-c/preview.md)** · 在 Work → ChatGPT 选择文本或规划任务。模型可建议匹配画布资料和知识、生成报告或调用资料检查插件。采纳并保存计划后，手选本机资料、单独授权工具，再核对和验收产物。首次确认发送会升级个人库。
 
 **[桌面预览 v2.8.0-preview.1](docs/v2/phase-2/g0-preview.md)** · [实际首页](docs/ui/runtime/home.png) · [任务验收](docs/ui/runtime/writing.png)　Centaurus 已接入本机工作空间。Work 与 Coding 在同一首页切换。工程执行的 [G0 六项离线契约](docs/v2/phase-2/g0-verification.md)已通过开发自测，真实工程执行和写回仍关闭。
 

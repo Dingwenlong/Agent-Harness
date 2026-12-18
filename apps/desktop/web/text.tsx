@@ -1,17 +1,29 @@
 import React,{useEffect,useRef,useState} from "react"
 import {createRoot} from "react-dom/client"
+import {isPlanningInput,parseWorkPlan,planningInput,type WorkPlan} from "../workPlan"
 import "./text.css"
 
 type Run={id:string,partial:string,stopping:boolean}
 type State={account:string|null,auth:string,model:string|null,config:number,quota:string,run:Run|null}
+type ResponseInfo={
+  status:number,content_types:string[],fields:number,body:string,
+  encoding:string,transfer:string,length:number|null,protocol:string
+}
 type Item={
   id:string,text:string,model:string,account:string,answer:string|null,created_at_ms:number,
   status:"running"|"completed"|"failed"|"interrupted"|"stopped",outcome:string,error:string|null,
   input:number|null,output:number|null,total:number|null
+  response_info?:ResponseInfo|null
 }
 declare global{
-  interface Window{personalText:{request:(method:string,p?:object)=>Promise<any>}}
+  interface Window{personalText:{
+    readonly surface:"window"|"work"|"history"
+    request:(method:string,p?:object)=>Promise<any>
+  }}
 }
+const surface=window.personalText.surface
+const embedded=surface==="work"||surface==="history"
+const exit=embedded?"返回工作台":"关闭此窗口"
 const notes:Record<string,string>={
   ERR_PLAN_DISABLED:"此安装包已暂停发送，可以继续查看本机记录。",
   ERR_MODEL_CONFIG:"当前模型或服务地址不可用，请检查个人模型设置。",
@@ -22,25 +34,109 @@ const notes:Record<string,string>={
   ERR_PLAN_UNAVAILABLE:"当前账号或工作区不符合套餐共享条件。",
   ERR_PLAN_LIMIT:"已达到套餐用量限制。请在 ChatGPT 中管理用量，此账号已暂停发送。",
   ERR_PLAN_BUSY:"正在处理另一项操作。",
-  ERR_PLAN_REAUTH_REQUIRED:"授权已过期。请关闭此窗口，在个人模型中重新授权。",
+  ERR_PLAN_REAUTH_REQUIRED:"授权已过期。请"+exit+"，在个人模型中重新授权。",
   ERR_PLAN_CONSENT_REQUIRED:"缺少套餐用量许可。请在个人模型中重新授权。",
   ERR_PLAN_VAULT:"无法核对本机个人库，已停止操作。",
   ERR_MODEL_CAPABILITY:"当前模型返回了不支持的内容，请在个人模型中检查选择。",
-  ERR_MODEL_STREAM:"没有收到完整、可核对的回答。",
+  ERR_MODEL_STREAM:"旧版没有收到完整、可核对的回答，未记录具体失败环节。",
+  ERR_STREAM_MIME:"旧版未通过响应头检查，未记录实际格式。",
+  ERR_STREAM_MEDIA:"响应头中的内容类型不受支持或相互冲突，已停止接收。",
+  ERR_STREAM_ENCODING:"响应使用了不支持的内容编码，无法读取回答。",
+  ERR_STREAM_BODY:"响应正文不符合预期的事件流格式，无法核对回答。",
+  ERR_STREAM_READ:"读取回答时连接中断。",
+  ERR_STREAM_FRAME:"收到的事件格式不正确。",
+  ERR_STREAM_JSON:"收到的事件数据无法安全解析。",
+  ERR_STREAM_SEQUENCE:"响应事件编号缺失、重复或不连续。",
+  ERR_STREAM_ID:"收到的事件与本次回答标识不一致。",
+  ERR_STREAM_METADATA:"收到的附加信息与当前回答冲突。",
+  ERR_STREAM_START:"无法确认回答的开始状态。",
+  ERR_STREAM_ITEM:"模型输出项与本次回答不一致。",
+  ERR_STREAM_PART:"回答中的内容片段缺失或不匹配。",
+  ERR_STREAM_TEXT:"收到的增量文字与完整正文不一致。",
+  ERR_STREAM_FINAL:"回答结束时未能通过完整性核对。",
+  ERR_STREAM_FAILURE:"服务返回了无法核对的失败事件。",
+  ERR_STREAM_EVENT:"收到暂不支持的响应事件。",
+  ERR_STREAM_INCOMPLETE:"服务返回了未完成的回答。",
+  ERR_STREAM_USAGE:"回答附带的用量数据不一致。",
+  ERR_STREAM_TRUNCATED:"接收结束时最后一个事件不完整。",
+  ERR_STREAM_EOF:"连接已结束，但未收到完成事件。",
+  ERR_STREAM_WORKER:"本机接收过程意外退出。",
   ERR_MODEL_LIMIT:"回复超出本机接收限制。",
   ERR_IDEMPOTENCY_CONFLICT:"本次请求已登记。请查看本机记录。",
   ERR_POLICY_CHANGED:"配置或窗口已变化，请重新核对。",
   ERR_PLAN_INTERRUPTED:"上次任务中断，无法确认远端是否完成。",
-  ERR_SERVICE_CLOSED:"与本机服务的连接已断开。请关闭窗口后重新打开，查看本机记录。"
+  ERR_SERVICE_CLOSED:"与本机服务的连接已断开。请"+exit+"后重新打开，查看本机记录。"
 }
-const describe=(e:unknown)=>notes[String(e)]??"未能完成操作，请关闭窗口后检查个人模型和本机记录。"
+const describe=(e:unknown)=>Object.hasOwn(notes,String(e))?notes[String(e)]:"未能完成操作，请"+exit+"后检查个人模型和本机记录。"
 const title=(i:Item)=>i.status==="completed"?({accepted:"已采纳",rejected:"未采纳"}[i.outcome]??"待验收"):
   ({running:"生成中",stopped:"已停止",failed:"未完成",interrupted:"已中断"}[i.status])
 const sample="将周五例会改为线上，写一条简短通知。"
+const planSample="把我手动选择的资料整理成一份报告，标题为「项目进展」。"
+const planGoal=(text:string)=>text.slice(planningInput("").length)
+function historyLabel(item:Item){
+  return embedded&&isPlanningInput(item.text)?"规划 · "+planGoal(item.text):item.text
+}
+function PlanPreview({plan,answer}:{plan:WorkPlan;answer:string}){
+  const {materials,knowledge,action}=plan
+  return <section className="plan-preview" aria-label="模型建议的步骤">
+    <small>建议计划</small>
+    <h3><bdi>{plan.title}</bdi></h3>
+    <ol>
+      <li>{materials==="*"?"手动选择本机资料":<>按名称查找资料「<bdi>{materials}</bdi>」</>}</li>
+      {knowledge!==null&&<li>{knowledge==="*"?"手动选择已确认的知识":<>查找已确认的知识「<bdi>{knowledge}</bdi>」</>}</li>}
+      <li>{action==="report"?"生成资料报告":"调用本机资料检查插件"}</li>
+    </ol>
+    <small>采纳和保存不会启动工具。返回工作台后选择资料并确认执行。</small>
+    <details className="plan-raw"><summary>查看模型原文</summary><pre>{answer}</pre></details>
+  </section>
+}
 async function request<T>(method:string,p?:object):Promise<T>{
-  const result=await window.personalText.request(method,p)
-  if(result.error)throw result.error
+  const result=await window.personalText.request(method,p).catch(()=>{throw "ERR_SERVICE_CLOSED"})
+  if(result?.error)throw result.error
   return result
+}
+
+const bodyLabels:Record<string,string>={
+  unchecked:"未检查",sse:"SSE 事件流",validated_sse:"SSE 事件流（已核验）",
+  json:"JSON",html:"HTML",other:"其他格式",empty:"空"
+}
+const fieldLabel=(value:string)=>value==="absent"?"未提供":value
+function ResponseDetails({info}:{info:ResponseInfo}){
+  const types=info.content_types
+  const same=types.length>1&&types.every(v=>v===types[0])
+  const media=same?types[0]+" × "+types.length:types.join(" / ")||"未提供"
+  return <details className="response-info">
+    <summary>HTTP {info.status} · Content-Type <bdi>{media}</bdi> · 正文 {bodyLabels[info.body]??"未知"}</summary>
+    <dl>
+      <dt>协议</dt><dd>{info.protocol}</dd>
+      <dt>Content-Type 字段数</dt><dd>{info.fields}</dd>
+      <dt>Content-Encoding</dt><dd>{fieldLabel(info.encoding)}</dd>
+      <dt>Transfer-Encoding</dt><dd>{fieldLabel(info.transfer)}</dd>
+      <dt>Content-Length</dt><dd>{info.length==null?"未提供":info.length+" 字节"}</dd>
+    </dl>
+  </details>
+}
+
+type Criteria={contains:string;ending:string;limit:string}
+const emptyCriteria:Criteria={contains:"",ending:"",limit:""}
+function LocalChecks({criteria,answer}:{criteria:Criteria;answer:string}){
+  const {contains,ending,limit}=criteria
+  const checks:{label:string;pass:boolean}[]=[]
+  if(contains)checks.push({label:"必含文字「"+contains+"」",pass:answer.includes(contains)})
+  if(ending)checks.push({label:"指定结尾「"+ending+"」",pass:answer.trimEnd().endsWith(ending)})
+  if(limit){
+    const count=Array.from(answer).length
+    checks.push({label:"最多 "+limit+" 字，本次 "+count+" 字",pass:count<=Number(limit)})
+  }
+  if(!checks.length)return null
+  return <section className="checks" aria-label="本机验收结果">
+    <h3>本机验收结果</h3>
+    <ul>{checks.map(c=><li key={c.label}>
+      <strong className={c.pass?"pass":"warn"}>{c.pass?"通过":"未通过"}</strong>
+      <bdi>{c.label}</bdi>
+    </li>)}</ul>
+    <small>只检查文字和长度。内容是否准确、是否采纳由你决定。</small>
+  </section>
 }
 
 function TextWork(){
@@ -48,8 +144,15 @@ function TextWork(){
   const [items,setItems]=useState<Item[]>([])
   const [id,select]=useState<string>()
   const [text,edit]=useState("")
+  const [planning,setPlanning]=useState(false)
   const [notice,note]=useState("")
-  const [busy,lock]=useState("")
+  const [busy,lock]=useState("loading")
+  const [criteria,setCriteria]=useState(emptyCriteria)
+  // Never add local checks to the IPC payload, history, or saved material.
+  const [checks,setChecks]=useState(()=>new Map<string,Criteria>())
+  const [saved,setSaved]=useState(()=>new Set<string>())
+  const [saveNote,setSaveNote]=useState("")
+  const firstLoad=useRef(true)
   const gate=useRef(false)
   const queuedStop=useRef<string|undefined>(undefined)
   const input=useRef<HTMLTextAreaElement>(null)
@@ -58,36 +161,86 @@ function TextWork(){
   const entry=items.find(i=>i.id===id)
   const restricted=state?.quota==="limit_reached"?"ERR_PLAN_LIMIT":state?.quota==="unavailable"?"ERR_PLAN_UNAVAILABLE":null
   const ready=state?.auth==="authorized"&&state.model&&!restricted
-  const bytes=new TextEncoder().encode(text).length
-  const canSend=!!ready&&!busy&&!run&&bytes<=16384&&!!text.trim()
+  const outgoing=planning?planningInput(text):text
+  const example=planning?planSample:sample
+  const bytes=new TextEncoder().encode(outgoing).length
+  const requestedPlan=embedded&&entry&&isPlanningInput(entry.text)
+  const plan=requestedPlan&&!run&&entry?.status==="completed"&&entry.answer?parseWorkPlan(entry.answer):undefined
+  const invalidLimit=criteria.limit!==""&&(!/^[0-9]+$/.test(criteria.limit)||Number(criteria.limit)<1||Number(criteria.limit)>65536)
+  const canSend=!!ready&&!busy&&!run&&!invalidLimit&&bytes<=16384&&!!text.trim()
+  const rules=entry&&checks.get(entry.id)
+  const canSave=embedded&&entry?.status==="completed"&&entry.outcome==="accepted"&&!!entry.answer
+  const alreadySaved=!!entry&&saved.has(entry.id)
 
-  async function sync(action:string,p?:object){
+  async function sync(action:string,p?:{id:string;text?:string;expected_config_revision?:number;accept?:boolean}){
     if(gate.current){
       if(action==="stop"&&run)queuedStop.current=run.id
       return
     }
+    if(action==="back"&&(!embedded||busy||run))return
+    if(action==="save"&&(!canSave||alreadySaved||busy||run||!entry))return
     gate.current=true
-    if(action!=="status"){lock(action);note("")}
+    if(action!=="status"){lock(action);note("");setSaveNote("")}
+    let reading=false
     try{
+      if(action==="back"){
+        await request("back")
+        return
+      }
+      if(action==="save"&&entry){
+        const result=await request<{saved?:boolean;cancelled?:boolean}>("save",{id:entry.id})
+        if(result.saved===true)setSaved(prev=>new Set(prev).add(entry.id))
+        else if(result.cancelled===true)setSaveNote("已取消保存。")
+        else throw "ERR_SERVICE_CLOSED"
+        return
+      }
       const next=await request<State>(action,p)
       if(action==="usage")return
       // Publish the history and its matching state together. A send can
       // finish before the first refresh, especially on a quota error.
-      if(action==="send"&&next.run){
-        edit("")
-        select(next.run.id)
-      }
-      if(action!=="status"||!next.run){
+      if(firstLoad.current||action!=="status"||!next.run){
+        reading=true
         const history=await request<{items:Item[]}>("history")
+        if(action==="send"&&p){
+          if((next.run&&next.run.id!==p.id)||!history.items.some(i=>i.id===p.id))throw "ERR_SCOPE_INVALID"
+          if(embedded){
+            const retained=new Map<string,Criteria>()
+            for(const item of history.items){
+              const value=item.id===p.id?criteria:checks.get(item.id)
+              if(value)retained.set(item.id,value)
+            }
+            setChecks(retained)
+            setCriteria(emptyCriteria)
+            setPlanning(false)
+          }
+          edit("")
+          select(p.id)
+        }else if(firstLoad.current){
+          if(next.run)select(next.run.id)
+          else if(surface==="history"){
+            const pending=history.items.find(i=>i.status==="completed"&&i.outcome==="pending")
+            select((pending??history.items[0])?.id)
+          }
+        }
+        firstLoad.current=false
         setItems(history.items)
       }
       setState(next)
     }catch(e){
-      note(describe(e))
-      if(action==="status"||["ERR_SERVICE_CLOSED","ERR_PLAN_VAULT","ERR_STORAGE_UNAVAILABLE","ERR_SCOPE_INVALID"].includes(String(e)))setState(undefined)
+      const invalid=reading||action==="status"||[
+        "ERR_SERVICE_CLOSED","ERR_PLAN_VAULT","ERR_STORAGE_UNAVAILABLE","ERR_SCOPE_INVALID",
+        "ERR_POLICY_CHANGED","ERR_PROFILE_UNBOUND","ERR_PLAN_REAUTH_REQUIRED","ERR_PLAN_CONSENT_REQUIRED"
+      ].includes(String(e))
+      if(invalid){
+        queuedStop.current=undefined
+        setState(undefined);setItems([]);select(undefined);edit("");setPlanning(false)
+        setCriteria(emptyCriteria);setChecks(new Map());setSaved(new Set());setSaveNote("")
+      }
+      if(!invalid&&action==="save")setSaveNote("未能确认保存结果，请返回工作台检查资料空间。")
+      else note(describe(e))
     }finally{
       gate.current=false
-      if(action!=="status")lock("")
+      lock("")
       const stop=queuedStop.current
       if(stop){queuedStop.current=undefined;void sync("stop",{id:stop})}
     }
@@ -101,22 +254,23 @@ function TextWork(){
   },[run?.id])
   function send(){
     if(!canSend||!state)return
-    void sync("send",{id:crypto.randomUUID().replaceAll("-",""),text,expected_config_revision:state.config})
+    void sync("send",{id:crypto.randomUUID().replaceAll("-",""),text:outgoing,expected_config_revision:state.config})
   }
   function open(id?:string){
     if(run||busy)return
-    select(id);note("")
+    select(id);note("");setSaveNote("")
     if(!id)requestAnimationFrame(()=>input.current?.focus())
   }
   return <>
     <nav>
-      <strong>Centaurus</strong>
-      <button className="new" disabled={!!run||!!busy} onClick={()=>open()}>新建文本任务</button>
+      {embedded?<button className="back" disabled={!!run||!!busy} onClick={()=>sync("back")}>返回工作台</button>
+        :<strong>Centaurus</strong>}
+      <button className="new" disabled={!!run||!!busy||!state} onClick={()=>open()}>{embedded?"新建任务":"新建文本任务"}</button>
       <small>最近任务 · 仅在本机</small>
       <section>
         {items.length===0&&<p>发送后可在这里查看</p>}
         {items.map(i=><button key={i.id} aria-current={i.id===id} disabled={!!run||!!busy} onClick={()=>open(i.id)}>
-          <span>{i.text}</span><small>{title(i)} · {new Date(i.created_at_ms).toLocaleDateString("zh-CN")}</small>
+          <span>{historyLabel(i)}</span><small>{title(i)} · {new Date(i.created_at_ms).toLocaleDateString("zh-CN")}</small>
         </button>)}
       </section>
       <small>显示最近 8 条<br/>新任务不会带入历史</small>
@@ -130,13 +284,17 @@ function TextWork(){
         {notice&&<p role="alert">{notice}</p>}
         {restricted&&<p role="alert">{describe(restricted)}</p>}
         {!entry&&!run?<section className="compose">
-          <small>WORK &nbsp; / &nbsp; 个人文本任务</small>
-          <h1>这次想让 ChatGPT 做什么？</h1>
-          <p>只发送你在这里输入的文字和固定指令。请勿粘贴仅限本机的内容。</p>
-          {state&&!ready&&!restricted&&<p role="alert">关闭此窗口，在「个人模型」中完成套餐授权并选择模型。</p>}
+          {embedded?<div className="task-kind" role="group" aria-label="任务类型">
+            <button disabled={!!busy} aria-pressed={!planning} onClick={()=>setPlanning(false)}>文本任务</button>
+            <button disabled={!!busy} aria-pressed={planning} onClick={()=>setPlanning(true)}>规划任务</button>
+          </div>:<small>WORK &nbsp; / &nbsp; 个人文本任务</small>}
+          <h1>{planning?"想让 ChatGPT 规划什么任务？":"这次想让 ChatGPT 做什么？"}</h1>
+          <p>{planning?"只发送规划说明、下方目标和固定指令。画布资料、知识与验收条件均留在本机。":
+            embedded?"只发送下方正文和固定指令。画布资料、知识与验收条件均留在本机。":"只发送你在这里输入的文字和固定指令。"}请勿粘贴仅限本机的内容。</p>
+          {state&&!ready&&!restricted&&<p role="alert">{exit}，在「个人模型」中完成套餐授权并选择模型。</p>}
           <div className="box">
             <textarea aria-label="本次输入" ref={input} autoFocus rows={5} spellCheck={false} disabled={!!busy||!ready}
-              placeholder="输入文字，按 Ctrl + Enter 核对发送内容" value={text}
+              placeholder={planning?"描述目标，例如整理资料报告或核对重复文件":"输入文字，按 Ctrl + Enter 核对发送内容"} value={text}
               onChange={e=>edit(e.target.value)}
               onKeyDown={e=>{
                 if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.nativeEvent.isComposing){e.preventDefault();send()}
@@ -144,24 +302,64 @@ function TextWork(){
             <footer><small className={bytes>16384?"warn":""}>{bytes.toLocaleString("en-US")} / 16,384 字节</small>
               <button className="primary" disabled={!canSend} onClick={send}>{busy==="send"?"等待确认…":"核对并发送"}</button></footer>
           </div>
-          <button className="example" disabled={!ready||!!busy||!!text} onClick={()=>{edit(sample);input.current?.focus()}}>试一句　{sample}</button>
-        </section>:<section className="result">
-          <small>本次输入</small><pre className="question">{entry?.text}</pre>
+          {planning&&<details className="plan-raw">
+            <summary>核对规划说明和目标</summary>
+            <pre>{outgoing}</pre>
+            <small>模型仅提供建议。使用工具前还需在本机确认。</small>
+          </details>}
+          {embedded&&<>
+            <details className="criteria">
+              <summary>本机验收条件</summary>
+              <small>可选，仅用于{planning?"模型返回的计划原文":"本次回答"}。条件不发给模型，返回工作台后清除。</small>
+              <fieldset disabled={!!busy||!ready}>
+                <label>必含文字<input autoComplete="off" spellCheck={false} placeholder="例如　周五"
+                  maxLength={256} value={criteria.contains} onChange={e=>setCriteria({...criteria,contains:e.target.value})}/></label>
+                <label>指定结尾<input autoComplete="off" spellCheck={false} placeholder="例如　谢谢。"
+                  maxLength={256} value={criteria.ending} onChange={e=>setCriteria({...criteria,ending:e.target.value})}/></label>
+                <label>最多字数<input autoComplete="off" inputMode="numeric" placeholder="例如　100"
+                  aria-invalid={invalidLimit} maxLength={6} value={criteria.limit} onChange={e=>setCriteria({...criteria,limit:e.target.value})}/></label>
+              </fieldset>
+              <small>逐字匹配，检查结尾时忽略末尾空白。字数包含空格和标点。</small>
+            </details>
+            {invalidLimit&&<p role="alert">最多字数请填写 1 到 65,536 之间的整数，或留空。</p>}
+          </>}
+          <button className="example" disabled={!ready||!!busy||!!text} onClick={()=>{edit(example);input.current?.focus()}}>试一句　{example}</button>
+        </section>:<section className="result" key={id}>
+          {requestedPlan&&entry?<><small>本次目标</small><pre className="question">{planGoal(entry.text)}</pre>
+            <details className="plan-raw"><summary>本次规划说明和目标</summary><pre>{entry.text}</pre></details></>:
+            <><small>本次输入</small><pre className="question">{entry?.text}</pre></>}
           <h2>{entry?.model??state?.model} · {entry?.account??state?.account}</h2>
           {run?<><small role="status">{run.stopping?"正在停止…":"正在生成，内容尚未核验"}</small>
             <pre>{run.partial}</pre></>:entry&&<>
-            {entry.status==="completed"?<pre>{entry.answer}</pre>:<p>{entry.status==="stopped"?"已停止。":describe(entry.error)} 未自动重发。请求可能已产生用量。</p>}
+            {entry.status==="completed"?(
+              plan&&entry.answer?<PlanPreview plan={plan} answer={entry.answer}/>:<>
+                {requestedPlan&&<p role="alert">模型没有提供可执行的计划。这份回答只能作为普通文本查看和保存。</p>}
+                <pre>{entry.answer}</pre>
+              </>
+            ):<p>{entry.status==="stopped"?"已停止。":describe(entry.error)} 未自动重发。请求可能已产生用量。</p>}
+            {rules&&entry.status==="completed"&&entry.answer&&<LocalChecks criteria={rules} answer={entry.answer}/>}
+            {entry.status==="failed"&&entry.error&&Object.hasOwn(notes,entry.error)&&<small>诊断代码　{entry.error}</small>}
             <div className="usage">1 次本机尝试 · 输入 {entry.input??"未知"} / 输出 {entry.output??"未知"} / 合计 {entry.total??"未知"} Token<br/>
               金额未提供，实际用量请在 ChatGPT 设置中核对。</div>
+            {entry.response_info&&<ResponseDetails key={entry.id} info={entry.response_info}/>}
           </>}
         </section>}
       </article>
       {run?<footer><small>停止后仍可能产生用量。</small><button disabled={!!busy||run.stopping} onClick={()=>sync("stop",{id:run.id})}>停止生成</button></footer>:
-        entry?<footer><b>{title(entry)}</b>
+        entry?<footer><div className="decision">
+          <b>{title(entry)}</b>
+          {canSave&&(alreadySaved?<small role="status">{plan?"返回工作台后，选择资料并逐次确认工具调用。":"返回工作台后，可从资料空间提炼知识、制作简报。"}</small>:
+            <small role="status">{saveNote||(plan?"先保存计划，再返回工作台确认执行。":"可将回答另存为本机文本资料，不含问题和验收条件。")}</small>)}
+        </div>
           {entry.status==="completed"&&entry.outcome==="pending"?<div>
-            <button disabled={!!busy} onClick={()=>sync("review",{id,accept:false})}>不采纳</button>
-            <button className="primary" disabled={!!busy} onClick={()=>sync("review",{id,accept:true})}>采纳回答</button>
-          </div>:<button onClick={()=>open()}>开始新任务</button>}</footer>:
+            <button disabled={!!busy} onClick={()=>sync("review",{id:entry.id,accept:false})}>不采纳</button>
+            <button className="primary" disabled={!!busy} onClick={()=>sync("review",{id:entry.id,accept:true})}>采纳回答</button>
+          </div>:<div>
+            <button disabled={!!busy} onClick={()=>open()}>开始新任务</button>
+            {canSave&&<button className="primary" disabled={!!busy||alreadySaved} onClick={()=>sync("save")}>
+              {alreadySaved?"已保存到资料空间":busy==="save"?"正在核对…":"保存到资料空间"}
+            </button>}
+          </div>}</footer>:
         <div className="privacy">回答保存在本机个人库。每次独立发送，不自动续问或切换到付费 API。</div>}
     </main>
   </>

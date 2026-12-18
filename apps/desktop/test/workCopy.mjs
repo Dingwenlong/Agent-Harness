@@ -1,0 +1,125 @@
+// An isolated local workspace with an accepted synthetic answer. No personal
+// process is opened and the fixture never supplies a renderer with a grant.
+import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
+import { build } from "esbuild"
+import { _electron } from "playwright-core"
+
+const scratch=await mkdtemp(join(tmpdir(),"centaurus-work-copy-"))
+const profile=join(scratch,"profile")
+const daemon=resolve("../../target/release",process.platform==="win32"?"agent-daemon.exe":"agent-daemon")
+const id="d".repeat(32)
+const answer="会议改到周五。<em>只保存为文本</em>"
+const source={id,status:"completed",outcome:"accepted",answer,text:"仅供核对的问题",account:"test-only-account"}
+const history=async()=>({items:[source]})
+let app
+try{
+  await mkdir(profile)
+  const file=join(scratch,"copy.mjs")
+  await build({entryPoints:["electron/workCopy.ts"],platform:"node",format:"esm",bundle:true,outfile:file})
+  const {copyWorkAnswer:copy}=await import(pathToFileURL(file).href)
+  let imports=0
+  async function studio(cmd){
+    if(cmd.op==="import"){
+      imports++
+      assert.equal(cmd.mime,"text/plain")
+      assert.equal(Buffer.from(cmd.data,"base64").toString(),answer)
+      assert(!JSON.stringify(cmd).includes(id))
+    }
+    const child=spawnSync(daemon,["workspace",join(profile,"studio.sqlite3")],{
+      input:JSON.stringify(cmd)+"\n",encoding:"utf8",windowsHide:true,timeout:10000
+    })
+    assert.equal(child.status,0)
+    const {ok,error}=JSON.parse(child.stdout)
+    assert(!error,error)
+    return ok
+  }
+  const yes=async detail=>{
+    assert(!JSON.stringify(detail).includes(source.text))
+    assert(!JSON.stringify(detail).includes(source.account))
+    assert.equal(detail.excerpt,answer)
+    return true
+  }
+  const live=()=>true
+  const reject=async fn=>assert.rejects(fn,e=>e==="ERR_POLICY_CHANGED")
+  for(const invalid of [{id:"0".repeat(32)},{status:"failed"},{outcome:"pending"},{outcome:"rejected"},
+      {answer:null},{answer:"a\0b"},{answer:"a".repeat(65537)}]){
+    await reject(()=>copy(id,async()=>({items:[{...source,...invalid}]}),live,yes,studio))
+  }
+  let valid=true
+  await reject(()=>copy(id,history,()=>valid,async()=>{valid=false;return true},studio))
+  let reads=0
+  await reject(()=>copy(id,async()=>({items:[reads++?{...source,answer:"changed"}:source]}),live,yes,studio))
+  assert.equal(await copy(id,history,live,async()=>false,studio),undefined)
+  assert.equal(imports,0)
+  const asset=await copy(id,history,live,yes,studio)
+  assert(asset>0)
+  assert.equal(await copy(id,history,live,yes,studio),asset)
+  assert.equal(imports,1)
+  const state=await studio({op:"state"})
+  assert(!JSON.stringify(state).includes(source.text))
+  assert(!JSON.stringify(state).includes(source.account))
+  const board=state.boards[0].id
+  const note=await studio({op:"note",name:"会议规则.md",text:"先确认时间，再发送通知。"})
+  const atom=await studio({op:"propose",board,draft:{name:"会议规则",kind:"rule",source:note.result,
+    body:"简报必须核对日期。",quote:"先确认时间",aliases:[],previous:null,requires:null}})
+  await studio({op:"review_atom",board,id:atom.result,decision:"approve"})
+
+  // The isolated renderer and modal are covered in workSurface.mjs. Here
+  // substitute only the exit from that surface, using the actual asset id.
+  app=await _electron.launch({executablePath:createRequire(import.meta.url)("electron"),
+    args:[".","--user-data-dir="+profile,"--disable-gpu"],timeout:25000})
+  const page=await app.firstWindow()
+  page.setDefaultTimeout(10000)
+  const errors=[]
+  page.on("pageerror",e=>errors.push(e.message))
+  const button=name=>page.getByRole("button",{name,exact:true})
+  const click=name=>button(name).click()
+  await button("ChatGPT").waitFor()
+  await app.evaluate(({app,ipcMain},fixture)=>{
+    if(app.isPackaged||app.getPath("userData")!==fixture.profile)throw Error("isolated profile required")
+    app.opened=[]
+    ipcMain.removeHandler("personal-work-open")
+    ipcMain.handle("personal-work-open",(_e,...args)=>{
+      app.opened.push(args)
+      return {status:"closed",asset:args[0]==="work"?fixture.asset:undefined}
+    })
+  },{profile,asset})
+  await page.getByLabel("任务目标").fill("仅在本机的草稿")
+  await click("添加资料")
+  await page.getByRole("dialog").getByRole("button",{name:/创意方向/}).click()
+  await click("完成")
+  await click("ChatGPT")
+  await page.locator(".viewer pre").filter({hasText:answer}).waitFor()
+  assert.equal(await page.locator(".viewer em").count(),0)
+  await button("提炼知识").waitFor()
+  await click("准备本机简报")
+  await page.getByLabel("任务标题").fill("会议规则")
+  await page.locator(".k-chooser label").filter({hasText:"会议规则"}).click()
+  await click("生成资料简报")
+  await page.locator(".viewer pre").filter({hasText:"简报必须核对日期"}).waitFor()
+  assert.match(await page.locator(".viewer pre").textContent(),/会议改到周五/)
+  await click("验收通过")
+  await page.locator(".viewer").waitFor({state:"hidden"})
+  await click("任务中心")
+  await click("ChatGPT 任务记录")
+  await click("新建任务")
+  assert.equal(await page.getByLabel("任务目标").inputValue(),"仅在本机的草稿")
+  assert.match(await page.locator(".ct-attachments").innerText(),/创意方向/)
+  assert.deepEqual(await app.evaluate(({app})=>app.opened),[["work"],["history"]])
+  const result=await page.evaluate(()=>window.harness.command({op:"state"}))
+  const jobs=result.jobs.filter(j=>j.inputs.includes(asset))
+  assert.equal(jobs.length,1)
+  assert.equal(jobs[0].state,"accepted")
+  assert.deepEqual(jobs[0].atoms,[atom.result])
+  assert.deepEqual(errors,[])
+  console.log("Accepted text only, cancellation, evidence recheck, deduplication, draft isolation and local knowledge brief passed")
+}finally{
+  if(app)await app.close()
+  await rm(scratch,{recursive:true,maxRetries:5})
+}

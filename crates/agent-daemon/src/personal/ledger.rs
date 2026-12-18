@@ -3,7 +3,7 @@
 //! Network work can begin only after claim returns Ok(true) AND the vault
 //! closes successfully. Neither reopening nor looking up a receipt sends.
 use super::{
-    oauth::inference::Usage,
+    oauth::inference::{ResponseInfo, Usage},
     tasks::{Home, Submission},
     Result,
 };
@@ -158,6 +158,7 @@ struct Settlement<'a> {
     answer: Option<&'a str>,
     error: Option<&'a str>,
     usage: Usage,
+    response_info: Option<&'a ResponseInfo>,
     now_ms: i64,
 }
 
@@ -170,6 +171,7 @@ pub(super) fn finish(
     answer: Option<&str>,
     error: Option<&str>,
     usage: Usage,
+    response_info: Option<&ResponseInfo>,
     now_ms: i64,
 ) -> Result<()> {
     match (state, answer, error) {
@@ -189,6 +191,28 @@ pub(super) fn finish(
                 | "ERR_MODEL_CONFIG"
                 | "ERR_MODEL_CAPABILITY"
                 | "ERR_MODEL_STREAM"
+                | "ERR_STREAM_MIME"
+                | "ERR_STREAM_MEDIA"
+                | "ERR_STREAM_ENCODING"
+                | "ERR_STREAM_BODY"
+                | "ERR_STREAM_READ"
+                | "ERR_STREAM_FRAME"
+                | "ERR_STREAM_JSON"
+                | "ERR_STREAM_SEQUENCE"
+                | "ERR_STREAM_ID"
+                | "ERR_STREAM_METADATA"
+                | "ERR_STREAM_START"
+                | "ERR_STREAM_ITEM"
+                | "ERR_STREAM_PART"
+                | "ERR_STREAM_TEXT"
+                | "ERR_STREAM_FINAL"
+                | "ERR_STREAM_FAILURE"
+                | "ERR_STREAM_EVENT"
+                | "ERR_STREAM_INCOMPLETE"
+                | "ERR_STREAM_USAGE"
+                | "ERR_STREAM_TRUNCATED"
+                | "ERR_STREAM_EOF"
+                | "ERR_STREAM_WORKER"
                 | "ERR_MODEL_LIMIT"
                 | "ERR_POLICY_CHANGED",
             ),
@@ -209,6 +233,7 @@ pub(super) fn finish(
             answer,
             error,
             usage,
+            response_info,
             now_ms,
         },
     )?;
@@ -234,6 +259,7 @@ pub(super) fn recover(db: &mut Connection, s: &Scope) -> Result<()> {
                 answer: None,
                 error: Some("ERR_PLAN_INTERRUPTED"),
                 usage: Usage::default(),
+                response_info: None,
                 now_ms: super::now()?,
             },
         )?;
@@ -279,6 +305,9 @@ fn settle(
     let usage = end.usage;
     let attempt = &mut budget["attempts"][id];
     attempt["status"] = json!(end.state);
+    if let Some(info) = end.response_info {
+        attempt["response_info"] = json!(info);
+    }
     // Null denotes an unknown dimension. Never invent zero cost or infer
     // provider charge from token counts or the local cancellation time.
     attempt["usage"] =

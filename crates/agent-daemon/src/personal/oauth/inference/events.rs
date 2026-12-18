@@ -12,6 +12,8 @@ pub(super) struct Stream {
     pub(super) text: String,
     pub(super) usage: Usage,
     received: usize,
+    started: bool,
+    announced_id: Option<String>,
     cr: bool,
     line: Vec<u8>,
     data: String,
@@ -33,6 +35,23 @@ struct Item {
     parts: Vec<std::ops::Range<usize>>,
     start: Option<usize>,
     text_done: bool,
+}
+
+// Never surface server-provided event names, diagnostics or metadata in the
+// desktop. Only these bounded protocol stages can reach the local receipt.
+fn stage(kind: &str) -> &'static str {
+    match kind {
+        "response.metadata" | "codex.response.metadata" | "codex.rate_limits" | "keepalive" => {
+            "ERR_STREAM_METADATA"
+        }
+        "response.created" | "response.in_progress" | "response.queued" => "ERR_STREAM_START",
+        "response.output_item.added" | "response.output_item.done" => "ERR_STREAM_ITEM",
+        "response.content_part.added" | "response.content_part.done" => "ERR_STREAM_PART",
+        "response.output_text.delta" | "response.output_text.done" => "ERR_STREAM_TEXT",
+        "response.completed" => "ERR_STREAM_FINAL",
+        "response.failed" | "response.incomplete" | "error" => "ERR_STREAM_FAILURE",
+        _ => "ERR_STREAM_EVENT",
+    }
 }
 
 fn identifier(v: &Value) -> Checked<&str> {
@@ -131,7 +150,15 @@ impl Stream {
             }
             if matches!(b, b'\r' | b'\n') {
                 let line = std::mem::take(&mut self.line);
-                self.line(std::str::from_utf8(&line).map_err(|_| INVALID)?, delta)?;
+                let raw = std::str::from_utf8(&line).map_err(|_| "ERR_STREAM_FRAME")?;
+                let s = if !self.started {
+                    self.started = true;
+                    raw.strip_prefix('\u{feff}').unwrap_or(raw)
+                } else {
+                    raw
+                };
+                self.line(s, delta)
+                    .map_err(|e| if e == INVALID { "ERR_STREAM_FRAME" } else { e })?;
                 self.line = line;
                 self.line.clear();
             } else {
@@ -151,13 +178,17 @@ impl Stream {
         if s.is_empty() {
             let event = self.event.take();
             if self.data.is_empty() {
-                return if event.is_none() {
+                return if event.is_none() || event.as_deref() == Some("keepalive") {
                     Ok(())
                 } else {
                     Err(INVALID)
                 };
             }
             self.data.pop(); // final SSE newline
+            if event.as_deref() == Some("keepalive") && self.data.trim().is_empty() {
+                self.data.clear();
+                return Ok(());
+            }
             if self.done {
                 return Err(INVALID);
             }
@@ -167,15 +198,30 @@ impl Stream {
                 }
                 self.done = true;
             } else {
-                if self.complete {
+                let frame =
+                    http::strict::<Value>(self.data.as_bytes()).map_err(|_| "ERR_STREAM_JSON")?;
+                let kind = match frame["type"].as_str() {
+                    Some(kind) => kind,
+                    None if event.as_deref() == Some("keepalive")
+                        && frame.as_object().is_some_and(|m| m.is_empty()) =>
+                    {
+                        "keepalive"
+                    }
+                    _ => return Err("ERR_STREAM_EVENT"),
+                };
+                if event
+                    .as_deref()
+                    .is_some_and(|name| name != kind && name != "message")
+                {
                     return Err(INVALID);
                 }
-                let frame = http::strict::<Value>(self.data.as_bytes()).map_err(|_| INVALID)?;
-                let kind = frame["type"].as_str().ok_or(INVALID)?;
-                if event.as_deref().is_some_and(|name| name != kind) {
-                    return Err(INVALID);
-                }
-                self.frame(kind, &frame, delta)?;
+                self.frame(kind, &frame, delta).map_err(|e| {
+                    if e == INVALID {
+                        stage(kind)
+                    } else {
+                        e
+                    }
+                })?;
             }
             self.data.clear();
             return Ok(());
@@ -199,36 +245,115 @@ impl Stream {
         Ok(())
     }
 
+    fn advance(&mut self, f: &Value) -> Checked<()> {
+        let seq = f["sequence_number"].as_u64().ok_or("ERR_STREAM_SEQUENCE")?;
+        if self.next.map_or(seq > 1, |n| n != seq) {
+            return Err("ERR_STREAM_SEQUENCE");
+        }
+        self.next = Some(seq.checked_add(1).ok_or("ERR_STREAM_SEQUENCE")?);
+        Ok(())
+    }
+
+    // Control-only events may arrive before creation, between deltas, or
+    // just after completion. Some share the numbered sequence, others are
+    // out of band. They never supply content, permission, usage or quota.
+    fn auxiliary(&mut self, kind: &str, f: &Value) -> Checked<()> {
+        if [
+            "response",
+            "item",
+            "item_id",
+            "output",
+            "output_index",
+            "content_index",
+            "content",
+            "part",
+            "delta",
+            "text",
+            "tool_calls",
+            "error",
+            "status",
+        ]
+        .iter()
+        .any(|k| f.get(*k).is_some())
+        {
+            return Err(INVALID);
+        }
+        if f.get("sequence_number").is_some() {
+            self.advance(f)?;
+        }
+        if let Some(raw) = f.get("response_id") {
+            let id = identifier(raw)?;
+            if let Some(bound) = self.id.as_deref().or(self.announced_id.as_deref()) {
+                if id != bound {
+                    return Err(INVALID);
+                }
+            } else {
+                self.announced_id = Some(id.to_owned());
+            }
+        }
+        if matches!(kind, "response.metadata" | "codex.response.metadata")
+            && f.get("metadata").is_some_and(|m| !m.is_object())
+        {
+            return Err(INVALID);
+        }
+        Ok(())
+    }
+
     fn frame(
         &mut self,
         kind: &str,
         f: &Value,
         delta: &mut impl FnMut(&str) -> bool,
     ) -> Checked<()> {
+        if matches!(
+            kind,
+            "response.metadata" | "codex.response.metadata" | "codex.rate_limits" | "keepalive"
+        ) {
+            return self.auxiliary(kind, f);
+        }
+        if self.complete {
+            return Err("ERR_STREAM_FINAL");
+        }
+        if let Some(raw) = f.get("response_id") {
+            let reference = identifier(raw)?;
+            if self
+                .id
+                .as_deref()
+                .or(self.announced_id.as_deref())
+                .is_some_and(|id| id != reference)
+            {
+                return Err("ERR_STREAM_ID");
+            }
+            if kind == "response.created" && f["response"]["id"] != reference {
+                return Err("ERR_STREAM_ID");
+            }
+        }
         let r = &f["response"];
         // A failure may be the very first event. Do not let a conflicting id
         // or an out-of-order event fence the current account.
         if matches!(kind, "error" | "response.failed" | "response.incomplete") {
-            if self.next.is_some() && f["sequence_number"].as_u64() != self.next {
-                return Err(INVALID);
+            if self.next.is_some() || f.get("sequence_number").is_some() {
+                self.advance(f)?;
             }
             if kind == "error" {
                 return Err(provider_error(None, f["code"].as_str()));
             }
-            if self.id.is_some() && r["id"].as_str() != self.id.as_deref() {
-                return Err(INVALID);
+            if let Some(id) = self.id.as_deref().or(self.announced_id.as_deref()) {
+                if r["id"].as_str() != Some(id) {
+                    return Err("ERR_STREAM_ID");
+                }
             }
             self.usage = usage(&r["usage"]).unwrap_or_default();
             if kind == "response.failed" && r["status"] == "failed" {
                 return Err(provider_error(None, r["error"]["code"].as_str()));
             }
-            return Err(INVALID);
+            return Err(if kind == "response.incomplete" {
+                "ERR_STREAM_INCOMPLETE"
+            } else {
+                INVALID
+            });
         }
-        let seq = f["sequence_number"].as_u64().ok_or(INVALID)?;
-        if self.next.map_or(seq > 1, |n| n != seq) {
-            return Err(INVALID);
-        }
-        self.next = Some(seq.checked_add(1).ok_or(INVALID)?);
+        self.advance(f)?;
         if kind == "response.created" {
             if self.id.is_some()
                 || !matches!(r["status"].as_str(), Some("queued" | "in_progress"))
@@ -238,7 +363,15 @@ impl Stream {
             {
                 return Err(INVALID);
             }
-            self.id = Some(identifier(&r["id"])?.to_owned());
+            let id = identifier(&r["id"])?;
+            if self
+                .announced_id
+                .as_deref()
+                .is_some_and(|expected| id != expected)
+            {
+                return Err("ERR_STREAM_ID");
+            }
+            self.id = Some(id.to_owned());
             return Ok(());
         }
         let id = self.id.as_deref().ok_or(INVALID)?;
@@ -246,10 +379,10 @@ impl Stream {
             kind,
             "response.in_progress" | "response.queued" | "response.completed"
         ) {
-            if identifier(&r["id"])? != id
-                || !r["error"].is_null()
-                || !r["incomplete_details"].is_null()
-            {
+            if identifier(&r["id"])? != id {
+                return Err("ERR_STREAM_ID");
+            }
+            if !r["error"].is_null() || !r["incomplete_details"].is_null() {
                 return Err(INVALID);
             }
             if kind != "response.completed" {
@@ -270,7 +403,7 @@ impl Stream {
                 }
                 return Ok(());
             }
-            self.usage = usage(&r["usage"])?;
+            self.usage = usage(&r["usage"]).map_err(|_| "ERR_STREAM_USAGE")?;
             if r["status"] != "completed"
                 || self.text.trim().is_empty()
                 || self.items.iter().any(|i| !i.closed)
@@ -394,10 +527,12 @@ impl Stream {
     }
 
     pub(super) fn finish(&self) -> Checked<()> {
-        if self.complete && self.line.is_empty() && self.data.is_empty() && self.event.is_none() {
-            Ok(())
+        if !self.line.is_empty() || !self.data.is_empty() || self.event.is_some() {
+            Err("ERR_STREAM_TRUNCATED")
+        } else if !self.complete {
+            Err("ERR_STREAM_EOF")
         } else {
-            Err(INVALID)
+            Ok(())
         }
     }
 }

@@ -2,6 +2,8 @@
 //! tool definitions, background work or automatic retries. The caller owns the
 //! one-shot authorization and must recheck it before publishing any result.
 mod events;
+mod transport;
+pub use transport::ResponseInfo;
 #[cfg(test)]
 mod tests;
 
@@ -36,12 +38,14 @@ pub struct Usage {
 }
 
 pub struct Output {
+    pub response_info: Option<Box<ResponseInfo>>,
     pub text: String,
     pub usage: Usage,
 }
 
 #[derive(Debug)]
 pub struct Failure {
+    pub response_info: Option<Box<ResponseInfo>>,
     pub code: &'static str,
     pub usage: Usage,
 }
@@ -108,6 +112,7 @@ fn request(
         .post(ENDPOINT)
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::ACCEPT, "text/event-stream")
+        .header(header::ACCEPT_ENCODING, "identity")
         .bearer_auth(&grant.access_token)
         .body(bytes)
         .build()
@@ -127,6 +132,7 @@ async fn exchange(
     input: &str,
     cancel: &AtomicBool,
     stream: &mut Stream,
+    report: &mut Option<Box<ResponseInfo>>,
     mut delta: impl FnMut(&str) -> bool,
 ) -> Checked<()> {
     let client = Client::builder()
@@ -143,6 +149,11 @@ async fn exchange(
     check_live(grant, cancel)?;
     let mut res = client.execute(req).await.map_err(|_| TEMP)?;
     let status = res.status().as_u16();
+    let info = report.insert(Box::new(ResponseInfo::capture(
+        status,
+        res.version(),
+        res.headers(),
+    )));
     if status != 200 {
         if !(400..600).contains(&status) {
             return Err(TEMP);
@@ -156,25 +167,14 @@ async fn exchange(
         }
         return Err(admission(status, &body));
     }
-    let mut types = res.headers().get_all(header::CONTENT_TYPE).iter();
-    let mime = types
-        .next()
-        .and_then(|s| s.to_str().ok())
-        .and_then(|s| s.split(';').next())
-        .ok_or(INVALID)?;
-    if types.next().is_some() || !mime.trim().eq_ignore_ascii_case("text/event-stream") {
-        return Err(INVALID);
-    }
-    if res.content_length().is_some_and(|n| n > MAX_WIRE as u64) {
-        return Err(LIMIT);
-    }
-    while let Some(bytes) = res.chunk().await.map_err(|_| INVALID)? {
+    let mut reader = transport::Reader::new(info, stream)?;
+    while let Some(bytes) = res.chunk().await.map_err(|_| "ERR_STREAM_READ")? {
         if cancel.load(Ordering::Acquire) {
             return Err(CANCELLED);
         }
-        stream.feed(&bytes, &mut |s| !cancel.load(Ordering::Acquire) && delta(s))?;
+        reader.feed(&bytes, &mut |s| !cancel.load(Ordering::Acquire) && delta(s))?;
     }
-    stream.finish()
+    reader.finish()
 }
 
 /// Dropping the losing future aborts network I/O, including a response whose
@@ -206,6 +206,7 @@ pub fn send(
     delta: impl FnMut(&str) -> bool,
 ) -> Result<Output, Failure> {
     let mut state = Stream::default();
+    let mut response_info = None;
     let run = || -> Checked<()> {
         check_live(grant, cancel)?;
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -215,7 +216,15 @@ pub fn send(
         let result = runtime.block_on(interruptible(
             cancel,
             Duration::from_secs(TIMEOUT_SECS),
-            exchange(grant, model, input, cancel, &mut state, delta),
+            exchange(
+                grant,
+                model,
+                input,
+                cancel,
+                &mut state,
+                &mut response_info,
+                delta,
+            ),
         ));
         // Don't wait indefinitely for the OS resolver on runtime teardown.
         runtime.shutdown_timeout(Duration::from_millis(100));
@@ -227,10 +236,12 @@ pub fn send(
     };
     match run() {
         Ok(()) => Ok(Output {
+            response_info,
             text: state.text,
             usage: state.usage,
         }),
         Err(code) => Err(Failure {
+            response_info,
             code,
             usage: state.usage,
         }),

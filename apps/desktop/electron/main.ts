@@ -5,11 +5,13 @@ import { pathToFileURL } from "node:url"
 import { createInterface } from "node:readline"
 import { lstat, readFile, writeFile } from "node:fs/promises"
 import { mkdirSync } from "node:fs"
-import type { Command, Snapshot } from "../shared"
+import type { Command, Snapshot, WorkAppearance } from "../shared"
 import { registerPortable } from "./portable"
 import { registerInbox } from "./inbox"
 import { registerModels } from "./modelPack"
 import { registerPersonal } from "./personal"
+import { reservedPlanKey } from "./planGate"
+import { captionHeight } from "./textHost"
 import { registerIndex } from "./indexHost"
 
 const page = join(__dirname, "index.html")
@@ -89,7 +91,7 @@ function connect() {
 }
 // Keep the native caption buttons on the same row as the workspace header.
 const caption = (dark: boolean) => ({
-  height: 46,
+  height: captionHeight,
   color: "#00000000",
   symbolColor: dark ? "#f2f4f9" : "#191d27",
 })
@@ -138,15 +140,17 @@ async function open() {
       return fn(value)
     })
   }
+  let appearance:WorkAppearance={theme:"light",size:"standard"}
   if (process.platform === "win32") {
     handle("shell-caption-theme", async value => {
       const {theme,size}=value??{}
       if ((theme!=="light"&&theme!=="dark")||!["compact","standard","large"].includes(size))
         throw Error("无效的外观")
+      appearance={theme,size}
       win.setTitleBarOverlay(caption(theme === "dark"))
     })
   }
-  registerPersonal(win, handle)
+  registerPersonal(win, handle, send, ()=>appearance)
   registerIndex(win, handle, send)
   registerModels(win, handle, send)
   registerPortable(win,handle,send)
@@ -156,7 +160,7 @@ async function open() {
   handle("chief-progress", ({ key, known }) => send({ op: "chief_progress", key, known }))
   handle("workspace", async (cmd: Command) => {
     if (
-      !cmd ||
+      !cmd || reservedPlanKey(cmd) ||
       ![
         "state",
         "mode_preview",

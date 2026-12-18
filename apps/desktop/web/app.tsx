@@ -35,6 +35,7 @@ import type {
   ChiefRun,
   Board,
   TaskMode,
+  WorkSurface,
   ModeDraft,
   IndexInfo,
 } from "../shared"
@@ -42,6 +43,8 @@ import { ModelDialog, RunCard, RunDetails, isActive, stage } from "./writing"
 import "./style.css"
 import { SettingsPage } from "./settings"
 import { useAppearance } from "./appearancePanel"
+import { PlanDialog } from "./planDialog"
+import type { PlanOffer, PlanSelection } from "../workPlan"
 import { PluginCenter, type PluginTab } from "./plugins"
 import { useInbox } from "./portable"
 import { mergeProgress } from "./progress"
@@ -406,6 +409,11 @@ function App() {
   const appearance = useAppearance()
   const [settings, setSettings] = useState<"main" | "personal">()
   const currentPage = settings ? "settings" : view
+  const [personalView, setPersonalView] = useState<WorkSurface>()
+  const [savedCopy, setSavedCopy] = useState<number>()
+  const [proposal, setProposal] = useState<PlanOffer>()
+  const [reviewPlan, setReviewPlan] = useState(false)
+  const [planNote, setPlanNote] = useState("")
   const [searching, setSearching] = useState(false)
   const [detailKey, setDetailKey] = useState("")
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
@@ -595,7 +603,7 @@ function App() {
   }
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (showProject || document.querySelector("dialog[open]") || e.isComposing) return
+      if (personalView || showProject || document.querySelector("dialog[open]") || e.isComposing) return
       if (!prepared && !modelDialog && !editor && !dialog && !preview && !busy) {
         if ((e.ctrlKey || e.metaKey) && e.key === ",") {
           e.preventDefault()
@@ -941,6 +949,54 @@ function App() {
         task_mode:currentMode, action:intent, title:goal, inputs:draft.ids, atoms:[], after:null })
     }
   }
+  // Opening a personal surface carries no draft, selection or knowledge.
+  // A locally saved proposal is untrusted until separate native approval.
+  const openWork = (surface:WorkSurface) => safely(async()=>{
+    setPersonalView(surface)
+    try{
+      const result=await api.openWork(surface)
+      if(result.status==="setup"){setSettings("personal");return}
+      if(result.status!=="closed"){notify("无法打开 ChatGPT 任务，请回到当前窗口后重试。");return}
+      if(result.asset!==undefined){
+        const fresh=await commit({op:"state"})
+        const asset=fresh.assets.find(a=>a.id===result.asset&&a.mime==="text/plain"&&a.origin==="import")
+        if(!asset){notify("请到资料空间核对已保存的副本。");return}
+        setSavedCopy(asset.id)
+        search("");filterBy("全部")
+        go("library")
+        setProposal(result.offer)
+        if(result.offer&&result.offer.asset===asset.id){
+          setPlanNote("")
+          setReviewPlan(true)
+        }else show(asset)
+      }
+    }finally{setPersonalView(undefined)}
+  })
+  const submitPlan=(selection:PlanSelection)=>safely(async()=>{
+    setPlanNote("")
+    const result=await api.runWorkPlan(selection).catch(()=>({status:"unknown" as const}))
+    if("row" in result){
+      const fresh=await commit({op:"state"})
+      const task=taskRows(fresh).find(t=>t.board===result.board&&t.key===result.row)
+      if(!task){setPlanNote("请到任务中心核对交付记录。");return}
+      setReviewPlan(false)
+      if(result.status==="created"&&result.row.startsWith("job:")){setUndo([]);setRedo([])}
+      openRow(task.key)
+      notify(result.status==="existing"?"这份计划已有任务，已打开原记录。":"本机工具已执行，请核对结果。")
+      return
+    }
+    setPlanNote({
+      elsewhere:"这份计划已在另一个画布执行。请到任务中心查看原记录。",
+      expired:"计划已失效。请在 ChatGPT 任务记录中重新确认保存该计划。",
+      changed:"画布、选择或权限已变化。请重新核对。",
+      disabled:"资料检查插件不可用。请到 Mini App 检查插件及权限。",
+      incomplete:"请缩小选择范围，并确保每份资料都有可读取的正文。",
+      busy:"另一项操作正在进行，请稍后核对。",
+      cancelled:"已取消授权，未执行工具。",
+      unknown:"无法确认本次结果。请先查看任务中心，系统未自动重试。",
+    }[result.status])
+    if(result.status==="unknown"||result.status==="changed")await commit({op:"state"})
+  })
   function openHit(hit:SearchHit) {
     if (busy) return
     setSearching(false)
@@ -962,12 +1018,12 @@ function App() {
     }
     notify("内容已变化，请重新搜索")
   }
-  const modalOpen = !!prepared || !!modelDialog || showProject || !!editor || !!dialog || !!preview
+  const modalOpen = reviewPlan || !!prepared || !!modelDialog || showProject || !!editor || !!dialog || !!preview
   return (
     <DesktopFrame
       openFolder={()=>{go("apps");setPluginTab("folder")}}
       inbox={inbox} find={()=>setSearching(true)} blocked={modalOpen || busy}>
-    <div className="shell">
+    <div className="shell" inert={!!personalView}>
       <nav id="left-navigation" data-left-rail="" inert={modalOpen || (!!settings && busy)} aria-label="主菜单">
         <Rail view={currentPage} rows={rows} boards={boards} board={board} busy={busy}
           detail={detailKey} pending={pending} candidates={atoms.filter(a=>a.state==="candidate").length}
@@ -1002,7 +1058,7 @@ function App() {
             mode={currentMode} busy={busy} running={working} draft={draft} rows={rows}
             open={openRow} go={go} change={changeDraft} submit={submitHome}
             switchMode={m=>{setModeOverride(m);setCited([])}} chooseBoard={id=>changeBoard(id,"home")}
-            personal={()=>setSettings("personal")} upload={()=>importFiles()}/>}
+            personal={()=>void openWork("work")} upload={()=>importFiles()}/>}
           {view==="detail" && (detail?
             <TaskDetail key={detailKey} row={detail} state={state} show={show} decide={decide}
               decideMode={decideMode} busy={busy} back={()=>go("tasks")}
@@ -1151,6 +1207,9 @@ function App() {
                     {accepted} 项已验收。
                   </p>
                 </div>
+                <div className="ct-task-actions">
+                <button className="outline" disabled={busy} onClick={()=>void openWork("history")}
+                  title="在隔离的工作台查看最近 8 项个人文本任务">ChatGPT 任务记录</button>
                 <button
                   className="outline"
                   onClick={() => {
@@ -1163,6 +1222,7 @@ function App() {
                   <Plus size={16} />
                   新建待办
                 </button>
+                </div>
               </div>
               <div className="filters">
                 {["全部", "待处理", "已验收", "有缺口", "已关闭"].map((s) => (
@@ -1311,7 +1371,13 @@ function App() {
           )}
         </div>
       </main>
+      {personalView&&<div className="ct-work-wait" role="status">正在打开 ChatGPT 工作台…</div>}
       {searching&&<WorkspaceSearch rows={rows} boards={boards} assets={latest} atoms={state.atoms} open={openHit} close={()=>setSearching(false)}/>}
+      {reviewPlan&&proposal&&<PlanDialog offer={proposal} state={state} board={board} busy={busy}
+        message={planNote} submit={submitPlan} close={()=>{
+          setReviewPlan(false)
+          show(state.assets.find(a=>a.id===proposal.asset))
+        }}/>}
       {confirmation&&<Sheet title={confirmation==="todo"?"创建待办":"生成资料简报"} close={()=>{if(!busy)confirm(undefined)}}>
         <p className="ct-target">{draft.goal}</p>
         <p>{board.name} · 本机处理 · {draft.ids.length} 份输入</p>
@@ -1389,6 +1455,11 @@ function App() {
                 </>
               )}
             </div>
+            {proposal?.asset===preview.id?<p className="ct-copy-next">
+              这是已保存的计划。核对「{board.name}」的资料后，仍需单独授权工具。
+            </p>:savedCopy===preview.id&&<p className="ct-copy-next">
+              已保存回答正文。可提炼知识，或将这份副本加入「{board.name}」并在本机选取知识、制作简报。
+            </p>}
             <div className="viewer">
               {isImage(preview) ? (
                 <Picture asset={preview} />
@@ -1450,6 +1521,14 @@ function App() {
                 {board.scene.nodes.some((n) => n.id === preview.id) ? "定位到画布" : "加入当前画布"}
               </button>
               <div className="grow" />
+              {proposal?.asset===preview.id?<button className="primary" disabled={busy} onClick={()=>{
+                show(undefined);setPlanNote("");setReviewPlan(true)
+              }}>核对工作计划</button>:savedCopy===preview.id&&<button className="primary" disabled={busy} onClick={()=>safely(async()=>{
+                await place([preview.id])
+                setModeOverride("work")
+                setMode("brief")
+                notify("已选中这份副本。核对引用的知识后，在本机生成简报。")
+              })}>准备本机简报</button>}
               {viewTask && <ModeDecisions task={viewTask} busy={busy} decide={decideMode} />}
               {viewJob?.state === "pending" && (
                 <>

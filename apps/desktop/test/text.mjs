@@ -26,6 +26,8 @@ try{
         parent.loadURL("data:text/html,<title>Offline test</title>")
         const state={config:1,account:"ChatGPT 0001",model:"example",auth:"authorized",quota:"unknown",run:null}
         const items=[]
+        const headers={status:200,protocol:"HTTP/2",content_types:["text/event-stream","text/event-stream"],
+          fields:2,encoding:"absent",transfer:"absent",length:null,body:"validated_sse"}
         const host=textHost(async(w,method,p)=>{
           if(method==="status")return state
           if(method==="history")return {items}
@@ -33,8 +35,22 @@ try{
             const yes=await confirmText(w,{text:p.text,instructions:"只输出文本",model:state.model,
               account:state.account,seconds:120,maxBytes:65536},()=>true)
             if(!yes)return {error:"ERR_PLAN_CANCELLED"}
+            if(p.text==="interrupt"){
+              items.push({...p,status:"failed",outcome:"pending",answer:null,created_at_ms:1001,
+                model:state.model,account:state.account,error:"ERR_STREAM_EOF",input:null,output:null,total:null,
+                response_info:{...headers,fields:0,content_types:[],body:"sse"}})
+              return {...state,run:{id:p.id,partial:"",stopping:false}}
+            }
+            if(p.text==="json"){
+              items.push({...p,status:"failed",outcome:"pending",answer:null,created_at_ms:1002,
+                model:state.model,account:state.account,error:"ERR_STREAM_BODY",input:null,output:null,total:null,
+                response_info:{...headers,fields:1,content_types:["application/json; charset=utf-8"],body:"json",length:128}})
+              items.push({id:"old",text:"旧记录",status:"failed",outcome:"pending",answer:null,created_at_ms:900,
+                model:state.model,account:state.account,error:"ERR_STREAM_MIME",input:null,output:null,total:null})
+              return {...state,run:{id:p.id,partial:"",stopping:false}}
+            }
             items.push({...p,status:"completed",outcome:"pending",answer:"<b>literal</b>",created_at_ms:1000,
-              model:state.model,account:state.account,input:2,output:3,total:5})
+              model:state.model,account:state.account,input:2,output:3,total:5,response_info:headers})
             return {...state,run:{id:p.id,partial:"",stopping:false}}
           }
           if(method==="review"){
@@ -87,11 +103,40 @@ try{
   await second.locator("#yes").evaluate(e=>e.click())
   assert(!second.isClosed())
   await button(second,"确认发送一次").click()
+  const summary=work.locator(".response-info summary")
+  const facts=work.locator(".response-info dl")
+  await summary.waitFor()
+  assert.match(await summary.innerText(),/HTTP 200.*Content-Type text\/event-stream × 2.*正文 SSE 事件流（已核验）/)
+  assert(!await facts.isVisible())
+  await summary.click()
+  await facts.waitFor()
+  assert.deepEqual(await facts.locator("dd").allTextContents(),["HTTP/2","2","未提供","未提供","未提供"])
   await button(work,"不采纳").click()
   await work.locator("footer b").getByText("未采纳").waitFor()
   assert.equal(await work.locator(".result pre b").count(),0)
   assert.equal(await work.locator("nav section button").count(),1)
-  console.log("Text window isolation, disclosure, cancellation, rendering and review passed")
+  await button(work,"新建文本任务").click()
+  const third=await preview("interrupt")
+  await button(third,"确认发送一次").click()
+  await work.getByText(/诊断代码.*ERR_STREAM_EOF/).waitFor()
+  await work.getByText(/未收到完成事件/).waitFor()
+  await work.getByText(/合计 未知 Token/).waitFor()
+  assert.equal(await button(work,"采纳回答").count(),0)
+  assert.equal(await work.locator("nav section button").count(),2)
+  assert.match(await summary.innerText(),/Content-Type 未提供.*正文 SSE 事件流/)
+  assert(!await facts.isVisible())
+  await button(work,"新建文本任务").click()
+  const fourth=await preview("json")
+  await button(fourth,"确认发送一次").click()
+  await work.getByText(/诊断代码.*ERR_STREAM_BODY/).waitFor()
+  assert.match(await summary.innerText(),/Content-Type application\/json; charset=utf-8.*正文 JSON/)
+  await summary.click()
+  await facts.getByText("128 字节").waitFor()
+  await work.locator("nav section button").filter({hasText:"旧记录"}).click()
+  await work.getByText(/旧版未通过响应头检查/).waitFor()
+  assert.equal(await summary.count(),0)
+  assert.equal(await button(work,"采纳回答").count(),0)
+  console.log("Text window isolation, disclosure, cancellation, rendering, review and response diagnostics passed")
 }finally{
   if(app){
     for(const w of app.windows().reverse())if(!w.isClosed())await w.close().catch(()=>{})

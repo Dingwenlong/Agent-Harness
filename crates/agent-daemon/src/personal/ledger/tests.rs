@@ -109,6 +109,7 @@ fn candidate_requires_explicit_owner_review_and_cannot_be_rewritten() {
             Some("private answer"),
             None,
             usage,
+            None,
             1234,
         )
         .unwrap();
@@ -122,6 +123,7 @@ fn candidate_requires_explicit_owner_review_and_cannot_be_rewritten() {
                 Some("other"),
                 None,
                 usage,
+                None,
                 1235
             ),
             Err(CONFLICT)
@@ -176,6 +178,7 @@ fn crash_does_not_resume_or_release_a_possible_send() {
             Some("answer"),
             None,
             Usage::default(),
+            None,
             1234
         ),
         Err(UNAVAILABLE)
@@ -206,6 +209,7 @@ fn crash_does_not_resume_or_release_a_possible_send() {
             input: Some(1),
             ..Usage::default()
         },
+        None,
         1234,
     )
     .unwrap();
@@ -234,6 +238,7 @@ fn stop_failure_deadline_and_history_size_are_bounded() {
             None,
             Some("raw provider response"),
             Usage::default(),
+            None,
             1234
         )
         .is_err());
@@ -245,6 +250,7 @@ fn stop_failure_deadline_and_history_size_are_bounded() {
             None,
             Some(error),
             Usage::default(),
+            None,
             1234,
         )
         .unwrap();
@@ -268,6 +274,7 @@ fn stop_failure_deadline_and_history_size_are_bounded() {
             Some(&answer),
             None,
             Usage::default(),
+            None,
             if i == 1 { 121000 } else { 1001 },
         )
         .unwrap();
@@ -348,6 +355,7 @@ fn reopen_preserves_file_binding_and_recovers_exactly_once() {
                 Some("durable answer"),
                 None,
                 Usage::default(),
+                None,
                 1030,
             )
         })
@@ -375,6 +383,7 @@ fn inconsistent_local_records_fail_closed_before_display_or_review() {
         Some("candidate"),
         None,
         Usage::default(),
+        None,
         1100,
     )
     .unwrap();
@@ -395,4 +404,76 @@ fn inconsistent_local_records_fail_closed_before_display_or_review() {
     .unwrap();
     assert_eq!(history(&mut db, &s), Err(DENIED));
     assert_eq!(review(&mut db, &s, ID, true), Err(DENIED));
+}
+
+#[test]
+fn stream_failures_store_only_approved_codes_and_never_become_candidates() {
+    let (mut db, s) = fixture();
+    assert!(claim(&mut db, &s, &ask(ID)).unwrap());
+    for value in [
+        "ERR_STREAM_UNKNOWN_EXTRA",
+        "ERR_STREAM_JSON\nextra",
+        "private response",
+    ] {
+        assert!(finish(
+            &mut db,
+            &s,
+            ID,
+            "failed",
+            None,
+            Some(value),
+            Usage::default(),
+            None,
+            1010
+        )
+        .is_err());
+    }
+    finish(
+        &mut db,
+        &s,
+        ID,
+        "failed",
+        None,
+        Some("ERR_STREAM_EOF"),
+        Usage::default(),
+        None,
+        1020,
+    )
+    .unwrap();
+    let item = &history(&mut db, &s).unwrap()[0];
+    assert_eq!(item["error"], "ERR_STREAM_EOF");
+    assert!(item["answer"].is_null() && item["total"].is_null());
+    assert!(review(&mut db, &s, ID, true).is_err());
+    assert!(!claim(&mut db, &s, &ask(ID)).unwrap());
+}
+
+#[test]
+fn local_receipt_keeps_only_checked_response_info_without_changing_schema() {
+    let (mut db, s) = fixture();
+    claim(&mut db, &s, &ask(ID)).unwrap();
+    assert!(history(&mut db, &s).unwrap()[0]["response_info"].is_null());
+    let mut h = reqwest::header::HeaderMap::new();
+    h.insert(
+        reqwest::header::CONTENT_TYPE,
+        "application/json".parse().unwrap(),
+    );
+    h.insert(reqwest::header::SET_COOKIE, "secret".parse().unwrap());
+    let info = ResponseInfo::capture(200, reqwest::Version::HTTP_2, &h);
+    finish(
+        &mut db,
+        &s,
+        ID,
+        "failed",
+        None,
+        Some("ERR_STREAM_BODY"),
+        Usage::default(),
+        Some(&info),
+        1020,
+    )
+    .unwrap();
+    let row = history(&mut db, &s).unwrap().remove(0);
+    assert_eq!(row["response_info"], json!(info));
+    assert!(!row.to_string().contains("secret"));
+    assert_eq!(version(&db), Ok(5));
+    assert_eq!(claim(&mut db, &s, &ask(ID)), Ok(false));
 }

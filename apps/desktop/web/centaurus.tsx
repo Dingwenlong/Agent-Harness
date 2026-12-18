@@ -230,7 +230,8 @@ export function Home({ state, board, boards, mode, draft, busy, rows, running, o
           </button>
           <button onClick={()=>setSheet("scope")}><ShieldCheck size={16}/>权限范围</button>
           <span className="grow"/>
-          {work&&<button onClick={personal} disabled={busy} title="前往设置中的 ChatGPT 个人模型，不带入画布内容">ChatGPT</button>}
+          {work&&<button className="ct-chat" onClick={personal} disabled={busy}
+            title="在此工作台新建 ChatGPT 任务。本机草稿和资料不会带入。">ChatGPT<ChevronRight size={13}/></button>}
           <button onClick={()=>setSheet("models")} aria-label="本机能力"><Monitor size={16}/>
             {model&&state.modelsReady?work?"Qwen2.5":"Qwen2.5 Coder":"本机工具"}<ChevronDown size={12}/>
           </button>
@@ -267,6 +268,9 @@ export function Home({ state, board, boards, mode, draft, busy, rows, running, o
       {options.map(id=><button className="ct-option" key={id} onClick={()=>choose(id)}>
         {intents[id]}<span className="grow"/>{intent===id&&<Check size={16}/>}
       </button>)}
+      {work&&<button className="ct-option" disabled={busy} onClick={()=>{close();personal()}}>
+        ChatGPT 文本任务<span className="grow"/><small>独立输入，逐次确认</small>
+      </button>}
       <button className="ct-option" onClick={()=>go("apps")}>技能与插件</button>
     </Sheet>}
     {sheet==="board"&&<Sheet title="选择画布" close={close}>
@@ -294,6 +298,7 @@ export function Home({ state, board, boards, mode, draft, busy, rows, running, o
     </Sheet>}
     {sheet==="scope"&&<Sheet title="权限范围" close={close}>
       <p>处理范围限于选中的本机资料。项目目录须通过系统窗口单独选择，只读索引不会修改项目。</p>
+      {work&&<p>ChatGPT 从空白任务开始，确认后只发送本次输入和固定指令。本机草稿、资料和知识不会带入。</p>}
       <p>函数验证只运行选定的 JS / TS 快照。工程执行、原目录写回和自动发布均未开放。</p>
     </Sheet>}
     {sheet==="models"&&<Sheet title="本机能力" close={close}>

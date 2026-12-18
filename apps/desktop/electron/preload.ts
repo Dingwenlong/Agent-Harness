@@ -5,6 +5,8 @@ const api: Desktop = {
     if (process.platform === "win32") await ipcRenderer.invoke("shell-caption-theme", {theme,size})
   },
   openText: () => ipcRenderer.invoke("personal-text-open"),
+  openWork: surface => ipcRenderer.invoke("personal-work-open",surface),
+  runWorkPlan: selection => ipcRenderer.invoke("work-plan-run",selection),
   personal: (action, revision, flow) => ipcRenderer.invoke("personal-plan", { action, revision, flow }),
   previewBundle:(board,kind)=>ipcRenderer.invoke("portable-preview",{board,kind}),
   saveBundle:(token)=>ipcRenderer.invoke("portable-save",token),

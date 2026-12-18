@@ -106,6 +106,7 @@ pub(super) fn read(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Record> {
     }
     let entry = json!({"id":id,"text":text,"model":model,"account":account,"answer":answer,"status":status,
         "error":error,"created_at_ms":created,"outcome":outcome,
+        "response_info":ResponseInfo::project(&attempt["response_info"]),
         "input":usage["input"],"output":usage["output"],"total":usage["total"]});
     Ok(Record {
         entry,

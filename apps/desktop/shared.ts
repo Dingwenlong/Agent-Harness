@@ -279,9 +279,14 @@ export type PersonalView = {
   flow?: string
 }
 export type WorkAppearance = {theme:"light"|"dark"; size:"compact"|"standard"|"large"}
+export type WorkSurface = "work" | "history"
+import type { PlanOffer, PlanResult, PlanSelection } from "./workPlan"
+export type WorkExit = {status:"setup"|"unavailable"} | {status:"closed"; asset?:number; offer?:PlanOffer}
 export type Desktop = {
   setCaptionTheme: (theme: WorkAppearance["theme"],size:WorkAppearance["size"]) => Promise<void>
   openText: ()=>Promise<boolean>
+  openWork: (surface:WorkSurface)=>Promise<WorkExit>
+  runWorkPlan:(selection:PlanSelection)=>Promise<PlanResult>
   personal: (action:PersonalAction, revision?:number, flow?:string)=>Promise<PersonalView>
   previewBundle:(board:number,kind:"file"|"folder")=>Promise<ImportReview|null>
   saveBundle:(token:string)=>Promise<BundleRow[]|null>

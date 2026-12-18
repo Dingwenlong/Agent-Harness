@@ -4,7 +4,10 @@ import { createHash, randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { readFile } from "node:fs/promises"
 import { createInterface } from "node:readline"
-import type { PersonalView, PersonalAction } from "../shared"
+import { copyWorkAnswer, type WorkspaceSend } from "./workCopy"
+import { createPlanGate } from "./planGate"
+import type { PlanOffer, PlanResult } from "../workPlan"
+import type { PersonalView, PersonalAction, WorkExit, WorkAppearance } from "../shared"
 
 import { confirmText, textHost } from "./textHost"
 
@@ -150,7 +153,7 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
   }
   async function open(){
     await hello
-    if(app.commandLine.hasSwitch("user-data-dir")) throw "ERR_ISOLATED_PROFILE"
+    if(app.commandLine.hasSwitch("user-data-dir")){close();throw "ERR_ISOLATED_PROFILE"}
     await rpc("profile.personal.open")
   }
   async function act(action:PersonalAction,revision?:number,cancelFlow?:string):Promise<PersonalView>{
@@ -191,7 +194,17 @@ async function promptUsage(win:BrowserWindow){
     detail:"https://chatgpt.com/settings/usage",buttons:["取消","打开"],cancelId:0,defaultId:0})).response===1
 }
 
-export function registerPersonal(win:BrowserWindow,handle:Register){
+export function registerPersonal(win:BrowserWindow,handle:Register,studio:WorkspaceSend,appearance:()=>WorkAppearance){
+  let lastAsset:number|undefined, lastOffer:PlanOffer|undefined
+  const foreground=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()
+  const plans=createPlanGate(studio,async(message,detail)=>{
+    if(!foreground())return false
+    const {response}=await dialog.showMessageBox(win,{
+      type:"question",title:"Centaurus · 授权本机工具",message,detail,
+      buttons:["取消","仅执行这一次"],defaultId:0,cancelId:0,noLink:true
+    })
+    return response===1
+  },foreground,app.getPath("userData"))
   let generation=0, busy=false, channel:ReturnType<typeof attach>|undefined
   const text=textHost(async(owner,method,p)=>{
     if(!channel?.live())return {error:"ERR_SERVICE_CLOSED"}
@@ -199,6 +212,26 @@ export function registerPersonal(win:BrowserWindow,handle:Register){
     const doc=generation
     busy=true
     try{
+      if(method==="save"){
+        const bound=channel
+        const live=()=>generation===doc&&bound.live()&&text.owner()===owner
+        const {id}=p as {id:string}
+        const asset=await copyWorkAnswer(id,()=>bound.rpc("text.history"),live,
+          async d=>{
+            if(!live()||!owner.isFocused())return false
+            const {response}=await dialog.showMessageBox(owner,{
+              type:"question",title:"Centaurus · 保存到资料空间",
+              message:d.planned?"保存计划，返回工作台后选择本机资料？":"将已采纳的回答复制到本机资料空间？",
+              detail:d.name+"  ·  "+d.chars+" 字\n\n"+d.excerpt+
+                "\n\n仅复制回答正文，不含问题、账号和用量。副本可在本机搜索、引用和导出。断开账号后仍保留。不会联网或执行回答中的指令。\n\nSHA-256  "+d.hash,
+              buttons:["取消","保存副本"],defaultId:0,cancelId:0,noLink:true
+            })
+            return response===1&&live()
+          },studio,(asset,digest,plan)=>{lastOffer=plans.offer(id,asset,digest,plan)})
+        if(asset===undefined)return {cancelled:true}
+        lastAsset=asset
+        return {saved:true}
+      }
       if(method==="usage"){
         if(await promptUsage(owner)&&channel?.live()&&text.owner()===owner)
           await shell.openExternal("https://chatgpt.com/settings/usage")
@@ -208,7 +241,14 @@ export function registerPersonal(win:BrowserWindow,handle:Register){
     }catch(e){return {error:channel?.live()?safe(e):"ERR_SERVICE_CLOSED"}}
     finally{if(generation===doc)busy=false}
   })
-  const reset=()=>{generation++;text.close();channel?.close();channel=undefined;busy=false}
+  const reset=()=>{generation++;text.close();channel?.close();channel=undefined;busy=false;plans.reset();lastOffer=undefined}
+  handle("work-plan-run",async (value:unknown):Promise<PlanResult>=>{
+    if(busy||text.owner())return {status:"busy"}
+    const doc=generation
+    busy=true
+    try{return await plans.run(value)}
+    finally{if(doc===generation)busy=false}
+  })
   handle("personal-text-open",async()=>{
     if(busy||text.owner()||!channel?.live()||!win.isFocused())return false
     const doc=generation
@@ -221,19 +261,63 @@ export function registerPersonal(win:BrowserWindow,handle:Register){
   win.webContents.on("render-process-gone",reset)
   win.once("closed",reset)
   app.once("before-quit",reset)
+  // Only an explicit choice of surface can come from the workspace.
+  // This handler never takes a goal, history id, attachment, or approval.
+  async function connected(doc:number){
+    if(!channel?.live()){
+      const binary=await packageBinary()
+      if(doc!==generation)throw stopped
+      channel=attach(win,binary,()=>doc===generation,text.owner)
+      const opening=channel
+      try{await opening.open()}catch(e){opening.close();throw e}
+    }
+    if(doc!==generation||!channel?.live())throw stopped
+    return channel
+  }
+  handle("personal-work-open",async (mode:unknown):Promise<WorkExit>=>{
+    if((mode!=="work"&&mode!=="history")||busy||text.owner()||!win.isFocused()||!win.isEnabled())
+      return {status:"unavailable"}
+    const doc=generation
+    let opening=false
+    busy=true
+    try{
+      const bound=await connected(doc)
+      const state=await bound.act("status")
+      if(!bound.live()||!win.isFocused()||!win.isEnabled())return {status:"unavailable"}
+      if(state.auth_state==="authorizing"||!state.config_revision||
+          (mode==="work"&&(state.auth_state!=="authorized"||!state.configured)))
+        return {status:"setup"}
+      lastAsset=undefined
+      lastOffer=undefined
+      busy=false
+      opening=true
+      const opened=await text.open(win,mode,appearance())
+      if(doc!==generation||!opened)return {status:"unavailable"}
+      return {status:"closed",asset:lastAsset,offer:lastOffer}
+    }catch{
+      return {status:opening?"unavailable":"setup"}
+    }finally{
+      if(doc===generation){
+        if(opening){
+          // Close the private channel before the workspace can review a
+          // saved plan. Keep only the short-lived local proposal.
+          generation++
+          channel?.close()
+          channel=undefined
+          busy=false
+        }else if(!channel?.live())reset()
+        else busy=false
+      }
+    }
+  })
   handle("personal-plan",async value=>{
     if(!validPersonalAction(value))return failure("ERR_INVALID_REQUEST")
     if(busy||text.owner())return failure("ERR_PLAN_BUSY")
     const doc=generation
     busy=true
     try{
-      if(!channel?.live()){
-        const binary=await packageBinary()
-        if(doc!==generation)throw stopped
-        channel=attach(win,binary,()=>doc===generation,text.owner)
-        await channel.open()
-      }
-      return await channel.act(value.action,value.revision,value.flow)
+      const bound=await connected(doc)
+      return await bound.act(value.action,value.revision,value.flow)
     }catch(e){
       if(doc===generation){channel?.close();channel=undefined}
       return failure(safe(e))
