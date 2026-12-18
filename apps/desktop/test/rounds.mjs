@@ -38,6 +38,7 @@ async function session(test){
       await page.waitForFunction(()=>document.hasFocus())
     }
     const state=()=>page.evaluate(()=>window.harness.command({op:"state"}))
+    await click("画布工作台")
     await page.getByLabel("任务目标").waitFor()
     assert.equal((await state()).modelsReady,true,"Use a full package with both local models")
     await test({page,app,click,foreground,state})
@@ -54,6 +55,7 @@ try{
       await window.harness.command({op:"mode_submit",draft,digest:mode_preview.digest})
     },draft)
     await page.reload()
+    await click("画布工作台")
     await click("打开任务 · "+title)
     await click("验收通过")
     await click("根据结果继续")

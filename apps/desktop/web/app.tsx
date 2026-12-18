@@ -43,6 +43,7 @@ import { ModelDialog, RunCard, RunDetails, isActive, stage } from "./writing"
 import "./style.css"
 import { SettingsPage } from "./settings"
 import { useAppearance } from "./appearancePanel"
+import { ProjectDesk, type StudioEntry } from "./projectDesk"
 import { PlanDialog } from "./planDialog"
 import type { PlanOffer, PlanSelection } from "../workPlan"
 import { PluginCenter, type PluginTab } from "./plugins"
@@ -402,12 +403,13 @@ function Chief({
   )
 }
 
-function App() {
+function Studio({entry,leave,appearance}:{
+  entry:StudioEntry;leave:()=>void;appearance:ReturnType<typeof useAppearance>
+}) {
   const [data, update] = useState<Snapshot>()
-  const [view, setView] = useState<Page>("home")
+  const [view, setView] = useState<Page>(entry.page)
   const [pluginTab, setPluginTab] = useState<PluginTab>("tools")
   const [knowledgeTarget, focusKnowledge] = useState<{ id:number }>()
-  const appearance = useAppearance()
   const [settings, setSettings] = useState<"main" | "personal">()
   const currentPage = settings ? "settings" : view
   const [personalView, setPersonalView] = useState<WorkSurface>()
@@ -462,7 +464,16 @@ function App() {
   }
   const msg = useCallback((e: unknown) => notify(errText(e)), [])
   useEffect(() => {
-    commit({ op: "state" }).catch(msg)
+    commit({ op: "state" }).then(snapshot=>{
+      if(!entry.saved?.asset)return
+      const asset=snapshot.assets.find(a=>a.id===entry.saved!.asset&&a.origin==="import"&&a.mime==="text/plain")
+      if(!asset)return
+      setSavedCopy(asset.id)
+      if(entry.saved.offer?.asset===asset.id){
+        setProposal(entry.saved.offer)
+        setReviewPlan(true)
+      }else show(asset)
+    }).catch(msg)
   }, [])
   useEffect(() => {
     if (!toast) return
@@ -1056,6 +1067,12 @@ function App() {
       inbox={inbox} find={()=>setSearching(true)} blocked={modalOpen || busy}>
     <div className="shell" inert={!!personalView}>
       <nav id="left-navigation" data-left-rail="" inert={modalOpen || (!!settings && busy)} aria-label="主菜单">
+        <button className="project-return" disabled={busy||!!working||!!personalView}
+          onClick={()=>safely(async()=>{
+            if(project)await api.indexClose(project.session)
+            if(inbox)await api.inboxAction(inbox.session,"close")
+            leave()
+          })}><ChevronRight size={15}/>返回项目任务</button>
         <Rail view={currentPage} rows={rows} boards={boards} board={board} busy={busy}
           detail={detailKey} pending={pending} candidates={atoms.filter(a=>a.state==="candidate").length}
           go={go} open={openRow} create={()=>openDialog("new")} switchBoard={changeBoard}/>
@@ -1717,4 +1734,6 @@ function App() {
     </DesktopFrame>
   )
 }
-createRoot(document.getElementById("root")!).render(<App />)
+createRoot(document.getElementById("root")!).render(
+  <ProjectDesk studio={(entry,leave,appearance)=><Studio {...{entry,leave,appearance}}/>}/>
+)

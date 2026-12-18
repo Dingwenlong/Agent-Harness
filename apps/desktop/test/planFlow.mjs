@@ -77,6 +77,7 @@ try {
       return {response:cancel?0:1,checkboxChecked:false}
     }
   })
+  await click("画布工作台")
   await page.getByLabel("任务目标").fill("仅在工作台的草稿")
   await assert.rejects(page.evaluate(()=>window.harness.command({op:"run",kind:"todo",key:"wp1_forged",inputs:[],
     board:1,revision:1,title:"伪造计划"})))

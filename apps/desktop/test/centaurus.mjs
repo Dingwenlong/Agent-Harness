@@ -48,6 +48,10 @@ async function session(test) {
     const shot = async name=>{
       if (snapshot) await page.screenshot({path:join(snapshot,name+".png"), animations:"disabled"})
     }
+    await page.getByLabel("任务目标").waitFor()
+    // Peek on restart so entering Studio preserves the saved collapsed state.
+    if (await button("展开侧栏").isVisible()) await page.mouse.move(8,190)
+    await click("画布工作台")
     await page.getByRole("heading",{name:"今天想完成什么？"}).waitFor()
     assert.equal(await page.title(),"Centaurus")
     assert.equal(await page.locator("nav .menu button > svg").count(),6)
@@ -337,6 +341,13 @@ try {
       assert.equal(await page.locator(".ct-branch button").count(),4)
       console.log("Offline model delivery to the same task detail and manual acceptance passed")
     }
+    await click("返回项目任务")
+    await page.locator(".project-shell").getByLabel("任务目标").waitFor()
+    const projects=await page.evaluate(()=>window.harness.projects.list())
+    assert.equal(projects.tasks.length,0)
+    await click("画布工作台")
+    await button("返回项目任务").waitFor()
+    assert.equal((await state()).mode_tasks.length,1)
   })
   console.log("Centaurus home, inputs, real tasks, evidence, native denial, restart and theme passed")
 } finally {

@@ -283,6 +283,7 @@ export type WorkSurface = "work" | "history"
 import type { PlanOffer, PlanResult, PlanSelection } from "./workPlan"
 export type WorkExit = {status:"setup"|"unavailable"} | {status:"closed"; asset?:number; offer?:PlanOffer}
 export type Desktop = {
+  projects: import("./projectTasks").ProjectAPI
   setCaptionTheme: (theme: WorkAppearance["theme"],size:WorkAppearance["size"]) => Promise<void>
   openText: ()=>Promise<boolean>
   openWork: (surface:WorkSurface)=>Promise<WorkExit>

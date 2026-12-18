@@ -11,18 +11,33 @@ pub fn produce_mode(
     items: &[Material],
     knowledge: &[Citation],
 ) -> Result<ModeOutput> {
+    if !items.iter().map(|m| m.id).eq(d.inputs.iter().copied())
+        || !knowledge.iter().map(|k| k.id).eq(d.atoms.iter().copied())
+    {
+        return Err(Error::Invalid);
+    }
+    produce_from_materials(d.task_mode, d.action, &d.title, items, knowledge)
+}
+
+/// Both Studio selections and project snapshots arrive here after their own
+/// authorization and version checks. This transformation needs no view state.
+pub fn produce_from_materials(
+    mode: TaskMode,
+    action: ModeAction,
+    title: &str,
+    items: &[Material],
+    knowledge: &[Citation],
+) -> Result<ModeOutput> {
     use ModeAction::*;
-    match (&d.task_mode, &d.action) {
+    match (mode, action) {
         (TaskMode::Work, Report) if (1..=64).contains(&items.len()) => {}
         (TaskMode::Coding, Review) if (1..=16).contains(&items.len()) => {}
         (TaskMode::Coding, Patch | VerifiedPatch) if items.len() == 2 => {}
         _ => return Err(Error::Invalid),
     }
     if knowledge.len() > 16
-        || !items.iter().map(|m| m.id).eq(d.inputs.iter().copied())
-        || !knowledge.iter().map(|k| k.id).eq(d.atoms.iter().copied())
-        || d.inputs.iter().collect::<HashSet<_>>().len() != items.len()
-        || d.atoms.iter().collect::<HashSet<_>>().len() != knowledge.len()
+        || items.iter().map(|m| m.id).collect::<HashSet<_>>().len() != items.len()
+        || knowledge.iter().map(|k| k.id).collect::<HashSet<_>>().len() != knowledge.len()
     {
         return Err(Error::Invalid);
     }
@@ -36,13 +51,13 @@ pub fn produce_mode(
             }
         }
     }
-    if matches!(d.action, Patch | VerifiedPatch) {
+    if matches!(action, Patch | VerifiedPatch) {
         // The caller must keep VerifiedPatch blocked until it has independent
         // evidence. A patch is exactly the same artifact in both cases.
-        return patch(&d.title, &items[0], &items[1]);
+        return patch(title, &items[0], &items[1]);
     }
-    let mut body = format!("# {}\n\n", d.title);
-    let covered = match d.action {
+    let mut body = format!("# {title}\n\n");
+    let covered = match action {
         Report => report(&mut body, items),
         Review => review(&mut body, items)?,
         _ => unreachable!(),
@@ -58,7 +73,7 @@ pub fn produce_mode(
         }
     }
     Ok(ModeOutput {
-        product: super::document(&format!("{}.md", d.title), &body),
+        product: super::document(&format!("{title}.md"), &body),
         covered,
         total: items.len(),
         added: 0,

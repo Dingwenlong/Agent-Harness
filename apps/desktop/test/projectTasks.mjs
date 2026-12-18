@@ -1,0 +1,243 @@
+// Real Electron, Rust and SQLite. Only native confirmations and the file picker are simulated.
+import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
+import { basename, dirname, join, resolve } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+import { _electron } from "playwright-core"
+
+const parent = resolve(tmpdir())
+const scratch = await mkdtemp(join(parent, "centaurus-projects-"))
+const profile = join(scratch, "profile")
+const base = join(scratch, "price.ts")
+const candidate = join(scratch, "candidate.ts")
+const exported = join(scratch, "checklist.md")
+const before = "export const price = 2\n"
+const after = "export const price = 3\n"
+const goal = "核对资料；发送邀请；核对资料"
+const change = "对比两份价格快照"
+const checklist = "# 待办清单\n\n- [ ] 核对资料\n- [ ] 发送邀请\n"
+const patch = "--- a/price.ts\n+++ b/price.ts\n@@ -1,1 +1,1 @@\n-" + before + "+" + after
+const packaged = process.argv[2]
+const hash = text => createHash("sha256").update(text).digest("hex")
+
+async function noStudio() {
+  const files = await readdir(profile)
+  assert.deepEqual(files.filter(name => name.startsWith("studio.sqlite3")), [])
+}
+
+async function session(test, expectBlocked = false) {
+  const app = await _electron.launch({
+    executablePath: packaged ? resolve(packaged) : createRequire(import.meta.url)("electron"),
+    args: [...(packaged ? [] : ["."]), "--user-data-dir=" + profile, "--disable-gpu"],
+    timeout: 30000,
+  })
+  try {
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(10000)
+    const errors = []
+    page.on("pageerror", e => errors.push(e.message))
+    page.on("request", r => { if (/^(https?|wss?):/.test(r.url())) errors.push("external request") })
+    const userData = await app.evaluate(({ app, BrowserWindow, dialog }, {paths,exported}) => {
+      const win = BrowserWindow.getAllWindows()[0]
+      app.prompts = []
+      dialog.showOpenDialog = async owner => {
+        if (owner !== win) throw Error("Unexpected file picker owner")
+        return { canceled: false, filePaths: paths }
+      }
+      dialog.showSaveDialog = async (owner, options) => {
+        if (owner !== win || options.defaultPath !== "checklist.md") throw Error("Unexpected export")
+        return { canceled:false, filePath:exported }
+      }
+      dialog.showMessageBox = async (owner, options) => {
+        if (owner !== win || options.defaultId !== 0 || options.cancelId !== 0 || options.buttons[0] !== "取消")
+          throw Error("Invalid confirmation")
+        app.prompts.push(options)
+        const response = app.allow === options.buttons[1] ? 1 : 0
+        app.allow = null
+        return { response }
+      }
+      return app.getPath("userData")
+    }, {paths:[base,candidate],exported})
+    assert.equal(resolve(userData), profile)
+    const click = name => page.getByRole("button", { name, exact: true }).click()
+    const allow = action => app.evaluate(({ app }, value) => { app.allow = value }, action)
+    const prompts = () => app.evaluate(({ app }) => app.prompts)
+    const list = () => page.evaluate(() => window.harness.projects.list())
+    const detail = task => page.evaluate(ref => window.harness.projects.detail(ref),
+      { id: task.id, space: task.space })
+    const input = page.getByLabel("任务目标", { exact: true })
+    const result = page.locator(".project-detail")
+    const status = text => result.getByText(text, { exact: true }).first().waitFor()
+    if (expectBlocked) await page.getByRole("alert").waitFor()
+    else await input.waitFor()
+    await noStudio()
+    await test({ page, click, input, result, status, list, detail, allow, prompts })
+    await noStudio()
+    assert.deepEqual(errors, [])
+  } finally {
+    await app.close()
+  }
+  await noStudio()
+}
+
+try {
+  await writeFile(base, before)
+  await writeFile(candidate, after)
+  let saved
+  await session(async ({ page, click, input, result, status, list, detail, allow, prompts }) => {
+    const initial = await list()
+    assert.equal(initial.spaces.length, 1)
+    assert.equal(initial.spaces[0].id, initial.home)
+    assert.equal(initial.tasks.length, 0)
+    await input.fill(goal)
+    await click("预览并执行")
+    // The first prompt defaults to cancel. Wait for it before arming the next.
+    for (let i = 0; i < 200 && !(await prompts()).length; i++) await delay(25)
+    const first = await prompts()
+    assert.equal(first.length, 1)
+    assert.equal(first[0].title, "任务预览")
+    assert.ok(first[0].detail.includes(goal))
+    assert.deepEqual(await list(), initial)
+    assert.equal(await input.inputValue(), goal)
+
+    await allow("确认执行")
+    await click("预览并执行")
+    await status("待验收")
+    await result.locator("pre").filter({ hasText: "- [ ] 发送邀请" }).first().waitFor()
+    const [work] = (await list()).tasks
+    assert.equal(work.space, initial.home)
+    assert.equal(work.action, "checklist")
+    assert.equal(work.state, "completed")
+    assert.equal(work.outcome, "pending")
+    assert.equal(work.hash, hash(checklist))
+    const pending = await detail(work)
+    assert.equal(pending.output, checklist)
+    assert.deepEqual(pending.sources, [])
+    await allow("验收通过")
+    await click("验收通过")
+    await status("已验收")
+    assert.equal((await detail(work)).outcome, "accepted")
+    assert.ok((await prompts()).at(-1).detail.includes(work.hash))
+    await click("导出副本")
+    await page.getByRole("status").filter({hasText:"已导出成果副本"}).waitFor()
+    assert.equal(await readFile(exported,"utf8"),checklist)
+    await writeFile(exported,"existing")
+    await click("导出副本")
+    await page.getByRole("alert").filter({hasText:"其他新文件名"}).waitFor()
+    assert.equal(await readFile(exported,"utf8"),"existing")
+    await assert.rejects(page.evaluate(row => window.harness.projects.review({
+      id: row.id, space: row.space, revision: row.revision, hash: row.hash, decision: "reject",
+    }), work))
+
+    await click("新建任务")
+    await click("新建项目")
+    await page.getByLabel("项目名称", { exact: true }).fill("商城")
+    await allow("创建项目")
+    await click("创建项目")
+    await page.getByLabel("项目名称", { exact: true }).waitFor({ state: "hidden" })
+    const project = (await list()).spaces.find(s => s.name === "商城")
+    assert.ok(project && project.id !== initial.home)
+    await assert.rejects(detail({ space: project.id, id: work.id }))
+    // A real selection is only valid in its original project and mode.
+    const refs = await page.evaluate(space => window.harness.projects.select(space,"patch"),initial.home)
+    assert.deepEqual(Object.keys(refs[0]).sort(),["name","snapshot"])
+    const misuse = (space, action, sources) => page.evaluate(async input => {
+      const api=window.harness.projects
+      return api.run(await api.draft(),input)
+    }, {space,action,sources,goal:change})
+    await assert.rejects(misuse(project.id,"patch",refs))
+    await assert.rejects(misuse(initial.home,"review",refs))
+    await assert.rejects(misuse(initial.home,"patch",[{name:"x.ts",text:"injected"}]))
+    await click("Coding")
+    await click("生成补丁")
+    await input.fill(change)
+    await click("添加文件")
+    await page.getByText("候选版 · candidate.ts",{exact:true}).waitFor()
+    await writeFile(candidate,"changed after selection")
+    await allow("确认执行")
+    await click("预览并执行")
+    await status("待验收")
+    await result.locator("pre").filter({ hasText: "+++ b/price.ts" }).first().waitFor()
+    const coding = (await list()).tasks.find(t => t.goal === change)
+    assert.equal(coding.space, project.id)
+    assert.equal(coding.mode, "coding")
+    assert.equal(coding.action, "patch")
+    assert.equal(coding.hash, hash(patch))
+    const generated = await detail(coding)
+    assert.equal(generated.output, patch)
+    assert.deepEqual(generated.sources.map(s => s.hash), [hash(before), hash(after)])
+    assert.equal(await readFile(candidate,"utf8"),"changed after selection")
+    await allow("不采用")
+    await click("不采用")
+    await status("未采用")
+    saved = await list()
+    assert.equal(saved.home, initial.home)
+    assert.equal(saved.tasks.length, 2)
+    assert.equal(saved.tasks.find(t => t.id === coding.id).outcome, "rejected")
+    assert.deepEqual((await prompts()).map(p => p.buttons[1]),
+      ["确认执行", "确认执行", "验收通过", "创建项目", "确认执行", "不采用"])
+  })
+  assert.equal(await readFile(base, "utf8"), before)
+  assert.equal(await readFile(candidate, "utf8"), "changed after selection")
+  await session(async ({ page, click, input, result, status, list, prompts, allow }) => {
+    assert.deepEqual(await list(), saved)
+    for (const [title, outcome, content] of [
+      [goal, "已验收", "- [ ] 发送邀请"], [change, "未采用", "+++ b/price.ts"],
+    ]) {
+      await click("任务中心")
+      await page.locator("button.project-row").filter({ hasText: title }).click()
+      await status(outcome)
+      await result.locator("pre").filter({ hasText: content }).first().waitFor()
+    }
+    assert.deepEqual(await list(), saved)
+    assert.deepEqual(await prompts(), [])
+    await click("新建任务")
+    await click("Work")
+    await click("资料覆盖报告")
+    await input.fill("核对两份资料")
+    await click("添加文件")
+    await page.getByText("candidate.ts",{exact:true}).waitFor()
+    await allow("确认执行")
+    await click("预览并执行")
+    await status("待验收")
+    await result.locator(".ct-result-body").filter({hasText:"正文覆盖 2/2"}).waitFor()
+    await allow("验收通过")
+    await click("验收通过")
+    await status("已验收")
+    await click("新建任务")
+    await click("Coding")
+    await input.fill("检查遗留事项")
+    await writeFile(candidate, "// TODO: review\n")
+    await click("添加文件")
+    await page.getByText("candidate.ts",{exact:true}).waitFor()
+    await allow("确认执行")
+    await click("预览并执行")
+    await status("待验收")
+    await result.locator(".ct-result-body").filter({hasText:"L1 · 含 TODO"}).waitFor()
+    await click("验收通过")
+    assert.equal((await list()).tasks.find(t=>t.action==="review").outcome,"pending")
+    await allow("验收通过")
+    await click("验收通过")
+    await status("已验收")
+    assert.equal((await list()).tasks.length,4)
+  })
+  const storage=join(profile,"project-tasks")
+  const owner=await readFile(join(storage,"owner"),"utf8")
+  const wrong="0".repeat(64)
+  await writeFile(join(storage,"binding"),wrong)
+  await session(async ({page,list,prompts})=>{
+    await assert.rejects(list())
+    assert.equal(await page.getByLabel("任务目标",{exact:true}).count(),0)
+    assert.equal(await page.locator(".project-row").count(),0)
+    assert.deepEqual(await prompts(),[])
+  },true)
+  assert.equal(await readFile(join(storage,"owner"),"utf8"),owner)
+  assert.equal(await readFile(join(storage,"binding"),"utf8"),wrong)
+  console.log("Project tasks: four actions, no Studio, export, decisions, restart and invalid binding passed")
+} finally {
+  if (dirname(scratch) === parent && basename(scratch).startsWith("centaurus-projects-"))
+    await rm(scratch, { recursive: true, maxRetries: 5, retryDelay: 250 })
+}

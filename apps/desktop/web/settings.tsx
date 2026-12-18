@@ -9,25 +9,33 @@ type Props = {
   appearance: ReturnType<typeof useAppearance>
   back: () => void
   personal: boolean
+  busy: boolean
+} & ({
+  openStudio:()=>void
+  modelsReady?:never
+  models?:never
+  modelBusy?:never
+  onModel?:never
+} | {
+  openStudio?:never
   modelsReady: boolean
   models: ModelPack
-  busy: boolean
   modelBusy: boolean
   onModel: (source: ModelSource | "import") => Promise<boolean>
-}
+})
 
-export function SettingsPage({appearance, back, personal, modelsReady, models, busy, modelBusy, onModel}:Props) {
+export function SettingsPage({appearance, back, personal, modelsReady, models, busy, modelBusy, onModel, openStudio}:Props) {
   const [action, setAction] = useState<ModelSource | "import">()
   async function choose(source: ModelSource | "import") {
-    if (action || busy || modelBusy) return
+    if (!onModel || action || busy || modelBusy) return
     setAction(source)
     try { await onModel(source) } finally { setAction(undefined) }
   }
   const unavailable = busy || modelBusy || !!action
-  const status = models.blocked ? "校验失败" : modelsReady
+  const status = !models ? "" : models.blocked ? "校验失败" : modelsReady
     ? models.source === "installed" ? "使用导入包" : "使用随附包"
     : models.source === "off" ? "已停用" : "未安装"
-  const detail = action === "import" ? "正在导入并校验文件…"
+  const detail = !models ? "" : action === "import" ? "正在导入并校验文件…"
     : action ? "正在更新模型配置…"
     : modelBusy ? "任务运行中，结束后可以切换模型包。"
     : models.blocked ? "文件未通过校验，已阻止本机推理。"
@@ -49,6 +57,10 @@ export function SettingsPage({appearance, back, personal, modelsReady, models, b
       </div>
       <div className="settings-row setting-model">
         <HardDrive/>
+        {openStudio ? <>
+          <div><h3>本机模型</h3><p>项目任务使用本机工具。离线写作和编程模型由画布工作台管理。</p></div>
+          <button className="outline" onClick={openStudio}>前往画布工作台</button>
+        </> : <>
         <div><h3>本机模型 <small>{status}</small></h3><p role="status">{detail}</p></div>
         <div className="settings-actions">
           {action === "import" ? (
@@ -62,7 +74,7 @@ export function SettingsPage({appearance, back, personal, modelsReady, models, b
             {!models.installed && !models.bundled &&
               <button className="outline" disabled={unavailable} onClick={()=>choose("import")}>导入模型包</button>}
           </>}
-        </div>
+        </div></>}
       </div>
     </div>
   </section>

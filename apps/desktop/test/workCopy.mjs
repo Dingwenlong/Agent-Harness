@@ -80,6 +80,7 @@ try{
   page.on("pageerror",e=>errors.push(e.message))
   const button=name=>page.getByRole("button",{name,exact:true})
   const click=name=>button(name).click()
+  await click("画布工作台")
   await button("ChatGPT").waitFor()
   await app.evaluate(({app,ipcMain},fixture)=>{
     if(app.isPackaged||app.getPath("userData")!==fixture.profile)throw Error("isolated profile required")

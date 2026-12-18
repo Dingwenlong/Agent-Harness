@@ -1,6 +1,8 @@
 # Centaurus
 
-**[v2.9 候选架构](docs/v2/architecture-v2.9.md)** · 从首页直接发起任务，按项目（Space）管理工作，按需创建画布。参见[任务与项目契约](docs/v2/v2.9/task-space.md)和[无画布验收场景](docs/v2/v2.9/acceptance.md#项目与任务)。当前试用包的本机工具仍从画布选材。
+**[Windows 本机任务预览 v2.9.0-preview.8](docs/v2/v2.9/project-tasks-preview.md)** · 首页点「填入示例」→「预览并执行」→「确认执行」，核对生成的清单后点「验收通过」。也可选文件生成资料覆盖报告、静态检查源码或对比两版生成补丁。全程无需画布或模型账号。
+
+**[v2.9 候选架构](docs/v2/architecture-v2.9.md)** · 从首页直接发起任务，按项目（Space）管理工作，按需创建画布。参见[任务与项目契约](docs/v2/v2.9/task-space.md)和[无画布验收场景](docs/v2/v2.9/acceptance.md#项目与任务)。
 
 **[Windows 个人试用 v2.9.0-preview.7](docs/v2/v2.9/p0-c/preview.md)** · Work 可用 ChatGPT 规划资料报告或检查任务。验收工具结果后，点「根据结果继续」，授权本机模型写稿、复核和自动返工。已有合格结果可直接试用，不消耗套餐额度。首次确认向 ChatGPT 发送会升级个人库。
 

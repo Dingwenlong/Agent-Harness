@@ -1,15 +1,15 @@
 {
   "name": "agent-harness-desktop",
-  "version": "2.9.0-preview.7",
+  "version": "2.9.0-preview.8",
   "private": true,
   "description": "Centaurus local workspace",
   "main": "dist/main.cjs",
   "scripts": {
     "build": "tsc --noEmit && node build.mjs",
     "start": "electron .",
-    "test": "node test/symbols.mjs && node test/indexWorker.mjs && node test/compileProject.mjs && node test/verify.mjs && node test/workspace.mjs && node test/modes.mjs && node test/plugins.mjs && node test/progress.mjs && node test/indexIdle.mjs && node test/portable.mjs && node test/centaurus.mjs && node test/text.mjs && node test/workSurface.mjs && node test/workCopy.mjs && node test/planGate.mjs && node test/planFlow.mjs && node test/roundGate.mjs",
+    "test": "node test/symbols.mjs && node test/indexWorker.mjs && node test/compileProject.mjs && node test/verify.mjs && node test/workspace.mjs && node test/modes.mjs && node test/plugins.mjs && node test/progress.mjs && node test/indexIdle.mjs && node test/portable.mjs && node test/centaurus.mjs && node test/text.mjs && node test/workSurface.mjs && node test/workCopy.mjs && node test/planGate.mjs && node test/planFlow.mjs && node test/roundGate.mjs && node test/projectTasks.mjs",
     "package:win": "node package-win.mjs",
-    "package:personal": "node package-win.mjs ../../target/desktop-v29-rounds-p7 ../../target/release/agent-daemon.exe --lite --personal-local"
+    "package:personal": "node package-win.mjs ../../target/desktop-v29-projects-p8 ../../target/release/agent-daemon.exe --lite --personal-local"
   },
   "dependencies": {
     "lucide-react": "0.562.0",

@@ -1,0 +1,255 @@
+//! Project-scoped offline task ledger. Nothing here opens Studio or the
+//! personal model vault. Credentials and filesystem paths are not task data.
+use super::{criterion, digest, json, produce, sha256, Draft, Result, Value};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
+use std::path::Path;
+
+mod record;
+#[cfg(test)]
+mod tests;
+
+const BASE: &str = include_str!("../../../../docs/v2/phase-1/schema.sql");
+const REVIEW: &str = include_str!("../../../agent-storage/migrations/002-review.sql");
+const LOCAL: &str = include_str!("store/tasks.sql");
+const DENIED: &str = "ERR_SCOPE_INVALID";
+const INVALID: &str = "ERR_INVALID_REQUEST";
+const CONFLICT: &str = "ERR_IDEMPOTENCY_CONFLICT";
+const STALE: &str = "ERR_APPROVAL_STALE";
+const UNAVAILABLE: &str = "ERR_STORAGE_UNAVAILABLE";
+
+fn db_error(_: rusqlite::Error) -> &'static str {
+    UNAVAILABLE
+}
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn scope(owner: &str, space: &str, refs: Value) -> Value {
+    json!({"owner_id":owner,"source_spaces":[space],"source_refs":refs,
+        "privacy_mode":"local_only","policy_revision":1})
+}
+
+fn event(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    task: Option<&str>,
+    kind: &str,
+    data: Value,
+) -> Result<()> {
+    let id = digest(&(owner, space, task, kind));
+    let body = data.to_string();
+    let local = scope(owner, space, json!([])).to_string();
+    db.execute("INSERT INTO audit_logs(owner_id,space_id,audit_id,task_id,event_type,payload_json,privacy_mode,scope_json)
+                VALUES(?1,?2,?3,?4,?5,?6,'local_only',?7)",
+                params![owner,space,id,task,kind,body,local]).map_err(db_error)?;
+    db.execute("INSERT INTO event_outbox(owner_id,space_id,event_id,event_type,payload_json,privacy_mode,scope_json,destination,audience)
+                VALUES(?1,?2,?3,?4,?5,'local_only',?6,'local','task_center')",
+                params![owner,space,id,kind,body,local]).map_err(db_error)?;
+    Ok(())
+}
+
+// Independent of the visible project label and of the list ordering.
+fn project_id(owner: &str) -> String {
+    digest(&("task_space_v1", owner, "home"))[..32].to_owned()
+}
+
+fn session(owner: &str, space: &str) -> String {
+    digest(&("task_space_v1", owner, space, "session"))[..32].to_owned()
+}
+
+fn insert_project(db: &Connection, owner: &str, id: &str, name: &str) -> Result<()> {
+    db.execute(
+        "INSERT INTO spaces(owner_id,space_id,privacy_mode,manifest_json,operation_id,origin_device_id,profile_revision)
+         VALUES(?1,?2,'local_only',?3,?2,?4,1)",
+        params![owner,id,json!({"name":name,"default_task_mode":"work"}).to_string(),digest(&(owner,"device"))],
+    ).map_err(db_error)?;
+    db.execute(
+        "INSERT INTO sessions(owner_id,space_id,session_id,privacy_mode,scope_json)
+         VALUES(?1,?2,?3,'local_only',?4)",
+        params![
+            owner,
+            id,
+            session(owner, id),
+            scope(owner, id, json!([])).to_string()
+        ],
+    )
+    .map_err(db_error)?;
+    event(db, owner, id, None, "space.created", json!({"revision":1}))
+}
+
+fn home(db: &Connection, owner: &str) -> Result<String> {
+    let id = project_id(owner);
+    db.query_row(
+        "SELECT h.space_id FROM personal_home h JOIN local_spaces s USING(owner_id,space_id,session_id)
+         WHERE h.singleton=1 AND h.owner_id=?1 AND h.space_id=?2 AND h.session_id=?3
+           AND h.init_operation_id=?2 AND s.operation_id=h.init_operation_id",
+        params![owner,id,session(owner,&id)], |r| r.get(0)
+    ).optional().map_err(db_error)?.ok_or(DENIED)
+}
+
+fn definition(db: &Connection) -> rusqlite::Result<Vec<(String, Option<String>)>> {
+    let mut stmt = db.prepare("SELECT name,sql FROM main.sqlite_schema ORDER BY type,name")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    rows.collect()
+}
+
+fn initialize(db: &mut Connection, owner: &str) -> Result<()> {
+    // Keep the baseline DDL and the owner binding inside a single commit.
+    // Do not touch an existing, unidentified database even on a creation retry.
+    let ddl = BASE
+        .split_once("BEGIN IMMEDIATE;")
+        .and_then(|(_, s)| s.rsplit_once("COMMIT;"))
+        .map(|(body, _)| body)
+        .ok_or(UNAVAILABLE)?;
+    db.execute_batch("PRAGMA journal_mode=WAL;")
+        .map_err(db_error)?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(db_error)?;
+    if tx
+        .query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema)", [], |r| {
+            r.get::<_, bool>(0)
+        })
+        .map_err(db_error)?
+    {
+        return Err(DENIED);
+    }
+    for sql in [ddl, REVIEW, LOCAL] {
+        tx.execute_batch(sql).map_err(db_error)?;
+    }
+    let id = project_id(owner);
+    insert_project(&tx, owner, &id, "个人项目")?;
+    tx.execute(
+        "INSERT INTO personal_home VALUES(1,?1,?2,?3,?2)",
+        params![owner, id, session(owner, &id)],
+    )
+    .map_err(db_error)?;
+    tx.commit().map_err(db_error)
+}
+
+pub(super) struct Store {
+    db: Connection,
+    owner: String,
+}
+
+impl Store {
+    pub(super) fn open(path: &Path, owner: &str, create: bool) -> Result<Self> {
+        if !valid_id(owner) {
+            return Err(DENIED);
+        }
+        let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        if create {
+            flags |= OpenFlags::SQLITE_OPEN_CREATE;
+        }
+        let mut db = Connection::open_with_flags(path, flags).map_err(db_error)?;
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;
+             PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF;",
+        )
+        .map_err(db_error)?;
+        let empty: bool = db.query_row(
+            "SELECT (SELECT application_id FROM pragma_application_id)=0
+             AND (SELECT user_version FROM pragma_user_version)=0 AND NOT EXISTS(SELECT 1 FROM sqlite_schema)",
+            [], |r| r.get(0),
+        ).map_err(db_error)?;
+        if empty && create {
+            initialize(&mut db, owner)?;
+        }
+        let reference = Connection::open_in_memory().map_err(db_error)?;
+        for sql in [BASE, REVIEW, LOCAL] {
+            reference.execute_batch(sql).map_err(db_error)?;
+        }
+        let tx = db.transaction().map_err(db_error)?;
+        if definition(&tx).map_err(db_error)? != definition(&reference).map_err(db_error)? {
+            return Err(DENIED);
+        }
+        let valid: bool = tx
+            .query_row(
+                "SELECT (SELECT application_id FROM pragma_application_id)=0x4354534b
+              AND (SELECT user_version FROM pragma_user_version)=1
+              AND (SELECT journal_mode FROM pragma_journal_mode)='wal'
+              AND (SELECT foreign_keys FROM pragma_foreign_keys)=1
+              AND (SELECT synchronous FROM pragma_synchronous)=2
+              AND (SELECT recursive_triggers FROM pragma_recursive_triggers)=1
+              AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)
+              AND (SELECT integrity_check FROM pragma_integrity_check LIMIT 1)='ok'
+              AND NOT EXISTS(SELECT 1 FROM spaces WHERE owner_id<>?1)
+              AND NOT EXISTS(SELECT 1 FROM event_outbox WHERE destination<>'local')",
+                [owner],
+                |r| r.get(0),
+            )
+            .map_err(db_error)?;
+        if !valid {
+            return Err(DENIED);
+        }
+        home(&tx, owner)?;
+        tx.commit().map_err(db_error)?;
+        Ok(Self {
+            db,
+            owner: owner.to_owned(),
+        })
+    }
+
+    pub(super) fn list(&self) -> Result<Value> {
+        let db = self.db.unchecked_transaction().map_err(db_error)?;
+        let home = home(&db, &self.owner)?;
+        let rows = |sql: &str| -> Result<Vec<Value>> {
+            let mut q = db.prepare(sql).map_err(db_error)?;
+            let mut rows = q.query([&self.owner]).map_err(db_error)?;
+            let mut entries = Vec::new();
+            while let Some(row) = rows.next().map_err(db_error)? {
+                entries.push(
+                    serde_json::from_str::<Value>(&row.get::<_, String>(0).map_err(db_error)?)
+                        .map_err(|_| DENIED)?,
+                );
+            }
+            Ok(entries)
+        };
+        let spaces = rows(
+            "SELECT json_object('id',space_id,'name',name,'session',session_id,'revision',revision)
+            FROM local_spaces WHERE owner_id=?1 ORDER BY name,space_id",
+        )?;
+        let tasks=rows("SELECT summary FROM local_entries WHERE owner_id=?1 ORDER BY created_at_ms DESC,task_id")?;
+        db.commit().map_err(db_error)?;
+        Ok(json!({"home":home,"spaces":spaces,"tasks":tasks}))
+    }
+
+    pub(super) fn create_space(&mut self, id: &str, name: &str) -> Result<Value> {
+        if !valid_id(id)
+            || name.trim() != name
+            || !(1..=64).contains(&name.chars().count())
+            || name.chars().any(char::is_control)
+        {
+            return Err(INVALID);
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        if id == home(&tx, &self.owner)? {
+            return Err(CONFLICT);
+        }
+        let prior: Option<String> = tx
+            .query_row(
+                "SELECT name FROM local_spaces WHERE owner_id=? AND space_id=?",
+                params![self.owner, id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_error)?;
+        match prior {
+            Some(label) if label != name => return Err(CONFLICT),
+            Some(_) => (),
+            None => insert_project(&tx, &self.owner, id, name)?,
+        }
+        tx.commit().map_err(db_error)?;
+        self.list()
+    }
+}

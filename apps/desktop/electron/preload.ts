@@ -1,6 +1,16 @@
 import { contextBridge, ipcRenderer } from "electron"
 import type { Desktop } from "../shared"
 const api: Desktop = {
+  projects: {
+    list: () => ipcRenderer.invoke("project-list"),
+    create: name => ipcRenderer.invoke("project-create",name),
+    select: (space,action) => ipcRenderer.invoke("project-sources",{space,action}),
+    draft: () => ipcRenderer.invoke("project-draft"),
+    run: (ticket,input) => ipcRenderer.invoke("project-run",{ticket,input}),
+    detail: ref => ipcRenderer.invoke("project-detail",ref),
+    review: intent => ipcRenderer.invoke("project-review",intent),
+    export: ref => ipcRenderer.invoke("project-export",ref),
+  },
   setCaptionTheme: async (theme,size) => {
     if (process.platform === "win32") await ipcRenderer.invoke("shell-caption-theme", {theme,size})
   },

@@ -14,6 +14,7 @@ import { reservedPlanKey } from "./planGate"
 import { createRoundGate } from "./roundGate"
 import { captionHeight } from "./textHost"
 import { registerIndex } from "./indexHost"
+import { registerProjectTasks } from "./projectTasks"
 
 const page = join(__dirname, "index.html")
 // Keep personal assets out of the Windows roaming profile. Preserve explicitly isolated test profiles.
@@ -48,12 +49,12 @@ const types: Record<string, string> = {
   pdf: "application/pdf",
 }
 
-function connect() {
+function connect(args: string[]) {
   const bin = process.platform === "win32" ? "agent-daemon.exe" : "agent-daemon"
   const path = app.isPackaged
     ? join(process.resourcesPath, bin)
     : join(app.getAppPath(), "../../target/release", bin)
-  const child = spawn(path, ["workspace", join(app.getPath("userData"), "studio.sqlite3")], {
+  const child = spawn(path, args, {
     windowsHide: true,
     stdio: ["pipe", "pipe", "ignore"],
     shell: false,
@@ -129,7 +130,12 @@ async function open() {
   Menu.setApplicationMenu(null)
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
   win.webContents.on("will-navigate", (e) => e.preventDefault())
-  const send = connect()
+  // Opening the application or completing a project task must not initialize Studio.
+  let studio: ReturnType<typeof connect> | undefined
+  const send = <T>(cmd:unknown) => {
+    studio ??= connect(["workspace", join(app.getPath("userData"), "studio.sqlite3")])
+    return studio<T>(cmd)
+  }
   const handle = (channel: string, fn: (input: any) => Promise<unknown>) => {
     ipcMain.handle(channel, (event, value) => {
       if (
@@ -151,6 +157,7 @@ async function open() {
       win.setTitleBarOverlay(caption(theme === "dark"))
     })
   }
+  registerProjectTasks(win, handle, connect)
   registerPersonal(win, handle, send, ()=>appearance)
   const rounds=createRoundGate(send,async(message,detail)=>{
     const {response}=await dialog.showMessageBox(win,{
