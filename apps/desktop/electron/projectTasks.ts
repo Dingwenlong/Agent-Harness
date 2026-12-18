@@ -127,6 +127,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     return task
   }
   bind("list",false,async input=>{requireValid(input===undefined);return list()})
+  bind("files",false,async input=>{requireValid(input===undefined);return send({op:"task.files"})})
   bind("create",true,async(name,v)=>{
     requireValid(typeof name==="string"&&name.trim()&&[...name].length<=64&&!/[\p{Cc}\p{Cf}]/u.test(name))
     if(!await confirm(v,"新建项目",name.trim(),"在本机创建独立的项目和首个会话。不会授权目录或联网。","创建项目"))return null

@@ -6,6 +6,7 @@ export const localLabels:Record<LocalAction,string> = {
   checklist:"整理清单", report:"资料覆盖报告", review:"源码检查", patch:"生成补丁",
 }
 export type TaskRef = {space:string; id:string}
+export type TaskFiles = TaskRef & {filename:string; sources:string[]}
 export type LocalInput = {
   space:string; action:LocalAction; goal:string; sources:ProjectSource[]
 }
@@ -36,6 +37,7 @@ export type TaskDetail = TaskRow & {
 export type ReviewIntent = TaskRef & { revision:number; hash:string; decision:"accept"|"reject" }
 export type ProjectAPI = {
   list:()=>Promise<ProjectState>
+  files:()=>Promise<TaskFiles[]>
   create:(name:string)=>Promise<ProjectState|null>
   select:(space:string,action:LocalAction)=>Promise<ProjectSource[]>
   selectPlan:(ref:TaskRef)=>Promise<ProjectSource[]>

@@ -246,6 +246,7 @@ export type IndexHit = {
   reason: string
   role: "edit" | "reference" | "other"
 }
+export type IndexName = Pick<IndexHit, "id" | "path">
 export type IndexDetail = {
   id: number
   path: string
@@ -284,6 +285,7 @@ import type { PlanOffer, PlanResult, PlanSelection } from "./workPlan"
 export type WorkExit = {status:"setup"|"unavailable"} | {status:"closed"; asset?:number; offer?:PlanOffer; projectPlan?:string}
 import type { LoopRequest, LoopRef, LoopView } from "./toolLoop"
 export type Desktop = {
+  hasStudio: () => Promise<boolean>
   projects: import("./projectTasks").ProjectAPI
   setCaptionTheme: (theme: WorkAppearance["theme"],size:WorkAppearance["size"]) => Promise<void>
   openText: ()=>Promise<boolean>
@@ -314,6 +316,8 @@ export type Desktop = {
   indexOpen: (board: number) => Promise<IndexInfo | null>
   indexRefresh: (session: string) => Promise<IndexInfo>
   indexClose: (session: string) => Promise<void>
+  onIndexClosed: (listener: (session: string) => void) => () => void
+  indexNames: (session: string, board: number) => Promise<IndexName[]>
   indexSearch: (session: string, query: string) => Promise<IndexHit[]>
   indexDetail: (session: string, id: number) => Promise<IndexDetail>
   indexImport: (session: string, revision: number, ids: number[]) => Promise<{ ids: number[]; snapshot: Snapshot }>

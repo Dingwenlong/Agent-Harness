@@ -47,9 +47,3 @@
 :root[data-reading=large] .desktop .shell nav .menu small{display:none}
 .desktop .shell main>header.page-actions{height:48px;min-height:48px}
 .desktop .k-card:focus{outline:2px solid var(--primary);outline-offset:-2px}
-.shell-results{max-height:48vh;overflow:auto;scrollbar-gutter:stable;margin-top:8px}
-.shell-results button{display:flex;text-align:left;justify-content:flex-start;width:100%;gap:10px;font-size:var(--read-label);padding:8px 10px}
-.shell-results button[aria-selected=true]{background:var(--tint);color:var(--primary)}
-.shell-results span,.shell-results small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.shell-results small{margin-left:auto;max-width:42%}
-.shell-group{font-size:var(--read-meta);color:var(--muted);padding:9px 10px 4px}

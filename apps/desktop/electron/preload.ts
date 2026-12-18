@@ -1,8 +1,10 @@
 import { contextBridge, ipcRenderer } from "electron"
 import type { Desktop } from "../shared"
 const api: Desktop = {
+  hasStudio: () => ipcRenderer.invoke("has-studio"),
   projects: {
     list: () => ipcRenderer.invoke("project-list"),
+    files: () => ipcRenderer.invoke("project-files"),
     create: name => ipcRenderer.invoke("project-create",name),
     select: (space,action) => ipcRenderer.invoke("project-sources",{space,action}),
     selectPlan: ref => ipcRenderer.invoke("project-plan-sources",ref),
@@ -52,6 +54,12 @@ const api: Desktop = {
   indexOpen: (board) => ipcRenderer.invoke("index-open", board),
   indexRefresh: (session) => ipcRenderer.invoke("index-refresh", session),
   indexClose: (session) => ipcRenderer.invoke("index-close", session),
+  onIndexClosed: (listener) => {
+    const closed = (_: Electron.IpcRendererEvent, session: string) => listener(session)
+    ipcRenderer.on("index-closed", closed)
+    return () => { ipcRenderer.removeListener("index-closed", closed) }
+  },
+  indexNames: (session, board) => ipcRenderer.invoke("index-names", { session, board }),
   indexSearch: (session, query) => ipcRenderer.invoke("index-search", { session, query }),
   indexDetail: (session, id) => ipcRenderer.invoke("index-detail", { session, id }),
   indexImport: (session, revision, ids) => ipcRenderer.invoke("index-import", { session, revision, ids }),

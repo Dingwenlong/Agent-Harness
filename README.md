@@ -4,7 +4,7 @@
 
 Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工具整理资料、检查代码，也可以让 ChatGPT 根据每一步的结果继续规划。**任务按项目（Space）组织，无需创建画布，最终成果由你验收。**
 
-**Windows x64 · v2.9.0-preview.12**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
+**Windows x64 · v2.9.0-preview.13**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
 
 ## 选择一种工作方式
 
@@ -15,6 +15,10 @@ Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工�
 | [让本机模型使用画布工具](docs/v2/v2.9/tool-discovery-preview.md) | 在「画布工作台 → 任务中心」打开已验收的资料检查或报告，点「让模型规划下一步」 | 已启用的本机模型和同一画布上的资料，无需登录 |
 
 ## 快速开始
+
+### 搜索工作区
+
+点击顶部「搜索工作区」或按 **Ctrl + K**，输入名称或相对路径，按 **Enter** 打开。试试 `*.md`、`type:成果` 或 `path:src ext:ts;tsx !test`。搜索只使用当前工作区可见的记录与已授权的文件列表，不扫描全盘，不检索文件正文。[搜索语法与授权范围](docs/v2/v2.9/workspace-search-preview.md)
 
 ### 在本机整理清单
 
@@ -58,7 +62,7 @@ npm run build
 npm start
 ```
 
-`npm start` 可体验本机任务。连接真实 ChatGPT 需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v29-autonomy-p12/Centaurus.exe`。打包目录须尚不存在。此包未签名，不含本机模型。
+`npm start` 可体验本机任务。连接真实 ChatGPT 需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v29-search-p13/Centaurus.exe`。打包目录须尚不存在。此包未签名，不含本机模型。
 
 要验证画布工具，请按[画布工具构建说明](docs/v2/v2.9/tool-discovery-preview.md#开发验证)准备符合[模型清单](apps/desktop/models-win.json)的文件并单独打包。
 
@@ -123,6 +127,7 @@ python -B docs/v2/phase-1/check_provider_auth.py
 
 | 版本 | 主要变化 |
 | --- | --- |
+| [v2.9.0-preview.13](docs/v2/v2.9/workspace-search-preview.md) | 在顶部按名称或路径查找任务、资料、输入快照、成果和已授权文件 |
 | [v2.9.0-preview.12](docs/v2/v2.9/chatgpt-loop-preview.md) | ChatGPT 根据每轮工具反馈决定下一步，提交成果供用户验收 |
 | [v2.9.0-preview.11](docs/v2/v2.9/tool-discovery-preview.md) | 画布工具发现、清单统计和覆盖缺口返工 |
 | [v2.9.0-preview.10](docs/v2/v2.9/chatgpt-project-preview.md) | ChatGPT 规划与个人项目单步执行 |

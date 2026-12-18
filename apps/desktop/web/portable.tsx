@@ -428,7 +428,7 @@ export function FolderPane({
           </div>
           {s.changed && <p className="transfer-note">文件夹有变化，刷新后查看最新版本。</p>}
           {s.entries.map((file) => (
-            <div key={file.id} className="inbox-row">
+            <div key={file.id} className="inbox-row" data-file={file.id} tabIndex={-1}>
               <FileText size={16} />
               <div className="grow">{file.name}</div>
               <small>{Math.ceil(file.size / 1024)} KiB</small>

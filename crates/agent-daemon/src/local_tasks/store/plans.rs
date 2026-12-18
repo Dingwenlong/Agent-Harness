@@ -155,6 +155,18 @@ pub(super) fn list(db: &Connection, owner: &str, space: &str) -> Result<Vec<Valu
         .collect())
 }
 
+pub(super) fn completed_refs(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+) -> Result<std::collections::HashMap<String, String>> {
+    Ok(load(db, owner, space, None)?
+        .into_iter()
+        .filter(|p| p.state.as_deref() == Some("completed"))
+        .map(|p| (p.id, p.reference))
+        .collect())
+}
+
 fn get(db: &Connection, owner: &str, space: &str, id: &str) -> Result<Plan> {
     if home(db, owner)? != space {
         return Err(DENIED);

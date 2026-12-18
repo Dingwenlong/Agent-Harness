@@ -7,16 +7,17 @@ import {
 } from "lucide-react"
 import {localLabels, type ProjectState, type TaskDetail, type TaskRow,
   type LocalAction, type ProjectSource} from "../projectTasks"
-import type {WorkExit,WorkSurface} from "../shared"
+import type {Snapshot,WorkExit,WorkSurface} from "../shared"
 import {DesktopFrame,RailSplitter} from "./shell"
-import {Mark,Sheet,type Page} from "./centaurus"
+import {WorkspaceSearch,type ProjectNavigation,type ProjectHit,type SearchHit} from "./workspaceEntries"
+import {Mark,Sheet,taskRows,type Page} from "./centaurus"
 import {SettingsPage} from "./settings"
 import {useAppearance} from "./appearancePanel"
 import {PlanEvidence,ProjectPlanView} from "./projectPlanView"
 import "./projectDesk.css"
 
-export type StudioEntry={page:Page; saved?:Extract<WorkExit,{status:"closed"}>}
-type Props={studio:(entry:StudioEntry,leave:(plan?:string)=>void,appearance:ReturnType<typeof useAppearance>)=>React.ReactNode}
+export type StudioEntry={page:Page;board?:number;detail?:string;assetId?:number;atomId?:number;saved?:Extract<WorkExit,{status:"closed"}>}
+type Props={studio:(entry:StudioEntry,leave:(plan?:string)=>void,appearance:ReturnType<typeof useAppearance>,projects:ProjectNavigation)=>React.ReactNode}
 type Draft={goal:string;sources:ProjectSource[];ticket?:string}
 const api=window.harness.projects
 const labels={pending:"待验收",accepted:"已验收",rejected:"未采用"}
@@ -34,9 +35,18 @@ const empty:Draft={goal:"",sources:[]}
 const titleOf=(r:TaskRow)=>r.goal.replace(/\s+/g," ")
 const maxSources=(action:LocalAction)=>action==="patch"?2:action==="checklist"?0:8
 
-function Delivery({task,project,back,review,save}:{
+function Delivery({task,project,back,review,save,source}:{
+  source?:number
   task:TaskDetail;project:string;back:()=>void;review:(accept:boolean)=>void;save:()=>void
 }){
+  const selected=useRef<HTMLDetailsElement>(null)
+  useEffect(()=>{
+    const item=selected.current
+    if(!item)return
+    item.open=true
+    item.querySelector("summary")?.focus()
+    item.scrollIntoView({block:"nearest"})
+  },[task,source])
   return <section className="ct-thread project-detail">
     <article>
       <div className="row spread">
@@ -67,7 +77,7 @@ function Delivery({task,project,back,review,save}:{
       <h3>输入快照 · v1</h3>
       <details><summary>任务目标</summary><pre>{task.goal}</pre></details>
       {task.plan&&<PlanEvidence plan={task.plan}/>}
-      {task.sources.map((s,i)=><details key={i}>
+      {task.sources.map((s,i)=><details key={task.id+"/"+i} ref={source===i?selected:undefined}>
         <summary>{i+1}. {s.name}</summary><code>{s.hash}</code><pre>{s.text}</pre>
       </details>)}
       <h3>成果 SHA-256</h3><code>{task.hash}</code>
@@ -79,6 +89,8 @@ export function ProjectDesk({studio}:Props){
   const appearance=useAppearance()
   const [legacy,setLegacy]=useState<StudioEntry>()
   const [data,setData]=useState<ProjectState>()
+  const [snapshot,setSnapshot]=useState<Snapshot>()
+  const [sourceIndex,focusSource]=useState<number>()
   const [active,choose]=useState("")
   const [page,navigate]=useState<"home"|"tasks"|"detail"|"plan">("home")
   const [planId,viewPlan]=useState("")
@@ -115,7 +127,7 @@ export function ProjectDesk({studio}:Props){
     if(dest==="tasks")filterBy("all")
   }
   const switchTo=(key:string)=>{choose(key);go("home")}
-  const find=()=>{search("");show("find")}
+  const find=()=>show("find")
   const close=()=>{if(!lock.current){show(undefined);fail("")}}
   const start=()=>{go("home");requestAnimationFrame(()=>textarea.current?.focus())}
   async function run(fn:()=>Promise<void>){
@@ -127,6 +139,15 @@ export function ProjectDesk({studio}:Props){
   }
   async function refresh(){setData(await api.list())}
   useEffect(()=>{void run(refresh)},[])
+  // Never create a canvas database just to populate the workspace finder.
+  useEffect(()=>{
+    if(legacy||!data)return
+    let active=true
+    const desktop=window.harness
+    desktop.hasStudio().then(exists=>exists?desktop.command({op:"state"}):undefined)
+      .then(state=>{if(active)setSnapshot(state)},()=>{if(active)setSnapshot(undefined)})
+    return ()=>{active=false}
+  },[legacy,data?.home])
   useEffect(()=>{if(notice){const timer=setTimeout(()=>tell(""),3500);return ()=>clearTimeout(timer)}},[notice])
   useEffect(()=>{
     const hotkey=(e:KeyboardEvent)=>{
@@ -139,7 +160,8 @@ export function ProjectDesk({studio}:Props){
     window.addEventListener("keydown",hotkey)
     return ()=>window.removeEventListener("keydown",hotkey)
   })
-  function delivered(task:TaskDetail){
+  function delivered(task:TaskDetail,source?:number){
+    focusSource(source)
     choose(task.space);inspect(task);go("detail")
   }
   async function resume(key:string){
@@ -150,10 +172,23 @@ export function ProjectDesk({studio}:Props){
     if(plan.delivered){delivered(await api.detail({space:plan.space,id:plan.id}));return}
     choose(plan.space);viewPlan(key);go("plan")
   }
+  function openProject(hit:ProjectHit){
+    setLegacy(undefined)
+    close()
+    if(hit.kind==="space")return switchTo(hit.space)
+    if(hit.kind==="plan"){void run(()=>resume(hit.id));return}
+    void run(async()=>{
+      const task=await api.detail(hit.ref)
+      const index=hit.file?.source
+      const name=index===undefined?task.filename:task.sources[index]?.name
+      if(hit.file&&hit.file.name!==name)throw Error("文件已变化，请重新搜索。")
+      delivered(task,index)
+    })
+  }
   if(legacy)return studio(legacy,key=>{
     setLegacy(undefined)
     void run(()=>key?resume(key):refresh())
-  },appearance)
+  },appearance,{state:data,open:openProject})
 
   const enter=(page:Page)=>{configure(undefined);show(undefined);setLegacy({page})}
   const openPersonal=(surface:WorkSurface)=>run(async()=>{
@@ -217,8 +252,16 @@ export function ProjectDesk({studio}:Props){
   const pending=tasks.filter(t=>t.outcome==="pending").length
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
   const matches=(value:string)=>value.toLowerCase().includes(query.trim().toLowerCase())
-  const results=tasks.filter(t=>matches(titleOf(t))||matches(projectName(t.space))||matches(labels[t.outcome]))
-  const planResults=saved.filter(p=>matches(p.title)||matches(p.goal)||matches(localLabels[p.action]))
+  const boardRows=snapshot?taskRows(snapshot):[]
+  const latest=(snapshot?.assets??[]).filter((a,i,all)=>all.findIndex(s=>s.series===a.series)===i)
+  function openHit(hit:SearchHit){
+    close()
+    if(hit.type==="project")openProject(hit.hit)
+    else if(hit.type==="task")setLegacy({page:"detail",detail:hit.key,board:boardRows.find(r=>r.key===hit.key)?.board})
+    else if(hit.type==="board")setLegacy({page:"board",board:hit.id})
+    else if(hit.type==="atom")setLegacy({page:"knowledge",board:snapshot?.atoms.find(a=>a.id===hit.id)?.board,atomId:hit.id})
+    else if(hit.type==="asset")setLegacy({page:"library",assetId:hit.id})
+  }
   const spaces=data?.spaces.filter(s=>matches(s.name))??[]
   const pageTitle=settings?"设置":page==="home"?"新建任务":page==="tasks"?"任务中心":page==="plan"?"已保存的计划":"任务详情"
   return <DesktopFrame find={find} blocked={busy||!!sheet}>
@@ -319,7 +362,7 @@ export function ProjectDesk({studio}:Props){
             </div></section>}
             {page==="plan"&&currentPlan&&<ProjectPlanView key={currentPlan.id} plan={currentPlan} busy={busy}
               back={()=>go("tasks")} run={run} refresh={refresh} delivered={delivered}/>}
-            {page==="detail"&&detail&&<Delivery task={detail} project={projectName(detail.space)} review={review} save={save} back={()=>go("tasks")}/>}
+            {page==="detail"&&detail&&<Delivery task={detail} source={sourceIndex} project={projectName(detail.space)} review={review} save={save} back={()=>go("tasks")}/>}
           </div>}
       </main>
     </div>
@@ -331,21 +374,18 @@ export function ProjectDesk({studio}:Props){
           <button className="primary" disabled={!name.trim()||busy}><Plus size={15}/>创建项目</button></div>
       </form>
     </Sheet>}
-    {(sheet==="find"||sheet==="switch")&&<Sheet title={sheet==="find"?"全局搜索":"选择项目"} close={close}>
-      <input className="field" aria-label="搜索目标" autoFocus value={query} placeholder={sheet==="find"?"搜索任务和项目":"搜索项目"}
+    {sheet==="find"&&<WorkspaceSearch rows={boardRows} projects={data} boards={snapshot?.boards??[]} assets={latest} atoms={snapshot?.atoms??[]} open={openHit} close={close}/>}
+    {sheet==="switch"&&<Sheet title="选择项目" close={close}>
+      <input className="field" aria-label="搜索目标" autoFocus value={query} placeholder="搜索项目"
         onChange={e=>search(e.target.value)} onKeyDown={e=>{
           if(e.key==="Enter"&&!e.nativeEvent.isComposing){
-            if(sheet==="find"&&results.length)void open(results[0])
-            else if(sheet==="find"&&planResults.length)void run(()=>resume(planResults[0].id))
-            else if(spaces.length)switchTo(spaces[0].id)
+            if(spaces.length)switchTo(spaces[0].id)
           }
         }}/>
       {alert}
-      {sheet==="find"&&rows(results)}
-      {sheet==="find"&&planRows(planResults)}
       {spaces.map(s=><button className="ct-option" key={s.id} onClick={()=>switchTo(s.id)}>
         <Folder size={16}/><span className="ct-cut">{s.name}</span><span className="grow"/>{id===s.id&&<Check size={16}/>}</button>)}
-      {!spaces.length&&(sheet==="switch"||!results.length&&!planResults.length)&&<p>没有匹配的结果</p>}
+      {!spaces.length&&<p>没有匹配的结果</p>}
     </Sheet>}
   </DesktopFrame>
 }

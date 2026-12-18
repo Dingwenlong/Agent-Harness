@@ -192,6 +192,10 @@ async function open() {
   handle("tool-search", ({ board, mode, query }) => send({ op: "tool_search", board, task_mode: mode, query }))
   handle("tool-describe", (binding) => send({ op: "tool_describe", binding }))
   handle("chief-progress", ({ key, known }) => send({ op: "chief_progress", key, known }))
+  handle("has-studio", async () => {
+    try { return (await lstat(join(app.getPath("userData"), "studio.sqlite3"))).isFile() }
+    catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return false; throw e }
+  })
   handle("workspace", async (cmd: Command) => {
     if (
       !cmd || reservedPlanKey(cmd) ||

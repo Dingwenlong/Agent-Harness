@@ -69,6 +69,11 @@ try {
   const id = await inspect(root, undefined, async (info, request) => {
     assert.ok(info.rootId)
     assert.equal(info.count, 3)
+    assert.deepEqual(info.paths, [
+      { id: 1, path: "main.ts" },
+      { id: 2, path: "lib/index.ts" },
+      { id: 3, path: "lib/rate.ts" },
+    ])
     assert.equal(info.limited, false)
     assert.equal(info.bytes, Buffer.byteLength(main + price + rate))
     assert.ok(info.skipped >= 18)
@@ -111,6 +116,8 @@ try {
     assert.equal(info.count, 600)
     assert.equal(info.limited, true)
     assert.equal((await request("search", "")).length, 50)
+    assert.equal(info.paths.length, 600)
+    assert.deepEqual(info.paths.at(-1), { id: 600, path: "599.ts" })
     await assert.rejects(request("detail", 601), /索引查询无效/)
   })
 

@@ -31,19 +31,35 @@ try {
   assert.equal(resolve(data), profile)
   const open = () => page.evaluate(() => window.harness.indexOpen(1))
   const search = (id) => page.evaluate((id) => window.harness.indexSearch(id, "total"), id)
+  const names = (session, board = 1) =>
+    page.evaluate(({ session, board }) => window.harness.indexNames(session, board), { session, board })
+  await page.evaluate(() => {
+    window.retiredIndexes = []
+    window.unsubscribeIndex = window.harness.onIndexClosed(session => window.retiredIndexes.push(session))
+  })
   const first = await open()
+  await assert.rejects(names(first.session, 2), /失效/)
   await search(first.session)
   await new Promise((resolve) => setTimeout(resolve, 710))
   await search(first.session)
   await new Promise((resolve) => setTimeout(resolve, 710))
   await search(first.session)
-  await new Promise((resolve) => setTimeout(resolve, 1700))
+  await new Promise((resolve) => setTimeout(resolve, 710))
+  assert.deepEqual(await names(first.session), [{ id: 1, path: "total.ts" }])
+  // Filename lookups do not keep an idle source grant alive.
+  await new Promise((resolve) => setTimeout(resolve, 790))
   await assert.rejects(search(first.session), /失效/)
+  await assert.rejects(names(first.session), /失效/)
+  assert.deepEqual(await page.evaluate(() => window.retiredIndexes), [first.session])
   const second = await open()
   assert.notEqual(second.session, first.session)
   await search(second.session)
   await page.evaluate((id) => window.harness.indexClose(id), second.session)
   await assert.rejects(search(second.session))
+  assert.deepEqual(await page.evaluate(() => {
+    window.unsubscribeIndex()
+    return window.retiredIndexes
+  }), [first.session, second.session])
   console.log("Index lease renewal, idle expiry, new grant and explicit close passed")
 } finally {
   await app?.close()

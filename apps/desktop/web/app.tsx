@@ -69,7 +69,8 @@ const api = window.harness
 import { invalidRoundJobs, roundTitle, type RoundRequest } from "../rounds"
 import { Home, Rail, TaskDetail, Sheet, blank, labels, Mark, taskRows, type Intent, type Draft, type Page } from "./centaurus"
 
-import { DesktopFrame, RailSplitter, WorkspaceSearch, type SearchHit } from "./shell"
+import { DesktopFrame, RailSplitter } from "./shell"
+import { WorkspaceSearch, type ProjectNavigation, type SearchHit } from "./workspaceEntries"
 
 const modes: Record<Kind, string> = {
   brief: "资料简报",
@@ -403,7 +404,8 @@ function Chief({
   )
 }
 
-function Studio({entry,leave,appearance}:{
+function Studio({entry,leave,appearance,projects}:{
+  projects:ProjectNavigation
   entry:StudioEntry;leave:(plan?:string)=>void;appearance:ReturnType<typeof useAppearance>
 }) {
   const [data, update] = useState<Snapshot>()
@@ -420,10 +422,10 @@ function Studio({entry,leave,appearance}:{
   const [stepHint,setStepHint]=useState<{key:string;text:string}>()
   const [roundNote,setRoundNote]=useState<{key:string;text:string}>()
   const [searching, setSearching] = useState(false)
-  const [detailKey, setDetailKey] = useState("")
+  const [detailKey, setDetailKey] = useState(entry.detail??"")
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [confirmation, confirm] = useState<"todo" | "brief">()
-  const [active, setActive] = useState(() => Number(localStorage.getItem("board")))
+  const [active, setActive] = useState(() => entry.board??Number(localStorage.getItem("board")))
   const [selected, select] = useState<number[]>([])
   const [preview, show] = useState<Asset>()
   const [body, setBody] = useState("")
@@ -437,6 +439,12 @@ function Studio({entry,leave,appearance}:{
   const [modelDialog, setModelDialog] = useState<{ mode: TaskMode; seed?: ProjectSeed; goal?: string; inputs?: number[] }>()
   const [project, setProject] = useState<IndexInfo>()
   const [showProject, setShowProject] = useState(false)
+  const [revealCode,setRevealCode]=useState<Extract<SearchHit,{type:"code"}>>()
+  const [revealInbox,setRevealInbox]=useState<Extract<SearchHit,{type:"inbox"}>>()
+  useEffect(()=>api.onIndexClosed(session=>{
+    setProject(current=>current?.session===session?undefined:current)
+    setRevealCode(current=>current?.session===session?undefined:current)
+  }),[])
   const [cited, setCited] = useState<number[]>([])
   useEffect(() => {
     if (
@@ -465,6 +473,8 @@ function Studio({entry,leave,appearance}:{
   const msg = useCallback((e: unknown) => notify(errText(e)), [])
   useEffect(() => {
     commit({ op: "state" }).then(snapshot=>{
+      if(entry.atomId)focusKnowledge({id:entry.atomId})
+      if(entry.assetId)show(snapshot.assets.find(a=>a.id===entry.assetId))
       if(!entry.saved?.asset)return
       const asset=snapshot.assets.find(a=>a.id===entry.saved!.asset&&a.origin==="import"&&a.mime==="text/plain")
       if(!asset)return
@@ -517,6 +527,16 @@ function Studio({entry,leave,appearance}:{
   const board = data?.boards.find((b) => b.id === active) ?? data?.boards[0]
   const locking = useRef(false)
   const inbox = useInbox(board?.id)
+  useEffect(()=>{
+    if(!revealInbox)return
+    if(inbox?.session===revealInbox.session&&inbox.revision===revealInbox.revision&&!inbox.changed){
+      const target=Array.from(document.querySelectorAll<HTMLElement>(".inbox-row"))
+        .find(row=>row.dataset.file===revealInbox.id)
+      target?.focus()
+      target?.scrollIntoView({block:"nearest"})
+    }
+    setRevealInbox(undefined)
+  },[inbox,revealInbox])
   const working = data?.runs.find(isActive)
   const latestDelivery = useRef<string | undefined>(undefined)
   useEffect(() => {
@@ -966,9 +986,12 @@ function Studio({entry,leave,appearance}:{
   }
   // Opening a personal surface carries no draft, selection or knowledge.
   // A locally saved proposal is untrusted until separate native approval.
-  const leaveStudio = async (plan?:string)=>{
+  async function disconnectFolders(){
     if(project)await api.indexClose(project.session)
     if(inbox)await api.inboxAction(inbox.session,"close")
+  }
+  const leaveStudio = async (plan?:string)=>{
+    await disconnectFolders()
     leave(plan)
   }
   const openWork = (surface:WorkSurface) => safely(async()=>{
@@ -1052,6 +1075,23 @@ function Studio({entry,leave,appearance}:{
   function openHit(hit:SearchHit) {
     if (busy) return
     setSearching(false)
+    if(hit.type==="project"){
+      void safely(async()=>{await disconnectFolders();projects.open(hit.hit)})
+      return
+    }
+    if(hit.type==="code"&&project?.session===hit.session&&project.board===board?.id){
+      setSettings(undefined)
+      setRevealCode(hit)
+      setShowProject(true)
+      return
+    }
+    if(hit.type==="inbox"&&inbox?.session===hit.session&&inbox.revision===hit.revision&&
+        !inbox.changed&&inbox.entries.some(f=>f.id===hit.id)){
+      go("apps")
+      setPluginTab("folder")
+      setRevealInbox(hit)
+      return
+    }
     if (hit.type==="task" && rows.some(row=>row.key===hit.key)) return openRow(hit.key)
     if (hit.type==="board" && boards.some(b=>b.id===hit.id))
       return hit.id===board!.id ? go("board") : changeBoard(hit.id)
@@ -1429,7 +1469,9 @@ function Studio({entry,leave,appearance}:{
         </div>
       </main>
       {personalView&&<div className="ct-work-wait" role="status">正在打开 ChatGPT 工作台…</div>}
-      {searching&&<WorkspaceSearch rows={rows} boards={boards} assets={latest} atoms={state.atoms} open={openHit} close={()=>setSearching(false)}/>}
+      {searching&&<WorkspaceSearch rows={rows} boards={boards} assets={latest} atoms={state.atoms}
+        projects={projects.state} inbox={inbox} project={project?.board===board.id?project:undefined}
+        open={openHit} close={()=>setSearching(false)}/>}
       {reviewPlan&&proposal&&<PlanDialog offer={proposal} state={state} board={board} busy={busy}
         message={planNote} submit={submitPlan} close={()=>{
           setReviewPlan(false)
@@ -1668,16 +1710,18 @@ function Studio({entry,leave,appearance}:{
           key={board.id}
           board={board}
           info={project}
+          reveal={revealCode}
           setInfo={setProject}
           visible={showProject}
           initialGoal={view==="home"?draft.goal.trim():""}
-          close={() => setShowProject(false)}
+          close={() => {setRevealCode(undefined);setShowProject(false)}}
           busy={busy || !!working}
           review={({ snapshot, ids }, seed) => {
             update(snapshot)
             setUndo((s) => [...s.slice(-39), board.scene])
             setRedo([])
             select(ids)
+            setRevealCode(undefined)
             setShowProject(false)
             setModelDialog({ mode: "coding", seed, inputs: ids })
           }}
@@ -1741,5 +1785,5 @@ function Studio({entry,leave,appearance}:{
   )
 }
 createRoot(document.getElementById("root")!).render(
-  <ProjectDesk studio={(entry,leave,appearance)=><Studio {...{entry,leave,appearance}}/>}/>
+  <ProjectDesk studio={(entry,leave,appearance,projects)=><Studio {...{entry,leave,appearance,projects}}/>}/>
 )

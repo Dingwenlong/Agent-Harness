@@ -30,17 +30,21 @@ fn authorize(db: &Connection, owner: &str, d: &Draft, plan: Option<&str>) -> Res
 }
 
 fn source(owner: &str, d: &Draft, plan: Option<&str>) -> (String, Value) {
-    let input = digest(&(owner, &d.space, &d.id, "input"));
+    source_for(owner, &d.space, &d.id, plan)
+}
+
+fn source_for(owner: &str, space: &str, id: &str, plan: Option<&str>) -> (String, Value) {
+    let input = digest(&(owner, space, id, "input"));
     // All attached snapshots are embedded in the same immutable, versioned
     // human message. A text-only task still has one authoritative source.
     let mut refs =
-        vec![json!({"resource_ref":input,"space_id":d.space,"revision":1,"policy_revision":1})];
+        vec![json!({"resource_ref":input,"space_id":space,"revision":1,"policy_revision":1})];
     if let Some(reference) = plan {
         refs.push(
-            json!({"resource_ref":reference,"space_id":d.space,"revision":1,"policy_revision":1}),
+            json!({"resource_ref":reference,"space_id":space,"revision":1,"policy_revision":1}),
         );
     }
-    (input, scope(owner, &d.space, Value::Array(refs)))
+    (input, scope(owner, space, Value::Array(refs)))
 }
 
 fn previous(db: &Connection, owner: &str, d: &Draft, expected: &str) -> Result<Option<Value>> {
@@ -251,6 +255,61 @@ pub(super) fn read(db: &Connection, owner: &str, space: &str, id: &str) -> Resul
 }
 
 impl Store {
+    /// Search metadata only. Keep the authorized task projection and resolve
+    /// plan grants once per snapshot. Opening a match still goes through read().
+    pub(in crate::local_tasks) fn files(&self) -> Result<Value> {
+        use agent_proto::workspace::valid_target;
+
+        let db = self.db.unchecked_transaction().map_err(db_error)?;
+        let owner = &self.owner;
+        let home = home(&db, owner)?;
+        let plans = plans::completed_refs(&db, owner, &home)?;
+        let mut q = db
+            .prepare(
+                "SELECT space_id,task_id,json_extract(candidate,'$.filename'),
+                    (SELECT json_group_array(json_extract(s.value,'$.name') ORDER BY s.key)
+                     FROM json_each(draft,'$.sources') s),
+                    json_extract(grant_json,'$.plan_ref'),scope_json,json_extract(draft,'$.session')
+                 FROM local_entries e
+                 WHERE owner_id=?1 AND json_extract(draft,'$.space')=space_id
+                   AND json_extract(draft,'$.id')=task_id AND json_extract(draft,'$.revision')=1
+                   AND (json_extract(grant_json,'$.plan_ref') IS NOT NULL
+                        OR NOT EXISTS(SELECT 1 FROM messages m
+                        WHERE m.owner_id=e.owner_id AND m.operation_id='plan:'||e.task_id))
+                 ORDER BY created_at_ms DESC,task_id",
+            )
+            .map_err(db_error)?;
+        let mut rows = q.query([owner]).map_err(db_error)?;
+        let mut files = Vec::new();
+        while let Some(row) = rows.next().map_err(db_error)? {
+            let field = |i: usize| row.get::<_, String>(i).map_err(|_| DENIED);
+            let space = field(0)?;
+            let id = field(1)?;
+            let plan = row.get::<_, Option<String>>(4).map_err(db_error)?;
+            if plan.as_ref() != plans.get(&id) || (plan.is_some() && space != home) {
+                continue;
+            }
+            let filename = field(2)?;
+            let sources: Vec<String> = serde_json::from_str(&field(3)?).map_err(|_| DENIED)?;
+            let (_, expected_scope) = source_for(owner, &space, &id, plan.as_deref());
+            if !valid_id(&space)
+                || !valid_id(&id)
+                || field(5)? != expected_scope.to_string()
+                || field(6)? != session(owner, &space)
+                || !valid_target(&filename)
+                || sources.len() > 8
+                || !sources.iter().all(|name| valid_target(name))
+            {
+                return Err(DENIED);
+            }
+            files.push(json!({"space":space,"id":id,"filename":filename,"sources":sources}));
+        }
+        drop(rows);
+        drop(q);
+        db.commit().map_err(db_error)?;
+        Ok(Value::Array(files))
+    }
+
     pub(in crate::local_tasks) fn preview(&self, d: &Draft) -> Result<Value> {
         let prompt = criterion(d)?;
         authorize(&self.db, &self.owner, d, None)?;

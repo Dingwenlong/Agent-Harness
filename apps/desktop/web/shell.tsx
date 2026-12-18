@@ -1,8 +1,7 @@
-import React, {useLayoutEffect, useMemo, useRef, useState} from "react"
-import {Bell, BookOpen, FileText, ListChecks,
-  PanelLeftOpen, PanelsTopLeft, Search} from "lucide-react"
-import type {Asset, Board, InboxState, Snapshot} from "../shared"
-import {Sheet, type Row} from "./centaurus"
+import React, {useLayoutEffect, useRef, useState} from "react"
+import {Bell, PanelLeftOpen, Search} from "lucide-react"
+import type {InboxState} from "../shared"
+import {Sheet} from "./centaurus"
 import {watchText} from "./portable"
 import {mountRail} from "./railLayout"
 import logo from "./centaurus.svg"
@@ -50,7 +49,7 @@ export function DesktopFrame({inbox,openFolder,find,blocked,children}:FrameProps
         <button className="shell-restore" data-left-restore="" aria-controls="left-navigation" aria-label="展开侧栏" title="展开侧栏" hidden><PanelLeftOpen/></button>
         <span className="shell-brand"><img src={logo} alt=""/>Centaurus</span>
       </div>
-      {available && <button className="shell-find" aria-label="全局搜索" disabled={blocked} onClick={find}>
+      {available && <button className="shell-find" aria-label="全局搜索" aria-keyshortcuts="Control+K Meta+K" disabled={blocked} onClick={find}>
         <Search/><span>搜索工作区</span><kbd>Ctrl K</kbd>
       </button>}
       <div className="shell-tools" inert={blocked}>
@@ -64,57 +63,4 @@ export function DesktopFrame({inbox,openFolder,find,blocked,children}:FrameProps
 export function RailSplitter(){
   return <div role="separator" aria-orientation="vertical" aria-label="调整左侧栏宽度" aria-controls="left-navigation"
     aria-valuemin={192} tabIndex={0} data-left-grip="" title="拖动调宽，向左拖动隐藏，双击复位"/>
-}
-
-const types = {task:["任务",ListChecks],board:["画布",PanelsTopLeft],asset:["资料",FileText],atom:["知识",BookOpen]} as const
-export type SearchHit = {title:string; hint:string} & (
-  {type:"task";key:string} | {type:"board"|"asset"|"atom";id:number}
-)
-type SearchProps={rows:Row[];boards:Board[];assets:Asset[];atoms:Snapshot["atoms"];close:()=>void;open:(hit:SearchHit)=>void}
-export function WorkspaceSearch({rows,boards,assets,atoms,close,open}:SearchProps){
-  const [query,change]=useState("")
-  const [cursor,setCursor]=useState(0)
-  const list=useRef<HTMLDivElement>(null)
-  const matches=useMemo(()=>{
-    const names=new Map(boards.map(b=>[b.id,b.name]))
-    const term=query.trim().toLowerCase()
-    const objects:SearchHit[]=[
-      ...rows.map(r=>({type:"task" as const,key:r.key,title:r.title,hint:[names.get(r.board),r.status].join(" · ")})),
-      ...boards.map(b=>({type:"board" as const,id:b.id,title:b.name,hint:"画布"})),
-      ...assets.map(a=>({type:"asset" as const,id:a.id,title:a.name,hint:"v"+a.version})),
-      ...atoms.filter(a=>names.has(a.board)).map(a=>({type:"atom" as const,id:a.id,title:a.name,hint:names.get(a.board)+" · v"+a.version})),
-    ]
-    const score=(v:SearchHit)=>v.title.toLowerCase()===term?0:v.title.toLowerCase().startsWith(term)?1:2
-    const groups=Object.keys(types).map(type=>objects.filter(v=>v.type===type &&
-      (v.title.toLowerCase().includes(term) || (v.type==="task" && v.hint.toLowerCase().includes(term))))
-      .sort((a,b)=>score(a)-score(b)))
-    return groups.filter(g=>g.length).sort((a,b)=>score(a[0])-score(b[0])).flat()
-  },[rows,boards,assets,atoms,query])
-  const index=Math.min(cursor,matches.length-1)
-  useLayoutEffect(()=>{list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({block:"nearest"})},[index,query])
-  return <Sheet title="全局搜索" close={close}>
-    <input className="field" aria-label="搜索目标" role="combobox" aria-controls="workspace-results" aria-expanded="true"
-      aria-activedescendant={index>=0?"hit-"+index:undefined} autoFocus placeholder="搜索任务、画布、资料或知识标题" value={query}
-      onChange={e=>{change(e.target.value);setCursor(0)}}
-      onKeyDown={e=>{
-        if(e.nativeEvent.isComposing||index<0)return
-        if(e.key==="Enter"){e.preventDefault();open(matches[index])}
-        if(e.key==="ArrowDown"||e.key==="ArrowUp"){
-          e.preventDefault()
-          setCursor((index+(e.key==="ArrowDown"?1:-1)+matches.length)%matches.length)
-        }
-      }}/>
-    <div className="shell-results" id="workspace-results" role="listbox" aria-label="工作区匹配项" ref={list}>
-      {matches.map((hit,i)=>{
-        const [group,Icon]=types[hit.type]
-        return <React.Fragment key={hit.type+":"+(hit.type==="task"?hit.key:hit.id)}>
-          {matches[i-1]?.type!==hit.type&&<div className="shell-group" role="presentation">{group}</div>}
-          <button role="option" id={"hit-"+i} aria-selected={i===index} tabIndex={-1} onClick={()=>open(hit)}>
-            <Icon/><span>{hit.title}</span><small>{hit.hint}</small>
-          </button>
-        </React.Fragment>
-      })}
-    </div>
-    {!matches.length && <p role="status" className="ct-note">没有匹配的内容</p>}
-  </Sheet>
 }

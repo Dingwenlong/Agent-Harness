@@ -154,7 +154,9 @@ async function scan() {
       port.postMessage({ seq, error: op === "pin" ? "文件已变化或不可访问，请重新索引后再选取。" : "索引查询无效，请重新选择。" })
     }
   })
-  port.postMessage({ seq: 0, result: { rootId, name: basename(root), count: files.size, bytes, skipped, limited } })
+  // Reuse the authorized snapshot for filename lookup without a second walk.
+  const paths = Array.from(files.values(), ({ id, path }) => ({ id, path }))
+  port.postMessage({ seq: 0, result: { rootId, name: basename(root), count: files.size, bytes, skipped, limited, paths } })
 }
 
 scan().catch(() => port.postMessage({ seq: 0, error: "无法建立索引。请选择可读的本机项目目录，避开磁盘根目录和链接。" }))

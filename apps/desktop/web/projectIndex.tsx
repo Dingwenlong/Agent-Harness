@@ -18,12 +18,13 @@ function errorText(e: unknown) {
 }
 
 export function ProjectIndex({
-  board, visible, initialGoal, info, setInfo, close, busy, review,
+  board, visible, initialGoal, info, reveal, setInfo, close, busy, review,
 }: {
   board: Board
   visible: boolean
   initialGoal: string
   info?: IndexInfo
+  reveal?: { session: string; id: number }
   setInfo: (info?: IndexInfo) => void
   close: () => void
   busy: boolean
@@ -38,6 +39,7 @@ export function ProjectIndex({
   const [pending, setPending] = useState("")
   const [error, setError] = useState("")
   const input = useRef<HTMLInputElement>(null)
+  const revealed = useRef<string | undefined>(undefined)
   const currentId = focus?.id
   const session = info?.session
   useEffect(() => {
@@ -53,6 +55,21 @@ export function ProjectIndex({
   }, [visible, session, pending])
   useEffect(() => {
     setDetail(undefined)
+    // A workspace hit only moves the preview. Never rerun goal search,
+    // which would replace the user's selections with suggested edit targets.
+    const target = visible && reveal ? reveal.session + ":" + reveal.id : undefined
+    const changed = revealed.current !== target
+    revealed.current = target
+    if (changed && target && reveal) {
+      if (reveal.session !== session || info?.board !== board.id) {
+        setFocus(undefined)
+        setError("项目授权已变化，请重新搜索。")
+        return
+      }
+      setError("")
+      setFocus({ id: reveal.id, line: 1, end: 1 })
+      if (currentId !== reveal.id) return
+    }
     if (!visible || !session || !currentId) return
     let active = true
     api.indexDetail(session, currentId).then((d) => {
@@ -61,7 +78,7 @@ export function ProjectIndex({
       if (active) setError(errorText(e))
     })
     return () => { active = false }
-  }, [visible, session, currentId])
+  }, [visible, session, currentId, board.id, info?.board, reveal?.session, reveal?.id])
 
   useEffect(() => {
     if (visible && initialGoal) setQuery(initialGoal)

@@ -53,6 +53,8 @@ enum Request {
     Open { owner: String, create: bool },
     #[serde(rename = "space.list")]
     List {},
+    #[serde(rename = "task.files")]
+    Files {},
     #[serde(rename = "space.create")]
     Create { id: String, name: String },
     #[serde(rename = "task.mode.preview")]
@@ -122,6 +124,7 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
     let db = db.as_mut().ok_or("ERR_SCOPE_INVALID")?;
     match r {
         List {} => db.list(),
+        Files {} => db.files(),
         Create { id, name } if hex(&id, 32) => db.create_space(&id, &name),
         Preview { draft } if valid(&draft) => db.preview(&draft),
         Submit { draft, digest } if valid(&draft) && hex(&digest, 64) => db.submit(&draft, &digest),
@@ -199,6 +202,8 @@ mod tests {
     fn rejects_foreign_fields_and_rebinding() {
         for s in [
             r#"{"op":"space.list","owner":"forged"}"#,
+            r#"{"op":"task.files","owner":"forged"}"#,
+            r#"{"op":"task.files","path":"notes.txt"}"#,
             r#"{"op":"task.detail","id":"x","space":"y","board":9}"#,
             r#"{"op":"task.review","id":"x","space":"s","hash":"h","revision":1,"accept":true,"accept":false}"#,
             r#"{"op":"plan.connect"}"#,
@@ -213,5 +218,6 @@ mod tests {
             assert!(serde_json::from_str::<Request>(s).is_err());
         }
         assert!(request(&mut None, Path::new(":memory:"), Request::List {}).is_err());
+        assert!(request(&mut None, Path::new(":memory:"), Request::Files {}).is_err());
     }
 }

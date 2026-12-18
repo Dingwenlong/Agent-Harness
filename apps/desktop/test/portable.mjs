@@ -35,14 +35,21 @@ async function session(check) {
     const choose = (path, consent = true) =>
       app.evaluate(
         ({ dialog }, { path, consent }) => {
-          dialog.showOpenDialog = async () => ({ canceled: !path, filePaths: path ? [path] : [] })
-          dialog.showMessageBox = async () => ({ response: consent ? 1 : 0, checkboxChecked: false })
+          globalThis.nativePrompts = 0
+          dialog.showOpenDialog = async () => {
+            globalThis.nativePrompts++
+            return { canceled: !path, filePaths: path ? [path] : [] }
+          }
+          dialog.showMessageBox = async () => {
+            globalThis.nativePrompts++
+            return { response: consent ? 1 : 0, checkboxChecked: false }
+          }
         },
         { path, consent },
       )
     await p.getByRole("button", { name: "无限画布", exact: true }).click()
     await p.getByText("已保存", { exact: true }).waitFor()
-    await check(p, choose)
+    await check(p, choose, () => app.evaluate(() => globalThis.nativePrompts))
     assert.deepEqual(errors, [])
   } finally {
     await app.close()
@@ -59,7 +66,7 @@ try {
   const skill = join(sample, "skills/review/SKILL.md")
   const original = await readFile(skill, "utf8")
   const put = async (data) => writeFile(meta, JSON.stringify(data))
-  await session(async (p, choose) => {
+  await session(async (p, choose, nativePrompts) => {
     await choose(sample)
     const review = await preview(p)
     assert.equal(review.bundle.files.length, 2)
@@ -150,6 +157,26 @@ try {
     const first = await current()
     assert.equal(first.watch, "manual")
     assert.equal(first.entries.length, 1)
+    const beforeSearch = (await state(p)).assets.length
+    const prompts = await nativePrompts()
+    await click(p, "资料空间")
+    await p.keyboard.press("Control+k")
+    const finder = p.getByRole("dialog", { name: "全局搜索" })
+    const field = finder.getByRole("combobox", { name: "搜索目标" })
+    await field.fill("type:收件箱")
+    const hit = finder.getByRole("option").filter({ hasText: "review.md" })
+    await hit.waitFor()
+    assert.equal(await finder.getByRole("option").count(), 1)
+    assert.ok(!(await finder.innerText()).includes(scratch))
+    assert.doesNotMatch(await finder.innerText(), /ignore\.js|first/)
+    await field.fill("type:收件箱 first")
+    await finder.getByText("没有匹配的内容", { exact: true }).waitFor()
+    await field.fill("type:收件箱 ext:md")
+    await hit.click()
+    await p.locator(".inbox-row:focus").filter({ hasText: "review.md" }).waitFor()
+    assert.deepEqual(await current(), first)
+    assert.equal((await state(p)).assets.length, beforeSearch)
+    assert.equal(await nativePrompts(), prompts)
     await click(p, "开启监听")
     assert.equal((await current()).watch, "manual")
     await choose(inbox)
@@ -165,6 +192,11 @@ try {
     await click(p, "打开收件箱")
     await p.getByText("文件夹有变化，刷新后查看最新版本。").waitFor()
     assert.equal((await current()).changed, true)
+    await p.keyboard.press("Control+k")
+    await field.fill("type:收件箱")
+    await finder.getByText("收件箱已变化，请刷新后再搜索。").waitFor()
+    assert.equal(await finder.getByRole("option").count(), 0)
+    await p.keyboard.press("Escape")
     const stale = () =>
       p.evaluate((f) => window.harness.inboxImport(f.session, f.revision, f.entries[0].id), first)
     await assert.rejects(stale())
@@ -179,9 +211,14 @@ try {
     await p.getByRole("button", { name: "停止监听" }).waitFor()
     await click(p, "收件提醒")
     await click(p, "断开收件箱")
+    await p.getByRole("dialog", { name: "收件提醒" }).waitFor({ state: "hidden" })
     await p.waitForFunction(async () => !(await window.harness.inboxStatus()))
     assert.equal(await current(), null)
     await assert.rejects(p.evaluate((f) => window.harness.inboxAction(f.session, "watch"), first))
+    await p.keyboard.press("Control+k")
+    await field.fill("type:收件箱")
+    await finder.getByText("没有匹配的内容", { exact: true }).waitFor()
+    await p.keyboard.press("Escape")
     await click(p, "连接本机文件夹")
     await click(p, "开启监听")
     await p.getByRole("button", { name: "停止监听" }).waitFor()

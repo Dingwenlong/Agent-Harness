@@ -2,16 +2,16 @@ import { dialog, type BrowserWindow } from "electron"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { Worker } from "node:worker_threads"
-import type { IndexInfo, Snapshot } from "../shared"
+import type { IndexInfo, IndexName, Snapshot } from "../shared"
 
 type Handle = (channel: string, fn: (input: any) => Promise<unknown>) => void
 type Pending = { resolve: (result: any) => void; reject: (error: Error) => void }
-type Ready = Omit<IndexInfo, "session" | "board"> & { rootId: string }
+type Ready = Omit<IndexInfo, "session" | "board"> & { rootId: string; paths: IndexName[] }
 const expired = "项目授权已失效，请重新选择目录。"
 const positive = (id: unknown) => typeof id === "number" && Number.isSafeInteger(id) && id > 0
 const validId = (id: number) => positive(id) && id <= 600
 
-// Paths stay in the main process and its worker. Renderer IDs have meaning only
+// Absolute paths stay in the main process and its worker. Renderer IDs have meaning only
 // within one random grant and never form a path or a daemon command directly.
 export function registerIndex(win: BrowserWindow, handle: Handle, send: <T>(cmd: unknown) => Promise<T>) {
   let active: ReturnType<typeof start> | undefined
@@ -53,6 +53,8 @@ export function registerIndex(win: BrowserWindow, handle: Handle, send: <T>(cmd:
       for (const p of pending.values()) p.reject(Error(message))
       pending.clear()
       void worker.terminate()
+      if (!win.isDestroyed?.() && !win.webContents.isDestroyed?.())
+        win.webContents.send?.("index-closed", session)
     }
     const timeout = setTimeout(() => stop("索引超时，请选择更小的项目目录。"), 60000)
     worker.on("message", ({ seq, result, error }) => {
@@ -126,6 +128,14 @@ export function registerIndex(win: BrowserWindow, handle: Handle, send: <T>(cmd:
   handle("index-close", async (session) => {
     current(session)
     revoke()
+  })
+  handle("index-names", async (input) => {
+    const grant = current(input?.session)
+    if (input.board !== grant.board) throw Error(expired)
+    // Reading the path projection must not extend the worker's idle lease.
+    const { paths } = await grant.ready
+    current(grant.session)
+    return paths
   })
   handle("index-search", async (input) => {
     if (typeof input?.query !== "string" || input.query.length > 512) throw Error("请输入最多 512 个字符。")

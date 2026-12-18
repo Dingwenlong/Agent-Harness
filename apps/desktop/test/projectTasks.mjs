@@ -43,11 +43,14 @@ async function session(test, expectBlocked = false) {
     const userData = await app.evaluate(({ app, BrowserWindow, dialog }, {paths,exported}) => {
       const win = BrowserWindow.getAllWindows()[0]
       app.prompts = []
+      app.pickers = 0
       dialog.showOpenDialog = async owner => {
+        app.pickers++
         if (owner !== win) throw Error("Unexpected file picker owner")
         return { canceled: false, filePaths: paths }
       }
       dialog.showSaveDialog = async (owner, options) => {
+        app.pickers++
         if (owner !== win || options.defaultPath !== "checklist.md") throw Error("Unexpected export")
         return { canceled:false, filePath:exported }
       }
@@ -65,6 +68,7 @@ async function session(test, expectBlocked = false) {
     const click = name => page.getByRole("button", { name, exact: true }).click()
     const allow = action => app.evaluate(({ app }, value) => { app.allow = value }, action)
     const prompts = () => app.evaluate(({ app }) => app.prompts)
+    const pickers = () => app.evaluate(({ app }) => app.pickers)
     const list = () => page.evaluate(() => window.harness.projects.list())
     const detail = task => page.evaluate(ref => window.harness.projects.detail(ref),
       { id: task.id, space: task.space })
@@ -74,7 +78,7 @@ async function session(test, expectBlocked = false) {
     if (expectBlocked) await page.getByRole("alert").waitFor()
     else await input.waitFor()
     await noStudio()
-    await test({ page, click, input, result, status, list, detail, allow, prompts })
+    await test({ page, click, input, result, status, list, detail, allow, prompts, pickers })
     await noStudio()
     assert.deepEqual(errors, [])
   } finally {
@@ -182,7 +186,47 @@ try {
   })
   assert.equal(await readFile(base, "utf8"), before)
   assert.equal(await readFile(candidate, "utf8"), "changed after selection")
-  await session(async ({ page, click, input, result, status, list, prompts, allow }) => {
+  await session(async ({ page, click, input, result, status, list, prompts, pickers, allow }) => {
+    assert.deepEqual(await list(), saved)
+    // Search only the names of delivered snapshots, including other projects.
+    const files = await page.evaluate(() => window.harness.projects.files())
+    assert.deepEqual(files, saved.tasks.map(({ space, id, action }) => action === "patch"
+      ? { space, id, sources: ["price.ts", "candidate.ts"], filename: "changes.patch" }
+      : { space, id, sources: [], filename: "checklist.md" }))
+    const header = page.getByRole("banner").getByRole("button", { name: "全局搜索", exact: true })
+    const query = page.getByRole("combobox", { name: "搜索目标", exact: true })
+    const options = page.getByRole("listbox", { name: "工作区匹配项" }).getByRole("option")
+    await page.keyboard.press("Control+k")
+    await query.fill("type:输入文件 ext:ts !price")
+    await options.filter({ hasText: "candidate.ts" }).waitFor()
+    await page.getByText("共 1 项", { exact: true }).waitFor()
+    assert.equal(await options.count(), 1)
+    await query.press("Enter")
+    await query.waitFor({ state: "hidden" })
+    await status("未采用")
+    const source = result.locator("details[open]").filter({ hasText: "candidate.ts" })
+    await source.waitFor()
+    assert.equal(await source.locator("pre").textContent(), after)
+
+    await click("新建任务")
+    await input.waitFor()
+    await header.click()
+    await query.fill("candidate.ts")
+    await options.filter({ hasText: "candidate.ts" }).waitFor()
+    await query.fill('"export const price = 3"')
+    await page.getByText("没有匹配的内容", { exact: true }).waitFor()
+    assert.equal(await options.count(), 0)
+    await query.press("Escape")
+    await query.waitFor({ state: "hidden" })
+    await input.waitFor()
+    await header.click()
+    await query.fill("*.patch")
+    await options.filter({ hasText: "changes.patch" }).click()
+    await query.waitFor({ state: "hidden" })
+    await status("未采用")
+    assert.equal(await result.locator(".ct-result-body pre").textContent(), patch)
+    assert.equal(await pickers(), 0)
+    assert.deepEqual(await prompts(), [])
     assert.deepEqual(await list(), saved)
     for (const [title, outcome, content] of [
       [goal, "已验收", "- [ ] 发送邀请"], [change, "未采用", "+++ b/price.ts"],
@@ -230,6 +274,7 @@ try {
   await writeFile(join(storage,"binding"),wrong)
   await session(async ({page,list,prompts})=>{
     await assert.rejects(list())
+    await assert.rejects(page.evaluate(() => window.harness.projects.files()))
     assert.equal(await page.getByLabel("任务目标",{exact:true}).count(),0)
     assert.equal(await page.locator(".project-row").count(),0)
     assert.deepEqual(await prompts(),[])

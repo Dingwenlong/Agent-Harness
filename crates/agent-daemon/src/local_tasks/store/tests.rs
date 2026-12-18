@@ -150,6 +150,10 @@ fn project_and_source_binding() {
         store.review(OTHER, TASK, 1, hash, false).unwrap()["outcome"],
         "rejected"
     );
+    assert_eq!(
+        store.files().unwrap(),
+        json!([{"space":OTHER,"id":TASK,"sources":["stock.txt"],"filename":"report.md"}])
+    );
     store
         .db
         .execute(
@@ -159,7 +163,39 @@ fn project_and_source_binding() {
         .unwrap();
     assert_eq!(store.detail(OTHER, TASK), Err(DENIED));
     assert_eq!(store.list().unwrap()["tasks"], json!([]));
+    assert_eq!(store.files().unwrap(), json!([]));
     assert_eq!(store.submit(&d, token), Err(DENIED));
+}
+
+#[test]
+fn files_only_returns_ordered_names_and_task_keys() {
+    let path = Temp::new();
+    let mut store = Store::open(&path.0, OWNER, true).unwrap();
+    let mut d = draft();
+    d.action = "report".into();
+    d.sources = inputs(&["私密材料一", "私密材料二"]);
+    d.sources[0].name = "资料.txt".into();
+    let preview = store.preview(&d).unwrap();
+    assert_eq!(store.files().unwrap(), json!([]));
+    store
+        .submit(&d, preview["digest"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(
+        store.files().unwrap(),
+        json!([{"space":d.space,"id":TASK,"sources":["资料.txt","private 1.txt"],"filename":"report.md"}])
+    );
+    for (role, key, original) in [
+        ("human", "$.sources[0].name", "资料.txt"),
+        ("assistant", "$.filename", "report.md"),
+    ] {
+        let update = "UPDATE messages SET body_json=json_set(body_json,?,?) WHERE role=?";
+        store
+            .db
+            .execute(update, [key, "C:/private/secret.txt", role])
+            .unwrap();
+        assert_eq!(store.files(), Err(DENIED));
+        store.db.execute(update, [key, original, role]).unwrap();
+    }
 }
 
 #[test]
@@ -200,6 +236,7 @@ fn rollback_and_tamper_denials() {
         .execute("UPDATE sessions SET state='closed'", [])
         .unwrap();
     assert_eq!(store.list(), Err(DENIED));
+    assert_eq!(store.files(), Err(DENIED));
     drop(store);
     assert!(Store::open(&path.0, OWNER, true).is_err());
 }
@@ -247,7 +284,12 @@ fn saved_answer_is_local_one_shot_and_review_is_separate() {
     let list = db.list().unwrap();
     assert_eq!(list["plans"], json!([saved]));
     assert_eq!(list["tasks"], json!([]));
+    assert_eq!(db.files().unwrap(), json!([]));
     let task = db.submit_plan(&home, id, vec![], digest).unwrap();
+    assert_eq!(
+        db.files().unwrap(),
+        json!([{"space":home,"id":id,"sources":[],"filename":"checklist.md"}])
+    );
     assert_eq!(
         task["output"],
         "# 待办清单\n\n- [ ] 核对包名\n- [ ] 核对测试记录\n"
@@ -315,6 +357,7 @@ fn plan_inputs_change_before_confirmation_only() {
         )
         .unwrap();
     assert_eq!(db.detail(&home, id), Err(DENIED));
+    assert_eq!(db.files(), Err(DENIED));
     assert_eq!(
         db.review(&home, id, 1, task["hash"].as_str().unwrap(), true),
         Err(DENIED)

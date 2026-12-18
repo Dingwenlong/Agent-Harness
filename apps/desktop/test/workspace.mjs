@@ -272,7 +272,7 @@ try {
   await inside(knowledge)
   await inside(async (p) => {
     await button(p, "全局搜索").click()
-    assert.deepEqual(await p.locator(".shell-group").allTextContents(), ["任务", "画布", "资料", "知识"])
+    assert.deepEqual(await p.locator(".shell-group").allTextContents(), ["项目", "任务", "画布", "资料", "知识"])
     await p.getByLabel("搜索目标").fill("新版海报需保留地平线")
     await waitFor(p, "没有匹配的内容")
     await p.getByLabel("搜索目标").fill("发布前的核对流程")
