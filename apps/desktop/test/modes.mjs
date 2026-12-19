@@ -1,5 +1,6 @@
 // Real Electron + local Rust stdio. Only native file pickers and user decisions are simulated.
 import { _electron } from "playwright-core"
+import { openCurrentBoard } from "./boardNavigation.mjs"
 import { createRequire } from "node:module"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -41,8 +42,7 @@ async function session(test) {
       return app.getPath("userData")
     }, { base, candidate, project })
     assert.equal(resolve(store), profile)
-    await p.getByRole("button", { name: "无限画布", exact: true }).click()
-    await p.getByText("已保存", { exact: true }).waitFor()
+    await openCurrentBoard(p)
     await test(p, (name) => button(p, name).click(), () => app.evaluate(() => globalThis.directoryPicks))
     assert.deepEqual(errors, [])
   } finally {

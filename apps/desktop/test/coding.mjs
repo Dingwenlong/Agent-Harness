@@ -1,5 +1,6 @@
 // Real Electron, daemon and bundled local models. Simulate only the native file and approval dialogs.
 import { _electron } from "playwright-core"
+import { openCurrentBoard } from "./boardNavigation.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { createRequire } from "node:module"
@@ -50,8 +51,7 @@ async function session(test) {
       return app.getPath("userData")
     }, { file: source, hash: expectedHash })
     assert.equal(resolve(path), profile)
-    await p.getByRole("button", { name: "无限画布", exact: true }).click()
-    await p.getByText("已保存", { exact: true }).waitFor()
+    await openCurrentBoard(p)
     await test(p)
     assert.deepEqual(errors, [])
     assert.equal(await readFile(source, "utf8"), before)
@@ -97,7 +97,7 @@ try {
     assert.equal(cancelled.mode_tasks.length, 0)
     assert.ok(!cancelled.assets.some((a) => a.origin === "output"))
 
-    await button(p, "无限画布").click()
+    await button(p, "潮汐发布会 · 示例").click()
     await start(p)
     await button(p, "停止任务").waitFor({ state: "hidden", timeout: 300000 })
     const snapshot = await state(p)

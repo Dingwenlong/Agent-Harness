@@ -26,7 +26,7 @@ function Inbox({info,openFolder}:{info:InboxState|null;openFolder:()=>void}) {
         <p>{info.name} · {watchText[info.watch]}</p>
         <p>{info.entries.length} 份可用文件 · {info.changed?"有变化，请刷新列表核对":"暂无变化"}</p>
         {error&&<p role="alert">未能断开，请重试。</p>}
-      </> : <p>当前画布未连接收件箱。可在「文件夹连接」选择本机文件夹。</p>}
+      </> : <p>打开收件箱后，可连接本机文件夹，挑选 Markdown 和 TXT 文件导入资料空间。</p>}
       <div className="row">
         <button className="primary" disabled={busy} onClick={()=>{toggle(false);openFolder()}}>打开收件箱</button>
         {info&&<button className="outline" disabled={busy} onClick={disconnect}>断开收件箱</button>}

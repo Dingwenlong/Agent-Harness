@@ -1,6 +1,7 @@
 // Run against a packaged lite binary and a verified offline model directory.
 // Every write goes into a unique test profile. The selected source remains read-only.
 import { _electron } from "playwright-core"
+import { openCurrentBoard } from "./boardNavigation.mjs"
 import assert from "node:assert/strict"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
@@ -26,8 +27,7 @@ async function session(test) {
     p.setDefaultTimeout(10000)
     const errors = []
     p.on("pageerror", (e) => errors.push(e.message))
-    await p.getByRole("button", { name: "无限画布", exact: true }).click()
-    await p.getByText("已保存", { exact: true }).waitFor()
+    await openCurrentBoard(p)
     await button(p, "设置").click()
     const choose = (folder) =>
       app.evaluate(({ dialog }, path) => {

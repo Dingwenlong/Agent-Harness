@@ -78,7 +78,7 @@ export function registerPortable(win: BrowserWindow, handle: Handle, send: Send)
       const { slug, version, files, connections } = review.bundle
       if (
         !(await confirm(
-          "保存到个人技能库？",
+          review.bundle.origin === "skill" ? "确认导入技能？" : "确认导入插件？",
           slug +
             " · " +
             version +

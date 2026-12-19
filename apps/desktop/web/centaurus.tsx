@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react"
 import {
   ChevronRight,
-  SquarePen, ListChecks, FolderOpen, BookOpen, Blocks, LayoutDashboard,
+  SquarePen, ListChecks, FolderOpen, BookOpen, Blocks,
   PanelsTopLeft, MessageSquare, UserRound, Settings,
   CodeXml, FileText, Plus, X,
 } from "lucide-react"
@@ -17,7 +17,7 @@ import "./centaurus.css"
 
 export const labels = {
   home: "新建任务", tasks: "任务中心", library: "资料空间",
-  knowledge: "知识库", board: "无限画布", apps: "Mini App",
+  knowledge: "知识库", board: "无限画布", apps: "插件", inbox: "本地资料收件箱",
   detail: "任务详情", settings: "设置",
 }
 export type Page = keyof typeof labels
@@ -88,13 +88,12 @@ export function Rail({ rows, boards, view, board, pending, detail, busy, candida
       <button onClick={() => go("home")} className={view === "home" ? "active" : ""} aria-label="新建任务" aria-keyshortcuts="Alt+N">
         <SquarePen/>新建任务
       </button>
-      {(["tasks", "library", "knowledge", "apps", "board"] as const).map(k => (
+      {(["tasks", "library", "knowledge", "apps"] as const).map(k => (
         <button key={k} aria-label={labels[k]} className={view === k ? "active" : ""} onClick={() => go(k)}>
-          {React.createElement({tasks:ListChecks, library:FolderOpen, knowledge:BookOpen, apps:Blocks, board:LayoutDashboard}[k])}
+          {React.createElement({tasks:ListChecks, library:FolderOpen, knowledge:BookOpen, apps:Blocks}[k])}
           {labels[k]}
           {k === "knowledge" && !!candidates && <em>{candidates}</em>}
           {k === "tasks" && !!pending && <em>{pending}</em>}
-          {k === "apps" && <small>个人技能库</small>}
         </button>
       ))}
     </div>

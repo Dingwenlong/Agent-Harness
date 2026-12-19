@@ -1,6 +1,7 @@
 // One local inference task edits two files atomically. The third file is context only.
 // Simulate the native file dialogs and user confirmation, keeping the real models and daemon.
 import { _electron } from "playwright-core"
+import { openCurrentBoard } from "./boardNavigation.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { createRequire } from "node:module"
@@ -70,8 +71,7 @@ async function session(test) {
       return app.getPath("userData")
     }, { paths: Object.keys(sources).map((name) => join(scratch, name)), hash, exported })
     assert.equal(resolve(store), profile)
-    await p.getByRole("button", { name: "无限画布", exact: true }).click()
-    await p.getByText("已保存", { exact: true }).waitFor()
+    await openCurrentBoard(p)
     await test(p)
     assert.deepEqual(errors, [])
   } finally {

@@ -1,6 +1,7 @@
 // Accelerate only the host's five-minute idle timer inside this disposable test process.
 import assert from "node:assert/strict"
 import { _electron } from "playwright-core"
+import { openCurrentBoard } from "./boardNavigation.mjs"
 import { createRequire } from "node:module"
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -20,8 +21,7 @@ try {
     args: [...(process.argv[2] ? [] : ["."]), "--user-data-dir=" + profile, "--disable-gpu"],
   })
   const page = await app.firstWindow()
-  await page.getByRole("button", { name: "无限画布", exact: true }).click()
-  await page.getByText("已保存", { exact: true }).waitFor()
+  await openCurrentBoard(page)
   const data = await app.evaluate(({ app, dialog }, dir) => {
     const later = globalThis.setTimeout
     globalThis.setTimeout = (fn, ms, ...args) => later(fn, ms === 300000 ? 1200 : ms, ...args)

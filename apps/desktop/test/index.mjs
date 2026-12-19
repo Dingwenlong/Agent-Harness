@@ -1,6 +1,7 @@
 // Use a disposable project and profile, with native folder and save dialogs stubbed.
 // The index worker, Rust service, inference and patch review all run as shipped.
 import { _electron } from "playwright-core"
+import { openCurrentBoard } from "./boardNavigation.mjs"
 import assert from "node:assert/strict"
 import { createRequire } from "node:module"
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises"
@@ -55,8 +56,7 @@ async function session(run) {
       return app.getPath("userData")
     }, { project, patch })
     assert.equal(resolve(store), profile)
-    await p.getByRole("button", { name: "无限画布", exact: true }).click()
-    await p.getByText("已保存", { exact: true }).waitFor()
+    await openCurrentBoard(p)
     await run(p, app)
     assert.deepEqual(errors, [])
   } finally {

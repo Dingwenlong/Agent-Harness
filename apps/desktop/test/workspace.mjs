@@ -1,4 +1,5 @@
 import { _electron } from "playwright-core"
+import { openCurrentBoard } from "./boardNavigation.mjs"
 import { createRequire } from "node:module"
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -36,8 +37,7 @@ const inside = async (callback) => {
       return app.getPath("userData")
     })
     assert.equal(resolve(data), profile)
-    await page.getByRole("button", { name: "无限画布", exact: true }).click()
-    await saved(page)
+    await openCurrentBoard(page)
     await callback(page, app)
     assert.deepEqual(errors, [])
   } finally {
@@ -77,6 +77,13 @@ async function exercise(p, app) {
   await drag(before.x + 100, before.y + 50, before.x + 125, before.y + 80)
   await saved(p)
   assert.ok((await tiles.nth(1).boundingBox()).x > before.x + 20)
+  const selected = await picks.count()
+  assert.ok(selected > 0)
+  await click("插件")
+  await p.locator(".plugin-center").waitFor()
+  await click("潮汐发布会 · 示例")
+  await saved(p)
+  assert.equal(await picks.count(), selected)
   await p.getByTitle("撤销").click()
   await saved(p)
   await p.waitForFunction(x => {
@@ -138,7 +145,8 @@ async function exercise(p, app) {
   )
   await click("导入资料")
   await waitFor(p, "本地导入的内容")
-  await click("Mini App")
+  await click("插件")
+  await p.getByRole("tab", {name:"Mini App"}).click()
   await click("停用")
   await button(p, "启用").waitFor()
   assert.ok(await button(p, "在画布中使用").isDisabled())

@@ -45,13 +45,13 @@ function useAction() {
     ),
   }
 }
-function Contents({ bundle: b }: { bundle: Bundle }) {
+function Contents({ bundle: b, skillsOnly = false }: { bundle: Bundle; skillsOnly?: boolean }) {
   return (
     <div className="bundle-content">
-      <p>
+      {!skillsOnly && <p>
         {origin[b.origin]} · {b.files.length} 份静态内容
-      </p>
-      {b.files.map((f) => (
+      </p>}
+      {b.files.filter(f => !skillsOnly || f.kind === "skill").map((f) => (
         <details key={f.path}>
           <summary>{f.path}</summary>
           {f.kind === "image" ? (
@@ -64,7 +64,7 @@ function Contents({ bundle: b }: { bundle: Bundle }) {
           )}
         </details>
       ))}
-      {b.connections.length > 0 && <p>外部 MCP · 待配置，未连接</p>}
+      {!skillsOnly && b.connections.length > 0 && <p>外部 MCP · 待配置，未连接</p>}
       <details>
         <summary>来源摘要</summary>
         <code>{b.source_hash}</code>
@@ -76,8 +76,15 @@ export function PortablePane({ board, boardName }: { board: number; boardName: s
   const { run, busy, warning } = useAction()
   const [rows, setRows] = useState<BundleRow[]>([])
   const [review, preview] = useState<ImportReview>()
-  const [detail, show] = useState<{ id: number; bundle: Bundle }>()
+  const [detail, show] = useState<{ id: number; bundle: Bundle; skills: boolean }>()
   const [notice, setNotice] = useState("")
+  const plugins = rows.filter(r => r.origin !== "skill")
+  const skills = rows.filter(r => r.skills > 0)
+  const skillCount = skills.reduce((total, r) => total + r.skills, 0)
+  const reviewCard = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (review) reviewCard.current?.scrollIntoView({ block: "start" })
+  }, [review])
   useEffect(() => {
     void run(async () => setRows(await api.listBundles(board)))
   }, [board])
@@ -96,21 +103,64 @@ export function PortablePane({ board, boardName }: { board: number; boardName: s
       if (item) preview(item)
     })
   }
+  // List metadata only. Load a package's contents when the user expands its row.
+  function row(r: BundleRow, section: "plugins" | "skills") {
+    const isSkill = section === "skills"
+    const expanded = detail?.id === r.id && detail.skills === isSkill
+    const Icon = isSkill ? FileText : PackageOpen
+    return (
+      <li className="extension-card" key={r.id}>
+        <div className="extension-heading">
+          <span className="bundle-icon"><Icon size={20}/></span>
+          <div className="grow">
+            <h3>{title(r)}</h3>
+            <p>
+              {isSkill ? (
+                <>{r.origin === "skill" ? "独立导入" : "插件附带"} · {r.skills} 个技能 · {r.enabled ? "已启用" : "已停用"}</>
+              ) : (
+                <>{r.files} 份文件 · {r.skills} 个技能{r.connections ? " · MCP 待配置" : ""}</>
+              )}
+            </p>
+          </div>
+          <button
+            disabled={busy}
+            className="outline"
+            aria-expanded={expanded}
+            onClick={() =>
+              run(async () => {
+                if (expanded) show(undefined)
+                else show({ id: r.id, skills: isSkill, bundle: await api.readBundle(board, r.id, r.revision) })
+              })
+            }
+          >
+            {expanded ? "收起" : isSkill ? "查看技能" : "查看内容"}
+          </button>
+          {isSkill && (
+            <button
+              disabled={busy}
+              className={r.enabled ? "outline" : "primary"}
+              onClick={() =>
+                run(async () => {
+                  const result = await api.switchBundle(board, r.id, r.revision, !r.enabled)
+                  if (result) {
+                    setRows(result)
+                    setNotice(r.enabled
+                      ? "当前画布已停用。已复制到任务的文字保持不变。"
+                      : "当前画布已启用。可在写作或编程任务中手动引用。")
+                  }
+                })
+              }
+            >
+              {r.enabled ? "停用技能" : "启用技能"}
+            </button>
+          )}
+        </div>
+        {expanded && <Contents bundle={detail.bundle} skillsOnly={isSkill && r.origin !== "skill"} />}
+      </li>
+    )
+  }
   return (
     <div className="bundle-pane">
-      <div className="extension-heading">
-        <h2>个人技能库</h2>
-        <div className="grow" />
-        <button className="outline" disabled={busy} onClick={() => select("file")}>
-          <FileText size={16} />
-          导入 Skill
-        </button>
-        <button className="primary" disabled={busy} onClick={() => select("folder")}>
-          <Upload size={16} />
-          导入插件目录
-        </button>
-      </div>
-      <p>导入一次，所有画布都能查看。这里的启用和版本选择只对画布「{boardName}」生效。</p>
       {warning}
       {notice && (
         <p className="transfer-note" role="status">
@@ -118,7 +168,7 @@ export function PortablePane({ board, boardName }: { board: number; boardName: s
         </p>
       )}
       {review && (
-        <div className="extension-card review-card">
+        <div ref={reviewCard} className="extension-card review-card">
           <h3>
             <ShieldCheck size={18} />
             导入预览 · {review.bundle.slug} · {review.bundle.version}
@@ -143,7 +193,7 @@ export function PortablePane({ board, boardName }: { board: number; boardName: s
                   if (result) {
                     preview(undefined)
                     setRows(result)
-                    setNotice("已保存到个人技能库。新版本默认停用，重复导入保留各画布原有设置。")
+                    setNotice("导入成功。新版本默认停用，重复导入保留各画布原有设置。")
                   }
                 })
               }
@@ -153,63 +203,44 @@ export function PortablePane({ board, boardName }: { board: number; boardName: s
           </div>
         </div>
       )}
-      {!review && !rows.length && !busy && (
-        <div className="extension-card zero-bundles">
-          <PackageOpen size={32} />
-          <h3>还没有导入内容</h3>
-          <p>
-            选择 SKILL.md，或包含 skills 目录的插件包。先查看可用内容和不支持的声明，再决定是否保存。
-          </p>
+      <section className="bundle-group" aria-labelledby="plugin-list">
+        <div className="extension-heading">
+          <h2 id="plugin-list">插件列表</h2>
+          <span className="bundle-count">{plugins.length}</span>
+          <div className="grow" />
+          <button className="outline" disabled={busy} onClick={() => select("folder")}>
+            <Upload size={16} />导入插件目录
+          </button>
         </div>
-      )}
-      {rows.map((r) => (
-        <div className="extension-card" key={r.id}>
-          <div className="extension-heading">
-            <div className="grow">
-              <h3>{title(r)}</h3>
-              <p>
-                {r.skills} 个技能 · {r.files} 份文件 ·{" "}
-                {r.enabled ? "已启用" : r.skills ? "已停用" : "仅查阅"}
-                {r.connections ? " · MCP 待配置" : ""}
-              </p>
-            </div>
-            <button
-              disabled={busy}
-              className="outline"
-              onClick={() =>
-                run(async () => {
-                  if (detail?.id === r.id) show(undefined)
-                  else show({ id: r.id, bundle: await api.readBundle(board, r.id, r.revision) })
-                })
-              }
-            >
-              {detail?.id === r.id ? "收起" : "查看内容"}
-            </button>
-            {r.skills > 0 && (
-              <button
-                disabled={busy}
-                className={r.enabled ? "outline" : "primary"}
-                onClick={() =>
-                  run(async () => {
-                    const result = await api.switchBundle(board, r.id, r.revision, !r.enabled)
-                    if (result) {
-                      setRows(result)
-                      setNotice(
-                        r.enabled
-                          ? "当前画布已停用。已复制到任务的文字保持不变。"
-                          : "当前画布已启用。可在写作或编程任务中手动引用。",
-                      )
-                    }
-                  })
-                }
-              >
-                {r.enabled ? "停用技能" : "启用技能"}
-              </button>
-            )}
+        <p>所有画布都可以查看已导入的插件。仅保存静态内容，不执行脚本。</p>
+        {plugins.length ? (
+          <ul>{plugins.map(r => row(r, "plugins"))}</ul>
+        ) : !busy && !warning && (
+          <div className="extension-card bundle-empty">
+            <span className="bundle-icon"><PackageOpen size={22}/></span>
+            <div><h3>暂无插件</h3><p>选择本机插件目录，预览并确认要导入的内容。</p></div>
           </div>
-          {detail?.id === r.id && <Contents bundle={detail.bundle} />}
+        )}
+      </section>
+      <section className="bundle-group" aria-labelledby="skill-list">
+        <div className="extension-heading">
+          <h2 id="skill-list">技能列表</h2>
+          <span className="bundle-count">{skillCount}</span>
+          <div className="grow" />
+          <button className="outline" disabled={busy} onClick={() => select("file")}>
+            <Upload size={16} />导入技能
+          </button>
         </div>
-      ))}
+        <p>按来源和版本分组。启用或停用整组技能只影响当前画布「{boardName}」。</p>
+        {skills.length ? (
+          <ul>{skills.map(r => row(r, "skills"))}</ul>
+        ) : !busy && !warning && (
+          <div className="extension-card bundle-empty">
+            <span className="bundle-icon"><FileText size={22}/></span>
+            <div><h3>暂无技能</h3><p>可单独导入 SKILL.md，插件附带的技能也会显示在这里。</p></div>
+          </div>
+        )}
+      </section>
     </div>
   )
 }

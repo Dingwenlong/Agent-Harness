@@ -6,6 +6,7 @@ import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { _electron } from "playwright-core"
+import { openCurrentBoard } from "./boardNavigation.mjs"
 
 const scratch=await mkdtemp(join(tmpdir(),"centaurus-settings-"))
 const profile=join(scratch,"profile")
@@ -77,8 +78,7 @@ try{
   assert.equal(await goal.inputValue(),"留在个人项目中的草稿")
   assert.deepEqual((await readdir(profile)).filter(name=>name.startsWith("studio.sqlite3")),[])
 
-  await click("无限画布")
-  await page.getByText("已保存",{exact:true}).waitFor()
+  await openCurrentBoard(page)
   const title=page.getByLabel("画布任务目标",{exact:true})
   await title.fill("留在画布的标题")
   await start()

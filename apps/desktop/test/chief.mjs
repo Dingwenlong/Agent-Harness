@@ -1,5 +1,6 @@
 // Optional integration test for the packaged Windows app with both real local models.
 import { _electron } from "playwright-core"
+import { openCurrentBoard } from "./boardNavigation.mjs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve, dirname, basename } from "node:path"
@@ -29,8 +30,7 @@ async function session(test) {
       return app.getPath("userData")
     })
     assert.equal(resolve(data), profile)
-    await p.getByRole("button", { name: "无限画布", exact: true }).click()
-    await p.getByText("已保存", { exact: true }).waitFor()
+    await openCurrentBoard(p)
     await test(p)
     assert.deepEqual(errors, [])
   } finally {

@@ -30,8 +30,8 @@ import "./style.css"
 import { SettingsPage } from "./settings"
 import { useAppearance } from "./appearancePanel"
 import { ProjectDesk, type StudioEntry } from "./projectDesk"
-import { PluginCenter, type PluginTab } from "./plugins"
-import { useInbox } from "./portable"
+import { PluginCenter } from "./plugins"
+import { FolderPane, useInbox } from "./portable"
 import { mergeProgress } from "./progress"
 import { ProjectIndex } from "./projectIndex"
 import {
@@ -97,7 +97,6 @@ function Studio({entry,leave,appearance,projects}:{
 }) {
   const [data, update] = useState<Snapshot>()
   const [view, setView] = useState<Page>(entry.page)
-  const [pluginTab, setPluginTab] = useState<PluginTab>(entry.folder?"folder":"tools")
   const [knowledgeTarget, focusKnowledge] = useState<{ id:number }>()
   const [settings, setSettings] = useState<"main" | "personal">()
   const currentPage = settings ? "settings" : view
@@ -406,11 +405,11 @@ function Studio({entry,leave,appearance,projects}:{
     }
     setSettings(undefined)
     focusKnowledge(undefined)
-    if (v !== "apps" || view !== "apps") setPluginTab("tools")
     setView(v)
     show(undefined)
   }
   function changeBoard(id: number, destination: Page = "board") {
+    if (id === board?.id) return go(destination)
     if (project && project.board !== id) {
       setShowProject(false)
       setProject(undefined)
@@ -550,14 +549,13 @@ function Studio({entry,leave,appearance,projects}:{
     }
     if(hit.type==="inbox"&&inbox?.session===hit.session&&inbox.revision===hit.revision&&
         !inbox.changed&&inbox.entries.some(f=>f.id===hit.id)){
-      go("apps")
-      setPluginTab("folder")
+      go("inbox")
       setRevealInbox(hit)
       return
     }
     if (hit.type==="task" && rows.some(row=>row.key===hit.key)) return openRow(hit.key)
     if (hit.type==="board" && boards.some(b=>b.id===hit.id))
-      return hit.id===board!.id ? go("board") : changeBoard(hit.id)
+      return changeBoard(hit.id)
     if (hit.type==="asset") {
       const asset = latest.find(a=>a.id===hit.id)
       if (asset) { go("library"); show(asset); return }
@@ -565,8 +563,7 @@ function Studio({entry,leave,appearance,projects}:{
     if (hit.type==="atom") {
       const atom = data?.atoms.find(a=>a.id===hit.id)
       if (atom && boards.some(b=>b.id===atom.board)) {
-        if (atom.board!==board!.id) changeBoard(atom.board,"knowledge")
-        else go("knowledge")
+        changeBoard(atom.board,"knowledge")
         focusKnowledge({id:atom.id})
         return
       }
@@ -578,7 +575,7 @@ function Studio({entry,leave,appearance,projects}:{
   const modalOpen = showProject || !!editor || !!dialog || !!preview
   return (
     <DesktopFrame
-      openFolder={()=>{go("apps");setPluginTab("folder")}}
+      openFolder={()=>go("inbox")}
       inbox={inbox} find={()=>setSearching(true)} blocked={modalOpen || busy}>
     <div className="shell">
       <nav id="left-navigation" data-left-rail="" inert={modalOpen || (!!settings && busy)} aria-label="主菜单">
@@ -727,17 +724,18 @@ function Studio({entry,leave,appearance,projects}:{
               )}
             </section>
           )}
-          {view === "apps" && (
-            <PluginCenter
-              tab={pluginTab}
-              setTab={setPluginTab}
-              key={board.id}
-              boardName={board.name}
-              inbox={inbox}
-              onImport={(snapshot) => {
+          {view === "inbox" && (
+            <section className="apps plugin-center">
+              <FolderPane key={board.id} board={board.id} inbox={inbox} onImport={(snapshot) => {
                 update(snapshot)
                 notify("已复制到资料空间")
-              }}
+              }} />
+            </section>
+          )}
+          {view === "apps" && (
+            <PluginCenter
+              key={board.id}
+              boardName={board.name}
               registry={state.plugins}
               board={board.id}
               boardRevision={board.revision}

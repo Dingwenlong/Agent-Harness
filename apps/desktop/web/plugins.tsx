@@ -2,15 +2,10 @@ import { useEffect, useState } from "react"
 import { ChevronDown, ImagePlus, Power, ScanSearch, Search } from "lucide-react"
 import type { PluginRegistry, TaskMode, ToolDetails, ToolHit } from "../shared"
 import "./plugins.css"
-import { PortablePane, FolderPane } from "./portable"
-import type { Snapshot, InboxState } from "../shared"
+import { PortablePane } from "./portable"
 
-export type PluginTab = "tools" | "skills" | "folder"
+const tabs = ["插件", "Mini App"] as const
 type Props = {
-  tab: PluginTab
-  setTab: (tab: PluginTab) => void
-  inbox: InboxState | null
-  onImport: (snapshot: Snapshot) => void
   registry: PluginRegistry
   board: number
   boardName: string
@@ -69,10 +64,6 @@ function ToolInfo({ hit }: { hit: ToolHit }) {
 }
 
 export function PluginCenter({
-  tab,
-  setTab,
-  inbox,
-  onImport,
   registry,
   board,
   boardName,
@@ -81,12 +72,13 @@ export function PluginCenter({
   configure,
   open,
 }: Props) {
+  const [tab, setTab] = useState(0)
   const [mode, setMode] = useState<TaskMode>("work")
   const [query, setQuery] = useState("")
   const [results, setResults] = useState<ToolHit[]>()
   const [error, setError] = useState(false)
   useEffect(() => {
-    if (tab !== "tools") return
+    if (tab !== 1) return
     let current = true
     setResults(undefined)
     setError(false)
@@ -110,25 +102,30 @@ export function PluginCenter({
   }, [board, boardRevision, query, mode, registry.revision, tab])
   return (
     <section className="apps plugin-center">
-      <div className="extension-nav" role="group" aria-label="小应用分类">
-        <button aria-pressed={tab === "tools"} onClick={() => setTab("tools")}>
-          本机工具
-        </button>
-        <button aria-pressed={tab === "skills"} onClick={() => setTab("skills")}>
-          个人技能库
-        </button>
-        <button aria-pressed={tab === "folder"} onClick={() => setTab("folder")}>
-          文件夹连接
-        </button>
+      <div className="extension-nav" role="tablist" aria-label="插件分类">
+        {tabs.map((label, index) => (
+          <button key={label} id={"extension-tab-" + index} role="tab"
+            aria-controls={"extension-panel-" + index} aria-selected={tab === index}
+            tabIndex={tab === index ? 0 : -1} onClick={() => setTab(index)}
+            onKeyDown={(event) => {
+              const next = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 }[event.key]
+              if (next === undefined) return
+              event.preventDefault()
+              setTab(next)
+              document.getElementById("extension-tab-" + next)?.focus()
+            }}>
+            {label}
+          </button>
+        ))}
       </div>
-      {tab === "skills" ? (
-        <PortablePane board={board} boardName={boardName} />
-      ) : tab === "folder" ? (
-        <FolderPane board={board} inbox={inbox} onImport={onImport} />
-      ) : (
+      <div role="tabpanel" id="extension-panel-0" aria-labelledby="extension-tab-0" hidden={tab !== 0}>
+        {tab === 0 && <PortablePane board={board} boardName={boardName} />}
+      </div>
+      <div role="tabpanel" id="extension-panel-1" aria-labelledby="extension-tab-1" hidden={tab !== 1}>
+        {tab === 1 && (
         <>
-          <h2>本机小应用</h2>
-          <p>按工作区管理插件。停用后，已经生成的报告仍可在资料空间查看。</p>
+          <h2>Mini App</h2>
+          <p>在当前工作区启用或停用小应用。停用后，已有报告仍可在资料空间查看。</p>
           {registry.items.map(({ card, enabled }) => (
             <article key={card.id}>
               <div className="app-icon">
@@ -189,7 +186,7 @@ export function PluginCenter({
               />
             </label>
             {error ? (
-              <p role="alert">无法读取目录，请重新打开小应用。</p>
+              <p role="alert">无法读取目录，请重新打开 Mini App。</p>
             ) : results?.length ? (
               results.map((hit) => <ToolInfo key={hit.binding.tool} hit={hit} />)
             ) : (
@@ -199,13 +196,14 @@ export function PluginCenter({
                   : query.trim()
                     ? "没有匹配的已启用工具"
                     : mode === "coding"
-                      ? "Coding 暂无已启用的插件工具。"
-                      : "当前没有已启用的插件工具。"}
+                      ? "Coding 暂无可用的 Mini App。"
+                      : "当前没有已启用的 Mini App。"}
               </p>
             )}
           </div>
         </>
-      )}
+        )}
+      </div>
     </section>
   )
 }

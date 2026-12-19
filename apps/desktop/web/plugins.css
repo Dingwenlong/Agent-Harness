@@ -3,7 +3,7 @@
   margin: 0 auto;
   padding: 28px 24px 60px;
 }
-.plugin-center > p,
+.plugin-center > [role="tabpanel"] > p,
 .plugin-summary p {
   color: var(--secondary);
   margin-top: 5px;

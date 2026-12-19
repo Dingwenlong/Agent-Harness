@@ -1,4 +1,5 @@
 import { _electron } from "playwright-core"
+import { openCurrentBoard } from "./boardNavigation.mjs"
 import { createRequire } from "node:module"
 import { mkdtemp, mkdir, rm, writeFile, readFile, symlink, cp } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -47,8 +48,7 @@ async function session(check) {
         },
         { path, consent },
       )
-    await p.getByRole("button", { name: "无限画布", exact: true }).click()
-    await p.getByText("已保存", { exact: true }).waitFor()
+    await openCurrentBoard(p)
     await check(p, choose, () => app.evaluate(() => globalThis.nativePrompts))
     assert.deepEqual(errors, [])
   } finally {
@@ -122,12 +122,20 @@ try {
     assert.equal((await list(p)).length, 0)
     await writeFile(join(sample, "skills/review/references/private.txt"), "token=SECRET_MUST_BE_DROPPED")
     await choose(sample)
-    await click(p, "Mini App")
-    await click(p, "个人技能库")
+    await click(p, "插件")
     await click(p, "导入插件目录")
     await p.getByText("外部 MCP · 待配置，未连接", { exact: true }).waitFor()
     await click(p, "确认导入")
     await p.getByRole("button", { name: "启用技能", exact: true }).waitFor()
+    const plugins = p.getByRole("region", {name:"插件列表"})
+    const skills = p.getByRole("region", {name:"技能列表"})
+    assert.equal(await plugins.getByRole("listitem").count(), 1)
+    assert.equal(await skills.getByRole("listitem").count(), 1)
+    await click(plugins, "查看内容")
+    await plugins.getByText("外部 MCP · 待配置，未连接", { exact: true }).waitFor()
+    await click(skills, "查看技能")
+    await skills.getByText("skills/review/SKILL.md", {exact:true}).waitFor()
+    assert.equal(await skills.locator(".bundle-content > details > summary").filter({hasText:"references/"}).count(), 0)
     const row = (await list(p))[0]
     assert.equal(row.enabled, false)
     await assert.rejects(p.evaluate(() => window.harness.useSkill(1, 1, 1, 0)))
@@ -135,7 +143,7 @@ try {
     await click(p, "启用技能")
     await p.getByRole("button", { name: "停用技能" }).waitFor()
     assert.equal((await list(p))[0].enabled, true)
-    await click(p, "无限画布")
+    await click(p, "潮汐发布会 · 示例")
     if ((await state(p)).modelsReady) {
       await click(p, "多模型写作")
       await p.getByText("引用个人技能").click()
@@ -146,8 +154,10 @@ try {
       )
       await click(p, "关闭写作")
     }
-    await click(p, "Mini App")
-    await click(p, "文件夹连接")
+    await click(p, "收件提醒")
+    await click(p, "打开收件箱")
+    await p.getByRole("main", {name:"本地资料收件箱"}).waitFor()
+    assert.equal(await p.getByRole("tablist").count(), 0)
     await writeFile(join(inbox, "review.md"), "first")
     await writeFile(join(inbox, "ignore.js"), "untrusted")
     await choose(inbox, false)
@@ -243,7 +253,7 @@ try {
     await p.evaluate(() => window.harness.switchBundle(2, 1, 1, true))
     assert.equal((await list(p))[0].enabled, true)
   })
-  await session(async (p) => {
+  await session(async (p, choose) => {
     assert.equal(await p.evaluate(() => window.harness.inboxStatus()), null)
     assert.equal((await list(p))[0].enabled, true)
     const row = (await list(p))[0]
@@ -256,6 +266,14 @@ try {
       JSON.stringify(bundle),
       /NEVER_SAVE_ME|untrusted|MUST_NOT_EXECUTE|SECRET_MUST_BE_DROPPED/,
     )
+    await choose(skill)
+    await click(p, "插件")
+    await click(p, "导入技能")
+    await click(p, "确认导入")
+    const skills = p.getByRole("region", {name:"技能列表"})
+    await skills.getByText(/独立导入/).waitFor()
+    assert.equal(await skills.getByRole("listitem").count(), 2)
+    assert.equal(await p.getByRole("region", {name:"插件列表"}).getByRole("listitem").count(), 1)
   })
   console.log(
     "Personal library, per-board grants, Codex/DSH isolation, explicit skill use, folder consent, revocation and restart passed",

@@ -19,7 +19,7 @@ import {History,SessionRail,useProjectSessions} from "./projectSessions"
 import {Attempts,TaskActions,TaskGoal} from "./taskLifecycle"
 import "./projectDesk.css"
 
-export type StudioEntry={page:Page;create?:boolean;folder?:boolean;board?:number;detail?:string;indexGoal?:string;assetId?:number;atomId?:number;saved?:Extract<WorkExit,{status:"closed"}>}
+export type StudioEntry={page:Page;create?:boolean;board?:number;detail?:string;indexGoal?:string;assetId?:number;atomId?:number;saved?:Extract<WorkExit,{status:"closed"}>}
 type Leave=(page:"home"|"tasks",goal?:string,board?:number,ids?:number[])=>void
 type Props={studio:(entry:StudioEntry,leave:Leave,appearance:ReturnType<typeof useAppearance>,projects:ProjectNavigation)=>React.ReactNode}
 const api=window.harness.projects
@@ -458,7 +458,7 @@ export function ProjectDesk({studio}:Props){
   const filtered=items.filter(t=>(filter==="全部"||filter===t.status||filter===t.mode)&&
     (scope==="all"||scope===t.scope||scope==="projects"&&t.scope.startsWith("p/"))).sort((a,b)=>b.created-a.created)
   const latest=(snapshot?.assets??[]).filter((a,i,all)=>all.findIndex(s=>s.series===a.series)===i)
-  return <DesktopFrame find={find} openFolder={()=>enter({page:"apps",folder:true,board:canvas})} blocked={busy||modal}>
+  return <DesktopFrame find={find} openFolder={()=>enter({page:"inbox",board:canvas})} blocked={busy||modal}>
     <div className="shell project-shell" inert={personal}>
       <nav id="left-navigation" data-left-rail="" inert={busy||modal} aria-label="主菜单">
         <Rail sessions={data&&<SessionRail projects={data.spaces} selected={id} revision={sessions.revision}
