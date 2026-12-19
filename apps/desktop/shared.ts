@@ -289,7 +289,6 @@ export type Desktop = {
   hasStudio: () => Promise<boolean>
   projects: import("./projectTasks").ProjectAPI
   setCaptionTheme: (theme: WorkAppearance["theme"],size:WorkAppearance["size"]) => Promise<void>
-  openText: ()=>Promise<boolean>
   openWork: (surface:WorkSurface)=>Promise<WorkExit>
   loopStart:(request:LoopRequest)=>Promise<LoopView>
   loopStatus:(source:LoopRef)=>Promise<LoopView>

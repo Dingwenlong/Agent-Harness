@@ -2,6 +2,7 @@ import React,{useEffect,useRef,useState} from "react"
 import {createRoot} from "react-dom/client"
 import {parseWorkPlan,planningGoal,planningInput,type WorkPlan} from "../workPlan"
 import {isProjectInput,parseProjectPlan,projectGoal,projectInput,type ProjectPlan} from "../projectPlan"
+import type {WorkSurface} from "../shared"
 import "./text.css"
 
 type Run={id:string,partial:string,stopping:boolean}
@@ -18,14 +19,13 @@ type Item={
 }
 declare global{
   interface Window{personalText:{
-    readonly surface:"window"|"work"|"history"|"project"
+    readonly surface:WorkSurface
     request:(method:string,p?:object)=>Promise<any>
   }}
 }
 const surface=window.personalText.surface
 const project=surface==="project"
-const embedded=surface==="work"||surface==="history"||project
-const exit=embedded?"返回工作台":"关闭此窗口"
+const exit="返回工作台"
 const notes:Record<string,string>={
   ERR_PLAN_DISABLED:"此安装包已暂停发送，可以继续查看本机记录。",
   ERR_MODEL_CONFIG:"当前模型或服务地址不可用，请检查个人模型设置。",
@@ -82,7 +82,7 @@ const projectSamples=[
 ]
 function historyLabel(item:Item){
   if(isProjectInput(item.text))return "个人项目 · "+(projectGoal(item.text)??"目标不可用")
-  const goal=embedded?planningGoal(item.text):undefined
+  const goal=planningGoal(item.text)
   return goal?"规划 · "+goal:item.text
 }
 function ProjectPreview({plan,answer}:{plan:ProjectPlan;answer:string}){
@@ -101,7 +101,7 @@ function ProjectPreview({plan,answer}:{plan:ProjectPlan;answer:string}){
       <li>{plan.action==="patch"?"生成差异补丁，保留原件":
         plan.action==="review"?"检查合并冲突、TODO、FIXME 和行尾格式":"核对资料覆盖情况，每份最多摘录前 320 个字符"}</li>
     </ol>}
-    <small>{embedded?"采纳并保存后，在个人项目中单独确认执行。":"可返回个人项目，通过 ChatGPT 任务记录保存已采纳的计划。"}默认仅在本机执行。另行授权多步执行时，会再次发送目标和步骤统计，文件与成果正文留在本机。</small>
+    <small>采纳并保存后，在个人项目中单独确认执行。默认仅在本机执行。另行授权多步执行时，会再次发送目标和步骤统计，文件与成果正文留在本机。</small>
     <details className="plan-raw"><summary>查看模型原文</summary><pre>{answer}</pre></details>
   </section>
 }
@@ -200,14 +200,14 @@ function TextWork(){
   const example=planning?planSample:sample
   const bytes=new TextEncoder().encode(outgoing).length
   const projectRequest=!!entry&&isProjectInput(entry.text)
-  const requestedPlan=entry&&(projectRequest?projectGoal(entry.text):embedded?planningGoal(entry.text):undefined)
+  const requestedPlan=entry&&(projectRequest?projectGoal(entry.text):planningGoal(entry.text))
   const planningAnswer=requestedPlan&&!run&&entry?.status==="completed"&&entry.answer
   const plan=!projectRequest&&planningAnswer?parseWorkPlan(planningAnswer,entry?.text):undefined
   const proposal=projectRequest&&planningAnswer?parseProjectPlan(planningAnswer):undefined
   const invalidLimit=criteria.limit!==""&&(!/^[0-9]+$/.test(criteria.limit)||Number(criteria.limit)<1||Number(criteria.limit)>65536)
   const canSend=!!ready&&!busy&&!run&&!invalidLimit&&!invalidGoal&&bytes<=16384&&!!text.trim()
   const rules=entry&&checks.get(entry.id)
-  const canSave=embedded&&entry?.status==="completed"&&entry.outcome==="accepted"&&!!entry.answer&&
+  const canSave=entry?.status==="completed"&&entry.outcome==="accepted"&&!!entry.answer&&
     (!projectRequest||!!proposal)
   const alreadySaved=!!entry&&saved.has(entry.id)
 
@@ -216,7 +216,7 @@ function TextWork(){
       if(action==="stop"&&run)queuedStop.current=run.id
       return
     }
-    if(action==="back"&&(!embedded||busy||run))return
+    if(action==="back"&&(busy||run))return
     if(action==="save"&&(!canSave||alreadySaved||busy||run||!entry))return
     gate.current=true
     if(action!=="status"){lock(action);note("");setSaveNote("")}
@@ -247,16 +247,14 @@ function TextWork(){
         if(project&&next.run&&!visible.some(item=>item.id===next.run?.id))throw "ERR_SCOPE_INVALID"
         if(action==="send"&&p){
           if((next.run&&next.run.id!==p.id)||!visible.some(i=>i.id===p.id))throw "ERR_SCOPE_INVALID"
-          if(embedded){
-            const retained=new Map<string,Criteria>()
-            for(const item of visible){
-              const value=item.id===p.id?criteria:checks.get(item.id)
-              if(value)retained.set(item.id,value)
-            }
-            setChecks(retained)
-            setCriteria(emptyCriteria)
-            setPlanning(false)
+          const retained=new Map<string,Criteria>()
+          for(const item of visible){
+            const value=item.id===p.id?criteria:checks.get(item.id)
+            if(value)retained.set(item.id,value)
           }
+          setChecks(retained)
+          setCriteria(emptyCriteria)
+          setPlanning(false)
           edit("")
           select(p.id)
         }else if(firstLoad.current){
@@ -308,9 +306,8 @@ function TextWork(){
   }
   return <>
     <nav>
-      {embedded?<button className="back" disabled={!!run||!!busy} onClick={()=>sync("back")}>返回工作台</button>
-        :<strong>Centaurus</strong>}
-      <button className="new" disabled={!!run||!!busy||!state} onClick={()=>open()}>{embedded?"新建任务":"新建文本任务"}</button>
+      <button className="back" disabled={!!run||!!busy} onClick={()=>sync("back")}>{exit}</button>
+      <button className="new" disabled={!!run||!!busy||!state} onClick={()=>open()}>新建任务</button>
       <small>{project?"最近规划":"最近任务"} · 仅在本机</small>
       <section>
         {items.length===0&&<p>发送后可在这里查看</p>}
@@ -329,14 +326,14 @@ function TextWork(){
         {notice&&<p role="alert">{notice}</p>}
         {restricted&&<p role="alert">{describe(restricted)}</p>}
         {!entry&&!run?<section className="compose">
-          {project?<small>个人项目 · ChatGPT 规划</small>:embedded?<div className="task-kind" role="group" aria-label="任务类型">
+          {project?<small>个人项目 · ChatGPT 规划</small>:<div className="task-kind" role="group" aria-label="任务类型">
             <button disabled={!!busy} aria-pressed={!planning} onClick={()=>setPlanning(false)}>文本任务</button>
             <button disabled={!!busy} aria-pressed={planning} onClick={()=>setPlanning(true)}>规划任务</button>
-          </div>:<small>WORK &nbsp; / &nbsp; 个人文本任务</small>}
+          </div>}
           <h1>{project||planning?"想让 ChatGPT 规划什么任务？":"这次想让 ChatGPT 做什么？"}</h1>
           <p>{project?"ChatGPT 会根据目标建议一种本机工具。本次只发送规划说明、下方目标和固定指令。保存计划后，可选择单步执行或授权 AI 根据每步结果继续。":
             planning?"只发送规划说明、下方目标和固定指令。工具结果、资料、知识和验收条件留在本机。":
-            embedded?"只发送下方正文和固定指令。画布资料、知识与验收条件均留在本机。":"只发送你在这里输入的文字和固定指令。"}请勿粘贴仅限本机的内容。</p>
+            "只发送下方正文和固定指令。画布资料、知识与验收条件均留在本机。"}请勿粘贴仅限本机的内容。</p>
           {state&&!ready&&!restricted&&<p role="alert">{exit}，在「个人模型」中完成套餐授权并选择模型。</p>}
           <div className="box">
             <textarea aria-label="本次输入" ref={input} autoFocus rows={5} spellCheck={false} disabled={!!busy||!ready}
@@ -363,7 +360,7 @@ function TextWork(){
             <pre>{outgoing}</pre>
             <small>{project?"模型仅提供建议。保存计划后需单独确认本机工具执行。":"模型仅提供建议。工具执行和本机写稿需要分别确认。"}</small>
           </details>}
-          {embedded&&!project&&<>
+          {!project&&<>
             <details className="criteria">
               <summary>本机验收条件</summary>
               <small>可选，仅用于{planning?"模型返回的计划原文":"本次回答"}。条件不发给模型，返回工作台后清除。</small>

@@ -281,9 +281,9 @@ export function ProjectDesk({studio}:Props){
     const names=boardId!=null?d.ids.map(k=>asset(k)?.name??""):d.sources.map(f=>f.name)
     const intent=inferGoal(text,names,d.model)
     if(d.model==="chatgpt"){
-      if(names.length)return {note:"所选资料仅供本机使用。请切回本机处理，或移除附件后在独立窗口核对文字。"}
+      if(names.length)return {note:"所选资料仅供本机使用。请切回本机处理，或移除附件后在 ChatGPT 任务页核对文字。"}
       if(id!==data?.home||boardId!=null)return {note:"ChatGPT 使用个人项目的独立文字通道。当前任务和画布资料留在本机。"}
-      return {note:"ChatGPT 在独立窗口中接收你确认的文字。当前草稿不会自动带入，发送前可核对模型和套餐用量。",remote:true}
+      return {note:"在主窗口打开 ChatGPT 后，请输入要发送的文字。当前草稿不会自动带入，发送前可核对模型和套餐用量。",remote:true}
     }
     if(!text)return {note:"请先输入目标。"}
     if([...text].length>500)return {note:"目标超过 500 字，请点消息下方的笔缩短后再提交。"}
@@ -478,7 +478,7 @@ export function ProjectDesk({studio}:Props){
       <RailSplitter/>
       <main aria-label={pageTitle} className={settings?"show-settings":undefined}>
         {!sheet&&alert}
-        {settings?<SettingsPage appearance={appearance} back={()=>configure(undefined)} personal={settings==="personal"}
+        {settings?<SettingsPage appearance={appearance} openTasks={openPersonal} back={()=>configure(undefined)} personal={settings==="personal"}
           busy={busy} {...(snapshot?{
             modelsReady:snapshot.modelsReady,models:snapshot.modelPack,modelBusy:!!working,
             onModel:async(source:Parameters<typeof desktop.modelPack>[0])=>{

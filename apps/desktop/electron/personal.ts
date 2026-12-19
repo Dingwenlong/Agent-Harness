@@ -263,14 +263,6 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
   })
   const reset=()=>{generation++;loopConsent=undefined;text.close();channel?.close();channel=undefined;busy=false}
   handle("work-plan-run",async ()=>{throw Error(retiredTaskMessage)})
-  handle("personal-text-open",async()=>{
-    if(busy||text.owner()||!channel?.live()||!win.isFocused())return false
-    const doc=generation
-    // Closing this foreground surface also terminates the private session.
-    // The next open reconciles any durable attempt without resending it.
-    try{return await text.open(win)}
-    finally{if(doc===generation)reset()}
-  })
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
   win.once("closed",reset)

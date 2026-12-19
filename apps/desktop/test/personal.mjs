@@ -22,7 +22,7 @@ try{
   await button("深色").click()
   await button("个人模型").waitFor()
   assert.equal(await page.evaluate(()=>typeof window.personalText),"undefined")
-  assert.equal(await page.evaluate(()=>window.harness.openText()),false)
+  assert.equal(await page.evaluate(()=>typeof window.harness.openText),"undefined")
   for (const action of ["text.send","text.review","text.status","plan.callback","https://invalid.example","approve",{url:"bad"}]){
     const v=await page.evaluate(k=>window.harness.personal(k),action)
     assert.equal(v.notice,"ERR_INVALID_REQUEST")
@@ -45,7 +45,7 @@ try{
   await button("返回").click()
   const goal=page.getByLabel("任务目标")
   await goal.fill("本机草稿不可外发")
-  for(const value of [null,"send",{mode:"work",text:"must not pass"},{surface:"history",id:"x"},
+  for(const value of [null,"window","send",{mode:"work",text:"must not pass"},{surface:"history",id:"x"},
     {mode:"project",goal:"must not pass"},{surface:"project",sources:[]}]){
     assert.deepEqual(await page.evaluate(v=>window.harness.openWork(v),value),{status:"unavailable"})
   }
@@ -60,12 +60,15 @@ try{
   await button("ChatGPT").click()
   assert.equal(await goal.inputValue(),"本机草稿不可外发")
   await button("发送").click()
+  assert.ok(await page.locator(".workspace > .turn-page").evaluate(panel =>
+    getComputedStyle(panel).backgroundColor === getComputedStyle(panel.parentElement).backgroundColor
+  ))
   await button("打开 ChatGPT").click()
   await button("连接或配置模型").click()
   await page.locator('main[aria-label="设置"]').waitFor({state:"attached"})
   await pane.getByText(/自定义数据目录/).waitFor()
   assert.equal(await pane.getByRole("button",{name:"ChatGPT 文本任务"}).count(),0)
-  assert.equal(await page.evaluate(()=>window.harness.openText()),false)
+  assert.equal(await page.evaluate(()=>typeof window.harness.openText),"undefined")
   await button("关闭个人模型").click()
   await button("返回").click()
   assert.equal(await page.locator(".goal-message .goal-body").innerText(),"本机草稿不可外发")

@@ -34,7 +34,6 @@ const api: Desktop = {
   setCaptionTheme: async (theme,size) => {
     if (process.platform === "win32") await ipcRenderer.invoke("shell-caption-theme", {theme,size})
   },
-  openText: () => ipcRenderer.invoke("personal-text-open"),
   openWork: surface => ipcRenderer.invoke("personal-work-open",surface),
   loopStart: request => ipcRenderer.invoke("tool-loop-start",request),
   loopStatus: ref => ipcRenderer.invoke("tool-loop-status",ref),

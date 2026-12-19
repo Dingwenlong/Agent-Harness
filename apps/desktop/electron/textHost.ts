@@ -9,9 +9,11 @@ type Page = "text" | "review"
 const file = (name:Page) => join(__dirname, name+".html")
 export const captionHeight = 46
 
-// An embedded Work surface gets the same fresh, memory-only partition as a
-// standalone task. No draft, board, identity or path is supplied at startup.
-function isolated(name:Page,surface:WorkSurface|"window"="window",look?:WorkAppearance):WebPreferences{
+// Each task and its confirmation get separate, temporary sessions.
+// Only the task view receives its mode and appearance, never workspace data.
+function isolated(name:"review"):WebPreferences
+function isolated(name:"text",surface:WorkSurface,look?:WorkAppearance):WebPreferences
+function isolated(name:Page,surface?:WorkSurface,look?:WorkAppearance):WebPreferences{
   return {
     partition:"centaurus-"+randomUUID(),preload:join(__dirname,name+"Preload.cjs"),
     sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,
@@ -32,15 +34,14 @@ function protect(wc:WebContents,name:Page,close:()=>void){
   wc.once("did-finish-load",()=>wc.on("did-start-navigation",close))
 }
 
-function child(parent:BrowserWindow, name:Page) {
-  const review=name==="review"
+function confirmationWindow(parent:BrowserWindow) {
   const win=new BrowserWindow({
     parent,modal:true,show:false,autoHideMenuBar:true,
-    width:review?690:1050,height:review?735:760,minWidth:review?520:780,minHeight:540,
+    width:690,height:735,minWidth:520,minHeight:540,
     icon:join(__dirname,"centaurus.ico"),backgroundColor:"#faf9f7",
-    webPreferences:isolated(name)
+    webPreferences:isolated("review")
   })
-  protect(win.webContents,name,()=>{if(!win.isDestroyed())win.destroy()})
+  protect(win.webContents,"review",()=>{if(!win.isDestroyed())win.destroy()})
   return win
 }
 
@@ -51,7 +52,7 @@ function trusted(wc:WebContents, name:Page, e:IpcMainEvent|IpcMainInvokeEvent){
 
 export function confirmText(owner:BrowserWindow|undefined, details:unknown, live:()=>boolean):Promise<number>{
   if(!owner||owner.isDestroyed()||!owner.isVisible()||!live())return Promise.resolve(0)
-  const win=child(owner,"review")
+  const win=confirmationWindow(owner)
   return new Promise(resolve=>{
     let accepted=false
     // An embedded renderer can disappear while its native owner survives.
@@ -89,7 +90,7 @@ function allowed(method:string,p:any) {
     &&p.expected_config_revision>0&&typeof p.text==="string"&&Buffer.byteLength(p.text)<=16384
 }
 
-type Surface = {owner:BrowserWindow; contents:WebContents; embedded:boolean; mode:WorkSurface|"window"; close:()=>void}
+type Surface = {owner:BrowserWindow; contents:WebContents; mode:WorkSurface; close:()=>void}
 
 export function textHost(call:(win:BrowserWindow,method:string,p:object)=>Promise<unknown>){
   let current:Surface|undefined
@@ -97,34 +98,19 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object)=>Promis
     const view=current
     if(!view||view.owner.isDestroyed()||!trusted(view.contents,"text",e)||typeof method!=="string"||!allowed(method,p))
       return {error:"ERR_INVALID_REQUEST"}
-    if(!view.embedded&&["back","save","saveProject"].includes(method))return {error:"ERR_INVALID_REQUEST"}
     if(view.mode==="project"&&method==="save")return {error:"ERR_INVALID_REQUEST"}
     if(method==="send"&&(view.mode==="project"?!projectGoal(p.text):isProjectInput(p.text)))
       return {error:"ERR_INVALID_REQUEST"}
     if(["send","review","usage","save","saveProject","back"].includes(method)&&
-        (!view.owner.isVisible()||!view.owner.isFocused()||(view.embedded&&!view.contents.isFocused())))
+        (!view.owner.isVisible()||!view.owner.isFocused()||!view.contents.isFocused()))
       return {error:"ERR_POLICY_CHANGED"}
     if(method==="back"){view.close();return {}}
     return call(view.owner,method,p)
   })
 
-  function open(parent:BrowserWindow,mode:WorkSurface|"window"="window",look?:WorkAppearance){
-    if(current||parent.isDestroyed())return Promise.resolve(false)
-    if(mode==="window"){
-      const win=child(parent,"text")
-      const surface:Surface={owner:win,contents:win.webContents,embedded:false,mode,close:()=>{if(!win.isDestroyed())win.destroy()}}
-      current=surface
-      return new Promise<boolean>(resolve=>{
-        let loaded=false
-        win.once("closed",()=>{
-          if(current===surface)current=undefined
-          resolve(loaded)
-        })
-        void win.loadFile(file("text")).then(()=>{
-          if(!win.isDestroyed()){loaded=true;win.show()}
-        }).catch(surface.close)
-      })
-    }
+  function open(parent:BrowserWindow,mode:WorkSurface,look?:WorkAppearance){
+    if(current||parent.isDestroyed()||(mode!=="work"&&mode!=="history"&&mode!=="project"))
+      return Promise.resolve(false)
 
     // The parent is only the native owner for dialogs. Sender identity is
     // pinned to the child WebContents, never the parent BrowserWindow.
@@ -148,7 +134,7 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object)=>Promis
         if(!parent.isDestroyed()&&!parent.webContents.isDestroyed())parent.webContents.focus()
         resolve(attached)
       }
-      const surface={owner:parent,contents:wc,embedded:true,mode,close}
+      const surface={owner:parent,contents:wc,mode,close}
       current=surface
       parent.once("closed",close)
       wc.once("destroyed",close)

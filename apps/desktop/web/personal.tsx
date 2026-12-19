@@ -38,18 +38,30 @@ const messages:Record<string,string>={
   MODEL_SAVED:"已保存选择。打开文本任务后，核对本次内容再发送。",
 }
 
-export function PersonalSettings({initialOpen, disabled}:{initialOpen:boolean;disabled:boolean}){
+export type OpenTaskView=(mode:"work"|"history")=>Promise<unknown>
+
+export function PersonalSettings({initialOpen,disabled,openTasks}:{
+  initialOpen:boolean;disabled:boolean;openTasks:OpenTaskView
+}){
   const [opened,open]=useState(initialOpen)
   const [state,set]=useState<PersonalView>()
+  const [viewing,setViewing]=useState(false)
+  async function launch(mode:"work"|"history"){
+    if(disabled||viewing)return
+    // Release the settings dialog while the isolated view owns focus.
+    // If we return here, remount it to recheck the account and model.
+    setViewing(true)
+    try{await openTasks(mode)}finally{setViewing(false)}
+  }
   return <>
     <button className="outline" onClick={()=>open(true)} disabled={disabled} aria-haspopup="dialog" title="管理 ChatGPT 授权与模型选择">
       个人模型
     </button>
-    {opened&&createPortal(<PlanDialog state={state} update={set} dismiss={()=>open(false)}/>,document.body)}
+    {opened&&!viewing&&createPortal(<PlanDialog state={state} update={set} dismiss={()=>open(false)} launch={launch}/>,document.body)}
   </>
 }
 
-function PlanDialog({state,update,dismiss}:{state?:PersonalView;update:(v:PersonalView)=>void;dismiss:()=>void}){
+function PlanDialog({state,update,dismiss,launch}:{state?:PersonalView;update:(v:PersonalView)=>void;dismiss:()=>void;launch:OpenTaskView}){
   const ref=useRef<HTMLDialogElement>(null)
   const [pending,setPending]=useState<PersonalAction>()
   const busy=useRef(false)
@@ -83,15 +95,7 @@ function PlanDialog({state,update,dismiss}:{state?:PersonalView;update:(v:Person
     const timer=setInterval(()=>void perform("status"),900)
     return ()=>clearInterval(timer)
   },[waiting,fault,loading])
-  async function openText(){
-    if(busy.current)return
-    busy.current=true
-    let ok=false
-    try{ok=await window.harness.openText()}catch{}
-    finally{busy.current=false}
-    if(ok)await perform("status")
-    else error(true)
-  }
+  const canCompose=auth==="authorized"&&state?.configured===true
   async function close(){
     if(locked||busy.current)return
     if(waiting)await perform("cancel")
@@ -120,8 +124,8 @@ function PlanDialog({state,update,dismiss}:{state?:PersonalView;update:(v:Person
       {fault?<p role="alert">无法读取本机服务，请重试。</p>:!loading&&notice&&
         <p className="ct-plan-note" role="status">{messages[notice]??"请检查当前连接状态后重试。"}</p>}
       {!loading&&!fault&&!unavailable&&!waiting&&<div className="ct-plan-actions">
-        <button className={state?.configured?"ct-save":""} disabled={locked} onClick={openText}>
-          {auth==="authorized"&&state?.configured?"ChatGPT 文本任务":"查看本机文本记录"}</button>
+        <button className={canCompose?"ct-save":""} disabled={!!pending} onClick={()=>void launch(canCompose?"work":"history")}>
+          {canCompose?"ChatGPT 文本任务":"查看本机文本记录"}</button>
       </div>}
       <div className="ct-plan-actions">
         {loading?null:fault||unavailable?

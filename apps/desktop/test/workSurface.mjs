@@ -91,7 +91,7 @@ try {
             items.unshift({...record("c".repeat(32),"最新失败任务",null,3000),status:"failed",error:"ERR_STREAM_EOF"})
           }
         }
-        parent.loadURL("data:text/html,<title>Studio</title><textarea>local-only-draft</textarea>")
+        parent.loadURL("data:text/html,<title>Centaurus · 离线工作台测试</title><textarea style=display:none>local-only-draft</textarea>")
       })
     `
   }})
@@ -99,7 +99,7 @@ try {
     args:[scratch,"--user-data-dir="+profile,"--disable-gpu"],timeout:15000})
   const parent=await app.firstWindow()
   parent.setDefaultTimeout(8000)
-  await parent.locator("textarea").waitFor()
+  await parent.locator("textarea").waitFor({state:"attached"})
   assert.equal(await parent.evaluate(()=>typeof window.personalText),"undefined")
 
   async function until(test,description){
@@ -137,6 +137,7 @@ try {
     }),"isolated task document")
     await focus()
     await until(()=>view(()=>document.body.innerText.includes("example")),"initial status")
+    assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().length),1)
     assert.equal(await view(()=>window.personalText.surface),surface)
     assert.deepEqual(await view(()=>[document.documentElement.dataset.theme,document.documentElement.dataset.reading]),["dark","large"])
     assert.deepEqual(await view(()=>[typeof window.harness,typeof window.require,typeof window.process]),
@@ -177,6 +178,12 @@ try {
     field.dispatchEvent(new Event("input",{bubbles:true}))
     return field.value===text
   },name,value),name)
+  for(const invalid of [undefined,"window","bad"]){
+    assert.equal(await app.evaluate(({app},mode)=>{
+      const {parent,host}=app.fixture
+      return host.open(parent,mode)
+    },invalid),false)
+  }
   const first=await open("work")
   assert.equal(await view(()=>document.querySelector("textarea").value),"")
   assert.equal(await app.evaluate(({app})=>{

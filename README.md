@@ -4,7 +4,7 @@
 
 Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工具整理资料、检查代码，也可以让 ChatGPT 根据每一步的结果继续规划。**任务按项目（Space）组织，无需创建画布，最终成果由你验收。**
 
-**Windows x64 · v2.9.0-preview.13**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
+**Windows x64 · v2.9.0-preview.14**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
 
 ## 选择一种工作方式
 
@@ -24,7 +24,7 @@ Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工�
 
 ### 在本机整理清单
 
-已有 Windows 试用包时，保留完整目录并打开 `Centaurus.exe`。如果刚克隆仓库，请先[从源码启动](#从源码启动)。
+已有 Windows 试用包时，保留完整目录并打开 `Centaurus.exe`。如果刚克隆仓库，请先[从源码启动](#从源码启动)。 以下按统一首页说明。旧预览包的分步入口见文末对应版本记录。
 
 1. 在「新建任务」中不关联画布，保留自动选择模型。将以下四行一起粘贴到输入框。
 
@@ -38,9 +38,15 @@ Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工�
 3. 检查生成的 Markdown 清单。清单应保留 3 项，按首次出现的顺序排列。
 4. 任务此时为**待验收**。查看输入快照和执行证据，选择「验收通过」或「不采用」。之后可在「任务中心」重看结果或导出副本。
 
+### 在主窗口使用 ChatGPT
+
+在「设置 → 个人模型」授权并选好模型后，点「ChatGPT 文本任务」。文本任务、规划和历史记录都在 Centaurus 主窗口内打开。未连接账号或未选模型时，可点「查看本机文本记录」。打开任务页不会发送请求，也不会带入工作区草稿和附件。
+
+点「返回工作台」可回到设置，保存的回答或计划可在对应页面继续处理。发送前仍会单独弹出核对框，确认本次发送的内容。
+
 ### 用 ChatGPT 规划资料报告
 
-在「设置 → 个人模型」登录 ChatGPT，授权使用套餐额度并选择模型。回到个人项目，选择 ChatGPT 并发送目标。点「ChatGPT 规划」，单独核对准备发送的文字。
+在个人项目新建任务，不关联画布、不添加附件，从模型下拉选择 ChatGPT，输入「规划资料报告」并发送。在会话中点「ChatGPT 规划」，在主窗口的任务页输入实际目标。本地草稿不会自动带入。
 
 > 请把我选的文件整理成资料覆盖报告，统计输入规模。如果有重复正文，就合并并保留每份资料的来源。
 
@@ -71,7 +77,7 @@ npm run build
 npm start
 ```
 
-`npm start` 可体验本机任务。连接真实 ChatGPT 需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v29-search-p13/Centaurus.exe`。打包目录须尚不存在。此包未签名，不含本机模型。
+`npm start` 可体验本机任务。连接真实 ChatGPT 需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v29-text-p14/Centaurus.exe`。打包目录须尚不存在。此包未签名，不含本机模型。
 
 本机写作和模型复验需另行准备符合[模型清单](apps/desktop/models-win.json)的模型包并在项目中授权。内置查重、摘要和海报可独立使用。
 
@@ -107,11 +113,11 @@ python -B docs/v2/phase-1/check_provider_auth.py
 
 ## 文档导航
 
-**当前生效的架构基线是 [v2.8](docs/v2/architecture-current.md)**。[v2.9 候选设计](docs/v2/architecture-v2.9.md)中的部分能力已进入桌面预览。各项功能的实现进度和放行条件见[实施与验收矩阵](docs/v2/implementation-matrix.md)与[架构决策记录](docs/v2/architecture-decisions.md)。
+[v2.9 统一任务架构](docs/v2/architecture-v2.9.md)已采纳[十项核心决策](docs/v2/architecture-decisions.md#ad30-统一任务架构)，按[六阶段清单](docs/v2/v2.9/unification-plan.md)推进。工程执行仍遵循 [v2.8 封存边界](docs/v2/phase-2/BASELINE.md)。桌面预览实际支持的能力、验证范围和缺口见[当前架构](docs/v2/architecture-current.md)与[实施矩阵](docs/v2/implementation-matrix.md)。
 
 | 主题 | 阅读入口 |
 | --- | --- |
-| 项目、任务与画布 | [任务与项目契约](docs/v2/v2.9/task-space.md) · [无画布验收场景](docs/v2/v2.9/acceptance.md#项目与任务) · [个人模型](docs/v2/v2.9/personal-models.md) |
+| 项目、会话、任务、画布与成果 | [核心对象与任务契约](docs/v2/v2.9/task-space.md) · [统一任务验收场景](docs/v2/v2.9/acceptance.md#项目与任务) · [个人模型](docs/v2/v2.9/personal-models.md) |
 | 执行与验收 | [角色分工](docs/v2/phase-1/task.md) · [执行与恢复](docs/v2/phase-1/execution.md) · [任务模式](docs/v2/phase-1/task-modes.md) · [经验治理](docs/v2/phase-1/learning.md) |
 | 账号与模型 | [工作区身份](docs/v2/phase-1/identity.md) · [模型授权与计费](docs/v2/phase-1/provider-auth.md) · [路由规则](docs/v2/phase-1/gateway.md) |
 | 接口与存储 | [Phase 1 契约](docs/v2/phase-1/README.md) · [Port 与 DTO](docs/v2/phase-1/ports.md) · [Rust 签名](docs/v2/phase-1/contracts.rs) · [事务契约](docs/v2/phase-1/storage.md) · [SQLite DDL](docs/v2/phase-1/schema.sql) |
@@ -137,6 +143,7 @@ python -B docs/v2/phase-1/check_provider_auth.py
 
 | 版本 | 主要变化 |
 | --- | --- |
+| [v2.9.0-preview.14](#在主窗口使用-chatgpt) | 将设置页的 ChatGPT 文本任务和本机记录统一到主窗口，保留独立发送确认 |
 | [v2.9.0-preview.13](docs/v2/v2.9/workspace-search-preview.md) | 在顶部按名称或路径查找任务、资料、输入快照、成果和已授权文件 |
 | [v2.9.0-preview.12](docs/v2/v2.9/chatgpt-loop-preview.md) | ChatGPT 根据每轮工具反馈决定下一步，提交成果供用户验收 |
 | [v2.9.0-preview.11](docs/v2/v2.9/tool-discovery-preview.md) | 画布工具发现、清单统计和覆盖缺口返工 |

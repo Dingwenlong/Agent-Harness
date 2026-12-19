@@ -62,7 +62,7 @@ function Running({plan,replace}:{plan:PlanRow;replace:(text:string)=>Promise<voi
         if(!await api.holdLoop({id,space},paused))throw Error("当前步骤无法暂停，请等待状态更新。")
         setEditing(paused)
       }} apply={replace}/>
-    {editing&&<p className="ct-note">提交修改会停止旧计划。新目标需要在独立窗口中重新规划和授权，已发送的请求仍可能消耗额度。</p>}
+    {editing&&<p className="ct-note">提交修改会停止旧计划。新目标需要在 ChatGPT 任务页重新规划和授权，已发送的请求仍可能消耗额度。</p>}
     <div className="project-plan-body">
       {state.facts.map(f=><div className="row project-fact" key={f.action}>
         <CheckCircle2 size={16}/><strong>{projectTools[f.action]}</strong><span className="grow"/>

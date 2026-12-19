@@ -1,7 +1,7 @@
 import React, { useState } from "react"
 import { ArrowLeft, BrainCircuit, HardDrive } from "lucide-react"
 import type { ModelPack, ModelSource } from "../shared"
-import { PersonalSettings } from "./personal"
+import { PersonalSettings, type OpenTaskView } from "./personal"
 import "./settings.css"
 import { AppearancePanel, type useAppearance } from "./appearancePanel"
 
@@ -9,6 +9,7 @@ type Props = {
   appearance: ReturnType<typeof useAppearance>
   back: () => void
   personal: boolean
+  openTasks: OpenTaskView
   busy: boolean
 } & ({
   openStudio:()=>void
@@ -24,7 +25,7 @@ type Props = {
   onModel: (source: ModelSource | "import") => Promise<boolean>
 })
 
-export function SettingsPage({appearance, back, personal, modelsReady, models, busy, modelBusy, onModel, openStudio}:Props) {
+export function SettingsPage({appearance, back, personal, openTasks, modelsReady, models, busy, modelBusy, onModel, openStudio}:Props) {
   const [action, setAction] = useState<ModelSource | "import">()
   async function choose(source: ModelSource | "import") {
     if (!onModel || action || busy || modelBusy) return
@@ -52,8 +53,8 @@ export function SettingsPage({appearance, back, personal, modelsReady, models, b
       <h2>模型选择</h2>
       <div className="settings-row setting-model">
         <BrainCircuit/>
-        <div><h3>ChatGPT</h3><p>使用套餐额度处理独立文本任务。画布内容和附件留在本机。</p></div>
-        <PersonalSettings initialOpen={personal} disabled={busy}/>
+        <div><h3>ChatGPT</h3><p>在主窗口中使用套餐额度处理文本任务。画布内容和附件留在本机。</p></div>
+        <PersonalSettings initialOpen={personal} disabled={busy} openTasks={openTasks}/>
       </div>
       <div className="settings-row setting-model">
         <HardDrive/>

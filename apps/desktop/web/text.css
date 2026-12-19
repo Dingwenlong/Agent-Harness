@@ -17,7 +17,6 @@ p,small,.usage,.privacy{color:var(--muted)}
 small,.usage,.privacy{display:block;font-size:12px}
 nav,main{min-height:0;display:flex;flex-direction:column}
 nav{padding:22px 14px 16px;background:var(--soft);border-right:1px solid var(--line);min-width:0}
-nav strong{font-size:20px;letter-spacing:-.7px;padding:0 10px 22px}
 nav .back{align-self:flex-start;font-weight:600;margin:-6px 0 14px;padding-inline:10px}
 nav .back::before{content:"";display:inline-block;width:6px;height:6px;border:solid currentColor;border-width:0 0 1.5px 1.5px;transform:translateY(-1px) rotate(45deg);margin-right:8px}
 nav .new{background:var(--paper);border:1px solid var(--line);font-weight:600;margin-bottom:25px}
@@ -115,7 +114,7 @@ main>footer button{background:var(--soft);white-space:nowrap}
 @media(max-width:500px){
   #root{display:flex;flex-direction:column}
   nav{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;flex:none;padding:8px 12px;border:0;border-bottom:1px solid var(--line)}
-  nav strong,nav .back,nav .new{margin:0;padding-block:5px}
+  nav .back,nav .new{margin:0;padding-block:5px}
   nav section{display:flex;gap:4px;grid-column:1/-1;margin:0;max-height:66px}
   nav section button{flex:none;width:155px;padding-block:4px;margin:0}
   nav>small{display:none}

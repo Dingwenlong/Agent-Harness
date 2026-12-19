@@ -1,16 +1,16 @@
 {
   "name": "agent-harness-desktop",
-  "version": "2.9.0-preview.13",
+  "version": "2.9.0-preview.14",
   "private": true,
   "description": "Centaurus local workspace",
   "main": "dist/main.cjs",
   "scripts": {
     "build": "tsc --noEmit && node build.mjs",
     "start": "electron .",
-    "test": "node test/searchIndex.mjs && node test/symbols.mjs && node test/indexWorker.mjs && node test/compileProject.mjs && node test/verify.mjs && node test/workspace.mjs && node test/modes.mjs && node test/plugins.mjs && node test/progress.mjs && node test/indexIdle.mjs && node test/portable.mjs && node test/centaurus.mjs && node test/text.mjs && node test/workSurface.mjs && node test/workCopy.mjs && node test/projectTasks.mjs && node test/projectPlan.mjs && node test/projectPlanFlow.mjs && node test/projectRouting.mjs && node test/outcomes.mjs && node test/projections.mjs && node test/projectTransition.mjs",
+    "test": "node test/searchIndex.mjs && node test/symbols.mjs && node test/indexWorker.mjs && node test/compileProject.mjs && node test/verify.mjs && node test/workspace.mjs && node test/modes.mjs && node test/plugins.mjs && node test/progress.mjs && node test/indexIdle.mjs && node test/portable.mjs && node test/centaurus.mjs && node test/text.mjs && node test/workSurface.mjs && node test/personalSurface.mjs && node test/workCopy.mjs && node test/projectTasks.mjs && node test/projectPlan.mjs && node test/projectPlanFlow.mjs && node test/projectRouting.mjs && node test/outcomes.mjs && node test/projections.mjs && node test/projectTransition.mjs",
     "test:legacy": "node test/legacySuite.mjs",
     "package:win": "node package-win.mjs",
-    "package:personal": "node package-win.mjs ../../target/desktop-v29-search-p13 ../../target/release/agent-daemon.exe --lite --personal-local"
+    "package:personal": "node package-win.mjs ../../target/desktop-v29-text-p14 ../../target/release/agent-daemon.exe --lite --personal-local"
   },
   "dependencies": {
     "lucide-react": "0.562.0",

@@ -23,6 +23,7 @@ import type {
   Asset,
   Snapshot,
   IndexInfo,
+  WorkExit,
 } from "../shared"
 import { RunDetails, isActive, stage } from "./writing"
 import "./style.css"
@@ -134,16 +135,18 @@ function Studio({entry,leave,appearance,projects}:{
     return res
   }
   const msg = useCallback((e: unknown) => notify(errText(e)), [])
+  function revealSaved(snapshot:Snapshot,result:Extract<WorkExit,{status:"closed"}>){
+    const asset=snapshot.assets.find(a=>a.id===result.asset&&a.origin==="import"&&a.mime==="text/plain")
+    if(!asset){notify("请到资料空间核对已保存的副本。");return}
+    setSavedCopy(asset.id)
+    show(asset)
+  }
   useEffect(() => {
     commit({ op: "state" }).then(snapshot=>{
       if(entry.create)openDialog("new")
       if(entry.atomId)focusKnowledge({id:entry.atomId})
       if(entry.assetId)show(snapshot.assets.find(a=>a.id===entry.assetId))
-      if(!entry.saved?.asset)return
-      const asset=snapshot.assets.find(a=>a.id===entry.saved!.asset&&a.origin==="import"&&a.mime==="text/plain")
-      if(!asset)return
-      setSavedCopy(asset.id)
-      show(asset)
+      if(entry.saved?.asset!==undefined)revealSaved(snapshot,entry.saved)
     }).catch(msg)
   }, [])
   useEffect(() => {
@@ -517,6 +520,21 @@ function Studio({entry,leave,appearance,projects}:{
     await disconnectFolders()
     leave(page,goal,boardId,ids)
   }
+  const openPersonal=(mode:"work"|"history")=>safely(async()=>{
+    const result=await api.openWork(mode)
+    if(result.status==="setup")return
+    if(result.status!=="closed"){notify("暂时无法打开 ChatGPT 任务，请重试。");return}
+    if(result.projectPlan){
+      if(working){notify("计划已保存，本机任务结束后可在任务中心查看。");return}
+      await disconnectFolders()
+      projects.open({kind:"plan",id:result.projectPlan})
+    }else if(result.asset!==undefined){
+      const fresh=await commit({op:"state"})
+      search("");filterBy("全部")
+      go("library")
+      revealSaved(fresh,result)
+    }
+  })
   function openHit(hit:SearchHit) {
     if (busy) return
     setSearching(false)
@@ -570,7 +588,7 @@ function Studio({entry,leave,appearance,projects}:{
       </nav>
       <RailSplitter/>
       <main aria-label={labels[currentPage]} className={settings ? "show-settings" : undefined} inert={modalOpen}>
-        {settings && <SettingsPage appearance={appearance} personal={settings==="personal"}
+        {settings && <SettingsPage appearance={appearance} openTasks={openPersonal} personal={settings==="personal"}
           busy={busy} back={()=>setSettings(undefined)}
           modelsReady={state.modelsReady}
           models={state.modelPack}
