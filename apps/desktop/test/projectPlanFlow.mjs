@@ -54,7 +54,7 @@ function attach(win,file,valid,textOwner,confirmLoop) {
   let authorized=false, turn=0, pending
   return {open:async()=>{},close:()=>{if(active)trace.closed++; active=false},live,
     act:async()=>({auth_state:"authorized",configured:true,config_revision:2}),
-    rpc:async(method,p={})=>{
+    rpc:async(method,p={},permit)=>{
       trace.calls.push({method,p:structuredClone(p)})
       if(method==="text.loop_open"){
         if(!scenario.steps||authorized||p.origin!==trace.sent[0].id.repeat(2))throw "ERR_INVALID_REQUEST"
@@ -93,7 +93,7 @@ function attach(win,file,valid,textOwner,confirmLoop) {
         if(p.text!==expected||p.expected_config_revision!==state.config||items.length)throw "ERR_INVALID_REQUEST"
         const consent=await confirmText(textOwner(),{account:state.account,model:state.model,
           text:p.text,instructions:"只返回文本",seconds:120,maxBytes:65536},live)
-        if(!consent)throw "ERR_PLAN_CANCELLED"
+        if(!consent||!permit||!await permit())throw "ERR_PLAN_CANCELLED"
         trace.sent.push(p)
         items.push({id:p.id,text:p.text,answer:scenario.answer,created_at_ms:1000,
           model:state.model,account:state.account,status:"completed",outcome:"pending",input:3,output:5,total:8})
@@ -238,6 +238,14 @@ async function plan({app,page,home,click,trace,list,allow},scenario,checkCancel=
   const disclosed=await view(()=>document.querySelector(".compose .plan-raw pre").textContent)
   assert(disclosed.startsWith("Centaurus Project Plan v1\n")&&disclosed.endsWith(scenario.goal))
   assert(![localDraft,contents,basename(material)].some(value=>disclosed.includes(value)))
+  if(scenario.noModel){
+    const error=await view(async text=>(await window.personalText.request("send",{
+      id:crypto.randomUUID().replaceAll("-",""),text,expected_config_revision:2
+    })).error,disclosed)
+    assert.equal(error,"ERR_PROJECT_RULE")
+    assert.equal((await trace()).calls.some(c=>c.method==="text.send"),false)
+    return
+  }
   async function send(accept){
     const next=app.waitForEvent("window",{timeout:10000})
     await press("核对并发送")
@@ -520,6 +528,16 @@ try{
     verifyFeedback(history,revised,1)
     assert.equal(history.calls.filter(c=>c.method==="text.stop").length,1)
     assert(!JSON.stringify(history).includes(next))
+  })
+  await session(report,async ctx=>{
+    await ctx.allow("保存规则")
+    await ctx.page.evaluate(async()=>{
+      const api=window.harness.projects
+      const {home:space}=await api.list()
+      const {revision,settings}=await api.profile({space,action:"get"})
+      await api.profile({space,revision,action:"set",settings:{...settings,no_model:true}})
+    })
+    await plan(ctx,{...report,noModel:true})
   })
   console.log("Offline project planning, bounded feedback, stop, restart, report, checklist, review and replay passed")
 }finally{

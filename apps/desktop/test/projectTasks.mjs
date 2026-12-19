@@ -146,6 +146,10 @@ try {
     await page.getByLabel("项目名称", { exact: true }).waitFor({ state: "hidden" })
     const project = (await list()).spaces.find(s => s.name === "商城")
     assert.ok(project && project.id !== initial.home)
+    await click("选择画布")
+    await page.getByText("画布仅支持个人项目",{exact:true}).waitFor()
+    assert.equal(await page.getByRole("button",{name:"启用画布",exact:true}).count(),0)
+    await click("选择画布")
     await assert.rejects(detail({ space: project.id, id: work.id }))
     // A real selection is only valid in its original project and mode.
     const refs = await page.evaluate(space => window.harness.projects.select(space,"patch"),initial.home)

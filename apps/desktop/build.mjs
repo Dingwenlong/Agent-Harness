@@ -1,9 +1,20 @@
 import { build } from "esbuild"
+import { createHash } from "node:crypto"
 import { copyFile, readFile, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 
 const require = createRequire(import.meta.url)
+const { version } = require("./package.json")
+if (require("./package-lock.json").version !== version || require("./package-lock.json").packages[""].version !== version)
+  throw Error("Desktop manifest and lockfile versions disagree")
+const daemon = await readFile("../../target/release/agent-daemon.exe").catch(error => {
+  if (error.code !== "ENOENT") throw error
+})
+const info = { version, protocol: "task_space_v1", schema: 4,
+  daemonSha256: daemon ? createHash("sha256").update(daemon).digest("hex") : null }
+const label = "Centaurus " + version + " · " + info.protocol + " · CTSK " + info.schema +
+  (info.daemonSha256 ? " · " + info.daemonSha256.slice(0, 12) : " · 开发构建")
 
 for (const name of ["main", "preload", "textPreload", "reviewPreload", "indexWorker", "verify"]) {
   await build({
@@ -25,7 +36,7 @@ await build({
   target: "chrome136",
   loader: { ".svg": "dataurl" },
   outfile: "dist/app.js",
-  define: { "process.env.NODE_ENV": '"production"' },
+  define: { "process.env.NODE_ENV": '"production"', __BUILD_LABEL__: JSON.stringify(label) },
 })
 await build({
   entryPoints:["web/text.tsx"],bundle:true,minify:true,target:"chrome136",
@@ -50,3 +61,4 @@ async function include(name) {
 await include("lib.es2022.d.ts")
 await writeFile("dist/ecma.json", JSON.stringify(libs))
 await copyFile(require.resolve("@jitl/quickjs-wasmfile-release-sync/wasm"), "dist/emscripten-module.wasm")
+await writeFile("dist/build-info.json", JSON.stringify(info) + "\n")

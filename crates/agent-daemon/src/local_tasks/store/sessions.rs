@@ -210,6 +210,24 @@ pub(super) fn completed(db: &Connection, owner: &str, d: &Draft) -> Result<()> {
     Ok(())
 }
 
+// Headers may retain a title from an earlier version even after an edit.
+// Keep pagination stable but never disclose the cached labels of a restricted thread.
+pub(super) fn check_labels(db: &Connection, owner: &str, space: &str, id: &str) -> Result<()> {
+    let mut query = db
+        .prepare(
+            "SELECT DISTINCT bound_task FROM linked_turns
+         WHERE owner_id=? AND space_id=? AND session_id=? AND bound_task IS NOT NULL",
+        )
+        .map_err(db_error)?;
+    let tasks = query
+        .query_map([owner, space, id], |r| r.get::<_, String>(0))
+        .map_err(db_error)?;
+    for task in tasks {
+        outcomes::readable(db, owner, space, &task.map_err(db_error)?)?;
+    }
+    Ok(())
+}
+
 const PAGE: usize = 20;
 impl Store {
     pub(in crate::local_tasks) fn sessions(
@@ -241,9 +259,15 @@ impl Store {
         while let Some(r) = rows.next().map_err(db_error)? {
             let val = |n| r.get::<_, String>(n).map_err(db_error);
             let num = |n| r.get::<_, i64>(n).map_err(db_error);
+            let (space, id) = (val(0)?, val(1)?);
+            let (title, summary) = if check_labels(&db, &self.owner, &space, &id).is_ok() {
+                (val(3)?, val(4)?)
+            } else {
+                ("受限会话".to_string(), String::new())
+            };
             entries.push(
-                json!({"space":val(0)?,"id":val(1)?,"generation":num(2)?,"title":val(3)?,
-                "summary":val(4)?,"first":num(5)?==1,"draft":num(7)?==1}),
+                json!({"space":space,"id":id,"generation":num(2)?,"title":title,
+                "summary":summary,"first":num(5)?==1,"draft":num(7)?==1}),
             );
             if entries.len() == PAGE {
                 cursor = Some(num(6)?);
@@ -327,15 +351,16 @@ impl Store {
             let position: i64 = r.get(0).map_err(db_error)?;
             let version: i64 = r.get(1).map_err(db_error)?;
             let task: Option<String> = r.get(5).map_err(db_error)?;
-            let mut refs: Value = serde_json::from_str(&val(4)?).map_err(|_| DENIED)?;
-            if let Some(key) = &task {
-                if refs.as_array().is_some_and(|items| !items.is_empty())
-                    && outcomes::readable(&db, &self.owner, space, key).is_err()
-                {
-                    refs = json!([]);
-                }
+            if task
+                .as_ref()
+                .is_some_and(|key| outcomes::readable(&db, &self.owner, space, key).is_err())
+            {
+                turns.push(json!({"position":position,"version":version,"goal":"内容已受限",
+                    "response":"来源访问权限已失效。","refs":[],"task":null,"linked":false,"restricted":true}));
+            } else {
+                let refs: Value = serde_json::from_str(&val(4)?).map_err(|_| DENIED)?;
+                turns.push(json!({"position":position,"version":version,"goal":val(2)?,"response":val(3)?,"refs":refs,"task":task,"linked":r.get::<_,bool>(6).map_err(db_error)?}));
             }
-            turns.push(json!({"position":position,"version":version,"goal":val(2)?,"response":val(3)?,"refs":refs,"task":task,"linked":r.get::<_,bool>(6).map_err(db_error)?}));
             if turns.len() == PAGE {
                 cursor = Some(position);
             }
@@ -440,6 +465,19 @@ impl Store {
         if let Some(m) = &input.message {
             if (m.edit && pos == 0) || (m.separate && !m.edit) {
                 return Err(STALE);
+            }
+            if m.edit {
+                let task: Option<String> = db
+                    .query_row(
+                        "SELECT bound_task FROM linked_turns WHERE owner_id=? AND space_id=?
+                     AND session_id=? AND position=? AND version=?",
+                        params![owner, space, id, pos, version],
+                        |r| r.get(0),
+                    )
+                    .map_err(db_error)?;
+                if let Some(key) = task {
+                    outcomes::readable(&db, owner, space, &key)?;
+                }
             }
             if m.edit && db.query_row("SELECT EXISTS(SELECT 1 FROM linked_turns l JOIN tasks t
                 ON t.owner_id=l.owner_id AND t.space_id=l.space_id AND t.task_id=l.bound_task

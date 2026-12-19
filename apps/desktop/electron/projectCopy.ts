@@ -8,6 +8,7 @@ export type PlanCopy = {origin:string; goal:string; answer:string}
 export type ProjectBridge = {
   bindLoop:(channel:LoopChannel)=>void
   home:()=>Promise<string>
+  planningPermit:()=>Promise<string>
   save:(home:string,plan:PlanCopy,live:()=>boolean)=>Promise<PlanRow>
 }
 const stale="ERR_POLICY_CHANGED"

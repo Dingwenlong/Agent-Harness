@@ -96,7 +96,7 @@ async function packageBinary() {
 function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>BrowserWindow|undefined,confirmLoop:ConfirmLoop){
   const child=spawn(file,["personal"],{windowsHide:true,shell:false,stdio:["pipe","pipe","ignore"]})
   let closed=false, opening=true, prompting=false
-  let pending:{id:string, resolve:(v:any)=>void, reject:(why:string)=>void}|undefined
+  let pending:{id:string, resolve:(v:any)=>void, reject:(why:string)=>void,permit?:()=>Promise<boolean>}|undefined
   let notice:string|undefined,flow:string|undefined
   const live=()=>!closed&&valid()&&!win.isDestroyed()
   const write=(value:unknown)=>{
@@ -132,7 +132,11 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
         const decision=m.kind==="loop" ? confirmLoop(m.details) :
           m.kind==="send" ? confirmText(textOwner(),m.details,live) : prompt(win,m.kind,m.details,live)
         decision
-          .then(choice=>{if(live())write({challenge:m.challenge,choice})})
+          .then(async choice=>{
+            const request=pending
+            if(m.kind==="send"&&choice===1&&request?.permit&&!await request.permit())choice=0
+            if(live()&&pending===request)write({challenge:m.challenge,choice})
+          })
           .catch(close).finally(()=>{prompting=false})
       }else if(m.notice){
         notice=safe(m.notice)
@@ -146,11 +150,11 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
       }
     }catch{close()}
   })
-  async function rpc(method:string,params:object={}):Promise<any>{
+  async function rpc(method:string,params:object={},permit?:()=>Promise<boolean>):Promise<any>{
     if(pending||!live()) throw stopped
     return new Promise((resolve,reject)=>{
       const id=randomUUID()
-      pending={id,resolve,reject}
+      pending={id,resolve,reject,permit}
       timer=setTimeout(close,300_000)
       write({request_id:id,method,params})
     })
@@ -254,8 +258,16 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
         return {}
       }
       if(method==="send"&&isProjectInput((p as {text:string}).text)){
-        await projects.home()
+        const permit=await projects.planningPermit()
         if(doc!==generation||!channel?.live()||text.owner()!==owner||!owner.isFocused())throw "ERR_POLICY_CHANGED"
+        let changed=false
+        try{
+          return await channel.rpc("text.send",p,async()=>{
+            const current=await projects.planningPermit().catch(()=>undefined)
+            changed=current!==permit||doc!==generation||text.owner()!==owner
+            return !changed
+          })
+        }catch(error){throw changed?"ERR_POLICY_CHANGED":error}
       }
       return await channel.rpc("text."+method,p)
     }catch(e){return {error:channel?.live()?safe(e):"ERR_SERVICE_CLOSED"}}

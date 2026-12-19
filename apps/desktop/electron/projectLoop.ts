@@ -96,6 +96,9 @@ export class ProjectLoop {
       return 1
     }
     try{
+      const permit=()=>send<string>({op:"plan.permission"})
+      const initialPermit=await permit()
+      ensure(typeof initialPermit==="string"&&/^[0-9a-f]{64}$/.test(initialPermit))
       const source=await send<{origin:string;hash:string}>({op:"loop.source",...ref})
       ensure(source.hash===plan.hash&&/^[0-9a-f]{64}$/.test(source.origin))
       check()
@@ -104,6 +107,8 @@ export class ProjectLoop {
         const grant=await rpc("text.loop_open",{origin:source.origin,hash:source.hash})
         ensure(grant?.ready===true&&approved)
         await resume()
+        ensure(await permit()===initialPermit)
+        check()
         const initial=await send<Menu>({op:"loop.start",...ref,sources})
         started=true
         claimed()
@@ -112,7 +117,12 @@ export class ProjectLoop {
           await resume()
           this.view={stage:"planning",facts:current.facts}
           await send({op:"loop.mark",...ref,stage:"request",step})
-          await resume()
+          // A pause after journalling may outlive the original policy.
+          while(this.editing||!foreground()){
+            await resume()
+            ensure(await permit()===initialPermit)
+          }
+          check()
           const call=await rpc("text.loop_step",current)
           ensure(call?.status==="running"&&/^[0-9a-f]{32}$/.test(call.id))
           let result

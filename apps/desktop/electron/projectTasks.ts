@@ -464,6 +464,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
         "ERR_IDEMPOTENCY_CONFLICT")
       return saved
     }
+    requireValid(!d.canvas||state.home===d.space,"ERR_SCOPE_INVALID")
     const selectedView=d.canvas?await ext.selected(d.space,d.session,value.ticket,d.canvas,v):undefined
     if(selectedView===null)return null
     const sources=[...selectedView?.sources??[],...files]
@@ -526,6 +527,16 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   // window can initiate a copy. It cannot supply a project or task key.
   return {
     bindLoop:channel=>{requireValid(!loopChannel);loopChannel=channel},
+    planningPermit:async()=>{
+      try{
+        requireValid(!busy,"ERR_APPROVAL_STALE")
+        const permit=await send<string>({op:"plan.permission"})
+        requireValid(!busy&&typeof permit==="string"&&/^[a-f0-9]{64}$/.test(permit))
+        return permit
+      }catch(error){
+        throw error instanceof Error&&error.message==="ERR_PROJECT_RULE"?"ERR_PROJECT_RULE":"ERR_POLICY_CHANGED"
+      }
+    },
     home:async()=>{
       requireValid(!busy,"ERR_APPROVAL_STALE")
       return (await list()).home

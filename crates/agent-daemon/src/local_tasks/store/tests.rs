@@ -968,6 +968,25 @@ fn enqueue(db: &mut Store, n: usize) -> (Draft, Value) {
 }
 
 #[test]
+fn planning_permit_checks_policy_and_detects_disable_then_reenable() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let space = home(&db.db, OWNER).unwrap();
+    let initial = db.planning_permit().unwrap();
+    assert_eq!(db.planning_permit().unwrap(), initial);
+    for (revision, disabled) in [(1, true), (2, false)] {
+        db.context(json!({"action":"set","space":space,"revision":revision,
+            "settings":{"no_model":disabled,"skill":false,"inspector":false,
+                "model":"off","required":""}}))
+            .unwrap();
+        if disabled {
+            assert_eq!(db.planning_permit(), Err("ERR_PROJECT_RULE"));
+        }
+    }
+    assert_ne!(db.planning_permit().unwrap(), initial);
+}
+
+#[test]
 fn profile_change_fences_queued_and_unjournalled_execution() {
     let path = Temp::new();
     let mut db = Store::open(&path.0, OWNER, true).unwrap();

@@ -57,7 +57,7 @@ struct Request {
     revision: Option<i64>,
     settings: Option<Profile>,
 }
-fn profile(db: &Connection, owner: &str, space: &str) -> Result<(i64, Profile)> {
+pub(super) fn profile(db: &Connection, owner: &str, space: &str) -> Result<(i64, Profile)> {
     let (revision, raw): (i64, Option<String>) = db
         .query_row(
             "SELECT coalesce(p.revision,1),p.policy FROM local_spaces s LEFT JOIN task_profiles p

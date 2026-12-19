@@ -4,7 +4,7 @@
 
 Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工具整理资料、检查代码，也可以让 ChatGPT 根据每一步的结果继续规划。**任务按项目（Space）组织，无需创建画布，最终成果由你验收。**
 
-**Windows x64 · v2.9.0-preview.14**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
+**Windows x64 · v2.9.0-preview.15**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
 
 ## 选择一种工作方式
 
@@ -77,7 +77,7 @@ npm run build
 npm start
 ```
 
-`npm start` 可体验本机任务。连接真实 ChatGPT 需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v29-text-p14/Centaurus.exe`。打包目录须尚不存在。此包未签名，不含本机模型。
+`npm start` 可体验本机任务。连接真实 ChatGPT 需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v29-text-p15/Centaurus.exe`。打包目录须尚不存在。此包未签名，不含本机模型。
 
 本机写作和模型复验需另行准备符合[模型清单](apps/desktop/models-win.json)的模型包并在项目中授权。内置查重、摘要和海报可独立使用。
 
@@ -143,6 +143,7 @@ python -B docs/v2/phase-1/check_provider_auth.py
 
 | 版本 | 主要变化 |
 | --- | --- |
+| v2.9.0-preview.15 | 项目规划遵守模型限制，按会话隔离画布草稿，撤权后隐藏派生标题。设置页显示版本、协议、项目库版本和后端指纹 |
 | [v2.9.0-preview.14](#在主窗口使用-chatgpt) | 将设置页的 ChatGPT 文本任务和本机记录统一到主窗口，保留独立发送确认 |
 | [v2.9.0-preview.13](docs/v2/v2.9/workspace-search-preview.md) | 在顶部按名称或路径查找任务、资料、输入快照、成果和已授权文件 |
 | [v2.9.0-preview.12](docs/v2/v2.9/chatgpt-loop-preview.md) | ChatGPT 根据每轮工具反馈决定下一步，提交成果供用户验收 |

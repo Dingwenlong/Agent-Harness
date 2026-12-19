@@ -38,6 +38,7 @@ impl View<'_> {
         let (db, owner, space) = (self.db, self.owner, self.space);
         match reference {
             Reference::Session { id } if valid_id(id) => {
+                sessions::check_labels(db, owner, space, id)?;
                 let (title,generation,archived):(String,i64,bool)=db.query_row(
                     "SELECT title,generation,archived FROM visible_sessions WHERE owner_id=? AND space_id=? AND session_id=?",
                     [owner,space,id], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))

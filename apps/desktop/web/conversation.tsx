@@ -7,7 +7,7 @@ import "./conversation.css"
 export type Route="auto"|"local"|"chatgpt"
 export type RequestDraft={
   goal:string; ids:number[]; sources:ProjectSource[]; sourceKind?:LocalAction; model:Route
-  ticket?:string; sent?:string; previous?:string[]
+  ticket?:string; sent?:string
 }
 export const fresh=():RequestDraft=>({goal:"",ids:[],sources:[],model:"auto"})
 export type Intent=LocalAction|"write"|"code"|"brief"|"index"|"clarify"
@@ -101,9 +101,9 @@ export function GoalBubble({text,busy,pause,apply,separate}:EditProps){
   </div>
 }
 const routes={auto:"自动选模型",local:"本机模型",chatgpt:"ChatGPT"}
-export function Composer({draft,change,send,board,boards,choose,load,initialize,add,files,busy,project,openProject}:{
+export function Composer({draft,change,send,board,boards,canvasAllowed,choose,load,initialize,add,files,busy,project,openProject}:{
   draft:RequestDraft; change:(d:RequestDraft)=>void;send:(goal:string)=>void
-  board?:Board;boards:Board[];choose:(id?:number)=>void;load:()=>Promise<void>;initialize:()=>void;add:()=>void
+  board?:Board;boards:Board[];canvasAllowed:boolean;choose:(id?:number)=>void;load:()=>Promise<void>;initialize:()=>void;add:()=>void
   files:string[];busy:boolean;project:string;openProject:()=>void
 }){
   const [menu,toggle]=useState<"boards"|"models">()
@@ -139,8 +139,9 @@ export function Composer({draft,change,send,board,boards,choose,load,initialize,
         {menu==="boards"&&<div className="choice-menu">
           <button aria-pressed={!board} onClick={()=>{close();choose()}}>不关联画布<span className="grow"/>{!board&&<Check size={15}/>}</button>
           <button aria-label="选择项目" onClick={()=>{close();openProject()}} className="project-choose"><span className="ct-cut">项目 · {project}</span><ChevronDown size={13}/></button>
-          {!boards.length&&<button onClick={()=>{close();initialize()}}><Plus size={15}/>启用画布</button>}
-          {boards.map(b=><button key={b.id} aria-pressed={board?.id===b.id} onClick={()=>{close();choose(b.id)}}>
+          {!canvasAllowed&&<small>画布仅支持个人项目</small>}
+          {canvasAllowed&&!boards.length&&<button onClick={()=>{close();initialize()}}><Plus size={15}/>启用画布</button>}
+          {canvasAllowed&&boards.map(b=><button key={b.id} aria-pressed={board?.id===b.id} onClick={()=>{close();choose(b.id)}}>
             <span className="ct-cut">{b.name}</span><span className="grow"/>{board?.id===b.id&&<Check size={15}/>}</button>)}
         </div>}
       </div>}

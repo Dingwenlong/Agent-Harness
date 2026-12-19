@@ -737,9 +737,26 @@ fn accepted_handoff_in_both_directions_tracks_live_permission_of_each_version() 
     assert!(db.detail(&space(), &canvas.id).is_err());
     assert!(db.detail(&space(), &direct.id).is_err());
     assert_eq!(sync(&mut db, 1, 1)["cards"], json!([]));
-    for d in [&canvas, &direct] {
+    let tasks = db.list().unwrap();
+    let visible = tasks["tasks"].as_array().unwrap();
+    assert!(visible.iter().any(|row| row["id"] == home.id));
+    let sessions = db.sessions(Some(&space()), false, None).unwrap();
+    for d in [&canvas, &direct, &new_input] {
+        assert!(!visible.iter().any(|row| row["id"] == d.id));
+        let row = sessions["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == d.session)
+            .unwrap();
+        assert_eq!(row["title"], "受限会话");
+        assert_eq!(row["summary"], "");
         let session = db.open_session(&space(), &d.session, None).unwrap();
-        assert_eq!(session["turns"][0]["refs"], json!([]));
+        let turn = &session["turns"][0];
+        assert_eq!(turn["refs"], json!([]));
+        assert_eq!(turn["restricted"], true);
+        assert!(turn["task"].is_null());
+        assert_ne!(turn["goal"], d.goal);
     }
     assert!(!db.files().unwrap().to_string().contains("source0"));
     // A deleted asset id reused by a different row, even with the same

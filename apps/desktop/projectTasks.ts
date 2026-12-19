@@ -25,7 +25,7 @@ export type SessionRow=SessionKey & {
 export type SessionPage={entries:SessionRow[]; before:number|null}
 export type SessionMessage={goal:string; response:string; edit:boolean; separate?:boolean}
 export type SessionTurn={
-  position:number; version:number; goal:string; response:string; task:string|null; linked?:boolean
+  position:number; version:number; goal:string; response:string; task:string|null; linked?:boolean; restricted?:boolean
   refs:{name:string;hash:string}[]
 }
 export type SessionDraft={

@@ -6,6 +6,18 @@ mod personal;
 mod workspace;
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() == 1 && args[0] == "--build-info" {
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../../../apps/desktop/package.json"))
+                .expect("desktop package manifest");
+        println!(
+            "{}",
+            serde_json::json!({
+                "version": manifest["version"], "protocol": "task_space_v1", "schema": 4
+            })
+        );
+        return;
+    }
     if args.len() == 2 && args[0] == "local-tasks" {
         std::process::exit(i32::from(
             local_tasks::serve(std::path::Path::new(&args[1])).is_err(),

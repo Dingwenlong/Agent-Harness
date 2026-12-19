@@ -131,6 +131,7 @@ for(const mode of ["forged","wrong-goal","early-finish","overflow","quota","stop
     throw Error("Unexpected dispatch")
   })
   const send=async cmd=>{
+    if(cmd.op==="plan.permission")return hash
     if(cmd.op==="loop.source")return {origin,hash}
     if(cmd.op==="loop.mark"){
       assert.deepEqual(cmd,{op:"loop.mark",space:home,id,stage:cmd.stage,step:1})

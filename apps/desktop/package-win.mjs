@@ -1,12 +1,19 @@
 import { cp, mkdir, copyFile, writeFile, lstat, readFile } from "node:fs/promises"
 import { createReadStream } from "node:fs"
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 import { Data, NtExecutable, NtExecutableResource, Resource } from "resedit"
 
 const require = createRequire(import.meta.url)
-const dest = resolve(process.argv[2] || "../../target/desktop")
+const { version } = require("./package.json")
+const match = /^(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?$/.exec(version)
+if (!match) throw Error("Unsupported desktop version")
+const [,major,minor,patch,preview] = match
+const winVersion = [major, minor, patch, preview ?? 0].join(".")
+const folder = "desktop-v" + major + minor + "-text-" + (preview ? "p" + preview : "r" + patch)
+const dest = resolve(process.argv[2] === "--personal-output" ? "../../target/" + folder : process.argv[2] || "../../target/desktop")
 const binary = resolve(process.argv[3] || "../../target/release/agent-daemon.exe")
 if (process.platform !== "win32") throw Error("Windows build required")
 const option = process.argv[4] ?? "--lite"
@@ -41,10 +48,28 @@ async function writeDesktop(runtime) {
     if (group.id === groups[0].id)
       Resource.IconGroupEntry.replaceIconsForResource(resources.entries, group.id, group.lang, icons)
   }
+  const versions = Resource.VersionInfo.fromEntries(resources.entries)
+  if (!versions.length) throw Error("Missing Windows version resource")
+  for (const entry of versions) {
+    entry.setFileVersion(winVersion)
+    entry.setProductVersion(winVersion)
+    for (const language of entry.getAllLanguagesForStringValues())
+      entry.setStringValues(language, { ProductName: "Centaurus", FileDescription: "Centaurus",
+        OriginalFilename: "Centaurus.exe", ProductVersion: version, FileVersion: winVersion })
+    entry.outputToResourceEntries(resources.entries)
+  }
   resources.outputResource(exe)
   await writeFile(join(dest, "Centaurus.exe"), Buffer.from(exe.generate()), { flag: "wx" })
 }
 
+// Refuse mixed builds before creating any output directory.
+const info = JSON.parse(await readFile("dist/build-info.json", "utf8"))
+const daemonHash = createHash("sha256").update(await readFile(binary)).digest("hex")
+if (info.version !== version || info.daemonSha256 !== daemonHash)
+  throw Error("Stale desktop or daemon. Rebuild the release daemon, then npm run build.")
+const backend = JSON.parse(execFileSync(binary, ["--build-info"], { windowsHide: true, timeout: 10000, encoding: "utf8" }))
+if (backend.version !== version || backend.protocol !== info.protocol || backend.schema !== info.schema)
+  throw Error("Incompatible daemon version, task protocol or CTSK schema")
 const runtime = require("electron")
 await mkdir(dest)
 await cp(dirname(runtime), dest, {
@@ -81,7 +106,7 @@ await writeFile(
   JSON.stringify({
     name: "agent-harness-desktop",
     productName: "Centaurus",
-    version: require("./package.json").version,
+    version,
     main: "dist/main.cjs",
   }),
 )

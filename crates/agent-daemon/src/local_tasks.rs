@@ -110,6 +110,8 @@ enum Request {
     Preview { draft: Draft },
     #[serde(rename = "task.mode.submit")]
     Submit { draft: Draft, digest: String },
+    #[serde(rename = "plan.permission")]
+    PlanPermission {},
     #[serde(rename = "plan.save")]
     PlanSave { plan: PlanCopy },
     #[serde(rename = "plan.preview")]
@@ -209,6 +211,7 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
         {
             db.submit(&draft, &digest)
         }
+        PlanPermission {} => db.planning_permit(),
         PlanSave { plan } => db.save_plan(plan),
         PlanPreview { id, space, sources } if hex(&id, 32) && hex(&space, 32) => {
             db.preview_plan(&space, &id, sources)

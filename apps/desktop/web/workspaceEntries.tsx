@@ -60,15 +60,23 @@ function parts(path:string){
 }
 
 export function WorkspaceSearch({projects,rows,boards,assets,atoms,inbox,project,close,open}:Props){
-  const [files,setFiles]=useState<TaskFiles[]|null>()
+  const [fresh,setFresh]=useState<{state:ProjectState;files:TaskFiles[]}|null>()
   const [code,setCode]=useState<{session:string;paths:IndexName[]|null}>()
-  const hasTasks=!!projects?.tasks.length
+  const hasProjects=!!projects
   useEffect(()=>{
-    if(!hasTasks)return
-    let live=true
-    api.projects.files().then(result=>{if(live)setFiles(result)},()=>{if(live)setFiles(null)})
-    return ()=>{live=false}
-  },[hasTasks])
+    if(!hasProjects)return
+    let request=0
+    function reload(){
+      const current=++request
+      setFresh(undefined)
+      Promise.all([api.projects.list(),api.projects.files()]).then(([state,files])=>{
+        if(current===request)setFresh({state,files})
+      },()=>{if(current===request)setFresh(null)})
+    }
+    reload()
+    window.addEventListener("focus",reload)
+    return ()=>{++request;window.removeEventListener("focus",reload)}
+  },[hasProjects])
   const session=project?.session,board=project?.board
   useEffect(()=>{
     if(!session||board===undefined){setCode(undefined);return}
@@ -80,7 +88,7 @@ export function WorkspaceSearch({projects,rows,boards,assets,atoms,inbox,project
   const paths=code&&code.session===session?code.paths:undefined
   const entries=useMemo(()=>{
     const names=new Map(boards.map(b=>[b.id,b.name]))
-    const items=projects?projectEntries(projects,files??[]):[]
+    const items=hasProjects&&fresh?projectEntries(fresh.state,fresh.files):[]
     for(const r of rows)if(names.has(r.board))items.push({key:"row/"+r.key,kind:"task",name:r.title,
       location:names.get(r.board)!,info:r.status,target:{type:"task",key:r.key}})
     for(const b of boards)items.push({key:"board/"+b.id,kind:"board",name:b.name,location:"",target:{type:"board",id:b.id}})
@@ -92,15 +100,15 @@ export function WorkspaceSearch({projects,rows,boards,assets,atoms,inbox,project
     if(inbox&&!inbox.changed)for(const f of inbox.entries)items.push({key:inbox.session+"/"+f.id,kind:"inbox",
       name:f.name,location:inbox.name,target:{type:"inbox",session:inbox.session,revision:inbox.revision,id:f.id}})
     return items.sort((a,b)=>groups.indexOf(a.kind)-groups.indexOf(b.kind))
-  },[projects,files,rows,boards,assets,atoms,session,paths,inbox])
+  },[hasProjects,fresh,rows,boards,assets,atoms,session,paths,inbox])
   const visible=groups.filter(kind=>entries.some(e=>e.kind===kind))
   const notes=[
-    files===null&&"任务文件名暂不可用，请重新打开搜索。",
+    fresh===null&&"项目任务与文件暂不可用，请重新打开搜索。",
     paths===null&&"源码索引已失效，请重新连接。",
     project?.limited&&"源码仅包含已索引的文件。",
     inbox?.changed&&"收件箱已变化，请刷新后再搜索。",
   ].filter(Boolean)
   return <WorkspaceFinder entries={entries} groups={visible} scope="仅限当前工作区 · 不搜索正文"
-    note={notes.join(" ")} busy={(hasTasks&&files===undefined)||(!!session&&paths===undefined)}
+    note={notes.join(" ")} busy={(hasProjects&&fresh===undefined)||(!!session&&paths===undefined)}
     open={open} close={close}/>
 }

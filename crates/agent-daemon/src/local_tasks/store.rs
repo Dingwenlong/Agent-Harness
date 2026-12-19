@@ -325,6 +325,12 @@ impl Store {
             FROM local_spaces JOIN visible_sessions USING(owner_id,space_id,session_id) WHERE owner_id=?1 AND first_session=1 ORDER BY name,space_id",
         )?;
         let mut tasks=rows("SELECT summary FROM project_status WHERE owner_id=?1 AND parent_task_id IS NULL ORDER BY created_at_ms DESC,task_id")?;
+        // The goal and status are derived data too. Never expose them when an
+        // original or inherited source can no longer be read.
+        tasks.retain(|row| {
+            matches!((row["space"].as_str(), row["id"].as_str()),
+                (Some(space), Some(id)) if outcomes::readable(&db, &self.owner, space, id).is_ok())
+        });
         for row in &mut tasks {
             self.project_progress(row)
         }

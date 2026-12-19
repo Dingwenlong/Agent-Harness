@@ -236,6 +236,22 @@ pub(super) fn for_detail(db: &Connection, owner: &str, d: &Draft, key: &str) -> 
 }
 
 impl Store {
+    // Opaque snapshot for the trusted host. Never send project data to the model.
+    pub(in crate::local_tasks) fn planning_permit(&mut self) -> Result<Value> {
+        let owner = &self.owner;
+        let tx = self.db.transaction().map_err(db_error)?;
+        let space = home(&tx, owner)?;
+        transition::enabled(&tx, owner, &space)?;
+        let (_, generation) = transition::gate(&tx, owner, &space)?;
+        let id = session(owner, &space);
+        sessions::head(&tx, owner, &space, &id)?;
+        let (revision, profile) = context::profile(&tx, owner, &space)?;
+        if profile.no_model || !profile.required.is_empty() {
+            return Err("ERR_PROJECT_RULE");
+        }
+        Ok(json!(digest(&(owner, space, id, revision, generation))))
+    }
+
     pub(in crate::local_tasks) fn save_plan(&mut self, copy: PlanCopy) -> Result<Value> {
         let owner = &self.owner;
         let tx = self

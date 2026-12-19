@@ -25,6 +25,8 @@ type Props = {
   onModel: (source: ModelSource | "import") => Promise<boolean>
 })
 
+declare const __BUILD_LABEL__: string
+
 export function SettingsPage({appearance, back, personal, openTasks, modelsReady, models, busy, modelBusy, onModel, openStudio}:Props) {
   const [action, setAction] = useState<ModelSource | "import">()
   async function choose(source: ModelSource | "import") {
@@ -77,6 +79,7 @@ export function SettingsPage({appearance, back, personal, openTasks, modelsReady
           </>}
         </div></>}
       </div>
+      {typeof __BUILD_LABEL__!=="undefined"&&<small className="settings-build">{__BUILD_LABEL__}</small>}
     </div>
   </section>
 }

@@ -21,7 +21,7 @@ fn authorize(db: &Connection, owner: &str, space: &str) -> Result<()> {
     Ok(())
 }
 
-fn gate(db: &Connection, owner: &str, space: &str) -> Result<(bool, i64)> {
+pub(super) fn gate(db: &Connection, owner: &str, space: &str) -> Result<(bool, i64)> {
     db.query_row(
         "SELECT enabled,generation FROM submission_gates WHERE owner_id=? AND space_id=?",
         [owner, space],

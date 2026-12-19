@@ -101,14 +101,12 @@ export function ProjectDesk({studio}:Props){
   const [query,search]=useState("")
   const [detail,inspect]=useState<TaskDetail>()
   const [sourceIndex,focusSource]=useState<number>()
-  const [drafts,setDrafts]=useState<Record<string,RequestDraft>>({})
   const [busy,wait]=useState(false)
   const [notice,tell]=useState("")
   const [problem,fail]=useState("")
   const [personal,setPersonal]=useState(false)
   const [backfill,setBackfill]=useState(true)
   const [messageOnly,asMessage]=useState(false)
-  const boardThreads=useRef(new Map<number,string>())
   const lock=useRef(false)
   const sessions=useProjectSessions(fail)
   const thread=sessions.thread
@@ -121,21 +119,19 @@ export function ProjectDesk({studio}:Props){
   const currentPlan=plans.find(p=>p.id===planId&&p.space===id)
   const projectName=(key:string)=>data?.spaces.find(p=>p.id===key)?.name??""
   const boards=snapshot?.boards??[]
-  const board=boards.find(b=>b.id===canvas)
-  const keyFor=(space:string,b?:number)=>b==null?"session:"+space+":"+thread.id:"board:"+b
-  const draftKey=keyFor(id,canvas)
-  const draft=canvas!=null?drafts[draftKey]??fresh():thread.space&&thread.space!==id?fresh():thread.draft
-  const last=canvas==null&&thread.space===id?thread.turns.at(-1):undefined
+  const canvasAllowed=!!id&&id===data?.home
+  const board=canvasAllowed?boards.find(b=>b.id===canvas):undefined
+  const draftKey=id+":"+thread.id
+  const draft=thread.space&&thread.space!==id?fresh():thread.draft
+  const last=thread.space===id?thread.turns.at(-1):undefined
   const lastTask=last?.task?tasks.find(t=>t.space===id&&t.id===last.task):undefined
   useEffect(()=>{
     if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight
   },[draftKey,draft.sent,last?.position,page])
-  const put=(key:string,value:RequestDraft)=>setDrafts(prev=>({...prev,[key]:value}))
   const change=(next:RequestDraft)=>{
     fail("")
     if(draft.ids!==next.ids||draft.model!==next.model||draft.sources!==next.sources)next={...next,ticket:undefined}
-    if(canvas==null)sessions.change(id,next)
-    else put(draftKey,next)
+    sessions.change(id,next)
   }
   const item=(key:number)=>snapshot?.assets.find(a=>a.id===key)
   const files=board?draft.ids.map(key=>item(key)?.name??"版本已失效"):draft.sources.map(f=>f.name)
@@ -151,13 +147,13 @@ export function ProjectDesk({studio}:Props){
     choose(space);selectCanvas(undefined);go("home")
   }
   const resumeSession=(space:string,id:string)=>run(async()=>{
+    await refresh()
     await sessions.open({space,id})
     choose(space);selectCanvas(undefined);go("home")
   })
   const close=()=>{if(!lock.current)show(undefined)}
   const start=()=>run(async()=>{
-    if(canvas==null)await switchTo(id)
-    else{if(draft.sent)put(draftKey,fresh());go("home")}
+    await switchTo(id)
     requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>(".ct-composer textarea")?.focus())
   })
   async function run(fn:()=>Promise<void>){
@@ -246,6 +242,7 @@ export function ProjectDesk({studio}:Props){
     else enter({page:p,board:canvas})
   }
   const add=()=>run(async()=>{
+    if(canvas!=null&&!canvasAllowed)throw Error("该画布没有绑定到当前项目。")
     if(board){show("inputs");return}
     if(canvas!=null)throw Error("原画布不可用，请重新选择。")
     const intent=inferGoal(draft.sent||draft.goal,files,draft.model)
@@ -258,7 +255,7 @@ export function ProjectDesk({studio}:Props){
   })
   const toggle=(key:number)=>change({...draft,ids:draft.ids.includes(key)?draft.ids.filter(i=>i!==key):[...draft.ids,key]})
   const importFiles=()=>run(async()=>{
-    if(!board)return
+    if(!board||!canvasAllowed||sessions.latest().id!==thread.id)throw Error("请重新选择个人项目画布。")
     const result=await desktop.importFiles()
     if(!result)return
     setSnapshot(result.snapshot)
@@ -307,6 +304,8 @@ export function ProjectDesk({studio}:Props){
     return {intent:action,executor,note:"仅使用当前项目获准的输入，执行前会展示验收条件。"}
   }
   async function dispatch(next:RequestDraft,space=id,boardId=canvas,source=snapshot){
+    if(boardId!=null&&(space!==data?.home||next.sources.length))throw Error("请核对画布所属项目和附件。")
+    if(boardId==null&&next.ids.length)throw Error("请重新选择画布资料。")
     const text=next.sent!
     const {intent,executor}=route(next,boardId,source)
     if(!intent)return
@@ -319,8 +318,7 @@ export function ProjectDesk({studio}:Props){
     const active=sessions.latest()
     if(active.space!==space||!active.generation)throw Error("请先重新打开当前会话。")
     const ticket=next.ticket??await api.draft()
-    if(b)put(keyFor(space,b.id),{...next,ticket})
-    else sessions.ticket(ticket)
+    sessions.ticket(ticket)
     const task=await api.run(ticket,{space,session:active.id,generation:active.generation,goal:text,action:intent,
       sources:next.sources,executor,...(messageOnly&&!b?{delivery:"message" as const}:{}),
       ...(b?{canvas:{board:b.id,revision:b.revision,items:next.ids.map(id=>{
@@ -329,26 +327,22 @@ export function ProjectDesk({studio}:Props){
         return {id,version}
       }),backfill}}:{})})
     if(!task){tell("已取消执行，原目标和选择已保留。");return}
-    if(b)put(keyFor(space,b.id),fresh())
     await sessions.open({space,id:task.session})
     delivered(task)
     await refresh()
   }
-  async function recordBoard(next:RequestDraft,boardId:number,state:Snapshot|undefined,replace=false,separate=false){
-    if(id!==data?.home)throw Error("该画布没有绑定到当前项目。")
-    const active=boardThreads.current.get(boardId)
-    if(!active)await sessions.start(id)
-    else if(sessions.latest().id!==active)await sessions.open({space:id,id:active})
-    await sessions.record(id,next,route(next,boardId,state).note,replace,separate)
-    boardThreads.current.set(boardId,sessions.latest().id)
-    put(keyFor(id,boardId),next)
+  function chooseCanvas(next?:number){
+    if(next===canvas)return
+    if(next!=null&&!canvasAllowed){fail("该画布没有绑定到当前项目。");return}
+    if(next!=null&&draft.sources.length){fail("请先移除本机附件，再选择画布。");return}
+    if(draft.ids.length)change({...draft,ids:[]})
+    selectCanvas(next)
+    go("home")
   }
   const send=(text:string,replace=false,separate=false)=>run(async()=>{
     if(canvas!=null&&!board)throw Error("原画布暂不可用，请重新选择。")
-    const previous=canvas!=null&&!replace&&draft.sent?[...draft.previous??[],draft.sent]:draft.previous
-    const next={...draft,previous,sent:text.trim(),goal:replace?draft.goal:"",ticket:undefined}
-    if(canvas==null)await sessions.record(id,next,route(next).note,replace,separate)
-    else await recordBoard(next,canvas,snapshot,replace,separate)
+    const next={...draft,sent:text.trim(),goal:replace?draft.goal:"",ticket:undefined}
+    await sessions.record(id,next,route(next,canvas).note,replace,separate)
     await dispatch(next)
   })
   const revisePlan=async(text:string)=>{
@@ -368,17 +362,18 @@ export function ProjectDesk({studio}:Props){
   })
   const leave:Leave=(destination,text,boardId,ids)=>{
     enter(undefined)
-    if(destination==="home"&&!text&&draft.sent&&canvas!=null)put(draftKey,fresh())
     go(destination)
     void run(async()=>{
       await refresh()
       const state=await loadBoard()
-      if(destination==="home"&&!text&&canvas==null)await switchTo(id)
+      if(destination==="home"&&!text)await switchTo(id)
       if(text&&boardId){
+        if(!canvasAllowed)throw Error("请先切换到个人项目，再从画布发起任务。")
         if(!state.boards.some(b=>b.id===boardId))throw Error("原画布不可用。")
+        await sessions.start(id)
         selectCanvas(boardId)
         const next={...fresh(),sent:text,ids:ids??[]}
-        await recordBoard(next,boardId,state)
+        await sessions.record(id,next,route(next,boardId,state).note,false)
         await dispatch(next,id,boardId,state)
       }
     })
@@ -428,7 +423,11 @@ export function ProjectDesk({studio}:Props){
   const openSwitch=()=>{search("");show("switch")}
   const composer=<>
     <Composer key={draftKey} draft={draft} change={change} send={send} board={board} boards={boards}
-    choose={id=>{selectCanvas(id);go("home")}} initialize={()=>void run(async()=>{const s=await loadBoard();selectCanvas(s.boards[0]?.id)})} load={async()=>{try{await existing()}catch{fail("画布暂不可用。")}}}
+    canvasAllowed={canvasAllowed} choose={chooseCanvas} initialize={()=>void run(async()=>{
+      if(!canvasAllowed||draft.sources.length)throw Error("请在个人项目中移除本机附件后启用画布。")
+      const s=await loadBoard()
+      chooseCanvas(s.boards[0]?.id)
+    })} load={async()=>{if(canvasAllowed)try{await existing()}catch{fail("画布暂不可用。")}}}
     project={project?.name??""} openProject={openSwitch} busy={busy} add={add} files={files}/>
     {project&&<div className="project-tools"><ProjectRules key={id} project={project}/><ProjectTransition project={project} command={api.transition}/>
       <span className="grow"/>{board&&<label><input type="checkbox" checked={backfill} onChange={e=>setBackfill(e.target.checked)}/>交付后回填画布</label>}
@@ -462,12 +461,12 @@ export function ProjectDesk({studio}:Props){
     <div className="shell project-shell" inert={personal}>
       <nav id="left-navigation" data-left-rail="" inert={busy||modal} aria-label="主菜单">
         <Rail sessions={data&&<SessionRail projects={data.spaces} selected={id} revision={sessions.revision}
-          session={!settings&&page==="home"&&canvas==null?thread.id:undefined}
+          session={!settings&&page==="home"?thread.id:undefined}
           create={space=>void run(()=>switchTo(space))}
           add={()=>{rename("");show("name")}} open={row=>void resumeSession(row.space,row.id)}
           archive={(row,archived)=>void run(async()=>{
             const active=await sessions.archive(row,archived)
-            if(active&&page==="home"&&canvas==null)go("home")
+            if(active){selectCanvas(undefined);if(page==="home")go("home")}
             tell(archived?"会话已归档，关联任务保留在任务中心。":"会话已恢复。")
           })}/>}
           view={settings?"settings":page==="library"?"library":page==="home"?draft.sent?"detail":"home":"tasks"} rows={rows} boards={boards} board={board}
@@ -496,26 +495,23 @@ export function ProjectDesk({studio}:Props){
               </div>
             </section>:<section className="turn-page">
               <div className="turn-scroll" ref={scroll}>
-                {canvas==null&&<>
                   <div className="session-context">{project.name}</div>
                   <History turns={thread.turns} more={!!thread.before} older={()=>void run(sessions.older)}
                     detail={key=>void run(async()=>delivered(await api.detail({space:id,id:key})))}/>
-                </>}
-                {canvas!=null&&draft.previous?.map((text,i)=><GoalBubble key={i} text={text}/>)}
                 {lastTask?<TaskGoal key={draftKey+lastTask.id} task={lastTask} disabled={!!last?.linked||busy}
                   changed={taskChanged} fallback={(text,separate)=>send(text,true,separate)}/>:
-                  <GoalBubble key={draftKey} text={draft.sent} busy={busy} apply={last?.task?undefined:text=>send(text,true)}/>}
+                  <GoalBubble key={draftKey} text={draft.sent} busy={busy} apply={last?.task||last?.restricted?undefined:text=>send(text,true)}/>}
 
                 <div className="row ct-sender"><Mark/><b>Centaurus</b></div>
                 {last?.task?<button className="ct-minor" onClick={()=>void run(async()=>delivered(await api.detail({space:id,id:last.task!})))}>
                   查看任务{lastTask?" · "+taskStatus(lastTask):""}<ChevronRight size={14}/></button>:
-                  <p>{canvas==null&&action.intent&&!busy?"目标已保存，继续执行前会再次确认。":action.note}</p>}
+                  <p>{last?.restricted?last.response:canvas==null&&action.intent&&!busy?"目标已保存，继续执行前会再次确认。":action.note}</p>}
                 <div className="row">
-                  {!last?.task&&action.remote&&<>
+                  {!last?.task&&!last?.restricted&&action.remote&&<>
                     <button className="outline" onClick={()=>openPersonal("work")}>打开 ChatGPT</button>
                     <button className="outline" onClick={()=>openPersonal("project")}>ChatGPT 规划</button>
                   </>}
-                  {!last?.task&&action.intent&&!busy&&<button className="outline" onClick={()=>run(()=>dispatch(draft))}>继续执行</button>}
+                  {!last?.task&&!last?.restricted&&action.intent&&!busy&&<button className="outline" onClick={()=>run(()=>dispatch(draft))}>继续执行</button>}
                   {draft.sources.length===2&&draft.sourceKind==="patch"&&<button onClick={()=>change({...draft,ticket:undefined,sources:[...draft.sources].reverse()})}><ArrowUpDown size={14}/>交换顺序</button>}
                   {problem&&draft.model==="chatgpt"&&<button onClick={()=>configure("personal")}>连接或配置模型</button>}
                 </div>

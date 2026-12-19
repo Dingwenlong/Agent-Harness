@@ -124,8 +124,10 @@ export function SessionRail({projects,selected,session,revision,open,create,add,
     return ()=>{request.current++}
   },[scope,archived])
   useEffect(()=>{
+    const reload=()=>{show(undefined);void load()}
     const timer=setTimeout(()=>void load(),revision?100:0)
-    return ()=>{clearTimeout(timer);request.current++}
+    window.addEventListener("focus",reload)
+    return ()=>{clearTimeout(timer);request.current++;window.removeEventListener("focus",reload)}
   },[scope,archived,revision,projects])
   const list=(page?.entries??[]).map(row=>{
     const title=row.title||(row.first?"首个会话":"新会话")

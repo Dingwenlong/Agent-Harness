@@ -65,6 +65,7 @@ const notes:Record<string,string>={
   ERR_STREAM_WORKER:"本机接收过程意外退出。",
   ERR_MODEL_LIMIT:"回复超出本机接收限制。",
   ERR_IDEMPOTENCY_CONFLICT:"本次请求已登记。请查看本机记录。",
+  ERR_PROJECT_RULE:"个人项目规则不允许本次模型规划。请检查模型限制和必需的验收条件。",
   ERR_POLICY_CHANGED:"配置或窗口已变化，请重新核对。",
   ERR_PLAN_INTERRUPTED:"上次任务中断，无法确认远端是否完成。",
   ERR_SERVICE_CLOSED:"与本机服务的连接已断开。请"+exit+"后重新打开，查看本机记录。"

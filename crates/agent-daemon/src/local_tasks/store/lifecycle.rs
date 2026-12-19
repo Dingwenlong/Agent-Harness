@@ -154,7 +154,10 @@ pub(super) fn detail(db: &Connection, owner: &str, space: &str, id: &str) -> Res
     let mut children = vec![];
     let mut rows = stmt.query([owner, space, id]).map_err(db_error)?;
     while let Some(r) = rows.next().map_err(db_error)? {
-        children.push(parse(&r.get::<_, String>(0).map_err(db_error)?)?)
+        let child = parse(&r.get::<_, String>(0).map_err(db_error)?)?;
+        if outcomes::readable(db, owner, space, field(&child, "id")?).is_ok() {
+            children.push(child);
+        }
     }
     row["children"] = json!(children);
     let mut stmt=db.prepare("SELECT json_object('step',step,'name',tool_name,'state',state,'ordinal',call_ordinal)
