@@ -1,6 +1,19 @@
 import { contextBridge, ipcRenderer } from "electron"
 import type { Desktop } from "../shared"
 const api: Desktop = {
+  library: {
+    list: scope => ipcRenderer.invoke("library-list", scope),
+    upload: () => ipcRenderer.invoke("library-upload"),
+    extract: (scope,ids) => ipcRenderer.invoke("library-extract",{scope,ids}),
+    cancel: () => ipcRenderer.invoke("library-cancel"),
+    progress: notify => {
+      const listener = (_: unknown, message:string) => notify(message)
+      ipcRenderer.on("library-progress", listener)
+      return () => { ipcRenderer.off("library-progress",listener) }
+    },
+    save: (scope,draft,edit) => ipcRenderer.invoke("library-save",{scope,draft,edit}),
+    review: (scope,ids,decision) => ipcRenderer.invoke("library-review",{scope,ids,decision}),
+  },
   hasStudio: () => ipcRenderer.invoke("has-studio"),
   projects: {
     profile: input=>ipcRenderer.invoke("project-profile",input),
@@ -17,6 +30,7 @@ const api: Desktop = {
     archiveSession: (ref,generation,archived) => ipcRenderer.invoke("project-archive-session",{ref,generation,archived}),
     releaseSession: () => ipcRenderer.invoke("project-release-session"),
     select: (space,action,session) => ipcRenderer.invoke("project-sources",{space,action,session}),
+    knowledgeSources: (space,session,sources) => ipcRenderer.invoke("project-knowledge-sources",{space,session,sources}),
     selectPlan: ref => ipcRenderer.invoke("project-plan-sources",ref),
     runPlan: (ref,sources) => ipcRenderer.invoke("project-plan-run",{ref,sources}),
     selectLoop: ref => ipcRenderer.invoke("project-loop-sources",ref),
@@ -48,8 +62,10 @@ const api: Desktop = {
   readBundle:(board,id,revision)=>ipcRenderer.invoke("portable-read",{board,id,revision}),
   switchBundle:(board,id,revision,enabled)=>ipcRenderer.invoke("portable-switch",{board,id,revision,enabled}),
   useSkill:(board,id,revision,item)=>ipcRenderer.invoke("portable-use",{board,id,revision,item}),
-  inboxOpen:(board)=>ipcRenderer.invoke("inbox-open",board),
+  inboxOpen:(board,card)=>ipcRenderer.invoke("inbox-open",{board,card}),
   inboxStatus:()=>ipcRenderer.invoke("inbox-status"),
+  inboxList:()=>ipcRenderer.invoke("inbox-list"),
+  inboxDisconnect:(board)=>ipcRenderer.invoke("inbox-disconnect",board),
   inboxAction:(session,action)=>ipcRenderer.invoke("inbox-action",{session,action}),
   inboxImport:(session,revision,id)=>ipcRenderer.invoke("inbox-import",{session,revision,id}),
   onInbox:(notify)=>{

@@ -36,6 +36,7 @@ fn patch(n: i32) -> Draft {
         goal: "比较接口两个版本，生成补丁".into(),
         generation: Some(1),
         bindings: vec![],
+        knowledge: vec![],
         policy: None,
         delivery: None,
         executor: None,

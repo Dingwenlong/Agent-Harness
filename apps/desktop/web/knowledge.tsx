@@ -4,7 +4,7 @@ import type { Asset, Atom, AtomKind, Board, Command, Snapshot } from "../shared"
 import { clean } from "./board"
 import "./knowledge.css"
 
-const types: Record<AtomKind, string> = {
+export const types: Record<AtomKind, string> = {
   rule: "规则",
   term: "术语",
   metric: "指标",
@@ -13,7 +13,7 @@ const types: Record<AtomKind, string> = {
   action: "行动",
   capability: "能力",
 }
-const states = {
+export const states = {
   candidate: "待确认",
   active: "已生效",
   retired: "已停用",
@@ -23,7 +23,7 @@ const states = {
 const status = (a: Atom) => (a.state === "active" && !a.fresh ? "需复核" : states[a.state])
 const available = (a: Atom) => a.state === "active" && a.fresh === 1
 const label = (a: Atom) => a.name + " · v" + a.version
-export type Editor = { source: number; previous?: Atom }
+export type Editor = { source: number; previous?: Pick<Atom,"name"|"kind"|"id"|"source"|"body"|"aliases"|"quote"> & {requires?:number|null} }
 type Save = (c: Command) => Promise<boolean>
 
 export function AtomEditor({
@@ -31,14 +31,18 @@ export function AtomEditor({
   sources,
   atoms,
   editor,
+  scope,
+  message,
   save,
   close,
   busy,
 }: {
-  board: Board
+  board?: Board
   sources: Asset[]
   atoms: Atom[]
   editor: Editor
+  scope?:string
+  message?:string
   save: Save
   close: () => void
   busy: boolean
@@ -107,7 +111,7 @@ export function AtomEditor({
           if (
             await save({
               op: "propose",
-              board: board.id,
+              board: board?.id??0,
               draft: {
                 name: name.trim(),
                 kind,
@@ -129,7 +133,7 @@ export function AtomEditor({
             <X />
           </button>
         </div>
-        <p className="k-desc">适用于「{board.name}」。一条知识回答一个问题，写清适用条件和例外。</p>
+        <p className="k-desc">适用于「{scope??board?.name}」。一条知识回答一个问题，写清适用条件和例外。</p>
         <div className="k-columns">
           <div>
             <label>
@@ -187,7 +191,7 @@ export function AtomEditor({
                   placeholder="例如，旧接口参数兼容规则"
                   autoFocus={!old}
                   value={name}
-                  disabled={!!old}
+                  disabled={!!old && !scope}
                   maxLength={80}
                   onChange={(e) => setName(e.target.value)}
                 />
@@ -230,7 +234,7 @@ export function AtomEditor({
                 onChange={(e) => setContent(e.target.value)}
               />
             </label>
-            <label>
+            {!scope&&<label>
               必须同时引用的知识
               <select
                 aria-label="关联约束"
@@ -250,12 +254,13 @@ export function AtomEditor({
                   </option>
                 ))}
               </select>
-            </label>
+            </label>}
             {lostRule && <p className="k-warning">旧约束已失效，请核对是否需要选择替代版本。</p>}
           </div>
         </div>
+        {message&&<p className="k-warning" role="alert">{message}</p>}
         <div className="row bottom">
-          <small>候选经你确认后才可用于简报</small>
+          <small>候选经你确认后才可用于{scope?"本机任务":"简报"}</small>
           <div className="grow" />
           <button type="button" className="outline" onClick={close}>
             取消

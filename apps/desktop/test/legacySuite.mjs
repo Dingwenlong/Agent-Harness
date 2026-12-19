@@ -77,7 +77,12 @@ try{
     delete packages[""]
     return packages
   }
-  assert.deepEqual(await lock(desktop),await lock(process.cwd()),"Baseline dependencies differ")
+  // Additional document readers are only used by the current build. Every
+  // dependency in the archived app must still match its original lock entry.
+  const baseline = await lock(desktop)
+  const installed = await lock(process.cwd())
+  for(const [key,entry] of Object.entries(baseline))
+    assert.deepEqual(installed[key],entry,"Baseline dependency differs: "+key)
   await cp(resolve("node_modules"),join(desktop,"node_modules"),{recursive:true})
   run("cargo",["build","--offline","--locked","--target-dir",join(scratch,"target"),"-p","agent-daemon","--bin","agent-daemon"],scratch)
   await mkdir(dirname(previous),{recursive:true})

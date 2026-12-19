@@ -289,6 +289,7 @@ mod tests {
     fn draft(mode: &str, action: &str, goal: &str, inputs: &[(&str, &str)]) -> Draft {
         Draft {
             bindings: vec![],
+            knowledge: vec![],
             delivery: None,
             policy: None,
             executor: None,

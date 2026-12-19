@@ -1,7 +1,9 @@
 //! A private, offline workspace. The renderer never supplies a filesystem path.
 mod chief;
+mod documents;
 mod index;
 mod knowledge;
+pub mod library;
 mod modes;
 mod plugins;
 mod portable;
@@ -44,6 +46,16 @@ fn put(c: &Connection, p: Product, origin: &str, previous: Option<i64>) -> Resul
 
 // Call only after validating the flat name or the entire indexed path set.
 fn insert_product(c: &Connection, p: Product, origin: &str, previous: Option<i64>) -> Result<i64> {
+    insert_version(c, p, origin, previous, false)
+}
+
+fn insert_version(
+    c: &Connection,
+    p: Product,
+    origin: &str,
+    previous: Option<i64>,
+    parsed_document: bool,
+) -> Result<i64> {
     if p.bytes.is_empty()
         || p.bytes.len() > 8 * 1024 * 1024
         || (p.mime == "image/svg+xml" && !matches!(origin, "sample" | "output"))
@@ -56,14 +68,16 @@ fn insert_product(c: &Connection, p: Product, origin: &str, previous: Option<i64
         None
     };
     let (series, version) = if let Some(prev) = previous {
-        let (s, v, m, old_origin): (i64, i64, String, String) = c
+        let (s, v, m, old_origin, linked): (i64, i64, String, String, bool) = c
             .query_row(
-                "SELECT series,version,mime,origin FROM assets WHERE id=?",
+                "SELECT series,version,mime,origin,folder_key IS NOT NULL
+                 FROM assets LEFT JOIN document_sources ON asset=id WHERE id=?",
                 [prev],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .map_err(db)?;
-        if old_origin == "output" {
+        // Only the document path checks and carries a folder's source key forward.
+        if old_origin == "output" || (linked && !parsed_document) {
             return Err(Error::Denied);
         }
         let max: i64 = c
@@ -71,7 +85,10 @@ fn insert_product(c: &Connection, p: Product, origin: &str, previous: Option<i64
                 r.get(0)
             })
             .map_err(db)?;
-        if v != max || m != p.mime {
+        // Previous builds stored only the PDF bytes. A new parsed PDF may
+        // advance the series, preserving the older, directly exportable asset.
+        let pdf_upgrade = parsed_document && m == "application/pdf" && p.mime == "text/plain";
+        if v != max || (m != p.mime && !pdf_upgrade) {
             return Err(Error::Stale);
         }
         (Some(s), v + 1)
@@ -143,8 +160,10 @@ fn list(c: &Connection, sql: &str) -> Result<Vec<Value>> {
         .collect()
 }
 
-const ASSETS_SQL: &str = "SELECT json_object('id',id,'series',series,'version',version,'name',name,'mime',mime,
-        'size',length(bytes),'hash',hash,'favorite',favorite,'origin',origin,'created',created,'excerpt',substr(body,1,160))
+const ASSETS_SQL: &str = "SELECT json_patch(json_object('id',id,'series',series,'version',version,'name',name,'mime',mime,
+        'size',length(bytes),'hash',hash,'favorite',favorite,'origin',origin,'created',created,'excerpt',substr(body,1,160)),
+        coalesce((SELECT json_object('original_hash',original_hash,'folder_key',folder_key)
+          FROM document_sources WHERE asset=assets.id),'{}'))
         FROM assets";
 const BOARDS_SQL: &str = "SELECT json_object('id',id,'name',name,'revision',revision,'default_task_mode',default_task_mode,'scene',json(scene)) FROM boards";
 const JOBS_SQL: &str = "SELECT json_object('id',id,'board',board,'kind',kind,'title',title,'inputs',json(inputs),'output',output,
@@ -222,6 +241,8 @@ impl Studio {
         chief::install(&tx)?;
         plugins::install(&tx)?;
         portable::install(&tx)?;
+        documents::install(&tx)?;
+        library::install(&tx)?;
         tx.commit().map_err(db)?;
         Ok(Self(c))
     }
@@ -301,6 +322,7 @@ impl Studio {
         let mut imported = None;
         match cmd {
             Command::State => {}
+            Command::ReadOriginal { id } => return documents::original(&tx, id),
             Command::Read { id } => {
                 let (bytes, hash): (Vec<u8>, String) = tx
                     .query_row("SELECT bytes,hash FROM assets WHERE id=?", [id], |r| {
@@ -364,6 +386,23 @@ impl Studio {
                 files,
             } => {
                 imported = Some(index::attach(&tx, board, revision, files)?);
+            }
+            Command::ImportDocument {
+                name,
+                mime,
+                data,
+                original,
+                previous,
+                folder_key,
+            } => {
+                let bytes = STANDARD.decode(data).map_err(|_| Error::Invalid)?;
+                id = Some(documents::import(
+                    &tx,
+                    Product { name, mime, bytes },
+                    original,
+                    previous,
+                    folder_key,
+                )?);
             }
             Command::Import {
                 name,

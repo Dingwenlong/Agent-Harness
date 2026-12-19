@@ -1,0 +1,107 @@
+.folder-connect {
+  position: relative;
+  display: inline-flex;
+}
+.folder-error, .folder-card-warning {
+  position: absolute;
+  z-index: 10;
+  max-width: min(360px, 75vw);
+  width: max-content;
+  padding: 10px 13px;
+  border: 1px solid var(--edge);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--read-meta);
+  white-space: normal;
+  box-shadow: var(--float);
+}
+.folder-error { top: calc(100% + 6px); right: 0 }
+.folder-card-warning { bottom: 76px; left: 14px }
+.folder-tile .folder-error { inset: auto auto 0 -44px; width: 220px }
+.ct-sheet:has(.folder-sheet) { width: min(780px, 92vw) }
+.ct-sheet .folder-sheet p { font-size: var(--read-meta) }
+.folder-sheet .folder-files { margin-bottom: 0; padding: 5px 0 0; border: 0 }
+.folder-files .extension-heading .grow { flex: 1 1 170px }
+.folder-files .extension-heading p { margin: 3px 0 }
+.folder-files .inbox-row label,
+.folder-actions,
+.folder-controls,
+.folder-title,
+.folder-state,
+.folder-tools,
+.folder-preview > div,
+.folder-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.folder-actions {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  border-radius: 10px;
+  padding: 8px 12px;
+  background-color: var(--sheet);
+  color: var(--secondary);
+  font-size: var(--read-meta);
+}
+.folder-actions .grow { white-space: nowrap }
+.folder-files .inbox-row label { cursor: pointer }
+.folder-files .inbox-row label span { min-width: 0; overflow-wrap: anywhere }
+.folder-files .inbox-row svg { flex-shrink: 0; color: var(--muted) }
+.folder-files .inbox-row input { accent-color: var(--primary); margin: 0; width: 15px; height: 15px; flex: none }
+.folder-files .inbox-row label small { color: var(--muted); margin-left: 8px }
+.folder-files .inbox-row b, .folder-preview b {
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--primary);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--tint);
+}
+.folder-files .inbox-row b { margin-left: 8px }
+.folder-links { position: absolute; overflow: visible; pointer-events: none }
+.folder-links line { stroke: var(--primary); stroke-width: 2; stroke-dasharray: 6 4; opacity: .7 }
+.folder-tile {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px 10px;
+  color: var(--ink);
+}
+.folder-tile.folded { height: 80px }
+.folder-title { line-height: 1.25; font-size: 15px }
+.folder-title > svg, .folder-group { color: var(--primary); flex: none }
+.folder-title b, .folder-preview span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.folder-controls { gap: 1px }
+.folder-controls button { padding: 5px; color: var(--secondary) }
+.folder-state { gap: 6px; color: var(--secondary); font-size: 13px; margin-top: 5px }
+.folder-state i { width: 8px; height: 8px; border-radius: 50%; background: var(--aqua) }
+.folder-state i[data-alert=true] { background: #dd9237 }
+.folder-preview {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--edge);
+  color: var(--secondary);
+  font-size: 14px;
+}
+.folder-preview > div { padding: 5px; height: 33px; border-radius: 6px }
+.folder-preview > div[draggable=true] { cursor: grab; -webkit-user-drag: element }
+.folder-preview > div:hover { background: var(--hover) }
+.folder-tools { justify-content: space-between }
+.folder-tools button { padding: 5px; color: var(--primary); font-size: 13px }
+.folder-paused { text-align: center; font-size: 13px; color: var(--muted); margin-top: 24px }
+.folder-paused p { margin: 5px 0 16px }
+.folded .folder-paused { margin-top: 5px; text-align: left }

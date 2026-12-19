@@ -16,12 +16,14 @@ export type SearchHit=
   | {type:"project";hit:ProjectHit}
   | {type:"task";key:string}
   | {type:"board"|"asset"|"atom";id:number}
+  | {type:"library";id:number;scope:string}
   | {type:"code";session:string;id:number}
   | {type:"inbox";session:string;revision:number;id:string}
 
 type Props={
+  library?:import("../library").LibraryAtom[]
   projects?:ProjectState;rows:Row[];boards:Board[];assets:Asset[];atoms:Snapshot["atoms"]
-  inbox?:InboxState|null;project?:IndexInfo;close:()=>void;open:(hit:SearchHit)=>void
+  inbox?:InboxState[];project?:IndexInfo;close:()=>void;open:(hit:SearchHit)=>void
 }
 const groups:Category[]=["space","task","plan","source","output","board","asset","atom","code","inbox"]
 const bucket=(ref:TaskRef)=>ref.space+"/"+ref.id
@@ -59,7 +61,7 @@ function parts(path:string){
   return {name:normalized.slice(split+1),location:split<0?"":normalized.slice(0,split)}
 }
 
-export function WorkspaceSearch({projects,rows,boards,assets,atoms,inbox,project,close,open}:Props){
+export function WorkspaceSearch({projects,rows,boards,assets,atoms,library,inbox,project,close,open}:Props){
   const [fresh,setFresh]=useState<{state:ProjectState;files:TaskFiles[]}|null>()
   const [code,setCode]=useState<{session:string;paths:IndexName[]|null}>()
   const hasProjects=!!projects
@@ -95,18 +97,24 @@ export function WorkspaceSearch({projects,rows,boards,assets,atoms,inbox,project
     for(const a of assets)items.push({key:"asset/"+a.id,kind:"asset",...parts(a.name),info:"资料 · v"+a.version,target:{type:"asset",id:a.id}})
     for(const a of atoms)if(names.has(a.board))items.push({key:"atom/"+a.id,kind:"atom",name:a.name,
       location:names.get(a.board)!,info:"知识 · v"+a.version,target:{type:"atom",id:a.id}})
+    for(const a of library??[])if(a.state==="active"||a.state==="candidate")
+      items.push({key:"library/"+a.id,kind:"atom",name:a.name,
+        location:a.scope==="personal"?"个人通用":projects?.spaces.find(p=>p.id===a.scope)?.name??"项目知识",
+        info:(!a.fresh?"需复核":a.state==="active"?"已生效":"待确认")+" · v"+a.version,
+        target:{type:"library",scope:a.scope,id:a.id}})
     if(session&&paths)for(const file of paths)items.push({key:session+"/"+file.id,kind:"code",...parts(file.path),
       target:{type:"code",session,id:file.id}})
-    if(inbox&&!inbox.changed)for(const f of inbox.entries)items.push({key:inbox.session+"/"+f.id,kind:"inbox",
-      name:f.name,location:inbox.name,target:{type:"inbox",session:inbox.session,revision:inbox.revision,id:f.id}})
+    for(const folder of inbox??[])if(!folder.changed)for(const f of folder.entries)
+      items.push({key:folder.session+"/"+f.id,kind:"inbox",name:f.name,location:folder.name,
+        target:{type:"inbox",session:folder.session,revision:folder.revision,id:f.id}})
     return items.sort((a,b)=>groups.indexOf(a.kind)-groups.indexOf(b.kind))
-  },[hasProjects,fresh,rows,boards,assets,atoms,session,paths,inbox])
+  },[hasProjects,fresh,rows,boards,assets,atoms,library,session,paths,inbox])
   const visible=groups.filter(kind=>entries.some(e=>e.kind===kind))
   const notes=[
     fresh===null&&"项目任务与文件暂不可用，请重新打开搜索。",
     paths===null&&"源码索引已失效，请重新连接。",
     project?.limited&&"源码仅包含已索引的文件。",
-    inbox?.changed&&"收件箱已变化，请刷新后再搜索。",
+    inbox?.some(folder=>folder.changed)&&"收件箱已变化，请刷新后再搜索。",
   ].filter(Boolean)
   return <WorkspaceFinder entries={entries} groups={visible} scope="仅限当前工作区 · 不搜索正文"
     note={notes.join(" ")} busy={(hasProjects&&fresh===undefined)||(!!session&&paths===undefined)}

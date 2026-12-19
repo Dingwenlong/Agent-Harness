@@ -185,7 +185,7 @@ async function knowledge(p, app) {
   await p.getByTitle("适应画布").click()
   await saved(p)
   await button(p, "创意方向").dblclick()
-  await click("提炼知识")
+  await click("手动添加到旧画布")
   await p.getByLabel("知识名称").fill("主视觉配色规则")
   await p.getByLabel("别名").fill("品牌配色，海岸系列")
   await click("填入知识正文")
@@ -242,6 +242,7 @@ try {
   await inside(knowledge)
   await inside(async (p) => {
     await button(p, "全局搜索").click()
+    await p.locator(".shell-group").filter({hasText:"项目"}).waitFor()
     assert.deepEqual(await p.locator(".shell-group").allTextContents(), ["项目", "画布", "资料", "知识"])
     await p.getByLabel("搜索目标").fill("新版海报需保留地平线")
     await waitFor(p, "没有匹配的内容")

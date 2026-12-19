@@ -44,6 +44,8 @@ struct Draft {
     sources: Vec<Source>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bindings: Vec<OutcomeBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    knowledge: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     delivery: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

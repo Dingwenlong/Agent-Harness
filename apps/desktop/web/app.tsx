@@ -31,7 +31,10 @@ import { SettingsPage } from "./settings"
 import { useAppearance } from "./appearancePanel"
 import { ProjectDesk, type StudioEntry } from "./projectDesk"
 import { PluginCenter } from "./plugins"
-import { FolderPane, useInbox } from "./portable"
+import { ConnectFolder, FolderPane, useInbox, type FolderImport } from "./portable"
+import { folderPositions } from "./folderCards"
+import { KnowledgeHub } from "./knowledgeHub"
+import type { LibraryAtom } from "../library"
 import { mergeProgress } from "./progress"
 import { ProjectIndex } from "./projectIndex"
 import {
@@ -98,6 +101,12 @@ function Studio({entry,leave,appearance,projects}:{
   const [data, update] = useState<Snapshot>()
   const [view, setView] = useState<Page>(entry.page)
   const [knowledgeTarget, focusKnowledge] = useState<{ id:number }>()
+  const [legacyKnowledge,setLegacyKnowledge] = useState(!!entry.atomId)
+  const [targetId,setTargetId]=useState(entry.libraryId)
+  const [extractIds,chooseSources] = useState(entry.knowledgeIds??[])
+  const [scope,setScope] = useState(entry.space || projects.state?.home || "personal")
+  const [library,setLibrary] = useState<LibraryAtom[]>([])
+  const [refresh,refreshLibrary] = useState(0)
   const [settings, setSettings] = useState<"main" | "personal">()
   const currentPage = settings ? "settings" : view
   const [savedCopy, setSavedCopy] = useState<number>()
@@ -120,6 +129,13 @@ function Studio({entry,leave,appearance,projects}:{
   }),[])
   const [toast, notify] = useState("")
   const [busy, setBusy] = useState(false)
+  const [focusTask,setFocusTask]=useState(false)
+  useEffect(()=>{
+    if(focusTask && view==="board" && !busy) {
+      document.querySelector<HTMLTextAreaElement>(".board-goal")?.focus()
+      setFocusTask(false)
+    }
+  },[focusTask,view,busy])
   const [query, search] = useState("")
   const [hits, setHits] = useState<number[]>([])
   const [undoStack, setUndo] = useState<Scene[]>([])
@@ -191,8 +207,17 @@ function Studio({entry,leave,appearance,projects}:{
   const locking = useRef(false)
   const inbox = useInbox(board?.id)
   useEffect(()=>{
+    if(!data) return
+    let current=true
+    const scopes=Array.from(new Set(["personal",scope]))
+    Promise.all(scopes.map(s=>api.library.list(s))).then(items=>{
+      if(current) setLibrary(items.flat())
+    }).catch(msg)
+    return ()=>{current=false}
+  },[scope,refresh,data?.assets.length])
+  useEffect(()=>{
     if(!revealInbox)return
-    if(inbox?.session===revealInbox.session&&inbox.revision===revealInbox.revision&&!inbox.changed){
+    if(inbox.some(s=>s.session===revealInbox.session&&s.revision===revealInbox.revision&&!s.changed)){
       const target=Array.from(document.querySelectorAll<HTMLElement>(".inbox-row"))
         .find(row=>row.dataset.file===revealInbox.id)
       target?.focus()
@@ -405,6 +430,7 @@ function Studio({entry,leave,appearance,projects}:{
     }
     setSettings(undefined)
     focusKnowledge(undefined)
+    setTargetId(undefined)
     setView(v)
     show(undefined)
   }
@@ -429,16 +455,18 @@ function Studio({entry,leave,appearance,projects}:{
     setNote(d === "version" ? body : "")
     setPrevious(d === "version" ? preview!.id : undefined)
   }
-  async function place(ids: number[], b = board!) {
+  async function place(ids: number[], b = board!, at?:{x:number;y:number}) {
     const adding = ids.filter((i) => !b.scene.nodes.some((n) => n.id === i))
     if (b.scene.nodes.length + adding.length > 250)
       throw Error("资料已保留。画布最多容纳 250 个节点，请改用其他画布。")
-    const x = b.scene.nodes.length ? Math.max(...b.scene.nodes.map((n) => n.x)) + 355 : 0
+    const folders = folderPositions(b.id)
+    const positions = [...b.scene.nodes,...folders]
+    const x = at?.x ?? (positions.length ? Math.max(...positions.map(n=>n.x)) + 355 : 0)
     const nodes = [
       ...b.scene.nodes,
-      ...adding.map((id, i) => ({ id, x: x + 355 * Math.floor(i / 2), y: (i % 2) * 270 })),
+      ...adding.map((id, i) => ({ id, x: x + 355 * Math.floor(i / 2), y: (at?.y??0) + (i % 2) * 270 })),
     ]
-    const fit = fitScene({ ...b.scene, nodes })
+    const fit = at ? { ...b.scene, nodes } : fitScene({ ...b.scene, nodes },folders)
     const next =
       fit.zoom <= 0.15
         ? { ...fitScene({ ...b.scene, nodes: nodes.filter((n) => ids.includes(n.id)) }), nodes }
@@ -448,6 +476,27 @@ function Studio({entry,leave,appearance,projects}:{
     setRedo([])
     select(ids)
     go("board")
+  }
+  function extract(ids:number[]){
+    chooseSources(ids)
+    setLegacyKnowledge(false)
+    go("knowledge")
+  }
+  const affected=(id:number)=>[...atoms,...library].filter(a=>a.source===id&&
+    (a.state==="active"||a.state==="candidate")).length
+  const handleFolderImport:FolderImport=(snapshot,ids,action,at)=>{
+    update(snapshot)
+    if(action==="library"){ notify("已复制 "+ids.length+" 份资料到本机"); return }
+    if(action==="knowledge"){extract(ids);return}
+    void safely(async()=>{
+      const current=snapshot.boards.find(b=>b.id===board.id)
+      if(!current)throw Error("请重新打开画布。")
+      await place(ids,current,at)
+      if(action==="task") {
+        notify("已选择资料，请输入任务目标。")
+        setFocusTask(true)
+      }
+    })
   }
   const importFiles = (prev?: number) =>
     safely(async () => {
@@ -513,7 +562,7 @@ function Studio({entry,leave,appearance,projects}:{
     })
   async function disconnectFolders(){
     if(project)await api.indexClose(project.session)
-    if(inbox)await api.inboxAction(inbox.session,"close")
+    if(inbox.length)await api.inboxDisconnect(board!.id)
   }
   async function leaveStudio(page:"home"|"tasks",goal?:string,boardId?:number,ids?:number[]){
     await disconnectFolders()
@@ -547,8 +596,8 @@ function Studio({entry,leave,appearance,projects}:{
       setShowProject(true)
       return
     }
-    if(hit.type==="inbox"&&inbox?.session===hit.session&&inbox.revision===hit.revision&&
-        !inbox.changed&&inbox.entries.some(f=>f.id===hit.id)){
+    if(hit.type==="inbox"&&inbox.some(s=>s.session===hit.session&&s.revision===hit.revision&&
+        !s.changed&&s.entries.some(f=>f.id===hit.id))){
       go("inbox")
       setRevealInbox(hit)
       return
@@ -560,10 +609,17 @@ function Studio({entry,leave,appearance,projects}:{
       const asset = latest.find(a=>a.id===hit.id)
       if (asset) { go("library"); show(asset); return }
     }
+    if (hit.type==="library") {
+      extract([])
+      setScope(hit.scope)
+      setTargetId(hit.id)
+      return
+    }
     if (hit.type==="atom") {
       const atom = data?.atoms.find(a=>a.id===hit.id)
       if (atom && boards.some(b=>b.id===atom.board)) {
         changeBoard(atom.board,"knowledge")
+        setLegacyKnowledge(true)
         focusKnowledge({id:atom.id})
         return
       }
@@ -580,7 +636,7 @@ function Studio({entry,leave,appearance,projects}:{
     <div className="shell">
       <nav id="left-navigation" data-left-rail="" inert={modalOpen || (!!settings && busy)} aria-label="主菜单">
         <Rail view={currentPage} rows={rows} boards={boards} board={board} busy={busy}
-          detail={detailKey} pending={pending} candidates={atoms.filter(a=>a.state==="candidate").length}
+          detail={detailKey} pending={pending} candidates={[...atoms,...library].filter(a=>a.state==="candidate"&&a.fresh).length}
           go={go} open={openRow} create={()=>openDialog("new")} switchBoard={changeBoard}/>
       </nav>
       <RailSplitter/>
@@ -604,6 +660,7 @@ function Studio({entry,leave,appearance,projects}:{
             <span className="saved">{busy?"保存中…":"已保存"}</span>
           </>}
           <div className="grow"/>
+          {view==="board"&&<ConnectFolder board={board.id} disabled={busy}/>}
           <button className="outline" onClick={()=>openDialog("note")}>新建笔记</button>
           <button className="primary" onClick={()=>importFiles()} disabled={busy}>导入资料</button>
         </header>}
@@ -618,6 +675,7 @@ function Studio({entry,leave,appearance,projects}:{
           {view === "board" && (
             <>
               <Canvas
+                inbox={inbox} onFolderImport={handleFolderImport} affected={affected}
                 projects={projects}
                 key={board.id}
                 board={board}
@@ -639,7 +697,14 @@ function Studio({entry,leave,appearance,projects}:{
                 index={()=>setShowProject(true)} openTasks={openTasks} swap={()=>select(ids=>[...ids].reverse())} clear={()=>select([])}/>
             </>
           )}
-          {view === "knowledge" && (
+          {view==="knowledge"&&!legacyKnowledge&&<KnowledgeHub
+            scope={scope} changeScope={setScope} projects={projects.state?.spaces??[]} target={targetId}
+            state={state} sources={sources} key={scope} ids={extractIds} choose={chooseSources}
+            update={update} open={show} changed={()=>refreshLibrary(n=>n+1)}
+            settings={()=>setSettings("main")} legacy={atoms.length?()=>setLegacyKnowledge(true):undefined}
+          />}
+          {view === "knowledge" && legacyKnowledge && <section>
+            <div className="knowledge-return"><button className="link" onClick={()=>extract([])}>返回项目知识库</button></div>
             <Knowledge target={knowledgeTarget}
               board={board}
               state={state}
@@ -659,7 +724,7 @@ function Studio({entry,leave,appearance,projects}:{
                 })
               }}
             />
-          )}
+          </section>}
           {view === "library" && (
             <section>
               <div className="row spread library-head">
@@ -726,10 +791,7 @@ function Studio({entry,leave,appearance,projects}:{
           )}
           {view === "inbox" && (
             <section className="apps plugin-center">
-              <FolderPane key={board.id} board={board.id} inbox={inbox} onImport={(snapshot) => {
-                update(snapshot)
-                notify("已复制到资料空间")
-              }} />
+              <FolderPane key={board.id} board={board.id} inbox={inbox} onImport={handleFolderImport} affected={affected}/>
             </section>
           )}
           {view === "apps" && (
@@ -754,7 +816,7 @@ function Studio({entry,leave,appearance,projects}:{
         </div>
       </main>
       {searching&&<WorkspaceSearch rows={rows} boards={boards} assets={latest} atoms={state.atoms}
-        projects={projects.state} inbox={inbox} project={project?.board===board.id?project:undefined}
+        projects={projects.state} library={library} inbox={inbox} project={project?.board===board.id?project:undefined}
         open={openHit} close={()=>setSearching(false)}/>}
       {preview && !dialog && (
         <div className="overlay" onMouseDown={() => show(undefined)}>
@@ -784,22 +846,26 @@ function Studio({entry,leave,appearance,projects}:{
                 ))}
               </select>
               <span className="grow" />
+              {sources.some(a=>a.id===preview.id)&&<button className="link" disabled={busy}
+                onClick={()=>extract([preview.id])}><Sparkles size={14}/>AI 提炼</button>}
               {sources.some((a) => a.id === preview.id) && (
                 <button
+                  title="手动添加到旧画布知识"
                   className="link"
                   disabled={busy}
                   onClick={() => {
                     go("knowledge")
+                    setLegacyKnowledge(true)
                     setEditor({ source: preview.id })
                   }}
                 >
                   <BookOpen size={14} />
-                  提炼知识
+                  手动添加到旧画布
                 </button>
               )}
               {preview.id === versions[0].id && preview.origin !== "output" && (
                 <>
-                  {textFile(preview) && preview.mime === "text/markdown" ? (
+                  {textFile(preview) && preview.mime === "text/markdown" && !preview.folder_key ? (
                     <button className="link" disabled={!body} onClick={() => openDialog("version")}>
                       <PencilLine size={14} />
                       编辑为新版本

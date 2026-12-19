@@ -16,6 +16,18 @@ const info = { version, protocol: "task_space_v1", schema: 4,
 const label = "Centaurus " + version + " · " + info.protocol + " · CTSK " + info.schema +
   (info.daemonSha256 ? " · " + info.daemonSha256.slice(0, 12) : " · 开发构建")
 
+// ESM keeps PDF.js import.meta intact. The legacy Word reader and SAX parser
+// still use CommonJS built-ins. Bundle them into the offline worker.
+await build({
+  entryPoints: ["electron/documentWorker.ts"],
+  outfile: "dist/documentWorker.mjs",
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: "node22",
+  banner: { js: 'import { createRequire as makeRequire } from "node:module"; const require = makeRequire(import.meta.url);' },
+})
+
 for (const name of ["main", "preload", "textPreload", "reviewPreload", "indexWorker", "verify"]) {
   await build({
     entryPoints: ["electron/" + name + ".ts"],

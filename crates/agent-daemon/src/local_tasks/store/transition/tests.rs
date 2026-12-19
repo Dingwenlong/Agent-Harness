@@ -64,6 +64,7 @@ fn draft() -> Draft {
     let space = project_id(OWNER);
     Draft {
         bindings: vec![],
+        knowledge: vec![],
         delivery: None,
         executor: None,
         policy: None,

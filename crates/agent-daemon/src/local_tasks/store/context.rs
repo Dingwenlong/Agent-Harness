@@ -327,7 +327,23 @@ pub(super) fn resolve(db: &Connection, owner: &str, d: &Draft) -> Result<Value> 
     {
         return Err(DENIED);
     }
-    let route = build(d, &policy, revision)?;
+    let mut route = build(d, &policy, revision)?;
+    if !d.knowledge.is_empty() {
+        if d.generation.is_none()
+            || d.mode != "work"
+            || !matches!(
+                d.executor.as_deref().unwrap_or("tool"),
+                "tool" | "skill" | "write"
+            )
+            || d.knowledge.iter().any(|s| !crate::local_tasks::hex(s, 64))
+        {
+            return Err(DENIED);
+        }
+        let (source, _) = transition::studio(db)?;
+        let citations = agent_storage::studio::library::citations(&source, &d.space, &d.knowledge)
+            .map_err(|_| STALE)?;
+        route["knowledge"] = citations;
+    }
     if route["model"] != "off" {
         if !crate::chief::ProjectModel::available(
             Path::new(db.path().ok_or(MISSING)?),
@@ -335,7 +351,15 @@ pub(super) fn resolve(db: &Connection, owner: &str, d: &Draft) -> Result<Value> 
         ) {
             return Err(MISSING);
         }
-        if d.sources.iter().map(|s| s.text.len()).sum::<usize>() > 8000 {
+        let knowledge_size = route["knowledge"].as_array().map_or(0, |items| {
+            json!(items
+                .iter()
+                .map(|k| json!([k["name"], k["body"]]))
+                .collect::<Vec<_>>())
+            .to_string()
+            .len()
+        });
+        if d.sources.iter().map(|s| s.text.len()).sum::<usize>() + knowledge_size > 8000 {
             return Err("ERR_RESULT_LIMIT");
         }
     }
@@ -343,8 +367,8 @@ pub(super) fn resolve(db: &Connection, owner: &str, d: &Draft) -> Result<Value> 
 }
 
 pub(super) fn freeze(db: &Connection, owner: &str, d: &Draft, execution: &str) -> Result<()> {
-    let (revision, settings) = profile(db, owner, &d.space)?;
-    let route = build(d, &settings, revision)?;
+    let (_, settings) = profile(db, owner, &d.space)?;
+    let route = resolve(db, owner, d)?;
     db.execute(
         "INSERT INTO execution_routes VALUES(?,?,?,?)",
         params![

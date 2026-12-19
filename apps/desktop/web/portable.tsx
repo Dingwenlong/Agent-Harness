@@ -1,13 +1,11 @@
 import { useState, useRef, useEffect } from "react"
 import {
-  FolderOpen,
   ShieldCheck,
   FileText,
   Upload,
-  RefreshCw,
   PackageOpen,
 } from "lucide-react"
-import type { Bundle, BundleRow, ImportReview, InboxState, Snapshot } from "../shared"
+import type { Bundle, BundleRow, ImportReview } from "../shared"
 import "./portable.css"
 
 const api = window.harness
@@ -352,136 +350,4 @@ export function SkillInsert({
   )
 }
 
-export function useInbox(board?: number) {
-  const [info, setInfo] = useState<InboxState | null>(null)
-  useEffect(() => {
-    let current = true
-    const off = api.onInbox(setInfo)
-    api
-      .inboxStatus()
-      .then((s) => {
-        if (current) setInfo(s)
-      })
-      .catch(() => {})
-    return () => {
-      current = false
-      off()
-    }
-  }, [])
-  useEffect(() => {
-    if (board && info && info.board !== board)
-      void api.inboxAction(info.session, "close").catch(() => {})
-  }, [board, info])
-  return info?.board === board ? info : null
-}
-
-export const watchText = { manual: "手动刷新", watching: "监听中", retrying: "重连中", stopped: "已停止重连" }
-export function FolderPane({
-  board,
-  inbox: s,
-  onImport,
-}: {
-  board: number
-  inbox: InboxState | null
-  onImport: (snapshot: Snapshot) => void
-}) {
-  const { busy, run, warning } = useAction()
-  const [note, notify] = useState("")
-  return (
-    <div className="bundle-pane">
-      <h2>本地资料收件箱</h2>
-      <p>只列出当前文件夹中的 Markdown 和 TXT 文件，每份不超过 256 KiB。不会自动导入文件或触发任务。</p>
-      {warning}
-      {note && <p className="transfer-note">{note}</p>}
-      {!s ? (
-        <div className="extension-card zero-bundles">
-          <FolderOpen size={32} />
-          <h3>尚未连接文件夹</h3>
-          <p>授权只在本次会话有效。切换画布或退出应用时断开。持续监听需要单独同意。</p>
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                notify("")
-                await api.inboxOpen(board)
-              })
-            }
-          >
-            连接本机文件夹
-          </button>
-        </div>
-      ) : (
-        <div className="extension-card">
-          <div className="extension-heading">
-            <div className="grow">
-              <h3>{s.name}</h3>
-              <p>
-                {watchText[s.watch]} · {s.entries.length} 份可用文件
-              </p>
-            </div>
-            <button
-              className="outline"
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  await api.inboxAction(s.session, "refresh")
-                })
-              }
-            >
-              <RefreshCw size={14} />
-              刷新列表
-            </button>
-            <button
-              className="outline"
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  await api.inboxAction(
-                    s.session,
-                    ["watching", "retrying"].includes(s.watch) ? "pause" : "watch",
-                  )
-                })
-              }
-            >
-              {["watching", "retrying"].includes(s.watch) ? "停止监听" : "开启监听"}
-            </button>
-            <button
-              className="outline"
-              onClick={() =>
-                run(async () => {
-                  await api.inboxAction(s.session, "close")
-                })
-              }
-            >
-              断开连接
-            </button>
-          </div>
-          {s.changed && <p className="transfer-note">文件夹有变化，刷新后查看最新版本。</p>}
-          {s.entries.map((file) => (
-            <div key={file.id} className="inbox-row" data-file={file.id} tabIndex={-1}>
-              <FileText size={16} />
-              <div className="grow">{file.name}</div>
-              <small>{Math.ceil(file.size / 1024)} KiB</small>
-              <button
-                disabled={busy}
-                className="outline"
-                onClick={() =>
-                  run(async () => {
-                    const next = await api.inboxImport(s.session, s.revision, file.id)
-                    if (next) {
-                      onImport(next)
-                      notify("已导入 " + file.name)
-                    }
-                  })
-                }
-              >
-                导入资料空间
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
+export { useInbox, watchText, ConnectFolder, FolderPane, type FolderImport } from "./folders"

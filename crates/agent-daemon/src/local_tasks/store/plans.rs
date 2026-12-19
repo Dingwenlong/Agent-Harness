@@ -119,6 +119,7 @@ impl Plan {
         };
         Draft {
             bindings: vec![],
+            knowledge: vec![],
             delivery: None,
             policy: None,
             executor: None,

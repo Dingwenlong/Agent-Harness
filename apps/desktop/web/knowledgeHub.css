@@ -1,0 +1,26 @@
+.kh-page { min-width:0; color:var(--ink) }
+.kh-wrap { max-width:1050px; margin:0 auto }
+.kh-head, .kh-title, .kh-actions, .kh-batch { flex-wrap:wrap; gap:12px }
+.kh-head h2 { font-size:21px }
+.kh-head select.field { width:auto; min-width:130px; max-width:48%; padding-block:7px }
+.kh-intake { margin-top:20px; border:1px solid var(--stroke); border-radius:15px; background:var(--paper); padding:22px 24px 16px }
+.kh-actions>i { width:40px; height:40px; border-radius:12px; display:grid; place-items:center; color:var(--accent); background:color-mix(in srgb,var(--accent) 12%,transparent) }
+.kh-intake h3, .kh-empty h3 { font-size:16px }
+.kh-actions>.grow { flex:1 1 260px }
+.kh-note { border-top:1px solid var(--stroke); margin-top:18px; padding-top:14px; gap:8px; color:var(--muted); font-size:13px; overflow-wrap:anywhere }
+.kh-picker, .kh-picked { margin-top:16px; background:var(--sheet); border-radius:10px; padding:8px 12px; max-height:200px; overflow:auto }
+.kh-picker label, .kh-batch label { display:flex; align-items:center; gap:10px; padding:7px 0; cursor:pointer; overflow-wrap:anywhere }
+.kh-page input[type=checkbox] { accent-color:var(--accent); width:15px; height:15px; flex-shrink:0 }
+.kh-picked .row { min-height:33px }
+.kh-picked .link { overflow-wrap:anywhere; white-space:normal; text-align:left }
+.kh-page .kh-receipt, .kh-page .k-warning { margin-top:12px; white-space:pre-wrap; overflow-wrap:anywhere }
+.kh-batch { margin:0 0 12px; font-size:13px }
+.kh-page .k-card { background:var(--paper) }
+.kh-page blockquote { background:var(--sheet); white-space:pre-wrap; overflow-wrap:anywhere; padding:12px 14px; margin:8px 0; border-left:3px solid var(--accent); max-height:180px; overflow:auto; user-select:text; font-size:13px; line-height:1.7 }
+.kh-page small { color:var(--muted) }
+.kh-empty { padding:64px 8px; text-align:center; line-height:1.8 }
+.knowledge-return { margin:8px 4.6% 0 }
+@media (max-width: 1000px) {
+  .kh-actions:not(.kh-note) > .grow { flex-basis:calc(100% - 60px) }
+  .kh-intake { padding:16px }
+}

@@ -218,11 +218,13 @@ try {
     await prompt.fill("待办：确认新品排期")
     await click("选择画布")
     await page.locator(".choice-menu button").first().click()
-    assert.equal(await prompt.inputValue(),"")
+    // Since preview.15 the session owns the draft. Changing an optional
+    // canvas keeps its goal while clearing obsolete canvas selections.
+    assert.equal(await prompt.inputValue(),"待办：确认新品排期")
     await prompt.fill("检查订单接口")
     await click("选择画布")
     await page.locator(".choice-menu button").last().click()
-    assert.equal(await prompt.inputValue(),"待办：确认新品排期")
+    assert.equal(await prompt.inputValue(),"检查订单接口")
     await prompt.fill("")
     await click("设置")
     await click("深色")
@@ -270,7 +272,7 @@ try {
     await page.locator(".unified-center").waitFor()
     assert.equal((await state()).mode_tasks.length,0)
   })
-  console.log("Centaurus home, independent canvas drafts, native denial, restart and theme passed")
+  console.log("Centaurus home, session drafts across canvas changes, native denial, restart and theme passed")
 } finally {
   if (dirname(scratch)===parent && basename(scratch).startsWith("centaurus-ui-"))
     await rm(scratch,{recursive:true,maxRetries:4,retryDelay:250})

@@ -6,6 +6,8 @@ export type Asset = {
   mime: string
   size: number
   hash: string
+  original_hash?: string
+  folder_key?: string
   origin: "sample" | "note" | "import" | "output"
   favorite: 0 | 1
   excerpt: string | null
@@ -266,9 +268,12 @@ export type BundleRow=Pick<Bundle,"slug"|"version"|"origin">&{
   id:number;revision:number;enabled:boolean;digest:string;files:number;skills:number;connections:number
 }
 export type ImportReview={token:string;bundle:Bundle;notes:string[];blocked:boolean}
+export type InboxEntry = {
+  id:string;name:string;size:number;change?:"added"|"modified";previous?:number
+}
 export type InboxState = {
-  session:string;name:string;board:number;watch:"manual"|"watching"|"retrying"|"stopped";
-  changed:boolean;revision:number;entries:{id:string;name:string;size:number}[]
+  session:string;card:string;name:string;board:number;watch:"manual"|"watching"|"retrying"|"stopped"
+  changed:boolean;revision:number;entries:InboxEntry[];deleted:string[];skipped:number
 }
 export type PersonalAction = "status" | "connect" | "reauthorize" | "cancel" | "configure" | "disconnect" | "usage"
 export type PersonalView = {
@@ -286,6 +291,7 @@ import type { PlanOffer, PlanResult, PlanSelection } from "./workPlan"
 export type WorkExit = {status:"setup"|"unavailable"} | {status:"closed"; asset?:number; offer?:PlanOffer; projectPlan?:string}
 import type { LoopRequest, LoopRef, LoopView } from "./toolLoop"
 export type Desktop = {
+  library: import("./library").LibraryAPI
   hasStudio: () => Promise<boolean>
   projects: import("./projectTasks").ProjectAPI
   setCaptionTheme: (theme: WorkAppearance["theme"],size:WorkAppearance["size"]) => Promise<void>
@@ -303,11 +309,13 @@ export type Desktop = {
   readBundle:(board:number,id:number,revision:number)=>Promise<Bundle>
   switchBundle:(board:number,id:number,revision:number,enabled:boolean)=>Promise<BundleRow[]|null>
   useSkill:(board:number,id:number,revision:number,item:number)=>Promise<{text:string;digest:string}>
-  inboxOpen:(board:number)=>Promise<InboxState|null>
+  inboxOpen:(board:number,card?:string)=>Promise<InboxState|null>
   inboxStatus:()=>Promise<InboxState|null>
+  inboxList:()=>Promise<InboxState[]>
+  inboxDisconnect:(board:number)=>Promise<void>
   inboxAction:(session:string, action:"refresh"|"watch"|"pause"|"close")=>Promise<InboxState|null>
   inboxImport:(session:string,revision:number,id:string)=>Promise<Snapshot|null>
-  onInbox:(notify:(info:InboxState|null)=>void)=>()=>void
+  onInbox:(notify:(info:InboxState[])=>void)=>()=>void
   modelPack: (action: ModelSource | "import") => Promise<Snapshot | null>
   cancelModelImport: () => Promise<void>
   toolSearch: (board: number, mode: TaskMode, query: string) => Promise<ToolHit[]>

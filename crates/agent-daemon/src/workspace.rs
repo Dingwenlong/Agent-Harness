@@ -30,6 +30,8 @@ fn legacy_submission(cmd: &Command) -> bool {
         State
         | ProjectCapabilities
         | WorkStepPoll { .. }
+        | KnowledgeExtract { .. }
+        | KnowledgePoll { .. }
         | ChiefProgress { .. }
         | ChiefHold { .. }
         | ChiefCancel { .. }
@@ -48,11 +50,16 @@ fn legacy_submission(cmd: &Command) -> bool {
         | ModelSelect { .. }
         | Search { .. }
         | Read { .. }
+        | ReadOriginal { .. }
+        | ImportDocument { .. }
         | Board { .. }
         | Save { .. }
         | Rename { .. }
         | Note { .. }
         | Propose { .. }
+        | LibraryList { .. }
+        | LibraryPropose { .. }
+        | LibraryReview { .. }
         | ReviewAtom { .. }
         | IndexImport { .. }
         | Import { .. }
@@ -88,6 +95,7 @@ pub fn serve(path: &Path) -> Result<()> {
         let mut code_request = false;
         let mut project_request = false;
         let mut index_request = false;
+        let mut knowledge_request = false;
         let reply = match serde_json::from_slice(&line)
             .map_err(|_| Error::Invalid)
             .and_then(|cmd| {
@@ -100,6 +108,14 @@ pub fn serve(path: &Path) -> Result<()> {
                     return Ok(json!({"capabilities": [], "blocker": "ERR_SANDBOX_UNAVAILABLE"}));
                 }
                 chief.reap(&mut db)?;
+                if matches!(
+                    cmd,
+                    Command::LibraryList { .. }
+                        | Command::LibraryPropose { .. }
+                        | Command::LibraryReview { .. }
+                ) {
+                    return db.library(cmd);
+                }
                 index_request = matches!(&cmd, Command::IndexImport { .. });
                 if matches!(
                     cmd,
@@ -122,6 +138,14 @@ pub fn serve(path: &Path) -> Result<()> {
                     }
                     Command::WorkStepPoll { key, cancel } => {
                         return chief.poll_choice(&key, cancel);
+                    }
+                    Command::KnowledgeExtract { key, text } => {
+                        knowledge_request = true;
+                        return chief.extract_knowledge(key, text);
+                    }
+                    Command::KnowledgePoll { key, cancel } => {
+                        knowledge_request = true;
+                        return chief.poll_knowledge(&key, cancel);
                     }
                     Command::ChiefProgress { key, known } => {
                         let mut delta = db.chief_delta(&key, known.as_deref())?;
@@ -204,6 +228,13 @@ pub fn serve(path: &Path) -> Result<()> {
             Err(error) => json!({"error":match error {
                 Error::Storage(ref code) if code=="task-entry-closed"=>"请从「新建任务」提交。旧画布保留历史记录和验收。",
                 Error::Storage(ref code) if code=="model-pack"=>"模型包不完整、包含额外组件或摘要不符。原配置保持不变。",
+                Error::Storage(ref code) if code=="knowledge-model"=>"本机模型未启用或不可用。请在设置中导入并启用本机模型包。",
+                Error::Storage(ref code) if code=="knowledge-timeout"=>"本机提炼超时，请缩小文档范围后重试。",
+                Error::Budget if knowledge_request=>"资料超出本次提炼上限，请拆分后重试。此文件未保存任何候选。",
+                Error::Stale if knowledge_request=>"本机模型正在处理其他任务，或提炼请求已失效。",
+                Error::Invalid if knowledge_request=>"请检查资料是否含可解析的文字，或缩小范围后重新提炼。",
+                _ if knowledge_request=>"本机模型未能完成提炼，请检查模型包并重试。",
+                Error::Storage(ref code) if code=="library-conflict"=>"该名称已有候选，先核对已有版本或修改名称。",
                 Error::Storage(ref code) if code=="portable-conflict"=>"同名同版本的内容已不同。请核对来源并使用新版本号。",
                 Error::Storage(ref code) if code=="portable-capacity"=>"个人技能库已达 64 个版本上限。",
                 Error::Invalid if index_request => "未导入任何文件。请核对相对路径、源码格式和画布容量，单份上限 128 KiB、5000 行。",

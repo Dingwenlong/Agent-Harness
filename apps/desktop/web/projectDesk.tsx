@@ -19,7 +19,7 @@ import {History,SessionRail,useProjectSessions} from "./projectSessions"
 import {Attempts,TaskActions,TaskGoal} from "./taskLifecycle"
 import "./projectDesk.css"
 
-export type StudioEntry={page:Page;create?:boolean;board?:number;detail?:string;indexGoal?:string;assetId?:number;atomId?:number;saved?:Extract<WorkExit,{status:"closed"}>}
+export type StudioEntry={page:Page;create?:boolean;board?:number;detail?:string;indexGoal?:string;assetId?:number;atomId?:number;space?:string;knowledgeIds?:number[];libraryId?:number;saved?:Extract<WorkExit,{status:"closed"}>}
 type Leave=(page:"home"|"tasks",goal?:string,board?:number,ids?:number[])=>void
 type Props={studio:(entry:StudioEntry,leave:Leave,appearance:ReturnType<typeof useAppearance>,projects:ProjectNavigation)=>React.ReactNode}
 const api=window.harness.projects
@@ -28,6 +28,12 @@ const maxSources=(action:LocalAction)=>action==="patch"?2:action==="checklist"?0
 const time=(value:number)=>new Date(value).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})
 const refOf=(r:TaskRow)=>({space:r.space,id:r.id})
 const titleOf=(r:TaskRow)=>r.goal.replace(/\s+/g," ")
+// Keep extraction separate from tasks that merely ask to use existing knowledge.
+function knowledgeGoal(text:string) {
+  const goal=text.replace(/\s/g,"")
+  return !/(?:不要|别|不用|无需|禁止|不想).{0,8}(?:存|提|整|入|加|抽|梳)/.test(goal)&&
+    /(?:提炼|提取|抽取|梳理|整理|拆分|拆成|归纳|总结|生成|沉淀).{0,40}知识(?:点|原子|卡片)?(?!库)|(?:加入|添加|导入|存入|收录|放入|放到|保存|写入|沉淀|归入|存到).{0,15}知识库|知识(?:点|原子)?(?:提炼|提取|入库)/.test(goal)
+}
 
 function Delivery({task,project,back,review,save,revise,source,changed,run,resume,open,reuse}:{
   changed:(task:TaskDetail)=>Promise<void>;run:(fn:()=>Promise<void>)=>Promise<void>;resume:()=>void;open:(task:TaskRow)=>void
@@ -72,6 +78,11 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
       <h3>验收条件</h3><p>{task.criterion}</p>
       {task.evidence&&<><h3>执行证据</h3><p>{task.evidence}</p></>}
       <UnitResults task={task}/>
+      {!!task.routing?.knowledge?.length&&<><h3>引用知识 · 执行时快照</h3>
+        {task.routing.knowledge.map(k=><details key={k.id}>
+          <summary>{k.name} · v{k.version}</summary><p>{k.scope==="personal"?"个人通用":project} · {k.body}</p>
+          <p>{k.filename} · v{k.sourceVersion} · {k.location}</p><pre>{k.quote}</pre><code>{k.sourceHash}</code>
+        </details>)}</>}
       <Attempts task={task} open={open}/>
       <h3>输入快照 · v{task.attempt??1}</h3>
       <details><summary>任务目标</summary><pre>{task.goal}</pre></details>
@@ -112,6 +123,14 @@ export function ProjectDesk({studio}:Props){
   const thread=sessions.thread
   const scroll=useRef<HTMLDivElement>(null)
   const id=active||data?.home||""
+  const [library,setLibrary]=useState<import("../library").LibraryAtom[]>([])
+  useEffect(()=>{
+    let current=true
+    if(id&&snapshot&&!entry)Promise.all([desktop.library.list(id),desktop.library.list("personal")])
+      .then(rows=>{if(current)setLibrary(rows.flat())}).catch(()=>{if(current)setLibrary([])})
+    return ()=>{current=false}
+  },[snapshot,id,entry])
+  const availableKnowledge=library.filter(a=>a.scope===id||a.scope==="personal")
   const project=data?.spaces.find(s=>s.id===id)
   const tasks=data?.tasks??[]
   const plans=data?.plans??[]
@@ -245,7 +264,8 @@ export function ProjectDesk({studio}:Props){
     if(canvas!=null&&!canvasAllowed)throw Error("该画布没有绑定到当前项目。")
     if(board){show("inputs");return}
     if(canvas!=null)throw Error("原画布不可用，请重新选择。")
-    const intent=inferGoal(draft.sent||draft.goal,files,draft.model)
+    const goal=draft.goal||draft.sent||""
+    const intent=knowledgeGoal(goal)?"report":inferGoal(goal,files,draft.model)
     const kind=intent==="code"?"review":intent==="review"||intent==="patch"?intent:"report"
     const sources=await api.select(id,kind,thread.id)
     if(!sources.length)return
@@ -277,6 +297,13 @@ export function ProjectDesk({studio}:Props){
     const text=d.sent??""
     const names=boardId!=null?d.ids.map(k=>asset(k)?.name??""):d.sources.map(f=>f.name)
     const intent=inferGoal(text,names,d.model)
+    if(knowledgeGoal(text)){
+      if(!names.length)return {knowledge:true,note:"请点加号添加要提炼的资料，支持文本、Word、Excel、CSV 和 PDF。只在本机处理。"}
+      if(boardId!=null&&(id!==data?.home||d.ids.some(k=>!selected?.scene.nodes.some(n=>n.id===k)||!asset(k))))
+        return {note:"画布资料不可用，请重新选择。"}
+      if(d.sources.length&&d.sourceKind!=="report")return {note:"请移除其他用途的附件，重新添加要提炼的文档。"}
+      return {knowledge:true,note:"前往当前项目的知识库，核对来源后开始本机提炼。你确认的知识才会生效，附件不会发送给 ChatGPT。"}
+    }
     if(d.model==="chatgpt"){
       if(names.length)return {note:"所选资料仅供本机使用。请切回本机处理，或移除附件后在 ChatGPT 任务页核对文字。"}
       if(id!==data?.home||boardId!=null)return {note:"ChatGPT 使用个人项目的独立文字通道。当前任务和画布资料留在本机。"}
@@ -307,7 +334,16 @@ export function ProjectDesk({studio}:Props){
     if(boardId!=null&&(space!==data?.home||next.sources.length))throw Error("请核对画布所属项目和附件。")
     if(boardId==null&&next.ids.length)throw Error("请重新选择画布资料。")
     const text=next.sent!
-    const {intent,executor}=route(next,boardId,source)
+    const {intent,executor,knowledge}=route(next,boardId,source)
+    if(knowledge){
+      if(!next.sources.length&&!next.ids.length)return
+      const current=sessions.latest()
+      if(current.space!==space||!current.generation)throw Error("请重新打开当前会话。")
+      const ids=boardId!=null?next.ids:await api.knowledgeSources(space,current.id,next.sources)
+      if(!ids){tell("已取消导入，附件仍保留在会话中。");return}
+      enter({page:"knowledge",space,knowledgeIds:ids,board:boardId})
+      return
+    }
     if(!intent)return
     const b=source?.boards.find(b=>b.id===boardId)
     if(intent==="index"){
@@ -414,7 +450,7 @@ export function ProjectDesk({studio}:Props){
     if(file)sessions.change(target.space,{...fresh(),sources:[file],sourceKind:target.action,
       goal:target.purpose==="revise"?"生成新版资料覆盖报告":target.action==="patch"?"对比两个版本":target.action==="review"?"检查源码":"核对资料并生成覆盖报告"})
   })
-  if(entry)return studio(entry,leave,appearance,{state:data,open:openProject})
+  if(entry)return studio({space:id,...entry},leave,appearance,{state:data,open:openProject})
   const pending=tasks.filter(t=>t.outcome==="pending"&&t.state==="completed").length+rows.filter(t=>t.pending).length
   const spaces=data?.spaces.filter(s=>s.name.toLowerCase().includes(query.trim().toLowerCase()))??[]
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
@@ -440,6 +476,7 @@ export function ProjectDesk({studio}:Props){
     else if(hit.type==="task")openRow(hit.key)
     else if(hit.type==="board")enter({page:"board",board:hit.id})
     else if(hit.type==="atom")enter({page:"knowledge",board:snapshot?.atoms.find(a=>a.id===hit.id)?.board,atomId:hit.id})
+    else if(hit.type==="library")enter({page:"knowledge",space:hit.scope,libraryId:hit.id})
     else if(hit.type==="asset")enter({page:"library",assetId:hit.id})
   }
   const items=[
@@ -470,7 +507,7 @@ export function ProjectDesk({studio}:Props){
             tell(archived?"会话已归档，关联任务保留在任务中心。":"会话已恢复。")
           })}/>}
           view={settings?"settings":page==="library"?"library":page==="home"?draft.sent?"detail":"home":"tasks"} rows={rows} boards={boards} board={board}
-          busy={busy} pending={pending} candidates={snapshot?.atoms.filter(a=>a.state==="candidate").length??0}
+          busy={busy} pending={pending} candidates={(snapshot?.atoms.filter(a=>a.state==="candidate").length??0)+availableKnowledge.filter(a=>a.state==="candidate"&&a.fresh).length}
           go={renderPage} open={openRow} switchBoard={board=>enter({page:"board",board})}
           create={()=>enter({page:"board",create:true})}/>
       </nav>
@@ -512,6 +549,8 @@ export function ProjectDesk({studio}:Props){
                     <button className="outline" onClick={()=>openPersonal("project")}>ChatGPT 规划</button>
                   </>}
                   {!last?.task&&!last?.restricted&&action.intent&&!busy&&<button className="outline" onClick={()=>run(()=>dispatch(draft))}>继续执行</button>}
+                  {!last?.task&&!last?.restricted&&action.knowledge&&!busy&&<button className="outline" onClick={files.length?()=>run(()=>dispatch(draft)):add}>
+                    {files.length?"前往知识库提炼":"添加提炼资料"}</button>}
                   {draft.sources.length===2&&draft.sourceKind==="patch"&&<button onClick={()=>change({...draft,ticket:undefined,sources:[...draft.sources].reverse()})}><ArrowUpDown size={14}/>交换顺序</button>}
                   {problem&&draft.model==="chatgpt"&&<button onClick={()=>configure("personal")}>连接或配置模型</button>}
                 </div>
@@ -562,7 +601,7 @@ export function ProjectDesk({studio}:Props){
         <Folder size={16}/><span className="ct-cut">{s.name}</span><span className="grow"/>{id===s.id&&<Check size={16}/>}</button>)}
       <button className="link" onClick={()=>{rename("");show("name")}}><Plus size={15}/>新建项目</button>
     </Sheet>}
-    {sheet==="find"&&<WorkspaceSearch rows={rows} projects={data} boards={boards} assets={latest} atoms={snapshot?.atoms??[]} open={openHit} close={close}/>}
+    {sheet==="find"&&<WorkspaceSearch rows={rows} projects={data} boards={boards} assets={latest} library={availableKnowledge} atoms={snapshot?.atoms??[]} open={openHit} close={close}/>}
     {sheet==="inputs"&&board&&<Sheet title="本次输入" close={close}>
       <p className="ct-note">只使用本次勾选的画布快照。导入文件会将副本加入当前画布。</p>
       {board.scene.nodes.map(n=>{

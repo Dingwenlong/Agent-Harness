@@ -137,7 +137,13 @@ fn model_flow(db: &Connection, owner: &str, d: &Draft, key: &str, route: &Value)
     )
     .map_err(|_| MISSING)?;
     let repair = d.executor.as_deref() == Some("repair");
-    let source = json!({"goal":d.goal,"materials":d.sources,"required":route["required"]});
+    let mut source = json!({"goal":d.goal,"materials":d.sources,"required":route["required"]});
+    if let Some(items) = route["knowledge"].as_array() {
+        source["knowledge"] = json!(items
+            .iter()
+            .map(|k| json!([k["name"], k["body"]]))
+            .collect::<Vec<_>>());
+    }
     let plan = model
         .generate(
             true,
@@ -223,7 +229,7 @@ pub(in crate::local_tasks::store) fn execute(
     let route = pinned(db, owner, d, key)?;
     let initial = digest(d);
     claim(db, owner, d, key, 1, &initial)?;
-    let out = match d.executor.as_deref().unwrap_or("tool") {
+    let mut out = match d.executor.as_deref().unwrap_or("tool") {
         "tool" => produce(d)?,
         "inspect" => inspect(d)?,
         "poster" => poster::render(d)?,
@@ -247,6 +253,23 @@ pub(in crate::local_tasks::store) fn execute(
     let required = route["required"].as_str().ok_or(DENIED)?;
     if !required.is_empty() && !out.output.contains(required) {
         return Err(RULE);
+    }
+    if let Some(entries) = route["knowledge"].as_array() {
+        out.output.push_str("\n\n## 引用知识\n");
+        for entry in entries {
+            let field = |key: &str| entry[key].as_str().ok_or(DENIED);
+            out.output.push_str(&format!(
+                "\n- {} · v{}（{} · v{}，{}）\n  {}\n",
+                field("name")?,
+                entry["version"],
+                field("filename")?,
+                entry["sourceVersion"],
+                field("location")?,
+                field("body")?.replace('\n', "\n  ")
+            ));
+        }
+        out.evidence
+            .push_str(&format!(" 已固定 {} 条知识依据。", entries.len()));
     }
     complete(db, key, 1, &out.output, &out.evidence)?;
     Ok(out)

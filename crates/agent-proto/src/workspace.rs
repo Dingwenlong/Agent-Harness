@@ -134,6 +134,16 @@ pub enum Command {
         key: String,
         cancel: bool,
     },
+    /// Read-only extraction. Input is the exact version selected by the main
+    /// process. This command cannot create, approve or replace knowledge.
+    KnowledgeExtract {
+        key: String,
+        text: String,
+    },
+    KnowledgePoll {
+        key: String,
+        cancel: bool,
+    },
     PortableList {
         board: i64,
     },
@@ -239,6 +249,9 @@ pub enum Command {
     Read {
         id: i64,
     },
+    ReadOriginal {
+        id: i64,
+    },
     Board {
         name: String,
     },
@@ -260,6 +273,20 @@ pub enum Command {
         board: i64,
         draft: AtomDraft,
     },
+    LibraryList {
+        scope: String,
+    },
+    LibraryPropose {
+        scope: String,
+        drafts: Vec<LibraryDraft>,
+        generator: String,
+        edit: Option<i64>,
+    },
+    LibraryReview {
+        scope: String,
+        ids: Vec<i64>,
+        decision: AtomDecision,
+    },
     ReviewAtom {
         board: i64,
         id: i64,
@@ -277,6 +304,14 @@ pub enum Command {
         mime: String,
         data: String,
         previous: Option<i64>,
+    },
+    ImportDocument {
+        name: String,
+        mime: String,
+        data: String,
+        original: Option<String>,
+        previous: Option<i64>,
+        folder_key: Option<String>,
     },
     Favorite {
         id: i64,
@@ -367,6 +402,17 @@ impl ChiefTask {
         }
         n
     }
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryDraft {
+    pub name: String,
+    pub kind: AtomKind,
+    pub aliases: Vec<String>,
+    pub body: String,
+    pub source: i64,
+    pub quote: String,
 }
 
 #[derive(Serialize, Deserialize, Debug)]

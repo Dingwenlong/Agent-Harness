@@ -77,6 +77,7 @@ impl Chief {
         let grammar = choices(&goal, &facts, &allowed)?;
         if self.worker.is_some()
             || self.choosing()
+            || self.extracting()
             || self.selector.as_ref().is_some_and(|s| s.key == key)
         {
             return Err(Error::Stale);

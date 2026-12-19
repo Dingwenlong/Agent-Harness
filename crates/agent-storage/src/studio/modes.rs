@@ -431,8 +431,10 @@ mod tests {
         let tx = c.transaction().unwrap();
         install(&tx, 1).unwrap();
         chief::install(&tx).unwrap();
+        super::super::documents::install(&tx).unwrap();
         tx.commit().unwrap();
         install(&c, 2).unwrap();
+        super::super::documents::install(&c).unwrap();
         super::super::plugins::install(&c).unwrap();
         super::super::plugins::install(&c).unwrap();
         let result = super::super::snapshot(&c).unwrap();

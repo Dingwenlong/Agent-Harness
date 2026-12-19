@@ -28,6 +28,7 @@ fn draft() -> Draft {
     let space = project_id(OWNER);
     Draft {
         bindings: vec![],
+        knowledge: vec![],
         delivery: None,
         policy: None,
         executor: None,
@@ -1404,3 +1405,5 @@ fn lifecycle_child_rollup_without_file() {
     assert_eq!(child["filename"], "");
     assert_eq!(db.files().unwrap(), json!([]));
 }
+
+mod knowledge;

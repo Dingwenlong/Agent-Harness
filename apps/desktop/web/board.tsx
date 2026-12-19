@@ -15,7 +15,9 @@ import {
   Group,
   Ungroup,
 } from "lucide-react"
-import type { Board, Scene, Asset } from "../shared"
+import type { Board, Scene, Asset, InboxState } from "../shared"
+import type { FolderImport } from "./folders"
+import { fileDrag, FolderLinks, FolderTile, useFolderCards } from "./folderCards"
 import type { ProjectNavigation } from "./workspaceEntries"
 import { ProjectionCards } from "./ProjectionCards"
 
@@ -102,12 +104,15 @@ export function fitScene(scene: Scene, cards: { x: number; y: number }[] = []): 
 }
 type Props = {
   board: Board
+  inbox: InboxState[]
+  onFolderImport: FolderImport
+  affected?: (asset: number) => number
   projects?: ProjectNavigation
   assets: Asset[]
   selected: number[]
   select: (ids: number[]) => void
   preview: (a: Asset) => void
-  save: (s: Scene) => void
+  save: (s: Scene) => Promise<boolean | undefined>
   remove: () => void
   undo: () => void
   redo: () => void
@@ -132,17 +137,52 @@ export function Canvas(p: Props) {
   const [draft, setDraft] = useState<Scene>()
   const [box, setBox] = useState<React.CSSProperties>()
   const drag = useRef<Drag | null>(null)
-  const v = draft ?? p.board.scene
-  const canUngroup = v.nodes.some((n) => p.selected.includes(n.id) && n.group)
+  const folders = useFolderCards(p.board, p.inbox, cards,
+    positions => void p.save(fitScene(p.board.scene, positions)), p.onFolderImport, p.affected)
+  // Negative IDs exist only during canvas interactions. They must never
+  // reach a Studio scene, task input, or knowledge source.
+  const scene = p.board.scene
+  const v = draft ?? {...scene, nodes: [...scene.nodes, ...folders.cards]}
+  const selectedIds = [...p.selected, ...folders.chosen]
+  const select = (ids: number[]) => {
+    folders.choose(ids.filter(id => id < 0))
+    p.select(ids.filter(id => id > 0))
+  }
+  const save = async (next: Scene) => {
+    const nodes = next.nodes.filter(n => n.id > 0)
+    const changed = next.x !== scene.x || next.y !== scene.y || next.zoom !== scene.zoom ||
+      nodes.some((n, i) => n !== scene.nodes[i])
+    if (!changed || await p.save({...next, nodes})) folders.position(next)
+  }
+  const remove = () => {
+    if (folders.chosen.length) void folders.remove(folders.chosen)
+    if (p.selected.length) p.remove()
+  }
+  useEffect(() => {
+    if (!folders.chosen.length) return
+    function keys(e: KeyboardEvent) {
+      if (e.isComposing || document.querySelector("dialog[open]") ||
+          (e.target instanceof Element && e.target.closest("input,textarea,select,[contenteditable=true]"))) return
+      if (e.key === "Escape") folders.choose([])
+      if (e.key === "Delete" && (e.target === document.body ||
+          (e.target instanceof Element && e.target.closest(".canvas-shell")))) {
+        e.stopPropagation()
+        remove()
+      }
+    }
+    window.addEventListener("keydown", keys, true)
+    return () => window.removeEventListener("keydown", keys, true)
+  })
+  const canUngroup = v.nodes.some((n) => selectedIds.includes(n.id) && n.group)
   function toggleGroup() {
     const group = canUngroup ? undefined : 1 + Math.max(0, ...v.nodes.map((n) => n.group ?? 0))
     const members = new Set(
-      v.nodes.filter((n) => p.selected.includes(n.id) && n.group).map((n) => n.group),
+      v.nodes.filter((n) => selectedIds.includes(n.id) && n.group).map((n) => n.group),
     )
-    p.save({
+    void save({
       ...v,
       nodes: v.nodes.map((n) =>
-        (canUngroup ? members.has(n.group) : p.selected.includes(n.id)) ? { ...n, group } : n,
+        (canUngroup ? members.has(n.group) : selectedIds.includes(n.id)) ? { ...n, group } : n,
       ),
     })
   }
@@ -167,13 +207,13 @@ export function Canvas(p: Props) {
     window.clearTimeout(wheelTimer.current)
     if (!ev) {
       setDraft(undefined)
-      p.save(next)
+      void save(next)
       return
     }
     setDraft(next)
     wheelTimer.current = window.setTimeout(() => {
       setDraft(undefined)
-      p.save(next)
+      void save(next)
     }, 160)
   }
   function down(e: React.PointerEvent, id?: number) {
@@ -182,7 +222,7 @@ export function Canvas(p: Props) {
     e.currentTarget.setPointerCapture(e.pointerId)
     const pan = hand || e.button === 1 || e.altKey
     const multi = e.shiftKey || e.ctrlKey || e.metaKey
-    let ids = p.selected
+    let ids = selectedIds
     if (!pan) {
       if (id === undefined) ids = multi ? ids : []
       else {
@@ -194,7 +234,7 @@ export function Canvas(p: Props) {
             : [...new Set([...ids, ...members])]
         else if (!ids.includes(id)) ids = members
       }
-      p.select(ids)
+      select(ids)
     }
     drag.current = {
       action: pan ? "pan" : id === undefined ? "box" : "node",
@@ -224,7 +264,7 @@ export function Canvas(p: Props) {
       const width = Math.abs(dx),
         height = Math.abs(dy)
       setBox({ left, top, width, height })
-      p.select([
+      select([
         ...new Set([
           ...g.ids,
           ...v.nodes
@@ -233,7 +273,7 @@ export function Canvas(p: Props) {
                 n.x * scale + x < left + width &&
                 (n.x + W) * scale + x > left &&
                 n.y * scale + y < top + height &&
-                (n.y + H) * scale + y > top,
+                (n.y + (folders.cards.some(c => c.id === n.id && c.folded) ? 80 : H)) * scale + y > top,
             )
             .map((n) => n.id),
         ]),
@@ -242,7 +282,7 @@ export function Canvas(p: Props) {
   }
   function end(cancel = false) {
     if (!drag.current) return
-    if (!cancel && draft && drag.current.action !== "box") p.save(draft)
+    if (!cancel && draft && drag.current.action !== "box") void save(draft)
     drag.current = null
     setDraft(undefined)
     setBox(undefined)
@@ -257,6 +297,20 @@ export function Canvas(p: Props) {
         onPointerMove={move}
         onPointerUp={() => end()}
         onPointerCancel={() => end(true)}
+        onDragOver={e => {
+          if (!e.dataTransfer.types.includes(fileDrag)) return
+          e.preventDefault()
+          e.dataTransfer.dropEffect = "copy"
+        }}
+        onDrop={e => {
+          if (!e.dataTransfer.types.includes(fileDrag)) return
+          e.preventDefault()
+          const r = e.currentTarget.getBoundingClientRect()
+          void folders.drop(e.dataTransfer.getData(fileDrag), {
+            x: (e.clientX - r.left - x) / scale - W / 2,
+            y: (e.clientY - r.top - y) / scale - H / 2,
+          })
+        }}
         onWheel={(e) => {
           if (!drag.current) zoom(Math.exp(-Math.sign(e.deltaY) * 0.105), e)
         }}
@@ -266,7 +320,10 @@ export function Canvas(p: Props) {
           className="surface"
           style={{ transform: "translate(" + x + "px," + y + "px) scale(" + scale + ")" }}
         >
+          <FolderLinks scene={v} cards={folders.cards}/>
           {v.nodes.map((n) => {
+            if (n.id < 0) return <FolderTile key={n.id} controller={folders} board={p.board.id} node={n}
+              selected={folders.chosen.includes(n.id)} assetIds={p.selected} onDown={e => down(e,n.id)}/>
             const a = p.assets.find((a) => a.id === n.id)
             if (
               !a ||
@@ -288,7 +345,7 @@ export function Canvas(p: Props) {
                 tabIndex={0}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") p.preview(a)
-                  if (e.key === " ") p.select([a.id])
+                  if (e.key === " ") select([a.id])
                 }}
                 onPointerDown={(e) => down(e, n.id)}
                 onDoubleClick={() => p.preview(a)}
@@ -321,8 +378,8 @@ export function Canvas(p: Props) {
       </div>
       {p.projects?.state?.home && <ProjectionCards
         space={p.projects.state.home} open={p.projects.open} board={p.board} surface={surface}
-        scale={scale} hand={hand} onCards={setCards} clear={() => p.select([])}
-        fit={() => p.save(fitScene(v, cards))}
+        scale={scale} hand={hand} onCards={setCards} clear={() => select([])}
+        fit={() => void save(fitScene(v, cards))}
         center={{x:340-v.x/v.zoom, y:265-v.y/v.zoom}}
       />}
       {!v.nodes.length && !cards.length && (
@@ -366,12 +423,12 @@ export function Canvas(p: Props) {
         </button>
         <button
           title={canUngroup ? "取消组合" : "组合"}
-          disabled={!canUngroup && p.selected.length < 2}
+          disabled={!canUngroup && selectedIds.length < 2}
           onClick={toggleGroup}
         >
           {canUngroup ? <Ungroup /> : <Group />}
         </button>
-        <button title="从画布移除，保留资料" disabled={!p.selected.length} onClick={p.remove}>
+        <button title="从画布移除，保留资料" disabled={!selectedIds.length} onClick={remove}>
           <Trash2 />
         </button>
         <b />
@@ -384,10 +441,11 @@ export function Canvas(p: Props) {
         <button title="放大" onClick={() => zoom(1.18)}>
           <Plus />
         </button>
-        <button title="适应画布" onClick={() => p.save(fitScene(v, cards))}>
+        <button title="适应画布" onClick={() => void save(fitScene(v, cards))}>
           <Maximize />
         </button>
       </div>
+      {folders.panel}
     </div>
   )
 }

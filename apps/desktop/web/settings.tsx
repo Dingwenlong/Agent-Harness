@@ -42,7 +42,7 @@ export function SettingsPage({appearance, back, personal, openTasks, modelsReady
     : action ? "正在更新模型配置…"
     : modelBusy ? "任务运行中，结束后可以切换模型包。"
     : models.blocked ? "文件未通过校验，已阻止本机推理。"
-    : modelsReady ? "Qwen 2.5 · 1.5B + 0.5B，用于本机写作和编程。停用后保留文件。"
+    : modelsReady ? "Qwen 2.5 · 1.5B + 0.5B，用于知识提炼、本机写作和编程。停用后保留文件。"
     : models.installed || models.bundled ? "启用 Qwen 2.5 模型包后可在本机写作和编程。"
     : "从完整离线包的 resources/models 导入 Qwen 2.5，需约 1.65 GB 空间。"
   return <section className="settings-page" aria-label="设置">
@@ -61,7 +61,7 @@ export function SettingsPage({appearance, back, personal, openTasks, modelsReady
       <div className="settings-row setting-model">
         <HardDrive/>
         {openStudio ? <>
-          <div><h3>本机模型</h3><p>可在本机管理用于画布写作和编程的模型包。</p></div>
+          <div><h3>本机模型</h3><p>管理用于知识提炼、本机写作和编程的模型包。</p></div>
           <button className="outline" onClick={openStudio}>管理本机模型</button>
         </> : <>
         <div><h3>本机模型 <small>{status}</small></h3><p role="status">{detail}</p></div>

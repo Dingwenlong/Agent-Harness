@@ -6,13 +6,17 @@ import { localLabels, type LocalInput, type ProjectState, type ReviewIntent,
   type PlanRow, type ProjectSource, type TaskDetail, type TaskRef, type TaskControl, type SessionWrite, type SessionKey, type Conversation } from "../projectTasks"
 import {parseProjectPlan} from "../projectPlan"
 import type {ProjectBridge} from "./projectCopy"
+import { recall } from "./library"
 import {ProjectLoop, type LoopChannel} from "./projectLoop"
+import {documentLimit,isDocument,parseDocument,saveParsedDocument} from "./documents"
+import {bounded} from "./staticFiles"
 import {projectExtensions,routeNotes} from "./projectExtensions"
 import type {OutcomeBinding,OutcomeDetail,ReuseInput} from "../outcomes"
 import type {Routing} from "../projectTasks"
 
 type Send = <T>(cmd:unknown)=>Promise<T>
 type Register = (channel:string,fn:(value:any)=>Promise<unknown>)=>void
+type Picked = {name:string;text:string;original?:{bytes:Buffer;mime:string;imported?:number}}
 const key = ()=>randomBytes(16).toString("hex")
 const sha = (s:string)=>createHash("sha256").update(s).digest("hex")
 const valid = (s:unknown)=>typeof s==="string" && /^[0-9a-f]{32}$/.test(s)
@@ -33,6 +37,11 @@ const errors:Record<string,string> = {
   ERR_RESULT_LIMIT:"结果过大，请缩小本次输入。",
   ERR_EXPORT_EXISTS:"未能写入副本。请使用其他新文件名，并检查目录写入权限。",
   ERR_SOURCE_STALE:"文件快照不可用，请移除附件后在当前项目重新选择。",
+  ERR_DOCUMENT_FORMAT:"请选用未加密、可读取文字的 Word、Excel、PDF、CSV 或文本文件。也可在知识库直接上传并查看解析结果。",
+  ERR_DOCUMENT_SIZE:"任务附件提取后最多 128 KiB。请到知识库直接上传较大的文档。",
+  ERR_DOCUMENT_NAME:"请缩短文件名，只用中英文、数字、空格和 ._()-+，或到知识库直接上传文档。",
+  ERR_DOCUMENT_ORIGINAL:"需要本次选择的文档原件。请移除旧附件，重新添加文本、Word、Excel、CSV 或 PDF。",
+  ERR_DOCUMENT_IMPORT:"未能保存全部原件，已成功导入的文件可在资料空间查看。请核对后重试。",
   ERR_SCOPE_INVALID:"无法核对本机项目或会话，已停止操作。请检查原资料库。",
   ERR_INVALID_REQUEST:"输入不符合要求，请检查后重试。",
   ERR_IDEMPOTENCY_CONFLICT:"这次提交已有记录，请先到任务中心核对。",
@@ -94,7 +103,7 @@ async function initialize(connect:(args:string[])=>Send):Promise<Send> {
   }
 }
 
-export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(args:string[])=>Send):ProjectBridge{
+export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(args:string[])=>Send,studio?:Send):ProjectBridge & {list:()=>Promise<ProjectState>}{
   let init:Promise<Send>|undefined
   const send=async<T>(cmd:unknown)=> (await (init??=initialize(connect)))<T>(cmd)
   const list=()=>send<ProjectState>({op:"space.list"})
@@ -103,7 +112,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   const drafts=new Map<string,string>()
   const holds=new Map<string,string>()
   // The renderer can reorder or remove selected versions, never supply file bytes.
-  const selected=new Map<string,{space:string;action:string;plan?:string;name:string;text:string;binding?:OutcomeBinding}>()
+  const selected=new Map<string,Picked & {space:string;action:string;plan?:string;binding?:OutcomeBinding}>()
   const confirmedPlans=new Set<string>()
   let active:SessionKey|undefined
   function release(){
@@ -159,11 +168,25 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   })
   async function pick(space:string,action:string,v:number,plan?:string){
     requireValid(live(v)&&["report","patch","review"].includes(action))
-    const title=plan?.startsWith("loop:")?"为多步执行选择文本 · 授权后仅反馈统计值":"选择本次任务的文本快照"
+    const documents=action==="report"&&plan?.startsWith("session:")
+    const title=documents?"添加本机资料 · 文本、Word、Excel、CSV 或 PDF":
+      plan?.startsWith("loop:")?"为多步执行选择文本 · 授权后仅反馈统计值":"选择本次任务的文本快照"
     const selection=await dialog.showOpenDialog(win,{title,properties:["openFile","multiSelections"]})
     if(selection.canceled)return []
     requireValid(live(v)&&selection.filePaths.length<=8,"ERR_INPUT_INVALID")
-    const files=await Promise.all(selection.filePaths.map(async path=>{
+    // Process one document at a time to bound memory for multi-file picks.
+    const files:Picked[]=[]
+    for(const path of selection.filePaths){
+      requireValid(live(v),"ERR_APPROVAL_STALE")
+      const name=basename(path)
+      if(documents&&isDocument(name)){
+        requireValid(name===name.trim()&&/^[\p{L}\p{N} ._()+-]+$/u.test(name),"ERR_DOCUMENT_NAME")
+        const bytes=await bounded(path,documentLimit(name)).catch(()=>{throw Error("ERR_DOCUMENT_FORMAT")})
+        const {text,mime}=await parseDocument(name,bytes).catch(()=>{throw Error("ERR_DOCUMENT_FORMAT")})
+        requireValid(Buffer.byteLength(text)<=131072,"ERR_DOCUMENT_SIZE")
+        files.push({name,text,original:{bytes,mime}})
+        continue
+      }
       const stat=await lstat(path)
       requireValid(stat.isFile()&&stat.size<=131072,"ERR_INPUT_INVALID")
       const f=await open(path,"r")
@@ -177,29 +200,38 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
         try{text=new TextDecoder("utf-8",{fatal:true}).decode(data.subarray(0,bytes))}
         catch{throw Error("ERR_INPUT_INVALID")}
         requireValid(text.trim()&&!text.includes("\0"),"ERR_INPUT_INVALID")
-        return {name:basename(path),text}
+        files.push({name,text})
       }finally{await f.close()}
-    }))
+    }
     requireValid(live(v),"ERR_APPROVAL_STALE")
     return issue(files,space,action,plan)
   }
-  function issue(files:{name:string;text:string}[],space:string,action:string,plan?:string,bindings:OutcomeBinding[]=[]){
+  function issue(files:Picked[],space:string,action:string,plan?:string,bindings:OutcomeBinding[]=[]){
+    let bytes=[...selected.values()].reduce((sum,f)=>sum+(f.original?.bytes.length??0),0)
     return files.map((file,index)=>{
-      if(selected.size>=128)selected.delete(selected.keys().next().value!)
+      bytes+=file.original?.bytes.length??0
+      while(selected.size>=128||bytes>64*1024*1024){
+        const first=selected.keys().next().value!
+        bytes-=selected.get(first)?.original?.bytes.length??0
+        selected.delete(first)
+      }
       const snapshot=key()
       selected.set(snapshot,{...file,space,action,plan,binding:bindings.find(x=>x.index===index)})
       return {name:file.name,snapshot}
     })
   }
-  function resolveSources(sources:ProjectSource[],space:string,action:string,plan?:string){
+  function selectedSources(sources:ProjectSource[],space:string,action:string,plan?:string){
     requireValid(Array.isArray(sources)&&sources.length<=8)
     return sources.map(s=>{
       requireValid(exact(s,["name","snapshot"])&&valid(s.snapshot))
       const picked=selected.get(s.snapshot)
       requireValid(picked&&picked.space===space&&picked.action===action&&picked.name===s.name&&
         picked.plan===plan,"ERR_SOURCE_STALE")
-      return {name:picked.name,text:picked.text}
+      return picked
     })
+  }
+  function resolveSources(sources:ProjectSource[],space:string,action:string,plan?:string){
+    return selectedSources(sources,space,action,plan).map(({name,text})=>({name,text}))
   }
   const same=(space:string,id:string)=>active?.space===space&&active.id===id
   const sessionScope=(id:string)=>"session:"+id
@@ -275,6 +307,36 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     if(session!==undefined)requireValid(valid(session)&&(!active||same(space,session)),"ERR_SCOPE_INVALID")
     requireValid((await list()).spaces.some(s=>s.id===space),"ERR_SCOPE_INVALID")
     return pick(space,action,v,session?sessionScope(session):undefined)
+  })
+  bind("knowledge-sources",true,async(input,v)=>{
+    requireValid(studio&&exact(input,["space","session","sources"])&&valid(input.space)&&valid(input.session))
+    const {space,session,sources}=input
+    requireValid(same(space,session),"ERR_SCOPE_INVALID")
+    const files=selectedSources(sources,space,"report",sessionScope(session))
+    requireValid(files.length>0&&new Set(files).size===files.length)
+    const project=(await list()).spaces.find(p=>p.id===space)
+    requireValid(project,"ERR_SCOPE_INVALID")
+    const documents=files.map(({name,text,original,binding})=>{
+      requireValid(original&&!binding,"ERR_DOCUMENT_ORIGINAL")
+      return {name,text,original}
+    })
+    const summary=documents.map(({name,original})=>
+      name+" · "+createHash("sha256").update(original.bytes).digest("hex").slice(0,12))
+    if(!await confirm(v,"提炼知识",project.name+" · 保存文档到本机资料空间",
+      [...summary,"保留所选原件及解析文本。到知识库后再开始本机提炼，确认前不会生效。不会发送给 ChatGPT。"].join("\n"),
+      "保存并前往知识库"))return null
+    const ids:number[]=[]
+    for(const {name,text,original} of documents){
+      requireValid(live(v)&&same(space,session),"ERR_APPROVAL_STALE")
+      if(!original.imported){
+        const saved=await saveParsedDocument(studio,name,original.bytes,{text,mime:original.mime})
+          .catch(()=>{throw Error("ERR_DOCUMENT_IMPORT")})
+        requireValid(saved.result,"ERR_DOCUMENT_IMPORT")
+        original.imported=saved.result
+      }
+      ids.push(original.imported)
+    }
+    return ids
   })
   async function savedPlan(ref:TaskRef){
     requireValid(exact(ref,["id","space"])&&valid(ref.id)&&valid(ref.space))
@@ -469,13 +531,27 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     if(selectedView===null)return null
     const sources=[...selectedView?.sources??[],...files]
     const profile=await ext.profile({space:d.space,action:"get"})
+    const matches=studio && mode==="work" && ["tool","write","skill"].includes(d.executor??"tool")
+      ? await recall(studio,d.space,d.goal,sources) : []
+    // The local writer shares its input budget with references. Never cut a
+    // qualification off a rule or crowd out a user-selected attachment.
+    const room=8000-sources.reduce((n,s)=>n+Buffer.byteLength(s.text),0)
+    const knowledge:typeof matches=[]
+    for(const entry of matches){
+      if(d.executor!=="write"||Buffer.byteLength(JSON.stringify(
+        [...knowledge,entry].map(k=>[k.name,k.body])))<=room)knowledge.push(entry)
+    }
     const draft={space:d.space,session:d.session,generation:d.generation,action:d.action,goal:d.goal,
+      knowledge:knowledge.length?knowledge.map(item=>item.seal):undefined,
       executor:d.executor,delivery:d.delivery,policy:profile.revision,sources,id:value.ticket,mode,revision:space.revision,
       bindings:authorizedBindings(d.sources,selectedView?.sources.length)}
     const {digest,criterion,routing}=await send<{digest:string;criterion:string;routing:Routing}>({op:"task.mode.preview",draft})
     requireValid(drafts.get(value.ticket)==="","ERR_APPROVAL_STALE")
     const names=sources.map((s,i)=>(i+1)+". "+s.name+"  ·  "+sha(s.text).slice(0,12)).join("\n")
-    const summary=[d.goal,criterion,names,routeNotes(routing),d.canvas?.backfill?"交付后向所选画布添加版本卡。":"", "保存输入快照和成果，不写回原件。"].filter(Boolean).join("\n\n")
+    const cited=knowledge.map(k=>"引用"+(k.scope==="personal"?"个人通用":"项目")+"知识 · "+k.name+" v"+k.version+"（"+k.filename+" v"+k.sourceVersion+"）").join("\n")
+    const skipped=matches.length-knowledge.length
+    const summary=[d.goal,criterion,names,cited,skipped?"输入空间不足，跳过 "+skipped+" 条知识。":"",
+      routeNotes(routing),d.canvas?.backfill?"交付后向所选画布添加版本卡。":"", "保存输入快照和成果，不写回原件。"].filter(Boolean).join("\n\n")
     if(!await confirm(v,"任务预览",space.name+" · "+(routing.executor==="poster"?"排版海报":localLabels[d.action]),summary,"确认执行"))return null
     await selectedView?.check()
     requireValid(live(v)&&drafts.get(value.ticket)==="","ERR_APPROVAL_STALE")
@@ -526,6 +602,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   // This object stays in the main process. Only the authenticated personal
   // window can initiate a copy. It cannot supply a project or task key.
   return {
+    list,
     bindLoop:channel=>{requireValid(!loopChannel);loopChannel=channel},
     planningPermit:async()=>{
       try{

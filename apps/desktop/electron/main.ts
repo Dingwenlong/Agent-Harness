@@ -8,6 +8,9 @@ import { mkdirSync } from "node:fs"
 import type { Command, Snapshot, WorkAppearance } from "../shared"
 import { registerPortable } from "./portable"
 import { registerInbox } from "./inbox"
+import { bounded } from "./staticFiles"
+import { documentExtensions, documentLimit, importDocument, isDocument, isImageOnlyPdfError, readOriginal } from "./documents"
+import { registerLibrary } from "./library"
 import { registerModels } from "./modelPack"
 import { registerPersonal } from "./personal"
 import { reservedPlanKey } from "./planGate"
@@ -169,7 +172,8 @@ async function open() {
       win.setTitleBarOverlay(caption(theme === "dark"))
     })
   }
-  const projects=registerProjectTasks(win, handle, connect)
+  const projects=registerProjectTasks(win, handle, connect, send)
+  registerLibrary(win, handle, send, projects.list)
   registerPersonal(win, handle, send, ()=>appearance, projects)
   const workFocused=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()&&!win.contentView.children.length
   const loop=createToolLoop(send,retiredStart,workFocused)
@@ -282,7 +286,7 @@ async function open() {
     const pick = await dialog.showOpenDialog(win, {
       title: previous ? "选择同格式的新版本" : "导入到本机资料空间",
       properties: previous ? ["openFile"] : ["openFile", "multiSelections"],
-      filters: [{ name: "源码、文本、图片或 PDF", extensions: [...Object.keys(types), ...sourceTypes] }],
+      filters: [{ name: "文档、源码或图片", extensions: [...new Set([...Object.keys(types), ...sourceTypes, ...documentExtensions])] }],
     })
     if (pick.canceled || !pick.filePaths.length) return null
     if (pick.filePaths.length > 16) throw Error("每次最多导入 16 份资料。")
@@ -290,6 +294,21 @@ async function open() {
     let snapshot!: Snapshot
     try {
       for (const file of pick.filePaths) {
+        const name = basename(file)
+        if (isDocument(name)) {
+          const data = await bounded(file, documentLimit(name)).catch(() => {
+            throw Error("请选择本机普通文件。文本、CSV 最大 1 MiB，Office、PDF 最大 7 MiB。")
+          })
+          try {
+            snapshot = await importDocument(send, name, data, previous)
+          } catch (e) {
+            if (extname(name).toLowerCase() !== ".pdf" || !isImageOnlyPdfError(e)) throw e
+            // Scans can still be preserved as original-only assets outside the AI intake.
+            snapshot = await send<Snapshot>({op:"import",name,mime:"application/pdf",data:data.toString("base64"),previous})
+          }
+          ids.push(snapshot.result!)
+          continue
+        }
         const info = await lstat(file)
         const extension = extname(file).slice(1).toLowerCase()
         const mime = sourceTypes.has(extension) ? "text/plain" : Object.hasOwn(types, extension) ? types[extension] : undefined
@@ -312,9 +331,10 @@ async function open() {
     const state = await send<Snapshot>({ op: "state" })
     const asset = state.assets.find((a) => a.id === id)
     if (!asset) throw Error("找不到资料")
-    const ext =
+    const original = await readOriginal(send, asset)
+    const ext = original?.ext ?? (
       asset.mime === "text/x-diff" ? "patch" :
-      asset.mime === "image/svg+xml" ? "svg" : Object.keys(types).find((k) => types[k] === asset.mime)
+      asset.mime === "image/svg+xml" ? "svg" : Object.keys(types).find((k) => types[k] === asset.mime))
     if (!ext) throw Error("不支持导出此文件类型。")
     const name = basename(asset.name).replace(/\.[^.]+$/, "").replace(/[<>:"|?*]/g, "_")
     const result = await dialog.showSaveDialog(win, {
@@ -323,9 +343,9 @@ async function open() {
     })
     if (result.canceled || !result.filePath) return false
     if (extname(result.filePath).toLowerCase() !== "." + ext) throw Error("请保留原文件类型。")
-    const data = await bytes(id)
+    const data = original?.bytes ?? Buffer.from(await bytes(id), "base64")
     try {
-      await writeFile(result.filePath, Buffer.from(data, "base64"), { flag: "wx" })
+      await writeFile(result.filePath, data, { flag: "wx" })
     } catch {
       throw Error("无法写入，请选择尚不存在的文件名。")
     }

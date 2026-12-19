@@ -86,6 +86,13 @@ for (const file of ["LICENSE.txt", "ThirdPartyNoticeText.txt"]) {
 for (const library of ["quickjs-emscripten-core", "@jitl/quickjs-wasmfile-release-sync", "@jitl/quickjs-ffi-types"]) {
   await copyFile(join("node_modules", library, "LICENSE"), join(app, library.split("/").at(-1) + "-LICENSE.txt"))
 }
+const documentLicenses = join(app, "document-licenses")
+await mkdir(documentLicenses)
+for (const library of ["@e965/xlsx", "csv-parse", "fflate", "unpdf", "word-extractor", "xmlchars", "yauzl", "fd-slicer", "buffer-crc32", "pend"]) {
+  await copyFile(join("node_modules", library, "LICENSE"), join(documentLicenses, library.split("/").at(-1) + ".txt"))
+}
+await cp("node_modules/unpdf/dist/licenses", join(documentLicenses, "pdfjs"), { recursive: true })
+await copyFile("saxes-LICENSE.txt", join(documentLicenses, "saxes.txt"))
 await cp("examples/workspace", join(dest, "examples", "workspace"), { recursive: true })
 await cp("examples/portable", join(dest, "examples", "portable"), { recursive: true })
 await copyFile(binary, join(dest, "resources", "agent-daemon.exe"))

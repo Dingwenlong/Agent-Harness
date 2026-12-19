@@ -8,35 +8,40 @@ import logo from "./centaurus.svg"
 import "./shell.css"
 
 const api = window.harness
-function Inbox({info,openFolder}:{info:InboxState|null;openFolder:()=>void}) {
+function Inbox({info,openFolder}:{info:InboxState[];openFolder:()=>void}) {
   const [open,toggle]=useState(false)
   const [error,fail]=useState(false)
   const [busy,wait]=useState(false)
   async function disconnect() {
-    if (!info || busy) return
+    if (!info.length || busy) return
     wait(true)
-    try { await api.inboxAction(info.session,"close"); toggle(false) }
+    try { await api.inboxDisconnect(info[0].board); toggle(false) }
     catch {fail(true)} finally {wait(false)}
   }
+  const changed = info.some(folder=>folder.changed)
   return <>
-    <button className="shell-inbox" aria-label={info?.changed?"收件提醒，有变化":"收件提醒"}
-      title="收件提醒" onClick={()=>{toggle(true); fail(false)}}><Bell/>{info?.changed&&<i/>}</button>
+    <button className="shell-inbox" aria-label={changed?"收件提醒，有变化":"收件提醒"}
+      title="收件提醒" onClick={()=>{toggle(true); fail(false)}}><Bell/>{changed&&<i/>}</button>
     {open && <Sheet title="收件提醒" close={()=>toggle(false)}>
-      {info ? <>
-        <p>{info.name} · {watchText[info.watch]}</p>
-        <p>{info.entries.length} 份可用文件 · {info.changed?"有变化，请刷新列表核对":"暂无变化"}</p>
+      {info.length ? <>
+        {info.map(folder=><p key={folder.session}>
+          <b>{folder.name}</b> · {watchText[folder.watch]} · {folder.entries.length} 份文件
+          {folder.changed && " · 有变化，请刷新列表核对"}
+        </p>)}
         {error&&<p role="alert">未能断开，请重试。</p>}
-      </> : <p>打开收件箱后，可连接本机文件夹，挑选 Markdown 和 TXT 文件导入资料空间。</p>}
+      </> : <p>在画布或收件箱连接本机文件夹，选择文档导入资料空间、发起任务或提炼知识。</p>}
       <div className="row">
         <button className="primary" disabled={busy} onClick={()=>{toggle(false);openFolder()}}>打开收件箱</button>
-        {info&&<button className="outline" disabled={busy} onClick={disconnect}>断开收件箱</button>}
+        {info.length > 0 && <button className="outline" disabled={busy} onClick={disconnect}>
+          {info.length === 1 ? "断开收件箱" : "断开全部连接"}
+        </button>}
       </div>
     </Sheet>}
   </>
 }
 
 type FrameProps = {
-  inbox?:InboxState|null
+  inbox?:InboxState[]
   openFolder?:()=>void; find?:()=>void; blocked?:boolean; children:React.ReactNode
 }
 export function DesktopFrame({inbox,openFolder,find,blocked,children}:FrameProps) {
@@ -53,7 +58,7 @@ export function DesktopFrame({inbox,openFolder,find,blocked,children}:FrameProps
         <Search/><span>搜索工作区</span><kbd>Ctrl K</kbd>
       </button>}
       <div className="shell-tools" inert={blocked}>
-        {openFolder && <Inbox info={inbox??null} openFolder={openFolder}/>}
+        {openFolder && <Inbox info={inbox??[]} openFolder={openFolder}/>}
       </div>
     </div>
     {children}
