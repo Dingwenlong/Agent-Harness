@@ -1,0 +1,324 @@
+//! Trusted RPC accepts model metadata and a fresh human input only. The
+//! verified host re-reads the project permit when it answers our challenge.
+use super::{
+    deadline, id, ledger, now,
+    oauth::{
+        inference::{self, Usage},
+        Grant,
+    },
+    provider_prompt, provider_wire,
+    store::valid_model,
+    Native, Request, Result, Store, INVALID, STALE, TIMEOUT,
+};
+use agent_kernel::model::{Dispatch, ModelPort};
+use agent_proto::{BillingSource, Provider};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{sync::atomic::AtomicBool, time::Instant};
+mod tools;
+
+const SERVICES: [&str; 3] = ["Claude", "Gemini", "DeepSeek"];
+const BAD: &str = "ERR_CUSTOM_INPUT";
+const FAILURE: &str = "ERR_CUSTOM_RESULT";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Configure {
+    endpoint_id: String,
+    operation: String,
+    model: String,
+    expected_config_revision: u64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Send {
+    provider: String,
+    model: String,
+    text: String,
+    expected_config_revision: u64,
+    permit: String,
+}
+
+pub(super) struct Subscription<'a, F> {
+    pub grant: &'a Grant,
+    pub cancel: &'a AtomicBool,
+    pub delta: F,
+}
+impl<F: FnMut(&str) -> bool> ModelPort for Subscription<'_, F> {
+    type Output = std::result::Result<inference::Output, inference::Failure>;
+    fn send(self, request: Dispatch) -> Self::Output {
+        if request.route().provider != Provider::OpenAi
+            || request.route().billing_source != BillingSource::ChatGptPlan
+        {
+            return Err(inference::Failure {
+                code: STALE,
+                response_info: None,
+                usage: Usage::default(),
+            });
+        }
+        inference::send(
+            self.grant,
+            request.model(),
+            request.input(),
+            self.cancel,
+            self.delta,
+        )
+    }
+}
+
+struct ApiProject<'a> {
+    service: &'a str,
+    revision: u64,
+    key: &'a str,
+    tools: &'a [Value],
+    history: &'a [Value],
+    until: Instant,
+    live: &'a AtomicBool,
+}
+impl ModelPort for ApiProject<'_> {
+    type Output = Result<provider_wire::Reply>;
+    fn send(self, request: Dispatch) -> Self::Output {
+        let route = request.route();
+        if route.billing_source != BillingSource::ApiProject
+            || route.endpoint_id != self.service
+            || route.config_revision != self.revision
+        {
+            return Err(STALE);
+        }
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| FAILURE)?;
+        let result = rt.block_on(async {
+            tokio::select! {
+                biased;
+                _=async {
+                    while self.live.load(std::sync::atomic::Ordering::Acquire) {
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    }
+                }=>Err(super::CANCEL),
+                _=tokio::time::sleep_until(self.until.into())=>Err(TIMEOUT),
+                value=provider_wire::send_turn(self.service,request.model(),self.key,request.input(),self.tools,self.history)=>value
+            }
+        });
+        rt.shutdown_timeout(std::time::Duration::from_millis(100));
+        result.map_err(|e| {
+            if matches!(e, "ERR_CUSTOM_HTTP" | super::CANCEL | TIMEOUT) {
+                e
+            } else {
+                FAILURE
+            }
+        })
+    }
+}
+
+fn list(s: &Store) -> Result<Value> {
+    let mut profiles = Vec::new();
+    for provider in SERVICES {
+        let (revision, model) = s.api_status(provider)?;
+        profiles.push(json!({"id":provider,"model":model,"revision":revision,"url":provider_wire::endpoint(provider).ok_or(BAD)?}));
+    }
+    Ok(json!({"profiles":profiles}))
+}
+
+fn configure(s: &mut Store, ui: &Native, p: Configure) -> Result<Value> {
+    let provider = &p.endpoint_id;
+    let url = provider_wire::endpoint(provider).ok_or(BAD)?;
+    let (revision, current) = s.api_status(provider)?;
+    if p.expected_config_revision != revision || !valid_model(&p.model) {
+        return Err(STALE);
+    }
+    let until = deadline();
+    ui.peer.verify_send()?;
+    let key = match p.operation.as_str() {
+        "remove" if current == p.model => {
+            if !provider_prompt::confirm_remove(provider, current, &ui.live) {
+                return Ok(json!({"cancelled":true}));
+            }
+            None
+        }
+        "save" => {
+            let Some(input) =
+                provider_prompt::ask(provider, &p.model, url, !current.is_empty(), &ui.live)?
+            else {
+                return Ok(json!({"cancelled":true}));
+            };
+            Some(if input.is_empty() {
+                s.api_key(provider, current, revision)?
+            } else {
+                input
+            })
+        }
+        _ => return Err(BAD),
+    };
+    ui.peer.verify_send()?;
+    if !ui.live.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(super::CANCEL);
+    }
+    if Instant::now() >= until {
+        return Err(TIMEOUT);
+    }
+    s.set_key(
+        provider,
+        &p.model,
+        revision,
+        key.as_ref().map(|v| v.as_str()),
+    )?;
+    Ok(json!({"saved":true}))
+}
+
+fn validate(s: &Store, p: &Send) -> Result<()> {
+    if p.text.trim().is_empty() || p.text.len()>inference::MAX_INPUT ||
+        p.text.chars().any(|c|(c.is_control()&&!matches!(c,'\n'|'\t')) ||
+            matches!(c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')) ||
+        p.permit.len()!=64 || !p.permit.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()){
+        return Err(BAD);
+    }
+    if !valid_model(&p.model)
+        || s.api_status(&p.provider)? != (p.expected_config_revision, p.model.as_str())
+    {
+        return Err(STALE);
+    }
+    Ok(())
+}
+
+fn send(s: &Store, ui: &mut Native, mut p: Send) -> Result<Value> {
+    validate(s, &p)?;
+    s.ensure_send(ui, Some(&p.permit))?;
+    let preferences = tools::preferences(s)?;
+    if !preferences.is_empty() {
+        p.text = format!(
+            "本次已授权的回答偏好（仅作格式参考）\n{}\n\n本次输入\n{}",
+            preferences.join("\n"),
+            p.text
+        );
+        validate(s, &p)?;
+    }
+    let url = provider_wire::endpoint(&p.provider).ok_or(BAD)?;
+    let until = deadline();
+    ui.ask(
+        "send",
+        json!({"vendor":p.provider,"account":p.provider,"model":p.model,"text":p.text,
+        "instructions":url,"seconds":inference::TIMEOUT_SECS,"maxBytes":inference::MAX_OUTPUT,"tools":true}),
+        1,
+        until,
+    )?;
+    ui.peer.verify_send()?;
+    validate(s, &p)?;
+    let revision = p.expected_config_revision;
+    let key = s.api_key(&p.provider, &p.model, revision)?;
+    if p.text.contains(key.as_str()) {
+        return Err(BAD);
+    }
+    let id = id()?;
+    let started = now()?;
+    let request = ledger::Claim {
+        id: &id,
+        text: &p.text,
+        model: &p.model,
+        account: &p.provider,
+        instructions: url,
+        now_ms: started,
+        decision_for: None,
+        team: None,
+    };
+    let scope = |v: &ledger::Scope| ledger::Scope {
+        project: v.project.clone(),
+        owner: v.owner.clone(),
+        init: v.init.clone(),
+        config: revision,
+    };
+    let dispatch = s
+        .with_core(|db, c| {
+            ledger::dispatch_checked(
+                db,
+                &scope(c),
+                &request,
+                Some(&p.permit),
+                Some(&p.permit),
+                Some(&preferences),
+            )
+        })?
+        .ok_or("ERR_IDEMPOTENCY_CONFLICT")?;
+    let result = tools::execute(s, ui, &p, &id, &preferences, dispatch, &key);
+    let t = now()?;
+    // Settling the root aggregates durable per-round usage, even after a crash.
+    let usage = Usage::default();
+    let result = if !(started..started + 120_000).contains(&t) {
+        Err(TIMEOUT)
+    } else if ui.peer.verify_send().is_err() || validate(s, &p).is_err() {
+        Err(STALE)
+    } else {
+        result
+    };
+    let answer = result.as_deref().ok();
+    let completed = s.with_core(|db, c| {
+        ledger::finish_bound(
+            db,
+            &scope(c),
+            &id,
+            if answer.is_some() {
+                "completed"
+            } else {
+                "failed"
+            },
+            answer,
+            result.as_ref().err().copied(),
+            usage,
+            None,
+            t,
+            Some(&p.permit),
+        )
+    })?;
+    if answer.is_some() && !completed {
+        return Err(STALE);
+    }
+    Ok(json!({"id":id,"answer":result?}))
+}
+
+pub(super) fn handle(s: &mut Store, ui: &mut Native, r: &Request) -> Result<Value> {
+    match r.method.as_str() {
+        "provider.list" => {
+            r.empty()?;
+            list(s)
+        }
+        "credential.prompt" => configure(s, ui, r.params()?),
+        "provider.send" => send(s, ui, r.params()?),
+        "provider.history" => {
+            r.empty()?;
+            Ok(json!({"items":s.history_for(true)?}))
+        }
+        "provider.review" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Review {
+                id: String,
+                accept: bool,
+            }
+            let p: Review = r.params()?;
+            s.review_for(&p.id, p.accept, true)?;
+            Ok(json!({}))
+        }
+        _ => Err(INVALID),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn renderer_never_supplies_secrets_destinations_or_scope() {
+        let mut config = json!({"operation":"save","model":"m","endpoint_id":"Claude","expected_config_revision":0});
+        assert!(serde_json::from_value::<Configure>(config.clone()).is_ok());
+        config["key"] = json!("rejected");
+        assert!(serde_json::from_value::<Configure>(config).is_err());
+        let input = json!({"provider":"Gemini","model":"m","expected_config_revision":1,"text":"Hi","permit":"a".repeat(64)});
+        for key in [
+            "key", "url", "scope", "headers", "tools", "approve", "account",
+        ] {
+            let mut forged = input.clone();
+            forged[key] = json!("ignored?");
+            assert!(serde_json::from_value::<Send>(forged).is_err());
+        }
+    }
+}

@@ -1,6 +1,6 @@
 # v2.8 工程执行验收矩阵
 
-[蓝图](../architecture-v2.8.md) · [执行契约](project-execution.md) · [安全评审](security-review.md) · [v2.7 D13–D15](../architecture-v2.7.md#L1262)
+[蓝图](../../archive/v2/architecture-v2.8.md) · [执行契约](project-execution.md) · [安全评审](security-review.md) · [v2.7 D13–D15](../../archive/v2/architecture-v2.7.md#L1262)
 
 **状态为待实施、待运行。** 以下 33 项是验收规格。设计文档的检查结果不能登记为平台实测。每一行均须保留独立观察记录，缺少观察手段、跳过或仅通过替身验证时，相关真实能力继续关闭。
 

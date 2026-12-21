@@ -1,8 +1,12 @@
 //! An encrypted, single-writer index names exactly one usable grant. A staged
 //! slot is never recovered as an active binding by scanning the directory.
 use super::{id, now, oauth::Grant, vault::Vault, Result, CONSENT, REAUTH, STALE, UNBOUND, VAULT};
+mod keys;
+mod unified;
+pub(super) use unified::Project;
 #[cfg(test)]
 mod tests;
+pub(super) use keys::valid_model;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -76,6 +80,12 @@ pub(super) struct Index {
     pub selection: Option<Choice>,
     refreshing: Option<Refresh>,
     clearing: bool,
+    // Absent in older DPAPI indices. Keep their serialized form byte-identical
+    // until the first successful key enrollment (commit compares the old bytes).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    keys: std::collections::BTreeMap<String, keys::Binding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    authority: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -94,6 +104,7 @@ struct Slot {
 }
 
 pub(super) struct Store {
+    project: Option<unified::Authority>,
     vault: Vault,
     pub index: Index,
     pub sealed: bool,
@@ -123,7 +134,11 @@ fn encode<T: Serialize>(v: &T) -> Result<Zeroizing<Vec<u8>>> {
     serde_json::to_vec(v).map(Zeroizing::new).map_err(|_| VAULT)
 }
 impl Store {
+    #[cfg(test)]
     pub fn open(vault: Vault) -> Result<Self> {
+        Self::open_at(vault, None)
+    }
+    fn open_at(vault: Vault, task: Option<(&std::path::Path, &str)>) -> Result<Self> {
         let root = vault.root_identity()?;
         let index: Index = match vault.load_index()? {
             Some(bytes) => serde_json::from_slice(&Zeroizing::new(bytes)).map_err(|_| UNBOUND)?,
@@ -145,6 +160,8 @@ impl Store {
                     selection: None,
                     refreshing: None,
                     clearing: false,
+                    keys: Default::default(),
+                    authority: None,
                 };
                 vault.save_index(&encode(&fresh)?)?;
                 fresh
@@ -171,17 +188,25 @@ impl Store {
             return Err(UNBOUND);
         }
         let mut s = Self {
+            project: None,
             vault,
             index,
             sealed: false,
         };
-        let core = s
-            .vault
-            .ensure_core(&s.index.owner, &s.index.init, s.index.core.as_deref())?;
-        if s.index.core.is_none() {
-            let mut next = s.index.clone();
-            next.core = Some(core);
-            s.commit(next, false)?;
+        if let Some((path, owner)) = task {
+            s.bind_authority(path, owner)?;
+        } else {
+            if s.index.authority.is_some() {
+                return Err(UNBOUND);
+            }
+            let core =
+                s.vault
+                    .ensure_core(&s.index.owner, &s.index.init, s.index.core.as_deref())?;
+            if s.index.core.is_none() {
+                let mut next = s.index.clone();
+                next.core = Some(core);
+                s.commit(next, false)?;
+            }
         }
         // A crash between handing off a rotating token and publishing its
         // replacement is indistinguishable from a completed remote rotation.
@@ -218,7 +243,12 @@ impl Store {
         if self.sealed || self.index.clearing || self.index.refreshing.is_some() {
             return Err(VAULT);
         }
+        if let Some(a) = &self.project {
+            let mut db = a.open(&self.index)?;
+            return op(&mut db, &a.scope(&self.index));
+        }
         let scope = super::ledger::Scope {
+            project: None,
             owner: self.index.owner.clone(),
             init: self.index.init.clone(),
             config: self.index.config,
@@ -286,7 +316,13 @@ impl Store {
         self.sealed = true;
         let live = self.index.active.as_ref().and_then(|a| a.slot.as_deref());
         for name in self.vault.slots()? {
-            if Some(name.as_str()) != live {
+            if Some(name.as_str()) != live
+                && !self
+                    .index
+                    .keys
+                    .values()
+                    .any(|b| b.slot.as_ref() == Some(&name))
+            {
                 self.vault.remove_slot(&name)?;
             }
         }

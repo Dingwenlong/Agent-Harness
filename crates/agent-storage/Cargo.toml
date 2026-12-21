@@ -6,6 +6,15 @@ publish.workspace = true
 
 [dependencies]
 agent-proto.workspace = true
-rusqlite.workspace = true
+serde.workspace = true
+sha2.workspace = true
+rusqlite = { workspace = true, features = ["backup"] }
 serde_json.workspace = true
 base64 = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+agent-local-tools.workspace = true
+getrandom = "0.2"

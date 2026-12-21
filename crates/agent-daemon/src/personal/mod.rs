@@ -1,8 +1,14 @@
 //! One private, short-lived control channel per trusted desktop document.
 //! The workspace FIFO has no operation that can reach this module.
 mod channel;
+mod leases;
 mod ledger;
+mod loop_host;
+pub(crate) use leases::Leases;
 mod oauth;
+mod provider_prompt;
+mod provider_wire;
+mod providers;
 mod store;
 #[allow(dead_code)] // Frozen P0-A submissions stay internal.
 mod tasks;
@@ -13,7 +19,6 @@ pub(crate) mod vault;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    io::{self, BufRead, Read, Write},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc,
@@ -98,20 +103,22 @@ impl Request {
         Ok(())
     }
 }
-fn emit(v: Value) -> Result<()> {
-    let mut out = io::stdout().lock();
-    writeln!(out, "{v}")
-        .and_then(|_| out.flush())
-        .map_err(|_| CANCEL)
-}
 
 type Inbox = mpsc::Receiver<Vec<u8>>;
 struct Native<'a> {
+    lease: &'a str,
+    live: Arc<AtomicBool>,
     rx: &'a Inbox,
     peer: channel::Peer,
     backlog: std::collections::VecDeque<Request>,
 }
 impl Native<'_> {
+    fn emit(&self, v: Value) -> Result<()> {
+        if !self.live.load(Ordering::Acquire) {
+            return Err(CANCEL);
+        }
+        crate::desktop::reply("personal", self.lease, v)
+    }
     // Only the authenticated Electron main process handles this private frame.
     // All choices including saved accounts and model rows are daemon-originated.
     fn ask(&mut self, kind: &str, details: Value, n: usize, until: Instant) -> Result<usize> {
@@ -127,7 +134,7 @@ impl Native<'_> {
     ) -> Result<usize> {
         let key = id()?;
         let end = until.min(Instant::now() + Duration::from_secs(120));
-        emit(json!({"challenge":key,"kind":kind,"details":details}))?;
+        self.emit(json!({"challenge":key,"kind":kind,"details":details}))?;
         loop {
             let remain = end.checked_duration_since(Instant::now()).ok_or(TIMEOUT)?;
             let raw = self.rx.recv_timeout(remain).map_err(|e| match e {
@@ -135,6 +142,9 @@ impl Native<'_> {
                 _ => CANCEL,
             })?;
             if let Ok(a) = serde_json::from_slice::<Answer>(&raw) {
+                if !self.live.load(Ordering::Acquire) {
+                    return Err(CANCEL);
+                }
                 if a.challenge != key {
                     continue;
                 }
@@ -152,11 +162,12 @@ impl Native<'_> {
             if self.backlog.len() >= 8 {
                 return Err(BUSY);
             }
-            let cancel = kind == "save"
-                && req.method == "plan.cancel"
-                && req
-                    .params::<Cancel>()
-                    .is_ok_and(|p| Some(p.flow_id.as_str()) == flow);
+            let cancel = (kind == "team_send" && req.method == "text.stop")
+                || kind == "save"
+                    && req.method == "plan.cancel"
+                    && req
+                        .params::<Cancel>()
+                        .is_ok_and(|p| Some(p.flow_id.as_str()) == flow);
             self.backlog.push_back(req);
             if cancel {
                 return Err(CANCEL);
@@ -339,6 +350,13 @@ fn handle(s: &mut Store, f: &mut Option<Flow>, ui: &mut Native, r: &Request) -> 
         return Err(VAULT);
     }
     match r.method.as_str() {
+        "credential.prompt" | "provider.list" | "provider.send" | "provider.history"
+        | "provider.review" => {
+            if f.is_some() {
+                return Err(BUSY);
+            }
+            providers::handle(s, ui, r)
+        }
         "plan.status" => {
             r.empty()?;
             let mut status = json!({"auth_state":"disconnected","quota_state":"unknown","config_revision":s.index.config});
@@ -399,32 +417,23 @@ fn handle(s: &mut Store, f: &mut Option<Flow>, ui: &mut Native, r: &Request) -> 
         _ => Err(INVALID),
     }
 }
-pub(crate) fn serve() -> Result<()> {
-    let peer = channel::open()?;
-    emit(json!({"capability":"plan_connect_v1","text":"personal_text_v1"}))?;
-    let (tx, rx) = mpsc::sync_channel(8);
-    thread::spawn(move || {
-        let mut input = io::stdin().lock();
-        loop {
-            let mut line = Vec::new();
-            if input
-                .by_ref()
-                .take(1_048_577)
-                .read_until(b'\n', &mut line)
-                .is_err()
-                || line.last() != Some(&b'\n')
-                || tx.send(line).is_err()
-            {
-                break;
-            }
-        }
-    });
+fn serve(
+    peer: channel::Peer,
+    lease: &str,
+    live: Arc<AtomicBool>,
+    rx: Inbox,
+    tasks: &crate::desktop::Tasks,
+    store: &mut Option<Store>,
+) -> Result<()> {
     let mut ui = Native {
         peer,
+        lease,
+        live,
         rx: &rx,
         backlog: Default::default(),
     };
-    let mut store: Option<Store> = None;
+    ui.emit(json!({"capability":"plan_connect_v1","text":"personal_text_v1"}))?;
+    let mut opened = false;
     let mut flow = None;
     let mut work = text::Runtime::default();
     loop {
@@ -440,30 +449,44 @@ pub(crate) fn serve() -> Result<()> {
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if let Some(s) = store.as_mut() {
-                        work.settle(s)?;
+                        work.tick(s, &mut ui)?;
                         if let Err(e) = settle(s, &mut flow, &mut ui) {
-                            emit(json!({"notice":e}))?
+                            ui.emit(json!({"notice":e}))?
                         }
                     }
                     continue;
                 }
-                Err(_) => return Ok(()),
+                Err(_) => {
+                    if let Some(s) = store.as_mut() {
+                        work.disconnect(s)?;
+                    }
+                    return Ok(());
+                }
             }
         };
         let result = if request.method == "profile.personal.open" {
-            request.empty().and_then(|_| {
-                if store.is_some() {
+            (|| {
+                if opened {
                     return Err(STALE);
                 }
-                let opened = Store::open(vault::Vault::open()?)?;
-                opened.with_core(ledger::recover)?;
-                store = Some(opened);
+                let p: store::Project = request.params()?;
+                let owner = tasks.owner()?;
+                if store.is_none() {
+                    let new = Store::unified(vault::Vault::open()?, &tasks.path, &owner)?;
+                    new.recover()?;
+                    *store = Some(new);
+                }
+                let s = store.as_mut().ok_or(VAULT)?;
+                s.select_project(p)?;
+                opened = true;
                 Ok(json!({}))
-            })
+            })()
+        } else if !opened {
+            Err("ERR_AUTH_REQUIRED")
         } else if let Some(s) = store.as_mut() {
             if !matches!(request.method.as_str(), "plan.disconnect" | "plan.cancel") {
                 if let Err(e) = settle(s, &mut flow, &mut ui) {
-                    emit(json!({"notice":e}))?;
+                    ui.emit(json!({"notice":e}))?;
                 }
             }
             if request.method != "text.stop" {
@@ -472,6 +495,10 @@ pub(crate) fn serve() -> Result<()> {
             if request.method.starts_with("text.") {
                 if flow.is_some() {
                     Err(BUSY)
+                } else if request.method == "text.loop_run" {
+                    loop_host::run(tasks, s, &mut ui, &mut work, &request)
+                } else if request.method.starts_with("text.loop_") {
+                    Err(INVALID)
                 } else {
                     work.call(s, &mut ui, &request)
                 }
@@ -489,6 +516,6 @@ pub(crate) fn serve() -> Result<()> {
             Ok(v) => json!({"request_id":request.request_id,"result":v}),
             Err(e) => json!({"request_id":request.request_id,"error":{"code":e,"retryable":false}}),
         };
-        emit(reply)?;
+        ui.emit(reply)?;
     }
 }

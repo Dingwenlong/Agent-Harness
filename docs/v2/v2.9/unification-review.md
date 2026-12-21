@@ -1,5 +1,5 @@
 # v2.9 统一任务核心 · 实施与复核记录
-
+> 本页记录 CTSK 4 时期的验收证据。当前任务库已升至 CTSK 6，停用本机模型包，旧命令与模型联测仅供追溯。见[运行时矩阵](../implementation-matrix.md#当前运行时)。
 [实施清单](unification-plan.md) · [AD30](../architecture-decisions.md#ad30-统一任务架构) · [场景编号](acceptance.md) · [旧库回归](legacy-tests.md)
 
 本次复核以 Windows x64、本机个人工作区和项目库 CTSK 4 为边界。六个阶段按已开放执行器验收。v2.9 共 101 个场景，真实账号、网页、分支及工程放行各有独立门槛。以下数据来自临时身份、合成资料和隔离数据库，重复执行同一用例不累计。
@@ -8,9 +8,9 @@
 
 部分 Windows 构建将 CRLF 写入建表语句，后续构建使用 LF。SQLite 保留了这些换行符。逐字比较时，即使对象定义相同，旧库也可能在升级前被拒绝。
 
-[项目库打开检查](../../../crates/agent-daemon/src/local_tasks/store.rs)在比较两侧结构时将 CRLF 统一为 LF。保留原有对象名、空定义、其他 SQL 文本、身份绑定、完整性及外键校验。仅在内存中比较，沿用既有 CTSK 迁移事务，无需重置资料库。
+[项目库打开检查](../../../crates/agent-storage/src/local_tasks/store.rs)在比较两侧结构时将 CRLF 统一为 LF。保留原有对象名、空定义、其他 SQL 文本、身份绑定、完整性及外键校验。仅在内存中比较，沿用既有 CTSK 迁移事务，无需重置资料库。
 
-[专项测试](../../../crates/agent-daemon/src/local_tasks/store/tests.rs)覆盖两种混合换行的 v1 库升级到 v4、再次打开和旧表原始定义保留。身份不匹配或同名触发器被替换时必须拒绝打开。
+[专项测试](../../../crates/agent-storage/src/local_tasks/store/tests.rs)覆盖两种混合换行的 v1 库升级到 v4、再次打开和旧表原始定义保留。身份不匹配或同名触发器被替换时必须拒绝打开。
 
 ## preview.19 第四批与桌面验收
 
@@ -20,7 +20,7 @@
 | 交付、撤回与恢复草稿 | [成果联测](../../../apps/desktop/test/outcomes.mjs)覆盖补丁和报告整组验收、报告修订、上游撤回。旧决定与下游引用失效分开显示。恢复的草稿须先确认移除失效引用，目标保留。仅消息的交付可单独验收。 |
 | 筛选与分页 | [跨阶段验收](../../../apps/desktop/test/closure.mjs)通过已打包桌面创建一份画布资料报告和 32 个无画布任务，验证跨后台页无重复、无遗漏、筛选后翻页、返回详情前的位置、成果分组与跨页搜索。 |
 | 代码与复验 | [项目路由](../../../apps/desktop/test/projectRouting.mjs)分次选择原版和候选，QuickJS 阻止不兼容交付，选择修正版后按相同用例复验。检查两次尝试、同一任务、两份成果、项目规则和工具隔离。 |
-| 并发进度 | [后台线程测试](../../../crates/agent-daemon/src/local_tasks/store/tests.rs)固定在读事务进行中提交执行结果。先捕获所属进程的执行键，再投影同一快照，下一次读取显示最终结果。其他进程和无法证明归属的任务保持待核对。 |
+| 并发进度 | [后台线程测试](../../../crates/agent-storage/src/local_tasks/store/tests.rs)固定在读事务进行中提交执行结果。先捕获所属进程的执行键，再投影同一快照，下一次读取显示最终结果。其他进程和无法证明归属的任务保持待核对。 |
 
 复验在临时用户目录进行。界面和 Rust 后端使用 Windows 打包版，系统文件选择与确认对话框由测试驱动，使用合成资料。这组验收没有连接真实模型或操作用户库。运行 `node test/closure.mjs ../../target/desktop-v29-text-p20/Centaurus.exe` 可单独检查分页和筛选。
 
@@ -50,7 +50,7 @@
 | 暂停与编辑 | 每个守护进程最多并发四项本机任务。暂停不占用数据库写锁，已发出的调用可能完成。下一步和交付须等待恢复。修改或停止会取消旧执行，迟到结果不能覆盖新版本。 |
 | 授权续签 | 对同一未派发输入连续续签六次，再执行一次。要求消息版本、执行编号、验收修订在续签时不变，执行前支出为零，实际执行后只计一次。CTSK 3 的失效旧授权缺少冻结路由，升级后仍需独立重建。 |
 
-验证入口见[存储测试](../../../crates/agent-daemon/src/local_tasks/store/tests.rs)、[兼容性路由](../../../apps/desktop/test/projectRouting.mjs)、[项目任务](../../../apps/desktop/test/projectTasks.mjs)和[画布投影](../../../apps/desktop/test/projections.mjs)。并发场景采用受控工作线程，未覆盖真实本机模型推理的资源占用。自动返工与逐项复核属于下一批。
+验证入口见[存储测试](../../../crates/agent-storage/src/local_tasks/store/tests.rs)、[兼容性路由](../../../apps/desktop/test/projectRouting.mjs)、[项目任务](../../../apps/desktop/test/projectTasks.mjs)和[画布投影](../../../apps/desktop/test/projections.mjs)。并发场景采用受控工作线程，未覆盖真实本机模型推理的资源占用。自动返工与逐项复核属于下一批。
 
 ## preview.15 第一批修复
 
@@ -70,7 +70,7 @@
 
 ## 阶段三　上下文与执行器
 
-[授权解析](../../../crates/agent-daemon/src/local_tasks/store/context.rs) · [执行与证据](../../../crates/agent-daemon/src/local_tasks/store/context/run.rs) · [隔离验证](../../../crates/agent-daemon/src/chief/sandbox.rs) · [桌面联测](../../../apps/desktop/test/projectRouting.mjs)
+[授权解析](../../../crates/agent-storage/src/local_tasks/store/context.rs) · [执行与证据](../../../crates/agent-storage/src/local_tasks/store/context/run.rs) · [隔离验证](../../../crates/agent-daemon/src/chief/sandbox.rs) · [桌面联测](../../../apps/desktop/test/projectRouting.mjs)
 
 | 场景 | 夹具与预期 | 实际观测 |
 |---|---|---|
@@ -86,7 +86,7 @@
 
 ## 阶段四　成果与验收
 
-[交付存储](../../../crates/agent-daemon/src/local_tasks/store/outcomes.rs) · [存储回归](../../../crates/agent-daemon/src/local_tasks/store/outcomes/tests.rs) · [桌面联测](../../../apps/desktop/test/outcomes.mjs)
+[交付存储](../../../crates/agent-storage/src/local_tasks/store/outcomes.rs) · [存储回归](../../../crates/agent-storage/src/local_tasks/store/outcomes/tests.rs) · [桌面联测](../../../apps/desktop/test/outcomes.mjs)
 
 - **T07、T21**　同次交付的补丁、报告按一组裁决。报告修订产生同一逻辑成果的第 2 版，第 1 版仍能按原摘要定位。旧意见不能验收新交付。无文件消息同样可验收。
 - **T07、R04**　后续任务引用的是版本、摘要、用途与验收代次。上游撤回后，已有历史按权限可读，未执行步骤、待验收下游和后续学习贡献受到阻断。恢复草稿时不把失效引用转成普通附件。学习只登记本机候选证据，不自动调整记忆默认值或发布技能。
@@ -94,7 +94,7 @@
 
 ## 阶段五　画布与能力对照
 
-[选区与回填](../../../crates/agent-daemon/src/local_tasks/store/projections/selection.rs) · [核心对照](../../../crates/agent-daemon/src/local_tasks/store/projections/tests.rs) · [桌面联测](../../../apps/desktop/test/projections.mjs)
+[选区与回填](../../../crates/agent-storage/src/local_tasks/store/projections/selection.rs) · [核心对照](../../../crates/agent-storage/src/local_tasks/store/projections/tests.rs) · [桌面联测](../../../apps/desktop/test/projections.mjs)
 
 | 场景 | 实际观测 |
 |---|---|
@@ -107,13 +107,13 @@
 
 ## 阶段六　兼容与切换
 
-[切换协议](../../../crates/agent-daemon/src/local_tasks/store/transition.rs) · [双连接回归](../../../crates/agent-daemon/src/local_tasks/store/transition/tests.rs) · [桌面与管道](../../../apps/desktop/test/projectTransition.mjs)
+[切换协议](../../../crates/agent-storage/src/local_tasks/store/transition.rs) · [双连接回归](../../../crates/agent-storage/src/local_tasks/store/transition/tests.rs) · [桌面与管道](../../../apps/desktop/test/projectTransition.mjs)
 
 - **T11**　旧项目库与 Studio 各自定位来源。确认前后核对库身份、类型、版本和回执。相同名称、编号及内容不能单独证明归属。重复关联不会复制旧批准或模型身份。
 - **T24**　以旧版本真实生成待办和报告，当前版本读回并结算 2 条，重复结算被拒。对项目库另测旧写入方冻结、代次冲突、未决动作、掉线后查回执和恢复。未确认归属时新派发为 0。
 - **T25**　Electron 和 Rust 管道都拒绝旧作业、旧模式及旧模型新建。关停当前项目的新提交不改变既有裁决或预算。交付回执丢失时按原键读取，不重发。详见[跨版本操作与测试边界](legacy-tests.md)。
 
-[项目库升级](../../../crates/agent-daemon/src/local_tasks/store.rs)在写入前验证身份、结构与完整性，再按旧版本在事务内升级。旧程序不能直接打开 CTSK 4。升级前应关闭应用并保留经验证的同一时点完整用户数据副本。切换异常优先暂停新提交、核对待处理记录和回执。不得用升级前快照覆盖后续执行事实。
+[项目库升级](../../../crates/agent-storage/src/local_tasks/store.rs)在写入前验证身份、结构与完整性，再按旧版本在事务内升级。旧程序不能直接打开 CTSK 4。升级前应关闭应用并保留经验证的同一时点完整用户数据副本。切换异常优先暂停新提交、核对待处理记录和回执。不得用升级前快照覆盖后续执行事实。
 
 ## 总体回顾
 

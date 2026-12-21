@@ -1,0 +1,883 @@
+//! Accepted ChatGPT project plans. No renderer decisions, arbitrary arguments,
+//! files, or previous outputs cross into the model channel. The daemon owns
+//! the native challenge, persistent journal and cancellation of network I/O.
+use agent_proto::{
+    local_tasks::{hex, Result, Source},
+    sha256,
+    workspace::{valid_target, PROJECT_BYTES},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex, MutexGuard},
+    thread,
+    time::{Duration, Instant},
+};
+
+const INVALID: &str = "ERR_LOOP_INVALID";
+const MODEL: &str = "ERR_LOOP_MODEL";
+const STOPPED: &str = "ERR_LOOP_STOPPED";
+const TIMEOUT: &str = "ERR_LOOP_TIMEOUT";
+const STALE: &str = "ERR_POLICY_CHANGED";
+const CALLS: usize = 6;
+const LIMIT: Duration = Duration::from_secs(600);
+
+pub trait Host {
+    /// Private in-process calls only. loop_open succeeds only after validating
+    /// the accepted account, plan, grant and native one-shot approval.
+    fn rpc(&mut self, method: &str, params: Value) -> Result<Value>;
+    fn local(&mut self, command: Value) -> Result<Value>;
+    fn live(&self) -> bool;
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    id: String,
+    space: String,
+    session: String,
+    hash: String,
+    sources: Vec<Source>,
+}
+
+impl Request {
+    fn valid(&self) -> bool {
+        [&self.id, &self.space, &self.session]
+            .iter()
+            .all(|s| hex(s, 32))
+            && hex(&self.hash, 64)
+            && self.sources.len() <= 8
+            && self.sources.iter().all(|s| {
+                valid_target(&s.name)
+                    && s.text.len() <= PROJECT_BYTES
+                    && !s.text.trim().is_empty()
+                    && !s.text.contains('\0')
+            })
+    }
+
+    fn permit(&self, host: &mut impl Host) -> Result<String> {
+        let key =
+            host.local(json!({"op":"plan.permission","space":self.space,"session":self.session}))?;
+        key.as_str()
+            .filter(|v| hex(v, 64))
+            .map(str::to_owned)
+            .ok_or(INVALID)
+    }
+
+    fn local(&self, host: &mut impl Host, mut fields: Value) -> Result<Value> {
+        fields["space"] = json!(self.space);
+        fields["id"] = json!(self.id);
+        host.local(fields)
+    }
+
+    fn mark(&self, host: &mut impl Host, stage: &str, step: Option<usize>) -> Result<()> {
+        let mut op = json!({"op":"loop.mark","stage":stage});
+        if let Some(n) = step {
+            op["step"] = json!(n);
+        }
+        if self.local(host, op)? != true {
+            return Err(INVALID);
+        }
+        Ok(())
+    }
+
+    fn finish(&self, host: &mut impl Host) -> Result<Value> {
+        let task = match self.local(host, json!({"op":"loop.step","action":"finish"})) {
+            Ok(mut reply) => reply.get_mut("task").ok_or(INVALID)?.take(),
+            // Only a read may reconcile an uncertain commit. Never repeat a
+            // finish, or issue a stop that could overwrite its receipt.
+            Err(original) => self
+                .local(host, json!({"op":"task.detail"}))
+                .map_err(|_| original)?,
+        };
+        let output = task["output"].as_str().ok_or(INVALID)?;
+        if task["id"] != self.id
+            || task["space"] != self.space
+            || task["session"] != self.session
+            || task["plan"]["hash"] != self.hash
+            || task["outcome"] != "pending"
+            || task["hash"] != sha256(output.as_bytes())
+        {
+            return Err(INVALID);
+        }
+        Ok(task)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Action {
+    Inspect,
+    Measure,
+    Dedupe,
+    Prepare,
+    Verify,
+    Finish,
+    Stop,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+struct Fact {
+    action: Action,
+    count: u32,
+    extra: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Menu {
+    allowed: Vec<Action>,
+    facts: Vec<Fact>,
+}
+
+impl Menu {
+    // Explicit projection of the *entire* next turn. Additional fields in
+    // local responses are discarded by decoding into these closed types.
+    fn project(
+        raw: Value,
+        prior: &[Fact],
+        last: Option<Action>,
+        sources: &[Source],
+    ) -> Result<Self> {
+        use Action::*;
+        let menu: Menu = serde_json::from_value(raw).map_err(|_| INVALID)?;
+        let facts = &menu.facts;
+        if facts.len() >= CALLS
+            || !facts.starts_with(prior)
+            || facts.len() != prior.len() + usize::from(last.is_some())
+            || facts.last().map(|f| f.action) != last
+            || prior.iter().any(|f| Some(f.action) == last)
+        {
+            return Err(INVALID);
+        }
+        let mut expected = vec![];
+        if let Some(f) = facts.last() {
+            let first = &facts[0];
+            let ok = match f.action {
+                Inspect => {
+                    prior.is_empty()
+                        && if sources.is_empty() {
+                            (1..=12).contains(&f.count) && f.extra == 0
+                        } else {
+                            let unique = sources
+                                .iter()
+                                .map(|s| &s.text)
+                                .collect::<std::collections::HashSet<_>>();
+                            f.count as usize == sources.len()
+                                && f.extra as usize == sources.len() - unique.len()
+                        }
+                }
+                Dedupe => {
+                    f.extra == first.extra && first.count.checked_sub(first.extra) == Some(f.count)
+                }
+                Measure | Prepare => {
+                    (1..=1_048_576).contains(&f.count) && (1..=1_048_576).contains(&f.extra)
+                }
+                Verify => f.count == first.count && f.extra == f.count,
+                _ => false,
+            };
+            if !ok {
+                return Err(INVALID);
+            }
+            if f.action == Verify {
+                expected.push(Finish);
+            } else {
+                let seen = |action| facts.iter().any(|f| f.action == action);
+                if !seen(Measure) {
+                    expected.push(Measure);
+                }
+                if first.extra > 0 && !seen(Dedupe) {
+                    expected.push(Dedupe);
+                }
+                expected.push(if seen(Prepare) { Verify } else { Prepare });
+            }
+        } else {
+            expected.push(Inspect);
+        }
+        expected.push(Stop);
+        if menu.allowed != expected {
+            return Err(INVALID);
+        }
+        Ok(menu)
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Control(Arc<Mutex<Slot>>);
+#[derive(Default)]
+struct Slot {
+    disconnected: bool,
+    active: Option<Active>,
+}
+struct Active {
+    space: String,
+    id: String,
+    stage: &'static str,
+    facts: Vec<Fact>,
+    tool: Option<Action>,
+    paused: bool,
+    changes: VecDeque<bool>,
+    stopped: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", deny_unknown_fields)]
+enum Command {
+    #[serde(rename = "agent.progress")]
+    Progress { space: String, id: String },
+    #[serde(rename = "agent.hold")]
+    Hold {
+        space: String,
+        id: String,
+        paused: bool,
+    },
+    #[serde(rename = "agent.stop")]
+    Stop { space: String, id: String },
+}
+
+impl Control {
+    fn lock(&self) -> Result<MutexGuard<'_, Slot>> {
+        self.0.lock().map_err(|_| STOPPED)
+    }
+
+    fn stopped(&self) -> Result<bool> {
+        let slot = self.lock()?;
+        Ok(slot.disconnected || slot.active.as_ref().is_none_or(|a| a.stopped))
+    }
+
+    pub fn command(&self, body: &str) -> Result<Value> {
+        use Command::*;
+        let cmd: Command = serde_json::from_str(body).map_err(|_| INVALID)?;
+        let (space, id) = match &cmd {
+            Progress { space, id } | Hold { space, id, .. } | Stop { space, id } => (space, id),
+        };
+        if !hex(space, 32) || !hex(id, 32) {
+            return Err(INVALID);
+        }
+        let mut slot = self.lock()?;
+        let Some(active) = slot
+            .active
+            .as_mut()
+            .filter(|a| a.id == *id && a.space == *space)
+        else {
+            return Ok(if matches!(cmd, Progress { .. }) {
+                Value::Null
+            } else {
+                json!(false)
+            });
+        };
+        match cmd {
+            Progress { .. } => {
+                let stage = if active.stopped {
+                    "stopping"
+                } else if active.paused {
+                    "paused"
+                } else {
+                    active.stage
+                };
+                let mut progress = json!({"stage":stage,"facts":active.facts});
+                if let Some(action) = active.tool {
+                    progress["tool"] = json!(action);
+                }
+                Ok(progress)
+            }
+            _ if active.stopped || active.stage == "saving" => Ok(json!(false)),
+            Stop { .. } => {
+                active.stopped = true;
+                Ok(json!(true))
+            }
+            Hold { paused, .. } => {
+                if active.stage == "authorizing"
+                    || active.paused == paused
+                    || active.changes.len() >= 8
+                {
+                    return Ok(json!(false));
+                }
+                // The worker persists each transition in order before another
+                // dispatch, even for a fast pause/resume pair during a call.
+                active.changes.push_back(paused);
+                active.paused = paused;
+                Ok(json!(true))
+            }
+        }
+    }
+
+    pub fn disconnect(&self) {
+        if let Ok(mut slot) = self.lock() {
+            slot.disconnected = true;
+        }
+    }
+
+    fn claim(&self, req: &Request) -> Result<Lease<'_>> {
+        let mut slot = self.lock()?;
+        if slot.disconnected {
+            return Err(STOPPED);
+        }
+        if slot.active.is_some() {
+            return Err("ERR_PLAN_BUSY");
+        }
+        slot.active = Some(Active {
+            space: req.space.clone(),
+            id: req.id.clone(),
+            stage: "authorizing",
+            facts: vec![],
+            tool: None,
+            paused: false,
+            changes: VecDeque::new(),
+            stopped: false,
+        });
+        Ok(Lease(self))
+    }
+}
+
+struct Lease<'a>(&'a Control);
+impl Drop for Lease<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = self.0.lock() {
+            slot.active = None;
+        }
+    }
+}
+
+struct Run<'a> {
+    request: &'a Request,
+    ctrl: &'a Control,
+    permit: String,
+    deadline: Instant,
+    started: bool,
+    saving: bool,
+    declined: bool,
+}
+
+impl Run<'_> {
+    fn check(&self, host: &impl Host) -> Result<()> {
+        if !host.live() || self.ctrl.stopped()? {
+            return Err(STOPPED);
+        }
+        if Instant::now() >= self.deadline {
+            return Err(TIMEOUT);
+        }
+        Ok(())
+    }
+
+    // No lock is held around a host call. While paused we still poll an
+    // already dispatched model request, but never send another one.
+    fn sync(&self, host: &mut impl Host, wait: bool) -> Result<()> {
+        loop {
+            self.check(host)?;
+            let change = {
+                let mut slot = self.ctrl.lock()?;
+                let state = slot.active.as_mut().ok_or(STOPPED)?;
+                match state.changes.pop_front() {
+                    Some(paused) => Some(paused),
+                    None if wait && state.paused => None,
+                    None => return Ok(()),
+                }
+            };
+            if let Some(paused) = change {
+                self.request
+                    .mark(host, if paused { "pause" } else { "resume" }, None)?;
+            } else {
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+
+    fn gate(
+        &self,
+        host: &mut impl Host,
+        stage: &'static str,
+        menu: Option<&Menu>,
+        tool: Option<Action>,
+    ) -> Result<()> {
+        loop {
+            self.sync(host, true)?;
+            if self.request.permit(host)? != self.permit {
+                return Err(STALE);
+            }
+            self.check(host)?;
+            let mut slot = self.ctrl.lock()?;
+            if slot.disconnected {
+                return Err(STOPPED);
+            }
+            let state = slot.active.as_mut().ok_or(STOPPED)?;
+            if state.stopped {
+                return Err(STOPPED);
+            }
+            if state.paused || !state.changes.is_empty() {
+                continue;
+            }
+            state.stage = stage;
+            state.tool = tool;
+            if let Some(m) = menu {
+                state.facts.clone_from(&m.facts);
+            }
+            return Ok(());
+        }
+    }
+
+    fn decide(&self, host: &mut impl Host, menu: &Menu, step: usize) -> Result<Action> {
+        self.request.mark(host, "request", Some(step))?;
+        // A hold, revocation or timeout can arrive after the reservation.
+        if let Err(e) = self.gate(host, "planning", Some(menu), None) {
+            let _ = self.request.mark(host, "failed", Some(step));
+            return Err(e);
+        }
+        let call = host.rpc("text.loop_step", json!(menu))?;
+        let id = call["id"].as_str().filter(|v| hex(v, 32)).ok_or(INVALID)?;
+        if call["status"] != "running" {
+            return Err(INVALID);
+        }
+        let result = loop {
+            if let Err(e) = self.sync(host, false) {
+                let _ = host.rpc("text.stop", json!({"id":id}));
+                return Err(e);
+            }
+            let answer = match host.rpc("text.loop_result", json!({})) {
+                Ok(value) => value,
+                Err(e) => {
+                    let _ = host.rpc("text.stop", json!({"id":id}));
+                    return Err(e);
+                }
+            };
+            if answer["status"] != "running" {
+                break answer;
+            }
+            thread::sleep(Duration::from_millis(120));
+        };
+        if result["status"] == "failed" {
+            self.request.mark(host, "failed", Some(step))?;
+            return Err(if result["error"] == "ERR_PLAN_LIMIT" {
+                "ERR_PLAN_LIMIT"
+            } else {
+                MODEL
+            });
+        }
+        let action: Action =
+            serde_json::from_value(result["action"].clone()).map_err(|_| INVALID)?;
+        if result["status"] != "done" || !menu.allowed.contains(&action) {
+            return Err(INVALID);
+        }
+        self.request.mark(host, "completed", Some(step))?;
+        Ok(action)
+    }
+
+    fn execute(&mut self, host: &mut impl Host) -> Result<Value> {
+        let req = self.request;
+        self.gate(host, "authorizing", None, None)?;
+        let initial = req.local(host, json!({"op":"loop.start","sources":req.sources}))?;
+        self.started = true;
+        let mut menu = Menu::project(initial, &[], None, &req.sources)?;
+        for step in 1..=CALLS {
+            self.gate(host, "planning", Some(&menu), None)?;
+            let action = self.decide(host, &menu, step)?;
+            match action {
+                Action::Stop => {
+                    self.declined = true;
+                    return Ok(Value::Null);
+                }
+                Action::Finish => {
+                    if menu.facts.last().map(|f| f.action) != Some(Action::Verify) {
+                        return Err(INVALID);
+                    }
+                    self.gate(host, "saving", Some(&menu), None)?;
+                    self.saving = true;
+                    return req.finish(host);
+                }
+                _ => {
+                    self.gate(host, "executing", Some(&menu), Some(action))?;
+                    let next = req.local(host, json!({"op":"loop.step","action":action}))?;
+                    menu = Menu::project(next, &menu.facts, Some(action), &req.sources)?;
+                }
+            }
+        }
+        Err(TIMEOUT)
+    }
+}
+
+pub fn run(host: &mut impl Host, ctrl: &Control, request: Value) -> Result<Value> {
+    let req: Request = serde_json::from_value(request).map_err(|_| INVALID)?;
+    if !req.valid() {
+        return Err(INVALID);
+    }
+    let _lease = ctrl.claim(&req)?;
+    if !host.live() {
+        return Err(STOPPED);
+    }
+    let permit = req.permit(host)?;
+    let source = req.local(host, json!({"op":"loop.source"}))?;
+    if source["hash"] != req.hash
+        || source["session"] != req.session
+        || !source["origin"].as_str().is_some_and(|s| hex(s, 64))
+    {
+        return Err(INVALID);
+    }
+    if !host.live() || ctrl.stopped()? {
+        return Ok(Value::Null);
+    }
+    let grant = match host.rpc(
+        "text.loop_open",
+        json!({"origin":source["origin"],"hash":req.hash,"permit":permit}),
+    ) {
+        Err("ERR_PLAN_CANCELLED") => return Ok(Value::Null),
+        other => other?,
+    };
+    if grant["ready"] != true {
+        return Err(INVALID);
+    }
+    let mut active = Run {
+        request: &req,
+        ctrl,
+        permit,
+        deadline: Instant::now() + LIMIT,
+        started: false,
+        saving: false,
+        declined: false,
+    };
+    let result = active.execute(host);
+    if active.started && !active.saving {
+        let mut stop = json!({"op":"loop.step","action":"stop"});
+        if result != Err(STOPPED) {
+            stop["reason"] = json!(if active.declined {
+                "declined"
+            } else {
+                "failed"
+            });
+        }
+        // Settling the local attempt is safe even when the external reply is
+        // unknown. The corresponding dispatched model receipt remains pending.
+        let settlement = req.local(host, stop);
+        if result.is_ok() {
+            settlement?;
+        }
+    }
+    match result {
+        Err(STOPPED) => Ok(Value::Null),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_proto::local_tasks::PlanCopy;
+    use agent_storage::local_tasks::store::Store;
+
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                let mut path = self.0.as_os_str().to_owned();
+                path.push(suffix);
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
+    // Use a real scoped plan, local tools, permission checks and journal.
+    // Only the network and the native prompt are simulated.
+    struct Fixture {
+        db: Store,
+        _path: Temp,
+        request: Value,
+        ctrl: Control,
+        mode: &'static str,
+        rpc: Vec<String>,
+        local: Vec<String>,
+        turns: usize,
+    }
+    impl Fixture {
+        fn new(mode: &'static str) -> Self {
+            let mut seed = [0; 16];
+            getrandom::fill(&mut seed).unwrap();
+            let path = Temp(std::env::temp_dir().join(format!("loop-{}.sqlite3", sha256(&seed))));
+            let backends =
+                crate::local_tasks::executors(|_, _, _, _, _| Err(agent_proto::Error::Denied));
+            let mut db = Store::open_with(&path.0, &"a".repeat(32), true, backends).unwrap();
+            let plan = db
+                .save_plan(PlanCopy {
+                    origin: "d".repeat(64),
+                    goal: "一份报告".into(),
+                    answer: r#"[["materials","*"],["report","标题"]]"#.into(),
+                })
+                .unwrap();
+            let request = json!({
+                "id":plan["id"],"space":plan["space"],"session":plan["session"],"hash":plan["hash"],
+                "sources":[{"name":"private1.txt","text":"机密"},{"name":"private2.txt","text":"机密"}]
+            });
+            Self {
+                db,
+                _path: path,
+                request,
+                ctrl: Control::default(),
+                mode,
+                rpc: vec![],
+                local: vec![],
+                turns: 0,
+            }
+        }
+        fn run(&mut self) -> Result<Value> {
+            run(self, &self.ctrl.clone(), self.request.clone())
+        }
+        fn command(&self, op: &str, paused: Option<bool>) -> Value {
+            let mut command =
+                json!({"op":op,"id":self.request["id"],"space":self.request["space"]});
+            if let Some(v) = paused {
+                command["paused"] = json!(v);
+            }
+            self.ctrl.command(&command.to_string()).unwrap()
+        }
+        fn detail(&self) -> Value {
+            self.db
+                .detail(
+                    self.request["space"].as_str().unwrap(),
+                    self.request["id"].as_str().unwrap(),
+                )
+                .unwrap()
+        }
+    }
+    impl Host for Fixture {
+        fn live(&self) -> bool {
+            true
+        }
+        fn local(&mut self, op: Value) -> Result<Value> {
+            let space = self.request["space"].as_str().unwrap();
+            let id = self.request["id"].as_str().unwrap();
+            assert_eq!(op["space"], space);
+            if op["op"] == "plan.permission" {
+                assert_eq!(op["session"], self.request["session"]);
+                if self.mode == "revoke" && self.local.last().is_some_and(|s| s == "request") {
+                    return Ok(json!("f".repeat(64)));
+                }
+                return self
+                    .db
+                    .planning_permit_for(Some(space), op["session"].as_str());
+            }
+            assert_eq!(op["id"], id);
+            let action = op["action"]
+                .as_str()
+                .or(op["stage"].as_str())
+                .unwrap_or(op["op"].as_str().unwrap());
+            self.local.push(action.to_owned());
+            match op["op"].as_str().unwrap() {
+                "loop.source" => {
+                    let mut source = self.db.loop_source(space, id)?;
+                    source["session"] = self.request["session"].clone();
+                    if self.mode == "scope" {
+                        source["session"] = json!("b".repeat(32));
+                    }
+                    Ok(source)
+                }
+                "loop.start" => self.db.loop_start(
+                    space,
+                    id,
+                    serde_json::from_value(op["sources"].clone()).unwrap(),
+                ),
+                "loop.mark" => self.db.mark_loop(space, id, action, op["step"].as_i64()),
+                "task.detail" => self.db.detail(space, id),
+                "loop.step" => {
+                    if action == "finish" {
+                        assert_eq!(self.command("agent.stop", None), false);
+                    }
+                    let mut next = self
+                        .db
+                        .loop_step(space, id, action, op["reason"].as_str())?;
+                    if action == "finish" && self.mode == "lost finish" {
+                        return Err("LOST");
+                    }
+                    if action == "inspect" {
+                        next["private"] = json!("private");
+                        next["facts"][0]["detail"] = json!("机密");
+                        if self.mode == "count" {
+                            next["facts"][0]["count"] = json!(999_999);
+                        }
+                        if self.mode == "menu" {
+                            next["allowed"] = json!(["finish", "stop"]);
+                        }
+                    }
+                    if action == "prepare" && self.mode == "tamper" {
+                        next["facts"][0]["count"] = json!(3);
+                    }
+                    Ok(next)
+                }
+                _ => panic!("unexpected local operation"),
+            }
+        }
+        fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
+            self.rpc.push(method.to_owned());
+            assert!(!params.to_string().contains("机密"));
+            assert!(!params.to_string().contains("private"));
+            match method {
+                "text.loop_open" => {
+                    let permit = self.db.planning_permit_for(
+                        self.request["space"].as_str(),
+                        self.request["session"].as_str(),
+                    )?;
+                    assert_eq!(
+                        params,
+                        json!({"origin":"d".repeat(64),"hash":self.request["hash"],"permit":permit})
+                    );
+                    match self.mode {
+                        "cancel" => Err("ERR_PLAN_CANCELLED"),
+                        "grant" => Ok(json!({"ready":false})),
+                        _ => Ok(json!({"ready":true})),
+                    }
+                }
+                "text.loop_step" => {
+                    assert_eq!(self.local.last().unwrap(), "request");
+                    assert_eq!(params["facts"].as_array().unwrap().len(), self.turns);
+                    self.turns += 1;
+                    assert_eq!(self.command("agent.progress", None)["stage"], "planning");
+                    match self.mode {
+                        "stop" => assert_eq!(self.command("agent.stop", None), true),
+                        "disconnect" => self.ctrl.disconnect(),
+                        "hold" if self.turns == 1 => {
+                            assert_eq!(self.command("agent.hold", Some(true)), true);
+                            assert_eq!(self.command("agent.progress", None)["stage"], "paused");
+                            assert_eq!(self.command("agent.hold", Some(false)), true);
+                        }
+                        _ => {}
+                    }
+                    Ok(json!({"status":"running","id":"a".repeat(32)}))
+                }
+                "text.loop_result" => {
+                    let action = match self.mode {
+                        "early" => "finish",
+                        "decline" => "stop",
+                        "lost" => return Err("LOST"),
+                        "quota" => return Ok(json!({"status":"failed","error":"ERR_PLAN_LIMIT"})),
+                        _ => [
+                            "inspect", "prepare", "dedupe", "measure", "verify", "finish",
+                        ][self.turns - 1],
+                    };
+                    Ok(json!({"status":"done","action":action}))
+                }
+                "text.stop" => {
+                    assert_eq!(params, json!({"id":"a".repeat(32)}));
+                    Ok(json!(true))
+                }
+                _ => panic!("unexpected RPC"),
+            }
+        }
+    }
+
+    #[test]
+    fn six_projected_turns_hold_and_pending_review() {
+        let mut f = Fixture::new("hold");
+        let task = f.run().unwrap();
+        assert_eq!(task, f.detail());
+        assert_eq!(task["outcome"], "pending");
+        assert_eq!(task["output"].as_str().unwrap().matches("机密").count(), 1);
+        assert_eq!(f.turns, 6);
+        assert_eq!(
+            &f.local[..7],
+            [
+                "loop.source",
+                "loop.start",
+                "request",
+                "pause",
+                "resume",
+                "completed",
+                "inspect"
+            ]
+        );
+        assert!(f.command("agent.progress", None).is_null());
+        assert!(f.run().is_err());
+        assert_eq!(f.turns, 6);
+    }
+
+    #[test]
+    fn scope_consent_and_post_reservation_policy_precede_egress() {
+        for (mode, expected) in [
+            ("scope", Err(INVALID)),
+            ("cancel", Ok(Value::Null)),
+            ("grant", Err(INVALID)),
+            ("revoke", Err(STALE)),
+        ] {
+            let mut f = Fixture::new(mode);
+            assert_eq!(f.run(), expected, "{mode}");
+            assert_eq!(f.turns, 0);
+            if mode == "scope" {
+                assert!(f.rpc.is_empty());
+            }
+            if mode == "revoke" {
+                assert!(f.local.ends_with(&["failed".into(), "stop".into()]));
+            } else {
+                assert_eq!(f.local, ["loop.source"]);
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_menu_results_and_quota_fail_closed() {
+        for (mode, expected, turns) in [
+            ("early", INVALID, 1),
+            ("menu", INVALID, 1),
+            ("count", INVALID, 1),
+            ("tamper", INVALID, 2),
+            ("quota", "ERR_PLAN_LIMIT", 1),
+        ] {
+            let mut f = Fixture::new(mode);
+            assert_eq!(f.run(), Err(expected), "{mode}");
+            assert_eq!(f.turns, turns);
+            assert_eq!(f.local.last().unwrap(), "stop");
+            assert_eq!(f.detail()["output"], "");
+        }
+        let mut f = Fixture::new("decline");
+        assert!(f.run().unwrap().is_null());
+        assert_eq!(f.detail()["state"], "blocked");
+    }
+
+    #[test]
+    fn abort_or_lost_reply_never_resends_an_uncertain_call() {
+        for mode in ["stop", "disconnect", "lost"] {
+            let mut f = Fixture::new(mode);
+            assert_eq!(
+                f.run(),
+                if mode == "lost" {
+                    Err("LOST")
+                } else {
+                    Ok(Value::Null)
+                }
+            );
+            assert_eq!(f.rpc.last().unwrap(), "text.stop");
+            assert_eq!(f.local, ["loop.source", "loop.start", "request", "stop"]);
+            f.ctrl = Control::default();
+            assert!(f.run().is_err());
+            assert_eq!(f.turns, 1);
+        }
+        let mut f = Fixture::new("lost finish");
+        assert_eq!(f.run().unwrap(), f.detail());
+        assert_eq!(f.turns, 6);
+        assert!(f.local.ends_with(&["finish".into(), "task.detail".into()]));
+    }
+
+    #[test]
+    fn invalid_sources_parallel_claims_and_expired_runs_never_dispatch() {
+        let mut f = Fixture::new("normal");
+        let mut bad = f.request.clone();
+        bad["sources"][0]["name"] = json!("../outside.txt");
+        assert_eq!(run(&mut f, &Control::default(), bad), Err(INVALID));
+        let req = serde_json::from_value(f.request.clone()).unwrap();
+        let ctrl = f.ctrl.clone();
+        let _lease = ctrl.claim(&req).unwrap();
+        assert_eq!(f.run(), Err("ERR_PLAN_BUSY"));
+        assert_eq!(
+            ctrl.command(
+                &json!({"op":"agent.stop","space":req.space,"id":"f".repeat(32)}).to_string()
+            ),
+            Ok(json!(false))
+        );
+        let mut expired = Run {
+            request: &req,
+            ctrl: &ctrl,
+            permit: "".into(),
+            deadline: Instant::now(),
+            started: false,
+            saving: false,
+            declined: false,
+        };
+        assert_eq!(expired.execute(&mut f), Err(TIMEOUT));
+        assert!(f.local.is_empty() && f.rpc.is_empty());
+    }
+}

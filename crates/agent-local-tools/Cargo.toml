@@ -1,0 +1,16 @@
+[package]
+name = "agent-local-tools"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+agent-proto.workspace = true
+serde_json.workspace = true
+wasmi = {version="=0.46.0", default-features=false, features=["std"]}
+
+[build-dependencies]
+wat = "=1.224.0"
+
+[dev-dependencies]
+wat = "=1.224.0"

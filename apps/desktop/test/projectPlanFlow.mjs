@@ -44,48 +44,60 @@ async function packageBinary(){
   app.trace.opened++
   return "offline"
 }
-function attach(win,file,valid,textOwner,confirmLoop) {
+function attach(win,file,valid,textOwner,confirmLoop,daemon) {
   let active=true
   const live=()=>active&&valid()
   const state={config:2,account:"ChatGPT 0001",model:"example",auth:"authorized",quota:"unknown",run:null}
   const {scenario,trace}=app
   const expected=fixtureInput(scenario.goal)
   const items=[]
-  let authorized=false, turn=0, pending
-  return {open:async()=>{},close:()=>{if(active)trace.closed++; active=false},live,
+  let context
+  return {open:async scope=>{context=scope;trace.scopes.push(scope)},close:()=>{if(active)trace.closed++; active=false},live,
     act:async()=>({auth_state:"authorized",configured:true,config_revision:2}),
     rpc:async(method,p={},permit)=>{
       trace.calls.push({method,p:structuredClone(p)})
-      if(method==="text.loop_open"){
-        if(!scenario.steps||authorized||p.origin!==trace.sent[0].id.repeat(2))throw "ERR_INVALID_REQUEST"
+      if(method==="text.loop_run"){
+        if(!scenario.steps||!live()||p.session!==context?.session||p.space!==context?.space)
+          throw "ERR_INVALID_REQUEST"
+        const ref={space:p.space,id:p.id}
+        const task=(op,data={})=>daemon.tasks({op,...ref,...data})
+        const source=await task("loop.source")
+        if(p.hash!==source.hash||source.origin!==trace.sent[0].id.repeat(2))throw "ERR_POLICY_CHANGED"
+        trace.grants.push({origin:source.origin,hash:p.hash})
         const choice=await confirmLoop({account:state.account,model:state.model,goal:scenario.goal,
           action:"report",maxCalls:6,seconds:600})
         if(!choice)throw "ERR_PLAN_CANCELLED"
-        authorized=true
-        return {ready:true}
-      }
-      if(method==="text.loop_step"){
-        if(!authorized||pending||!live())throw "ERR_INVALID_REQUEST"
-        const action=scenario.steps[turn]
-        if(!action||!p.allowed.includes(action))throw "ERR_INVALID_REQUEST"
-        const id=(++turn).toString(16).padStart(32,"0")
-        pending={id,action,polled:false}
-        return {status:"running",id}
-      }
-      if(method==="text.loop_result"){
-        if(!authorized||!pending||!live())throw "ERR_INVALID_REQUEST"
-        if(!pending.polled||turn===scenario.holdAt){
-          pending.polled=true
-          return {status:"running"}
+        let current=await task("loop.start",{sources:p.sources})
+        let stopped=false,paused=false
+        app.control=async request=>{
+          if(request.id!==p.id||request.space!==p.space)return request.op==="agent.progress"?null:false
+          if(request.op==="agent.progress")return {stage:paused?"paused":"planning",facts:current.facts}
+          if(request.op==="agent.hold"){
+            await task("loop.mark",{stage:request.paused?"pause":"resume"})
+            paused=request.paused
+            return true
+          }
+          if(request.op==="agent.stop"){stopped=true;return true}
+          throw "ERR_INVALID_REQUEST"
         }
-        const action=pending.action
-        pending=undefined
-        return {status:"done",action}
-      }
-      if(method==="text.stop"&&pending&&p.id===pending.id){
-        pending=undefined
-        authorized=false
-        return state
+        try{
+          for(const [i,action] of scenario.steps.entries()){
+            const step=i+1
+            await task("loop.mark",{step,stage:"request"})
+            trace.feedback.push(structuredClone(current))
+            while((paused||scenario.holdAt===step)&&!stopped&&live())await new Promise(r=>setTimeout(r,30))
+            if(stopped||!live()){
+              trace.stopped.push(step)
+              await task("loop.step",{action:"stop"})
+              return null
+            }
+            if(!current.allowed.includes(action))throw "ERR_INVALID_REQUEST"
+            await task("loop.mark",{step,stage:"completed"})
+            current=await task("loop.step",{action})
+            if(action==="finish")return current.task
+          }
+          throw "ERR_INVALID_REQUEST"
+        }finally{app.control=undefined}
       }
       if(method==="text.status")return state
       if(method==="text.history")return {items}
@@ -125,6 +137,14 @@ async function prepare() {
   let substituted=false
   await build({entryPoints:["electron/main.ts"],bundle:true,platform:"node",external:["electron"],
     outfile:join(dir,"dist","main.cjs"),plugins:[{name:"isolated-personal",setup(build){
+      // Synthetic decisions use the same SQLite commands as the previous
+      // offline suite. Only this disposable test bundle can drive the adapter.
+      build.onLoad({filter:/[\\/]main\.ts$/},async({path})=>{
+        const source=await readFile(path,"utf8")
+        const entry="const daemon=startDaemon()"
+        assert(source.includes(entry))
+        return {loader:"ts",contents:source.replace(entry,entry+';const tasks=daemon.tasks;daemon.tasks=(cmd)=>cmd.op.startsWith("agent.")&&app.control?app.control(cmd):tasks(cmd)')}
+      })
       build.onLoad({filter:/[\\/]personal\.ts$/},async({path})=>{
         const source=await readFile(path,"utf8")
         const start=source.indexOf("async function packageBinary()")
@@ -159,7 +179,7 @@ async function session(scenario,test){
     await app.evaluate(({app,dialog,BrowserWindow},args)=>{
       const win=BrowserWindow.getAllWindows()[0]
       app.scenario=args.scenario
-      app.trace={sent:[],calls:[],prompts:[],picks:0,opened:0,closed:0}
+      app.trace={scopes:[],grants:[],feedback:[],stopped:[],sent:[],calls:[],prompts:[],picks:0,opened:0,closed:0}
       dialog.showOpenDialog=async owner=>{
         if(owner!==win)throw Error("invalid picker")
         app.trace.picks++
@@ -175,7 +195,9 @@ async function session(scenario,test){
       win.focus()
     },{scenario,material,duplicate})
     const click=async name=>{
-      if(name==="授权并开始"){
+      // The trusted host checks foreground ownership at both entry points.
+      // A previous Electron test may still be relinquishing native focus.
+      if(name==="授权并开始"||name==="ChatGPT 规划"){
         await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
         await page.waitForFunction(()=>document.hasFocus())
       }
@@ -192,7 +214,7 @@ async function session(scenario,test){
     for(const w of app.windows().reverse())if(!w.isClosed())await w.close().catch(()=>{})
     await app.close()
   }
-  assert.deepEqual((await readdir(profile)).filter(file=>file.startsWith("studio.sqlite3")),[])
+  assert.deepEqual((await readdir(profile)).filter(file=>file==="content"||file.startsWith("studio.sqlite3")),[])
 }
 
 async function plan({app,page,home,click,trace,list,allow},scenario,checkCancel=false){
@@ -265,10 +287,10 @@ async function plan({app,page,home,click,trace,list,allow},scenario,checkCancel=
   }
   await send(true)
   await until(()=>view(()=>document.body.innerText.includes("采纳回答")),"completed plan")
-  assert(!await view(()=>document.body.innerText.includes("保存到个人项目")))
+  assert(!await view(()=>document.body.innerText.includes("保存到当前项目")))
   await press("采纳回答")
   await allow("保存计划")
-  await press("保存到个人项目")
+  await press("保存到当前项目")
   await page.locator(".project-plan").waitFor()
   const {calls,sent,prompts}=await trace()
   const [{id}]=sent
@@ -277,22 +299,24 @@ async function plan({app,page,home,click,trace,list,allow},scenario,checkCancel=
   assert.deepEqual(operations,[{method:"text.review",p:{id,accept:true}},
     {method:"text.project_copy",p:{id}},{method:"text.project_copy",p:{id}}])
   assert.equal(calls.filter(c=>c.method==="text.send").length,checkCancel?2:1)
-  assert.deepEqual(prompts.map(p=>p.buttons[1]),["保存计划"])
-  assert(prompts[0].detail.includes(sha(scenario.answer)))
+  assert.deepEqual(prompts.map(p=>p.buttons[1]),scenario.space?["创建项目","保存计划"]:["保存计划"])
+  assert(prompts.at(-1).detail.includes(sha(scenario.answer)))
   const state=await list()
   const saved=state.plans.find(p=>p.goal===scenario.goal)
-  assert(saved&&!saved.delivered&&saved.space===state.home)
+  assert(saved&&!saved.delivered&&saved.space===(scenario.space??state.home))
+  assert.deepEqual((await trace()).scopes,[{space:saved.space,session:saved.session}])
   assert.equal(saved.hash,sha(scenario.answer))
   assert.equal(saved.answer,scenario.answer)
   assert(!("origin" in saved))
   return {space:saved.space,id:saved.id}
 }
 
-async function deliver({page,allow,click,list,trace},ref,expected,decision,loop=false){
+async function deliver({app,page,allow,click,list,trace},ref,expected,decision,loop=false){
   await allow(loop?"允许本次执行":"仅执行这一次")
   await click(loop?"授权并开始":"预览并执行")
   const result=page.locator(".project-detail")
-  await result.getByText("待验收",{exact:true}).first().waitFor()
+  const pending=result.getByText("待验收",{exact:true}).first()
+  await pending.waitFor()
   const before=await list()
   const task=before.tasks.find(t=>t.id===ref.id)
   assert.equal(task.outcome,"pending")
@@ -320,7 +344,7 @@ async function deliver({page,allow,click,list,trace},ref,expected,decision,loop=
   return detail
 }
 
-const loopCalls=(trace,name)=>trace.calls.filter(c=>c.method==="text.loop_"+name).map(c=>c.p)
+const loopRuns=trace=>trace.calls.filter(c=>c.method==="text.loop_run").map(c=>c.p)
 const progress=(page,ref)=>page.evaluate(r=>window.harness.projects.loopStatus(r),ref)
 
 async function openLoop(ctx,scenario){
@@ -350,9 +374,17 @@ function verifyFeedback(trace,scenario,approvals) {
   }
   assert.equal(sent.length,1)
   assert.equal(opened,closed)
-  assert.deepEqual(loopCalls(trace,"open"),Array.from({length:approvals},()=>
+  assert.equal(loopRuns(trace).length,approvals)
+  assert(!trace.calls.some(c=>["text.loop_open","text.loop_step","text.loop_result"].includes(c.method)))
+  for(const request of loopRuns(trace)){
+    assert.deepEqual(Object.keys(request).sort(),["hash","id","session","sources","space"])
+    assert.equal(request.hash,sha(scenario.answer))
+    assert.equal(request.space,trace.scopes[0].space)
+    assert.equal(request.session,trace.scopes[0].session)
+  }
+  assert.deepEqual(trace.grants,Array.from({length:approvals},()=>
     ({origin:sent[0].id.repeat(2),hash:sha(scenario.answer)})))
-  const steps=loopCalls(trace,"step")
+  const steps=trace.feedback
   assert.equal(steps.length,scenario.holdAt??scenario.steps.length)
   assert(steps.length<=6)
   for(const [i,step] of steps.entries()){
@@ -367,7 +399,6 @@ function verifyFeedback(trace,scenario,approvals) {
       for(const n of [fact.count,fact.extra])assert(Number.isSafeInteger(n)&&n>=0&&n<=1048576)
     }
   }
-  for(const poll of loopCalls(trace,"result"))assert.deepEqual(poll,{})
   const feedback=JSON.stringify(steps)
   for(const privateValue of [material,basename(material),basename(duplicate),localDraft,contents,sha(contents),scenario.answer])
     assert(!feedback.includes(privateValue))
@@ -430,14 +461,13 @@ try{
     assert.deepEqual(await list(),saved)
     assert.equal(await progress(page,completed),null)
     const denied=await trace()
-    assert.equal(loopCalls(denied,"open").length,1)
-    assert.deepEqual(loopCalls(denied,"step"),[])
-    assert.deepEqual(loopCalls(denied,"result"),[])
+    assert.equal(loopRuns(denied).length,1)
+    assert.deepEqual(denied.feedback,[])
 
     const detail=await deliver(ctx,completed,contents,"验收通过",true)
     const run=await trace()
     verifyFeedback(run,multiple,2)
-    const steps=loopCalls(run,"step")
+    const steps=run.feedback
     assert.deepEqual(steps.at(-1).facts,[
       {action:"inspect",count:2,extra:1},
       {action:"measure",count:2,extra:2*Array.from(contents).length},
@@ -462,10 +492,21 @@ try{
     await allow("允许本次执行")
     await click("授权并开始")
     // Hold the second response until stop. The first local step must survive.
-    await until(async()=>loopCalls(await trace(),"step").length===2,"second decision")
+    await until(async()=>(await trace()).feedback.length===2,"second decision")
     const state=await progress(page,stopped)
     assert.equal(state.stage,"planning")
     assert.deepEqual(state.facts,[{action:"inspect",count:2,extra:1}])
+    // Closing the visible window after approval keeps the same native owner
+    // and daemon. Reopening must not redispatch or consume another grant.
+    await ctx.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close())
+    await until(()=>ctx.app.evaluate(({BrowserWindow})=>{
+      const win=BrowserWindow.getAllWindows()[0]
+      return !!win&&!win.isDestroyed()&&(!win.isVisible()||win.isMinimized())
+    }),"background window")
+    await ctx.app.evaluate(({app})=>{app.emit("second-instance")})
+    await page.waitForFunction(()=>document.hasFocus())
+    assert.deepEqual(await progress(page,stopped),state)
+    assert.equal(loopRuns(await trace()).length,1)
     assert.equal(await progress(page,completed),null)
     assert.equal(await page.evaluate(r=>window.harness.projects.stopLoop(r),completed),false)
     await page.locator(".goal-message").hover()
@@ -476,7 +517,7 @@ try{
     await editor.fill("修改后的目标")
     await click("取消编辑")
     await until(async()=>(await progress(page,stopped)).stage==="planning","resume original loop")
-    assert.equal(loopCalls(await trace(),"step").length,2)
+    assert.equal((await trace()).feedback.length,2)
     await click("停止执行")
     await page.getByRole("alert").filter({hasText:"已停止执行"}).first().waitFor()
     const after=await list()
@@ -490,7 +531,7 @@ try{
     assert.equal(await progress(page,stopped),null)
     const run=await trace()
     verifyFeedback(run,interrupted,1)
-    assert.deepEqual(run.calls.filter(c=>c.method==="text.stop").map(c=>c.p),[{id:"2".padStart(32,"0")}])
+    assert.deepEqual(run.stopped,[2])
     await assert.rejects(page.evaluate(r=>window.harness.projects.runLoop(r,[]),stopped))
     await assert.rejects(page.evaluate(r=>window.harness.projects.runPlan(r,[]),stopped))
     assert.deepEqual(await trace(),run)
@@ -511,7 +552,7 @@ try{
     const original=await list()
     await allow("允许本次执行")
     await click("授权并开始")
-    await until(async()=>loopCalls(await trace(),"step").length===2,"editing a live plan")
+    await until(async()=>(await trace()).feedback.length===2,"editing a live plan")
     await page.locator(".goal-message").hover()
     await click("编辑消息")
     const next="修改后只统计资料数量"
@@ -526,8 +567,27 @@ try{
     assert.equal(audited.tasks.find(t=>t.id===active.id).state,"needs_review")
     const history=await trace()
     verifyFeedback(history,revised,1)
-    assert.equal(history.calls.filter(c=>c.method==="text.stop").length,1)
+    assert.deepEqual(history.stopped,[2])
     assert(!JSON.stringify(history).includes(next))
+  })
+  const scoped={...checklist,goal:"请帮忙为另一个项目制定产品测试清单。"}
+  await session(scoped,async ctx=>{
+    const {click,page,allow,list}=ctx
+    await click("添加项目")
+    await page.getByLabel("项目名称",{exact:true}).fill("独立规划")
+    await allow("创建项目")
+    await click("创建项目")
+    await page.getByLabel("项目名称",{exact:true}).waitFor({state:"hidden"})
+    const created=await list()
+    const space=created.spaces.find(s=>s.name==="独立规划").id
+    assert.notEqual(space,created.home)
+    const ref=await plan(ctx,{...scoped,space})
+    const source=(await list()).plans.find(p=>p.id===ref.id)
+    const detail=await deliver(ctx,ref,"准备材料","验收通过")
+    assert.equal(detail.space,space)
+    assert.equal(detail.session,source.session)
+    const sessions=await page.evaluate(space=>window.harness.projects.sessions(space,false),space)
+    assert(sessions.entries.some(s=>!s.first&&s.id===source.session))
   })
   await session(report,async ctx=>{
     await ctx.allow("保存规则")

@@ -1,10 +1,10 @@
 # P0-A 个人核心库与任务归属
-
+> 本文仅描述 P0-A/B 的候选 DDL 和旧库用途。现行 CTSK 6 已将模型账本并入任务库，`personal_home` 只作默认定位。迁移、恢复和项目会话授权见[现行存储契约](../../phase-1/storage.md)。
 [身份契约](../../phase-1/identity.md) · [核心存储](../../phase-1/storage.md) · [工作面板契约](../workspace-contracts.md) · [个人模型](../personal-models.md) · [候选验收](../acceptance.md)
 
 **范围**　[core.sql](core.sql) 与 [check_core.py](check_core.py) 验证 V29-S01 以及 S02、S04 的本地子集。当前只在内存副本创建正式个人工作线、会话、冻结的 Work 文本根任务和可撤销投影。没有生产迁移入口、模型调用或后台消费者。
 
-**与[任务与项目契约](../task-space.md)的关系**　默认工作线就是个人默认项目。现有单例既不存画布 ID，也不随用户浏览项目而变化。`personal_text` 通过复合外键限定该项目及首会话。`projection_ref` 是核心回执中的稳定引用，分配它无需启动 Studio、创建画布或插入节点。非默认项目的普通任务按各自 `TaskKey` 归属，不能借用该单例提交个人文本请求。此修订不变更 v4 候选结构、[v5 试用库](../p0-c/preview.md)或 P0-A/B 命令白名单。
+**与[任务与项目契约](../task-space.md)的关系**　默认工作线就是个人默认项目。现有单例既不存画布 ID，也不随用户浏览项目而变化。`personal_text` 通过复合外键限定该项目及首会话。`projection_ref` 是核心回执中的稳定引用，分配它无需启动 Studio、创建画布或插入节点。非默认项目的普通任务按各自 `TaskKey` 归属，不能借用该单例提交个人文本请求。此修订不变更 v4 候选结构、[v5 试用库](../../../archive/v2/v2.9/p0-c/preview.md)或 P0-A/B 命令白名单。
 
 ## 1. 身份先于数据库
 

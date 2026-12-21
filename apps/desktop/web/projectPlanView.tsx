@@ -53,7 +53,7 @@ function Running({plan,replace}:{plan:PlanRow;replace:(text:string)=>Promise<voi
   const message={
     authorizing:"等待本次授权", planning:"ChatGPT 正在选择下一步",
     executing:state.tool?projectTools[state.tool]:"执行本机工具",
-    paused:editing?"已暂停，等待修改":"已暂停，返回当前窗口后继续",saving:"正在保存待验收成果",stopping:"正在停止执行",
+    paused:editing?"已暂停，等待修改":"已暂停",saving:"正在保存待验收成果",stopping:"正在停止执行",
   }[state.stage]
   return <section className="ct-start"><article className="project-plan">
     <p className="row project-plan-origin"><Sparkles size={16}/>ChatGPT · 多步自主执行</p>
@@ -81,8 +81,8 @@ function Running({plan,replace}:{plan:PlanRow;replace:(text:string)=>Promise<voi
   </article></section>
 }
 
-export function ProjectPlanView({plan,back,run,refresh,delivered,busy,revise}:{
-  plan:PlanRow;back:()=>void;run:(fn:()=>Promise<void>)=>Promise<void>;busy:boolean
+export function ProjectPlanView({plan,project,back,run,refresh,delivered,busy,revise}:{
+  plan:PlanRow;project:string;back:()=>void;run:(fn:()=>Promise<void>)=>Promise<void>;busy:boolean
   revise:(text:string)=>void;refresh:()=>Promise<void>;delivered:(task:TaskDetail)=>void
 }){
   const api=window.harness.projects
@@ -138,7 +138,7 @@ export function ProjectPlanView({plan,back,run,refresh,delivered,busy,revise}:{
     <article className="project-plan" inert={busy}>
       <div className="row spread">
         <button className="ct-minor" onClick={back}><ArrowLeft size={16}/>返回任务中心</button>
-        <span className="project-path">个人项目 · 计划已保存</span>
+        <span className="project-path">{project} · 计划已保存</span>
       </div>
       <p className="row project-plan-origin"><Sparkles size={16}/>ChatGPT 规划</p>
       <h1>{plan.title}</h1>
@@ -149,7 +149,7 @@ export function ProjectPlanView({plan,back,run,refresh,delivered,busy,revise}:{
           <button aria-pressed={multi} onClick={()=>switchMode(true)}><Sparkles size={15}/>多步自主执行</button>
         </div>
         {multi&&<p className="project-loop-note">ChatGPT 根据每步结果决定下一步，可在核验前补充统计或合并重复资料。
-          最多追加 6 次套餐请求，限时 10 分钟。{max>0&&"切换模式后需重新选择文件。"}中途停止后不能重跑此计划。</p>}
+          最多追加 6 次套餐请求，限时 10 分钟。{max>0&&"切换模式后需重新选择文件。"}关闭窗口后会在后台继续，可从托盘返回。停止后不能重跑此计划。</p>}
       </>}
       <div className="project-plan-body">
         <h2>{localLabels[plan.action]}</h2>

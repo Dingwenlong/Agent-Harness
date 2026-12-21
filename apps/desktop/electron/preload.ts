@@ -16,6 +16,7 @@ const api: Desktop = {
   },
   hasStudio: () => ipcRenderer.invoke("has-studio"),
   projects: {
+    learning:input=>ipcRenderer.invoke("project-learning",input),
     profile: input=>ipcRenderer.invoke("project-profile",input),
     outcome: input=>ipcRenderer.invoke("project-outcome",input),
     reuse: input=>ipcRenderer.invoke("project-reuse",input),

@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 agent-proto.workspace = true
+agent-local-tools.workspace = true
 agent-storage.workspace = true
 getrandom = "0.4"
 serde_json.workspace = true
@@ -13,13 +14,6 @@ serde.workspace = true
 ring = "0.17.14"
 base64 = "0.22"
 sha2.workspace = true
-wasmi = {version="=0.46.0", default-features=false, features=["std"]}
-
-[build-dependencies]
-wat = "=1.224.0"
-
-[dev-dependencies]
-wat = "=1.224.0"
 
 [[test]]
 name = "phase1_contracts"

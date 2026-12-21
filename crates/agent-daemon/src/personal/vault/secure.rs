@@ -251,6 +251,70 @@ fn checked(file: File) -> Outcome<File> {
     Ok(file)
 }
 
+// The existing tasks ledger inherits the Windows profile DACL. In contrast
+// to the credential vault, SYSTEM and local administrators may also appear.
+// Never modify ACLs or adopt a file accessible by any other principal.
+pub(in crate::personal) fn project_file(path: &Path) -> Outcome<(File, String)> {
+    let f = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|_| FAIL)?;
+    let i = info(&f)?;
+    if i.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 || i.nNumberOfLinks != 1 {
+        return Err(FAIL);
+    }
+    // SAFETY: each ACE pointer is borrowed from the live security descriptor.
+    with_sid(|sid| unsafe {
+        let (mut owner, mut acl, mut desc) = (null_mut(), null_mut(), null_mut());
+        if GetSecurityInfo(
+            f.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            &mut acl,
+            null_mut(),
+            &mut desc,
+        ) != 0
+        {
+            return Err(FAIL);
+        }
+        let _sd = Alloc(desc);
+        if acl.is_null() || owner.is_null() || EqualSid(sid, owner) == 0 {
+            return Err(FAIL);
+        }
+        let mut own = false;
+        for index in 0..(*acl).AceCount {
+            let mut raw = null_mut();
+            if GetAce(acl, index.into(), &mut raw) == 0 || raw.is_null() {
+                return Err(FAIL);
+            }
+            let head = &*raw.cast::<ACE_HEADER>();
+            if head.AceType != 0 || (head.AceSize as usize) < size_of::<ACCESS_ALLOWED_ACE>() {
+                return Err(FAIL);
+            }
+            let subject =
+                std::ptr::addr_of_mut!((*raw.cast::<ACCESS_ALLOWED_ACE>()).SidStart).cast();
+            if EqualSid(sid, subject) != 0 {
+                own = true;
+            } else if IsWellKnownSid(subject, WinLocalSystemSid) == 0
+                && IsWellKnownSid(subject, WinBuiltinAdministratorsSid) == 0
+            {
+                return Err(FAIL);
+            }
+        }
+        if own {
+            Ok(())
+        } else {
+            Err(FAIL)
+        }
+    })?;
+    let id = file_id(&f)?;
+    Ok((f, id))
+}
+
 pub(super) fn lock(path: &Path) -> Outcome<File> {
     let lock = OpenOptions::new()
         .read(true)

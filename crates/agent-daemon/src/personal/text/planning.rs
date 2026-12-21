@@ -13,6 +13,7 @@ const BAD_ACTION: &str = "ERR_PLAN_ACTION";
 pub(super) struct Open {
     origin: String,
     hash: String,
+    permit: String,
 }
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -46,6 +47,7 @@ enum Phase {
 }
 pub(super) struct Session {
     pub source: String,
+    pub permit: String,
     pub expires: Instant,
     config: u64,
     goal: String,
@@ -91,13 +93,14 @@ fn project(row: &Value) -> Result<(&str, &str)> {
 
 impl Session {
     pub fn open(s: &Store, ui: &mut Native, p: Open) -> Result<Self> {
-        if ![&p.origin, &p.hash].iter().all(|v| {
+        if ![&p.origin, &p.hash, &p.permit].iter().all(|v| {
             v.len() == 64
                 && v.bytes()
                     .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
         }) {
             return Err(INVALID);
         }
+        check_access(s, &p.permit)?;
         let (account, model) = target(s)?;
         let row = s.with_core(|db, scope| {
             ledger::loop_source(db, scope, &p.origin, &p.hash, &account, &model.slug)
@@ -118,6 +121,7 @@ impl Session {
         )?;
         Ok(Self {
             source: source.to_owned(),
+            permit: p.permit,
             config: s.index.config,
             goal: goal.to_owned(),
             kind: kind.to_owned(),

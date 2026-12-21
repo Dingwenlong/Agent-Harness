@@ -10,7 +10,7 @@ export type ProfileRequest={action:"get";space:string}|{action:"set";space:strin
 export type RouteUnit={mode:string;unit:string;dependency:number|null;maxCalls:number;criterion:string;returns:string[]}
 export type KnowledgeCitation=Pick<import("./library").LibraryAtom,
   "id"|"name"|"body"|"scope"|"version"|"source"|"filename"|"sourceVersion"|"location"|"sourceHash"|"quote"|"seal">
-export type Routing={mode:string;revision:number;executor:Executor;packageHash?:string|null;model:string;required:string;cases:ProjectCase[];maxModelCalls:number;units:RouteUnit[];delivery:"message"|"file";knowledge?:KnowledgeCitation[]}
+export type Routing={mode:string;revision:number;executor:Executor;packageHash?:string|null;model:string;required:string;cases:ProjectCase[];maxModelCalls:number;units:RouteUnit[];delivery:"message"|"file";knowledge?:KnowledgeCitation[];turn?:{preferences:string[];skill:{name:string;version:number;digest:string}|null}}
 export type BoardSelection={board:number;revision:number;items:{id:number;version:number}[];backfill:boolean}
 export type Project = { id:string; name:string; revision:number; session:string }
 export type ProjectSource = { name:string; snapshot:string }
@@ -61,6 +61,7 @@ export function taskStatus(t:TaskRow){
   return {queued:"排队中",running:"执行中",waiting_approval:"待授权",blocked:"受阻",failed:"执行失败",cancelled:"已取消"}[t.state]
 }
 export type PlanRow = TaskRef & {
+  session:string
   goal:string; answer:string; action:LocalAction; title:string; hash:string
   delivered:boolean; blocked?:boolean
   interruption?:"cancelled"|"failed"|"declined"|"interrupted"; lastTool?:ProjectTool
@@ -89,6 +90,7 @@ export type TaskDetail = TaskRow & {
 }
 export type ReviewIntent = TaskRef & { revision:number; hash:string; decision:"accept"|"reject" }
 export type ProjectAPI = OutcomeAPI & {
+  learning:(request:{space:string;session:string;kind:"turn"|"memory"|"learn";input:object})=>Promise<any>
   profile:(request:ProfileRequest)=>Promise<Profile|null>
   projection:(input:ProjectionInput)=>Promise<ProjectionState>
   transition:TransitionAPI

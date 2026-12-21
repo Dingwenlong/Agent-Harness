@@ -26,7 +26,7 @@ pub(super) fn read(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Record> {
          JOIN messages m ON m.owner_id=p.owner_id AND m.space_id=p.space_id
             AND m.message_id=p.message_id AND m.session_id=p.session_id
          WHERE i.owner_id=?1 AND i.space_id=?2 AND i.task_id=?3 AND i.scope_json=?4
-            AND p.grant_revision=1 AND p.policy_revision=1 AND p.message_id=?5
+            AND p.grant_revision=1 AND p.policy_revision=1 AND p.message_id=?5 AND p.session_id=?7
             AND p.intent_id=?3 AND p.operation_key=?3
             AND t.scope_json=?6 AND t.privacy_mode='sync_to_platform'
             AND m.scope_json=t.scope_json AND m.privacy_mode=t.privacy_mode
@@ -49,7 +49,8 @@ pub(super) fn read(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Record> {
             id,
             scope.to_string(),
             refs[0]["resource_ref"].as_str(),
-            h.scope("sync_to_platform", refs.clone()).to_string()
+            h.scope("sync_to_platform", refs.clone()).to_string(),
+            h.session
         ])
         .map_err(storage)?;
     let row = rows.next().map_err(storage)?.ok_or(DENIED)?;
@@ -67,11 +68,13 @@ pub(super) fn read(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Record> {
     let result: Option<String> = row.get(9).map_err(storage)?;
     let config: u64 = row.get(10).map_err(storage)?;
     let binding: String = row.get(11).map_err(storage)?;
-    let account = budget["account_label"]
-        .as_str()
-        .filter(|s| valid_alias(s))
-        .ok_or(DENIED)?;
+    let account = budget["account_label"].as_str().ok_or(DENIED)?;
     let instructions = budget["instructions"].as_str().ok_or(DENIED)?;
+    let permit = budget
+        .get("project_permit")
+        .map(|p| p.as_str().ok_or(DENIED))
+        .transpose()?;
+    let provider = vendor(account, instructions, permit)?;
     let decision_for = budget
         .get("decision_for")
         .map(|v| v.as_str().ok_or(DENIED))
@@ -89,10 +92,17 @@ pub(super) fn read(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Record> {
     let attempt = &budget["attempts"][id];
     let usage = &attempt["usage"];
     if !(1..(1_i64 << 53) - 120_000).contains(&created)
-        || !model
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
-        || request_digest(h, config, &request) != binding
+        || !model.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || b"._:-".contains(&b) || (permit.is_some() && b == b'/')
+        })
+        || request_digest(h, config, &request, permit) != binding
+        || (permit.is_some()
+            && (attempt["channel"] != "api_project"
+                || attempt["provider"] != json!(provider)
+                || attempt["auth_method"] != "api_key"
+                || request.team.is_some()
+                || decision_for.is_some()))
+        || (permit.is_none() && attempt["channel"] != "chatgpt_plan")
         || budget["request_digest"] != binding
         || budget["deadline_ms"] != created + 120_000
         || attempt["config_revision"] != config

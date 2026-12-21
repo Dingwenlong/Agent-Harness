@@ -1,14 +1,20 @@
 # Phase 1 本地存储与事务契约
 
-[架构 v2.2](../architecture-v2.2.md) 与[身份契约](identity.md)规定工作区和持久化边界。[schema.sql](schema.sql) 仍使用版本 1 的空库初始化 DDL，包含 15 张 STRICT 普通表、2 张 FTS5 虚表及约束。身份索引独立于业务库。本文规定调用方必须完成的验证、事务边界与恢复操作。
+[架构 v2.2](../../archive/v2/architecture-v2.2.md) 与[身份契约](identity.md)规定工作区和持久化的目标边界。[schema.sql](schema.sql) 是离线基线版本 1 的空库初始化 DDL，包含 15 张 STRICT 普通表、2 张 FTS5 虚表及约束。身份索引独立于业务库。本文规定调用方必须完成的验证、事务边界与恢复操作。
 
 v2.3 的 [002-review.sql](../../../crates/agent-storage/migrations/002-review.sql) 在版本 1 上增加 `tasks.review_json` 与仅根任务持有的 `tasks.budget_json`，保留原有 15+2 表。旧任务两列均为 NULL。新建离线库按版本 1、2 顺序建库。已存在的版本 1 库须先核对归属和结构，再在 `BEGIN IMMEDIATE` 事务内迁移，失败时回滚。详见[运行时存储边界](review-runtime.md)。
+
+**preview.20 桌面版存储**　下文的离线基线版本、目标工作区路径与桌面库版本分开解释。
+
+- [`project-tasks/tasks.sqlite3`](../../../crates/agent-storage/src/local_tasks/store.rs) 是唯一权威任务库。CTSK 4 → 5 合入 `personal_text`、`personal_inference`、来源绑定和会话授权。5 → 6 增加记忆索引、技能选择与 `api_rounds`，仅允许合格 API 任务预留多轮请求。升级在同一事务比对标准结构并检查外键。唯一 `personal_home` 只定位默认项目与会话。
+- [个人旧库迁移](../../../crates/agent-storage/src/local_tasks/store/cloud.rs)只读打开 CTPA `agent_local.db`。先核对身份和物理文件，再按快照导入，保留旧标识及未决结算，禁止从旧记录发起新请求。导入与 `model_origin` 回执同事务提交。受保护绑定中断时先核对回执，不重复导入。
+- [内容库](../../../crates/agent-storage/src/studio/content.rs)从只读 `studio.sqlite3` 校验复制到 `content/content.sqlite3`。画布、资料与旧记录留在内容库，历史任务仅供查阅与未决结算，不创建第二套新任务。
 
 ## 1. 连接与编码
 
 ### 1.1 先验证身份，再开放工作区
 
-当前 OS 用户保护的 `<app_data>/profiles.index` 记录已验证的工作区身份、`mode` 和模型配置。个人工作区和每个企业工作区各有稳定、不透明的 `owner_id`，对应独立的 `<app_data>/profiles/<owner_id>/agent_local.db`。不得从服务商、订阅账号、API Key、端点、工作线名称或数据库首行推导归属。切换模型授权或计费来源不迁移工作区数据。
+目标工作区布局中，由 OS 用户保护的 `<app_data>/profiles.index` 记录已验证的工作区身份、`mode` 和模型配置。个人工作区和每个企业工作区各有稳定、不透明的 `owner_id`，对应独立的 `<app_data>/profiles/<owner_id>/agent_local.db`。不得从服务商、订阅账号、API Key、端点、工作线名称或数据库首行推导归属。切换模型授权或计费来源不迁移工作区数据。
 
 1. 按身份契约验证绑定和可用状态，核对规范化数据根及数据库真实文件身份，拒绝路径别名把两个身份指向同一份数据。未绑定报 `ERR_PROFILE_UNBOUND`，归属或范围不一致报 `ERR_SCOPE_INVALID`，企业身份锁定报 `ERR_AUTH_REQUIRED`。失败时不开放业务连接、不恢复后台任务。
 2. 每个 owner 独占数据根、数据库及其 WAL、索引、交付物、技能、缓存和连接池。同一时刻只开放一个工作区。切换时停止旧任务新派发和异步投递，记录在途状态，失效旧会话授权，关闭连接和订阅，释放凭据句柄。旧队列留在原库。禁止给原连接换绑身份、复制旧待投项、共享 FTS、跨库 `ATTACH` 或凭相同 `space_id` 复用状态。
@@ -18,7 +24,7 @@ v2.3 的 [002-review.sql](../../../crates/agent-storage/migrations/002-review.sq
 
 仅已取得数据根排他锁的 daemon 可以开库。用包含 JSON 函数及 FTS5 的 bundled SQLite，验证基线为 SQLite 3.49.1。空库初始化前确认 `user_version=0` 且无业务表。已有同版本库只读检查版本、结构及约束，不重跑建表脚本。未知结构或更高版本停止写入。迁移出错时回滚，禁止删除旧库重建。
 
-- 逐连接在事务外启用并回读 `foreign_keys=ON`、`recursive_triggers=ON`。文件库验证 `journal_mode=wal`，写连接验证 `synchronous=FULL`。成功初始化后检查 `user_version=1`，完成审查循环迁移后检查 `user_version=2`、`foreign_key_check` 无行及 `integrity_check` 返回 `ok`。
+- 逐连接在事务外启用并回读 `foreign_keys=ON`、`recursive_triggers=ON`。文件库验证 `journal_mode=wal`，写连接验证 `synchronous=FULL`。离线基线成功初始化后检查 `user_version=1`，完成审查循环迁移后检查 `user_version=2`、`foreign_key_check` 无行及 `integrity_check` 返回 `ok`。
 - 每个连接从可信绑定获取不可变的 owner 和模式，核对已有行及 `scope_json.owner_id`。在恢复、查询和业务写入前安装连接级守卫，禁止附加其他数据库。连接初始化或校验失败立即丢弃。只允许可信存储层持有原始连接，禁止模型、插件或界面提交任意 SQL。
 - [可执行参考](check_storage.py) 的 `bind_connection` 用私有零参数函数保存绑定值，在 `main` 的 15 张普通表上为 INSERT、UPDATE、DELETE 各装一个 TEMP 触发器。校验新旧行 owner、来源 owner，拒绝原地移动工作线归属，并且只允许 `enterprise` 写入 `platform_audit`。这些触发器不持久化，关闭后再次打开须重新安装。实现可采用等价的强制存储接口。
 - **边界**。持久 DDL 约束复合外键、驻留列、工作线状态和投递唯一性。TEMP 守卫防止连接写错身份，不能过滤 SELECT 或验证 OS 登录、真实文件身份、服务端点和权限。所有读取先限定当前 owner 与授权 space，FTS 必须回查权威行，派发前由应用复核身份、全部来源及目标。切换或锁定后旧连接的绑定值不构成继续使用权。
@@ -46,12 +52,12 @@ v2.3 的 [002-review.sql](../../../crates/agent-storage/migrations/002-review.sq
 
 `sessions` 绑定空间和会话权限上限。`messages.body_json` 保存输入或输出，`plan_json` 保存完整有序调用数组。`context_compactions` 绑定原消息序号区间和上下文摘要，`session_summaries` 保存可失效的摘要。读缓存时再校验来源。撤销、权限或隐私变化后标记相关行的 `invalidated_at_ms` 并停止复用旧缓存。
 
-**v2.9 多会话与交付演进。** [统一任务契约](../v2.9/task-space.md) 在现有 Space 和 TaskKey 上增加逻辑关联。以下为迁移约束，本文不分配新的库版本，也不改动初始化 DDL。
+**v2.9 多会话与交付演进。** [统一任务契约](../v2.9/task-space.md) 在现有 Space 和 TaskKey 上增加逻辑关联。以下迁移不改变 Phase 1 离线基线 DDL。
 
-- [项目预览库](../../../crates/agent-daemon/src/local_tasks/store/tasks.sql) 的 `local_session` 索引限制每项目一个会话。迁移先验证首会话绑定，再分别提供每项目一行的项目查询与按会话键分页的会话查询。不得仅移除索引而保留会复制项目行的连接。只读旧库或未迁移库保持原约束，不能把首会话兼作所有新会话的身份。
+- [早期项目库](../../../crates/agent-storage/src/local_tasks/store/tasks.sql) 的 `local_session` 曾限制每项目一个会话。[多会话迁移](../../../crates/agent-storage/src/local_tasks/store/sessions.sql) 已解除该限制。迁移须验证首会话绑定，分别提供每项目一行的项目查询与按会话键分页的会话查询。不得仅移除索引而保留会复制项目行的连接。只读旧库或未迁移库保持原约束，不能把首会话兼作所有新会话的身份。
 - 新任务列表直接从已授权任务集起查。交付、消息、验收和画布关联独立查询或按任务键聚合。旧 `local_entries` 只读已完成且满足首版消息和成果约束的记录，不能据其判断新任务是否存在。无成果任务、受阻任务和新版本不得漏计。
 - 保存消息版本与触发关系、暂停代次、任务尝试、步骤回执及成果版本来源。复用 `deliverables` 不可变版本语义，按任务修订核验引用，保留内容驻留。核心事务写入交付和可选回填待办，布局及插入回执由视图库在独立事务中提交。
-- 项目预览库、Studio、个人模型库和审查库分别核验类型、主体、版本及结构。按[迁移边界](../v2.9/workspace-contracts.md#61-核心记录与-studio)在可恢复副本验证。跨库只按唯一映射交接，保留原始事件和未决动作。已有新写入时禁止用旧快照覆盖。
+- 迁移前对旧项目库、Studio、个人模型库和离线审查库分别核验类型、主体、版本及结构。按[迁移边界](../v2.9/workspace-contracts.md#61-核心记录与-studio)在可恢复副本验证。跨库只按唯一映射交接，保留原始事件和未决动作。已有新写入时禁止用旧快照覆盖。
 
 新任务使用 `(owner_id,space_id,task_id)`。根行的 `root_space_id,root_task_id` 指向自身，父列均为空。子行携带真实父工作线和父任务 ID，继承该父记录的根身份。先插父再插子，仅同一 owner 内已授权的派单可跨工作线。父子关系不授予原文访问。入口提交校验 `submit_hash`。重用任务身份时摘要、请求范围及来源必须一致。
 
@@ -126,10 +132,10 @@ UPDATE tool_journal
 ## 4. 经验与技能
 
 - `feedback_events` 及 `evidence_candidates` 保存不可变事件和归因依据。`target_ref` 定位具体对象版本与步骤，`independence_key` 绑定独立根任务或采用对象版本。相同对象版本的同类证据不得重复计数。重评、撤回和纠正追加新事件，重建有效贡献。跨线在各自授权范围内保留局部记录。
-- `memories` 的内容按条目和版本追加。先按预期 `spaces.profile_revision` 加一，在同一事务清除受影响旧头的 `is_head` 并追加新头。回滚按目标画像修订取每个条目的最后版本，恢复时生成新版本并保留撤销抑制。撤销或抑制保留槽位、规范值摘要及来源，自动任务不能解除。回滚不影响技能。
+- `memories` 的内容按条目和版本追加。桌面版按会话内验收、反馈、记忆与质量修订校验写入。目标画像回滚先按预期 `spaces.profile_revision` 加一，在同一事务清除受影响旧头的 `is_head` 并追加新头。回滚按目标画像修订取每个条目的最后版本，恢复时生成新版本并保留撤销抑制。撤销或抑制保留槽位、规范值摘要及来源，自动任务不能解除。回滚不影响技能。
 - `skills` 按 `slug,version` 发布。冻结完整包摘要与预期旧活动版本。`skill.publish` 的 `request_json` 必含 `slug,version,package_hash,previous_active_version`，首次发布最后一项为 JSON null。批准后引用对应审批。消费批准和动作认领时同步置 `publishing`，冻结 `publish_id,archive_ref`。事务外核验归档。再次比较旧活动头和发布意图，在同一事务先归档旧头，再激活新头、结算动作并提交事件。重启先按意图和归档核对，禁止从工作副本直接激活。
 - `quality_state` 与版本激活分开。按 [经验治理](learning.md) 比对目标版本、授权、最新评价及 `quality_revision` 后更新质量投影，增加质量修订并记录审计。只有验证使用可推进 `last_used_at_ms`。不因隔离自动更换活动技能。
-- Rust 侧对输入和检索词使用同一 CJK 2+1-gram 规范化器，产出空格分隔的 `search_tokens`。触发器按 `row_id` 维护 FTS。查询时连接权威表，过滤工作线、当前头、状态及权限，之后才返回片段或计数。无法验证索引时先阻断检索，再依据同一规则清空重建投影。
+- 通用 FTS 的目标实现对输入和检索词使用同一 CJK 2+1-gram 规范化器，产出空格分隔的 `search_tokens`。触发器按 `row_id` 维护 FTS。查询时连接权威表，过滤工作线、当前头、状态及权限，之后才返回片段或计数。无法验证索引时先阻断检索，再依据同一规则清空重建投影。
 
 ## 5. 出站投递与 SSE
 

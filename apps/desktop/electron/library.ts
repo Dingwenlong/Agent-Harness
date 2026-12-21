@@ -14,16 +14,22 @@ const list = (send:Send,scope:string) => send<LibraryAtom[]>({op:"library_list",
 const clean = (text:string) => text.normalize("NFKC").toLowerCase().trim()
 const words = (text:string) => clean(text).match(/[a-z0-9_-]{3,}|[\p{Script=Han}]{2,}/gu) ?? []
 
+// A cutover directory takes precedence even if damaged. The daemon must
+// validate it rather than silently resurrect a previous Studio snapshot.
+export async function hasContent(){
+  for(const name of ["content","content.binding","studio.sqlite3"]){
+    try{
+      const info=await lstat(join(app.getPath("userData"),name))
+      if(name!=="studio.sqlite3"||info.isFile())return true
+    }catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e}
+  }
+  return false
+}
+
 // A work task can recall published entries by subject or by a matching source.
 // Prefer the project's own rules over personal defaults with the same name.
 export async function recall(send:Send,space:string,goal:string,files:{name:string;text:string}[]) {
-  // First-use tasks do not require Studio or create a Studio database.
-  try {
-    if (!(await lstat(join(app.getPath("userData"),"studio.sqlite3"))).isFile()) return []
-  } catch(e) {
-    if ((e as NodeJS.ErrnoException).code==="ENOENT") return []
-    throw e
-  }
+  if(!await hasContent())return []
   const items = (await Promise.all([list(send,space),list(send,"personal")])).flat()
   const target = clean([goal,...files.map(f=>f.name+" "+f.text.slice(0,4000))].join("\n"))
   const names = new Set<string>()

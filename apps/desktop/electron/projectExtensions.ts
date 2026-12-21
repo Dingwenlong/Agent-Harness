@@ -25,6 +25,8 @@ function describe(s:ProjectSettings){
 }
 export function routeNotes(route:Routing){
   return [route.mode==="work"?"Work · 本机处理":"Coding · 本机快照",
+    route.turn?.preferences?.length?"当前偏好 · "+route.turn.preferences.join("，"):"",
+    route.turn?.skill?"本机流程参考 · "+route.turn.skill.name+" v"+route.turn.skill.version+" · 不执行脚本":"",
     route.packageHash?"插件指纹 · "+route.packageHash:"",
     ...route.units.map((u,i)=>[i+1,u.mode,u.criterion].join(" · ")),
     route.maxModelCalls?"最多调用模型 "+route.maxModelCalls+" 次，不联网，不使用云端额度。":"本机工具，不调用模型，不联网。",

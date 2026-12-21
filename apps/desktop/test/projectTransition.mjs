@@ -2,6 +2,8 @@
 // pending job is a data fixture, never a privileged application test mode.
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { readFileSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { mkdtemp, mkdir, rm } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
@@ -32,7 +34,7 @@ const retired=[
 ]
 function prepare(){
   const commands=[...retired,{op:"state"}]
-  const r=spawnSync(daemon,["workspace",legacy],{windowsHide:true,encoding:"utf8",
+  const r=spawnSync(daemon,["workspace",":memory:"],{windowsHide:true,encoding:"utf8",
     input:commands.map(cmd=>JSON.stringify(cmd)+"\n").join(""),timeout:30000})
   assert.equal(r.status,0,r.error?.message??r.stderr)
   const replies=r.stdout.trim().split("\n").map(line=>JSON.parse(line))
@@ -40,12 +42,22 @@ function prepare(){
   const state=replies.pop().ok
   for(const response of replies)assert.match(response.error,/新建任务/)
   for(const k of ["jobs","mode_tasks","runs"])assert.equal(state[k].length,0)
-  // Stand in for an already-submitted job. No prior approval is created.
+  // The new writer cannot create old tasks. Seed a real Studio v1 database
+  // independently, including a pending job and an immutable input version.
   const db=new DatabaseSync(legacy)
   try{
+    db.exec("PRAGMA journal_mode=WAL;")
+    db.exec(readFileSync(new URL("../../../crates/agent-storage/migrations/studio-001.sql",import.meta.url),"utf8"))
+    const source="旧版发布清单"
+    db.prepare("INSERT INTO assets(id,series,version,name,mime,hash,bytes,body,origin) "+
+      "VALUES(1,1,1,'plan.md','text/markdown',?,?,?,'import')").run(
+        createHash("sha256").update(source).digest("hex"),Buffer.from(source),source)
+    db.prepare("INSERT INTO boards(name,scene) VALUES('已有画布',?)")
+      .run(JSON.stringify({nodes:[{id:1,x:0,y:0}],x:0,y:0,zoom:1}))
     db.exec("INSERT INTO jobs(operation,fingerprint,board,board_revision,kind,title,inputs,state) "+
-      "VALUES('existing-job','local',1,1,'todo','核对旧工作','[]','pending')")
+      "VALUES('existing-job','local',1,1,'todo','核对旧工作','[1]','pending')")
   }finally{db.close()}
+  return readFileSync(legacy)
 }
 
 async function session(check){
@@ -86,7 +98,7 @@ async function session(check){
 
 try{
   await mkdir(profile)
-  prepare()
+  const original=prepare()
   await session(async({page,act,workspace,allow,prompts})=>{
     for(const cmd of retired)await assert.rejects(workspace(cmd),/新建任务/)
     for(const method of ["runWorkPlan","startRounds","loopStart"]){
@@ -100,6 +112,8 @@ try{
     assert.deepEqual(await prompts(),[])
     const updated=await workspace({op:"decide",id:state.jobs[0].id,accept:true})
     assert.equal(updated.jobs[0].state,"accepted")
+    await assert.rejects(workspace({op:"decide",id:state.jobs[0].id,accept:false}))
+    await workspace({op:"note",name:"新笔记.md",text:"只在新版资料库中"})
     const before=await act({action:"status"})
     assert.equal(before.enabled,true)
     assert.equal(before.counts.tasks,0)
@@ -108,7 +122,7 @@ try{
     }
     const lookup={source:"studio",kind:"asset"}
     const catalog=await act({...lookup,action:"catalog",offset:0})
-    const asset=catalog.entries.find(x=>x.eligible)
+    const asset=catalog.entries.find(x=>x.eligible && x.id==="1")
     assert(asset)
     assert(!("text" in asset))
     const use={...lookup,action:"import",id:asset.id,version:asset.version,receipt:asset.receipt}
@@ -135,6 +149,7 @@ try{
     const state=await workspace({op:"state"})
     assert.equal(state.jobs.length,1)
     assert.equal(state.jobs[0].state,"accepted")
+    assert(state.assets.some(a=>a.name==="新笔记.md"))
     const result=await act({action:"status"})
     assert.equal(result.enabled,false)
     assert.equal(result.counts.imports,1)
@@ -152,7 +167,9 @@ try{
     assert.equal((await act({action:"status"})).enabled,true)
     await panel.getByRole("button",{name:"关闭",exact:true}).click()
   })
-  console.log("Project transition: Studio submission fence, settlement, scoped mapping, gate and restart passed")
+  assert.deepEqual(readFileSync(legacy),original)
+  assert(statSync(join(profile,"content","content.sqlite3")).size>0)
+  console.log("Project transition: immutable v1 source, content cutover, settlement, scoped mapping, gate and restart passed")
 }finally{
   if(dirname(scratch)===root&&basename(scratch).startsWith("centaurus-transition-"))
     await rm(scratch,{recursive:true,maxRetries:5,retryDelay:250})

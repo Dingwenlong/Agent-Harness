@@ -84,11 +84,42 @@ pub(super) struct Receipt {
 pub(super) struct Home<'a> {
     pub owner: &'a str,
     pub space: String,
-    session: String,
+    pub session: String,
     origin: String,
 }
 
 impl<'a> Home<'a> {
+    pub(super) fn for_scope(db: &Connection, c: &'a super::ledger::Scope) -> Result<Self> {
+        if let Some((space, sid)) = &c.project {
+            let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM session_heads h JOIN model_origin o USING(owner_id)
+              WHERE h.owner_id=? AND h.space_id=? AND h.session_id=? AND o.init_id=?)",
+                 params![c.owner,space,sid,c.init],|r|r.get(0)).map_err(storage)?;
+            if !valid {
+                return Err(DENIED);
+            }
+            return Ok(Self {
+                owner: &c.owner,
+                space: space.clone(),
+                session: sid.clone(),
+                origin: digest(&(&c.owner, "device")),
+            });
+        }
+        if db
+            .query_row("PRAGMA application_id", [], |r| r.get::<_, i64>(0))
+            .map_err(storage)?
+            == 0x4354534b
+        {
+            let (space,session)=db.query_row("SELECT legacy_space,legacy_session FROM model_origin WHERE profile_id=? AND init_id=? AND old_file IS NOT NULL",
+              params![c.owner,c.init],|r|Ok((r.get(0)?,r.get(1)?))).map_err(storage)?;
+            return Ok(Self {
+                owner: &c.owner,
+                space,
+                session,
+                origin: digest(&json!([c.init, "origin"])),
+            });
+        }
+        Self::from_profile(db, &c.owner, &c.init)
+    }
     fn load(db: &Connection, c: &'a Context) -> Result<Self> {
         if ![&c.owner, &c.init, &c.connection, &c.window]
             .into_iter()
@@ -260,8 +291,9 @@ impl Home<'_> {
                 json!({"text":item.text}).to_string(),h.origin,encoded]).map_err(storage)?;
         tx.execute(
             "INSERT INTO tasks(owner_id,space_id,session_id,task_id,root_space_id,root_task_id,
-            submit_hash,goal,state,outcome,acceptance_json,budget_json,privacy_mode,scope_json)
-            VALUES(?1,?2,?3,?4,?2,?4,?5,?6,'blocked','pending',?7,?8,'sync_to_platform',?9)",
+            submit_hash,goal,state,outcome,acceptance_json,budget_json,privacy_mode,scope_json,grant_json)
+            VALUES(?1,?2,?3,?4,?2,?4,?5,?6,'blocked','pending',?7,?8,'sync_to_platform',?9,
+                CASE (SELECT application_id FROM pragma_application_id) WHEN 0x4354534b THEN json_object('writer_protocol',4) ELSE '{}' END)",
             params![
                 h.owner,
                 h.space,

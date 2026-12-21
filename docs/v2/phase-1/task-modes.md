@@ -1,6 +1,6 @@
 # v2.5 任务模式契约
 
-[工作台与选择规则](../architecture-v2.5.md#37-work-与-coding-工作台) · [执行与验证](../architecture-v2.5.md#412-模式配置与交付验证) · [跨模式协作](../architecture-v2.5.md#65-跨模式任务协作) · [验收 D01–D15](../architecture-v2.5.md#89-双模式建设顺序与验收)
+[工作台与选择规则](../../archive/v2/architecture-v2.5.md#37-work-与-coding-工作台) · [执行与验证](../../archive/v2/architecture-v2.5.md#412-模式配置与交付验证) · [跨模式协作](../../archive/v2/architecture-v2.5.md#65-跨模式任务协作) · [验收 D01–D15](../../archive/v2/architecture-v2.5.md#89-双模式建设顺序与验收)
 
 **实现状态**　[桌面预览](desktop-modes.md)已在独立 Studio 库实现按画布选模式、任务绑定、预览、验收和前置成果引用。以下为完整协议的目标设计，常驻 RPC、跨工作线任务图和统一预算尚未接入。原有[执行协议](execution.md)、[任务验收](task.md)、[治理与恢复](storage.md)的身份、权限、摘要和状态机继续适用。上线前须按能力协商并通过相应场景。
 
@@ -21,7 +21,7 @@
 
 | 对象 | 最小字段 | 约束 |
 |---|---|---|
-| 工作线设置 | `default_task_mode?, space_revision` | 旧版按[蓝图 §3.7](../architecture-v2.5.md#37-work-与-coding-工作台)初始化草稿。新任务自动推断，用户可在目标中明确约束，禁止从记忆推断后修改项目默认 |
+| 工作线设置 | `default_task_mode?, space_revision` | 旧版按[蓝图 §3.7](../../archive/v2/architecture-v2.5.md#37-work-与-coding-工作台)初始化草稿。新任务自动推断，用户可在目标中明确约束，禁止从记忆推断后修改项目默认 |
 | `ModeProfile` | `task_mode, revision, prompt_ref, context_rule, tool_set_ref, environment_rule, acceptance_template, recall_rule, layout_ref` | 受信内置配置。引用均指向固定版本。验收模板只产生草案，实际条件以冻结的 `TaskAcceptance` 为准 |
 | `ModeBinding` | `task_mode, space_revision, profile_revision, profile_digest` | daemon 写入，完整 `TaskKey` 对应一份不可变绑定。摘要覆盖配置及其已解析引用版本。历史配置可校验，权限须按当前策略复核 |
 | `TaskInputs` | `task_key, acceptance_revision, binding, source_refs, knowledge_refs, baseline_ref?, dependencies[]` | 按验收修订保存。区分提交时已知的直接输入和待上游产出的依赖。涉及项目时固定获准快照，知识引用保留顺序与强约束 |
@@ -69,4 +69,4 @@
 
 两库不做隐式跨库事务。核心任务库先提交权威结果与待投记录，Studio 以同一操作键幂等更新作业和画布投影。两步间中断时回读核心库，只补投影，不重跑已完成任务。未映射的历史作业继续走原读取路径。正式迁移须分别验证升级、失败回滚、旧程序拒写、断点恢复与旧审查报告回读。
 
-**验收入口。** 先按 [D01–D12](../architecture-v2.5.md#89-双模式建设顺序与验收)核对选择、重复提交、撤权、依赖、验收与迁移。D13–D15 另需隔离执行环境。现有 [R01–R10](review-runtime.md) 与知识原子测试各自覆盖原路径，不能替代这些新增场景。
+**验收入口。** 先按 [D01–D12](../../archive/v2/architecture-v2.5.md#89-双模式建设顺序与验收)核对选择、重复提交、撤权、依赖、验收与迁移。D13–D15 另需隔离执行环境。现有 [R01–R10](review-runtime.md) 与知识原子测试各自覆盖原路径，不能替代这些新增场景。

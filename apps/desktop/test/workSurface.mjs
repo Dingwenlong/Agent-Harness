@@ -50,17 +50,11 @@ try {
           if(owner!==parent) throw Error("The embedded task lost its window owner")
           if(method==="status")return state
           if(method==="history")return {items}
-          if(method==="team_start"||method==="team_next"){
-            const n=method==="team_start"?1:p.step
-            if(n===1){
-              trace.team=[p.goal]
-              items.unshift({...record(p.id,p.goal.text,null,5000),status:"interrupted",team:{steps:[],criteria:["核对兼容"]}})
-            }else trace.team.push(p)
-            const item=items[0]
-            if(p.id!==item.id||n!==item.team.steps.length+1||n>3)return {error:"ERR_INVALID_REQUEST"}
-            item.team.steps.push({step:n,model:n%2?"gpt-6.3-astra":"gpt-6.2-sol"})
-            if(n===3)Object.assign(item,{status:"completed",answer:"已核对兼容"})
-            state.next=n===3?null:{id:p.id,step:n+1}
+          if(method==="team_start"){
+            trace.team=[p.goal]
+            items.unshift({...record(p.id,p.goal.text,null,5000),status:"interrupted",
+              team:{steps:[{step:1,model:"gpt-6.3-astra"}],criteria:["核对兼容"]}})
+            state.next={id:p.id,step:2}
             return {...state,next:null,run:{id:p.id,partial:"",stopping:false}}
           }
           if(method==="send"){
@@ -89,6 +83,16 @@ try {
         })
         app.fixture={
           parent,host,trace,planned,
+          // Step advancement originates outside the renderer. Status is read-only.
+          advanceTeam(){
+            const {id,step}=state.next
+            const item=items[0]
+            if(id!==item.id||step!==item.team.steps.length+1||step>3)throw Error("unexpected turn")
+            trace.team.push({id,step})
+            item.team.steps.push({step,model:step%2?"gpt-6.3-astra":"gpt-6.2-sol"})
+            if(step===3)Object.assign(item,{status:"completed",answer:"已核对兼容"})
+            state.next=step===3?null:{id,step:step+1}
+          },
           historyCases(){
             items.unshift(record("1".repeat(32),planningInput("旧版摘要",1),'[["materials","*"],["report","历史摘要"]]',3100))
             items.unshift(record("2".repeat(32),planningInput("旧版越界",1),'[["materials","*"],["report","旧报告"],["draft","写发言稿"]]',3200))
@@ -356,6 +360,11 @@ try {
   await click("协作任务")
   await fill("本次输入","核对接口兼容")
   await click("核对并开始")
+  for(const step of [2,3]){
+    await until(()=>view(n=>document.body.innerText.includes("等待确认第 "+n+" 次请求"),step),"team prompt "+step)
+    assert.equal((await view(n=>window.personalText.request("team_next",{id:"a".repeat(32),step:n}),step)).error,"ERR_INVALID_REQUEST")
+    await app.evaluate(({app})=>app.fixture.advanceTeam())
+  }
   await until(()=>view(()=>document.body.innerText.includes("已核对兼容")),"team result")
   assert.equal(await view(()=>document.querySelectorAll('[aria-label="协作记录"] details').length),3)
   await click("返回工作台")

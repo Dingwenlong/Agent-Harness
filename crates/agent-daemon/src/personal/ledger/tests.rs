@@ -3,12 +3,94 @@ use super::*;
 const ID: &str = "00112233445566778899aabbccddeeff";
 const SECOND: &str = "fe112233445566778899aabbccddeeff";
 
+#[test]
+fn api_project_claim_is_bound_metered_and_excluded_from_plan_reuse() {
+    for vendor in ["Claude", "Gemini", "DeepSeek"] {
+        let (mut db, s) = fixture();
+        let permit = "c".repeat(64);
+        let c = Claim {
+            account: vendor,
+            model: "test/model",
+            instructions: super::super::provider_wire::endpoint(vendor).unwrap(),
+            ..ask(ID)
+        };
+        assert!(dispatch(&mut db, &s, &c, None).is_err());
+        let ticket = dispatch(&mut db, &s, &c, Some(&permit)).unwrap().unwrap();
+        assert_eq!(ticket.input(), c.text);
+        assert_eq!(ticket.route().endpoint_id, vendor);
+        assert_eq!(ticket.route().billing_source, BillingSource::ApiProject);
+        assert!(dispatch(&mut db, &s, &c, Some(&permit)).unwrap().is_none());
+        assert!(matches!(
+            dispatch(&mut db, &s, &c, Some(&"e".repeat(64))),
+            Err(CONFLICT)
+        ));
+        finish(
+            &mut db,
+            &s,
+            ID,
+            "completed",
+            Some("reply"),
+            None,
+            Usage {
+                input: Some(12),
+                output: Some(7),
+                total: Some(21),
+            },
+            None,
+            1010,
+        )
+        .unwrap();
+        let budget: String = db
+            .query_row("SELECT budget_json FROM tasks WHERE task_id=?", [ID], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let b: Value = serde_json::from_str(&budget).unwrap();
+        assert_eq!(b["attempts"][ID]["usage"]["total"], 21);
+        assert_eq!(b["attempts"][ID]["usage_pending"], false);
+        let events:i64=db.query_row("SELECT count(*) FROM audit_logs WHERE task_id=? AND event_type IN ('personal.claimed','personal.settled') AND privacy_mode='local_only' AND instr(payload_json,'private input')=0 AND instr(payload_json,'reply')=0",[ID],|r|r.get(0)).unwrap();
+        assert_eq!(events, 2);
+        assert!(history(&mut db, &s).unwrap().is_empty());
+        review(&mut db, &s, ID, true).unwrap();
+        assert_eq!(project_copy(&mut db, &s, ID), Err(DENIED));
+        let c = Claim { id: SECOND, ..c };
+        assert!(dispatch(&mut db, &s, &c, Some(&permit)).unwrap().is_some());
+        recover(&mut db, &s).unwrap();
+        assert!(dispatch(&mut db, &s, &c, Some(&permit)).unwrap().is_none());
+    }
+}
+
+#[test]
+fn api_claim_rechecks_home_scope_and_fixed_destination() {
+    let (mut db, s) = fixture();
+    let permit = "c".repeat(64);
+    let c = Claim {
+        account: "Claude",
+        instructions: "https://invalid.example/",
+        ..ask(ID)
+    };
+    assert!(dispatch(&mut db, &s, &c, Some(&permit)).is_err());
+    db.execute("UPDATE spaces SET privacy_mode='local_only'", [])
+        .unwrap();
+    let c = Claim {
+        instructions: super::super::provider_wire::endpoint("Claude").unwrap(),
+        ..c
+    };
+    assert!(dispatch(&mut db, &s, &c, Some(&permit)).is_err());
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM tasks", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
 fn fixture() -> (Connection, Scope) {
     let (db, c, _) = crate::personal::tasks::tests::fixture();
     db.execute_batch("PRAGMA trusted_schema=OFF;").unwrap();
     (
         db,
         Scope {
+            project: None,
             owner: c.owner,
             init: c.init,
             config: 1,
@@ -410,6 +492,7 @@ fn reopen_preserves_file_binding_and_recovers_exactly_once() {
     assert!(!root.exists());
     let root = Scratch(root);
     let s = Scope {
+        project: None,
         owner: "owner".into(),
         init: "init".into(),
         config: 2,

@@ -132,5 +132,8 @@ main>footer button{background:var(--soft);white-space:nowrap}
 .custom-model :is(textarea,input):focus,.criteria textarea:focus{outline:2px solid var(--accent)}
 .custom-actions{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:16px}
 .custom-actions small{margin-right:auto}
-.custom-model pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);padding:16px;border-radius:10px}
+.custom-nav section:first-of-type{flex:0 1 auto;min-height:65px}
+.custom-nav section:last-of-type{flex:1 1 100px}
+.custom-nav+main footer{flex-wrap:wrap}
+@media(max-width:500px){.custom-nav section{margin:0}.custom-nav section:last-of-type:empty{display:none}}
 .custom-model [role="status"]{color:var(--accent)}

@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "agent-daemon"
-version = "0.1.0"
+version = "2.9.0-preview.20"
 dependencies = [
  "agent-kernel",
  "agent-proto",
@@ -30,6 +30,7 @@ dependencies = [
 name = "agent-kernel"
 version = "0.1.0"
 dependencies = [
+ "agent-local-tools",
  "agent-proto",
  "agent-storage",
  "base64 0.22.1",
@@ -38,6 +39,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "agent-local-tools"
+version = "0.1.0"
+dependencies = [
+ "agent-proto",
+ "serde_json",
  "wasmi",
  "wat",
 ]
@@ -56,10 +65,15 @@ dependencies = [
 name = "agent-storage"
 version = "0.1.0"
 dependencies = [
+ "agent-local-tools",
  "agent-proto",
  "base64 0.22.1",
+ "getrandom 0.2.17",
  "rusqlite",
+ "serde",
  "serde_json",
+ "sha2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

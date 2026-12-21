@@ -11,7 +11,7 @@ if (require("./package-lock.json").version !== version || require("./package-loc
 const daemon = await readFile("../../target/release/agent-daemon.exe").catch(error => {
   if (error.code !== "ENOENT") throw error
 })
-const info = { version, protocol: "task_space_v1", schema: 4,
+const info = { version, protocol: "task_space_v1", schema: 6,
   daemonSha256: daemon ? createHash("sha256").update(daemon).digest("hex") : null }
 const label = "Centaurus " + version + " · " + info.protocol + " · CTSK " + info.schema +
   (info.daemonSha256 ? " · " + info.daemonSha256.slice(0, 12) : " · 开发构建")

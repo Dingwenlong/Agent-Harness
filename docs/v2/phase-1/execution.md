@@ -1,8 +1,13 @@
 # Phase 1 执行、本机通信与恢复契约
 
-本文细化[蓝图 v2.2](../architecture-v2.2.md) 的本机执行与通信边界。[身份与凭据](identity.md) 定义工作区归属和授权，[服务商认证](provider-auth.md) 定义套餐渠道能力及对外投影，[模型流](gateway.md) 提供规范化请求，[SQLite DDL](schema.sql) 定义单个工作区的数据约束，[任务契约](task.md) 负责证据与验收。协议版本为整数 1，JSON 字段采用 `snake_case`。ID 为不透明非空字符串，跨端整数必须在 JavaScript 安全整数范围内。时间点用 UTC 毫秒，存活时间与预算另用单调时钟。可选字段缺省时省略。拒绝重复键、非有限数、非法 UTF-8、未知命令及未知权限字段。所有错误返回稳定代码，模型密钥、登录凭据、参数、路径和调用栈不得进入错误载荷。
+本文细化[蓝图 v2.2](../../archive/v2/architecture-v2.2.md) 的本机执行与通信边界。[身份与凭据](identity.md) 定义工作区归属和授权，[服务商认证](provider-auth.md) 定义套餐渠道能力及对外投影，[模型流](gateway.md) 提供规范化请求，[SQLite DDL](schema.sql) 定义单个工作区的数据约束，[任务契约](task.md) 负责证据与验收。协议版本为整数 1，JSON 字段采用 `snake_case`。ID 为不透明非空字符串，跨端整数必须在 JavaScript 安全整数范围内。时间点用 UTC 毫秒，存活时间与预算另用单调时钟。可选字段缺省时省略。拒绝重复键、非有限数、非法 UTF-8、未知命令及未知权限字段。所有错误返回稳定代码，模型密钥、登录凭据、参数、路径和调用栈不得进入错误载荷。
 
-v2.3 的[进程内审查循环](review-runtime.md)以独立的 `task_review` 用途提交模型意见。下文 `task.review` 仍专指可信用户的主观裁决。当前离线命令未开放 RPC，内核函数不能作为跳过身份校验、挑战或工具审批的客户端入口。
+v2.3 的[进程内审查循环](review-runtime.md)以独立的 `task_review` 用途提交模型意见。下文 `task.review` 仍专指可信用户的主观裁决。离线命令未开放 RPC，内核函数不能作为跳过身份校验、挑战或工具审批的客户端入口。
+
+**preview.20 桌面运行边界**
+
+- Windows 桌面版通过[私有 stdio](../../../crates/agent-daemon/src/desktop.rs)连接一个持锁的 `agent-daemon desktop`，按 `tasks / personal / studio` 分派。主进程核验配套程序、传递意图和展示受信确认。OAuth 临时回环监听仅接收登录回调。下文命名管道、通用 HTTP RPC 和 SSE 为目标协议。
+- Rust 推进 ChatGPT 项目计划和协作轮次，前者仅在明确授权后可关窗留托盘继续，后者逐次确认。独立 API Key 渠道经 [`tool_calling`](../../../crates/agent-kernel/src/tool_calling.rs) 校验函数与参数，`PolicyGuard` 拒绝优先，每次调用独立审批并记入 `tool_journal`，`api_rounds` 记录模型轮次。中断后不重放。仅开放[三项纯计算工具](../v2.9/personal-models.md)，未开放任意脚本或通用 PTC。
 
 ## 1. 从模型输出到可执行计划
 
@@ -62,7 +67,7 @@ Rust 异步桥在等待前复制请求到有界的宿主缓冲区，不跨等待
 
 ## 3. 执行、审批与恢复
 
-**v2.9 运行控制。** [Turn、Run 与 Step](../v2.9/task-space.md#交互与执行记录) 提供追踪关系，不取代原请求、PTC 父子调用或工具账本的唯一键。所有新入口共用同一任务服务。规划、执行、审查和返工均受根预算与各自用途许可限制。回填失败只重投视图操作。旧任务仍在原权威库核账，不能从另一入口重放。
+**v2.9 运行控制。** [Turn、Run 与 Step](../v2.9/task-space.md#交互与执行记录) 提供追踪关系，不取代原请求、PTC 父子调用或工具账本的唯一键。所有新入口共用同一任务服务。规划、执行、审查和返工均受根预算与各自用途许可限制。回填失败只重投视图操作。旧任务按[迁移绑定](storage.md)在核验过的目标库结算，保留原始身份，不能从另一入口重放。
 
 **编辑暂停。** 在展示可编辑状态前，核心按任务、修订与执行代次登记暂停并阻止相关新派发。等待期间不持数据库事务。已发请求继续核账，恢复时先读暂停记录和终态。取消编辑仅释放本次编辑所持的暂停，不解除其他阻断或触发 `task.resume`。提交遵循下文 `task.amend.inspect / task.amend`，不得将既有渠道的停止操作解释为可恢复暂停。此处定义语义，不注册新 RPC。
 
@@ -122,7 +127,7 @@ Rust 异步桥在等待前复制请求到有界的宿主缓冲区，不跨等待
 
 #### 4.1.2 模型选择、套餐与密钥
 
-个人工作区激活后，用户可以选择 ChatGPT 套餐（`openai / chatgpt_oauth / chatgpt_plan`）、API 项目（`api_key / api_project`）、本机模型或稍后设置。企业区按组织允许的路由单独显示。所有操作经原生受信入口确认。仅查询状态无需确认。以下 RPC 不接受 URL、Cookie、授权码、密钥、凭据引用或令牌。涉及凭据和套餐的操作只对当前个人工作区开放。
+目标协议允许个人工作区选择 ChatGPT 套餐（`openai / chatgpt_oauth / chatgpt_plan`）、API 项目（`api_key / api_project`）、本机模型或稍后设置。当前桌面版不分发本机模型包。企业区按组织允许的路由单独显示。所有操作经原生受信入口确认。仅查询状态无需确认。以下 RPC 不接受 URL、Cookie、授权码、密钥、凭据引用或令牌。涉及凭据和套餐的操作只对当前个人工作区开放。
 
 | 方法 | `params` | 结果与约束 |
 |---|---|---|
@@ -139,7 +144,7 @@ Rust 异步桥在等待前复制请求到有界的宿主缓冲区，不跨等待
 
 身份成功但未取得模型授权时只显示 `identity_only`。套餐连接本身不选择新的付费来源，不自动启动模型请求。`plan.reauthorize` 若返回不同主体或注册，拒绝该结果，原绑定和权限保持不变。换账号必须另行发起 `plan.connect`，在原生界面确认后原子替换并重新授权。回调仅可换码一次，换码返回后还须在同一次条件提交中验证当前 `flow_id`、实例、owner、会话、配置修订、有效期、未取消及原生确认。被取消或替代的流程不得写回。套餐断开优先使本地授权失效，本机断开后 `plan.status` 显示 `disconnected`。远端撤销结果单独显示。若远端超时或无法确认，回执为 `local_disconnected=true, remote_revocation_confirmed=false`，界面显示「本机已断开，远端撤销未确认」，禁止继续使用或自动恢复本地授权。正常短期续期仅在[身份契约](identity.md)规定的同账户、注册、有效权限及路由未变时更新 vault 内 `credential_generation`。
 
-**API Key**。OpenAI（`openai`）、Google（`google`）和经确认的 OpenAI 兼容服务商（`openai_compatible`）使用各自的 API 项目。Google 首版只开放 API Key。只有 daemon 可信原生输入框可以接收 Key，直接存入该工作区的 `CredentialStore`。禁止经 Electron 主进程、渲染器、preload、RPC、CLI 参数、环境变量、日志、诊断快照、profile 索引或业务表传递明文。提交前重验工作区、会话代次、目标、认证方式及配置修订。失败或取消时销毁输入和暂存材料，保留先前有效配置。
+**API Key**。preview.20 的 Claude、Gemini、DeepSeek 各用独立项目凭据，Windows 侧以 DPAPI 保护。该版 `credential.prompt` 的参数为 `{operation,endpoint_id,model,expected_config_revision}`，`save` 用于新增或更换，`remove` 用于移除。旧 Electron 密钥文件不自动导入。OpenAI Key 与自选兼容端点仍属目标范围。只有 daemon 可信原生输入框可以接收 Key，直接存入该工作区的 `CredentialStore`。禁止经 Electron 主进程、渲染器、preload、RPC、CLI 参数、环境变量、日志、诊断快照、profile 索引或业务表传递明文。提交前重验工作区、会话代次、目标、认证方式及配置修订。失败或取消时销毁输入和暂存材料，保留先前有效配置。
 
 **发送授权**。原生界面展示实际目标、模型及用量来源，明确 ChatGPT 套餐可能按账户设置使用 ChatGPT credits，API 项目独立计量。按完整来源空间集合、用途、账户或项目、目标和选定路由逐项授权。后台摘要、复盘、推演、纠错和技能提炼均须单独的用途授权。不得把设置 Key、连接套餐、模型能力或额度信号当作外发许可。`local_only` 只允许合规本机推理。企业 Gateway 只接受当前企业授权，登录有效且企业允许时也可使用受控本机模型。个人工作区不装配企业发送器，不创建企业审计待发项。
 
@@ -242,7 +247,7 @@ Rust 异步桥在等待前复制请求到有界的宿主缓冲区，不跨等待
 
 ## 6. 最小故障测试
 
-以下脚本化场景按[蓝图验收编号](../architecture-v2.2.md)关联，使用测试替身记录提交次数、实际外部动作及可见投影。每项均须核对持久状态与用户界面。
+以下脚本化场景按[蓝图验收编号](../../archive/v2/architecture-v2.2.md)关联，使用测试替身记录提交次数、实际外部动作及可见投影。每项均须核对持久状态与用户界面。
 
 | 场景 | 注入点 | 必须观察到的结果 |
 |---|---|---|

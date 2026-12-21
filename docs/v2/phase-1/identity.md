@@ -1,6 +1,6 @@
 # 工作区身份、模型授权与凭据生命周期
 
-[架构 v2.2](../architecture-v2.2.md) 把个人使用设为完整入口。本文定义数据属于谁、谁可以访问及何时需要重新确认。模型请求见 [gateway.md](gateway.md)，控制面见 [execution.md](execution.md)，连接守卫见 [storage.md](storage.md)，Rust 签名见 [contracts.rs](contracts.rs)。 服务商授权和对外投影见 [provider-auth.md](provider-auth.md)。
+[架构 v2.2](../../archive/v2/architecture-v2.2.md) 把个人使用设为完整入口。本文定义数据属于谁、谁可以访问及何时需要重新确认。模型请求见 [gateway.md](gateway.md)，控制面见 [execution.md](execution.md)，连接守卫见 [storage.md](storage.md)，Rust 签名见 [contracts.rs](contracts.rs)。 服务商授权和对外投影见 [provider-auth.md](provider-auth.md)。
 
 ## 1. 用户看到的首次启动
 
@@ -111,4 +111,4 @@
 
 [身份状态样例](check_identity.py) 校验身份持久性、切换、过期、迟到结果和凭据轮换。[路由向量](gateway-fixtures.json) 校验谁能接收输入及审计。[存储样例](check_storage.py) 校验连接绑定与错库拒绝。三者均不使用真实账号或密钥。
 
-发布前须在干净 Windows 环境分别证明个人无企业流量即可完成任务、不同账户和用量来源隔离、撤权能停止新派发和隔离迟到结果、重启后旧库和凭据不会被错误复用。套餐渠道若无正式接入资格，只验不可用分支，不声称已能使用真实套餐。验收编号见[蓝图 §8.3](../architecture-v2.2.md)。
+发布前须在干净 Windows 环境分别证明个人无企业流量即可完成任务、不同账户和用量来源隔离、撤权能停止新派发和隔离迟到结果、重启后旧库和凭据不会被错误复用。套餐渠道若无正式接入资格，只验不可用分支，不声称已能使用真实套餐。验收编号见[蓝图 §8.3](../../archive/v2/architecture-v2.2.md)。

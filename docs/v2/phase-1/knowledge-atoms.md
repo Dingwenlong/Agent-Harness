@@ -1,6 +1,6 @@
 # v2.4 本地知识原子
 
-[桌面蓝图](../architecture-v2.4.md#35-资料空间) · [原文《模型够聪明了，Agent 为什么还在答错数？》](https://mp.weixin.qq.com/s/DojVi_TK5sMT_slrzFbXPg) · [Rust 协议](../../../crates/agent-proto/src/workspace.rs) · [SQLite 扩展](../../../crates/agent-storage/migrations/studio-knowledge-001.sql)
+[桌面蓝图](../../archive/v2/architecture-v2.4.md#35-资料空间) · [原文《模型够聪明了，Agent 为什么还在答错数？》](https://mp.weixin.qq.com/s/DojVi_TK5sMT_slrzFbXPg) · [Rust 协议](../../../crates/agent-proto/src/workspace.rs) · [SQLite 扩展](../../../crates/agent-storage/migrations/studio-knowledge-001.sql)
 
 一条知识应能独立回答一类问题。判断一段内容该不该拆开时，检查拆分后条件、结论和例外能否一起被找到。用户选择出处并整理正文，系统保存引用版本。原文由腾讯罗盘数据团队撰写，以下为桌面端的实现取舍。
 

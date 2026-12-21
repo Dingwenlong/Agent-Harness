@@ -74,7 +74,7 @@ const notes:Record<string,string>={
   ERR_STREAM_WORKER:"本机接收过程意外退出。",
   ERR_MODEL_LIMIT:"回复超出本机接收限制。",
   ERR_IDEMPOTENCY_CONFLICT:"本次请求已登记。请查看本机记录。",
-  ERR_PROJECT_RULE:"个人项目规则不允许本次模型规划。请检查模型限制和必需的验收条件。",
+  ERR_PROJECT_RULE:"当前项目规则不允许本次模型规划。请检查模型限制和必需的验收条件。",
   ERR_POLICY_CHANGED:"配置或窗口已变化，请重新核对。",
   ERR_PLAN_INTERRUPTED:"上次任务中断，无法确认远端是否完成。",
   ERR_SERVICE_CLOSED:"与本机服务的连接已断开。请"+exit+"后重新打开，查看本机记录。"
@@ -92,7 +92,7 @@ const projectSamples=[
 ]
 function historyLabel(item:Item){
   if(item.team)return "协作 · "+item.text
-  if(isProjectInput(item.text))return "个人项目 · "+(projectGoal(item.text)??"目标不可用")
+  if(isProjectInput(item.text))return "当前项目 · "+(projectGoal(item.text)??"目标不可用")
   const goal=planningGoal(item.text)
   return goal?"规划 · "+goal:item.text
 }
@@ -112,7 +112,7 @@ function ProjectPreview({plan,answer}:{plan:ProjectPlan;answer:string}){
       <li>{plan.action==="patch"?"生成差异补丁，保留原件":
         plan.action==="review"?"检查合并冲突、TODO、FIXME 和行尾格式":"核对资料覆盖情况，每份最多摘录前 320 个字符"}</li>
     </ol>}
-    <small>采纳并保存后，在个人项目中单独确认执行。默认仅在本机执行。另行授权多步执行时，会再次发送目标和步骤统计，文件与成果正文留在本机。</small>
+    <small>采纳并保存后，在当前项目中单独确认执行。默认仅在本机执行。另行授权多步执行时，会再次发送目标和步骤统计，文件与成果正文留在本机。</small>
     <details className="plan-raw"><summary>查看模型原文</summary><pre>{answer}</pre></details>
   </section>
 }
@@ -246,9 +246,9 @@ function TextWork(){
     (!projectRequest||!!proposal)
   const alreadySaved=!!entry&&saved.has(entry.id)
 
-  async function sync(action:string,p?:{id:string;text?:string;expected_config_revision?:number;accept?:boolean;step?:number;goal?:TeamGoal}){
+  async function sync(action:string,p?:{id:string;text?:string;expected_config_revision?:number;accept?:boolean;goal?:TeamGoal}){
     if(gate.current){
-      if(action==="stop"&&run)queuedStop.current=run.id
+      if(action==="stop")queuedStop.current=run?.id??state?.next?.id
       return
     }
     if(action==="back"&&(busy||run||state?.next))return
@@ -276,7 +276,7 @@ function TextWork(){
       if(action==="usage")return
       // Publish the history and its matching state together. A send can
       // finish before the first refresh, especially on a quota error.
-      if(firstLoad.current||action!=="status"||!next.run){
+      if(firstLoad.current||action!=="status"||(!next.run&&(!next.next||next.next.step!==state?.next?.step))){
         reading=true
         const history=await request<{items:Item[]}>("history")
         const visible=project?history.items.filter(item=>!item.team&&isProjectInput(item.text)):history.items
@@ -307,7 +307,7 @@ function TextWork(){
       if(next.teamError)note(describe(next.teamError))
       setState(next)
     }catch(e){
-      if(action==="team_next"||action==="team_start"||action==="status"){
+      if(action==="team_start"||action==="status"){
         const root=activeTeam.current
         activeTeam.current=undefined
         if(root){
@@ -329,7 +329,7 @@ function TextWork(){
         setCriteria(emptyCriteria);setChecks(new Map());setSaved(new Set());setSaveNote("")
       }
       if(!invalid&&action==="save")setSaveNote(projectRequest?
-        "未能确认保存结果，请返回个人项目查看计划。":"未能确认保存结果，请返回工作台检查资料空间。")
+        "未能确认保存结果，请返回当前项目查看计划。":"未能确认保存结果，请返回工作台检查资料空间。")
       else note(describe(e))
     }finally{
       gate.current=false
@@ -341,17 +341,11 @@ function TextWork(){
   useEffect(()=>{void sync("status")},[])
   useEffect(()=>{article.current?.scrollTo(0,0)},[id])
   useEffect(()=>{
-    if(!run)return
+    if(!run&&!state?.next)return
+    // The daemon owns turn scheduling. Reading progress never sends a turn.
     const timer=setInterval(()=>void sync("status"),220)
     return ()=>clearInterval(timer)
-  },[run?.id])
-  useEffect(()=>{
-    const next=state?.next
-    if(!next||run||busy||next.id!==activeTeam.current||surface!=="work")return
-    // Only this new foreground task may advance. Restoring history never sends.
-    const timer=setTimeout(()=>void sync("team_next",next),450)
-    return ()=>clearTimeout(timer)
-  },[state?.next?.id,state?.next?.step,run?.id,busy])
+  },[run?.id,state?.next?.id,state?.next?.step])
   function send(){
     if(!canSend||!state)return
     if(teamMode&&surface==="work"){
@@ -396,7 +390,7 @@ function TextWork(){
         {notice&&<p role="alert">{notice}</p>}
         {restricted&&<p role="alert">{describe(restricted)}</p>}
         {!entry&&!run?<section className="compose">
-          {project?<small>个人项目 · ChatGPT 规划</small>:<div className="task-kind" role="group" aria-label="任务类型">
+          {project?<small>当前项目 · ChatGPT 规划</small>:<div className="task-kind" role="group" aria-label="任务类型">
             <button disabled={!!busy} aria-pressed={!planning&&!teamMode} onClick={()=>{switchTeam(false);setPlanning(false)}}>文本任务</button>
             <button disabled={!!busy} aria-pressed={planning} onClick={()=>{switchTeam(false);setPlanning(true)}}>规划任务</button>
             {surface==="work"&&<button disabled={!!busy} aria-pressed={teamMode} onClick={()=>{switchTeam(true);setPlanning(false)}}>协作任务</button>}
@@ -405,7 +399,7 @@ function TextWork(){
           <p>{teamMode?"Astra 规划并逐项验收，Sol 执行和返工。最多 4 轮、9 次套餐请求，15 分钟内逐次确认。仅使用本页新输入和本次任务生成的内容，确认后会发送给 OpenAI。":
             project?"ChatGPT 会根据目标建议一种本机工具。本次只发送规划说明、下方目标和固定指令。保存计划后，可选择单步执行或授权 AI 根据每步结果继续。":
             planning?"只发送规划说明、下方目标和固定指令。工具结果、资料、知识和验收条件留在本机。":
-            "只发送下方正文和固定指令。画布资料、知识与验收条件均留在本机。"}请勿粘贴仅限本机的内容。</p>
+            "发送前可核对正文、固定指令和你允许发给模型的偏好。画布资料、知识和验收条件留在本机。"}请勿粘贴仅限本机的内容。</p>
           {state&&!ready&&!restricted&&<p role="alert">{exit}，在「管理 ChatGPT」中完成套餐授权并选择模型。</p>}
           <div className="box">
             <textarea aria-label="本次输入" ref={input} autoFocus rows={5} spellCheck={false} disabled={!!busy||!ready}
@@ -485,7 +479,7 @@ function TextWork(){
         state?.next?<footer><small>等待确认第 {state.next.step} 次请求</small><button disabled={!!busy} onClick={()=>sync("stop",{id:state.next!.id})}>停止协作</button></footer>:
         entry?<footer><div className="decision">
           <b>{title(entry)}</b>
-          {canSave&&(projectRequest?<small role="status">{saveNote||(alreadySaved?"计划已保存，请返回个人项目。":"保存后转到个人项目。执行工具仍需单独确认。")}</small>:
+          {canSave&&(projectRequest?<small role="status">{saveNote||(alreadySaved?"计划已保存，请返回当前项目。":"保存后转到当前项目。执行工具仍需单独确认。")}</small>:
             alreadySaved?<small role="status">{plan?"返回工作台后，选择资料并逐次确认工具调用。":"返回工作台后，可从资料空间提炼知识、制作简报。"}</small>:
             <small role="status">{saveNote||(plan?"先保存计划，再返回工作台确认执行。":"可将回答另存为本机文本资料，不含问题和验收条件。")}</small>)}
         </div>
@@ -496,7 +490,7 @@ function TextWork(){
           </div>:<div>
             <button disabled={!!busy} onClick={()=>open()}>开始新任务</button>
             {canSave&&<button className="primary" disabled={!!busy||alreadySaved} onClick={()=>sync("save")}>
-              {busy==="save"?"正在核对…":projectRequest?(alreadySaved?"已保存到个人项目":"保存到个人项目"):
+              {busy==="save"?"正在核对…":projectRequest?(alreadySaved?"已保存到当前项目":"保存到当前项目"):
                 alreadySaved?"已保存到资料空间":"保存到资料空间"}
             </button>}
           </div>}</footer>:

@@ -106,7 +106,7 @@ try{
   await click("打开 ChatGPT")
   await page.locator(".viewer pre").filter({hasText:answer}).waitFor()
   assert.equal(await page.locator(".viewer em").count(),0)
-  await button("AI 提炼").waitFor()
+  await button("本机摘录").waitFor()
   await click("准备本机简报")
   await page.waitForFunction(()=>document.querySelector(".board-goal")?.value==="生成资料覆盖报告")
   const selection=page.locator(".picked p")

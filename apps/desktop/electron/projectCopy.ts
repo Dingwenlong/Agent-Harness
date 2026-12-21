@@ -4,10 +4,12 @@ import { localLabels, type PlanRow } from "../projectTasks"
 import type { LoopChannel } from "./projectLoop"
 
 type PersonalCopy = {origin:string; text:string; answer:string}
+export type ProjectScope = {space:string;session:string}
 export type PlanCopy = {origin:string; goal:string; answer:string}
 export type ProjectBridge = {
   bindLoop:(channel:LoopChannel)=>void
-  home:()=>Promise<string>
+  scope:()=>Promise<ProjectScope|undefined>
+  target:()=>Promise<{space:string;name:string;session?:string}>
   planningPermit:()=>Promise<string>
   save:(home:string,plan:PlanCopy,live:()=>boolean)=>Promise<PlanRow>
 }
@@ -21,7 +23,7 @@ export async function copyProjectAnswer(
   live:()=>boolean, confirm:(summary:string)=>Promise<boolean>,
 ):Promise<string|undefined>{
   if(!live())throw stale
-  const home=await bridge.home()
+  const {space,name,session}=await bridge.target()
   const {origin,text,answer}=await read()
   if(!live()||typeof origin!=="string"||!/^[a-f0-9]{64}$/.test(origin)||
     typeof text!=="string"||typeof answer!=="string")throw stale
@@ -33,15 +35,15 @@ export async function copyProjectAnswer(
     goal,
     localLabels[plan.action]+" · "+plan.title,
     plan.items?.map((value,i)=>(i+1)+". "+value).join("\n"),
-    "将本次目标和已采纳的计划保存到本机的个人项目。断开账号后仍保留。保存不会执行工具或发送新的请求。",
+    "保存到 "+name+(session?" · 会话 "+session.slice(0,8):" · 首个会话")+"。断开账号后仍保留。保存不会执行工具或发送新的请求。",
     "计划 SHA-256  "+digest,
   ].filter(Boolean).join("\n\n")
   if(!await confirm(summary))return
   if(!live())throw stale
   const current=await read()
   if(!live()||current.origin!==origin||current.text!==text||current.answer!==answer)throw stale
-  const saved=await bridge.save(home,{origin,goal,answer},live)
-  if(!live()||saved.space!==home||saved.hash!==digest||saved.answer!==answer||
+  const saved=await bridge.save(space,{origin,goal,answer},live)
+  if(!live()||saved.space!==space||(session&&saved.session!==session)||saved.hash!==digest||saved.answer!==answer||
      saved.goal!==goal||saved.action!==plan.action||saved.title!==plan.title)throw stale
   return saved.id
 }

@@ -76,7 +76,7 @@ try{
   await panel.getByText("已保存选择",{exact:true}).waitFor()
   await back()
   assert.equal(await goal.inputValue(),"留在个人项目中的草稿")
-  assert.deepEqual((await readdir(profile)).filter(name=>name.startsWith("studio.sqlite3")),[])
+  assert.deepEqual((await readdir(profile)).filter(name=>name==="content"||name.startsWith("studio.sqlite3")),[])
 
   await openCurrentBoard(page)
   const title=page.getByLabel("画布任务目标",{exact:true})

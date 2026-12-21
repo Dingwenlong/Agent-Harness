@@ -6,6 +6,36 @@ use std::{fs, path::PathBuf};
 
 const MARKER: &str = "synthetic-grant-do-not-persist-in-plaintext";
 const DIRECT: &str = "chatgpt.tokens.use.direct";
+mod cutover;
+
+#[test]
+fn independent_key_slots_survive_plan_logout_and_reject_stale_changes() {
+    let profile = Profile::new();
+    let mut s = profile.bound();
+    for provider in ["Claude", "Gemini", "DeepSeek"] {
+        assert_eq!(s.api_status(provider), Ok((0, "")));
+        s.set_key(provider, "model/1", 0, Some(MARKER)).unwrap();
+        assert!(s.set_key(provider, "model/1", 0, None).is_err());
+        assert!(s.api_key(provider, "other", 1).is_err());
+    }
+    assert_eq!(s.index.config, 2);
+    s.disconnect(false, |_| Ok(())).unwrap();
+    drop(s);
+    profile.no_plaintext();
+    let mut s = profile.open();
+    for provider in ["Claude", "Gemini", "DeepSeek"] {
+        assert_eq!(s.api_key(provider, "model/1", 1).unwrap().as_str(), MARKER);
+    }
+    s.set_key("Claude", "model/1", 1, None).unwrap();
+    assert_eq!(s.api_status("Claude"), Ok((2, "")));
+    assert!(s.api_key("Claude", "model/1", 1).is_err());
+    assert_eq!(s.vault.slots().unwrap().len(), 2);
+    assert!(s.api_key("Gemini", "model/1", 1).is_ok());
+    assert!(s.set_key("arbitrary", "model/1", 0, Some(MARKER)).is_err());
+    assert!(s
+        .set_key("Gemini", "model/2", 1, Some("a bad key"))
+        .is_err());
+}
 
 struct Profile(PathBuf);
 

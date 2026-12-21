@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import type { WorkSurface, WorkAppearance } from "../shared"
 import {isProjectInput,projectGoal} from "../projectPlan"
+import {providerRequest} from "../provider"
 
 type Page = "text" | "review"
 const file = (name:Page) => join(__dirname, name+".html")
@@ -82,13 +83,9 @@ export function confirmText(owner:BrowserWindow|undefined, details:unknown, live
 function allowed(method:string,p:any) {
   if(!p || typeof p!=="object" || Array.isArray(p))return false
   const keys=Object.keys(p).sort().join(",")
-  if(method==="custom_list")return !keys
-  if(method==="custom_remove")return keys==="provider"
-  if(method==="custom_save")return keys==="key,model,provider"&&typeof p.key==="string"&&p.key.length<=4096
-  if(method==="custom_send")return keys==="model,provider,text"&&typeof p.text==="string"&&Buffer.byteLength(p.text)<=16384
+  if(method.startsWith("custom_"))return providerRequest(method,p)
   if(["status","history","usage","back"].includes(method))return !Object.keys(p).length
   if(typeof p.id!=="string"||!/^[a-f0-9]{32}$/.test(p.id))return false
-  if(method==="team_next")return keys==="id,step"&&Number.isSafeInteger(p.step)&&p.step>=2&&p.step<=9
   if(method==="team_start")return keys==="expected_config_revision,goal,id"&&Number.isSafeInteger(p.expected_config_revision)&&p.expected_config_revision>0&&
     p.goal&&typeof p.goal==="object"&&Object.keys(p.goal).sort().join(",")==="cases,required,source,text"&&
     ["text","required","source"].every(k=>typeof p.goal[k]==="string")&&Array.isArray(p.goal.cases)&&p.goal.cases.length<=4&&
@@ -112,7 +109,7 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object)=>Promis
     if(view.mode==="project"&&method==="save")return {error:"ERR_INVALID_REQUEST"}
     if(method==="send"&&(view.mode==="project"?!projectGoal(p.text):isProjectInput(p.text)))
       return {error:"ERR_INVALID_REQUEST"}
-    if(["custom_save","custom_remove","custom_send","send","team_start","team_next","review","usage","save","saveProject","back"].includes(method)&&
+    if(["custom_save","custom_remove","custom_send","custom_review","send","team_start","review","usage","save","saveProject","back"].includes(method)&&
         (!view.owner.isVisible()||!view.owner.isFocused()||!view.contents.isFocused()))
       return {error:"ERR_POLICY_CHANGED"}
     if(method==="back"){view.close();return {}}

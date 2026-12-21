@@ -25,7 +25,7 @@ const hash = text => createHash("sha256").update(text).digest("hex")
 
 async function noStudio() {
   const files = await readdir(profile)
-  assert.deepEqual(files.filter(name => name.startsWith("studio.sqlite3")), [])
+  assert.deepEqual(files.filter(name => name==="content"||name.startsWith("studio.sqlite3")), [])
 }
 
 async function session(test, expectBlocked = false) {

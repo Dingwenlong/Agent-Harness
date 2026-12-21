@@ -1,6 +1,6 @@
 # AI 管家的本机双模型写作
-
-[蓝图 §3.4](../architecture-v2.4.md#34-ai-管家与任务中心) · [多模型验收内核](review-runtime.md) · [知识原子](knowledge-atoms.md)
+> 本页保留早期本机模型写作的设计与验证记录。本机模型包已停用，个人版当前能力见[个人模型](../v2.9/personal-models.md)。
+[蓝图 §3.4](../../archive/v2/architecture-v2.4.md#34-ai-管家与任务中心) · [多模型验收内核](review-runtime.md) · [知识原子](knowledge-atoms.md)
 
 本阶段在个人工作空间交付一条完整的短文写作流程。模型只能处理选定文本和返回文字，不能自行读文件、执行代码、修改用户资料、联网发布或通过最终人工验收。企业 Harness、云模型路由与通用编程任务不在本次接入范围。
 
@@ -34,7 +34,7 @@
 
 ## Windows 构建和验证
 
-在仓库根目录构建 Rust，再进入桌面应用目录。先按[模型与引擎清单](../../../apps/desktop/MODELS.md)准备本机模型目录，将 `HARNESS_MODELS` 指向它。打包目录须为新目录。
+在仓库根目录构建 Rust，再进入桌面应用目录。先按[模型与引擎清单](https://github.com/Dingwenlong/Agent-Harness/blob/43a5f0c9c93796b073be0a404e30007db70a2d02/apps/desktop/MODELS.md)准备本机模型目录，将 `HARNESS_MODELS` 指向它。打包目录须为新目录。
 
 ```powershell
 cargo test --release --locked --workspace --all-targets

@@ -1,6 +1,6 @@
 # v2.8 工程执行契约草案
 
-[蓝图](../architecture-v2.8.md) · [安全评审](security-review.md) · [验收矩阵](acceptance.md)
+[蓝图](../../archive/v2/architecture-v2.8.md) · [安全评审](security-review.md) · [验收矩阵](acceptance.md)
 
 本文定义拟实现的消息、数据和事务语义。没有修改运行中的协议、Rust 类型或 SQLite DDL。未特别说明的授权、状态及幂等规则继承 [执行协议](../phase-1/execution.md)、[持久化契约](../phase-1/storage.md)、[模式绑定](../phase-1/task-modes.md)和[插件绑定](../phase-1/plugins.md)。
 

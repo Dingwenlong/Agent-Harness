@@ -122,7 +122,7 @@ try{
   assert.equal(gap.reason,"ERR_PROJECT_RULE")
   assert.equal(gap.hash,"")
   assert.equal(gap.spent,1)
-  assert.deepEqual((await readdir(profile)).filter(n=>n.startsWith("studio.sqlite3")),[])
+  assert.deepEqual((await readdir(profile)).filter(n=>n==="content"||n.startsWith("studio.sqlite3")),[])
   assert.deepEqual(errors,[])
   console.log("Project routing, scoped skills and plugin, mandatory rules and paired QuickJS validation passed")
 }finally{

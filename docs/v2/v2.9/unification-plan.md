@@ -1,5 +1,5 @@
 # v2.9 统一任务架构实施清单
-
+> 本页保留统一任务最初六阶段的实施范围。CTSK 4、单独通道与随包模型属于历史记录，现行边界见[运行时矩阵](../implementation-matrix.md#当前运行时)。
 [架构总稿](../architecture-v2.9.md) · [AD30 十项决策](../architecture-decisions.md#ad30-统一任务架构) · [核心契约](task-space.md) · [验收场景](acceptance.md#项目与任务) · [实施矩阵](../implementation-matrix.md#并行设计与验收边界)
 
 **本机实施进度为 6/6。** [阶段三至六证据、总体回顾与复验方法](unification-review.md) · [旧库切换验证](legacy-tests.md)。本记录限已开放的本机任务，真实套餐、跨窗、分支、网页及工程均另行验收。
@@ -25,8 +25,8 @@
 | 位置 | 当前约束 | 继续使用 | 需要改变 |
 |---|---|---|---|
 | [首页与任务中心](../../../apps/desktop/web/projectDesk.tsx) | `keyFor` 按项目或画布存草稿，`dispatch` 按画布分流，列表拼接多类记录 | 一个首页、输入框选材、一个任务中心 | 草稿按项目、会话和草稿键恢复。所有新提交共用核心入口，历史通过适配器读取 |
-| [项目通道](../../../apps/desktop/electron/projectTasks.ts) 与 [Rust 项目存储](../../../crates/agent-daemon/src/local_tasks/store.rs) | `project-tasks/tasks.sqlite3` 使用本机绑定和首会话，短任务可在一次操作内交付 | 输入快照、操作回执、审计、成果哈希及人工验收 | 拆开项目与会话查询，记录未完成任务和执行尝试，交付不再是进入任务中心的前提 |
-| [项目库约束](../../../crates/agent-daemon/src/local_tasks/store/tasks.sql) 与 [消息和交付](../../../crates/agent-daemon/src/local_tasks/store/record.rs) | `local_session` 每项目只允许一个会话，`local_entries` 依赖首版消息和成果 | 核验旧身份、稳定键和不可变版本 | 设计新库版本或受控迁移，保留原始记录，不能只删除索引或放宽旧视图 |
+| [项目通道](../../../apps/desktop/electron/projectTasks.ts) 与 [Rust 项目存储](../../../crates/agent-storage/src/local_tasks/store.rs) | `project-tasks/tasks.sqlite3` 使用本机绑定和首会话，短任务可在一次操作内交付 | 输入快照、操作回执、审计、成果哈希及人工验收 | 拆开项目与会话查询，记录未完成任务和执行尝试，交付不再是进入任务中心的前提 |
+| [项目库约束](../../../crates/agent-storage/src/local_tasks/store/tasks.sql) 与 [消息和交付](../../../crates/agent-storage/src/local_tasks/store/record.rs) | `local_session` 每项目只允许一个会话，`local_entries` 依赖首版消息和成果 | 核验旧身份、稳定键和不可变版本 | 设计新库版本或受控迁移，保留原始记录，不能只删除索引或放宽旧视图 |
 | [Studio 通道](../../../apps/desktop/electron/main.ts) 与 [协议](../../../crates/agent-proto/src/workspace.rs) | `studio.sqlite3` 的作业、模式任务和 Chief 执行依赖 `board` 及修订 | 旧记录兼容、资料快照、选区校验、本机模型和验证逻辑 | 抽出可复用执行器，画布标识仅用于来源证明、投影及旧对象兼容 |
 | [个人计划执行](../../../apps/desktop/electron/projectLoop.ts) 与 [本机 Chief](../../../crates/agent-daemon/src/chief.rs) | 已有各自的暂停、停止、预算或恢复规则 | 真实确认、调用上限和不可重放限制 | 统一追踪尝试、步骤和回执。停止后不可重跑的渠道不承诺原地续跑 |
 
@@ -44,10 +44,10 @@
 
 ### 阶段一实施记录
 
-- [项目库升级](../../../crates/agent-daemon/src/local_tasks/store.rs)沿用原文件及 `personal_home`，校验 CTSK、owner、版本、结构、完整性与首会话后，在事务内从版本 1 升至 2。保留旧消息、任务、审批摘要和交付记录，按原序关联已完成任务。校验失败回滚，禁止重建或自动改绑。旧程序不读取新库。
-- [会话存储](../../../crates/agent-daemon/src/local_tasks/store/sessions.rs)以 owner、项目、会话定位。首会话仅作为固定绑定和原历史入口。每次新建先分配独立的临时草稿键，首次保存时将该键用作会话 ID。输入草稿不产生任务。发出消息后按会话内的轮次和版本定位，修改只追加版本。摘要截取最近目标，不调用模型。项目会话、最近会话和消息历史每页 20 条。
+- [项目库升级](../../../crates/agent-storage/src/local_tasks/store.rs)沿用原文件及 `personal_home`，校验 CTSK、owner、版本、结构、完整性与首会话后，在事务内从版本 1 升至 2。保留旧消息、任务、审批摘要和交付记录，按原序关联已完成任务。校验失败回滚，禁止重建或自动改绑。旧程序不读取新库。
+- [会话存储](../../../crates/agent-storage/src/local_tasks/store/sessions.rs)以 owner、项目、会话定位。首会话仅作为固定绑定和原历史入口。每次新建先分配独立的临时草稿键，首次保存时将该键用作会话 ID。输入草稿不产生任务。发出消息后按会话内的轮次和版本定位，修改只追加版本。摘要截取最近目标，不调用模型。项目会话、最近会话和消息历史每页 20 条。
 - [桌面侧栏与草稿](../../../apps/desktop/web/projectSessions.tsx)按窗口记录活动会话。启动打开空白输入框，原会话从左栏恢复。选择项目、打开其他会话或归档当前会话时，先保存草稿，再作废临时选择与执行票据。附件限本地文本快照，重开按用途签发新的会话内引用，不重读源路径。任务预览绑定会话修订，重新执行需要新的确认。归档不影响任务中心验收。
-- [存储用例](../../../crates/agent-daemon/src/local_tasks/store/tests.rs)覆盖合成旧库副本升级重开、十个会话、分页、两个写入方、失权、过期预览与归档后验收。[桌面用例](../../../apps/desktop/test/projectTasks.mjs)覆盖独立草稿、编辑与归档恢复、旧引用失效、错绑阻断和无 Studio 运行。T01、T03、T06 的验证范围为本机项目链路，双窗口完整交互与外部授权撤回仍需另验。画布任务沿用原通道，留到阶段五接入。
+- [存储用例](../../../crates/agent-storage/src/local_tasks/store/tests.rs)覆盖合成旧库副本升级重开、十个会话、分页、两个写入方、失权、过期预览与归档后验收。[桌面用例](../../../apps/desktop/test/projectTasks.mjs)覆盖独立草稿、编辑与归档恢复、旧引用失效、错绑阻断和无 Studio 运行。T01、T03、T06 的验证范围为本机项目链路，双窗口完整交互与外部授权撤回仍需另验。画布任务沿用原通道，留到阶段五接入。
 
 | v2.9 阶段一 · CTSK 2 | 预期 | 实测 |
 |---|---|---|
@@ -70,9 +70,9 @@
 
 ### 阶段二实施记录
 
-**v2.9 本机项目链路，CTSK 3。** [库升级与任务视图](../../../crates/agent-daemon/src/local_tasks/store/lifecycle.sql)兼容版本 1、2 的原记录。运行时先核验原结构与身份，再在事务中安装新版本。旧库中缺少的尝试、审批和调用信息保持缺失。旧程序不能打开升级后的项目库。
+**v2.9 本机项目链路，CTSK 3。** [库升级与任务视图](../../../crates/agent-storage/src/local_tasks/store/lifecycle.sql)兼容版本 1、2 的原记录。运行时先核验原结构与身份，再在事务中安装新版本。旧库中缺少的尝试、审批和调用信息保持缺失。旧程序不能打开升级后的项目库。
 
-- [提交与调度](../../../crates/agent-daemon/src/local_tasks/store/lifecycle.rs)在本机清单、资料报告、源码检查和版本对比中复用 `tasks` 根键和预算。普通会话消息与已保存未执行计划独立显示。首次确认提交将触发消息、审批和排队记录一并落库。每次尝试绑定输入、验收条件、工具执行和证据。任务中心按可见根任务查询，不要求已有文件。
+- [提交与调度](../../../crates/agent-storage/src/local_tasks/store/lifecycle.rs)在本机清单、资料报告、源码检查和版本对比中复用 `tasks` 根键和预算。普通会话消息与已保存未执行计划独立显示。首次确认提交将触发消息、审批和排队记录一并落库。每次尝试绑定输入、验收条件、工具执行和证据。任务中心按可见根任务查询，不要求已有文件。
 - `task.control` 核对任务修订、操作键和编辑暂停凭据。`task.receipt` 仅按原参数查询。审批消费和计入预算在执行前提交，完成时再核对执行键和修订。中途退出保留原账本，未知结果只允许查询。未派发的过期批准须重新确认。本机默认最多四次尝试，含首次和三次返工，已消耗额度不会因修改重置。
 - preview.17 起，`task.control` 的 `advance` 在派发记账后即可返回 `running`。调用方按任务键读取详情，直到完成、失败、取消或进入待核对。暂停、恢复、停止和修改按任务键互斥。正在运行的编辑必须携带本次暂停凭据，原执行失效后不能再提交成果。
 - `renew` 只用于等待授权的任务，由主进程重新核对并确认。CTSK 4 对每次执行只保留一个活动授权槽，续签事务将过期凭据的完整字段转存本机审计记录，生成新授权及操作回执。任务修订递增，原消息、验收修订、执行编号、资源和预算保持不变。旧库交接时没有可复用执行计划的任务须先建立新路由。
@@ -88,7 +88,7 @@
 | T18 · 暂停、取消、修订及另建 | 保持原任务和并行任务隔离 | 取消未新增尝试，修订沿用原键，另建使用新键并可追溯原任务 |
 | T19 · 中断、迟到结果和嵌套回调 | 重启仅核对，不重发 | 已完成回调和待批准回调分别保留，模型未决请求保持 1 次。旧审批和失效回执不能覆盖新版 |
 
-**验证边界。** [Rust 专项](../../../crates/agent-daemon/src/local_tasks/store/tests.rs)使用临时 SQLite、双连接和真实父子账本约束。[桌面项目](../../../apps/desktop/test/projectTasks.mjs)及[规划链路](../../../apps/desktop/test/projectPlanFlow.mjs)使用临时用户目录、模拟原生确认和合成模型响应。未使用真实付费模型、生产目录或外部工具执行副作用。完整双窗口交互、实际 PTC 虚拟机中断及第三阶段执行器接入后仍须联验。
+**验证边界。** [Rust 专项](../../../crates/agent-storage/src/local_tasks/store/tests.rs)使用临时 SQLite、双连接和真实父子账本约束。[桌面项目](../../../apps/desktop/test/projectTasks.mjs)及[规划链路](../../../apps/desktop/test/projectPlanFlow.mjs)使用临时用户目录、模拟原生确认和合成模型响应。未使用真实付费模型、生产目录或外部工具执行副作用。完整双窗口交互、实际 PTC 虚拟机中断及第三阶段执行器接入后仍须联验。
 
 ## 阶段三　上下文、模式与执行器
 

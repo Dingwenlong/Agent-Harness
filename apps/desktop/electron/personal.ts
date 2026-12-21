@@ -1,13 +1,11 @@
 import { app, BrowserWindow, dialog, shell } from "electron"
-import { spawn } from "node:child_process"
+import type { DesktopDaemon } from "./daemon"
 import { createHash, randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { readFile } from "node:fs/promises"
-import { createInterface } from "node:readline"
 import { copyWorkAnswer, type WorkspaceSend } from "./workCopy"
-import { copyProjectAnswer, type ProjectBridge } from "./projectCopy"
+import { copyProjectAnswer, type ProjectBridge, type ProjectScope } from "./projectCopy"
 import type { ConfirmLoop } from "./projectLoop"
-import { isProjectInput } from "../projectPlan"
 import { retiredTaskMessage } from "../transition"
 import type { PersonalView, PersonalAction, WorkExit, WorkAppearance } from "../shared"
 
@@ -43,11 +41,17 @@ export async function prompt(win: BrowserWindow, kind: string, d: any, live:()=>
   async function show(message:string, detail:string, options:string[]) {
     if(!live()) return 0
     const { response } = await dialog.showMessageBox(win,{
-      type:"question",title:"Centaurus · ChatGPT 账号与模型",message,detail,
+      type:"question",title:kind==="project_access"?"Centaurus · 项目权限":"Centaurus · ChatGPT 账号与模型",message,detail,
       buttons:["取消",...options.map(s=>s.replaceAll("&","&&"))],
       defaultId:0,cancelId:0,noLink:true
     })
     return live() ? response : 0
+  }
+  if(kind==="project_access"){
+    if(typeof d.name!=="string"||!d.name||typeof d.session!=="string"||!/^[a-f0-9]{8}$/.test(d.session))return 0
+    return show("允许此项目和当前会话使用云端模型？",
+      d.name+" · 会话 "+d.session+"\n\n这会开启此项目的云端模型权限，并授权当前会话。仅发送之后经你核对确认的新输入。本机专用资料和过往记录仍保留在本机。其他会话需单独授权。\n\n可在项目规则中禁止使用模型，撤销后续调用。",
+      ["允许并继续核对"])
   }
   if(kind==="connect") return show(d.account ? "继续使用 "+d.account : "连接你的 ChatGPT",
     "将打开 OpenAI 官方页面，请在系统浏览器选择账号和工作区。Centaurus 会请求身份、离线续期和套餐用量权限。\n\n确认保存后，授权凭据只在此 Windows 用户下加密保存。不会发送对话、文件或试用提示词。可随时在此断开。",
@@ -87,6 +91,7 @@ export async function prompt(win: BrowserWindow, kind: string, d: any, live:()=>
 
 async function packageBinary() {
   if(!app.isPackaged || process.platform!=="win32") throw stopped
+  if(app.commandLine.hasSwitch("user-data-dir"))throw "ERR_ISOLATED_PROFILE"
   const file=join(process.resourcesPath,"agent-daemon.exe")
   const pair=JSON.parse(await readFile(join(process.resourcesPath,"personal-preview.json"),"utf8"))
   if(pair.text_capability!=="personal_text_v1" || pair.capability!=="plan_connect_v1" || pair.channel!=="personal-local-preview" ||
@@ -94,15 +99,15 @@ async function packageBinary() {
   return file
 }
 
-function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>BrowserWindow|undefined,confirmLoop:ConfirmLoop){
-  const child=spawn(file,["personal"],{windowsHide:true,shell:false,stdio:["pipe","pipe","ignore"]})
+function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>BrowserWindow|undefined,confirmLoop:ConfirmLoop,daemon:DesktopDaemon){
   let closed=false, opening=true, prompting=false
-  let pending:{id:string, resolve:(v:any)=>void, reject:(why:string)=>void,permit?:()=>Promise<boolean>}|undefined
+  let pending:{id:string, resolve:(v:any)=>void, reject:(why:string)=>void,permit?:()=>Promise<boolean>,large?:boolean}|undefined
+  let team:{id:string,step:number,permit:()=>Promise<boolean>}|undefined
   let notice:string|undefined,flow:string|undefined
   const live=()=>!closed&&valid()&&!win.isDestroyed()
   const write=(value:unknown)=>{
-    if(!live()||!child.stdin.writable)throw stopped
-    child.stdin.write(JSON.stringify(value)+"\n")
+    if(!live())throw stopped
+    lease.write(value)
   }
   function close(){
     if(closed)return
@@ -110,33 +115,49 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
     clearTimeout(timer)
     pending?.reject(stopped)
     pending=undefined
-    child.stdin.end()
-    if(child.exitCode===null) child.kill()
+    team=undefined
+    lease.release()
+  }
+  // The daemon can ask between RPCs. Bind every review to the original
+  // session and current Work surface, never to a concurrent status request.
+  async function reviewTurn(d:any){
+    const active=team,owner=textOwner()
+    if(!active||d?.id!==active.id||d.step!==active.step||d.step>9||!d.review||!owner)return 0
+    const current=()=>live()&&team===active&&textOwner()===owner&&!owner.isDestroyed()
+    if(!current())return 0
+    if(!owner.isVisible()||!owner.isFocused()||!owner.isEnabled())return 2
+    if(!await active.permit()||!current())return 0
+    if(!owner.isVisible()||!owner.isFocused()||!owner.isEnabled())return 2
+    const choice=await confirmText(owner,d.review,()=>current()&&owner.isVisible())
+    if(choice!==1||!current()||!await active.permit()||!current()||!owner.isVisible())return 0
+    active.step++
+    return 1
   }
   const hello=new Promise<void>((resolve,reject)=>{
     pending={id:"",resolve,reject}
   })
+  const lease=daemon.lease(file,receive,close)
   let timer=setTimeout(close,15_000)
-  child.on("error",close)
-  child.on("exit",close)
-  child.stdin.on("error",close)
-  createInterface({input:child.stdout}).on("line",line=>{
-    if(!live()||Buffer.byteLength(line)>1_048_576)return close()
+  function receive(m:any){
+    if(!live())return close()
     try{
-      const m=JSON.parse(line)
+      const limit=pending?.large?8*1_048_576:1_048_576
+      if(Buffer.byteLength(JSON.stringify(m))>limit)return close()
       if(opening){
         if(m.text!=="personal_text_v1"||m.capability!=="plan_connect_v1")return close()
         clearTimeout(timer);opening=false;pending?.resolve(null);pending=undefined
       }else if(m.challenge){
         if(prompting || !/^[a-f0-9]{32}$/.test(m.challenge))return close()
         prompting=true
-        const decision=m.kind==="loop" ? confirmLoop(m.details) :
-          m.kind==="send" ? confirmText(textOwner(),m.details,live) : prompt(win,m.kind,m.details,live)
+        const decision=m.kind==="team_send" ? reviewTurn(m.details) :
+          m.kind==="loop" ? confirmLoop(m.details) :
+          m.kind==="send"||m.kind==="api_tool" ? confirmText(textOwner(),m.details,live) : prompt(win,m.kind,m.details,live)
         decision
           .then(async choice=>{
             const request=pending
-            if(m.kind==="send"&&choice===1&&request?.permit&&!await request.permit())choice=0
-            if(live()&&pending===request)write({challenge:m.challenge,choice})
+            if(m.kind==="api_tool"&&(!request?.permit||!pending))choice=0
+            if((m.kind==="send"||m.kind==="api_tool")&&choice===1&&request?.permit&&!await request.permit())choice=0
+            if(live()&&(m.kind==="team_send"||pending===request))write({challenge:m.challenge,choice})
           })
           .catch(close).finally(()=>{prompting=false})
       }else if(m.notice){
@@ -150,20 +171,25 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
         else current.resolve(m.result)
       }
     }catch{close()}
-  })
+  }
   async function rpc(method:string,params:object={},permit?:()=>Promise<boolean>):Promise<any>{
     if(pending||!live()) throw stopped
-    return new Promise((resolve,reject)=>{
+    if(method==="text.stop"&&team&&team.id===(params as {id?:string}).id)team=undefined
+    const reply=await new Promise<any>((resolve,reject)=>{
       const id=randomUUID()
-      pending={id,resolve,reject,permit}
-      timer=setTimeout(close,300_000)
-      write({request_id:id,method,params})
+      const large=method==="text.loop_run"
+      pending={id,resolve,reject,permit,large}
+      timer=setTimeout(close,large?850_000:300_000)
+      try{write({request_id:id,method,params})}catch{close()}
     })
+    if(method==="text.team_start"&&permit&&reply?.run?.id===(params as {id:string}).id)
+      team={id:reply.run.id,step:2,permit}
+    if(method==="text.status"&&!reply?.run&&!reply?.next)team=undefined
+    return reply
   }
-  async function open(){
+  async function open(scope?:ProjectScope){
     await hello
-    if(app.commandLine.hasSwitch("user-data-dir")){close();throw "ERR_ISOLATED_PROFILE"}
-    await rpc("profile.personal.open")
+    await rpc("profile.personal.open",scope)
   }
   async function act(action:PersonalAction,revision?:number,cancelFlow?:string):Promise<PersonalView>{
     let feedback:string|undefined
@@ -203,34 +229,32 @@ async function promptUsage(win:BrowserWindow){
     detail:"https://chatgpt.com/settings/usage",buttons:["取消","打开"],cancelId:0,defaultId:0})).response===1
 }
 
-export function registerPersonal(win:BrowserWindow,handle:Register,studio:WorkspaceSend,appearance:()=>WorkAppearance,projects:ProjectBridge){
+export function registerPersonal(win:BrowserWindow,handle:Register,studio:WorkspaceSend,appearance:()=>WorkAppearance,projects:ProjectBridge,daemon:DesktopDaemon){
   let lastAsset:number|undefined
   let lastProjectPlan:string|undefined
   const foreground=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()
   let generation=0, busy=false, channel:ReturnType<typeof attach>|undefined
+  let leaseScope:ProjectScope|undefined
+  const sameScope=(scope?:ProjectScope)=>leaseScope?.space===scope?.space&&leaseScope?.session===scope?.session
   let loopConsent:ConfirmLoop|undefined
-  let teamPermit:string|undefined
   const text=textHost(async(owner,method,p)=>{
-    if(method.startsWith("custom_")){
-      if(busy)return {error:"ERR_PLAN_BUSY"}
-      busy=true
-      const doc=generation
-      const live=()=>doc===generation&&text.owner()===owner&&!owner.isDestroyed()&&owner.isVisible()
-      try{
-        const permit=method==="custom_send"?await projects.planningPermit():undefined
-        return await customRequest(owner,method,p,live,async()=>{
-          if(!permit||!live())return false
-          const latest=await projects.planningPermit().catch(()=>undefined)
-          return live()&&latest===permit
-        })
-      }catch{return {error:"ERR_POLICY_CHANGED"}}
-      finally{if(generation===doc)busy=false}
-    }
     if(!channel?.live())return {error:"ERR_SERVICE_CLOSED"}
     if(busy)return {error:"ERR_PLAN_BUSY"}
     const doc=generation
     busy=true
     try{
+      // The workspace could still switch sessions during the asynchronous
+      // opening of an embedded view. Never disclose even history on a stale lease.
+      if(!sameScope(await projects.scope())||doc!==generation||!channel?.live()||text.owner()!==owner)
+        throw "ERR_POLICY_CHANGED"
+      if(method.startsWith("custom_")){
+        const bound=channel
+        const live=()=>doc===generation&&bound.live()&&text.owner()===owner&&owner.isVisible()
+        const result=await customRequest(method,p,bound.rpc,live,projects.planningPermit)
+        if((method==="custom_history"||method==="custom_send")&&(!sameScope(await projects.scope())||!live()))
+          throw "ERR_POLICY_CHANGED"
+        return result
+      }
       if(method==="saveProject"){
         const bound=channel
         const live=()=>generation===doc&&bound.live()&&text.owner()===owner
@@ -240,7 +264,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
             if(!live()||!owner.isFocused())return false
             const until=performance.now()+120000
             const {response}=await dialog.showMessageBox(owner,{
-              type:"question",title:"Centaurus · 保存计划",message:"保存到个人项目？",detail,
+              type:"question",title:"Centaurus · 保存计划",message:"保存到当前项目？",detail,
               buttons:["取消","保存计划"],defaultId:0,cancelId:0,noLink:true,
             })
             return response===1&&performance.now()<until&&live()
@@ -274,16 +298,15 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
           await shell.openExternal("https://chatgpt.com/settings/usage")
         return {}
       }
-      if(method==="team_start"||method==="team_next"){
+      if(method==="team_start"){
         const permit=await projects.planningPermit()
-        if(method==="team_start")teamPermit=permit
-        if(!permit||permit!==teamPermit||doc!==generation||!channel?.live()||text.owner()!==owner||!owner.isFocused())throw "ERR_POLICY_CHANGED"
-        return await channel.rpc("text."+method,p,async()=>{
+        if(!permit||doc!==generation||!channel?.live()||text.owner()!==owner||!owner.isFocused())throw "ERR_POLICY_CHANGED"
+        return await channel.rpc("text.team_start",p,async()=>{
           const current=await projects.planningPermit().catch(()=>undefined)
-          return current===permit&&doc===generation&&text.owner()===owner
+          return current===permit&&doc===generation&&text.owner()===owner&&owner.isVisible()
         })
       }
-      if(method==="send"&&isProjectInput((p as {text:string}).text)){
+      if(method==="send"){
         const permit=await projects.planningPermit()
         if(doc!==generation||!channel?.live()||text.owner()!==owner||!owner.isFocused())throw "ERR_POLICY_CHANGED"
         let changed=false
@@ -307,20 +330,24 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
   app.once("before-quit",reset)
   // Only an explicit choice of surface can come from the workspace.
   // This handler never takes a goal, history id, attachment, or approval.
-  async function connected(doc:number){
+  async function connected(doc:number,planScope?:ProjectScope){
+    const scope=planScope??await projects.scope()
+    if(doc!==generation)throw stopped
+    if(!sameScope(scope))channel?.close()
     if(!channel?.live()){
       const binary=await packageBinary()
       if(doc!==generation)throw stopped
-      channel=attach(win,binary,()=>doc===generation,text.owner,d=>loopConsent?.(d)??Promise.resolve(0))
+      leaseScope=scope
+      channel=attach(win,binary,()=>doc===generation,text.owner,d=>loopConsent?.(d)??Promise.resolve(0),daemon)
       const opening=channel
-      try{await opening.open()}catch(e){opening.close();throw e}
+      try{await opening.open(scope)}catch(e){opening.close();throw e}
     }
     if(doc!==generation||!channel?.live())throw stopped
     return channel
   }
   // Exclusively lease the authenticated channel to one foreground project.
   // This callback is main-process only, outside both renderer method lists.
-  projects.bindLoop(async (confirm,signal,execute)=>{
+  projects.bindLoop(async (confirm,signal,execute,scope)=>{
     if(busy||text.owner()||!foreground()||signal.aborted)throw "ERR_PLAN_BUSY"
     const doc=generation
     busy=true
@@ -330,7 +357,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     const cancel=()=>{watchdog=setTimeout(()=>{if(doc===generation)channel?.close()},30_000)}
     signal.addEventListener("abort",cancel,{once:true})
     try{
-      const bound=await connected(doc)
+      const bound=await connected(doc,scope)
       if(signal.aborted||!foreground())throw stopped
       loopConsent=confirm
       return await execute(bound.rpc)
@@ -352,14 +379,13 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     let opening=false
     busy=true
     try{
+      const bound=await connected(doc)
       if(mode==="custom"){
-        await packageBinary()
-        if(doc!==generation||!win.isFocused()||!win.isEnabled())return {status:"unavailable"}
+        if(!bound.live()||!win.isFocused()||!win.isEnabled())return {status:"unavailable"}
         opening=true
         busy=false
         return await text.open(win,mode,appearance())?{status:"closed"}:{status:"unavailable"}
       }
-      const bound=await connected(doc)
       const state=await bound.act("status")
       if(!bound.live()||!win.isFocused()||!win.isEnabled())return {status:"unavailable"}
       if(state.auth_state==="authorizing"||!state.config_revision||
@@ -378,7 +404,6 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     }finally{
       if(doc===generation){
         if(opening){
-          teamPermit=undefined
           // Saved copies carry no tool grant into the workspace.
           generation++
           channel?.close()

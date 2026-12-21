@@ -6,7 +6,7 @@
 
 ## 复验范围
 
-代码基点为 `d8c1d0d`（[桌面预览 v2.8.0-preview.1](g0-preview.md)），本记录对应同目录下随本次 G0 变更交付的源码与测试。平台为 Windows 11 x64 26100、Rust 1.88.0 MSVC、Node.js 24.16.0、Electron 45.3.4 和 Python 3.12.10。协议为 `project_execution_v1`，任务模式、快照、执行配置及证据均用 v1。`linux/amd64` 是合成配置中的目标值，本轮没有启动客体。
+代码基点为 `d8c1d0d`（[桌面预览 v2.8.0-preview.1](../../archive/v2/phase-2/g0-preview.md)），本记录对应同目录下随本次 G0 变更交付的源码与测试。平台为 Windows 11 x64 26100、Rust 1.88.0 MSVC、Node.js 24.16.0、Electron 45.3.4 和 Python 3.12.10。协议为 `project_execution_v1`，任务模式、快照、执行配置及证据均用 v1。`linux/amd64` 是合成配置中的目标值，本轮没有启动客体。
 
 - [内核夹具](../../../crates/agent-kernel/tests/project_g0.rs)注入模拟时钟、主体、只读快照事实、资源与采集端。每份隔离库只承载一个 `local_only` 根任务。只读权限与执行许可分开。测试不使用个人凭据或外部服务。
 - [SQLite 夹具](../../../crates/agent-storage/tests/project_ledger.rs)用内存库和临时文件，跨连接验证争用，另从数据库读取事实。通过关闭重开、代次切换和事务故障模拟中断。未做物理断电试验。

@@ -1,6 +1,6 @@
 # v2.3 多模型审查运行时
 
-[架构蓝图](../architecture-v2.3.md#47-多模型协同与迭代验收) · [共享类型](../../../crates/agent-proto/src/review.rs) · [离线集成测试](../../../crates/agent-daemon/tests/review.rs)
+[架构蓝图](../../archive/v2/architecture-v2.3.md#47-多模型协同与迭代验收) · [共享类型](../../../crates/agent-proto/src/review.rs) · [离线集成测试](../../../crates/agent-daemon/tests/review.rs)
 
 ## 运行与复现
 

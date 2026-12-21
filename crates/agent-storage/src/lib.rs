@@ -1,4 +1,5 @@
 //! SQLite task persistence. No model calls take place inside a transaction.
+pub mod local_tasks;
 pub mod project;
 pub mod studio;
 use agent_proto::*;

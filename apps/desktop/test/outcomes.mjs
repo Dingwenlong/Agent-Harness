@@ -1,6 +1,7 @@
 // Real desktop, project daemon and isolated SQLite. Only the two native dialogs
 // are simulated. This suite must work without a Studio database or model account.
 import assert from "node:assert/strict"
+import { DatabaseSync } from "node:sqlite"
 import { _electron } from "playwright-core"
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
@@ -47,8 +48,18 @@ async function session(run){
     const input=page.getByLabel("任务目标",{exact:true})
     const current=page.locator(".ao-current")
     const list=()=>page.evaluate(()=>window.harness.projects.list())
-    const library=async()=>{
-      await click("资料空间")
+    const library=async(draft)=>{
+      if(draft){
+        // Hold a writer in the isolated profile across the click. The outcome
+        // read must not race the exclusive draft save or report lost access.
+        const db=new DatabaseSync(join(profile,"project-tasks","tasks.sqlite3"))
+        try{
+          db.exec("PRAGMA busy_timeout=2000; BEGIN IMMEDIATE")
+          await input.fill(draft)
+          await click("资料空间")
+          await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+        }finally{db.close()}
+      }else await click("资料空间")
       await page.getByRole("heading",{name:"我的成果",exact:true}).waitFor()
       await current.getByLabel("成果正文").waitFor()
     }
@@ -66,7 +77,7 @@ async function session(run){
     await run({page,input,click,allow,history,current,library,list,send,accept})
     assert.deepEqual(errors,[])
   }finally{await app.close()}
-  assert.deepEqual((await readdir(profile)).filter(n=>n.startsWith("studio.sqlite3")),[])
+  assert.deepEqual((await readdir(profile)).filter(n=>n==="content"||n.startsWith("studio.sqlite3")),[])
 }
 
 try{
@@ -97,8 +108,7 @@ try{
     await allow("确认引用")
     await click("用于新任务")
     await page.waitForFunction(()=>document.querySelector('[aria-label="任务目标"]')?.value==="核对资料并生成覆盖报告")
-    await input.fill("核对资料并生成覆盖报告草稿")
-    await library()
+    await library("核对资料并生成覆盖报告草稿")
     await page.locator(".ao-catalog").getByRole("button",{name:/changes-report\.md/}).click()
     await allow("确认引用")
     await click("修订报告")

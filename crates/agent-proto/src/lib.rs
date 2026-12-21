@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
+pub mod local_tasks;
 pub mod project;
 pub mod project_plan;
 mod review;
@@ -60,6 +61,9 @@ pub enum Provider {
     #[serde(rename = "openai")]
     OpenAi,
     Google,
+    Anthropic,
+    #[serde(rename = "deepseek")]
+    DeepSeek,
     #[serde(rename = "openai_compatible")]
     OpenAiCompatible,
     EnterpriseManaged,
@@ -132,7 +136,7 @@ impl RouteBinding {
             ) | (
                 W::Personal,
                 M::DirectApi,
-                P::OpenAi | P::Google | P::OpenAiCompatible,
+                P::OpenAi | P::Google | P::Anthropic | P::DeepSeek | P::OpenAiCompatible,
                 A::ApiKey,
                 B::ApiProject
             ) | (

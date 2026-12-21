@@ -1,8 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, session } from "electron"
-import { spawn } from "node:child_process"
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, Tray } from "electron"
 import { basename, extname, join } from "node:path"
 import { pathToFileURL } from "node:url"
-import { createInterface } from "node:readline"
+import { startDaemon } from "./daemon"
 import { lstat, readFile, writeFile } from "node:fs/promises"
 import { mkdirSync } from "node:fs"
 import type { Command, Snapshot, WorkAppearance } from "../shared"
@@ -10,11 +9,10 @@ import { registerPortable } from "./portable"
 import { registerInbox } from "./inbox"
 import { bounded } from "./staticFiles"
 import { documentExtensions, documentLimit, importDocument, isDocument, isImageOnlyPdfError, readOriginal } from "./documents"
-import { registerLibrary } from "./library"
+import { hasContent, registerLibrary } from "./library"
 import { registerPersonal } from "./personal"
 import { reservedPlanKey } from "./planGate"
 import { createRoundGate } from "./roundGate"
-import { createToolLoop } from "./toolLoop"
 import { captionHeight } from "./textHost"
 import { registerIndex } from "./indexHost"
 import { registerProjectTasks } from "./projectTasks"
@@ -62,48 +60,6 @@ const types: Record<string, string> = {
   pdf: "application/pdf",
 }
 
-function connect(args: string[]) {
-  const bin = process.platform === "win32" ? "agent-daemon.exe" : "agent-daemon"
-  const path = app.isPackaged
-    ? join(process.resourcesPath, bin)
-    : join(app.getAppPath(), "../../target/release", bin)
-  const child = spawn(path, args, {
-    windowsHide: true,
-    stdio: ["pipe", "pipe", "ignore"],
-    shell: false,
-  })
-  const pending: { resolve: (v: any) => void; reject: (e: Error) => void }[] = []
-  let stopped = false
-  function close() {
-    stopped = true
-    while (pending.length) pending.shift()!.reject(new Error("本地服务已停止，请重新打开应用。"))
-  }
-  child.on("error", close)
-  child.on("exit", close)
-  child.stdin.on("error", close)
-  createInterface({ input: child.stdout }).on("line", (line) => {
-    const p = pending.shift()
-    if (!p) return
-    try {
-      const response = JSON.parse(line)
-      if (response.error) p.reject(new Error(response.error))
-      else p.resolve(response.ok)
-    } catch {
-      p.reject(new Error("本地回复无效"))
-    }
-  })
-  app.on("before-quit", () => child.stdin.end())
-  return function send<T>(cmd: unknown): Promise<T> {
-    return new Promise((resolve, reject) => {
-      const line = JSON.stringify(cmd) + "\n"
-      if (stopped || !child.stdin.writable) throw Error("本地服务不可用。")
-      if (Buffer.byteLength(line) > 12 * 1024 * 1024 || pending.length > 255)
-        throw Error("文件或请求过大。")
-      pending.push({ resolve, reject })
-      child.stdin.write(line)
-    })
-  }
-}
 // Keep the native caption buttons on the same row as the workspace header.
 const caption = (dark: boolean) => ({
   height: captionHeight,
@@ -144,11 +100,10 @@ async function open() {
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
   win.webContents.on("will-navigate", (e) => e.preventDefault())
   // Opening the application or completing a project task must not initialize Studio.
-  let studio: ReturnType<typeof connect> | undefined
+  const daemon=startDaemon()
   const send = <T>(cmd:unknown) => {
     checkStudio(cmd)
-    studio ??= connect(["workspace", join(app.getPath("userData"), "studio.sqlite3")])
-    return studio<T>(cmd)
+    return daemon.studio<T>(cmd)
   }
   const handle = (channel: string, fn: (input: any) => Promise<unknown>) => {
     ipcMain.handle(channel, (event, value) => {
@@ -171,18 +126,44 @@ async function open() {
       win.setTitleBarOverlay(caption(theme === "dark"))
     })
   }
-  const projects=registerProjectTasks(win, handle, connect, send)
+  const projects=registerProjectTasks(win, handle, daemon.tasks, send)
+  // Keep the native host and its pipe alive only for previously approved
+  // background work. A real Quit always releases the lease and closes stdin.
+  let quitting=false,tray:Tray|undefined
+  app.once("before-quit",()=>{quitting=true})
+  const restore=()=>{if(!win.isDestroyed()){win.show();win.focus()}}
+  const clearTray=()=>{tray?.destroy();tray=undefined}
+  win.on("close",event=>{
+    if(quitting||!projects.background())return
+    event.preventDefault()
+    if(!tray){
+      try{
+        tray=new Tray(join(__dirname,"centaurus.ico"))
+        tray.setToolTip("Centaurus · 打开查看任务")
+        tray.setContextMenu(Menu.buildFromTemplate([
+          {label:"打开 Centaurus",click:restore},
+          {label:"退出并中断后台任务",click:()=>app.quit()},
+        ]))
+        tray.on("click",restore)
+      }catch{
+        clearTray()
+        win.minimize()
+        return
+      }
+    }
+    win.hide()
+  })
+  win.on("show",clearTray)
+  win.once("closed",clearTray)
   registerLibrary(win, handle, send, projects.list)
-  registerPersonal(win, handle, send, ()=>appearance, projects)
+  registerPersonal(win, handle, send, ()=>appearance, projects, daemon)
   const workFocused=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()&&!win.contentView.children.length
-  const loop=createToolLoop(send,retiredStart,workFocused)
-  win.on("blur",()=>{if(!win.isFocused())loop.blur()})
   handle("tool-loop-start",retiredStart)
-  handle("tool-loop-status",value=>loop.status(value))
-  handle("tool-loop-stop",value=>loop.stop(value))
+  handle("tool-loop-status",retiredStart)
+  handle("tool-loop-stop",retiredStart)
   const rounds=createRoundGate(send,retiredStart,workFocused)
   handle("work-rounds-start",retiredStart)
-  const resetLocal=()=>{rounds.reset();loop.reset()}
+  const resetLocal=()=>rounds.reset()
   win.webContents.on("did-start-navigation",(_event,_url,_same,main)=>{if(main)resetLocal()})
   win.webContents.on("render-process-gone",resetLocal)
   win.on("closed",resetLocal)
@@ -192,10 +173,7 @@ async function open() {
   handle("tool-search", ({ board, mode, query }) => send({ op: "tool_search", board, task_mode: mode, query }))
   handle("tool-describe", (binding) => send({ op: "tool_describe", binding }))
   handle("chief-progress", ({ key, known }) => send({ op: "chief_progress", key, known }))
-  handle("has-studio", async () => {
-    try { return (await lstat(join(app.getPath("userData"), "studio.sqlite3"))).isFile() }
-    catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return false; throw e }
-  })
+  handle("has-studio",hasContent)
   handle("workspace", async (cmd: Command) => {
     checkStudio(cmd)
     if (
@@ -356,6 +334,7 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on("second-instance", () => {
     const w = BrowserWindow.getAllWindows()[0]
+    w?.show()
     w?.restore()
     w?.focus()
   })

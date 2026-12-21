@@ -103,10 +103,10 @@ export function GoalBubble({text,busy,pause,apply,separate}:EditProps){
   </div>
 }
 const routes={auto:"自动选模型",local:"本机工具",chatgpt:"ChatGPT"}
-export function Composer({draft,change,send,board,boards,canvasAllowed,choose,load,initialize,add,files,busy,project,openProject}:{
+export function Composer({draft,change,send,board,boards,canvasAllowed,choose,load,initialize,add,files,busy,project,openProject,custom}:{
   draft:RequestDraft; change:(d:RequestDraft)=>void;send:(goal:string)=>void
   board?:Board;boards:Board[];canvasAllowed:boolean;choose:(id?:number)=>void;load:()=>Promise<void>;initialize:()=>void;add:()=>void
-  files:string[];busy:boolean;project:string;openProject:()=>void
+  files:string[];busy:boolean;project:string;openProject:()=>void;custom:()=>void
 }){
   const [menu,toggle]=useState<"boards"|"models">()
   const box=useRef<HTMLDivElement>(null)
@@ -157,6 +157,8 @@ export function Composer({draft,change,send,board,boards,canvasAllowed,choose,lo
             onClick={()=>{close();update({model:r})}}>{r==="local"?<Monitor size={15}/>:<Sparkles size={15}/>}
             <span>{routes[r]}<small>{r==="auto"?"优先本机工具，不自动外发":r==="local"?"只用项目获准的本机工具":"套餐 · 发送前核对模型和文字"}</small></span>
             <span className="grow"/>{r===draft.model&&<Check size={14}/>}</button>)}
+          <button aria-label="自定义模型" onClick={()=>{close();custom()}}><Sparkles size={15}/>
+            <span>自定义模型<small>Claude、Gemini、DeepSeek · 单独核对文字</small></span></button>
         </div>}
       </div>
       <button className="ct-send" aria-label="发送" disabled={!draft.goal.trim()||busy} onClick={submit}><ArrowUp size={20}/></button>

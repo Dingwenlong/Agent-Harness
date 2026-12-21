@@ -3,6 +3,7 @@ use super::*;
 fn session() -> Session {
     Session {
         source: "9".repeat(32),
+        permit: "a".repeat(64),
         config: 1,
         goal: "按正文分组并摘录".into(),
         kind: "report".into(),
@@ -20,22 +21,18 @@ fn frame(allowed: &[&str], facts: &[Value]) -> Frame {
 
 #[test]
 fn binds_the_desktop_prefix_without_repeating_the_plan_body() {
-    let src = include_str!("../../../../../../apps/desktop/projectPlan.ts");
-    let prefix = src
-        .split_once("const prefix=[")
-        .unwrap()
-        .1
-        .split_once("].join")
-        .unwrap()
-        .0
-        .trim()
-        .lines()
-        .map(|line| {
-            let s = line.trim();
-            &s[1..s.len() - 2]
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    // Frozen v1 wire fixture. The desktop suite independently checks its hash.
+    let prefix = r#"Centaurus Project Plan v1
+你负责规划个人项目。根据下方用户目标，选择一项本机工具。你看不到文件，不执行操作，也不要声称已经完成。
+只返回一个 JSON 数组，无代码块、注释或其他字段。以下是四种允许的格式。
+分解目标或制定待办清单用 [["checklist","标题",["具体步骤一","具体步骤二"]]]。按目标提出有用的行动步骤，不要照抄目标。工具仅整理为 Markdown 清单，不会代办。
+逐份摘录资料用 [["materials","*"],["report","标题"]]。每份最多摘录前 320 个字符，不能总结未提供的内容。
+静态检查源码用 [["materials","*"],["review","标题"]]。仅查冲突标记、TODO、FIXME 和行尾格式。
+对比原版和候选版用 [["materials","*"],["patch","标题"]]。仅生成差异补丁，不写回。
+materials 的第二项始终是 "*"。用户稍后在本机选择文件。不要建议路径、命令或额外调用。
+标题 1 至 60 字。清单含 1 至 12 条互不重复的单行文字，每条 1 至 80 字，不带序号、前缀或分号。用换行连接后总长不超过 500 字。
+如以上工具均无法满足目标，只返回 []。以下是本次目标。
+"#;
     let mut row = json!({"text":format!("{prefix}hello\nthere"),"answer":r#"[["materials","*"],["report","private"]]"#});
     assert_eq!(project(&row), Ok(("hello\nthere", "report")));
     row["text"] = json!(format!("{prefix}hello\nthere").replace("v1", "v2"));

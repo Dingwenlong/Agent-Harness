@@ -1,18 +1,18 @@
 # Phase 1 精确契约设计
+**[v2.9 现行总稿](../architecture-v2.9.md)**　当前实现范围先看 [AD31](../architecture-decisions.md#ad31-统一运行时与学习边界) 和[实施矩阵](../implementation-matrix.md#当前运行时)。下列版本记录保留当时范围。现行凭据、编排、任务库与本机学习分别见[端口](ports.md)、[执行](execution.md)、[存储](storage.md)和[学习](learning.md)。旧版 DDL 和模型包不用于当前桌面启动。
+**[Phase 2 设计已封存](../phase-2/BASELINE.md)**　[v2.8 工程执行与隔离验证](../../archive/v2/architecture-v2.8.md)沿用 Phase 1 的权限、工具账本与验收规则。参见[执行契约](../phase-2/project-execution.md)、[安全评审](../phase-2/security-review.md)和[验收 E01–E33](../phase-2/acceptance.md)。本次未改变 Phase 1 运行协议。
 
-**[Phase 2 设计已封存](../phase-2/BASELINE.md)**　[v2.8 工程执行与隔离验证](../architecture-v2.8.md)沿用 Phase 1 的权限、工具账本与验收规则。参见[执行契约](../phase-2/project-execution.md)、[安全评审](../phase-2/security-review.md)和[验收 E01–E33](../phase-2/acceptance.md)。本次未改变 Phase 1 运行协议。
+**v2.7 设计增量**　[轻量运行时与插件化能力架构](../../archive/v2/architecture-v2.7.md)按需加载扩展，保留统一权限、状态与验收。[插件契约草案](plugins.md)说明清单、能力发现、资源控制、迁移及生态兼容。参见 [P01–P20](../../archive/v2/architecture-v2.7.md#811-插件建设顺序与验收)与[性能验证](../../archive/v2/architecture-v2.7.md#812-轻量发行与性能验证)。[v2.7.0 桌面预览](../../archive/v2/phase-1/plugin-preview.md)已实现首个静态插件、本地管道命令、来源记录与增量进度。[v2.7.1](../../archive/v2/phase-1/plugin-preview-271.md)新增受限 Wasm 海报排版、启停状态迁移、模型包校验与进程回收。[v2.7.2](../../archive/v2/phase-1/plugin-preview-272.md)新增个人技能库、按画布授权的版本选择及本机文件夹连接。完整插件生命周期仍为设计目标。
 
-**v2.7 设计增量**　[轻量运行时与插件化能力架构](../architecture-v2.7.md)按需加载扩展，保留统一权限、状态与验收。[插件契约草案](plugins.md)说明清单、能力发现、资源控制、迁移及生态兼容。参见 [P01–P20](../architecture-v2.7.md#811-插件建设顺序与验收)与[性能验证](../architecture-v2.7.md#812-轻量发行与性能验证)。[v2.7.0 桌面预览](plugin-preview.md)已实现首个静态插件、本地管道命令、来源记录与增量进度。[v2.7.1](plugin-preview-271.md)新增受限 Wasm 海报排版、启停状态迁移、模型包校验与进程回收。[v2.7.2](plugin-preview-272.md)新增个人技能库、按画布授权的版本选择及本机文件夹连接。完整插件生命周期仍为设计目标。
+**v2.6 设计增量**　[知识驱动的任务执行与验收](../../archive/v2/architecture-v2.6.md)沿用 v2.5 定版的 Work 与 Coding 双模式。[任务知识契约草案](task-knowledge.md)定义适用规则、任务知识快照、逐项证据和纠错边界。[K01–K20](../../archive/v2/architecture-v2.6.md#810-知识驱动的任务验收)是待实现的验收场景，当前 Rust、RPC、DDL 和桌面命令保持原有契约。
 
-**v2.6 设计增量**　[知识驱动的任务执行与验收](../architecture-v2.6.md)沿用 v2.5 定版的 Work 与 Coding 双模式。[任务知识契约草案](task-knowledge.md)定义适用规则、任务知识快照、逐项证据和纠错边界。[K01–K20](../architecture-v2.6.md#810-知识驱动的任务验收)是待实现的验收场景，当前 Rust、RPC、DDL 和桌面命令保持原有契约。
+**产品蓝图**　[v2.5 Work 与 Coding](../../archive/v2/architecture-v2.5.md)在共享内核上引入两种任务模式。[任务模式契约](task-modes.md)说明预览与提交、模式冻结、依赖绑定及兼容迁移。Phase 1 对应 [D01–D12](../../archive/v2/architecture-v2.5.md#89-双模式建设顺序与验收)，D13–D15 依赖 Phase 2 的隔离执行。[桌面预览](desktop-modes.md)已在本地管道和 Studio 库实现任务预览、提交、逐项交付、前置引用和撤回。Coding 的[项目工作区](desktop-modes.md#项目工作区)支持只读目录索引、符号跳转和选定快照导入。带模型的预览包还可自动定位单行或从选定范围[生成多文件补丁](desktop-modes.md#多行和多文件)，支持独立审查、限次返工和人工验收。可选[函数隔离验证](desktop-modes.md#函数隔离验证)在内存中编译 JS/TS 快照，用 QuickJS WebAssembly 复验固定用例。仓库级构建与测试仍未开放。完整 RPC 和跨工作线编排仍待实现。
 
-**产品蓝图**　[v2.5 Work 与 Coding](../architecture-v2.5.md)在共享内核上引入两种任务模式。[任务模式契约](task-modes.md)说明预览与提交、模式冻结、依赖绑定及兼容迁移。Phase 1 对应 [D01–D12](../architecture-v2.5.md#89-双模式建设顺序与验收)，D13–D15 依赖 Phase 2 的隔离执行。[桌面预览](desktop-modes.md)已在本地管道和 Studio 库实现任务预览、提交、逐项交付、前置引用和撤回。Coding 的[项目工作区](desktop-modes.md#项目工作区)支持只读目录索引、符号跳转和选定快照导入。带模型的预览包还可自动定位单行或从选定范围[生成多文件补丁](desktop-modes.md#多行和多文件)，支持独立审查、限次返工和人工验收。可选[函数隔离验证](desktop-modes.md#函数隔离验证)在内存中编译 JS/TS 快照，用 QuickJS WebAssembly 复验固定用例。仓库级构建与测试仍未开放。完整 RPC 和跨工作线编排仍待实现。
+**v2.4 工作空间**　[个人智能工作空间](../../archive/v2/architecture-v2.4.md)沿用本目录的执行与验收基线。桌面原型的[知识原子](knowledge-atoms.md)和 Studio 库单独记录版本。完整的[持久状态](../../archive/v2/architecture-v2.4.md#76-工作空间的持久状态与恢复)与[场景 W01–W15](../../archive/v2/architecture-v2.4.md#86-工作空间建设顺序与验收)仍需逐项核验。
 
-**v2.4 工作空间**　[个人智能工作空间](../architecture-v2.4.md)沿用本目录的执行与验收基线。桌面原型的[知识原子](knowledge-atoms.md)和 Studio 库单独记录版本。完整的[持久状态](../architecture-v2.4.md#76-工作空间的持久状态与恢复)与[场景 W01–W15](../architecture-v2.4.md#86-工作空间建设顺序与验收)仍需逐项核验。
+**契约基线**　面向[架构 v2.2](../../archive/v2/architecture-v2.2.md)，个人独立使用和可选企业接入共享同一套任务、工具与学习契约。[v2.1 冻结蓝图](../../archive/v2/architecture-v2.md)与[初版契约快照](https://github.com/Dingwenlong/Agent-Harness/tree/9becf2431e39abe4a84c945f131b9d5c97c4650e/docs/v2/phase-1)可分别查阅。
 
-**契约基线**　面向[架构 v2.2](../architecture-v2.2.md)，个人独立使用和可选企业接入共享同一套任务、工具与学习契约。[v2.1 冻结蓝图](../architecture-v2.md)与[初版契约快照](https://github.com/Dingwenlong/Agent-Harness/tree/9becf2431e39abe4a84c945f131b9d5c97c4650e/docs/v2/phase-1)可分别查阅。
-
-**v2.3 增量**　[多模型协同与迭代验收](../architecture-v2.3.md#47-多模型协同与迭代验收)已有[可执行的 Rust 内核与离线测试](review-runtime.md)。本目录保留 v2.2 的基础契约，新增用途、循环和预算按 v2.3 增量执行。原始 DDL 与升级脚本按顺序使用。
+**v2.3 增量**　[多模型协同与迭代验收](../../archive/v2/architecture-v2.3.md#47-多模型协同与迭代验收)已有[可执行的 Rust 内核与离线测试](review-runtime.md)。本目录保留 v2.2 的基础契约，新增用途、循环和预算按 v2.3 增量执行。原始 DDL 与升级脚本按顺序使用。
 
 **先选工作区，再确认模型和用量来源。** 个人区在本机建立稳定身份。MVP 提供 ChatGPT 套餐授权、OpenAI 和 Google Gemini API Key、兼容接口、受控本机推理及稍后配置。服务商、认证方式和计费来源分别绑定。套餐受限时不自动切换到付费 API。企业登录不影响个人资产，`local_only` 始终禁止远程推理。
 

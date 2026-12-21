@@ -1,73 +1,14 @@
 //! Private task_space_v1 pipe. No Studio, model, filesystem or credential commands.
-use agent_proto::{digest, sha256};
-use serde::{Deserialize, Serialize};
+use agent_proto::local_tasks::{hex, Draft, PlanCopy, Result, Source};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-mod execute;
-mod store;
-use execute::{criterion, produce};
-pub(crate) use store::context::valid_cases;
-use store::Store;
+pub(crate) use agent_storage::local_tasks::store::context::valid_cases;
+use agent_storage::local_tasks::store::{self, Store};
 
-type Result<T> = std::result::Result<T, &'static str>;
 const INVALID: &str = "ERR_INVALID_REQUEST";
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Source {
-    name: String,
-    text: String,
-}
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OutcomeBinding {
-    index: usize,
-    artifact: String,
-    version: i64,
-    hash: String,
-    decision: i64,
-    purpose: String,
-}
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Draft {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    generation: Option<i64>,
-    id: String,
-    space: String,
-    session: String,
-    revision: i64,
-    mode: String,
-    action: String,
-    goal: String,
-    sources: Vec<Source>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    bindings: Vec<OutcomeBinding>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    knowledge: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    delivery: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    policy: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    executor: Option<String>,
-}
-// Only the trusted personal channel may hand an accepted, re-read answer to
-// the local ledger. No account label, credential or executable tool payload.
-#[derive(Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-struct PlanCopy {
-    origin: String,
-    goal: String,
-    answer: String,
-}
-struct Output {
-    output: String,
-    filename: String,
-    evidence: String,
-}
 
 #[derive(Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
@@ -105,6 +46,13 @@ enum Request {
     Files {},
     #[serde(rename = "context.command")]
     Context { input: Value },
+    #[serde(rename = "session.learning")]
+    Learning {
+        space: String,
+        session: String,
+        kind: String,
+        input: Value,
+    },
     #[serde(rename = "outcome.command")]
     Outcome { input: Value },
     #[serde(rename = "projection.command")]
@@ -118,9 +66,16 @@ enum Request {
     #[serde(rename = "task.mode.submit")]
     Submit { draft: Draft, digest: String },
     #[serde(rename = "plan.permission")]
-    PlanPermission {},
+    PlanPermission {
+        space: Option<String>,
+        session: Option<String>,
+    },
     #[serde(rename = "plan.save")]
-    PlanSave { plan: PlanCopy },
+    PlanSave {
+        plan: PlanCopy,
+        space: Option<String>,
+        session: Option<String>,
+    },
     #[serde(rename = "plan.preview")]
     PlanPreview {
         id: String,
@@ -172,11 +127,6 @@ enum Request {
     },
 }
 
-fn hex(s: &str, size: usize) -> bool {
-    s.len() == size
-        && s.bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-}
 fn valid(d: &Draft) -> bool {
     [&d.id, &d.space, &d.session].iter().all(|s| hex(s, 32)) && d.revision > 0
 }
@@ -187,7 +137,12 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
         if db.is_some() || !hex(&owner, 32) {
             return Err(INVALID);
         }
-        *db = Some(Store::open(path, &owner, create)?);
+        *db = Some(Store::open_with(
+            path,
+            &owner,
+            create,
+            agent_kernel::local_tasks::executors(crate::chief::project_cases),
+        )?);
         return Ok(json!({"capability":"task_space_v1"}));
     }
     let db = db.as_mut().ok_or("ERR_SCOPE_INVALID")?;
@@ -209,6 +164,12 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
         } => db.archive(&space, &id, generation, archived),
         Files {} => db.files(),
         Context { input } => db.context(input),
+        Learning {
+            space,
+            session,
+            kind,
+            input,
+        } => db.learning(&space, &session, &kind, input),
         Outcome { input } => db.outcomes(input),
         Projection { input } => db.projections(input),
         Transition { input } => db.transition(input),
@@ -221,8 +182,14 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
         {
             db.submit(&store::context::route(draft), &digest)
         }
-        PlanPermission {} => db.planning_permit(),
-        PlanSave { plan } => db.save_plan(plan),
+        PlanPermission { space, session } => {
+            db.planning_permit_for(space.as_deref(), session.as_deref())
+        }
+        PlanSave {
+            plan,
+            space,
+            session,
+        } => db.save_plan_for(plan, space.as_deref(), session.as_deref()),
         PlanPreview { id, space, sources } if hex(&id, 32) && hex(&space, 32) => {
             db.preview_plan(&space, &id, sources)
         }
@@ -268,8 +235,30 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
     }
 }
 
+/// One owner-bound task ledger, shared by the daemon's multiplexed service
+/// and the standalone compatibility pipe.
+pub(crate) struct Service {
+    path: PathBuf,
+    db: Option<Store>,
+}
+impl Service {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self { path, db: None }
+    }
+    pub(crate) fn binding(&self) -> Option<String> {
+        self.db.as_ref().map(|s| s.owner().to_owned())
+    }
+    pub(crate) fn handle(&mut self, input: &[u8]) -> Result<Value> {
+        if input.len() > 8 * 1024 * 1024 {
+            return Err(INVALID);
+        }
+        let command = serde_json::from_slice(input).map_err(|_| INVALID)?;
+        request(&mut self.db, &self.path, command)
+    }
+}
+
 pub(super) fn serve(path: &Path) -> io::Result<()> {
-    let mut db = None;
+    let mut service = Service::new(path.to_owned());
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     loop {
@@ -285,9 +274,7 @@ pub(super) fn serve(path: &Path) -> io::Result<()> {
         if line.last() != Some(&b'\n') {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let reply = serde_json::from_slice(&line)
-            .map_err(|_| INVALID)
-            .and_then(|r| request(&mut db, path, r));
+        let reply = service.handle(&line);
         let encoded = match reply {
             Ok(data) => json!({"ok":data}),
             Err(code) => json!({"error":code}),
@@ -300,6 +287,22 @@ pub(super) fn serve(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn service_is_send_and_rejects_unbound_commands() {
+        fn assert_send<T: Send>() {}
+        assert_send::<Service>();
+        let mut service = Service::new(":memory:".into());
+        assert_eq!(service.binding(), None);
+        assert_eq!(
+            service.handle(br#"{"op":"space.list"}"#),
+            Err("ERR_SCOPE_INVALID")
+        );
+        assert_eq!(
+            service.handle(br#"{"op":"task_space_v1","owner":"x","create":true}"#),
+            Err(INVALID)
+        );
+        assert_eq!(service.binding(), None);
+    }
     #[test]
     fn rejects_foreign_fields_and_rebinding() {
         for s in [

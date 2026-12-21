@@ -10,6 +10,7 @@ import {clean} from "./board"
 import {ProjectTransition} from "./ProjectTransition"
 import {ProjectOutcomes,TaskOutcomes} from "./ProjectOutcomes"
 import {ProjectRules,UnitResults} from "./projectRules"
+import {LearningSheet,canLearn,type LearningScope} from "./projectLearning"
 import type {ReuseTarget} from "../outcomes"
 import {isActive} from "./writing"
 import {SettingsPage} from "./settings"
@@ -36,7 +37,8 @@ function knowledgeGoal(text:string) {
     /(?:提炼|提取|抽取|梳理|整理|拆分|拆成|归纳|总结|生成|沉淀).{0,40}知识(?:点|原子|卡片)?(?!库)|(?:加入|添加|导入|存入|收录|放入|放到|保存|写入|沉淀|归入|存到).{0,15}知识库|知识(?:点|原子)?(?:提炼|提取|入库)/.test(goal)
 }
 
-function Delivery({task,project,back,review,save,revise,source,changed,run,resume,open,reuse}:{
+function Delivery({task,project,back,review,save,revise,source,changed,run,resume,open,reuse,learn}:{
+  learn:(tab:LearningScope["tab"])=>void
   changed:(task:TaskDetail)=>Promise<void>;run:(fn:()=>Promise<void>)=>Promise<void>;resume:()=>void;open:(task:TaskRow)=>void
   source?:number;reuse:(target:ReuseTarget)=>Promise<void>
   task:TaskDetail;project:string;back:()=>void;review:(accept:boolean)=>void;save:()=>void;revise:(text:string,separate?:boolean)=>Promise<void>
@@ -72,6 +74,8 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
         </p>}
       {task.state==="completed"&&<div className="ct-decisions row">
         <strong className={"project-outcome "+(task.invalidated?"invalidated":task.outcome)}>{taskStatus(task)}</strong><span className="grow"/>
+        {canLearn(task)&&<><button className="ct-minor" onClick={()=>learn("memory")}>记忆与技能</button>
+          <button className="outline" onClick={()=>learn("learn")}><Sparkles size={15}/>提炼技能</button></>}
         {task.outcome==="pending"&&!!task.hash&&!task.paused&&<>
           <button className="outline" onClick={()=>review(false)}>不采用</button>
           <button className="primary" disabled={task.invalidated} onClick={()=>review(true)}><Check size={16}/>验收通过</button>
@@ -163,7 +167,8 @@ export function ProjectDesk({studio}:Props){
   const files=board?draft.ids.map(key=>item(key)?.name??"版本已失效"):draft.sources.map(f=>f.name)
   const rows=snapshot?taskRows(snapshot):[]
   const working=snapshot?.runs.find(isActive)
-  const modal=!!sheet
+  const [learning,setLearning]=useState<LearningScope>()
+  const modal=!!sheet||!!learning
   const go=(dest:typeof page)=>{
     navigate(dest);configure(undefined);show(undefined);fail("");tell("")
     if(dest==="tasks"&&page!=="detail"){filterBy("全部");byScope("all")}
@@ -265,12 +270,23 @@ export function ProjectDesk({studio}:Props){
   async function resume(key:string){
     const state=await api.list()
     setData(state)
-    const plan=state.plans.find(p=>p.id===key&&p.space===state.home)
-    if(!plan)throw Error("计划不可用，请在个人项目核对记录。")
+    const plan=state.plans.find(p=>p.id===key)
+    if(!plan)throw Error("计划不可用，请在任务中心核对记录。")
     if(plan.delivered){delivered(await api.detail({space:plan.space,id:plan.id}));return}
+    const selected=sessions.latest()
+    if(selected.space!==plan.space||selected.id!==plan.session)
+      await sessions.open({space:plan.space,id:plan.session})
     choose(plan.space);selectCanvas(undefined);viewPlan(key);go("plan")
   }
   const openPersonal=(surface:WorkSurface)=>run(async()=>{
+    const current=sessions.latest()
+    if((current.space||data?.home)!==id)throw Error("请先从左栏打开目标项目的会话。")
+    if(current.space&&!current.generation){
+      // An explicitly created session must be bound before opening a model.
+      // Never inherit the default project's authority for a new project.
+      sessions.change(current.space,current.draft)
+      await sessions.flush()
+    }
     setPersonal(true)
     try{
       const result=await desktop.openWork(surface)
@@ -296,7 +312,7 @@ export function ProjectDesk({studio}:Props){
     if(busy)return
     if(p==="home")start()
     else if(p==="tasks"){go("tasks");void run(async()=>{await refresh();await existing()})}
-    else if(p==="library")go("library")
+    else if(p==="library")void run(async()=>go("library"))
     else if(p==="settings")configure("main")
     else enter({page:p,board:canvas})
   }
@@ -347,7 +363,7 @@ export function ProjectDesk({studio}:Props){
     }
     if(d.model==="chatgpt"){
       if(names.length)return {note:"所选资料仅供本机使用。请切回本机处理，或移除附件后在 ChatGPT 任务页核对文字。"}
-      if(id!==data?.home||boardId!=null)return {note:"ChatGPT 使用个人项目的独立文字通道。当前任务和画布资料留在本机。"}
+      if(boardId!=null)return {note:"请先移除画布，再在当前会话中打开 ChatGPT。画布资料留在本机。"}
       return {note:"在主窗口打开 ChatGPT 后，请输入要发送的文字。当前草稿不会自动带入，发送前可核对模型和套餐用量。",remote:true}
     }
     if(!text)return {note:"请先输入目标。"}
@@ -360,7 +376,7 @@ export function ProjectDesk({studio}:Props){
     const repair=intent==="code"
     const specific=intent==="report"&&/查重|重复分组|资料检查|检查重复|摘要技能|逐份摘要/.test(text)
     const writing=!specific&&!repair&&intent==="write"
-    if((repair||writing)&&!/^(制作|排版|生成)?海报/.test(text))return {note:"模型生成请在个人项目新建 ChatGPT 协作任务，逐次核对发送内容。本机资料不会带入。"}
+    if((repair||writing)&&!/^(制作|排版|生成)?海报/.test(text))return {note:"可选择 ChatGPT 协作任务，逐次核对发送内容。本机资料不会带入。"}
     const action:LocalAction=repair?"review":writing?names.length?"report":"checklist":intent==="brief"?"report":intent
     const executor:Executor=/^(制作|排版|生成)?海报/.test(text)?"poster":repair?"repair":writing?"write":
       action==="report"&&/查重|重复分组|资料检查|检查重复/.test(text)?"inspect":
@@ -418,7 +434,24 @@ export function ProjectDesk({studio}:Props){
     selectCanvas(next)
     go("home")
   }
+  async function openLearning(tab:LearningScope["tab"],task?:TaskDetail,title?:string){
+    const space=task?.space??id
+    const current=sessions.latest()
+    if(task&&(current.space!==space||current.id!==task.session)){
+      await sessions.open({space,id:task.session})
+    }else if(!current.generation||title!==undefined){
+      sessions.change(space,title===undefined?current.draft:{...current.draft,goal:"",ticket:undefined})
+      await sessions.flush()
+    }
+    const selected=sessions.latest()
+    if(!selected.generation||selected.space!==space||selected.id!==(task?.session??thread.id))
+      throw Error("请先重新打开目标会话。")
+    setLearning({space,session:selected.id,project:projectName(space),tab,title,
+      task:task?{id:task.id,title:task.goal.slice(0,72)}:undefined})
+  }
   const send=(text:string,replace=false,separate=false)=>run(async()=>{
+    // Local slash commands never enter the goal, model routing or task history.
+    if(!replace&&/^\/learn(?:\s|$)/i.test(text.trim()))return openLearning("learn",undefined,text.trim().slice(6).trim())
     if(canvas!=null&&!board)throw Error("原画布暂不可用，请重新选择。")
     const next={...draft,sent:text.trim(),goal:replace?draft.goal:"",ticket:undefined}
     await sessions.record(id,next,route(next,canvas).note,replace,separate)
@@ -511,8 +544,10 @@ export function ProjectDesk({studio}:Props){
       const s=await loadBoard()
       chooseCanvas(s.boards[0]?.id)
     })} load={async()=>{if(canvasAllowed)try{await existing()}catch{fail("画布暂不可用。")}}}
-    project={project?.name??""} openProject={openSwitch} busy={busy} add={add} files={files}/>
+    project={project?.name??""} openProject={openSwitch} busy={busy} add={add} files={files} custom={()=>openPersonal("custom")}/>
     {project&&<div className="project-tools"><ProjectRules key={id} project={project}/><ProjectTransition project={project} command={api.transition}/>
+      <button className="ct-minor" title="查看本轮偏好、摘要和已加载的技能" onClick={()=>void run(()=>openLearning("memory"))}>
+        <Sparkles size={15}/>记忆与技能</button>
       <span className="grow"/>{board&&<label><input type="checkbox" checked={backfill} onChange={e=>setBackfill(e.target.checked)}/>交付后回填画布</label>}
       {!board&&<label><input type="checkbox" checked={messageOnly} onChange={e=>asMessage(e.target.checked)}/>仅交付消息</label>}
     </div>}
@@ -537,7 +572,7 @@ export function ProjectDesk({studio}:Props){
     ...saved.map(p=>({boards:[] as number[],detached:false,scope:"p/"+p.space,status:p.blocked?"执行受阻":"待执行",mode:p.action==="patch"||p.action==="review"?"coding":"work",created:Infinity,element:
       <button key={"plan/"+p.id} className="ct-line project-row project-plan-row" onClick={()=>run(()=>resume(p.id))}>
         <span className="ct-glyph"><Sparkles/></span><span className="ct-cut">{p.title}</span>
-        <small>个人项目 · {localLabels[p.action]}</small><span className="grow"/>{p.blocked?"执行受阻":"待执行"}<ChevronRight size={15}/></button>})),
+        <small>{projectName(p.space)} · {localLabels[p.action]}</small><span className="grow"/>{p.blocked?"执行受阻":"待执行"}<ChevronRight size={15}/></button>})),
     ...rows.map(r=>({boards:[r.board],detached:false,scope:"p/"+data?.home,status:r.status,mode:r.mode,created:r.created,element:<Line key={"b/"+r.key} row={r} boards={boards} open={openRow}/>}))
   ]
   const filtered=items.filter(t=>(filter==="全部"||filter===t.status||filter===t.mode)&&
@@ -625,16 +660,18 @@ export function ProjectDesk({studio}:Props){
               {taskPage.visible.map(i=>i.element)}
               {!filtered.length&&<div className="project-empty"><ClipboardCheck size={20}/>暂无符合条件的任务</div>}
             </div></section>}
-            {page==="plan"&&currentPlan&&<ProjectPlanView key={currentPlan.id} plan={currentPlan} busy={busy}
+            {page==="plan"&&currentPlan&&<ProjectPlanView key={currentPlan.id} plan={currentPlan} project={projectName(currentPlan.space)} busy={busy}
               back={()=>go("tasks")} run={run} refresh={refresh} delivered={delivered}
               revise={text=>void revisePlan(text).catch(()=>fail("修改未保存，请重新打开会话。"))}/>}
             {page==="detail"&&detail&&<Delivery task={detail} source={sourceIndex} project={projectName(detail.space)} review={review} save={save}
+              learn={tab=>void run(()=>openLearning(tab,detail))}
               changed={taskChanged} run={run} open={open} resume={()=>void resumeSession(detail.space,detail.session)}
               reuse={reuse} revise={reviseProject} back={()=>go("tasks")}/>}
           </div>}
       </main>
     </div>
     {notice&&<div className="toast" role="status">{notice}</div>}
+    {learning&&<LearningSheet scope={learning} close={()=>setLearning(undefined)}/>}
     {sheet==="name"&&<Sheet title="新建项目" close={close}>
       <form onSubmit={e=>{e.preventDefault();void create()}}>
         <input className="field" aria-label="项目名称" autoFocus maxLength={64} value={name} placeholder="项目名称" onChange={e=>rename(e.target.value)}/>

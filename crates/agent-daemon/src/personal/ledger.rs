@@ -8,7 +8,11 @@ use super::{
     tasks::{Home, Submission},
     Result,
 };
+use agent_kernel::model::Dispatch;
 use agent_proto::digest;
+use agent_proto::{
+    AuthMethod, BillingSource, DataScope, ModelBackend, Provider, RouteBinding, WorkspaceMode,
+};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 
@@ -24,6 +28,7 @@ fn storage(_: rusqlite::Error) -> &'static str {
 }
 
 pub(super) struct Scope {
+    pub project: Option<(String, String)>,
     pub owner: String,
     pub init: String,
     pub config: u64,
@@ -46,7 +51,32 @@ fn valid_alias(s: &str) -> bool {
         .is_some_and(|n| n.len() == 4 && n.bytes().all(|c| c.is_ascii_digit()))
 }
 
-fn request_digest(h: &Home<'_>, config: u64, c: &Claim<'_>) -> String {
+fn request_digest(h: &Home<'_>, config: u64, c: &Claim<'_>, permit: Option<&str>) -> String {
+    let base = original_digest(h, config, c, permit);
+    // Pre-cutover CTPA only had a single 64-hex session. Preserve its
+    // original commitment for already approved results.
+    if h.session.len() == 64 {
+        base
+    } else {
+        digest(&("session_v1", &h.session, base))
+    }
+}
+
+fn original_digest(h: &Home<'_>, config: u64, c: &Claim<'_>, permit: Option<&str>) -> String {
+    if let Some(permit) = permit {
+        return digest(&(
+            "api_project_v1",
+            h.owner,
+            &h.space,
+            config,
+            c.id,
+            c.account,
+            c.model,
+            c.instructions,
+            permit,
+            c.text,
+        ));
+    }
     let binding = digest(&json!([
         "personal_text_v1",
         "chatgpt_plan",
@@ -70,7 +100,8 @@ fn request_digest(h: &Home<'_>, config: u64, c: &Claim<'_>) -> String {
 
 fn version(db: &Connection) -> Result<i64> {
     db.query_row("SELECT user_version FROM pragma_user_version
-        WHERE user_version IN (4,5) AND (SELECT application_id FROM pragma_application_id)=1129599041",
+        WHERE (user_version IN (4,5) AND (SELECT application_id FROM pragma_application_id)=1129599041)
+            OR (user_version=6 AND (SELECT application_id FROM pragma_application_id)=0x4354534b)",
         [], |r| r.get(0)).map_err(storage)
 }
 
@@ -79,21 +110,84 @@ fn active(db: &Connection, h: &Home<'_>) -> Result<Option<String>> {
         params![h.owner,h.space], |r| r.get(0)).optional().map_err(storage)
 }
 
-pub(super) fn claim(db: &mut Connection, s: &Scope, c: &Claim<'_>) -> Result<bool> {
+#[cfg(test)]
+fn claim(db: &mut Connection, s: &Scope, c: &Claim<'_>) -> Result<bool> {
+    Ok(dispatch(db, s, c, None)?.is_some())
+}
+
+fn vendor(account: &str, instructions: &str, permit: Option<&str>) -> Result<Provider> {
+    match permit {
+        None if valid_alias(account) => Ok(Provider::OpenAi),
+        Some(p)
+            if p.len() == 64
+                && p.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                && super::provider_wire::endpoint(account) == Some(instructions) =>
+        {
+            match account {
+                "Claude" => Ok(Provider::Anthropic),
+                "Gemini" => Ok(Provider::Google),
+                "DeepSeek" => Ok(Provider::DeepSeek),
+                _ => Err(DENIED),
+            }
+        }
+        _ => Err(DENIED),
+    }
+}
+
+#[cfg(test)]
+pub(super) fn dispatch(
+    db: &mut Connection,
+    s: &Scope,
+    c: &Claim<'_>,
+    permit: Option<&str>,
+) -> Result<Option<Dispatch>> {
+    dispatch_bound(db, s, c, permit, permit)
+}
+
+// A ChatGPT project fence is independent of the optional API-key provider
+// credential route. Never turn a subscription into a paid API request.
+#[cfg(test)]
+pub(super) fn dispatch_bound(
+    db: &mut Connection,
+    s: &Scope,
+    c: &Claim<'_>,
+    permit: Option<&str>,
+    expected_project: Option<&str>,
+) -> Result<Option<Dispatch>> {
+    dispatch_checked(db, s, c, permit, expected_project, None)
+}
+
+pub(super) fn dispatch_checked(
+    db: &mut Connection,
+    s: &Scope,
+    c: &Claim<'_>,
+    permit: Option<&str>,
+    expected_project: Option<&str>,
+    preferences: Option<&[String]>,
+) -> Result<Option<Dispatch>> {
+    if preferences.is_some()
+        && (s.project.is_none() || c.team.is_some() || c.decision_for.is_some())
+    {
+        return Err(DENIED);
+    }
+    let provider = vendor(c.account, c.instructions, permit)?;
+    let input = c.text;
     if c.id.len() != 32
         || !c
             .id
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        || !valid_alias(c.account)
+        || (permit.is_some() && (c.team.is_some() || c.decision_for.is_some()))
         || c.text.trim().is_empty()
         || c.text.len() > 16 * 1024
         || c.text.contains('\0')
         || !(1..=128).contains(&c.model.len())
-        || !c
-            .model
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':'))
+        || !c.model.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'_' | b'-' | b'.' | b':')
+                || (permit.is_some() && b == b'/')
+        })
         || !(1..(1_i64 << 53) - 120_000).contains(&c.now_ms)
         || !(1..1_u64 << 53).contains(&s.config)
     {
@@ -111,13 +205,38 @@ pub(super) fn claim(db: &mut Connection, s: &Scope, c: &Claim<'_>) -> Result<boo
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;
-    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
+    let h = Home::for_scope(&tx, s)?;
+    if let Some((space, sid)) = &s.project {
+        use agent_storage::local_tasks::store::cloud;
+        let current = cloud::permit(&tx, &s.owner, space, sid)?;
+        if expected_project != Some(current.as_str())
+            || permit.is_some_and(|p| p != current)
+            || !cloud::allowed(&tx, &s.owner, space, sid, &current)?
+        {
+            return Err(DENIED);
+        }
+        // A preference can be revoked while the native review is open. Check
+        // the exact disclosed projection under the same write lock as claim.
+        if let Some(expected) = preferences {
+            let current =
+                agent_storage::local_tasks::store::memory::remote(&tx, &s.owner, space, sid)?;
+            if current.as_slice() != expected {
+                return Err(super::STALE);
+            }
+        }
+    } else if tx
+        .query_row("PRAGMA application_id", [], |r| r.get::<_, i64>(0))
+        .map_err(storage)?
+        == 0x4354534b
+    {
+        return Err(DENIED);
+    }
     if version(&tx)? == 4 {
         // No DDL at sign-in, startup or preview. This is part of the same
         // FULL-synchronous WAL commit as the root, reservation and receipt.
         tx.execute_batch(V5).map_err(storage)?;
     }
-    let binding = request_digest(&h, s.config, c);
+    let binding = request_digest(&h, s.config, c, permit);
     let prior:Option<(String,i64)>=tx.query_row(
         "SELECT request_digest,p.grant_revision FROM personal_inference JOIN personal_text p USING(owner_id,space_id,task_id)
         WHERE owner_id=?1 AND space_id=?2 AND task_id=?3",
@@ -128,7 +247,7 @@ pub(super) fn claim(db: &mut Connection, s: &Scope, c: &Claim<'_>) -> Result<boo
         } else if hash != binding {
             Err(CONFLICT)
         } else {
-            Ok(false)
+            Ok(None)
         };
     }
     if active(&tx, &h)?.is_some() {
@@ -138,6 +257,12 @@ pub(super) fn claim(db: &mut Connection, s: &Scope, c: &Claim<'_>) -> Result<boo
     let mut budget = json!({"version":"personal_text_v1","max_model_attempts":1,"attempts":{},
         "request_digest":binding,"account_label":c.account,"instructions":c.instructions,"enforcement":"local_guard","deadline_ms":deadline,
         "max_input_bytes":16384,"max_output_bytes":65536});
+    if let Some(p) = permit {
+        budget["project_permit"] = json!(p);
+        if s.project.is_some() {
+            budget["max_model_attempts"] = json!(6);
+        }
+    }
     if let Some(link) = c.team {
         let root = link["root"].as_str().ok_or(DENIED)?;
         let steps = team_steps(&tx, &h, root)?;
@@ -181,8 +306,28 @@ pub(super) fn claim(db: &mut Connection, s: &Scope, c: &Claim<'_>) -> Result<boo
     let scope = h.scope("local_only", record::source(&h, c.id));
     tx.execute("INSERT INTO personal_inference(owner_id,space_id,task_id,config_revision,request_digest,model,scope_json,created_at_ms)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![h.owner,h.space,c.id,s.config,binding,c.model,scope.to_string(),c.now_ms]).map_err(storage)?;
+    let (auth_method, billing_source) = if permit.is_some() {
+        (AuthMethod::ApiKey, BillingSource::ApiProject)
+    } else {
+        (AuthMethod::ChatGptOAuth, BillingSource::ChatGptPlan)
+    };
+    let route = RouteBinding {
+        mode: WorkspaceMode::Personal,
+        owner_id: h.owner.into(),
+        session_epoch: 1,
+        config_revision: s.config,
+        backend: ModelBackend::DirectApi,
+        endpoint_id: if permit.is_some() {
+            c.account.into()
+        } else {
+            "openai.responses".into()
+        },
+        provider,
+        auth_method,
+        billing_source,
+    };
     budget["attempts"][c.id] = json!({"status":"running","dispatch":"may_have_sent",
-        "purpose":"space_reasoning","channel":"chatgpt_plan","config_revision":s.config,
+        "purpose":"space_reasoning","channel":billing_source,"provider":provider,"auth_method":auth_method,"config_revision":s.config,
         "usage_pending":true,"usage":{"input":null,"output":null,"total":null,"cost_micros":null}});
     if tx
         .execute(
@@ -195,9 +340,26 @@ pub(super) fn claim(db: &mut Connection, s: &Scope, c: &Claim<'_>) -> Result<boo
     {
         return Err(CONFLICT);
     }
-    h.event(&tx,c.id,"personal.claimed",json!({"attempt_id":c.id,"config_revision":s.config,"purpose":"space_reasoning","usage_pending":true}))?;
+    let stored:String=tx.query_row("SELECT t.scope_json FROM tasks t JOIN personal_text p USING(owner_id,space_id,session_id,task_id)
+        JOIN messages m USING(owner_id,space_id,session_id,message_id)
+        WHERE t.owner_id=?1 AND t.space_id=?2 AND t.task_id=?3 AND t.state='running'
+        AND t.privacy_mode='sync_to_platform' AND m.privacy_mode=t.privacy_mode AND m.scope_json=t.scope_json
+        AND m.deleted_at_ms IS NULL AND m.revision=1 AND p.grant_revision=1 AND t.goal=?4
+        AND json_extract(m.body_json,'$.text')=t.goal",params![h.owner,h.space,c.id,c.text],|r|r.get(0)).map_err(storage)?;
+    let scope: DataScope = serde_json::from_str(&stored).map_err(|_| DENIED)?;
+    let ticket = Dispatch::authorize(
+        route,
+        &scope,
+        &h.space,
+        &digest(&json!([h.owner, c.id, "input"])),
+        c.model,
+        input,
+    )
+    .map_err(|_| DENIED)?;
+    h.event(&tx,c.id,"personal.claimed",json!({"attempt_id":c.id,"config_revision":s.config,"purpose":"space_reasoning","usage_pending":true,
+        "provider":provider,"billing_source":billing_source}))?;
     tx.commit().map_err(storage)?;
-    Ok(true)
+    Ok(Some(ticket))
 }
 
 struct Settlement<'a> {
@@ -209,6 +371,7 @@ struct Settlement<'a> {
     now_ms: i64,
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn finish(
     db: &mut Connection,
@@ -221,6 +384,34 @@ pub(super) fn finish(
     response_info: Option<&ResponseInfo>,
     now_ms: i64,
 ) -> Result<()> {
+    finish_bound(
+        db,
+        s,
+        id,
+        state,
+        answer,
+        error,
+        usage,
+        response_info,
+        now_ms,
+        None,
+    )
+    .map(|_| ())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_bound(
+    db: &mut Connection,
+    s: &Scope,
+    id: &str,
+    state: &str,
+    answer: Option<&str>,
+    error: Option<&str>,
+    usage: Usage,
+    response_info: Option<&ResponseInfo>,
+    now_ms: i64,
+    expected_project: Option<&str>,
+) -> Result<bool> {
     match (state, answer, error) {
         ("completed", Some(text), None)
             if !text.trim().is_empty() && text.len() <= 65536 && !text.contains('\0') => {}
@@ -229,6 +420,8 @@ pub(super) fn finish(
             None,
             Some(
                 "ERR_PLAN_LIMIT"
+                | "ERR_CUSTOM_HTTP"
+                | "ERR_CUSTOM_RESULT"
                 | "ERR_PLAN_UNAVAILABLE"
                 | "ERR_PLAN_TEMPORARY"
                 | "ERR_PLAN_CANCELLED"
@@ -270,22 +463,36 @@ pub(super) fn finish(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;
-    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
-    settle(
+    let h = Home::for_scope(&tx, s)?;
+    // A project may have been archived or revoked during network I/O. Keep
+    // the charged attempt and usage while discarding its untrusted answer.
+    let denied = state == "completed"
+        && s.project.as_ref().is_some_and(|(space, sid)| {
+            !expected_project.is_some_and(|p| {
+                agent_storage::local_tasks::store::cloud::allowed(&tx, &s.owner, space, sid, p)
+                    .unwrap_or(false)
+            })
+        });
+    let completed = settle(
         &tx,
         &h,
         s.config,
         id,
         Settlement {
-            state,
-            answer,
-            error,
+            state: if denied { "failed" } else { state },
+            answer: if denied { None } else { answer },
+            error: if denied {
+                Some("ERR_POLICY_CHANGED")
+            } else {
+                error
+            },
             usage,
             response_info,
             now_ms,
         },
     )?;
-    tx.commit().map_err(storage)
+    tx.commit().map_err(storage)?;
+    Ok(completed)
 }
 
 pub(super) fn recover(db: &mut Connection, s: &Scope) -> Result<()> {
@@ -295,7 +502,7 @@ pub(super) fn recover(db: &mut Connection, s: &Scope) -> Result<()> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;
-    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
+    let h = Home::for_scope(&tx, s)?;
     if let Some(id) = active(&tx, &h)? {
         settle(
             &tx,
@@ -321,7 +528,7 @@ fn settle(
     config: u64,
     id: &str,
     mut end: Settlement<'_>,
-) -> Result<()> {
+) -> Result<bool> {
     let (raw,scope,revision,grant,created):(String,String,u64,i64,i64)=tx.query_row(
         "SELECT t.budget_json,i.scope_json,i.config_revision,p.grant_revision,i.created_at_ms
         FROM personal_inference i JOIN personal_text p USING(owner_id,space_id,task_id)
@@ -350,9 +557,22 @@ fn settle(
         end.error = Some("ERR_PLAN_EXPIRED");
         end.answer = None;
     }
-    let usage = end.usage;
+    let mut usage = end.usage;
+    if budget.get("project_permit").is_some() && version(tx)? == 6 {
+        if let Some(total) =
+            agent_storage::local_tasks::store::calls::close(tx, h.owner, &h.space, id)?
+        {
+            usage.input = total["input"].as_u64();
+            usage.output = total["output"].as_u64();
+            usage.total = total["total"].as_u64();
+            budget["attempts"][id]["rounds"] = total["rounds"].clone();
+        }
+    }
     let attempt = &mut budget["attempts"][id];
     attempt["status"] = json!(end.state);
+    if attempt["channel"] == "api_project" {
+        attempt["usage_pending"] = json!(usage.total.is_none());
+    }
     if let Some(info) = end.response_info {
         attempt["response_info"] = json!(info);
     }
@@ -389,8 +609,9 @@ fn settle(
         id,
         "personal.settled",
         json!({"attempt_id":id,"status":end.state,"error":end.error,
-        "usage_pending":true,"tokens_known":usage.total.is_some()}),
-    )
+        "usage_pending":budget["attempts"][id]["usage_pending"],"tokens_known":usage.total.is_some()}),
+    )?;
+    Ok(end.state == "completed")
 }
 
 fn team_steps(db: &Connection, h: &Home<'_>, root: &str) -> Result<Vec<Value>> {
@@ -407,25 +628,31 @@ fn team_steps(db: &Connection, h: &Home<'_>, root: &str) -> Result<Vec<Value>> {
 
 pub(super) fn team_log(db: &mut Connection, s: &Scope, root: &str) -> Result<Vec<Value>> {
     let tx = db.transaction().map_err(storage)?;
-    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
+    let h = Home::for_scope(&tx, s)?;
     team_steps(&tx, &h, root)
 }
 
 pub(super) fn history(db: &mut Connection, s: &Scope) -> Result<Vec<Value>> {
+    history_for(db, s, false)
+}
+pub(super) fn history_for(db: &mut Connection, s: &Scope, api: bool) -> Result<Vec<Value>> {
     if version(db)? == 4 {
         return Ok(Vec::new());
     }
     let tx = db.transaction().map_err(storage)?;
-    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
+    let h = Home::for_scope(&tx, s)?;
     // Local owner history remains accessible after disconnect. A revoked
     // source, conversely, is no longer readable even from its projection.
     let mut stmt=tx.prepare(
         "SELECT i.task_id FROM personal_inference i JOIN personal_text p USING(owner_id,space_id,task_id)
          JOIN tasks t USING(owner_id,space_id,task_id)
-         WHERE i.owner_id=?1 AND i.space_id=?2 AND p.grant_revision=1 AND json_type(t.budget_json,'$.decision_for') IS NULL
+         WHERE i.owner_id=?1 AND i.space_id=?2 AND p.session_id=?3 AND p.grant_revision=1 AND json_type(t.budget_json,'$.decision_for') IS NULL
+         AND (json_type(t.budget_json,'$.project_permit') IS NOT NULL)=?4
          AND (json_type(t.budget_json,'$.team') IS NULL OR json_extract(t.budget_json,'$.team.root')=i.task_id)
          ORDER BY i.created_at_ms DESC,i.rowid DESC LIMIT 8").map_err(storage)?;
-    let mut rows = stmt.query(params![h.owner, h.space]).map_err(storage)?;
+    let mut rows = stmt
+        .query(params![h.owner, h.space, h.session, api])
+        .map_err(storage)?;
     let mut out = Vec::new();
     let mut size = 2;
     while let Some(r) = rows.next().map_err(storage)? {
@@ -447,10 +674,10 @@ pub(super) fn history(db: &mut Connection, s: &Scope) -> Result<Vec<Value>> {
 /// reconnecting. Never release the personal owner, session or account label.
 pub(super) fn project_copy(db: &mut Connection, s: &Scope, id: &str) -> Result<Value> {
     let tx = db.transaction().map_err(storage)?;
-    if version(&tx)? != 5 {
+    if version(&tx)? < 5 {
         return Err(DENIED);
     }
-    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
+    let h = Home::for_scope(&tx, s)?;
     let row = accepted(&tx, &h, id)?;
     let origin = project_origin(&h, id);
     Ok(json!({"origin":origin,"text":row["text"],"answer":row["answer"]}))
@@ -464,6 +691,7 @@ fn accepted(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Value> {
     let record = record::read(tx, h, id)?;
     let row = record.entry;
     if record.decision
+        || !valid_alias(row["account"].as_str().ok_or(DENIED)?)
         || row["team"].is_object()
         || row["status"] != "completed"
         || row["outcome"] != "accepted"
@@ -475,14 +703,13 @@ fn accepted(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Value> {
             "SELECT EXISTS(SELECT 1 FROM tasks t JOIN personal_text p
                USING(owner_id,space_id,task_id,session_id)
              WHERE t.owner_id=?1 AND t.space_id=?2 AND t.task_id=?3
-               AND p.projection_version=1 AND p.session_id=(
-                 SELECT session_id FROM personal_home WHERE owner_id=?1 AND space_id=?2)
+               AND p.projection_version=1 AND p.session_id=?5
                AND t.acceptance_revision=1 AND t.evaluation_revision=1
                AND json_extract(t.evaluation_json,'$.task_id')=?3
                AND json_extract(t.evaluation_json,'$.outcome')='accepted'
                AND json_extract(t.evaluation_json,'$.checks[0].passed')=1
                AND json_extract(t.evaluation_json,'$.evidence_digest')=?4)",
-            params![h.owner, h.space, id, digest(&record.evidence)],
+            params![h.owner, h.space, id, digest(&record.evidence), h.session],
             |r| r.get(0),
         )
         .map_err(storage)?;
@@ -503,16 +730,16 @@ pub(super) fn loop_source(
     model: &str,
 ) -> Result<Value> {
     let tx = db.transaction().map_err(storage)?;
-    if version(&tx)? != 5 {
+    if version(&tx)? < 5 {
         return Err(DENIED);
     }
-    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
+    let h = Home::for_scope(&tx, s)?;
     let mut stmt = tx.prepare(
         "SELECT t.task_id FROM tasks t JOIN personal_inference i USING(owner_id,space_id,task_id)
-         WHERE t.owner_id=?1 AND t.space_id=?2 AND t.outcome='accepted' AND i.model=?3
+         WHERE t.owner_id=?1 AND t.space_id=?2 AND t.outcome='accepted' AND i.model=?3 AND t.session_id=?4
          ORDER BY i.created_at_ms DESC").map_err(storage)?;
     let mut rows = stmt
-        .query(params![h.owner, h.space, model])
+        .query(params![h.owner, h.space, model, h.session])
         .map_err(storage)?;
     while let Some(r) = rows.next().map_err(storage)? {
         let id: String = r.get(0).map_err(storage)?;
@@ -530,7 +757,7 @@ pub(super) fn loop_source(
 }
 
 pub(super) fn check_decision(db: &mut Connection, s: &Scope, id: &str, word: &str) -> Result<()> {
-    let h = Home::from_profile(db, &s.owner, &s.init)?;
+    let h = Home::for_scope(db, s)?;
     let record = record::read(db, &h, id)?;
     if !record.decision || record.entry["status"] != "completed" || record.entry["answer"] != word {
         return Err(DENIED);
@@ -542,8 +769,8 @@ pub(super) fn review(db: &mut Connection, s: &Scope, id: &str, accept: bool) -> 
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;
-    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
-    if version(&tx)? != 5 {
+    let h = Home::for_scope(&tx, s)?;
+    if version(&tx)? < 5 {
         return Err(DENIED);
     }
     let root = record::read(&tx, &h, id)?.entry;
@@ -583,6 +810,11 @@ pub(super) fn review(db: &mut Connection, s: &Scope, id: &str, accept: bool) -> 
         evaluation_revision=1,revision=revision+1
         WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND state='needs_review' AND outcome='pending'",
         params![h.owner,h.space,id,decision,evaluation.to_string()]).map_err(storage)?!=1{return Err(CONFLICT);}
+    if s.project.is_some() {
+        agent_storage::local_tasks::store::memory::record_review(
+            &tx, h.owner, &h.space, &h.session, id,
+        )?;
+    }
     h.event(
         &tx,
         id,

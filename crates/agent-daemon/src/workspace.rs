@@ -1,12 +1,12 @@
 use crate::chief::{Chief, TaskKind};
 use agent_kernel::studio::{
     modes::produce_mode,
-    plugins::{catalog, dispatch},
+    plugins::{catalog, dispatch, Catalog},
     samples,
 };
 use agent_proto::workspace::Command;
 use agent_proto::{Error, Result};
-use agent_storage::studio::Studio;
+use agent_storage::studio::{content, Studio};
 use serde_json::json;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
@@ -69,11 +69,7 @@ fn legacy_submission(cmd: &Command) -> bool {
 
 /// Only the launching main process owns the pipes. No ports, browser tokens or shell.
 pub fn serve(path: &Path) -> Result<()> {
-    let mut db = Studio::open(path, samples())?;
-    db.recover_chief()?;
-    let mut chief = Chief::new(path, db.model_source()?)?;
-    // Missing or unsupported optional resources must not lock the user out of local history.
-    let registry = catalog().ok();
+    let mut service = Service::open(path)?;
     let mut stdout = io::stdout().lock();
     let mut input = io::stdin().lock();
     loop {
@@ -91,12 +87,45 @@ pub fn serve(path: &Path) -> Result<()> {
         if line.last() != Some(&b'\n') {
             return Err(Error::Invalid);
         }
+        let reply = service.handle(&line);
+        writeln!(stdout, "{reply}").map_err(|_| Error::Invalid)?;
+        stdout.flush().map_err(|_| Error::Invalid)?;
+    }
+    Ok(())
+}
+
+pub(crate) struct Service {
+    db: Studio,
+    chief: Chief,
+    registry: Option<&'static Catalog>,
+}
+
+impl Service {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
+        let (mut db, active) = content::open(path, samples())?;
+        db.recover_chief()?;
+        let chief = Chief::new(&active, db.model_source()?)?;
+        // Missing optional tools never lock users out of their history.
+        Ok(Self {
+            db,
+            chief,
+            registry: catalog().ok(),
+        })
+    }
+
+    pub(crate) fn handle(&mut self, line: &[u8]) -> serde_json::Value {
+        let Self {
+            db,
+            chief,
+            registry,
+        } = self;
+        let registry = *registry;
         let mut mode_request = false;
         let mut code_request = false;
         let mut project_request = false;
         let mut index_request = false;
         let mut knowledge_request = false;
-        let reply = match serde_json::from_slice(&line)
+        match serde_json::from_slice(line)
             .map_err(|_| Error::Invalid)
             .and_then(|cmd| {
                 if legacy_submission(&cmd) {
@@ -107,7 +136,7 @@ pub fn serve(path: &Path) -> Result<()> {
                 if matches!(cmd, Command::ProjectCapabilities) {
                     return Ok(json!({"capabilities": [], "blocker": "ERR_SANDBOX_UNAVAILABLE"}));
                 }
-                chief.reap(&mut db)?;
+                chief.reap(db)?;
                 if matches!(
                     cmd,
                     Command::LibraryList { .. }
@@ -161,35 +190,35 @@ pub fn serve(path: &Path) -> Result<()> {
                         query,
                     } => {
                         return match registry {
-                            Some(r) => r.search(&db, board, task_mode, &query),
+                            Some(r) => r.search(db, board, task_mode, &query),
                             None => Ok(json!([])),
                         }
                     }
                     Command::ToolDescribe { binding } => {
-                        return registry.ok_or(Error::Denied)?.describe(&db, &binding)
+                        return registry.ok_or(Error::Denied)?.describe(db, &binding)
                     }
                     Command::WorkInspectGroups { binding, inputs } => {
                         return registry
                             .ok_or(Error::Denied)?
-                            .inspect_groups(&mut db, &binding, &inputs);
+                            .inspect_groups(db, &binding, &inputs);
                     }
                     Command::ModelSelect { source } => {
-                        chief.model_select(&mut db, source)?;
+                        chief.model_select(db, source)?;
                         Command::State
                     }
                     Command::ChiefStart { task } => {
-                        chief.start(&mut db, task, TaskKind::Writing)?;
+                        chief.start(db, task, TaskKind::Writing)?;
                         Command::State
                     }
                     Command::CodeStart { task } => {
                         code_request = true;
-                        chief.start(&mut db, task, TaskKind::Line)?;
+                        chief.start(db, task, TaskKind::Line)?;
                         Command::State
                     }
                     Command::ProjectStart { task, targets } => {
                         code_request = true;
                         project_request = true;
-                        chief.start(&mut db, task, TaskKind::Project(targets))?;
+                        chief.start(db, task, TaskKind::Project(targets))?;
                         Command::State
                     }
                     Command::ChiefHold { key, paused } => {
@@ -197,7 +226,7 @@ pub fn serve(path: &Path) -> Result<()> {
                         Command::State
                     }
                     Command::ChiefCancel { key } => {
-                        chief.cancel(&mut db, &key)?;
+                        chief.cancel(db, &key)?;
                         Command::State
                     }
                     other => other,
@@ -210,13 +239,13 @@ pub fn serve(path: &Path) -> Result<()> {
                         mode_request = true;
                         db.apply_mode(request, produce_mode)?
                     }
-                    _ => dispatch(&mut db, request, registry)?,
+                    _ => dispatch(db, request, registry)?,
                 };
                 if value.get("runs").is_some() {
                     value["modelsReady"] = json!(chief.available());
                     value["modelPack"] = chief.model_status();
                     value["plugins"] = if let Some(r) = registry {
-                        r.registry(&db)?
+                        r.registry(db)?
                     } else {
                         value["inspect"] = json!(false);
                         json!({"items":[], "revision":"empty"})
@@ -252,9 +281,6 @@ pub fn serve(path: &Path) -> Result<()> {
                 Error::Storage(_)=>"无法保存或读取资料，请检查可用空间及版本。",
                 _=>"请检查文件格式、大小、选区或标题。"
             }}),
-        };
-        writeln!(stdout, "{reply}").map_err(|_| Error::Invalid)?;
-        stdout.flush().map_err(|_| Error::Invalid)?;
+        }
     }
-    Ok(())
 }

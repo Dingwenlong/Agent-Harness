@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/agent-proto", "crates/agent-storage", "crates/agent-kernel", "crates/agent-daemon"]
+members = ["crates/agent-proto", "crates/agent-local-tools", "crates/agent-storage", "crates/agent-kernel", "crates/agent-daemon"]
 
 [workspace.package]
 edition = "2021"
@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 agent-proto = { path = "crates/agent-proto" }
+agent-local-tools = { path = "crates/agent-local-tools" }
 agent-storage = { path = "crates/agent-storage" }
 agent-kernel = { path = "crates/agent-kernel" }
 serde = { version = "1", features = ["derive"] }

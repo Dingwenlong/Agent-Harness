@@ -1,5 +1,6 @@
 //! A private, offline workspace. The renderer never supplies a filesystem path.
 mod chief;
+pub mod content;
 mod documents;
 mod index;
 mod knowledge;
@@ -191,7 +192,10 @@ fn snapshot(c: &Connection) -> Result<Value> {
 
 impl Studio {
     pub fn open(path: &Path, samples: Vec<(Product, f64, f64)>) -> Result<Self> {
-        let mut c = Connection::open(path).map_err(db)?;
+        Self::initialize(Connection::open(path).map_err(db)?, samples)
+    }
+
+    fn initialize(mut c: Connection, samples: Vec<(Product, f64, f64)>) -> Result<Self> {
         c.execute_batch(
             "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL;",
         )

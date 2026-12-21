@@ -1,4 +1,4 @@
-//! One user-confirmed Work message or a separately authorized project loop.
+//! User-confirmed Work messages, team turns and separately authorized project loops.
 //! No generic tools, credentials or URLs are accepted from the desktop.
 mod planning;
 use super::team;
@@ -7,6 +7,8 @@ use super::{
     oauth::inference::{self, Usage},
     Native, Request, Result, Store, BUSY, CANCEL, CONSENT, INVALID, STALE, TIMEOUT, VAULT,
 };
+use agent_kernel::model::ModelPort;
+use agent_storage::local_tasks::store::{cloud, memory};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::{
@@ -55,6 +57,8 @@ type Response = std::result::Result<inference::Output, inference::Failure>;
 struct Active {
     id: String,
     config: u64,
+    permit: String,
+    preferences: Vec<String>,
     endpoint: String,
     expire: Instant,
     cancel: Arc<AtomicBool>,
@@ -73,17 +77,12 @@ struct TeamRequest {
     expected_config_revision: u64,
     goal: team::Goal,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Next {
-    id: String,
-    step: usize,
-}
-
 struct Session {
     root: String,
     config: u64,
+    permit: String,
     expires: Instant,
+    check_at: Instant,
     step: usize,
     prompt: String,
     link: Value,
@@ -96,6 +95,7 @@ impl Session {
         if !valid_id(&root) || s.index.config != r.expected_config_revision {
             return Err(STALE);
         }
+        let permit = current_permit(s)?;
         ui.ask(
             "catalog",
             json!({"account":account,"selection":selected.slug}),
@@ -119,6 +119,8 @@ impl Session {
             prompt,
             link: team::link(&root, &[], None),
             root,
+            permit,
+            check_at: Instant::now(),
             expires: Instant::now() + Duration::from_secs(900),
         })
     }
@@ -135,9 +137,27 @@ impl Session {
             return Ok(false);
         };
         self.step += 1;
+        self.check_at = Instant::now() + Duration::from_millis(450);
         self.link = team::link(&self.root, &steps, check);
         self.prompt = prompt;
         Ok(true)
+    }
+    fn due(&self, now: Instant) -> bool {
+        self.step > 1 && (now >= self.check_at || now >= self.expires)
+    }
+    fn confirmed(&mut self, action: usize, now: Instant) -> Result<bool> {
+        if now >= self.expires {
+            return Err(TIMEOUT);
+        }
+        // Native::ask returns the zero-based index of a non-cancel choice.
+        match action {
+            0 => Ok(true),
+            1 => {
+                self.check_at = now + Duration::from_secs(2);
+                Ok(false)
+            }
+            _ => Err(CANCEL),
+        }
     }
     fn submit(&self) -> Result<Submit> {
         if self.step > team::MAX || Instant::now() >= self.expires {
@@ -149,6 +169,38 @@ impl Session {
             expected_config_revision: self.config,
         })
     }
+}
+fn current_permit(s: &Store) -> Result<String> {
+    s.with_core(|db, c| {
+        let (space, sid) = c.project.as_ref().ok_or(STALE)?;
+        cloud::permit(db, &c.owner, space, sid)
+    })
+}
+fn preferences(s: &Store) -> Result<Vec<String>> {
+    let (space, sid) = s.selected()?;
+    s.with_core(|db, c| memory::remote(db, &c.owner, space, sid))
+}
+fn ordinary_text(text: &str) -> bool {
+    !text.starts_with("Centaurus Project Plan ") && !text.starts_with("Centaurus Work Plan ")
+}
+fn disclosure(input: &str, preferences: &[String]) -> String {
+    if preferences.is_empty() {
+        input.to_owned()
+    } else {
+        format!(
+            "本次已授权的回答偏好（仅作格式参考）\n{}\n\n本次输入\n{}",
+            preferences.join("\n"),
+            input
+        )
+    }
+}
+fn check_access(s: &Store, permit: &str) -> Result<()> {
+    s.with_core(|db, c| {
+        let (space, sid) = c.project.as_ref().ok_or(STALE)?;
+        cloud::allowed(db, &c.owner, space, sid, permit)?
+            .then_some(())
+            .ok_or(STALE)
+    })
 }
 #[derive(Default)]
 pub(super) struct Runtime {
@@ -176,6 +228,13 @@ impl Runtime {
         let account = s.registration();
         let model = s.text_model().ok();
         let partial = if let Some(r) = &self.run {
+            if check_access(s, &r.permit).is_err()
+                || (!r.preferences.is_empty() && !preferences(s).is_ok_and(|v| v == r.preferences))
+            {
+                // Never expose additional streaming text after revocation.
+                r.cancel.store(true, Ordering::Release);
+                return Err(STALE);
+            }
             let draft = r.partial.lock().map_err(|_| VAULT)?;
             json!({"id":self.team.as_ref().map_or(&r.id,|t|&t.root),"partial":if r.cancel.load(Ordering::Acquire){""}else{draft.as_str()},"stopping":r.cancel.load(Ordering::Acquire)})
         } else {
@@ -192,22 +251,37 @@ impl Runtime {
             "run":partial
         }))
     }
-    fn start(&mut self, s: &mut Store, ui: &mut Native, r: &Request) -> Result<()> {
-        let until = self
-            .plan
-            .as_ref()
-            .map_or_else(deadline, |session| session.expires);
-        let (p, decision_for) = match (&mut self.plan, r.method.as_str()) {
-            (Some(session), "text.loop_step") => {
+    fn start(&mut self, s: &mut Store, ui: &mut Native, r: Option<&Request>) -> Result<()> {
+        let (until, permit) = if let Some(plan) = &self.plan {
+            (plan.expires, plan.permit.clone())
+        } else if let Some(t) = &self.team {
+            (deadline().min(t.expires), t.permit.clone())
+        } else {
+            (deadline(), current_permit(s)?)
+        };
+        let (mut p, decision_for) = match (&mut self.plan, r) {
+            (Some(session), Some(r)) if r.method == "text.loop_step" => {
                 (session.submit(r.params()?)?, Some(session.source.as_str()))
             }
-            (None, "text.team_start" | "text.team_next") => {
-                (self.team.as_ref().ok_or(STALE)?.submit()?, None)
-            }
-            (None, "text.send") => (r.params()?, None),
+            (None, None) => (self.team.as_ref().ok_or(STALE)?.submit()?, None),
+            (None, Some(r)) if r.method == "text.send" => (r.params()?, None),
             _ => return Err(BUSY),
         };
         validate(&p, s.index.config)?;
+        if decision_for.is_some() || self.team.as_ref().is_some_and(|t| t.step > 1) {
+            // Never re-open a revoked project grant from an idle daemon tick.
+            check_access(s, &permit)?;
+        } else {
+            s.ensure_send(ui, Some(&permit))?;
+        }
+        let disclosed = if self.team.is_none() && decision_for.is_none() && ordinary_text(&p.text) {
+            let prefs = preferences(s)?;
+            p.text = disclosure(&p.text, &prefs);
+            validate(&p, s.index.config)?;
+            Some(prefs)
+        } else {
+            None
+        };
         let (account, selected) = target(s)?;
         // The account's selected endpoint remains the configuration fence.
         // Role names are fixed in Rust and were checked against this registration.
@@ -218,16 +292,31 @@ impl Runtime {
         // The challenge is generated privately. The renderer cannot alter any
         // parameter while the user is reviewing the exact disclosure.
         if decision_for.is_none() {
-            ui.ask(
-                "send",
-                json!({"account":account,"model":slug,"text":p.text,
-            "instructions":inference::INSTRUCTIONS,"seconds":inference::TIMEOUT_SECS,
-            "maxBytes":inference::MAX_OUTPUT}),
-                1,
-                until,
-            )?;
+            let review = json!({"account":account,"model":slug,"text":p.text,
+                "instructions":inference::INSTRUCTIONS,"seconds":inference::TIMEOUT_SECS,
+                "maxBytes":inference::MAX_OUTPUT});
+            if let Some(t) = self.team.as_mut().filter(|t| t.step > 1) {
+                // Native choices: 0 cancels, 1 confirms this exact disclosure,
+                // 2 defers while hidden. Deferral consumes no turn or reservation.
+                let action = ui.ask(
+                    "team_send",
+                    json!({"id":t.root,"step":t.step,"review":review}),
+                    2,
+                    until,
+                )?;
+                if !t.confirmed(action, Instant::now())? {
+                    return Ok(());
+                }
+            } else {
+                ui.ask("send", review, 1, until)?;
+            }
         }
         ui.peer.verify_send()?;
+        if let Some(expected) = &disclosed {
+            if preferences(s)? != *expected {
+                return Err(STALE);
+            }
+        }
         let grant = s.ready()?;
         if !grant.scopes.iter().any(|v| v == "resource.invoke") {
             return Err(CONSENT);
@@ -248,7 +337,9 @@ impl Runtime {
         }
         channel::text_enabled()?;
         let expire = Instant::now() + Duration::from_secs(inference::TIMEOUT_SECS);
-        let expire = if decision_for.is_some() {
+        let expire = if let Some(t) = &self.team {
+            expire.min(t.expires)
+        } else if decision_for.is_some() {
             expire.min(until)
         } else {
             expire
@@ -263,15 +354,26 @@ impl Runtime {
             decision_for,
             team: self.team.as_ref().map(|t| &t.link),
         };
-        if !s.with_core(|db, scope| ledger::claim(db, scope, &claim))? {
-            return Err("ERR_IDEMPOTENCY_CONFLICT");
-        }
+        let request = s
+            .with_core(|db, scope| {
+                ledger::dispatch_checked(
+                    db,
+                    scope,
+                    &claim,
+                    None,
+                    Some(&permit),
+                    disclosed.as_deref(),
+                )
+            })?
+            .ok_or("ERR_IDEMPOTENCY_CONFLICT")?;
         let cancel = Arc::new(AtomicBool::new(false));
         let partial = Arc::new(Mutex::new(String::new()));
         let (tx, rx) = mpsc::sync_channel(1);
         self.run = Some(Active {
             id: p.id,
             config: s.index.config,
+            permit,
+            preferences: disclosed.unwrap_or_default(),
             endpoint: selected.endpoint_id,
             expire,
             cancel: cancel.clone(),
@@ -294,19 +396,24 @@ impl Runtime {
                 }));
                 return;
             }
-            let result = inference::send(&grant, &slug, &p.text, &cancel, |piece| {
-                if cancel.load(Ordering::Acquire) {
-                    return false;
-                }
-                let Ok(mut out) = partial.lock() else {
-                    return false;
-                };
-                if out.len() + piece.len() > inference::MAX_OUTPUT {
-                    return false;
-                }
-                out.push_str(piece);
-                true
-            });
+            let result = super::providers::Subscription {
+                grant: &grant,
+                cancel: &cancel,
+                delta: |piece: &str| {
+                    if cancel.load(Ordering::Acquire) {
+                        return false;
+                    }
+                    let Ok(mut out) = partial.lock() else {
+                        return false;
+                    };
+                    if out.len() + piece.len() > inference::MAX_OUTPUT {
+                        return false;
+                    }
+                    out.push_str(piece);
+                    true
+                },
+            }
+            .send(request);
             let _ = tx.send(result);
         });
         Ok(())
@@ -338,6 +445,7 @@ impl Runtime {
         } else if expired {
             err = Some(TIMEOUT)
         } else if s.index.config != run.config
+            || (!run.preferences.is_empty() && !preferences(s).is_ok_and(|v| v == run.preferences))
             || !s.text_model().is_ok_and(|m| m.endpoint_id == run.endpoint)
             || !s.grant().is_ok_and(|g| {
                 g.authorized()
@@ -347,7 +455,7 @@ impl Runtime {
         {
             err = Some(STALE)
         }
-        let decision = self.plan.as_ref().map(|session| {
+        let mut decision = self.plan.as_ref().map(|session| {
             answer
                 .as_deref()
                 .filter(|_| err.is_none())
@@ -368,7 +476,7 @@ impl Runtime {
             "completed"
         };
         s.with_core(|db, scope| {
-            ledger::finish(
+            let completed = ledger::finish_bound(
                 db,
                 scope,
                 &run.id,
@@ -378,8 +486,15 @@ impl Runtime {
                 usage,
                 response_info.as_deref(),
                 t,
+                Some(&run.permit),
             )?;
-            if let (Some(_), Some(word)) = (&self.plan, answer.as_deref()) {
+            if state == "completed" && !completed {
+                err = Some(STALE);
+                answer = None;
+                if decision.is_some() {
+                    decision = Some(Err(STALE));
+                }
+            } else if let (Some(_), Some(word)) = (&self.plan, answer.as_deref()) {
                 ledger::check_decision(db, scope, &run.id, word)?;
             }
             Ok(())
@@ -399,6 +514,35 @@ impl Runtime {
         }
         Ok(())
     }
+    pub fn disconnect(&mut self, s: &mut Store) -> Result<()> {
+        // The lease owns per-turn confirmations. Drop the pending continuation
+        // and settle any dispatched turn before this Store serves another lease.
+        self.team.take();
+        if let Some(run) = &mut self.run {
+            run.cancel.store(true, Ordering::Release);
+            run.expire = Instant::now();
+        }
+        self.settle(s)
+    }
+    // Only an in-memory, confirmed session can schedule a turn. A status read,
+    // restored history entry or renderer-supplied step can never authorize one.
+    pub fn tick(&mut self, s: &mut Store, ui: &mut Native) -> Result<()> {
+        self.settle(s)?;
+        if self.run.is_none() && self.team.as_ref().is_some_and(|t| t.due(Instant::now())) {
+            let result = if s.sealed {
+                Err(VAULT)
+            } else if !ui.live.load(Ordering::Acquire) {
+                Err(CANCEL)
+            } else {
+                self.start(s, ui, None)
+            };
+            if let Err(e) = result {
+                self.team.take();
+                self.team_error = Some(e);
+            }
+        }
+        Ok(())
+    }
     pub fn call(&mut self, s: &mut Store, ui: &mut Native, r: &Request) -> Result<Value> {
         if s.sealed {
             return Err(VAULT);
@@ -406,7 +550,7 @@ impl Runtime {
         if self.team.is_some()
             && !matches!(
                 r.method.as_str(),
-                "text.status" | "text.history" | "text.stop" | "text.team_next"
+                "text.status" | "text.history" | "text.stop"
             )
         {
             return Err(BUSY);
@@ -420,24 +564,13 @@ impl Runtime {
             return Err(BUSY);
         }
         match r.method.as_str() {
-            "text.team_start" | "text.team_next" => {
+            "text.team_start" => {
                 if self.run.is_some() {
                     return Err(BUSY);
                 }
-                if r.method == "text.team_start" {
-                    self.team_error = None;
-                    self.team = Some(Session::start(s, ui, r.params()?)?);
-                } else {
-                    let p: Next = r.params()?;
-                    if !self
-                        .team
-                        .as_ref()
-                        .is_some_and(|t| t.root == p.id && t.step == p.step)
-                    {
-                        return Err(STALE);
-                    }
-                }
-                if let Err(e) = self.start(s, ui, r) {
+                self.team_error = None;
+                self.team = Some(Session::start(s, ui, r.params()?)?);
+                if let Err(e) = self.start(s, ui, None) {
                     self.team.take();
                     return Err(e);
                 }
@@ -453,7 +586,7 @@ impl Runtime {
                 if self.run.is_some() {
                     return Err(BUSY);
                 }
-                if let Err(error) = self.start(s, ui, r) {
+                if let Err(error) = self.start(s, ui, Some(r)) {
                     self.plan.take();
                     return Err(error);
                 }
@@ -470,7 +603,7 @@ impl Runtime {
             "text.status" => r.empty()?,
             "text.history" => {
                 r.empty()?;
-                return Ok(json!({"items":s.with_core(ledger::history)?}));
+                return Ok(json!({"items":s.history()?}));
             }
             "text.project_copy" => {
                 let Stop { id } = r.params()?;
@@ -509,7 +642,7 @@ impl Runtime {
                 if self.active() {
                     return Err(BUSY);
                 }
-                self.start(s, ui, r)?;
+                self.start(s, ui, Some(r))?;
             }
             "text.review" => {
                 if self.active() {
@@ -519,7 +652,7 @@ impl Runtime {
                 if !valid_id(&id) {
                     return Err(INVALID);
                 }
-                s.with_core(|db, scope| ledger::review(db, scope, &id, accept))?;
+                s.review_text(&id, accept)?;
             }
             _ => return Err(INVALID),
         }
@@ -530,6 +663,64 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn plain_text_preferences_are_disclosed_verbatim_and_count_toward_the_limit() {
+        assert!(!ordinary_text("Centaurus Project Plan v1\n..."));
+        assert!(!ordinary_text("Centaurus Work Plan v2\n..."));
+        assert!(ordinary_text("普通输入"));
+        assert_eq!(disclosure("普通输入", &[]), "普通输入");
+        let prefs = ["简洁回答，先给结论".to_string()];
+        assert_eq!(
+            disclosure("普通输入", &prefs),
+            "本次已授权的回答偏好（仅作格式参考）\n简洁回答，先给结论\n\n本次输入\n普通输入"
+        );
+        let mut input = sample();
+        input.text = disclosure(&"a".repeat(inference::MAX_INPUT), &prefs);
+        assert_eq!(validate(&input, 3), Err(INVALID));
+    }
+    #[test]
+    fn deferred_team_prompt_retains_turn_and_never_extends_the_deadline() {
+        let now = Instant::now();
+        let mut session = Session {
+            root: "b".repeat(32),
+            config: 7,
+            permit: "c".repeat(64),
+            step: 1,
+            prompt: "检查边界".into(),
+            link: Value::Null,
+            check_at: now,
+            expires: now + Duration::from_secs(60),
+        };
+        assert!(!session.due(now)); // first turn requires an explicit start
+        session.step = 2;
+        let turn = session.submit().unwrap();
+        assert!(session.due(now));
+        assert_eq!(session.confirmed(1, now), Ok(false));
+        assert!(!session.due(now + Duration::from_secs(1)));
+        assert!(session.due(now + Duration::from_secs(2)));
+        let retried = session.submit().unwrap();
+        assert_eq!((turn.id, turn.text), (retried.id, retried.text));
+        assert_eq!(session.confirmed(2, now), Err(CANCEL));
+        assert_eq!(session.confirmed(0, now + Duration::from_secs(2)), Ok(true));
+        let near = now + Duration::from_secs(59);
+        assert_eq!(session.confirmed(1, near), Ok(false));
+        let limit = now + Duration::from_secs(60);
+        assert!(session.due(limit));
+        assert_eq!(session.confirmed(0, limit), Err(TIMEOUT));
+        session.expires = now;
+        assert!(matches!(session.submit(), Err(TIMEOUT)));
+    }
+    #[test]
+    fn renderer_cannot_supply_a_turn_or_approval() {
+        let goal = json!({"text":"任务","required":"","source":"","cases":[]});
+        let request = json!({"id":"d".repeat(32),"expected_config_revision":3,"goal":goal});
+        assert!(serde_json::from_value::<TeamRequest>(request.clone()).is_ok());
+        for field in ["step", "confirmed", "permit", "next", "model"] {
+            let mut forged = request.clone();
+            forged[field] = json!(2);
+            assert!(serde_json::from_value::<TeamRequest>(forged).is_err());
+        }
+    }
     fn sample() -> Submit {
         Submit {
             id: "a".repeat(32),

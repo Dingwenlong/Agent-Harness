@@ -2,14 +2,16 @@
 
 2026-12-17 · 候选协议 `plan_connect_v1` · [个人模型目标](../personal-models.md) · [安全评审](../security-review.md) · [验收与复验](verification.md)
 
-**第一个可以交给用户试的动作是「只连接 ChatGPT」。** 连接后显示经验证的账号别名和套餐授权状态，用户可就此退出。只有主动打开选模界面才请求目录。两步均不发送任务内容，不试跑模型，不修改已有本机模型选择。本目录保留设计与替身。[Windows 个人试用包](preview.md)已接入授权和选模，实际差异、测试证据和待验项另列。
+**适用范围**　本目录保留 P0-A/B 候选协议、替身和历史验收。以下命名管道与 HTTPS、本机 RPC、独立建库和本机模型枚举仅描述原阶段。preview.20 经单一 daemon 的私有 stdio 访问统一任务库 CTSK 6，按项目与会话授权。实际入口与出站边界见[当前个人模型](../personal-models.md)。
+
+**第一个可以交给用户试的动作是「只连接 ChatGPT」。** 连接后显示经验证的账号别名和套餐授权状态，用户可就此退出。只有主动打开选模界面才请求目录。两步均不发送任务内容，不试跑模型。[Windows 个人试用包](../../../archive/v2/v2.9/p0-ab/preview.md)已接入授权和选模，实际差异、测试证据和待验项另列。
 
 | 边界 | 开发依据 | 本阶段的终点 |
 |---|---|---|
 | P0-A 个人区 | [初始化和提交事务](storage.md) · [候选 DDL](core.sql) | 无企业账号、无模型也能建立个人区。任务留在 `blocked + pending`，没有可消费的推理队列 |
 | P0-A 控制面 | [Rust 类型和 Port](contracts.rs) · [RPC Schema](rpc.schema.json) · [状态测试](transitions.rs) | 本机身份、连接代次和权限可核验。受保护索引决定哪个注册生效 |
 | P0-B 首选渠道 | [ChatGPT 端点、字段和生命周期](chatgpt.md) · [离线签名与传输检查](check_oauth.py) | 注册、只授权、主动列模与选模、续期和断开可分开验收 |
-| P0-C 后续 | [首次请求契约](../personal-models.md) · [根预算](../workspace-contracts.md#7-预留派发与恢复) | P0-A/B 不启用 `personal_text_v1`。后续试用见 [P0-C](../p0-c/preview.md)。目录不提供 `ModelPort`、推理许可、工具、后台任务或自动改用 Key 的入口 |
+| P0-C 后续 | [首次请求契约](../personal-models.md) · [根预算](../workspace-contracts.md#7-预留派发与恢复) | P0-A/B 不启用 `personal_text_v1`。后续试用见 [P0-C](../../../archive/v2/v2.9/p0-c/preview.md)。目录不提供 `ModelPort`、推理许可、工具、后台任务或自动改用 Key 的入口 |
 
 ## 1. 调用者与能力协商
 

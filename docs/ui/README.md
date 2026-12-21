@@ -2,7 +2,7 @@
 
 [打开独立交互稿](centaurus.html) · [桌面首页](screens/home.png) · [Work](screens/work.png) · [Coding](screens/coding.png) · [窄屏首页](screens/mobile.png) · [菜单](screens/menu.png) · [单次授权](screens/approval.png)
 
-[查看已接入的桌面预览和验证记录](../v2/phase-2/g0-preview.md) · [真实桌面首页](runtime/home.png)
+[查看已接入的桌面预览和验证记录](../archive/v2/phase-2/g0-preview.md) · [真实桌面首页](runtime/home.png)
 
 **原型评审范围**　个人桌面工作空间。目标是让使用者进入时能交代一项工作，回来时能看清还有什么需要自己决定。独立 HTML 只演示界面。打开原型时，产品运行时、已安装应用、签名、数据和 [v2.8 封存基线](../v2/phase-2/BASELINE.md)均保持原状。
 

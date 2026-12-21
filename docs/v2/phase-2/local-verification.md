@@ -10,8 +10,8 @@
 
 | 提交 | 已有能力 | 验证边界 |
 |---|---|---|
-| `b9bec25` | [无画布多步执行](../v2.9/chatgpt-loop-preview.md)支持 ChatGPT 规划、受控本机工具、结果反馈及人工验收 | 桌面联测使用模拟个人通道。真实账号的多轮行为与用量待验 |
-| `0ee29ae` | [画布工具发现](../v2.9/tool-discovery-preview.md)支持本机模型发现工具、统计清单和覆盖缺口返工 | 既有预览记录使用本机模型和脚本化确认。提交顺序与预览编号不同 |
+| `b9bec25` | [无画布多步执行](../../archive/v2/v2.9/chatgpt-loop-preview.md)支持 ChatGPT 规划、受控本机工具、结果反馈及人工验收 | 桌面联测使用模拟个人通道。真实账号的多轮行为与用量待验 |
+| `0ee29ae` | [画布工具发现](../../archive/v2/v2.9/tool-discovery-preview.md)支持本机模型发现工具、统计清单和覆盖缺口返工 | 既有预览记录使用本机模型和脚本化确认。提交顺序与预览编号不同 |
 
 这两条路径只允许已登记的任务工具。v2.8 仍按[原验收矩阵](acceptance.md)逐级判定。以下均为开发侧的局部证据，**没有一项据此获得全场景放行**。
 
@@ -46,4 +46,4 @@ node apps/desktop/test/progress.mjs
 if ($LASTEXITCODE) { throw 'project progress' }
 ```
 
-Windows x64、Rust MSVC 1.100.1、Node.js 24.16.0。工程模块 24 项和账本集成 24 项通过，进度脚本通过。封存清单与四份设计原文均已核对 `design/v2.8`。保留[原放行顺序](../architecture-v2.8.md#7-上线顺序)，普通 Docker Desktop 上下文不作为 G1 实验环境。
+Windows x64、Rust MSVC 1.100.1、Node.js 24.16.0。工程模块 24 项和账本集成 24 项通过，进度脚本通过。封存清单与四份设计原文均已核对 `design/v2.8`。保留[原放行顺序](../../archive/v2/architecture-v2.8.md#7-上线顺序)，普通 Docker Desktop 上下文不作为 G1 实验环境。

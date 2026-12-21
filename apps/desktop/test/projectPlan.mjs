@@ -14,6 +14,10 @@ const {projectInput,projectGoal,isProjectInput,parseProjectPlan:parse,planningIn
 
 const goal="帮我准备周五的例会\n列一份有先后顺序的清单。"
 const input=projectInput(goal)
+// Paired with the Rust parser's independent v1 prefix fixture.
+assert.equal(Buffer.byteLength(projectInput("")),1230)
+assert.equal(createHash("sha256").update(projectInput("")).digest("hex"),
+  "ebc9f899a645a0bd975b2d2d180ded9018989e2fbc2299f9eef4b9db050a46bc")
 assert(input.startsWith("Centaurus Project Plan v1\n"))
 assert.equal(input,projectInput("")+goal)
 assert.equal(projectGoal(input),goal)
@@ -80,7 +84,7 @@ const origin="a".repeat(64), answer=tools("report"), home="b".repeat(32), id="c"
 const original={origin,text:input,answer}
 const hash=createHash("sha256").update(answer).digest("hex")
 let writes=0
-const bridge={home:async()=>home,save:async(space,copy,live)=>{
+const bridge={target:async()=>({space:home,name:"测试项目"}),save:async(space,copy,live)=>{
   assert(live())
   assert.equal(space,home)
   assert.deepEqual(copy,{origin,goal,answer})
@@ -106,55 +110,61 @@ assert.equal(await copyProjectAnswer(async()=>original,bridge,yes,summary=>summa
 assert.equal(writes,1)
 console.log("Project plan grammar, isolated request, copy, evidence changes and legacy route rejection passed")
 
-// Both peers are untrusted here. Neither can grant itself execution or add
-// arbitrary strings to the feedback, even if the other peer misbehaves.
-for(const mode of ["forged","wrong-goal","early-finish","overflow","quota","stop","paused"]){
-  const loop=new ProjectLoop(id,home)
+// The trusted host now approves one immutable run, never a sequence of
+// model decisions. A forged or partial reply must never become a delivery.
+const session="e".repeat(32)
+const output="本机结果"
+const plan={id,space:home,session,hash,goal,action:"report",title:"资料"}
+const ref={id,space:home}
+for(const mode of ["forged","wrong-goal","early-finish","overflow","quota","stop","paused","scope","hash","complete"]){
   const events=[]
-  const markers=[]
-  let count=0
-  const channel=(confirm,signal,invoke)=>invoke(async(method,p)=>{
-    if(method==="text.loop_open"){
-      if(mode!=="forged")await confirm({goal:mode==="wrong-goal"?"changed":goal,
-        account:"ChatGPT 0001",model:"example",action:"report",maxCalls:6,seconds:600})
-      return {ready:true}
-    }
-    if(method==="text.loop_step"){
-      count++
-      assert.deepEqual(p,{allowed:["inspect","stop"],facts:[]})
-      return {status:"running",id}
-    }
-    if(method==="text.loop_result"){
-      if(mode==="quota")return {status:"failed",error:"ERR_PLAN_LIMIT"}
-      return {status:"done",action:mode==="early-finish"?"finish":mode==="stop"?"stop":"inspect"}
-    }
-    throw Error("Unexpected dispatch")
-  })
   const send=async cmd=>{
-    if(cmd.op==="plan.permission")return hash
-    if(cmd.op==="loop.source")return {origin,hash}
-    if(cmd.op==="loop.mark"){
-      assert.deepEqual(cmd,{op:"loop.mark",space:home,id,stage:cmd.stage,step:1})
-      markers.push(cmd.stage)
-      return true
-    }
-    events.push(cmd.action??cmd.op)
-    if(cmd.op==="loop.start"){
-      if(mode==="paused")setTimeout(()=>loop.stop(),20)
-      return {allowed:["inspect","stop"],facts:[],privateText:"never send"}
-    }
-    if(cmd.action==="inspect")return {allowed:["prepare","stop"],facts:[{action:"inspect",count:1048577,extra:0}]}
-    assert.equal(cmd.action,"stop")
-    assert.equal(cmd.reason,mode==="paused"?undefined:mode==="stop"?"declined":"failed")
+    events.push(cmd)
+    if(cmd.op==="agent.progress")return {stage:"paused",facts:[]}
+    if(["agent.hold","agent.stop"].includes(cmd.op))return true
+    assert.fail("Unexpected task operation "+cmd.op)
   }
-  const promise=loop.run({id,space:home,hash,goal,action:"report",title:"资料"},[],channel,send,yes,
-    ()=>mode!=="paused"||!events.length,()=>{})
-  if(["stop","paused"].includes(mode))assert.equal(await promise,null)
+  const loop=new ProjectLoop(id,home,send)
+  let claimed=0,calls=0
+  const channel=(confirm,signal,invoke,scope)=>{
+    assert.deepEqual(scope,{space:home,session})
+    return invoke(async(method,p)=>{
+      calls++
+      assert.equal(method,"text.loop_run")
+      assert.deepEqual(p,{...ref,session,hash,sources:[]})
+      const prompt={goal:mode==="wrong-goal"?"changed":goal,account:"ChatGPT 0001",model:"example",
+        action:"report",maxCalls:6,seconds:600}
+      if(mode!=="forged"){
+        assert.equal(await confirm(prompt),1)
+        assert.equal(await confirm(prompt),0)
+      }
+      if(mode==="quota")throw "ERR_PLAN_LIMIT"
+      if(mode==="stop")return null
+      if(mode==="paused"){
+        assert.equal(await loop.hold(true),true)
+        assert.equal((await loop.progress()).stage,"paused")
+        assert.equal(await loop.hold(false),true)
+        assert.equal(await loop.stop(),true)
+        assert.equal(await loop.stop(),false)
+        assert(signal.aborted)
+        return null
+      }
+      if(mode==="early-finish")return {status:"done",action:"finish"}
+      if(mode==="overflow")return {status:"done",facts:[{action:"inspect",count:1048577,extra:0}]}
+      return {...ref,session:mode==="scope"?id:session,plan:{hash},outcome:"pending",output,
+        hash:mode==="hash"?hash:createHash("sha256").update(output).digest("hex")}
+    })
+  }
+  let front=true
+  const promise=loop.run(plan,[],channel,yes,()=>front,()=>{claimed++;front=false})
+  if(mode==="complete")assert.equal((await promise).output,output)
+  else if(["stop","paused"].includes(mode))assert.equal(await promise,null)
   else await assert.rejects(promise,mode==="quota"?/ERR_PLAN_LIMIT/:/ERR_LOOP_INVALID/)
-  const denied=["forged","wrong-goal"].includes(mode)
-  assert.equal(count,denied||mode==="paused"?0:1)
-  assert.deepEqual(markers,denied||mode==="paused"?[]:mode==="early-finish"?["request"]:
-    ["request",mode==="quota"?"failed":"completed"])
-  assert.deepEqual(events,denied?[]:mode==="overflow"?["loop.start","inspect","stop"]:["loop.start","stop"])
+  assert.equal(calls,1)
+  assert.equal(claimed,["forged","wrong-goal"].includes(mode)?0:1)
+  assert.deepEqual(events,mode==="paused"?[
+    {op:"agent.hold",...ref,paused:true},{op:"agent.progress",...ref},
+    {op:"agent.hold",...ref,paused:false},{op:"agent.stop",...ref},
+  ]:[])
 }
-console.log("Project decisions require a scoped grant, foreground, valid feedback and human handoff")
+console.log("Single project grant, scope-bound replies, offline control and human handoff passed")

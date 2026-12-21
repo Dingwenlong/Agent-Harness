@@ -1,5 +1,5 @@
 # Work 和 Coding 桌面预览
-
+> 本页按原版本记录桌面双模式功能。本机模型包已停用，当前本机工具与云模型的边界见[实施矩阵](../implementation-matrix.md#当前运行时)。
 > 本文保留旧 Studio 桌面预览的操作步骤。v2.9 新任务采用[自动判断工作方式](task-modes.md#2-任务从哪里取得配置)，按[统一任务契约](../v2.9/task-space.md)执行。下文的画布默认值和预览按钮不构成新首页的必选项。
 
 这版在本机运行。右侧「AI 管家」里的 Work 和 Coding 共用资料、知识与任务中心。图钉设置当前画布的新任务默认值。本次 Windows 预览沿用之前编程预览的 `Agent Harness Coding Preview` 资料目录。首次打开可看到示例画布。若已启动上一版编程预览，请先退出再打开新版。
@@ -106,15 +106,15 @@
 - `indexImport` 只接受会话、画布修订和文件编号。主进程在读取时复核路径、文件状态和 SHA-256，以专用命令 `index_import` 交给 [Rust 存储](../../../crates/agent-storage/src/studio/index.rs)。渲染进程的通用命令不能调用该命令。Rust 再验证相对路径、内容、哈希与画布修订，快照与画布节点一次提交。推理所需的[上下文截取](../../../crates/agent-storage/src/studio/chief/windows.rs)不修改快照。
 - [导入与区间测试](../../../crates/agent-daemon/tests/index.rs)覆盖非法路径、事务回滚、大文件和重复行定位。[桌面索引测试](../../../apps/desktop/test/index.mjs)使用临时目录替代原生选择结果，检查授权、跳转、变更拦截与重启。带模型时还用 Git 核对导出的嵌套路径补丁是否可应用。
 - [类型](../../../crates/agent-proto/src/workspace.rs)与[桌面命令](../../../apps/desktop/shared.ts)使用 `mode_default / mode_preview / mode_submit / mode_decide`。专用标准输入输出通道与[目标 RPC](task-modes.md)分开。画布提供默认值，选中的版本、知识和前置验收由 Rust 复核。
-- [本地变换](../../../crates/agent-kernel/src/studio/modes.rs)只接受内存数据。[任务存储](../../../crates/agent-storage/src/studio/modes.rs)按稳定操作键与类型化请求摘要去重。预览不建任务，首次提交重新计算输入、配置与产物摘要。相同请求重试只读取已有成果。验收和撤销由 Electron 主进程弹出原生确认框，Rust 按当前修订写入决定。
+- [本地变换](../../../crates/agent-local-tools/src/studio/modes.rs)只接受内存数据。[任务存储](../../../crates/agent-storage/src/studio/modes.rs)按稳定操作键与类型化请求摘要去重。预览不建任务，首次提交重新计算输入、配置与产物摘要。相同请求重试只读取已有成果。验收和撤销由 Electron 主进程弹出原生确认框，Rust 按当前修订写入决定。
 - [Studio 迁移](../../../crates/agent-storage/migrations/studio-modes-001.sql)将独立工作空间库的 `user_version` 升至 2。以 `mode_tasks` 保存不可变任务和产物引用，`mode_decisions` 追加结论。同事务处理撤回与依赖失效。旧 `jobs` 不补造工作模式。原审查库不变。
 - [编程适配](../../../crates/agent-daemon/src/chief/coding.rs)使用 `code_start` 接收目标、引用、片段与返工次数，和写作共享 `chief_cancel`、`state`、预算规则与审查内核。同一时刻只能运行一个本机模型任务。首次 4 次推理，每轮返工再用 3 次，重复失败时可追加一次决策。重复提交同键同请求只返回已有状态。切换模式复用该键会被拒绝。
 - [本机审查扩展](../../../crates/agent-storage/migrations/studio-chief-002.sql)将 `chief_schema` 从 1 升到 2。旧写作记录保留。编程任务关联一个 `mode_task`，先核对候选摘要和末轮审查，再在交付事务中复核源码、知识和任务状态，创建待验收补丁。`studio.review.sqlite3` 保存审查过程和候选，`studio.sqlite3` 保存快照、任务摘要和补丁。两个库分开提交，崩溃后未交付任务标记中断，不自动重放。
 - [项目编程适配](../../../crates/agent-daemon/src/chief/project.rs)通过 `project_start` 接收完整输入和按选区顺序排列的 `targets`。每项以 `id`、`start`、`end` 指定一份可修改快照。其余输入仅作参考。范围参与任务指纹与交付证据，`runs.targets` 兼容旧任务并返回空数组。沿用上一版数据库结构。
-- [项目补丁生成](../../../crates/agent-kernel/src/studio/modes/project.rs)按原始行顺序接收替换字符串。模型不能指定路径或替换区间。生成时可按用户目标中出现的文件名或不含扩展名的文件名排列提示，Rust 会在检查、审查和导出前恢复选区顺序。单条字符串最多 384 字符，可用换行插入新行或用空字符串删除非空行。一个文件的替换块最多 24 行，整份候选 JSON 上限 4,096 字节。检查和交付都从同一批固定快照重建差异。验收通过、拒绝与撤回针对整份补丁。
+- [项目补丁生成](../../../crates/agent-local-tools/src/studio/modes/project.rs)按原始行顺序接收替换字符串。模型不能指定路径或替换区间。生成时可按用户目标中出现的文件名或不含扩展名的文件名排列提示，Rust 会在检查、审查和导出前恢复选区顺序。单条字符串最多 384 字符，可用换行插入新行或用空字符串删除非空行。一个文件的替换块最多 24 行，整份候选 JSON 上限 4,096 字节。检查和交付都从同一批固定快照重建差异。验收通过、拒绝与撤回针对整份补丁。
 - [项目存储测试](../../../crates/agent-daemon/tests/project.rs)检查越权、范围、重放与重启恢复。[项目桌面测试](../../../apps/desktop/test/project.mjs)使用真实本机模型，对照示例验证多文件差异、只读边界、导出字节、人工确认和重启。
 - [编程存储测试](../../../crates/agent-daemon/tests/coding.rs)核对越权、重放和版本引用。[桌面编程测试](../../../apps/desktop/test/coding.mjs)在临时用户目录使用随包模型，校验停止、生成、审查、逐字差异、SHA-256、人工确认、重启与原文件保护。仅替换原生选择和确认对话框。
-- [内核集成测试](../../../crates/agent-daemon/tests/modes.rs)及[桌面测试](../../../apps/desktop/test/modes.mjs)覆盖同键重试、过期预览、越权输入、部分覆盖、验证阻塞、前置撤回与重启。桌面测试仅替换文件选择和原生确认，使用独立临时数据目录。完整的[设计验收](../architecture-v2.5.md#89-双模式建设顺序与验收)还包括多工作线权限、根预算并发、远端策略与隔离执行，需分别联调。
+- [内核集成测试](../../../crates/agent-daemon/tests/modes.rs)及[桌面测试](../../../apps/desktop/test/modes.mjs)覆盖同键重试、过期预览、越权输入、部分覆盖、验证阻塞、前置撤回与重启。桌面测试仅替换文件选择和原生确认，使用独立临时数据目录。完整的[设计验收](../../archive/v2/architecture-v2.5.md#89-双模式建设顺序与验收)还包括多工作线权限、根预算并发、远端策略与隔离执行，需分别联调。
 
 ## 本机构建
 
@@ -132,7 +132,7 @@ node test/modes.mjs "../../target/desktop-verify/Agent Harness.exe"
 node test/index.mjs "../../target/desktop-verify/Agent Harness.exe"
 ```
 
-带本机模型时，在打包命令末尾追加[已准备好的模型目录](../../../apps/desktop/MODELS.md)，再运行 `node test/chief.mjs "../../target/desktop-verify/Agent Harness.exe"` 和 `node test/coding.mjs "../../target/desktop-verify/Agent Harness.exe"`。用 `node test/project.mjs "../../target/desktop-verify/Agent Harness.exe"` 验证项目编辑。打包脚本逐项校验清单中的组件摘要。带模型运行索引测试需在命令行可用 Git，以执行 `git apply --check`。
+带本机模型时，在打包命令末尾追加[已准备好的模型目录](https://github.com/Dingwenlong/Agent-Harness/blob/43a5f0c9c93796b073be0a404e30007db70a2d02/apps/desktop/MODELS.md)，再运行 `node test/chief.mjs "../../target/desktop-verify/Agent Harness.exe"` 和 `node test/coding.mjs "../../target/desktop-verify/Agent Harness.exe"`。用 `node test/project.mjs "../../target/desktop-verify/Agent Harness.exe"` 验证项目编辑。打包脚本逐项校验清单中的组件摘要。带模型运行索引测试需在命令行可用 Git，以执行 `git apply --check`。
 
 在带模型的包上单独运行通过与失败两种验证场景。
 

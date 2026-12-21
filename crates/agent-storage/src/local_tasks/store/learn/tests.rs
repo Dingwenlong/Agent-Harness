@@ -1,0 +1,546 @@
+use super::*;
+use std::{fs, path::PathBuf};
+const OWNER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const OTHER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+struct Profile(PathBuf);
+impl Profile {
+    fn new() -> Self {
+        let mut bytes = [0u8; 16];
+        getrandom::getrandom(&mut bytes).unwrap();
+        let root =
+            std::env::temp_dir().join(format!("本机 技能 {:032x}", u128::from_le_bytes(bytes)));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("project-tasks")).unwrap();
+        Self(root)
+    }
+    fn open(&self) -> Store {
+        Store::open(&self.0.join("project-tasks/tasks.sqlite3"), OWNER, true).unwrap()
+    }
+    fn file(&self, key: &Value, archive: bool) -> PathBuf {
+        let slug = key["slug"].as_str().unwrap();
+        let skills = self.0.join("skills");
+        let dir = if archive {
+            skills.join(slug).join("archive")
+        } else {
+            skills.join("drafts").join(slug)
+        };
+        dir.join(format!("v{}", key["version"])).join("SKILL.md")
+    }
+}
+impl Drop for Profile {
+    fn drop(&mut self) {
+        assert_eq!(self.0.parent(), Some(std::env::temp_dir().as_path()));
+        #[cfg(windows)]
+        fn clear(dir: &Path) {
+            for entry in fs::read_dir(dir).unwrap().flatten() {
+                let file = entry.path();
+                let metadata = file.symlink_metadata().unwrap();
+                if metadata.is_symlink() {
+                    continue;
+                }
+                if metadata.is_dir() {
+                    clear(&file)
+                } else if metadata.permissions().readonly() {
+                    let mut perm = metadata.permissions();
+                    perm.set_readonly(false);
+                    fs::set_permissions(file, perm).unwrap();
+                }
+            }
+        }
+        #[cfg(windows)]
+        clear(&self.0);
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn call(db: &mut Store, req: Value) -> Result<Value> {
+    let space = project_id(OWNER);
+    db.learning(&space, &session(OWNER, &space), "learn", req)
+}
+fn selected(db: &Store) -> Result<Option<Value>> {
+    let space = project_id(OWNER);
+    loaded(&db.db, OWNER, &space, &session(OWNER, &space))
+}
+fn local(db: &mut Store, n: usize, accept: bool) -> String {
+    let space = project_id(OWNER);
+    let sid = session(OWNER, &space);
+    let id = format!("{n:032x}");
+    let goal = "私有材料；不可外发";
+    let generation = sessions::head(&db.db, OWNER, &space, &sid).unwrap().0;
+    let next=db.write_session(serde_json::from_value(json!({"space":space,"id":sid,"generation":generation,
+        "goal":"","model":"auto","kind":"","sources":[],"message":{"goal":goal,"response":"私有回复","edit":false}})).unwrap()).unwrap();
+    let d: Draft = serde_json::from_value(
+        json!({"id":id,"space":space,"session":sid,"generation":next,
+        "revision":1,"mode":"work","action":"checklist","goal":goal,"sources":[]}),
+    )
+    .unwrap();
+    let preview = db.preview(&d).unwrap();
+    let queued = db.submit(&d, preview["digest"].as_str().unwrap()).unwrap();
+    let done = db
+        .control(Control {
+            space: space.clone(),
+            id: id.clone(),
+            revision: queued["revision"].as_i64().unwrap(),
+            op_key: format!("{:032x}", n + 500),
+            action: "advance".into(),
+            goal: None,
+            hold: None,
+            candidate: None,
+        })
+        .unwrap();
+    assert!(call(db, json!({"op":"draft","task":id})).is_err());
+    db.review(
+        &space,
+        &id,
+        done["revision"].as_i64().unwrap(),
+        done["hash"].as_str().unwrap(),
+        accept,
+    )
+    .unwrap();
+    id
+}
+fn cmd(op: &str, p: &Value) -> Value {
+    json!({"op":op,"slug":p["slug"],"version":p["version"],"digest":p["digest"]})
+}
+
+#[test]
+fn approved_workflow_loads_on_demand_and_new_version_never_replaces_pinned_context() {
+    let profile = Profile::new();
+    let mut db = profile.open();
+    let id = local(&mut db, 1, true);
+    let request = json!({"op":"draft","task":id,"name":"进度清单"});
+    let draft = call(&mut db, request.clone()).unwrap();
+    assert_eq!(draft["scripts"], false);
+    assert!(draft["body"].as_str().unwrap().contains("待办"));
+    assert!(!draft.to_string().contains("私有"));
+    let bytes = fs::read(profile.file(&draft, false)).unwrap();
+    assert_eq!(sha256(&bytes), draft["digest"]);
+    assert_eq!(call(&mut db, request).unwrap(), draft);
+    assert!(call(&mut db, cmd("load", &draft)).is_err());
+    assert_eq!(
+        call(&mut db, json!({"op":"search","query":""})).unwrap()["items"],
+        json!([])
+    );
+    let mut forged = cmd("approve", &draft);
+    forged["digest"] = json!("0".repeat(64));
+    assert!(call(&mut db, forged).is_err());
+    let mut peer = profile.open();
+    let approved = call(&mut peer, cmd("approve", &draft)).unwrap();
+    assert_eq!(approved, draft);
+    assert!(call(&mut db, cmd("approve", &draft)).is_err());
+    let path = profile.file(&draft, true);
+    assert!(path.metadata().unwrap().permissions().readonly());
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    let listed = call(&mut db, json!({"op":"search","query":"度清"})).unwrap();
+    assert_eq!(listed["items"][0]["slug"], draft["slug"]);
+    assert!(listed["items"][0].get("body").is_none());
+    assert_eq!(selected(&db).unwrap(), None);
+    assert_eq!(call(&mut db, cmd("load", &draft)).unwrap(), draft);
+    assert_eq!(selected(&peer).unwrap(), Some(draft.clone()));
+    {
+        let tx = peer.db.transaction().unwrap();
+        let space = project_id(OWNER);
+        assert_eq!(
+            loaded(&tx, OWNER, &space, &session(OWNER, &space)).unwrap(),
+            Some(draft.clone())
+        );
+        tx.commit().unwrap();
+    }
+    call(&mut db, json!({"op":"unload"})).unwrap();
+    assert_eq!(selected(&peer).unwrap(), None);
+    call(&mut db, cmd("load", &draft)).unwrap();
+    let id2 = local(&mut db, 2, true);
+    let used = db.detail(&project_id(OWNER), &id2).unwrap();
+    assert_eq!(used["routing"]["turn"]["skill"]["digest"], draft["digest"]);
+    assert!(used["routing"]["turn"]["skill"].get("body").is_none());
+    let next = call(&mut db, json!({"op":"draft","task":id2,"name":"进度清单"})).unwrap();
+    assert_eq!(next["version"], 2);
+    assert_eq!(selected(&db).unwrap(), Some(draft.clone()));
+    call(&mut db, cmd("approve", &next)).unwrap();
+    assert_eq!(selected(&peer).unwrap(), None);
+    assert!(call(&mut db, cmd("load", &draft)).is_err());
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(call(&mut db, cmd("load", &next)).unwrap(), next);
+    let checked: bool = db
+        .db
+        .query_row(
+            "SELECT (SELECT count(*) FROM skill_fts)=1 AND
+        (SELECT count(*) FROM tool_journal j JOIN approvals a USING(execution_id)
+         WHERE j.tool_name='skill.publish' AND j.state='completed' AND a.state='consumed')=2
+         AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(checked);
+    drop(db);
+    drop(peer);
+    assert_eq!(selected(&profile.open()).unwrap(), Some(next));
+}
+
+#[test]
+fn closed_permissions_stale_confirmation_and_attachments_fail_closed() {
+    let profile = Profile::new();
+    let mut db = profile.open();
+    let rejected = local(&mut db, 1, false);
+    assert_eq!(
+        call(&mut db, json!({"op":"draft","task":rejected})),
+        Err(DENIED)
+    );
+    let id = local(&mut db, 2, true);
+    for request in [
+        json!({"op":"draft","task":id,"name":"../outside"}),
+        json!({"op":"draft","task":id,"scripts":true}),
+        json!({"op":"execute","task":id}),
+    ] {
+        assert_eq!(call(&mut db, request), Err(INVALID));
+    }
+    let req = json!({"op":"draft","task":id});
+    db.create_space(OTHER, "其他项目").unwrap();
+    assert!(db
+        .learning(OTHER, &session(OWNER, OTHER), "learn", req.clone())
+        .is_err());
+    let first = call(&mut db, req.clone()).unwrap();
+    call(&mut db, cmd("cancel", &first)).unwrap();
+    assert!(call(&mut db, cmd("approve", &first)).is_err());
+    let second = call(&mut db, req.clone()).unwrap();
+    assert_ne!(first["digest"], second["digest"]);
+    let scripts = profile.file(&second, false).with_file_name("scripts");
+    fs::create_dir(&scripts).unwrap();
+    assert_eq!(call(&mut db, cmd("approve", &second)), Err(DENIED));
+    assert!(!profile.file(&second, true).exists());
+    call(&mut db, cmd("cancel", &second)).unwrap();
+    let third = call(&mut db, req.clone()).unwrap();
+    db.db
+        .execute("UPDATE submission_gates SET generation=generation+1", [])
+        .unwrap();
+    assert_eq!(call(&mut db, cmd("approve", &third)), Err(STALE));
+    call(&mut db, cmd("cancel", &third)).unwrap();
+    let fourth = call(&mut db, req).unwrap();
+    call(&mut db, cmd("approve", &fourth)).unwrap();
+    call(&mut db, cmd("load", &fourth)).unwrap();
+    assert!(db
+        .learning(OTHER, &session(OWNER, OTHER), "learn", cmd("load", &fourth))
+        .is_err());
+    let archive = profile.file(&fourth, true);
+    let alias = profile.0.join("alias");
+    fs::hard_link(&archive, &alias).unwrap();
+    assert_eq!(selected(&db).unwrap(), None);
+    assert!(call(&mut db, cmd("load", &fourth)).is_err());
+}
+
+#[test]
+fn consumed_approval_recovers_from_durable_intent_only() {
+    let profile = Profile::new();
+    let mut db = profile.open();
+    let id = local(&mut db, 1, true);
+    let draft = call(&mut db, json!({"op":"draft","task":id})).unwrap();
+    let space = project_id(OWNER);
+    let sid = session(OWNER, &space);
+    let ctx = Context {
+        owner: OWNER,
+        space: &space,
+        sid: &sid,
+    };
+    {
+        let tx = db.db.transaction().unwrap();
+        let skill = get(
+            &tx,
+            ctx,
+            draft["slug"].as_str().unwrap(),
+            1,
+            draft["digest"].as_str().unwrap(),
+            "frozen",
+        )
+        .unwrap();
+        publish::claim(&tx, ctx, &skill).unwrap();
+        tx.commit().unwrap();
+    }
+    drop(db);
+    assert!(!profile.file(&draft, true).exists());
+    fs::create_dir(profile.file(&draft, false).with_file_name("scripts")).unwrap();
+    let mut reopened = profile.open();
+    assert_eq!(call(&mut reopened, cmd("load", &draft)).unwrap(), draft);
+    assert!(call(&mut reopened, cmd("approve", &draft)).is_err());
+    assert!(!profile
+        .file(&draft, true)
+        .with_file_name("scripts")
+        .exists());
+    recover(&mut reopened.db, OWNER).unwrap();
+    assert_eq!(selected(&reopened).unwrap(), Some(draft));
+}
+
+fn team_answer(step: Option<u64>) -> &'static str {
+    match step {
+        Some(3) => "1|修改|缺少依据|补充依据",
+        Some(5) => "1|通过|依据完备",
+        _ => "私有内容",
+    }
+}
+// Insert the same typed receipt as the private adapter, then use the real
+// reservation, approval and completion API for each of the two tool calls.
+fn inference(db: &mut Connection, id: &str, plan: Option<Value>, accepted: bool) {
+    let space = project_id(OWNER);
+    let sid = session(OWNER, &space);
+    let permit = cloud::permit(db, OWNER, &space, &sid).unwrap();
+    if !cloud::allowed(db, OWNER, &space, &sid, &permit).unwrap() {
+        cloud::grant(db, OWNER, &space, &sid, &permit).unwrap();
+    }
+    let request = digest(&(OWNER, &space, id));
+    let msg = digest(&(OWNER, id, "input"));
+    let local = scope(
+        OWNER,
+        &space,
+        json!([{"resource_ref":msg,"space_id":space,"revision":1,"policy_revision":1}]),
+    );
+    let mut remote = local.clone();
+    remote["privacy_mode"] = json!("sync_to_platform");
+    let acceptance = json!({"revision":1,"scope":remote,"criteria":[{"criterion_id":"answer"}]});
+    let mut budget = json!({"version":"personal_text_v1","max_model_attempts":6,"project_permit":permit,
+        "request_digest":request,"account_label":"Claude","attempts":{},"deadline_ms":120001});
+    let api = plan.is_none();
+    let mut model = "model";
+    if let Some(extra) = plan {
+        budget.as_object_mut().unwrap().remove("project_permit");
+        budget["max_model_attempts"] = json!(1);
+        budget["account_label"] = json!("ChatGPT 0001");
+        model = if extra["team"]["step"].as_u64().is_some_and(|n| n % 2 == 0) {
+            "gpt-6.2-sol"
+        } else {
+            "gpt-6.3-astra"
+        };
+        budget
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+    }
+    db.execute("INSERT INTO messages(owner_id,space_id,session_id,message_id,turn_id,ordinal,role,body_json,operation_id,origin_device_id,privacy_mode,scope_json)
+        VALUES(?1,?2,?3,?4,?4,(SELECT coalesce(max(ordinal),0)+1 FROM messages WHERE session_id=?3),'human',json_object('text','私有目标'),?4,?4,'sync_to_platform',?5)",
+        params![OWNER,space,sid,msg,remote.to_string()]).unwrap();
+    db.execute("INSERT INTO tasks(owner_id,space_id,session_id,task_id,root_space_id,root_task_id,submit_hash,goal,state,
+        acceptance_json,budget_json,privacy_mode,scope_json,grant_json)
+        VALUES(?1,?2,?3,?4,?2,?4,?5,'私有目标','blocked',?6,?7,'sync_to_platform',?8,json_object('writer_protocol',4))",
+        params![OWNER,space,sid,id,request,acceptance.to_string(),budget.to_string(),remote.to_string()]).unwrap();
+    db.execute("INSERT INTO personal_text VALUES(?1,?2,?3,?4,?5,?4,?4,?6,1,'work','space_reasoning',1,1,?6,1,1)",
+        params![OWNER,space,sid,id,msg,request]).unwrap();
+    db.execute("INSERT INTO personal_inference(owner_id,space_id,task_id,config_revision,request_digest,model,scope_json,created_at_ms)
+        VALUES(?,?,?,1,?,?,?,1)",params![OWNER,space,id,request,model,local.to_string()]).unwrap();
+    budget["attempts"][id] = if api {
+        json!({"status":"running","channel":"api_project","auth_method":"api_key"})
+    } else {
+        json!({"status":"running","channel":"chatgpt_plan","auth_method":"chatgpt_oauth"})
+    };
+    db.execute(
+        "UPDATE tasks SET state='running',revision=2,budget_json=? WHERE task_id=?",
+        params![budget.to_string(), id],
+    )
+    .unwrap();
+    if api {
+        api_rounds(db, id, &space, &sid, &permit);
+        budget["attempts"][id]["rounds"] = json!(3);
+    }
+    let answer = team_answer(budget["team"]["step"].as_u64());
+    let result = digest(&(id, answer));
+    let facts = json!([{"kind":"text","result_ref":result,"scope":local}]);
+    budget["attempts"][id]["status"] = json!("completed");
+    db.execute("UPDATE personal_inference SET status='completed',answer=?,finished_at_ms=6 WHERE task_id=?",[answer,id]).unwrap();
+    db.execute("UPDATE tasks SET state='needs_review',revision=3,budget_json=?,evidence_json=?,result_ref=? WHERE task_id=?",
+        params![budget.to_string(),facts.to_string(),result,id]).unwrap();
+    if !accepted {
+        return;
+    }
+    let decision = json!({"task_id":id,"acceptance_revision":1,"evaluation_revision":1,"outcome":"accepted",
+        "checks":[{"criterion_id":"answer","kind":"human","passed":true}],"scope":local,"evaluated_at_ms":7,"evidence_digest":digest(&facts)});
+    db.execute("UPDATE tasks SET state='completed',revision=4,outcome='accepted',evaluation_revision=1,evaluation_json=? WHERE task_id=?",
+        params![decision.to_string(),id]).unwrap();
+}
+fn api_rounds(db: &mut Connection, id: &str, space: &str, sid: &str, permit: &str) {
+    let run = calls::Run {
+        owner: OWNER,
+        space,
+        session: sid,
+        task: id,
+        permit,
+        preferences: &[],
+    };
+    for (round, name) in [(1, "text_stats"), (2, "calculate"), (3, "answer")] {
+        run.claim(db, round, &digest(&round), 2).unwrap();
+        let state = if round == 3 { "answer" } else { "tool" };
+        run.returned(db, round, state, &json!({"input":4,"output":2,"total":6}))
+            .unwrap();
+        if round == 3 {
+            break;
+        }
+        let args = if round == 1 {
+            json!({"text":"私有参数"})
+        } else {
+            json!({"op":"add","a":2,"b":4})
+        };
+        let challenge = run
+            .ask(
+                db,
+                round,
+                &json!({"id":format!("call-{round}"),"name":name,"arguments":args}),
+                OTHER,
+                3,
+            )
+            .unwrap();
+        run.decide(db, &challenge, true, 4).unwrap();
+        run.complete(db, challenge, &json!({"result":round*3}), 5)
+            .unwrap();
+    }
+    calls::close(db, OWNER, space, id).unwrap();
+}
+
+#[test]
+fn api_recipe_preserves_approved_order_without_copying_private_text_or_grants() {
+    let profile = Profile::new();
+    let mut db = profile.open();
+    let id = "0".repeat(32);
+    inference(&mut db.db, &id, None, true);
+    let request = json!({"op":"draft","task":id});
+    let draft = call(&mut db, request.clone()).unwrap();
+    let body = draft["body"].as_str().unwrap();
+    assert!(body.find("统计范围").unwrap() < body.find("运算对象").unwrap());
+    assert!(!body.contains("私有") && !body.contains("Claude") && !body.contains(&id));
+    call(&mut db, cmd("approve", &draft)).unwrap();
+    call(&mut db, cmd("load", &draft)).unwrap();
+    assert_eq!(selected(&db).unwrap(), Some(draft.clone()));
+    db.db
+        .execute(
+            "UPDATE personal_text SET grant_revision=2 WHERE task_id=?",
+            [&id],
+        )
+        .unwrap();
+    assert_eq!(selected(&db).unwrap(), None);
+    assert!(call(&mut db, cmd("load", &draft)).is_err());
+    assert!(call(&mut db, request).is_err());
+    assert_eq!(
+        call(&mut db, json!({"op":"search","query":""})).unwrap()["items"],
+        json!([])
+    );
+}
+
+#[test]
+fn chatgpt_personal_answers_exclude_private_decisions_and_other_sessions() {
+    let profile = Profile::new();
+    let mut db = profile.open();
+    let space = project_id(OWNER);
+    let (answer, decision) = ("1".repeat(32), "2".repeat(32));
+    inference(&mut db.db, &answer, Some(json!({})), true);
+    inference(
+        &mut db.db,
+        &decision,
+        Some(json!({"decision_for":answer})),
+        true,
+    );
+    assert_eq!(
+        call(&mut db, json!({"op":"draft","task":decision})),
+        Err(DENIED)
+    );
+    db.write_session(
+        serde_json::from_value(json!({"space":space,"id":OTHER,"generation":0,
+        "goal":"","model":"auto","kind":"","sources":[]}))
+        .unwrap(),
+    )
+    .unwrap();
+    let req = json!({"op":"draft","task":answer});
+    assert_eq!(
+        db.learning(&space, OTHER, "learn", req.clone()),
+        Err(DENIED)
+    );
+    let draft = call(&mut db, req.clone()).unwrap();
+    assert!(!draft["body"].as_str().unwrap().contains("私有"));
+    call(&mut db, cmd("approve", &draft)).unwrap();
+    call(&mut db, cmd("load", &draft)).unwrap();
+    db.db.execute("DELETE FROM model_access", []).unwrap();
+    assert_eq!(selected(&db).unwrap(), None);
+    assert_eq!(call(&mut db, req), Err(DENIED));
+}
+
+#[test]
+fn team_load_needs_final_accepted_candidate_review_and_every_predecessor_grant() {
+    let profile = Profile::new();
+    let mut db = profile.open();
+    let root = "3".repeat(32);
+    let mut previous = Value::Null;
+    let mut candidate = Value::Null;
+    for step in 1..=5 {
+        let id = if step == 1 {
+            root.clone()
+        } else {
+            digest(&("chatgpt_team_v1", &root, step))[..32].to_owned()
+        };
+        let gate = (step == 3 || step == 5).then(|| json!({"ok":step==5}));
+        let team = json!({"root":root,"step":step,"previous":previous,"gate":gate});
+        inference(&mut db.db, &id, Some(json!({"team":team})), step == 4);
+        let req = json!({"op":"draft","task":id});
+        assert_eq!(call(&mut db, req.clone()), Err(DENIED));
+        if step == 4 {
+            candidate = req;
+        }
+        previous = json!(digest(&(&id, "私有目标", team_answer(Some(step)), &team)));
+    }
+    let draft = call(&mut db, candidate.clone()).unwrap();
+    let body = draft["body"].as_str().unwrap();
+    assert!(body.contains("验收条件") && body.contains("修订后") && !body.contains("私有"));
+    call(&mut db, cmd("approve", &draft)).unwrap();
+    call(&mut db, cmd("load", &draft)).unwrap();
+    assert_eq!(selected(&db).unwrap(), Some(draft));
+    db.db
+        .execute(
+            "UPDATE personal_text SET grant_revision=2 WHERE task_id=?",
+            [root],
+        )
+        .unwrap();
+    assert_eq!(selected(&db).unwrap(), None);
+    assert_eq!(call(&mut db, candidate.clone()), Err(DENIED));
+
+    // Local verification can pass while Astra requests a correction.
+    let mut previous = Value::Null;
+    let root = "4".repeat(32);
+    for n in 1..=3 {
+        let id = if n == 1 {
+            root.clone()
+        } else {
+            digest(&("chatgpt_team_v1", &root, n))[..32].to_owned()
+        };
+        let gate = (n == 3).then(|| json!({"ok":true}));
+        let team = json!({"root":root,"step":n,"previous":previous,"gate":gate});
+        inference(&mut db.db, &id, Some(json!({"team":team})), n == 2);
+        if n == 2 {
+            candidate = json!({"op":"draft","task":id});
+        }
+        previous = json!(digest(&(&id, "私有目标", team_answer(Some(n)), &team)));
+    }
+    assert_eq!(call(&mut db, candidate), Err(DENIED));
+}
+
+#[test]
+fn invalid_archive_never_overwrites_the_previous_version_or_reuses_a_consumed_grant() {
+    let profile = Profile::new();
+    let mut db = profile.open();
+    let first = local(&mut db, 1, true);
+    let old = call(&mut db, json!({"op":"draft","task":first})).unwrap();
+    call(&mut db, cmd("approve", &old)).unwrap();
+    call(&mut db, cmd("load", &old)).unwrap();
+    let next = local(&mut db, 2, true);
+    let draft = call(&mut db, json!({"op":"draft","task":next})).unwrap();
+    let path = profile.file(&draft, true);
+    fs::create_dir(path.parent().unwrap()).unwrap();
+    fs::write(&path, "untrusted").unwrap();
+    assert!(call(&mut db, cmd("approve", &draft)).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "untrusted");
+    assert!(call(&mut db, cmd("approve", &draft)).is_err());
+    drop(db);
+    let db = profile.open();
+    assert_eq!(selected(&db).unwrap(), Some(old));
+    db.db
+        .execute(
+            "UPDATE skills SET quality_state='quarantined' WHERE state='active'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(selected(&db).unwrap(), None);
+}

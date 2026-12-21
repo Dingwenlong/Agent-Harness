@@ -1,0 +1,16 @@
+.learning-sheet{overflow-wrap:anywhere;font-size:var(--read-label)}
+.learning-sheet small{display:block;color:var(--secondary);font-size:var(--read-meta)}
+.learning-sheet fieldset{border:0;padding:0;margin:0;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.learning-sheet .row{gap:8px}
+.learning-sheet .learning-switch{margin:10px 0;padding:4px;border-radius:9px;background:var(--sheet)}
+.learning-switch button{flex:1;padding:6px;border-radius:6px;color:var(--secondary)}
+.learning-switch button[aria-pressed=true]{color:var(--primary);background:var(--paper);font-weight:600}
+.learning-sheet section{padding:12px 14px;border:1px solid var(--edge);border-radius:10px}
+.learning-sheet section p{margin:4px 0}
+.learning-sheet summary{cursor:pointer;color:var(--primary)}
+.learning-sheet pre{font:inherit;white-space:pre-wrap;overflow:auto;max-height:12em;color:var(--secondary)}
+.learning-sheet .field{display:block;min-width:0;margin-top:4px}
+.learning-sheet .row .field{flex:1;margin:0}
+.learning-sheet .learning-line{padding:7px 0;border-bottom:1px solid var(--edge)}
+.learning-sheet .ct-minor{display:inline-flex;align-items:center;color:var(--primary);padding:6px}
+.learning-sheet form{padding:8px 0;border-bottom:1px solid var(--edge)}

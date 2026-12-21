@@ -82,6 +82,7 @@ fn peer(known: Option<u32>) -> Result<(u32, PathBuf)> {
             .map_err(|_| DENIED)?,
     ))
 }
+#[derive(Clone, Copy)]
 pub(super) struct Peer(u32);
 impl Peer {
     pub fn verify_send(&self) -> Result<()> {

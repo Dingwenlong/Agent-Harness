@@ -82,23 +82,34 @@ type Definition = (String, String, String, Option<String>);
 fn definition(db: &Connection) -> rusqlite::Result<Vec<Definition>> {
     let mut q =
         db.prepare("SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name")?;
-    let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+    let rows = q.query_map([], |r| {
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            r.get(2)?,
+            r.get::<_, Option<String>>(3)?
+                .map(|v| v.replace("\r\n", "\n")),
+        ))
+    })?;
     rows.collect()
 }
 
 fn validate(path: &Path, owner: &str, init: &str) -> rusqlite::Result<bool> {
+    let db = connect(path, false)?;
+    db.execute_batch("BEGIN;")?;
+    validate_snapshot(&db, owner, init)
+}
+fn validate_snapshot(db: &Connection, owner: &str, init: &str) -> rusqlite::Result<bool> {
     let reference = Connection::open_in_memory()?;
     for ddl in [INITIAL, V2, PERSONAL] {
         reference.execute_batch(ddl)?;
     }
-    let db = connect(path, false)?;
-    db.execute_batch("BEGIN;")?;
     match db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
         4 => {}
         5 => reference.execute_batch(super::super::ledger::V5)?,
         _ => return Ok(false),
     }
-    if definition(&db)? != definition(&reference)? {
+    if definition(db)? != definition(&reference)? {
         return Ok(false);
     }
     let ready:bool=db.query_row("SELECT
@@ -140,6 +151,37 @@ fn validate(path: &Path, owner: &str, init: &str) -> rusqlite::Result<bool> {
         }
     }
     Ok(true)
+}
+
+pub(in crate::personal) fn pin(path: &Path) -> Outcome<(std::fs::File, String)> {
+    let file = secure::existing(path)?.ok_or(UNBOUND)?;
+    let id = secure::file_id(&file)?;
+    sidecars(path, true)?;
+    Ok((file, id))
+}
+
+impl Vault {
+    pub fn snapshot<T>(
+        &self,
+        owner: &str,
+        init: &str,
+        expected: &str,
+        op: impl FnOnce(&Connection) -> Outcome<T>,
+    ) -> Outcome<T> {
+        self.root_identity()?;
+        let path = self.root.join(CORE);
+        let (_file, id) = pin(&path)?;
+        if id != expected {
+            return Err(UNBOUND);
+        }
+        let db = connect(&path, false).map_err(|_| UNBOUND)?;
+        db.execute_batch("PRAGMA query_only=ON; BEGIN; SELECT 1 FROM sqlite_schema LIMIT 1;")
+            .map_err(|_| UNBOUND)?;
+        if !validate_snapshot(&db, owner, init).map_err(|_| UNBOUND)? {
+            return Err(UNBOUND);
+        }
+        op(&db)
+    }
 }
 
 fn sidecars(path: &Path, allow_wal: bool) -> Outcome<()> {

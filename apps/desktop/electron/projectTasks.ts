@@ -74,7 +74,7 @@ async function identity(path:string){
 
 // A new app-local owner is bound once, separately from the personal model vault.
 // Neither an unbound database nor a lost active file may be adopted on a retry.
-async function initialize(connect:(args:string[])=>Send):Promise<Send> {
+async function initialize(send:Send):Promise<Send> {
   const dir=join(app.getPath("userData"),"project-tasks")
   await mkdir(dir,{recursive:true})
   requireValid((await lstat(dir)).isDirectory(),"ERR_SCOPE_INVALID")
@@ -91,7 +91,6 @@ async function initialize(connect:(args:string[])=>Send):Promise<Send> {
   const owner=await readFile(intent,"utf8")
   requireValid(valid(owner),"ERR_SCOPE_INVALID")
   if(ready)requireValid(file && (await readFile(active,"utf8"))===sha(owner+":"+file),"ERR_SCOPE_INVALID")
-  const send=connect(["local-tasks",db])
   const hello=await send<{capability:string}>({op:"task_space_v1",owner,create:!ready})
   requireValid(hello.capability==="task_space_v1","ERR_SCOPE_INVALID")
   const bound=await identity(db)
@@ -106,9 +105,10 @@ async function initialize(connect:(args:string[])=>Send):Promise<Send> {
   }
 }
 
-export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(args:string[])=>Send,studio?:Send):ProjectBridge & {list:()=>Promise<ProjectState>}{
+export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Send,studio?:Send){
   let init:Promise<Send>|undefined
-  const send=async<T>(cmd:unknown)=> (await (init??=initialize(connect)))<T>(cmd)
+  const ready=()=>init??=initialize(tasks)
+  const send=async<T>(cmd:unknown)=> (await ready())<T>(cmd)
   // Only main follows backend cursors. Keep the combined search index and
   // status counts complete without putting an unbounded page on the pipe.
   async function list():Promise<ProjectState>{
@@ -137,16 +137,17 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   const selected=new Map<string,Picked & {space:string;action:string;plan?:string;binding?:OutcomeBinding}>()
   const confirmedPlans=new Set<string>()
   let active:SessionKey|undefined
+  const currentScope=()=>active?{space:active.space,session:active.id}:undefined
   function release(){
     active=undefined
     drafts.clear()
     for(const [id,file] of selected)if(!file.plan||file.plan.startsWith("session:"))selected.delete(id)
   }
-  const reset=()=>{epoch++;loop?.stop();release();selected.clear();holds.clear()}
+  const reset=()=>{epoch++;void loop?.stop().catch(()=>{});release();selected.clear();holds.clear()}
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
   win.once("closed",reset)
-  app.once("before-quit",()=>loop?.stop())
+  app.once("before-quit",()=>{void loop?.stop().catch(()=>{})})
   const live=(version:number)=>version===epoch&&!win.isDestroyed()&&!win.contentView.children.length
   const bind=(channel:string,exclusive:boolean,fn:(value:any,v:number)=>Promise<unknown>)=>{
     handle("project-"+channel,async input=>{
@@ -258,6 +259,55 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     return selectedSources(sources,space,action,plan).map(({name,text})=>({name,text}))
   }
   const same=(space:string,id:string)=>active?.space===space&&active.id===id
+  bind("learning",false,async(value,v)=>{
+    requireValid(exact(value,["space","session","kind","input"]))
+    const {space,session,kind,input}=value
+    requireValid(valid(space)&&valid(session)&&input&&typeof input==="object"&&!Array.isArray(input)&&
+      Buffer.byteLength(JSON.stringify(input))<4096&&["learn","turn","memory"].includes(kind))
+    const current=()=>live(v)&&same(space,session)
+    requireValid(current(),"ERR_SCOPE_INVALID")
+    const sendLocal=(input:object)=>send<any>({op:"session.learning",space,session,kind,input})
+    const read=kind==="turn"||kind==="memory"&&["context","search"].includes(input.action)||
+      kind==="learn"&&["search","sources"].includes(input.op)
+    if(read){
+      const result=await sendLocal(input)
+      requireValid(current(),"ERR_SCOPE_INVALID")
+      return result
+    }
+    requireValid(!busy,"ERR_APPROVAL_STALE")
+    busy=true
+    try{
+      if(kind==="learn"){
+        // The renderer can request a preview, never an approval or a hash to publish.
+        requireValid(["draft","load","unload"].includes(input.op))
+        if(input.op==="unload")return await sendLocal(input)
+        if(input.op==="draft"){
+          const draft=await sendLocal(input)
+          requireValid(current()&&valid(draft.slug)&&Number.isSafeInteger(draft.version)&&draft.version>0&&
+            /^[a-f0-9]{64}$/.test(draft.digest)&&draft.scripts===false&&typeof draft.body==="string"&&
+            draft.body.length>0&&draft.body.length<=8000,"ERR_APPROVAL_STALE")
+          const {slug,version,digest}=draft
+          const approved=await confirm(v,"Centaurus · 提炼技能","将此流程保存为本机技能并激活？",
+            draft.body+"\n\n只读版本 v"+version+" · 脚本已关闭\nSHA-256  "+digest,"确认发布")
+          requireValid(current(),"ERR_APPROVAL_STALE")
+          const result=await sendLocal({op:approved?"approve":"cancel",slug,version,digest})
+          return approved?result:{cancelled:true}
+        }
+        if(!await confirm(v,"Centaurus · 本机技能","在当前会话加载这版技能？",
+          "仅作为本机任务的操作参考，不会加载脚本或发送给云端模型。","加载"))return {cancelled:true}
+      }else{
+        requireValid(kind==="memory"&&["set","mode","undo","restore","feedback"].includes(input.action))
+        const label=new Map([["concise","简明"],["detailed","详细"],["list","清单"],["report","报告"],["code","代码"]]).get(input.value)
+        if(input.action==="set")requireValid(!!label&&typeof input.remote==="boolean")
+        const detail=input.action==="set"?"偏好 · "+label+(input.remote?"\n允许在已授权的云端请求中加入此偏好。发送前可逐字核对。":"\n仅用于当前会话的本机任务。"):
+          input.action==="mode"?"切换为 "+(input.mode==="hybrid"?"混合学习":"深度辩证")+"。所有分析均在本机进行。":
+          input.action==="restore"?"恢复仅在本机生效，不会自动恢复外发权限。":""
+        if(detail&&!await confirm(v,"Centaurus · 会话记忆","确认更新会话偏好？",detail,"确认"))return {cancelled:true}
+      }
+      requireValid(current(),"ERR_APPROVAL_STALE")
+      return await sendLocal(input)
+    }finally{busy=false}
+  })
   const sessionScope=(id:string)=>"session:"+id
   const ext=projectExtensions(send,confirm)
   bind("profile",true,ext.settings)
@@ -366,7 +416,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     requireValid(exact(ref,["id","space"])&&valid(ref.id)&&valid(ref.space))
     const state=await list()
     const plan=state.plans.find(p=>p.id===ref.id&&p.space===ref.space)
-    requireValid(ref.space===state.home&&plan&&sha(plan.answer)===plan.hash,"ERR_SCOPE_INVALID")
+    requireValid(plan&&valid(plan.session)&&sha(plan.answer)===plan.hash,"ERR_SCOPE_INVALID")
     const parsed=parseProjectPlan(plan.answer)
     requireValid(parsed&&parsed.action===plan.action&&parsed.title===plan.title,"ERR_SCOPE_INVALID")
     return {plan,items:parsed.items}
@@ -385,38 +435,29 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     requireValid(exact(ref,["id","space"])&&valid(ref.id)&&valid(ref.space))
     return loop?.id===ref.id&&loop.space===ref.space?loop:undefined
   }
-  bind("loop-status",false,async ref=>activeLoop(ref)?.status()??null)
+  bind("loop-status",false,async ref=>activeLoop(ref)?.progress()??null)
   bind("loop-hold",false,async input=>{
     requireValid(exact(input,["ref","paused"])&&typeof input.paused==="boolean")
-    const current=activeLoop(input.ref)
-    if(!current||!input.paused&&current.status().stage!=="paused")return false
-    if(input.paused&&!current.hold(true))return false
-    try{
-      await send({op:"loop.mark",...input.ref,stage:input.paused?"pause":"resume"})
-      return input.paused||current.hold(false)
-    }catch(error){
-      current.stop()
-      throw error
-    }
+    return activeLoop(input.ref)?.hold(input.paused)??false
   })
   bind("loop-stop",false,async ref=>activeLoop(ref)?.stop()??false)
   bind("loop-run",true,async(value,v)=>{
     requireValid(exact(value,["ref","sources"])&&Array.isArray(value.sources))
     requireValid(exact(value.ref,["id","space"])&&valid(value.ref.id)&&valid(value.ref.space))
     const foreground=()=>live(v)&&win.isVisible()&&win.isFocused()&&win.isEnabled()
-    loop=new ProjectLoop(value.ref.id,value.ref.space)
+    loop=new ProjectLoop(value.ref.id,value.ref.space,send)
     try{
       const {plan}=await savedPlan(value.ref)
       if(plan.delivered)return detail(value.ref)
-      if(loop.status().stage==="stopping")return null
+      if(loop.stopped())return null
       requireValid(!plan.blocked&&!confirmedPlans.has(plan.id),"ERR_PLAN_BLOCKED")
       const sources=resolveSources(value.sources,plan.space,plan.action,"loop:"+plan.id)
       requireValid(new Set(value.sources.map((s:ProjectSource)=>s.snapshot)).size===sources.length)
       requireValid(loopChannel,"ERR_LOOP_ACCOUNT")
       const {criterion}=await send<{criterion:string}>({op:"plan.preview",...value.ref,sources})
-      if(loop.status().stage==="stopping")return null
+      if(loop.stopped())return null
       requireValid(foreground(),"ERR_APPROVAL_STALE")
-      return await loop.run(plan,sources,loopChannel,send,
+      return await loop.run(plan,sources,loopChannel,
         summary=>confirm(v,"Centaurus · 多步自主执行","允许 ChatGPT 根据每一步结果继续？",
           summary+"\n\n"+criterion+" 核验前可修订候选，合并相同正文时保留全部来源对应关系。","允许本次执行"),
         foreground,()=>{
@@ -424,7 +465,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
           for(const s of value.sources)selected.delete(s.snapshot)
         })
     }catch(error){
-      if(loop.status().stage==="saving"&&live(v)){
+      if(loop.authorized()&&live(v)){
         const current=await savedPlan(value.ref)
         if(current.plan.delivered)return detail(value.ref)
       }
@@ -643,29 +684,40 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   // window can initiate a copy. It cannot supply a project or task key.
   return {
     list,
+    scope:async()=>{
+      await ready()
+      requireValid(!busy,"ERR_SCOPE_INVALID")
+      return currentScope()
+    },
+    background:()=>!!loop?.authorized(),
     bindLoop:channel=>{requireValid(!loopChannel);loopChannel=channel},
     planningPermit:async()=>{
       try{
         requireValid(!busy,"ERR_APPROVAL_STALE")
-        const permit=await send<string>({op:"plan.permission"})
+        const permit=await send<string>({op:"plan.permission",...currentScope()})
         requireValid(!busy&&typeof permit==="string"&&/^[a-f0-9]{64}$/.test(permit))
         return permit
       }catch(error){
         throw error instanceof Error&&error.message==="ERR_PROJECT_RULE"?"ERR_PROJECT_RULE":"ERR_POLICY_CHANGED"
       }
     },
-    home:async()=>{
+    target:async()=>{
       requireValid(!busy,"ERR_APPROVAL_STALE")
-      return (await list()).home
+      const state=await list()
+      const space=active?.space??state.home
+      const selected=state.spaces.find(p=>p.id===space)
+      requireValid(selected,"ERR_SCOPE_INVALID")
+      return {space,name:selected.name,session:active?.id}
     },
     save:async(home,plan,active)=>{
       requireValid(!busy&&active(),"ERR_APPROVAL_STALE")
       busy=true
       try{
         const state=await list()
-        requireValid(valid(home)&&state.home===home&&active(),"ERR_SCOPE_INVALID")
-        return await send<PlanRow>({op:"plan.save",plan})
+        const scope=currentScope()
+        requireValid(valid(home)&&(scope?.space??state.home)===home&&active(),"ERR_SCOPE_INVALID")
+        return await send<PlanRow>({op:"plan.save",plan,...scope})
       }finally{busy=false}
     },
-  }
+  } satisfies ProjectBridge & {list:()=>Promise<ProjectState>;background:()=>boolean}
 }

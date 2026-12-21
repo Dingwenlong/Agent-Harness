@@ -14,6 +14,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 type Result<T> = std::result::Result<T, &'static str>;
+
+// All model streams reject duplicate JSON keys, including escaped aliases.
+pub(super) fn strict_json(bytes: &[u8]) -> Result<Value> {
+    http::strict(bytes)
+}
+
 const CALLBACK: &str = "ERR_PLAN_CALLBACK";
 const CANCELLED: &str = "ERR_PLAN_CANCELLED";
 const TEMP: &str = "ERR_PLAN_TEMPORARY";

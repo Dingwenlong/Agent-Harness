@@ -1,0 +1,448 @@
+use super::*;
+use crate::personal::{ledger, oauth::inference::Usage};
+use agent_storage::local_tasks::store::{cloud, Store as TaskStore};
+const OWNER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+struct ProjectDb(Profile, PathBuf);
+impl ProjectDb {
+    fn new() -> Self {
+        let root = Profile::new();
+        drop(Vault::open_test(&root.0).unwrap());
+        let path = root.0.join("project-tasks/tasks.sqlite3");
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        Self(root, path)
+    }
+    fn local(&self, create: bool) -> TaskStore {
+        TaskStore::open_with(
+            &self.1,
+            OWNER,
+            create,
+            agent_kernel::local_tasks::executors(crate::chief::project_cases),
+        )
+        .unwrap()
+    }
+    fn bind(&self, p: &Profile) -> Result<Store> {
+        Store::unified(Vault::open_test(&p.0)?, &self.1, OWNER)
+    }
+}
+impl Drop for ProjectDb {
+    fn drop(&mut self) {
+        let dir = self.0 .0.join("project-tasks");
+        for entry in fs::read_dir(&dir).unwrap() {
+            fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+}
+fn claim(id: &str) -> ledger::Claim<'_> {
+    ledger::Claim {
+        id,
+        text: "user input",
+        account: "ChatGPT 0001",
+        model: "test",
+        instructions: "test",
+        now_ms: 1000,
+        team: None,
+        decision_for: None,
+    }
+}
+fn initialize_legacy(p: &Profile) -> String {
+    let old = p.bound();
+    let id = id().unwrap();
+    old.with_core(|db, c| {
+        assert!(ledger::dispatch(db, c, &claim(&id), None)?.is_some());
+        ledger::finish(
+            db,
+            c,
+            &id,
+            "completed",
+            Some("original"),
+            None,
+            Usage::default(),
+            None,
+            1010,
+        )?;
+        assert!(ledger::dispatch(db, c, &claim(&"e".repeat(32)), None)?.is_some());
+        Ok(())
+    })
+    .unwrap();
+    id
+}
+
+#[test]
+fn old_ledger_survives_cutover_once_and_only_the_exclusive_writer_recovers() {
+    let p = Profile::new();
+    let accepted = initialize_legacy(&p);
+    let source = p.0.join("agent_local.db");
+    let bytes = fs::read(&source).unwrap();
+    let project = ProjectDb::new();
+    let local = project.local(true);
+    let unified = project.bind(&p).unwrap();
+    assert!(unified.unsettled().unwrap());
+    assert!(Vault::open_test(&p.0).is_err());
+    unified.recover().unwrap();
+    unified.recover().unwrap();
+    assert!(!unified.unsettled().unwrap());
+    assert_eq!(unified.history().unwrap().len(), 2);
+    unified.review_text(&accepted, true).unwrap();
+    assert!(unified.review_text(&accepted, false).is_err());
+    let request = id().unwrap();
+    unified
+        .with_core(|db, c| {
+            let (space, sid) = unified.selected()?;
+            let permit = cloud::permit(db, OWNER, space, sid)?;
+            assert!(!cloud::allowed(db, OWNER, space, sid, &permit)?);
+            assert!(ledger::dispatch(db, c, &claim(&request), None).is_err());
+            cloud::grant(db, OWNER, space, sid, &permit)?;
+            assert!(
+                ledger::dispatch_bound(db, c, &claim(&request), None, Some(&permit))?.is_some()
+            );
+            assert!(
+                ledger::dispatch_bound(db, c, &claim(&request), None, Some(&permit))?.is_none()
+            );
+            Ok(())
+        })
+        .unwrap();
+    drop(project.local(false));
+    assert!(unified.unsettled().unwrap());
+    drop(unified);
+    drop(local);
+    let _reader = project.local(false);
+    let restarted = project.bind(&p).unwrap();
+    restarted.recover().unwrap();
+    assert_eq!(restarted.history().unwrap().len(), 3);
+    restarted.with_core(|db,c|{
+        let (space,sid)=restarted.selected()?;
+        let permit=cloud::permit(db,OWNER,space,sid)?;
+        assert!(ledger::dispatch_bound(db,c,&claim(&request),None,Some(&permit))?.is_none());
+        assert_eq!(db.query_row("SELECT (SELECT count(*) FROM personal_home),(SELECT count(*) FROM personal_inference WHERE status='interrupted'),(SELECT count(*) FROM model_origin)",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).unwrap(),(1,2,1));
+        Ok(())
+    }).unwrap();
+    assert_eq!(bytes, fs::read(&source).unwrap());
+}
+
+#[test]
+fn migration_rolls_back_rows_and_triggers_then_resumes_after_sql_commit() {
+    let p = Profile::new();
+    initialize_legacy(&p);
+    let old = p.open();
+    let project = ProjectDb::new();
+    let _local = project.local(true);
+    let mut db = cloud::connection(&project.1, OWNER).unwrap();
+    let (_pin, file) = crate::personal::vault::project_file(&project.1).unwrap();
+    let b = cloud::Binding {
+        owner: OWNER,
+        profile: &old.index.owner,
+        init: &old.index.init,
+        file: &file,
+        old: old.index.core.as_deref(),
+    };
+    db.execute_batch("CREATE TEMP TRIGGER fail_cutover BEFORE INSERT ON model_origin BEGIN SELECT RAISE(ABORT,'fault'); END;").unwrap();
+    old.vault.snapshot(b.profile,b.init,b.old.unwrap(),|src|{
+        assert!(b.migrate(&mut db,Some(src)).is_err());
+        assert!(!b.bound(&db)?);
+        assert_eq!(db.query_row("SELECT count(*) FROM personal_text",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(db.query_row("SELECT count(*) FROM sqlite_schema WHERE name IN ('personal_inference_admit','personal_text_admit')",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+        db.execute_batch("DROP TRIGGER fail_cutover;").unwrap();
+        b.migrate(&mut db,Some(src))
+    }).unwrap();
+    drop(old);
+    let recovered = project.bind(&p).unwrap();
+    assert_eq!(recovered.index.authority, Some(file));
+    assert_eq!(recovered.history().unwrap().len(), 2);
+}
+
+#[test]
+fn fresh_profile_no_shadow_database_non_home_requests_require_session_consent() {
+    let p = Profile::new();
+    let project = ProjectDb::new();
+    let mut local = project.local(true);
+    let mut s = project.bind(&p).unwrap();
+    let space = id().unwrap();
+    local.create_space(&space, "Other").unwrap();
+    let sid: String = cloud::connection(&project.1, OWNER)
+        .unwrap()
+        .query_row(
+            "SELECT session_id FROM sessions WHERE space_id=?",
+            [&space],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let home = s.selected().unwrap();
+    let default_perm = s
+        .with_core(|db, _| cloud::permit(db, OWNER, home.0, home.1))
+        .unwrap();
+    s.select_project(Project {
+        space: Some(space.clone()),
+        session: Some(sid.clone()),
+    })
+    .unwrap();
+    let request = id().unwrap();
+    s.with_core(|db, c| {
+        assert!(cloud::grant(db, OWNER, &space, &sid, &default_perm).is_err());
+        let permit = cloud::permit(db, OWNER, &space, &sid)?;
+        cloud::grant(db, OWNER, &space, &sid, &permit)?;
+        let mut q = claim(&request);
+        q.account = "Claude";
+        q.instructions = crate::personal::provider_wire::endpoint("Claude").unwrap();
+        assert!(ledger::dispatch(db, c, &q, Some(&default_perm)).is_err());
+        assert!(ledger::dispatch(db, c, &q, Some(&permit))?.is_some());
+        Ok(())
+    })
+    .unwrap();
+    drop(s);
+    let home = project.bind(&p).unwrap();
+    home.recover().unwrap();
+    assert!(!home.unsettled().unwrap());
+    assert!(home.history().unwrap().is_empty());
+    assert!(!p.0.join("agent_local.db").exists());
+    drop(home);
+    let other = ProjectDb::new();
+    let _new = other.local(true);
+    assert!(other.bind(&p).is_err());
+}
+
+#[test]
+fn api_history_is_reviewable_in_scope_and_revocation_discards_only_the_answer() {
+    let p = Profile::new();
+    let project = ProjectDb::new();
+    let _local = project.local(true);
+    let s = project.bind(&p).unwrap();
+    let first = id().unwrap();
+    let second = id().unwrap();
+    s.with_core(|db, c| {
+        let (space, sid) = s.selected()?;
+        let permit = cloud::permit(db, OWNER, space, sid)?;
+        cloud::grant(db, OWNER, space, sid, &permit)?;
+        for request in [&first, &second] {
+            let q = ledger::Claim {
+                account: "Gemini",
+                instructions: crate::personal::provider_wire::endpoint("Gemini").unwrap(),
+                ..claim(request)
+            };
+            assert!(ledger::dispatch(db, c, &q, Some(&permit))?.is_some());
+            if request == &second {
+                let other = cloud::connection(&project.1, OWNER)?;
+                other
+                    .execute("DELETE FROM model_access WHERE session_id=?", [sid])
+                    .unwrap();
+            }
+            assert_eq!(
+                ledger::finish_bound(
+                    db,
+                    c,
+                    request,
+                    "completed",
+                    Some("text"),
+                    None,
+                    Usage {
+                        input: Some(1),
+                        output: Some(2),
+                        total: Some(3)
+                    },
+                    None,
+                    1010,
+                    Some(&permit)
+                )?,
+                request == &first
+            );
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(s.history().unwrap().is_empty());
+    assert!(s.review_text(&first, true).is_err());
+    assert!(s.review_for(&second, true, true).is_err());
+    s.review_for(&first, true, true).unwrap();
+    let rows = s.history_for(true).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["error"], "ERR_POLICY_CHANGED");
+    assert!(rows[0]["answer"].is_null());
+    assert_eq!(rows[0]["total"], 3);
+    assert_eq!(rows[1]["outcome"], "accepted");
+}
+
+#[test]
+fn independent_chatgpt_reviews_are_local_and_undo_invalidates_an_open_disclosure() {
+    use agent_storage::local_tasks::store::memory;
+    let p = Profile::new();
+    let project = ProjectDb::new();
+    let _local = project.local(true);
+    let store = project.bind(&p).unwrap();
+    let (space, sid) = store.selected().unwrap();
+    let permit = store
+        .with_core(|db, _| {
+            let permit = cloud::permit(db, OWNER, space, sid)?;
+            cloud::grant(db, OWNER, space, sid, &permit)?;
+            Ok(permit)
+        })
+        .unwrap();
+    let mut other = cloud::connection(&project.1, OWNER).unwrap();
+    for (index, answer) in ["第一份答复", "第二份答复"].iter().enumerate() {
+        let task = id().unwrap();
+        store
+            .with_core(|db, c| {
+                assert!(ledger::dispatch_checked(
+                    db,
+                    c,
+                    &claim(&task),
+                    None,
+                    Some(&permit),
+                    Some(&[])
+                )?
+                .is_some());
+                assert!(ledger::finish_bound(
+                    db,
+                    c,
+                    &task,
+                    "completed",
+                    Some(answer),
+                    None,
+                    Usage::default(),
+                    None,
+                    1010,
+                    Some(&permit)
+                )?);
+                Ok(())
+            })
+            .unwrap();
+        store.review_text(&task, true).unwrap();
+        store.review_text(&task, true).unwrap();
+        let state = memory::handle(
+            &mut other,
+            OWNER,
+            space,
+            sid,
+            serde_json::json!({"action":"context"}),
+        )
+        .unwrap();
+        assert_eq!(state["items"].as_array().unwrap().len(), index);
+        if index == 1 {
+            assert_eq!(state["items"][0]["origin"], "inferred_ref");
+            assert_eq!(state["items"][0]["count"], 2);
+        }
+        assert!(memory::remote(&other, OWNER, space, sid)
+            .unwrap()
+            .is_empty());
+    }
+    let state = memory::handle(
+        &mut other,
+        OWNER,
+        space,
+        sid,
+        serde_json::json!({"action":"context"}),
+    )
+    .unwrap();
+    let set = memory::handle(
+        &mut other,
+        OWNER,
+        space,
+        sid,
+        serde_json::json!({"action":"set","value":"detailed",
+        "remote":true,"revision":state["revision"]}),
+    )
+    .unwrap();
+    let preferences = memory::remote(&other, OWNER, space, sid).unwrap();
+    assert_eq!(preferences.len(), 1);
+    let request = id().unwrap();
+    let disclosed = format!("{}\nuser input", preferences[0]);
+    let q = ledger::Claim {
+        text: &disclosed,
+        ..claim(&request)
+    };
+    memory::handle(
+        &mut other,
+        OWNER,
+        space,
+        sid,
+        serde_json::json!({"action":"undo",
+        "id":set["items"][0]["id"],"revision":set["revision"]}),
+    )
+    .unwrap();
+    store
+        .with_core(|db, c| {
+            assert!(
+                ledger::dispatch_checked(db, c, &q, None, Some(&permit), Some(&preferences))
+                    .is_err()
+            );
+            assert_eq!(
+                db.query_row(
+                    "SELECT count(*) FROM tasks WHERE task_id=?",
+                    [&request],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                0
+            );
+            Ok(())
+        })
+        .unwrap();
+    assert!(!store.unsettled().unwrap());
+}
+
+#[test]
+fn multi_round_charges_one_shot_tool_grants_and_abandoned_turns_share_one_root() {
+    use agent_proto::digest;
+    use agent_storage::local_tasks::store::calls::Run;
+    use serde_json::json;
+    let p = Profile::new();
+    let project = ProjectDb::new();
+    let mut local = project.local(true);
+    let s = project.bind(&p).unwrap();
+    let (space, sid) = s.selected().unwrap();
+    let task = id().unwrap();
+    let abandoned = id().unwrap();
+    s.with_core(|db,c|{
+        let permit=cloud::permit(db,OWNER,space,sid)?;
+        cloud::grant(db,OWNER,space,sid,&permit)?;
+        for root in [&task,&abandoned]{
+            let request=ledger::Claim{account:"DeepSeek",instructions:crate::personal::provider_wire::endpoint("DeepSeek").unwrap(),..claim(root)};
+            assert!(ledger::dispatch(db,c,&request,Some(&permit))?.is_some());
+            let run=Run{owner:OWNER,space,session:sid,task:root,permit:&permit,preferences:&[]};
+            assert!(run.claim(db,2,&digest(&"out-of-order"),1001).is_err());
+            for n in 1..=2{
+                let hash=digest(&(root,n));
+                run.claim(db,n,&hash,1001)?;
+                assert!(run.claim(db,n,&hash,1001).is_err());
+                run.returned(db,n,"tool",&json!({"input":6,"output":5,"total":11}))?;
+                let call=json!({"name":"calculate","id":format!("step{n}"),"arguments":{"operation":"sum","values":[1,n]}});
+                let ch=run.ask(db,n,&call,&id()?,1002)?;
+                assert!(run.ask(db,n,&call,&id()?,1002).is_err());
+                if root==&abandoned && n==2 {break;}
+                run.decide(db,&ch,true,1003)?;
+                assert!(run.decide(db,&ch,true,1004).is_err());
+                run.complete(db,ch,&json!({"value":(n+1).to_string()}),1005)?;
+            }
+            if root==&abandoned {break;}
+            run.claim(db,3,&digest(&"answer"),1006)?;
+            run.returned(db,3,"answer",&json!({"input":2,"output":3,"total":5}))?;
+            assert!(ledger::finish_bound(db,c,root,"completed",Some("3"),None,Usage::default(),None,1010,Some(&permit))?);
+            assert!(run.claim(db,4,&digest(&"late"),1011).is_err());
+        }
+        Ok(())
+    }).unwrap();
+    s.review_for(&task, true, true).unwrap();
+    assert_eq!(
+        s.history_for(true)
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == task)
+            .unwrap()["total"],
+        27
+    );
+    let eligible = local
+        .learning(space, sid, "learn", json!({"op":"sources"}))
+        .unwrap();
+    assert_eq!(eligible["items"][0]["id"], task);
+    drop(s);
+    let resumed = project.bind(&p).unwrap();
+    resumed.recover().unwrap();
+    resumed.recover().unwrap();
+    resumed.with_core(|db,_|{
+        let states:(String,String,String)=db.query_row("SELECT i.status,j.state,a.state FROM personal_inference i JOIN tool_journal j USING(owner_id,space_id,task_id)
+              JOIN approvals a USING(owner_id,space_id,execution_id) WHERE i.task_id=? AND j.step=2",[&abandoned],
+              |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!(states,("interrupted".into(),"cancelled".into(),"invalidated".into()));
+        Ok(())
+    }).unwrap();
+}
