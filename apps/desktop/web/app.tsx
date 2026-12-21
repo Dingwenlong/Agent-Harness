@@ -94,7 +94,7 @@ function CanvasTask({selected,busy,clear,swap,initial,submit,index,openTasks}:{
 
 function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating}:{
   projects:ProjectNavigation
-  entry:StudioEntry;leave:(page:"home"|"tasks",goal?:string,board?:number,ids?:number[])=>void;appearance:ReturnType<typeof useAppearance>
+  entry:StudioEntry;leave:(page:"home"|"tasks"|"learning",goal?:string,board?:number,ids?:number[])=>void;appearance:ReturnType<typeof useAppearance>
   onShell:(shell:StudioShellState)=>void
   bridge:React.RefObject<StudioBridge|null>
   preparePersonal:()=>Promise<void>
@@ -458,7 +458,7 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
       notify(cmd.op === "propose" ? "已保存候选，请核对原文并确认。" : "知识状态已更新")
     })
   function go(v: Page) {
-    if(v==="home"||v==="tasks"){
+    if(v==="home"||v==="tasks"||v==="learning"){
       leave(v)
       return
     }

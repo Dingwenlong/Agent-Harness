@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react"
 import {
   ChevronRight,
-  SquarePen, ListChecks, FolderOpen, BookOpen, Blocks,
+  SquarePen, ListChecks, FolderOpen, BookOpen, Blocks, Sparkles,
   PanelsTopLeft, UserRound, Settings,
   CodeXml, FileText, Plus, X,
 } from "lucide-react"
@@ -17,7 +17,7 @@ import "./centaurus.css"
 
 export const labels = {
   home: "新建任务", tasks: "任务中心", library: "资料空间",
-  knowledge: "知识库", board: "无限画布", apps: "插件", inbox: "本地资料收件箱",
+  knowledge: "知识库", learning: "记忆与技能", board: "无限画布", apps: "插件", inbox: "本地资料收件箱",
   detail: "任务详情", settings: "设置",
 }
 export type Page = keyof typeof labels
@@ -78,21 +78,22 @@ export function Mark() {
 type Navigation = { rows: Row[]; boards: Board[]; go: (page: Page) => void; open: (key: string) => void }
 type RailProps = Navigation & {
   view: Page; board?: Board; detail?: string; busy: boolean
-  pending: number; candidates: number; create: () => void
+  pending: number; candidates: number; insights?: number; create: () => void
   sessions?: React.ReactNode
   switchBoard: (id: number) => void
 }
-export function Rail({ rows, boards, view, board, pending, detail, busy, candidates, go, open, create, switchBoard, sessions }: RailProps) {
+export function Rail({ rows, boards, view, board, pending, detail, busy, candidates, insights = 0, go, open, create, switchBoard, sessions }: RailProps) {
   return <>
     <div className="menu">
       <button onClick={() => go("home")} className={view === "home" ? "active" : ""} aria-label="新建任务" aria-keyshortcuts="Alt+N">
         <SquarePen/>新建任务
       </button>
-      {(["tasks", "library", "knowledge", "apps"] as const).map(k => (
+      {(["tasks", "library", "knowledge", "learning", "apps"] as const).map(k => (
         <button key={k} aria-label={labels[k]} className={view === k ? "active" : ""} onClick={() => go(k)}>
-          {React.createElement({tasks:ListChecks, library:FolderOpen, knowledge:BookOpen, apps:Blocks}[k])}
+          {React.createElement({tasks:ListChecks, library:FolderOpen, knowledge:BookOpen, learning:Sparkles, apps:Blocks}[k])}
           {labels[k]}
           {k === "knowledge" && !!candidates && <em>{candidates}</em>}
+          {k === "learning" && !!insights && <em>{insights}</em>}
           {k === "tasks" && !!pending && <em>{pending}</em>}
         </button>
       ))}

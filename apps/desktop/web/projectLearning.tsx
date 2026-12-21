@@ -1,5 +1,5 @@
-import {useEffect,useRef,useState} from "react"
-import {Search,Sparkles,Undo2} from "lucide-react"
+import {useEffect,useLayoutEffect,useRef,useState} from "react"
+import {ArrowLeft,Check,ChevronRight,Cloud,Layers,Monitor,Search,Sparkles,Undo2,X} from "lucide-react"
 import {checkLabels,type CheckId,type Reflection} from "../reflection"
 import type {TaskRow} from "../projectTasks"
 import {Sheet} from "./centaurus"
@@ -17,14 +17,39 @@ export const canLearn=(t:TaskRow)=>t.state==="completed"&&t.outcome==="accepted"
   !t.invalidated&&!t.withdrawn&&!t.paused&&!t.parent
 
 const preferences=[
-  ["concise","简洁回答，先给结论"],["detailed","详细说明步骤与依据"],
-  ["list","优先整理为清单"],["report","优先整理为报告"],["code","优先给出代码示例"]
-]
+  ["concise","简洁回答，先给结论","先给结论"],
+  ["detailed","详细说明步骤与依据","详细说明"],
+  ["list","优先整理为清单","清单"],
+  ["report","优先整理为报告","报告"],
+  ["code","优先给出代码示例","代码示例"],
+] as const
 
-type Save=(input:object,message:string)=>void
+function inferred(m:Entry){
+  return m.origin==="inferred_ref"&&m.state==="current"&&m.quality==="active"&&m.count>=2
+}
+
 function validText(s:string){
   return !!s.trim()&&[...s.trim()].length<=240&&new TextEncoder().encode(s.trim()).length<=720
 }
+
+type Save=(input:object,message:string)=>void
+
+function StyleChoices({items,save,disabled=false}:{items:Entry[];save:Save;disabled?:boolean}){
+  return <div className="learning-style-groups">
+    {["详略","形式"].map((label,i)=><div className="learning-pills" key={label} role="group" aria-label={label}>
+      <small>{label}</small>
+      {(i?preferences.slice(2):preferences.slice(0,2)).map(([v,text,short])=>{
+        const active=items.find(m=>m.value===v)
+        return <button type="button" key={v} disabled={disabled} aria-pressed={!!active} title={text} aria-label={text}
+          onClick={()=>save(active?{action:"undo",id:active.id}:{action:"set",value:v,remote:false},
+            active?"已撤销这项偏好":"已应用到当前会话")}>
+          {active&&<Check size={12}/>}{short}
+        </button>
+      })}
+    </div>)}
+  </div>
+}
+
 function CloudPrompt({target,card,allowed,save,draft,onDraft}:{
   target:Target;card:Prompt;allowed:boolean;save:Save;draft?:string;onDraft:(value:string|undefined)=>void
 }){
@@ -34,33 +59,212 @@ function CloudPrompt({target,card,allowed,save,draft,onDraft}:{
   const name=target==="skill"?"技能提示":"偏好提示"
   return <section className="learning-card learning-prompt">
     <strong>云端{name} · v{card.version}</strong>
-    <small>另写一条可发给模型的通用指引。不要复制本机原文、专有名称或敏感数据。</small>
-    <form onSubmit={e=>{
-      e.preventDefault()
-      if(validText(value)&&updated)save({action:"draft_prompt",target,source:card.source,text:value.trim()},"草稿已保存。核对并授权后才会发送。")
-    }}>
-      <label>脱敏后的{name}<input className="field" value={value} onChange={e=>onDraft(e.target.value)}
-        autoComplete="off" placeholder={target==="skill"?"例如，先归类，再列出每类缺口和检查方法":"例如，用简短段落解释变化，并注明单位"}/></label>
-      <div className="row learning-form-foot"><small className="grow">最多 240 字。保存修改会撤销上次授权。</small>
-        <button className="outline" disabled={!updated||!validText(value)}>保存提示草稿</button>
-      </div>
+    <small>{allowed?"如希望云端模型也参考这项习惯，请手写一句不含隐私的简要提示，核对授权后才会随请求发送。":
+      "当前项目未开启外部云端模型。你可以先保存草稿，项目允许后再核对授权。"}</small>
+    <p>{card.state==="approved"?"已授权给当前会话的云端模型。":card.state==="draft"?"草稿已保存，尚未授权。":
+      card.state==="expired"?"已随版本变更自动失效，如需继续请重新核对。":"尚未填写云端提示。"}</p>
+    <form onSubmit={e=>{e.preventDefault();if(validText(value))save({action:"draft_prompt",target,source:card.source,text:value.trim()},"云端提示草稿已保存，尚未授权发送。")}}>
+      <label>脱敏后的{name}<input className="field" autoComplete="off" value={value} onChange={e=>onDraft(e.target.value)}
+        placeholder="用简短通用的话写一条规则，不要包含原文、密钥或路径"/></label>
+      <div className="row learning-form-foot"><small>保存修改会撤销旧授权。前缀为「{card.prefix}」</small>
+        <button className="outline" disabled={!validText(value)||!updated}>保存提示草稿</button></div>
     </form>
-    {card.id&&<>
-      <small>{card.state==="approved"?"已授权 · 本会话发送前仍可核对":card.state==="expired"?"授权已失效，请重新编写":"待核对 · 尚未外发"}</small>
-      <p className="learning-review">{card.prefix}{card.text}</p>
-      <div className="row learning-form-foot">
-        <button className="ct-minor" onClick={()=>{onDraft(undefined);save({action:"revoke_prompt",target},"已清除提示，后续请求不会使用。")}}>
-          {card.state==="approved"?"撤销云端授权":"丢弃草稿"}
-        </button>
-        {card.state==="draft"&&<button className="primary" disabled={!allowed||updated}
-          onClick={()=>save({action:"review_prompt",target,draft:card.id},"已授权，仅用于当前会话。")}>核对并授权</button>}
-      </div>
-    </>}
-    {!allowed&&<small>当前会话尚未获准使用云端模型，可以先保存草稿。</small>}
+    <div className="row learning-form-foot">
+      {card.state==="draft"&&card.id&&<button type="button" className="outline" disabled={!allowed||updated}
+        onClick={()=>save({action:"review_prompt",target,draft:card.id},"云端提示已授权。")}>核对并授权</button>}
+      {card.id&&<button type="button" className="ct-minor"
+        onClick={()=>save({action:"revoke_prompt",target},"已清除提示，后续请求不会使用。")}>
+        {card.state==="approved"?"撤销云端授权":"丢弃草稿"}</button>}
+    </div>
   </section>
 }
 
-export function LearningSheet({scope,close}:{scope:LearningScope;close:()=>void}){
+// The banner and the popover must reflect the same revision. A turn refreshes
+// local evidence, so read once per bound session/change, never per keystroke.
+export function useLearningPreview(space:string,session:string,bound:boolean){
+  const [revision,reload]=useState(0)
+  const [snapshot,store]=useState<{key:string;turn:Turn|null}>()
+  const key=bound?space+"/"+session+"/"+revision:""
+  useEffect(()=>{
+    if(!key){store(undefined);return}
+    let live=true
+    void window.harness.projects.learning({space,session,kind:"turn",input:{}}).then((turn:Turn)=>{
+      if(live)store({key,turn})
+    }).catch(()=>{if(live)store({key,turn:null})})
+    return ()=>{live=false}
+  },[space,session,key])
+  const turn=key===snapshot?.key?snapshot.turn:undefined
+  return {turn,insights:turn?.memory.items.filter(inferred).length??0,refresh:()=>reload(n=>n+1)}
+}
+
+type Preview=ReturnType<typeof useLearningPreview>
+
+export function LearningEntry({space,session,bound,preview,ensureSession,openManager}:{
+  space:string;session:string;bound:boolean;preview:Preview
+  ensureSession:()=>Promise<string>;openManager:(tab:LearningScope["tab"])=>void
+}){
+  const [open,setOpen]=useState(false)
+  const {turn,refresh}=preview
+  const [skills,setSkills]=useState<Skill[]|null>()
+  const [busy,setBusy]=useState(false)
+  const [note,setNote]=useState("")
+  const hostRef=useRef<HTMLDivElement>(null)
+  const trigger=useRef<HTMLButtonElement>(null)
+  const panel=useRef<HTMLDivElement>(null)
+  const lock=useRef(false)
+
+  // Use the top layer so a scrolling composer cannot clip the panel.
+  useLayoutEffect(()=>{
+    const el=panel.current,button=trigger.current
+    if(!open||!el||!button)return
+    el.showPopover()
+    const position=()=>{
+      const box=button.getBoundingClientRect()
+      const below=innerHeight-box.bottom-20,above=box.top-60
+      const up=below<el.scrollHeight+2&&above>below
+      el.style.maxHeight=Math.max(120,up?above:below)+"px"
+      el.style.left=Math.max(12,Math.min(box.left,innerWidth-el.offsetWidth-12))+"px"
+      el.style.top=(up?box.top-el.offsetHeight-8:box.bottom+8)+"px"
+    }
+    position()
+    const observer=new ResizeObserver(position)
+    observer.observe(el)
+    observer.observe(button)
+    const outside=(e:Event)=>{if(!hostRef.current?.contains(e.target as Node))setOpen(false)}
+    const esc=(e:KeyboardEvent)=>{
+      if(e.key==="Escape"){e.preventDefault();setOpen(false);button.focus({preventScroll:true})}
+    }
+    document.addEventListener("pointerdown",outside)
+    document.addEventListener("focusin",outside)
+    document.addEventListener("keydown",esc)
+    window.addEventListener("resize",position)
+    window.addEventListener("scroll",position,true)
+    return ()=>{
+      observer.disconnect()
+      document.removeEventListener("pointerdown",outside)
+      document.removeEventListener("focusin",outside)
+      document.removeEventListener("keydown",esc)
+      window.removeEventListener("resize",position)
+      window.removeEventListener("scroll",position,true)
+      if(el.matches(":popover-open"))el.hidePopover()
+    }
+  },[open])
+
+  useEffect(()=>{
+    if(!open||!bound)return
+    setSkills(undefined)
+    let current=true
+    void window.harness.projects.learning({space,session,kind:"learn",input:{op:"search",query:""}}).then((r:{items:Skill[]})=>{
+      if(current)setSkills(r.items.filter(s=>s.scripts===false))
+    }).catch(()=>{if(current)setSkills(null)})
+    return ()=>{current=false}
+  },[open,bound,space,session])
+
+  async function mutate(kind:"memory"|"learn",input:object,doneMsg:string){
+    if(lock.current)return
+    lock.current=true;setBusy(true);setNote("")
+    try{
+      const activeSession=bound?session:await ensureSession()
+      if(activeSession!==session)throw Error("session changed")
+      const currentTurn:Turn=turn??await window.harness.projects.learning({space,session:activeSession,kind:"turn",input:{}})
+      const payload=kind==="memory"?{...input,revision:currentTurn.memory.revision}:input
+      const res=await window.harness.projects.learning({space,session:activeSession,kind,input:payload})
+      refresh()
+      setNote(res?.cancelled?"已取消变更":doneMsg)
+    }catch{
+      refresh()
+      setNote("暂时无法更新，请进入管理页重试")
+    }finally{lock.current=false;setBusy(false)}
+  }
+
+  const activeItems=(turn?.memory.items??[]).filter(m=>m.state==="current"&&m.quality==="active")
+  const auto=preview.insights>0
+  const disabled=busy||(bound&&!turn)
+  const count=(turn?.memory.local.length??0)+(turn?.skill?1:0)
+  const loaded=turn?.skill
+  return <div className="learning-anchor" ref={hostRef}>
+    <button type="button" ref={trigger} className="ct-minor learning-trigger" aria-label="会话偏好" aria-haspopup="dialog" aria-expanded={open}
+      onClick={()=>{setOpen(v=>!v);setNote("")}} title="调整当前会话的偏好与技能">
+      <Sparkles size={14}/>会话偏好
+      {count>0&&<span className="learning-count">{count}</span>}
+      {auto&&<span className="learning-dot" aria-hidden="true"/>}
+    </button>
+    {open&&<div className="learning-popover" ref={panel} popover="manual" role="dialog" aria-label="会话偏好与技能">
+      <div className="row spread learning-pop-head">
+        <strong>会话偏好与技能</strong>
+        <button type="button" className="learning-pop-close" aria-label="关闭" onClick={()=>setOpen(false)}><X size={15}/></button>
+      </div>
+      {turn===null&&<p className="learning-pop-status" role="alert">读取失败，请在管理页重试。</p>}
+      {note&&<p className="learning-pop-status" role="status">{note}</p>}
+      <section className="learning-pop-section">
+        <div className="row spread"><small>回答风格 · 对后续任务生效</small>
+          {!!turn?.memory.local.length&&<small className="learning-pop-meta">已启用 {turn.memory.local.length} 项</small>}</div>
+        <StyleChoices items={activeItems} disabled={disabled} save={(input,msg)=>void mutate("memory",input,msg)}/>
+        {activeItems.filter(m=>m.value==="instruction").map(m=><div key={m.id} className="row learning-pop-custom">
+          <span className="ct-cut grow">自定义：{m.label}</span>
+          <button type="button" className="ct-minor" disabled={disabled} onClick={()=>void mutate("memory",{action:"undo",id:m.id},"已取消自定义要求")}>撤销</button>
+        </div>)}
+      </section>
+      <section className="learning-pop-section">
+        <div className="row spread"><small>常用技能</small>
+          {loaded&&<button type="button" className="link" disabled={disabled} onClick={()=>void mutate("learn",{op:"unload"},"已停用当前技能")}>取消启用</button>}
+        </div>
+        {loaded?<div className="row learning-pop-skill active">
+          <Layers size={14}/><span className="ct-cut grow">{loaded.name} · v{loaded.version}</span>
+          <span className="learning-badge ok">使用中</span>
+        </div>:skills?.length?<div className="learning-pop-skills">
+          {skills.slice(0,4).map(s=><button type="button" key={s.digest} className="row learning-pop-skill" disabled={disabled}
+            onClick={()=>void mutate("learn",{op:"load",slug:s.slug,version:s.version,digest:s.digest},"已启用技能「"+s.name+"」")}>
+            <Layers size={14}/><span className="ct-cut grow">{s.name}</span><small>启用</small>
+          </button>)}
+        </div>:!bound?<button type="button" className="link learning-pick" disabled={busy} onClick={()=>{setOpen(false);openManager("learn")}}>
+          <Layers size={15}/>选择项目技能<ChevronRight size={14}/>
+        </button>:<p className="learning-pop-empty">{skills===null?"读取失败，请在管理页重试。":!skills?"正在查找技能…":"验收任务后，可以把做法保存为技能。"}</p>}
+      </section>
+      <div className="row spread learning-pop-foot">
+        <small className="row">{turn?.memory.remote.length?<><Cloud size={13}/>含 {turn.memory.remote.length} 条云端提示</>:<><Monitor size={13}/>默认仅本机</>}</small>
+        <button type="button" className="link learning-pop-manage" disabled={busy} onClick={()=>{setOpen(false);openManager("memory")}}>
+          管理全部<ChevronRight size={14}/>
+        </button>
+      </div>
+    </div>}
+  </div>
+}
+
+// Gentle inline prompt in an active conversation when AI notices a repeated preference.
+export function DiscoveryBanner({space,session,preview}:{
+  space:string;session:string;preview:Preview
+}){
+  const {turn,refresh}=preview
+  const [busy,setBusy]=useState(false)
+  const candidate=turn?.memory.items.find(inferred)
+  if(!turn||!candidate)return null
+
+  async function act(keep:boolean){
+    if(busy||!turn||!candidate)return
+    setBusy(true)
+    try{
+      const input=keep
+        ?(candidate.value==="instruction"?{action:"note",text:candidate.label}:{action:"set",value:candidate.value,remote:false})
+        :{action:"undo",id:candidate.id}
+      const res=await window.harness.projects.learning({space,session,kind:"memory",input:{...input,revision:turn.memory.revision}})
+      if(!res?.cancelled)refresh()
+    }catch{
+      refresh()
+    }finally{setBusy(false)}
+  }
+
+  return <div className="learning-discovery inline" role="status">
+    <Sparkles size={15}/>
+    <span className="grow">根据 {candidate.count} 次任务，已在本机参考「<b>{candidate.label}</b>」。要固定这项偏好吗？</span>
+    <button type="button" className="outline" disabled={busy} onClick={()=>void act(true)}>固定偏好</button>
+    <button type="button" className="ct-minor" disabled={busy} onClick={()=>void act(false)}>不再参考</button>
+  </div>
+}
+
+// Shared management core used by both the dedicated "记忆与技能" page and the
+// in-context task drawer (LearningSheet).
+function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|"drawer";onBusy:(busy:boolean)=>void}){
   const {space,session}=scope
   const [tab,select]=useState(scope.tab)
   const [turn,setTurn]=useState<Turn>()
@@ -70,13 +274,12 @@ export function LearningSheet({scope,close}:{scope:LearningScope;close:()=>void}
   const [query,find]=useState("")
   const [skills,list]=useState<Skill[]>()
   const [revision,refresh]=useState(0)
-  const [value,choose]=useState("concise")
-  const [remote,permit]=useState(false)
   const [instruction,write]=useState("")
   const [proposal,suggest]=useState<Reflection>()
   const [checks,setChecks]=useState<CheckId[]>([])
   const [correction,correct]=useState("")
   const [promptDrafts,setPromptDrafts]=useState<Record<string,string>>({})
+  const [advancedOpen,setAdvancedOpen]=useState(false)
   const [busy,wait]=useState(true)
   const [error,warn]=useState("")
   const [notice,tell]=useState("")
@@ -88,8 +291,10 @@ export function LearningSheet({scope,close}:{scope:LearningScope;close:()=>void}
     const result=await call("learn",{op:"search",query:text.trim()})
     return result.items.filter((entry:Skill)=>entry.scripts===false)
   }
+
   useEffect(()=>{
     let current=true
+    wait(true);warn("");tell("")
     if(!scope.task){
       void call("learn",{op:"sources"}).then(({items}:{items:Source[]})=>{
         if(current){setTasks(items);pick(items[0]?.id)}
@@ -100,6 +305,11 @@ export function LearningSheet({scope,close}:{scope:LearningScope;close:()=>void}
       .finally(()=>{if(current)wait(false)})
     return ()=>{current=false}
   },[space,session])
+
+  useEffect(()=>{
+    if(proposal)setAdvancedOpen(true)
+  },[proposal])
+
   useEffect(()=>{
     if(tab!=="learn")return
     let current=true
@@ -109,11 +319,11 @@ export function LearningSheet({scope,close}:{scope:LearningScope;close:()=>void}
         .catch(()=>{if(current){list([]);warn("读取本机技能失败，请重新查询。")}})
     },query?200:0)
     return ()=>{current=false;clearTimeout(timer)}
-  },[tab,query,revision])
+  },[tab,query,revision,space,session])
 
   async function reflect(){
     if(!memory||lock.current||busy)return
-    lock.current=true;wait(true);warn("");tell("")
+    lock.current=true;onBusy(true);wait(true);warn("");tell("")
     try{
       const response=await window.harness.openWork("reflect")
       if(response.status!=="closed"){
@@ -127,12 +337,12 @@ export function LearningSheet({scope,close}:{scope:LearningScope;close:()=>void}
       setChecks([])
       tell("复盘建议已带回。可选择写入草稿或为技能增加核对项，尚未保存。")
     }catch{warn("会话已变化，请重新打开记忆与技能。")}
-    finally{lock.current=false;wait(false)}
+    finally{lock.current=false;onBusy(false);wait(false)}
   }
 
   async function update(kind:"learn"|"memory",input:object,message:string){
     if(!memory||busy||lock.current)return
-    lock.current=true;wait(true);warn("");tell("")
+    lock.current=true;onBusy(true);wait(true);warn("");tell("")
     try{
       const result=await call(kind,kind==="memory"?{...input,revision:memory.revision}:input)
       if(result.cancelled){
@@ -141,7 +351,6 @@ export function LearningSheet({scope,close}:{scope:LearningScope;close:()=>void}
         return
       }
       if(kind==="memory"){
-        permit(false)
         if("action" in input&&input.action==="note")write("")
         if("action" in input&&input.action==="correct")correct("")
         if("action" in input&&(input.action==="draft_prompt"||input.action==="revoke_prompt")&&"target" in input){
@@ -158,8 +367,9 @@ export function LearningSheet({scope,close}:{scope:LearningScope;close:()=>void}
     }catch{
       warn("action" in input&&input.action==="draft_prompt"?"提示未保存。请另写至少 4 个字，不要包含原文、密钥、链接或文件路径。":"请核对会话权限、验收状态和当前版本，再重试。")
       try{setTurn(await read())}catch{setTurn(undefined)}
-    }finally{lock.current=false;wait(false)}
+    }finally{lock.current=false;onBusy(false);wait(false)}
   }
+
   const save=(input:object,message:string)=>void update("memory",input,message)
   const learn=(input:object,message:string)=>void update("learn",input,message)
   const name=title.trim()
@@ -177,141 +387,222 @@ export function LearningSheet({scope,close}:{scope:LearningScope;close:()=>void}
   const source=task&&<label>已验收的任务<select className="field" value={task} onChange={e=>{pick(e.target.value);correct("");setChecks([])}}>
     {tasks.map(t=><option key={t.id} value={t.id}>{t.title}</option>)}
   </select></label>
-  return <Sheet title="记忆与技能" variant="drawer" close={()=>{if(!lock.current)close()}}>
-    <div className="learning-sheet" aria-busy={busy}>
-      <div className="learning-context"><small>{scope.project} · 当前会话</small></div>
-      <div className="row learning-switch">
-        {(["memory","learn"] as const).map(k=><button key={k} disabled={busy} aria-pressed={tab===k}
-          onClick={()=>{select(k);warn("");tell("")}}>{k==="memory"?"会话记忆":"本机技能"}</button>)}
-      </div>
-      {error&&<p className="ct-ref-warning" role="alert">{error}</p>}
-      {notice&&<p role="status">{notice}</p>}
-      {!turn&&busy&&<p>正在读取本机会话…</p>}
-      {memory&&<fieldset disabled={busy}>
-        <section className="learning-summary">
-          <strong>下一轮可用</strong>
-          <p>{memory.local.join("、")||"尚未设置偏好"}</p>
-          {!!memory.remote.length&&<details><summary>已授权的云端提示 · {memory.remote.length} 条</summary><pre>{memory.remote.join("\n")}</pre></details>}
-          {loaded?.scripts===false?<details><summary>已加载 · {loaded.name} v{loaded.version}</summary>
-            <pre>{loaded.body}</pre></details>:<small>未加载技能</small>}
-          <details><summary>会话摘要 · 仅在本机</summary><pre>{memory.summary||"暂无摘要"}</pre></details>
-        </section>
-        <section className="learning-card learning-reflect">
-          <div className="row spread"><strong>AI 复盘</strong>
-            <button type="button" className="outline" onClick={()=>void reflect()}><Sparkles size={14}/>用 ChatGPT 复盘</button>
+
+  const activeItems=(memory?.items??[]).filter(m=>m.state==="current"&&m.quality==="active")
+  const inactiveItems=(memory?.items??[]).filter(m=>m.state!=="current"||m.quality!=="active")
+  const discovered=activeItems.filter(inferred)
+
+  const skillDraftForm=source&&<form className="learning-card" onSubmit={e=>{
+    e.preventDefault()
+    if(valid)learn({op:"draft",task,...(name?{name}:{}),...(checks.length?{checks}:{})},"技能已发布。可从已保存的技能中加载。")
+  }}>
+    <strong>从已验收任务保存为常用技能</strong>
+    {source}
+    {proposal&&<div className="learning-checks">
+      <strong>复盘建议 · 额外核对项</strong>
+      <small>仅将勾选项加入这份技能草案。</small>
+      {proposal.checks.map(key=><label key={key}><input type="checkbox" checked={checks.includes(key)}
+        onChange={e=>setChecks(e.target.checked?proposal.checks.filter(k=>k===key||checks.includes(k)):checks.filter(k=>k!==key))}/>
+        {checkLabels[key]}</label>)}
+    </div>}
+    <label>技能名称<input className="field" value={title} maxLength={48} onChange={e=>rename(e.target.value)}
+      placeholder="起个好记的名字（留空则自动起名）"/></label>
+    {!valid&&<p role="alert">名称最多 48 字，可用文字、数字、空格和 - _ · （ ）</p>}
+    <div className="row learning-form-foot"><small className="grow">同名保留旧版。保存后要加载才会用于当前会话。</small>
+      <button className="primary" disabled={!valid}><Sparkles size={15}/>提炼技能</button>
+    </div>
+  </form>
+
+  const skillListCard=!query&&skills?.length===0&&!error&&!loaded?
+    <div className="learning-card learning-empty-card">
+      <span><Layers size={24}/></span>
+      <strong>把做过的任务变成常用技能</strong>
+      <p>{source?"选一项已验收的任务，提炼并核对它的操作步骤。":"任务验收通过后，点击「提炼技能」保存这套做法。"}</p>
+      <p>下次遇到类似任务，就能在「会话偏好」里加载。</p>
+    </div>:<div className="learning-card learning-list">
+    <div className="row spread">
+      <strong>已保存的常用技能</strong>
+      {loaded&&<button type="button" className="ct-minor" onClick={()=>learn({op:"unload"},"本会话已卸载技能。")}>卸载当前技能</button>}
+    </div>
+    <label className="learning-search"><Search size={15}/><input aria-label="查找项目技能" className="field" type="search" value={query} maxLength={64}
+      onChange={e=>{warn("");find(e.target.value)}} placeholder="按名称查找项目技能"/></label>
+    {skills?.map(({slug,version,digest,name})=><div className="row learning-line" key={digest}>
+      <span className="grow learning-item-title">{name} · v{version}</span>
+      {digest===loaded?.digest?<span className="learning-badge ok">使用中</span>:
+        <button className="outline" onClick={()=>learn({op:"load",slug,version,digest},"已加载到当前会话。")}>加载</button>}
+    </div>)}
+    {!skills?.length&&<p className="learning-muted">{skills?(query.trim()?"没有找到匹配的技能":"还没有保存的常用技能"):"正在查找…"}</p>}
+    <small>技能只作为本机参考步骤，不会自动运行外部程序，也不会上传云端。</small>
+  </div>
+
+  return <div className={"learning-sheet"+(mode==="page"?" learning-sheet-page":"")} aria-busy={busy}>
+    {mode==="drawer"&&<div className="learning-context"><small>{scope.project} · 当前会话 · 默认仅在本机生效</small></div>}
+    <div className="row learning-switch">
+      {(["memory","learn"] as const).map(k=><button key={k} disabled={busy} aria-pressed={tab===k}
+        onClick={()=>{select(k);warn("");tell("")}}>{k==="memory"?"会话记忆":"本机技能"}</button>)}
+    </div>
+    {error&&<p className="ct-ref-warning" role="alert">{error}</p>}
+    {notice&&<p role="status">{notice}</p>}
+    {!turn&&busy&&<p className="learning-muted">正在读取本机记忆与技能…</p>}
+    {memory&&<fieldset disabled={busy}>
+      {tab==="memory"?<>
+        {!!memory.remote.length&&<details className="learning-history">
+          <summary>已授权的云端提示 · {memory.remote.length} 条</summary>
+          <pre>{memory.remote.join("\n")}</pre>
+        </details>}
+        {!!discovered.length&&<div className="learning-discovery">
+          <strong><Sparkles size={15}/> AI 发现的新偏好</strong>
+          {discovered.map(m=><div className="row learning-line" key={m.id}>
+            <span className="grow">根据 {m.count} 次任务，已在本机参考「<b>{m.label}</b>」。</span>
+            <button type="button" className="primary" onClick={()=>save(
+              m.value==="instruction"?{action:"note",text:m.label}:{action:"set",value:m.value,remote:false},
+              "已固定为本机偏好。")}>固定偏好</button>
+            <button type="button" className="ct-minor" onClick={()=>save({action:"undo",id:m.id},"已撤销，不会自动恢复。")}>不再参考</button>
+          </div>)}
+        </div>}
+
+        <section className="learning-card learning-list">
+          <div className="row spread">
+            <strong>正在生效的习惯</strong>
+            <small>{memory.remote.length?"含 "+memory.remote.length+" 条云端授权":"仅在本机生效"}</small>
           </div>
-          <small>另写脱敏案例，按次核对发送。任务原文、纠正记录和技能留在本机。</small>
-          {proposal&&<>
-            <p>{proposal.cause}</p>
-            <p className="learning-review">{proposal.preference}</p>
-            <div className="row learning-form-foot">
-              <button type="button" className="outline" disabled={!!instruction.trim()&&instruction!==proposal.preference}
-                onClick={()=>{write(proposal.preference);select("memory");tell("请核对下方本机偏好，保存后才会生效。")}}>填入本机偏好</button>
-              <button type="button" className="ct-minor" onClick={()=>{select("learn");tell("")}}>查看技能核对项</button>
-              <button type="button" className="ct-minor" onClick={()=>{suggest(undefined);setChecks([]);tell("")}}>收起建议</button>
+          {activeItems.length?activeItems.map(m=>{
+            const tone=memory.remote.includes(m.label)?"accent":"ok"
+            const status=memory.remote.includes(m.label)?"云端可用":"仅本机"
+            return <div className="row learning-line" key={m.id}>
+              <span className="grow">
+                <span className="learning-item-title">{m.label}</span>
+                <small className="learning-meta">
+                  <span>{m.origin==="explicit_default"?"我指定的":"AI 自然学到 · "+m.count+" 次"}</span>
+                  <span className={"learning-badge "+tone}>{status}</span>
+                </small>
+              </span>
+              {memory.remoteAllowed&&m.origin==="explicit_default"&&m.value!=="instruction"&&
+                <button type="button" className="ct-minor" onClick={()=>save({action:"set",value:m.value,remote:!memory.remote.includes(m.label)},
+                  memory.remote.includes(m.label)?"已改为仅在本机使用。":"已允许当前会话的云端模型参考。")}>
+                  {memory.remote.includes(m.label)?"改为仅本机":"允许云端参考"}
+                </button>}
+              {m.value==="instruction"&&<button className="ct-minor" onClick={()=>write(m.label)}>{m.origin==="explicit_default"?"编辑":"采纳编辑"}</button>}
+              <button className="ct-minor" onClick={()=>save({action:"undo",id:m.id},"已撤销，不会自动恢复。")}><Undo2 size={14}/>撤销</button>
             </div>
-          </>}
+          }):<p className="learning-muted">还没设置偏好。可以选择下方的回答风格，也可以直接写一句要求。</p>}
+          {loaded?.scripts===false&&<div className="row learning-active-skill">
+            <Layers size={14}/><span>当前会话已启用技能：<b>{loaded.name}</b> v{loaded.version}</span>
+          </div>}
         </section>
-        {tab==="memory"?<>
-          <form className="learning-card" onSubmit={e=>{e.preventDefault()
+
+        <div className="learning-card">
+          <strong>快捷风格与补充要求</strong>
+          <small className="learning-card-hint">每组最多选一项，再次点击可撤销。</small>
+          <StyleChoices items={activeItems} save={save}/>
+          <form className="learning-note-form" onSubmit={e=>{e.preventDefault()
             if(validText(instruction))save({action:"note",text:instruction.trim()},"偏好已保存，仅在本机使用。")
           }}>
             <label>本机偏好<input className="field" value={instruction} autoComplete="off" onChange={e=>write(e.target.value)}
-              placeholder="例如，说明变更时先写影响范围，再列验证办法"/></label>
-            <div className="row learning-form-foot"><small className="grow">最多 240 字。保存后替换本会话上一条文字偏好。</small>
+              placeholder="比如：先用一句话给结论，再按步骤写清楚"/></label>
+            <div className="row learning-form-foot"><small className="grow">最多 240 字，会替换上一条自定义要求。</small>
               <button className="primary" disabled={!validText(instruction)}>保存本机偏好</button></div>
           </form>
-          <div className="learning-card">
-            <label>学习模式<select className="field" value={memory.mode}
-              onChange={e=>save({action:"mode",mode:e.target.value},"学习模式已更新。")}>
-              <option value="hybrid">混合学习</option><option value="deep_dialectic">深度辩证</option>
-            </select></label>
-          </div>
-          {!!memory.items.length&&<div className="learning-card learning-list">
-            {memory.items.map(m=>{
-              const active=m.state==="current"
-              const tone=!active?"muted":m.quality!=="active"?"warn":memory.remote.includes(m.label)?"accent":"ok"
-              const status=!active?(m.state==="suppressed"?"已撤销":"已失效"):
-                m.quality==="quarantined"?"暂停使用":m.quality==="downranked"?"已降权":
-                  memory.remote.includes(m.label)?"可用于授权的云端请求":"仅本机"
-              return <div className="row learning-line" key={m.id}>
-                <span className="grow">
-                  <span className="learning-item-title">{m.label}</span>
-                  <small className="learning-meta">
-                    <span>{m.origin==="explicit_default"?"明确偏好":"自动学习 · "+m.count+" 份依据"}</span>
-                    <span className={"learning-badge "+tone}>{status}</span>
-                  </small>
-                </span>
-                {active&&m.value==="instruction"&&<button className="ct-minor" onClick={()=>write(m.label)}>{m.origin==="explicit_default"?"编辑":"编辑采纳"}</button>}
-                {active&&<button className="ct-minor" onClick={()=>save({action:"undo",id:m.id},"已撤销，不会自动恢复。")}><Undo2 size={14}/>撤销</button>}
-                {(!active||m.quality!=="active")&&
-                  <button className="ct-minor" onClick={()=>save({action:"restore",id:m.id},"已恢复为本机偏好。")}>恢复</button>}
-              </div>
-            })}
-          </div>}
-          {prompt("preference")}
-          <form className="learning-card" onSubmit={e=>{e.preventDefault();save({action:"set",value,remote:remote&&memory.remoteAllowed===true},"明确偏好已更新。")}}>
-            <label>设置明确偏好<select className="field" value={value} onChange={e=>{choose(e.target.value);permit(false)}}>
-              {preferences.map(([v,text])=><option key={v} value={v}>{text}</option>)}
-            </select></label>
-            <div className="row learning-form-foot">
-              <label className="row grow"><input type="checkbox" disabled={!memory.remoteAllowed} checked={remote&&!!memory.remoteAllowed} onChange={e=>permit(e.target.checked)}/>
-                {memory.remoteAllowed?"允许已授权的云端请求使用此偏好":"仅在本机使用 · 项目尚未授权云端"}</label>
-              <button className="outline">保存偏好</button>
-            </div>
-            {remote&&memory.remoteAllowed&&<small>发送前可核对这条偏好。摘要、技能和其他本机内容仍留在本机。</small>}
-          </form>
-          {source&&<div className="learning-card">{source}<div className="row learning-form-foot">
-            <small className="grow">这次交付符合偏好吗？</small>
+        </div>
+
+        {source&&<div className="learning-card">
+          <strong>告诉 AI 下次怎么改进</strong>
+          {source}
+          <div className="row learning-form-foot">
+            <small className="grow">觉得这次回答好不好用？</small>
             {[true,false].map(positive=><button key={String(positive)} className="outline"
               onClick={()=>save({action:"feedback",task,positive},"已记录反馈。")}>{positive?"符合":"不符合"}</button>)}
           </div>
           <form className="learning-correction" onSubmit={e=>{e.preventDefault()
-            if(validText(correction))save({action:"correct",task,text:correction.trim()},"已记录纠正。不同任务反复出现的要求可成为本机参考。")
+            if(validText(correction))save({action:"correct",task,text:correction.trim()},"已记录纠正。不同任务中重复的要求可作为本机参考。")
           }}>
             <label>下次应该怎么做？<input className="field" autoComplete="off" value={correction} onChange={e=>correct(e.target.value)}
-              placeholder="例如，先按日期排序，再标出延期事项"/></label>
-            <small>同一任务只取最后一次纠正。两项独立验收出现相同要求后形成参考，不覆盖明确偏好。</small>
+              placeholder="比如：先按日期排序，再把延期事项标出来"/></label>
+            <small>每个任务保留最新一句。多个任务中重复的要求可能成为本机参考。</small>
             <div className="row learning-form-foot">
               <button type="button" className="ct-minor" onClick={()=>save({action:"correct",task,text:""},"已撤回这项任务的纠正。")}>撤回纠正</button>
               <button className="outline" disabled={!validText(correction)||[...correction.trim()].length<4}>记录纠正</button>
             </div>
-          </form></div>}
-        </>:<>
-          {source?<form className="learning-card" onSubmit={e=>{
-            e.preventDefault()
-            if(valid)learn({op:"draft",task,...(name?{name}:{}),...(checks.length?{checks}:{})},"技能已发布。需要使用时，请在下方加载。")
-          }}>
-            {source}
-            {proposal&&<div className="learning-checks">
-              <strong>复盘建议 · 额外核对项</strong>
-              <small>仅将勾选项加入这份技能草案。切换来源后需重新勾选。</small>
-              {proposal.checks.map(key=><label key={key}><input type="checkbox" checked={checks.includes(key)}
-                onChange={e=>setChecks(e.target.checked?proposal.checks.filter(k=>k===key||checks.includes(k)):checks.filter(k=>k!==key))}/>
-                {checkLabels[key]}</label>)}
-            </div>}
-            <label>技能名称<input className="field" value={title} maxLength={48} onChange={e=>rename(e.target.value)}
-              placeholder="可选，留空自动命名"/></label>
-            {!valid&&<p role="alert">名称最多 48 字，可用文字、数字、空格和 - _ · （ ）</p>}
-            <div className="row learning-form-foot"><small className="grow">核对后发布，同名技能保留旧版本。也可输入 /learn。</small>
-              <button className="primary" disabled={!valid}><Sparkles size={15}/>提炼技能</button>
-            </div>
-          </form>:<div className="learning-card"><p>请先验收一项本机任务，再从任务详情提炼技能，或在对应会话输入 /learn。</p></div>}
-          <div className="learning-card learning-list">
-            <label className="row learning-search"><Search size={15}/>查找项目技能<input className="field" type="search" value={query} maxLength={64}
-              onChange={e=>{warn("");find(e.target.value)}} placeholder="输入技能名称"/></label>
-            {loaded&&<button className="ct-minor" onClick={()=>learn({op:"unload"},"本会话已卸载技能。")}>卸载当前技能</button>}
-            {skills?.map(({slug,version,digest,name})=><div className="row learning-line" key={digest}>
-              <span className="grow learning-item-title">{name} · v{version}</span>
-              {digest===loaded?.digest?<span className="learning-badge ok">已加载</span>:
-                <button className="outline" onClick={()=>learn({op:"load",slug,version,digest},"已加载到当前会话。")}>加载</button>}
-            </div>)}
-            {!skills?.length&&<p>{skills?"没有匹配的技能":"正在查询…"}</p>}
-            <small>技能正文仅在本机参考，不执行脚本。加载后可单独编写云端提示，卸载或版本变化后需重新授权。</small>
+          </form>
+        </div>}
+
+        {!!inactiveItems.length&&<details className="learning-history">
+          <summary>已撤销或暂停的习惯 · {inactiveItems.length} 条</summary>
+          <div className="learning-history-body">
+            {inactiveItems.map(m=>{
+              const active=m.state==="current"
+              const status=!active?(m.state==="suppressed"?"已撤销":"已失效"):m.quality==="quarantined"?"暂停使用":"已降权"
+              return <div className="row learning-line" key={m.id}>
+                <span className="grow">
+                  <span className="learning-item-title">{m.label}</span>
+                  <small className="learning-meta"><span className={"learning-badge "+(active?"warn":"muted")}>{status}</span></small>
+                </span>
+                <button className="ct-minor" onClick={()=>save({action:"restore",id:m.id},"已恢复为本机偏好。")}>恢复</button>
+              </div>
+            })}
           </div>
-          {loaded&&prompt("skill")}
-        </>}
-      </fieldset>}
+        </details>}
+      </>:<>
+        {scope.task||scope.title!==undefined?<>{skillDraftForm}{skillListCard}</>:<>{skillListCard}{skillDraftForm}</>}
+        {loaded&&<details className="learning-history"><summary>当前技能 · {loaded.name} v{loaded.version}</summary><pre>{loaded.body}</pre></details>}
+      </>}
+
+      <details className="learning-advanced" open={advancedOpen} onToggle={e=>setAdvancedOpen(e.currentTarget.open)}>
+        <summary>{tab==="memory"?"学习方式与 AI 复盘":"AI 复盘"}{memory.prompts[tab==="memory"?"preference":"skill"]&&" · 云端提示"}</summary>
+        <div className="learning-advanced-body">
+          {prompt(tab==="memory"?"preference":"skill")}
+          <section className="learning-card learning-reflect">
+            <div className="row spread"><strong>AI 复盘</strong>
+              <button type="button" className="outline" onClick={()=>void reflect()}><Sparkles size={14}/>用 ChatGPT 复盘</button>
+            </div>
+            <small>手写一段脱敏案例让 ChatGPT 帮忙找规律，原文与本地记录不上传。</small>
+            {proposal&&<>
+              <p>{proposal.cause}</p>
+              <p className="learning-review">{proposal.preference}</p>
+              <div className="row learning-form-foot">
+                <button type="button" className="outline" disabled={!!instruction.trim()&&instruction!==proposal.preference}
+                  onClick={()=>{write(proposal.preference);select("memory");tell("请核对上方本机偏好，保存后才会生效。")}}>填入本机偏好</button>
+                <button type="button" className="ct-minor" onClick={()=>{select("learn");tell("")}}>查看技能核对项</button>
+                <button type="button" className="ct-minor" onClick={()=>{suggest(undefined);setChecks([]);tell("")}}>收起建议</button>
+              </div>
+            </>}
+          </section>
+          {tab==="memory"&&<div className="learning-card">
+            <label>学习模式<select className="field" value={memory.mode}
+              onChange={e=>save({action:"mode",mode:e.target.value},"学习模式已更新。")}>
+              <option value="hybrid">自动记住常见习惯（混合学习）</option>
+              <option value="deep_dialectic">严格核对多次后再记住（深度辩证）</option>
+            </select></label>
+          </div>}
+          {!!memory.summary?.trim()&&<details className="learning-summary-raw">
+            <summary>查看近期任务摘要</summary>
+            <pre>{memory.summary}</pre>
+          </details>}
+        </div>
+      </details>
+    </fieldset>}
+  </div>
+}
+
+export function LearningPage({scope,back,onBusy}:{scope:LearningScope;back:()=>void;onBusy:(busy:boolean)=>void}){
+  return <section className="ct-start">
+    <div className="learning-page">
+      <button className="ct-minor learning-back" onClick={back}><ArrowLeft size={15}/>返回当前会话</button>
+      <div className="row spread learning-page-head">
+        <div>
+          <h1>记忆与技能</h1>
+          <p className="learning-page-sub">偏好决定回答方式，技能保存做事步骤。默认仅在本机使用。</p>
+        </div>
+        <span className="learning-scope-pill">{scope.project} · 当前会话</span>
+      </div>
+      <LearningWorkbench scope={scope} mode="page" onBusy={onBusy}/>
     </div>
+  </section>
+}
+
+export function LearningSheet({scope,close}:{scope:LearningScope;close:()=>void}){
+  const saving=useRef(false)
+  return <Sheet title="记忆与技能" variant="drawer" close={()=>{if(!saving.current)close()}}>
+    <LearningWorkbench scope={scope} mode="drawer" onBusy={active=>{saving.current=active}}/>
   </Sheet>
 }

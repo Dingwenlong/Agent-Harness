@@ -81,6 +81,12 @@
 .project-tools .project-toggle:hover{color:var(--ink);background:var(--sheet)}
 .project-tools .project-toggle input{accent-color:var(--accent);margin:0}
 
+.project-learn-bar{gap:12px;flex-wrap:wrap;margin:16px 0;padding:14px 16px;border:1px solid var(--edge);border-radius:13px;background:var(--sheet);font-size:var(--read-label)}
+.project-learn-icon{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--tint);color:var(--primary);flex:none}
+.project-learn-bar .grow{flex-basis:220px}
+.project-learn-bar strong{display:block;color:var(--ink)}
+.project-learn-bar small{display:block;margin-top:3px;color:var(--muted);font-size:var(--read-meta)}
+
 .ct-task-card{display:inline-flex;align-items:center;gap:10px;min-width:min(100%,280px);max-width:440px;padding:10px 14px;margin:4px 0;border:1px solid var(--edge);border-radius:12px;background:var(--sheet);color:var(--ink);font-size:var(--read-label);text-align:left}
 .ct-task-card:hover{background:var(--hover);border-color:var(--primary)}
 .ct-task-card .ct-glyph{width:30px;height:30px;border-radius:8px}

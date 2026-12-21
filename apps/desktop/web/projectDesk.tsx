@@ -10,7 +10,7 @@ import {clean} from "./board"
 import {ProjectTransition} from "./ProjectTransition"
 import {ProjectOutcomes,TaskOutcomes} from "./ProjectOutcomes"
 import {ProjectRules,UnitResults} from "./projectRules"
-import {LearningSheet,canLearn,type LearningScope} from "./projectLearning"
+import {DiscoveryBanner,LearningEntry,LearningPage,LearningSheet,canLearn,useLearningPreview,type LearningScope} from "./projectLearning"
 import type {ReuseTarget} from "../outcomes"
 import {isActive} from "./writing"
 import {SettingsPage} from "./settings"
@@ -31,7 +31,7 @@ export type StudioBridge={
   go:(page:Page)=>void;switchBoard:(id:number)=>void;createBoard:()=>void
   openRow:(key:string)=>void;openSearch:()=>void;openInbox:()=>void;disconnect:()=>Promise<void>
 }
-type Leave=(page:"home"|"tasks",goal?:string,board?:number,ids?:number[])=>void
+type Leave=(page:"home"|"tasks"|"learning",goal?:string,board?:number,ids?:number[])=>void
 type Props={studio:(entry:StudioEntry,leave:Leave,appearance:ReturnType<typeof useAppearance>,projects:ProjectNavigation,
   onShell:(shell:StudioShellState)=>void,bridge:React.RefObject<StudioBridge|null>,
   preparePersonal:()=>Promise<void>,canvasAllowed:boolean,navigating:boolean)=>React.ReactNode}
@@ -107,12 +107,17 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
         </p>}
       {task.state==="completed"&&<div className="ct-decisions row">
         <strong className={"project-outcome "+(task.invalidated?"invalidated":task.outcome)}>{taskStatus(task)}</strong><span className="grow"/>
-        {canLearn(task)&&<><button className="ct-minor" onClick={()=>learn("memory")}>记忆与技能</button>
-          <button className="outline" onClick={()=>learn("learn")}><Sparkles size={15}/>提炼技能</button></>}
         {task.outcome==="pending"&&!!task.hash&&!task.paused&&<>
           <button className="outline" onClick={()=>review(false)}>不采用</button>
           <button className="primary" disabled={task.invalidated} onClick={()=>review(true)}><Check size={16}/>验收通过</button>
         </>}
+      </div>}
+      {canLearn(task)&&<div className="row project-learn-bar">
+        <span className="project-learn-icon"><Sparkles size={17}/></span>
+        <div className="grow"><strong>下次还想沿用这套做法？</strong>
+          <small>把步骤存为本机技能，以后做同类任务时可以加载。</small></div>
+        <button className="ct-minor" onClick={()=>learn("memory")}>告诉 AI 怎么改进</button>
+        <button className="outline" onClick={()=>learn("learn")}>提炼技能</button>
       </div>}
       <TaskActions key={task.id} task={task} changed={changed} run={run} resume={resume}/>
     </article>
@@ -147,7 +152,7 @@ export function ProjectDesk({studio}:Props){
   const [snapshot,setSnapshot]=useState<Snapshot>()
   const [active,choose]=useState("")
   const [canvas,selectCanvas]=useState<number>()
-  const [page,navigate]=useState<"home"|"tasks"|"detail"|"plan"|"library">("home")
+  const [page,navigate]=useState<"home"|"tasks"|"detail"|"plan"|"library"|"learning">("home")
   const [planId,viewPlan]=useState("")
   const [settings,configure]=useState<"main"|"personal">()
   const [sheet,show]=useState<"name"|"switch"|"find"|"inputs">()
@@ -205,6 +210,9 @@ export function ProjectDesk({studio}:Props){
   const rows=snapshot?taskRows(snapshot):[]
   const working=snapshot?.runs.find(isActive)
   const [learning,setLearning]=useState<LearningScope>()
+  const [learningPage,setLearningPage]=useState<LearningScope>()
+  const learningBound=thread.space===id&&!!thread.generation
+  const preview=useLearningPreview(id,thread.id,learningBound&&page==="home"&&!entry&&!settings&&!learning)
   const modal=!!sheet||!!learning
   const go=(dest:typeof page)=>{
     navigate(dest);configure(undefined);show(undefined);fail("");tell("")
@@ -373,6 +381,7 @@ export function ProjectDesk({studio}:Props){
     if(p==="home")start()
     else if(p==="tasks"){go("tasks");void run(async()=>{await refresh();await existing()})}
     else if(p==="library")void run(async()=>go("library"))
+    else if(p==="learning")void run(()=>openLearningPage("memory"))
     else if(p==="settings")configure("main")
     else enter({page:p,board:canvas})
   }
@@ -494,7 +503,7 @@ export function ProjectDesk({studio}:Props){
     selectCanvas(next)
     go("home")
   }
-  async function openLearning(tab:LearningScope["tab"],task?:TaskDetail,title?:string){
+  async function bindLearningScope(tab:LearningScope["tab"],task?:TaskDetail,title?:string):Promise<LearningScope>{
     const space=task?.space??id
     const current=sessions.latest()
     if(task&&(current.space!==space||current.id!==task.session)){
@@ -506,8 +515,24 @@ export function ProjectDesk({studio}:Props){
     const selected=sessions.latest()
     if(!selected.generation||selected.space!==space||selected.id!==(task?.session??thread.id))
       throw Error("请先重新打开目标会话。")
-    setLearning({space,session:selected.id,project:projectName(space),tab,title,
-      task:task?{id:task.id,title:task.goal.slice(0,72)}:undefined})
+    return {space,session:selected.id,project:projectName(space),tab,title,
+      task:task?{id:task.id,title:task.goal.slice(0,72)}:undefined}
+  }
+  async function ensureLearningSession(){
+    const scope=await bindLearningScope("memory")
+    return scope.session
+  }
+  async function openLearningPage(tab:LearningScope["tab"]){
+    if(page==="learning"&&learningPage?.session===thread.id&&!settings&&!entry)return
+    // A detail opened from search or the task centre can belong to another session.
+    const target=page==="detail"?detail:undefined
+    const scope=await bindLearningScope(tab,target)
+    setLearningPage({...scope,task:undefined})
+    go("learning")
+  }
+  async function openLearning(tab:LearningScope["tab"],task?:TaskDetail,title?:string){
+    const scope=await bindLearningScope(tab,task,title)
+    setLearning(scope)
   }
   const send=(text:string,replace=false,separate=false)=>run(async()=>{
     // Local slash commands never enter the goal, model routing or task history.
@@ -552,8 +577,12 @@ export function ProjectDesk({studio}:Props){
         return
       }
       await exitStudio(false)
-      go(destination)
-      if(destination==="home")await switchTo(id)
+      if(destination==="learning"){
+        await openLearningPage("memory")
+      }else{
+        go(destination)
+        if(destination==="home")await switchTo(id)
+      }
       await refresh()
       await existing()
     })
@@ -598,7 +627,7 @@ export function ProjectDesk({studio}:Props){
   const pending=projectPending+(entry&&studioShell?.ready?studioShell.pending:rows.filter(t=>t.pending).length)
   const spaces=data?.spaces.filter(s=>s.name.toLowerCase().includes(query.trim().toLowerCase()))??[]
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
-  const pageTitle=settings?"设置":page==="library"?"资料空间":page==="home"?(draft.sent?"任务对话":"新建任务"):page==="tasks"?"任务中心":page==="plan"?"已保存的计划":"任务详情"
+  const pageTitle=settings?"设置":page==="library"?"资料空间":page==="learning"?"记忆与技能":page==="home"?(draft.sent?"任务对话":"新建任务"):page==="tasks"?"任务中心":page==="plan"?"已保存的计划":"任务详情"
   const action=route(draft,canvas)
   const openSwitch=()=>{search("");show("switch")}
   const composer=draft.invalidated?<div className="ct-ref-warning" role="alert">
@@ -606,6 +635,7 @@ export function ProjectDesk({studio}:Props){
     <p>失效版本已停止引用。请确认移除后再选择有效版本。目标和其余有效附件会保留。</p>
     <button className="outline" disabled={busy} onClick={()=>change({...draft,invalidated:false,ticket:undefined})}>确认移除失效引用</button>
   </div>:<>
+    <DiscoveryBanner key={"disc:"+draftKey} space={id} session={thread.id} preview={preview}/>
     <Composer key={draftKey} draft={draft} change={change} send={send} board={board} boards={boards}
     canvasAllowed={canvasAllowed} choose={chooseCanvas} initialize={()=>void run(async()=>{
       if(!canvasAllowed||draft.sources.length)throw Error("请在个人项目中移除本机附件后启用画布。")
@@ -617,8 +647,8 @@ export function ProjectDesk({studio}:Props){
       <button className="ct-minor project-current" aria-label="切换当前项目" title={"当前项目 · "+project.name+"（点击切换）"} onClick={openSwitch}>
         <Folder size={14}/><span className="ct-cut">{project.name}</span></button>
       <ProjectRules key={id} project={project}/><ProjectTransition project={project} command={api.transition}/>
-      <button className="ct-minor" title="查看本轮偏好、摘要和已加载的技能" onClick={()=>void run(()=>openLearning("memory"))}>
-        <Sparkles size={15}/>记忆与技能</button>
+      <LearningEntry key={draftKey} space={id} session={thread.id} bound={learningBound} preview={preview}
+        ensureSession={ensureLearningSession} openManager={tab=>void run(()=>openLearningPage(tab))}/>
       <span className="grow"/>{board&&<label className="project-toggle"><input type="checkbox" checked={backfill} onChange={e=>setBackfill(e.target.checked)}/>交付后回填画布</label>}
       {!board&&<label className="project-toggle"><input type="checkbox" checked={messageOnly} onChange={e=>asMessage(e.target.checked)}/>仅交付消息</label>}
     </div>}
@@ -655,7 +685,7 @@ export function ProjectDesk({studio}:Props){
   const latest=(snapshot?.assets??[]).filter((a,i,all)=>all.findIndex(s=>s.series===a.series)===i)
   const studioReady=!!entry&&!!studioShell?.ready
   const frameBlocked=entry?(!studioReady||studioShell!.modalOpen||studioShell!.busy||busy||modal):(busy||modal)
-  const railView:Page=entry?(studioShell?.view??entry.page):(settings?"settings":page==="library"?"library":page==="home"?(draft.sent?"detail":"home"):"tasks")
+  const railView:Page=entry?(studioShell?.view??entry.page):(settings?"settings":page==="library"?"library":page==="learning"?"learning":page==="home"?(draft.sent?"detail":"home"):"tasks")
   const railCandidates=studioReady?studioShell!.candidates:((snapshot?.atoms.filter(a=>a.state==="candidate").length??0)+availableKnowledge.filter(a=>a.state==="candidate"&&a.fresh).length)
   return <DesktopFrame
     inbox={studioReady?studioShell!.inbox:[]}
@@ -670,12 +700,12 @@ export function ProjectDesk({studio}:Props){
           add={()=>{rename("");show("name")}} open={row=>void resumeSession(row.space,row.id)}
           archive={(row,archived)=>void run(async()=>{
             const active=await sessions.archive(row,archived)
-            if(active){selectCanvas(undefined);if(!entry&&page==="home")go("home")}
+            if(active){selectCanvas(undefined);setLearningPage(undefined);if(!entry&&(page==="home"||page==="learning"))go("home")}
             tell(archived?"会话已归档，关联任务保留在任务中心。":"会话已恢复。")
           })}/>}
           view={railView} rows={studioReady?studioShell!.rows:rows} boards={studioReady?studioShell!.boards:boards}
           board={studioReady?studioShell!.board:board} detail={studioReady?studioShell!.detail:undefined}
-          busy={entry?(!studioReady||studioShell!.busy||busy):busy} pending={pending} candidates={railCandidates}
+          busy={entry?(!studioReady||studioShell!.busy||busy):busy} pending={pending} candidates={railCandidates} insights={preview.insights}
           go={p=>{if(entry){if(studioReady)studioBridge.current?.go(p)}else renderPage(p)}}
           open={k=>{if(entry){if(studioReady)studioBridge.current?.openRow(k)}else openRow(k)}}
           switchBoard={b=>{if(entry){if(studioReady)studioBridge.current?.switchBoard(b)}else enter({page:"board",board:b})}}
@@ -754,6 +784,8 @@ export function ProjectDesk({studio}:Props){
               {taskPage.visible.map(i=>i.element)}
               {!filtered.length&&<div className="project-empty"><ClipboardCheck size={20}/>暂无符合条件的任务</div>}
             </div></section>}
+            {page==="learning"&&learningPage?.session===thread.id&&learningPage.space===id&&<LearningPage key={learningPage.space+":"+learningPage.session+":"+learningPage.tab}
+              scope={learningPage} back={()=>go("home")} onBusy={wait}/>}
             {page==="plan"&&currentPlan&&<ProjectPlanView key={currentPlan.id} plan={currentPlan} project={projectName(currentPlan.space)} busy={busy}
               back={()=>go("tasks")} run={run} refresh={refresh} delivered={delivered}
               revise={text=>void revisePlan(text).catch(()=>fail("修改未保存，请重新打开会话。"))}/>}

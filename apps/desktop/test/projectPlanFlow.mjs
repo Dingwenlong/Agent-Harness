@@ -626,6 +626,7 @@ try{
     const sheet=page.getByRole("dialog",{name:"记忆与技能"})
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
     await page.waitForFunction(()=>document.hasFocus())
+    await sheet.locator(".learning-advanced > summary").click()
     await sheet.getByRole("button",{name:"用 ChatGPT 复盘"}).click()
     const view=(fn,...args)=>app.evaluate(({BrowserWindow},js)=>{
       const win=BrowserWindow.getAllWindows().find(w=>!w.isModal())
