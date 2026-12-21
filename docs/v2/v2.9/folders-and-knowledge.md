@@ -1,6 +1,6 @@
 # 从文件到可引用的知识
 
-Centaurus v2.9.0-preview.19 · Windows x64 个人预览版
+Centaurus v2.9.0-preview.20 · Windows x64 个人预览版
 
 文件留在本机资料空间。应用按段落或表格行从选中的版本摘录候选，保留原文依据。确认后，本机任务可以引用这些知识，验收时可以查到当时的依据。
 
@@ -50,7 +50,7 @@ Centaurus v2.9.0-preview.19 · Windows x64 个人预览版
 
 ```powershell
 npm run package:personal
-node test/knowledge.mjs ../../target/desktop-v29-text-p19/Centaurus.exe --model
+node test/knowledge.mjs ../../target/desktop-v29-text-p20/Centaurus.exe --model
 ```
 
 常规 `npm test` 使用隔离的临时资料，覆盖解析、连接授权、卡片、附件、批量确认、任务引用、版本变化和历史记录。保留的 `--model` 测试参数会启用 Excel 专项，检查画布连接的工作表原文摘录及单元格坐标。

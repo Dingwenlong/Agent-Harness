@@ -121,7 +121,13 @@ fn home(db: &Connection, owner: &str) -> Result<String> {
 
 fn definition(db: &Connection) -> rusqlite::Result<Vec<(String, Option<String>)>> {
     let mut stmt = db.prepare("SELECT name,sql FROM main.sqlite_schema ORDER BY type,name")?;
-    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    // SQLite preserves the line endings of each migration in sqlite_schema.
+    // Compare both sides with LF, without rewriting the stored DDL or changing
+    // object names, NULL definitions, SQL tokens or any other whitespace.
+    let rows = stmt.query_map([], |r| {
+        let sql: Option<String> = r.get(1)?;
+        Ok((r.get(0)?, sql.map(|s| s.replace("\r\n", "\n"))))
+    })?;
     rows.collect()
 }
 

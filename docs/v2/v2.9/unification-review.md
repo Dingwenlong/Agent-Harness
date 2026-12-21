@@ -4,6 +4,14 @@
 
 本次复核以 Windows x64、本机个人工作区和项目库 CTSK 4 为边界。六个阶段按已开放执行器验收。v2.9 共 101 个场景，真实账号、网页、分支及工程放行各有独立门槛。以下数据来自临时身份、合成资料和隔离数据库，重复执行同一用例不累计。
 
+## preview.20 旧版项目库兼容性
+
+部分 Windows 构建将 CRLF 写入建表语句，后续构建使用 LF。SQLite 保留了这些换行符。逐字比较时，即使对象定义相同，旧库也可能在升级前被拒绝。
+
+[项目库打开检查](../../../crates/agent-daemon/src/local_tasks/store.rs)在比较两侧结构时将 CRLF 统一为 LF。保留原有对象名、空定义、其他 SQL 文本、身份绑定、完整性及外键校验。仅在内存中比较，沿用既有 CTSK 迁移事务，无需重置资料库。
+
+[专项测试](../../../crates/agent-daemon/src/local_tasks/store/tests.rs)覆盖两种混合换行的 v1 库升级到 v4、再次打开和旧表原始定义保留。身份不匹配或同名触发器被替换时必须拒绝打开。
+
 ## preview.19 第四批与桌面验收
 
 | 场景 | 结果与复验入口 |
@@ -14,7 +22,7 @@
 | 代码与复验 | [项目路由](../../../apps/desktop/test/projectRouting.mjs)分次选择原版和候选，QuickJS 阻止不兼容交付，选择修正版后按相同用例复验。检查两次尝试、同一任务、两份成果、项目规则和工具隔离。 |
 | 并发进度 | [后台线程测试](../../../crates/agent-daemon/src/local_tasks/store/tests.rs)固定在读事务进行中提交执行结果。先捕获所属进程的执行键，再投影同一快照，下一次读取显示最终结果。其他进程和无法证明归属的任务保持待核对。 |
 
-复验在临时用户目录进行。界面和 Rust 后端使用 Windows 打包版，系统文件选择与确认对话框由测试驱动，使用合成资料。这组验收没有连接真实模型或操作用户库。运行 `node test/closure.mjs ../../target/desktop-v29-text-p19/Centaurus.exe` 可单独检查分页和筛选。
+复验在临时用户目录进行。界面和 Rust 后端使用 Windows 打包版，系统文件选择与确认对话框由测试驱动，使用合成资料。这组验收没有连接真实模型或操作用户库。运行 `node test/closure.mjs ../../target/desktop-v29-text-p20/Centaurus.exe` 可单独检查分页和筛选。
 
 ## preview.18 四家模型与协作任务
 
@@ -28,7 +36,7 @@
 | Claude、Gemini、DeepSeek | [独立视图测试](../../../apps/desktop/test/providers.mjs)在临时用户目录验证各自官方地址、凭据加密和移除、确认和取消、单次文本发送。使用模拟响应，未验证真实账号权限或计费。 |
 | 旧本机能力 | [退役配置检查](../../../apps/desktop/test/projectModel.mjs)覆盖随包和已安装来源。旧模型写作或修订不转云端。资料按原文摘录，连接 Excel 表格、出处、版本变化及已确认知识引用已在隔离工作区验证。 |
 
-在 `apps/desktop` 下运行 `node test/providers.mjs ../../target/desktop-v29-text-p19/Centaurus.exe` 检查三个 API 入口，运行 `node test/workSurface.mjs` 检查 ChatGPT 界面。两者均无需真实密钥。
+在 `apps/desktop` 下运行 `node test/providers.mjs ../../target/desktop-v29-text-p20/Centaurus.exe` 检查三个 API 入口，运行 `node test/workSurface.mjs` 检查 ChatGPT 界面。两者均无需真实密钥。
 
 ## preview.17 第二批修复
 

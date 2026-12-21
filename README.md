@@ -4,7 +4,7 @@
 
 Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工具整理资料、检查代码，也可以让 ChatGPT 根据每一步的结果继续规划。**任务按项目（Space）组织，无需创建画布，最终成果由你验收。**
 
-**Windows x64 · v2.9.0-preview.19**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
+**Windows x64 · v2.9.0-preview.20**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
 
 ## 选择一种工作方式
 
@@ -98,7 +98,7 @@ npm run build
 npm start
 ```
 
-`npm start` 可体验本机任务。联网模型需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v29-text-p19/Centaurus.exe`。打包目录须尚不存在。此包未签名。
+`npm start` 可体验本机任务。联网模型需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v29-text-p20/Centaurus.exe`。打包目录须尚不存在。此包未签名。
 
 内置查重、摘要、原文摘录和代码核验可独立使用。旧版的本机模型写作、自动代码修订和模型复核已停用，原有资料及任务不会自动转交给联网模型。
 
@@ -164,6 +164,7 @@ python -B docs/v2/phase-1/check_provider_auth.py
 
 | 版本 | 主要变化 |
 | --- | --- |
+| [v2.9.0-preview.20](docs/v2/v2.9/unification-review.md) | 修复旧版 Windows 项目库因 SQL 换行符差异无法打开的问题 |
 | [v2.9.0-preview.19](docs/v2/v2.9/unification-review.md) | 按项目和画布筛选、失效引用提醒、整组验收、任务与成果分页 |
 | [v2.9.0-preview.18](docs/v2/v2.9/unification-review.md) | 四家模型接入、ChatGPT 协作任务、移除本机模型包和导入入口 |
 | [v2.9.0-preview.17](docs/v2/v2.9/unification-review.md) | 分次选取源码、兼容性验证、任务级后台执行与暂停、独立续签授权 |

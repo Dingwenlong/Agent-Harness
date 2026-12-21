@@ -699,6 +699,69 @@ fn writing(
 }
 
 #[test]
+fn mixed_line_endings_upgrade_without_rewriting_legacy_tables() {
+    // Some Windows previews embedded CRLF base migrations and LF task DDL.
+    // Exercise both directions independently of the checkout's autocrlf setting.
+    for eol in ["\r\n", "\n"] {
+        let path = Temp::new();
+        let id = project_id(OWNER);
+        let original = {
+            let db = Connection::open(&path.0).unwrap();
+            for (sql, ending) in [
+                (BASE, eol),
+                (REVIEW, eol),
+                (LOCAL, if eol == "\n" { "\r\n" } else { "\n" }),
+            ] {
+                db.execute_batch(&sql.replace("\r\n", "\n").replace('\n', ending))
+                    .unwrap();
+            }
+            insert_project(&db, OWNER, &id, "项目").unwrap();
+            db.execute(
+                "INSERT INTO personal_home VALUES(1,?1,?2,?3,?2)",
+                params![OWNER, id, session(OWNER, &id)],
+            )
+            .unwrap();
+            db.query_row(
+                "SELECT sql FROM sqlite_schema WHERE name='spaces'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        assert!(matches!(Store::open(&path.0, OTHER, false), Err(DENIED)));
+        for _ in 0..2 {
+            let db = Store::open(&path.0, OWNER, false).unwrap();
+            let state = db.list_page(None, true).unwrap();
+            assert_eq!(state["home"], id);
+            assert_eq!(state["spaces"][0]["session"], session(OWNER, &id));
+            assert_eq!(state["tasks"], json!([]));
+            assert_eq!(
+                db.db
+                    .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                    .unwrap(),
+                4
+            );
+            let stored: String = db
+                .db
+                .query_row(
+                    "SELECT sql FROM sqlite_schema WHERE name='spaces'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(stored, original);
+        }
+        // Keep the object name, change its enforcement. A permissive trigger
+        // must still fail the definition check, even after a successful upgrade.
+        Connection::open(&path.0).unwrap().execute_batch(
+            "DROP TRIGGER personal_home_fixed;
+             CREATE TRIGGER personal_home_fixed BEFORE UPDATE ON personal_home BEGIN SELECT 1; END;"
+        ).unwrap();
+        assert!(matches!(Store::open(&path.0, OWNER, false), Err(DENIED)));
+    }
+}
+
+#[test]
 fn session_upgrade_checked_copy_and_reopen() {
     let original = Temp::new();
     let copy = Temp::new();
