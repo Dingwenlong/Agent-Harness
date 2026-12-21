@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, WebContentsView, type WebContents, type WebPreferences, type IpcMainEvent, type IpcMainInvokeEvent } from "electron"
+import { BrowserWindow, ipcMain, screen, WebContentsView, type WebContents, type WebPreferences, type IpcMainEvent, type IpcMainInvokeEvent } from "electron"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -92,6 +92,16 @@ export function confirmText(owner:BrowserWindow|undefined, details:unknown, live
     void win.loadFile(file("review")).then(()=>{
       if(win.isDestroyed())return
       if(!live())return win.destroy()
+      // A modal without explicit coordinates can open on the primary
+      // monitor. Use the owner's current display, including negative origins.
+      if(owner.isDestroyed())return win.destroy()
+      const bounds=owner.getBounds()
+      const area=screen.getDisplayMatching(bounds).workArea
+      const [width,height]=win.getSize()
+      const center=(at:number,size:number,start:number,span:number,length:number)=>
+        Math.max(start,Math.min(Math.round(at+(size-length)/2),start+span-length))
+      win.setPosition(center(bounds.x,bounds.width,area.x,area.width,width),
+        center(bounds.y,bounds.height,area.y,area.height,height))
       win.webContents.send("personal-text-details",details)
       win.show()
     }).catch(()=>{if(!win.isDestroyed())win.destroy()})

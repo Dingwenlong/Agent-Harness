@@ -497,6 +497,12 @@ try{
     const state=await progress(page,stopped)
     assert.equal(state.stage,"planning")
     assert.deepEqual(state.facts,[{action:"inspect",count:2,extra:1}])
+    // The initial run has the same explicit controls as a reattached job.
+    // An edit must never take ownership of a manual pause.
+    await click("暂停执行")
+    await page.getByRole("button",{name:"继续执行",exact:true}).waitFor()
+    assert.equal((await progress(page,stopped)).stage,"paused")
+    assert(await page.getByRole("button",{name:"编辑消息",exact:true}).isDisabled())
     // Closing the visible window after approval keeps the same native owner
     // and daemon. Reopening must not redispatch or consume another grant.
     await ctx.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close())
@@ -506,6 +512,10 @@ try{
     }),"background window")
     await ctx.app.evaluate(({app})=>{app.emit("second-instance")})
     await page.waitForFunction(()=>document.hasFocus())
+    assert.equal((await progress(page,stopped)).stage,"paused")
+    assert.equal((await trace()).feedback.length,2)
+    await click("继续执行")
+    await page.getByRole("button",{name:"暂停执行",exact:true}).waitFor()
     assert.deepEqual(await progress(page,stopped),state)
     assert.equal(loopRuns(await trace()).length,1)
     assert.equal(await progress(page,completed),null)
@@ -514,6 +524,7 @@ try{
     await click("编辑消息")
     const editor=page.getByLabel("编辑最后一条消息")
     assert.equal(await editor.inputValue(),interrupted.goal)
+    assert.equal(await page.getByRole("button",{name:"继续执行",exact:true}).count(),0)
     assert.equal((await progress(page,stopped)).stage,"paused")
     await editor.fill("修改后的目标")
     await click("取消编辑")

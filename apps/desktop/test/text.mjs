@@ -20,11 +20,14 @@ try{
     await copyFile(join("dist",file),join(scratch,file))
   await build({bundle:true,platform:"node",external:["electron"],outfile:path,stdin:{
     resolveDir:process.cwd(),contents:`
-      import { app, BrowserWindow } from "electron"
+      import { app, BrowserWindow, screen } from "electron"
       import { textHost, confirmText } from "./electron/textHost"
       app.whenReady().then(()=>{
         const parent=new BrowserWindow({width:1100,height:840,show:false,autoHideMenuBar:true,
           title:"Centaurus · 文本任务离线测试"})
+        const secondary=screen.getAllDisplays().find(d=>d.id!==screen.getPrimaryDisplay().id&&
+          d.workArea.width>=1100&&d.workArea.height>=840)
+        if(secondary)parent.setPosition(secondary.workArea.x+10,secondary.workArea.y+10)
         const state={config:1,account:"ChatGPT 0001",model:"example",auth:"authorized",quota:"unknown",run:null}
         const items=[]
         const headers={status:200,protocol:"HTTP/2",content_types:["text/event-stream","text/event-stream"],
@@ -145,9 +148,11 @@ try{
     assert.equal(await page.locator("#text").textContent(),text)
     assert.equal(await page.locator("#disclosure").evaluate(el=>el.scrollWidth<=el.clientWidth+2),true)
     assert.equal(await page.evaluate(()=>typeof window.personalText),"undefined")
-    assert(await app.evaluate(({app})=>{
+    assert(await app.evaluate(({app,screen})=>{
       const [modal]=app.fixture.parent.getChildWindows()
-      if(!modal?.isModal())return false
+      if(!modal?.isModal()||modal.getParentWindow()!==app.fixture.parent)return false
+      const ownerDisplay=screen.getDisplayMatching(app.fixture.parent.getBounds())
+      if(screen.getDisplayMatching(modal.getBounds()).id!==ownerDisplay.id)return false
       modal.focus()
       return true
     }))

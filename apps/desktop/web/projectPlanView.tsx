@@ -38,6 +38,14 @@ function Running({plan,replace,settled}:{plan:PlanRow;replace:(text:string)=>Pro
   const [error,fail]=useState(false)
   const {id,space}=plan
   const [editing,setEditing]=useState(false)
+  const [holding,setHolding]=useState(false)
+  const canHold=!holding&&(state.stage==="planning"||state.stage==="executing"||state.stage==="paused")
+  async function hold(paused:boolean){
+    setHolding(true)
+    try{
+      if(!await api.holdLoop({id,space},paused))throw Error("暂时无法切换暂停状态，请核对当前进度。")
+    }finally{setHolding(false)}
+  }
   const finished=useRef(settled)
   finished.current=settled
   useEffect(()=>{
@@ -60,9 +68,9 @@ function Running({plan,replace,settled}:{plan:PlanRow;replace:(text:string)=>Pro
   }[state.stage]
   return <section className="ct-start"><article className="project-plan">
     <p className="row project-plan-origin"><Sparkles size={16}/>ChatGPT · 多步自主执行</p>
-    <GoalBubble text={plan.goal} busy={!!plan.background||state.stage==="authorizing"||state.stage==="saving"||state.stage==="stopping"}
+    <GoalBubble text={plan.goal} busy={!!plan.background||!canHold||state.stage==="paused"}
       pause={async paused=>{
-        if(!await api.holdLoop({id,space},paused))throw Error("当前步骤无法暂停，请等待状态更新。")
+        await hold(paused)
         setEditing(paused)
       }} apply={replace}/>
     {editing&&<p className="ct-note">提交修改会停止旧计划。新目标需要在 ChatGPT 任务页重新规划和授权，已发送的请求仍可能消耗额度。</p>}
@@ -78,8 +86,8 @@ function Running({plan,replace,settled}:{plan:PlanRow;replace:(text:string)=>Pro
     </div>
     <div className="row project-plan-footer">
       <span>限时 10 分钟 · 停止后不会重跑，已发出的请求可能消耗额度</span><span className="grow"/>
-      {plan.background&&<button className="outline" disabled={state.stage==="authorizing"||state.stage==="saving"||state.stage==="stopping"}
-        onClick={()=>void api.holdLoop({id,space},state.stage!=="paused").then(ok=>{if(!ok)fail(true)}).catch(()=>fail(true))}>
+      {!editing&&<button className="outline" disabled={!canHold}
+        onClick={()=>void hold(state.stage!=="paused").catch(()=>fail(true))}>
         {state.stage==="paused"?"继续执行":"暂停执行"}</button>}
       <button className="outline" disabled={editing||state.stage==="saving"||state.stage==="stopping"}
         onClick={()=>void api.stopLoop({id,space}).then(ok=>{if(!ok)fail(true)}).catch(()=>fail(true))}><Square size={14}/>停止执行</button>
