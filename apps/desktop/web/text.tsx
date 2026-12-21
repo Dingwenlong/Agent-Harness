@@ -34,7 +34,7 @@ const project=surface==="project"
 const reflecting=surface==="reflect"
 const exit="返回工作台"
 const notes:Record<string,string>={
-  ERR_TEAM_MODEL:"当前 ChatGPT 目录未同时提供 GPT-6.3-Astra 和 GPT-6.2-Sol，已停止。不会切换计费方式。",
+  ERR_TEAM_MODEL:"当前 ChatGPT 账号暂不支持双模型协作所需的型号组合，已停止。不会切换计费方式。",
   ERR_REVIEW_INVALID:"没有获得完整的验收标准或逐项意见，已停止交付。",
   ERR_REVIEW_EXHAUSTED:"四轮复核均未通过，已停止。可查看各轮意见。",
   ERR_VERIFIER_UNAVAILABLE:"无法核对原始用例或隔离验证器不可用，已停止交付。",
@@ -82,7 +82,7 @@ const notes:Record<string,string>={
   ERR_SERVICE_CLOSED:"与本机服务的连接已断开。请"+exit+"后重新打开，查看本机记录。"
 }
 const describe=(e:unknown)=>Object.hasOwn(notes,String(e))?notes[String(e)]:"未能完成操作，请"+exit+"后检查管理 ChatGPT和本机记录。"
-const title=(i:Item)=>i.status==="completed"?({accepted:"已采纳",rejected:"未采纳"}[i.outcome]??"待验收"):
+const title=(i:Item)=>i.status==="completed"?({accepted:"已采纳",rejected:"未采纳"}[i.outcome]??"待确认"):
   ({running:"生成中",stopped:"已停止",failed:"未完成",interrupted:"已中断"}[i.status])
 const sample="将周五例会改为线上，写一条简短通知。"
 const planSample="把我选的资料整理成项目进展报告，再根据报告写一段例会发言稿。"
@@ -153,8 +153,10 @@ function ResponseDetails({info}:{info:ResponseInfo}){
   const same=types.length>1&&types.every(v=>v===types[0])
   const media=same?types[0]+" × "+types.length:types.join(" / ")||"未提供"
   return <details className="response-info">
-    <summary>连接详情 · HTTP {info.status} · <span style={{opacity:0.7}}>Content-Type <bdi>{media}</bdi> · 正文 {bodyLabels[info.body]??"未知"}</span></summary>
+    <summary>网络详情</summary>
     <dl>
+      <dt>HTTP 状态</dt><dd>{info.status}</dd>
+      <dt>响应格式</dt><dd><bdi>{media}</bdi> · {bodyLabels[info.body]??"未知"}</dd>
       <dt>协议</dt><dd>{info.protocol}</dd>
       <dt>Content-Type 字段数</dt><dd>{info.fields}</dd>
       <dt>Content-Encoding</dt><dd>{fieldLabel(info.encoding)}</dd>
@@ -386,7 +388,7 @@ function TextWork(){
     </nav>
     <main>
       <header>
-        <div><b>{entry?.team||teamMode?"GPT-6.3-Astra · GPT-6.2-Sol":state?.model??"ChatGPT 文本任务"}</b><small>{state?.account??"个人空间"} · ChatGPT 套餐</small></div>
+        <div><b>{entry?.team||teamMode?"双模型协作（规划核验 + 执行）":state?.model??"ChatGPT 文本任务"}</b><small>{state?.account??"个人空间"} · ChatGPT 套餐</small></div>
         <button disabled={!!busy||!!run||!state} onClick={()=>sync("usage")}>管理用量</button>
       </header>
       <article ref={article}>
@@ -398,8 +400,8 @@ function TextWork(){
             <button disabled={!!busy} aria-pressed={planning} onClick={()=>{switchTeam(false);setPlanning(true)}}>规划任务</button>
             {surface==="work"&&<button disabled={!!busy} aria-pressed={teamMode} onClick={()=>{switchTeam(true);setPlanning(false)}}>协作任务</button>}
           </div>}
-          <h1>{reflecting?"这次有哪些经验值得保留？":teamMode?"让 Astra 和 Sol 协作完成什么？":project||planning?"想让 ChatGPT 规划什么任务？":"这次想让 ChatGPT 做什么？"}</h1>
-          <p>{reflecting?"用不含敏感信息的例子描述做法、问题和纠正结果。只发送此处新写的内容、复盘指令和已授权的会话提示。不会自动读取任务、纠正记录或技能。":teamMode?"Astra 规划并逐项验收，Sol 执行和返工。最多 4 轮、9 次套餐请求，15 分钟内逐次确认。仅使用本页新输入和本次任务生成的内容，确认后会发送给 OpenAI。":
+          <h1>{reflecting?"这次有哪些经验值得保留？":teamMode?"想让 AI 边做边检查什么任务？":project||planning?"想让 ChatGPT 规划什么任务？":"这次想让 ChatGPT 做什么？"}</h1>
+          <p>{reflecting?"用不含敏感信息的例子描述做法、问题和纠正结果。只发送此处新写的内容、复盘指令和已授权的会话提示。不会自动读取任务、纠正记录或技能。":teamMode?"由规划模型拆解步骤并逐项复核，执行模型负责落实和修改。最多 4 轮、9 次套餐请求，每次发送前都会先让你确认。仅使用本页新输入的内容，不会自动读取本机文件。":
             project?"ChatGPT 会根据目标建议一种本机工具。本次只发送规划说明、下方目标和固定指令。保存计划后，可选择单步执行或授权 AI 根据每步结果继续。":
             planning?"只发送规划说明、下方目标和固定指令。工具结果、资料、知识和验收条件留在本机。":
             "发送前可核对正文、固定指令和你允许发给模型的偏好。画布资料、知识和验收条件留在本机。"}请勿粘贴仅限本机的内容。</p>
@@ -498,7 +500,7 @@ function TextWork(){
             <button disabled={!!busy} onClick={()=>open()}>开始新任务</button>
             {canSave&&<button className="primary" disabled={!!busy||alreadySaved} onClick={()=>sync("save")}>
               {busy==="save"?"正在核对…":reflecting?"带回建议":projectRequest?(alreadySaved?"已保存到当前项目":"保存到当前项目"):
-                alreadySaved?"已保存到资料空间":"保存到资料空间"}
+                alreadySaved?"已保存到我的文件":"保存到我的文件"}
             </button>}
           </div>}</footer>:
         <div className="privacy">回答保存在本机个人库。每次独立发送，不自动续问或切换到付费 API。</div>}

@@ -14,10 +14,10 @@ type Props={
   settings:()=>void; legacy? :()=>void; target?:number
 }
 const live=(a:LibraryAtom)=>a.state==="candidate"||a.state==="active"
-const status=(a:LibraryAtom)=>!live(a)?"历史":!a.fresh?"需复核":states[a.state]
+const friendlyState=(a:LibraryAtom)=>!live(a)?"历史记录":!a.fresh?"原文已变":a.state==="candidate"?"待你确认":"使用中"
 const toggle=(ids:number[],id:number)=>ids.includes(id)?ids.filter(n=>n!==id):[...ids,id]
 const errorText=(e:unknown)=>String(e).split("Error: ").at(-1) || "请重试。"
-const tabs=["当前","待确认","已生效","需复核","历史"]
+const tabs=["当前","待你确认","使用中","原文已变","历史记录"]
 
 export function KnowledgeHub(p:Props){
   const {scope,state,ids,sources,choose}=p
@@ -34,9 +34,9 @@ export function KnowledgeHub(p:Props){
   const extracting=useRef(false)
   const label=p.projects.find(s=>s.id===scope)?.name??"个人通用"
   const picked=ids.map(id=>sources.find(a=>a.id===id)).filter((a):a is Asset=>!!a)
-  const shown=items.filter(a=>(filter==="当前"?live(a):status(a)===filter)&&
+  const shown=items.filter(a=>(filter==="当前"?live(a):friendlyState(a)===filter)&&
     [a.name,a.body,a.filename,...a.aliases].some(s=>s.toLowerCase().includes(query.trim().toLowerCase())))
-  const eligible=shown.filter(a=>status(a)==="待确认").map(a=>a.id)
+  const eligible=shown.filter(a=>friendlyState(a)==="待你确认").map(a=>a.id)
   const selected=eligible.filter(n=>checked.includes(n))
   function reset(tab="当前"){
     view(tab)
@@ -52,7 +52,7 @@ export function KnowledgeHub(p:Props){
     if(!p.target||!items.length)return
     const a=items.find(k=>k.id===p.target)
     if(!a)return
-    reset(live(a)?"当前":"历史")
+    reset(live(a)?"当前":"历史记录")
     const frame=requestAnimationFrame(()=>{
       const el=document.getElementById("library-"+a.id)
       el?.focus({preventScroll:true})
@@ -86,8 +86,8 @@ export function KnowledgeHub(p:Props){
       const r=await api.extract(scope,ids)
       setItems(await api.list(scope))
       p.changed()
-      if(r.added.length)reset("待确认")
-      tell([r.cancelled?"已停止":"提炼完成","已保存 "+r.added.length+" 条待确认知识",
+      if(r.added.length)reset("待你确认")
+      tell([r.cancelled?"已停止":"挑重点完成","已整理 "+r.added.length+" 条待确认笔记",
         r.duplicates.length?"跳过重复 "+r.duplicates.length+" 条":"",
         r.blocked.length?"已有同名候选，未覆盖 "+r.blocked.join("、"):"",
         r.skipped?"未采用 "+r.skipped+" 处内容，请核对原文":"",
@@ -104,14 +104,14 @@ export function KnowledgeHub(p:Props){
       setItems(next)
       p.changed()
       check([])
-      if(decision==="approve"&&!next.some(a=>status(a)==="待确认"))reset("已生效")
+      if(decision==="approve"&&!next.some(a=>friendlyState(a)==="待你确认"))reset("使用中")
       tell("已"+({approve:"确认",reject:"忽略",retire:"停用"})[decision]+" "+ids.length+" 条知识")
     })
   }
   return <section className="k-page kh-page">
     <div className="kh-wrap">
       <div className="row kh-head">
-        <h2>知识库</h2>
+        <h2>知识笔记</h2>
         <select aria-label="知识适用范围" className="field" value={scope} disabled={busy}
           onChange={e=>p.changeScope(e.target.value)}>
           {p.projects.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
@@ -128,7 +128,7 @@ export function KnowledgeHub(p:Props){
             <p className="k-desc">① 选文件（支持 TXT / Markdown / Word / Excel / CSV / 文字版 PDF）→ ② 自动挑出重点 → ③ 确认后答问题自动参考</p>
           </div>
           <button className="outline" disabled={busy||!sources.length} onClick={()=>pick(!picker)}>
-            <FolderOpen size={15}/>{picker?"收起资料":"从资料空间选择"}</button>
+            <FolderOpen size={15}/>{picker?"收起文件":"从我的文件选择"}</button>
           <button className="primary" disabled={busy} onClick={upload}><Upload size={15}/>选择文件</button>
         </div>
         {picker&&<div className="kh-picker">
@@ -147,7 +147,7 @@ export function KnowledgeHub(p:Props){
           <LockKeyhole size={14}/><span className="grow">{progress||"仅在本机处理。确认后"+(scope==="personal"?"各项目都可引用。":"仅「"+label+"」可引用。")}</span>
           {progress?<button className="outline" onClick={()=>{report("正在停止…");void api.cancel()}}>停止提炼</button>:
             !!ids.length&&<button className="primary" disabled={busy||picked.length!==ids.length} onClick={extract}>
-              <Sparkles size={15}/>开始提炼</button>}
+              <Sparkles size={15}/>自动挑重点</button>}
         </div>
         {busy&&!progress&&<p role="status">正在处理…</p>}
       </div>
@@ -155,7 +155,7 @@ export function KnowledgeHub(p:Props){
       {error&&!editor&&<p className="k-warning" role="alert">{error}</p>}
       <div className="row spread k-filters">
         <div className="filters">{tabs.map(t=><button key={t} className={t===filter?"active":""} onClick={()=>{view(t);check([])}}>
-          {t}{t==="待确认"&&items.some(a=>status(a)===t)?" "+items.filter(a=>status(a)===t).length:""}</button>)}</div>
+          {t}{t==="待你确认"&&items.some(a=>friendlyState(a)===t)?" "+items.filter(a=>friendlyState(a)===t).length:""}</button>)}</div>
         <label className="search"><Search size={16}/><input placeholder="搜索知识或来源" value={query} onChange={e=>{search(e.target.value);check([])}}/></label>
       </div>
       {!!eligible.length&&<div className="row kh-batch">
@@ -181,7 +181,7 @@ export function KnowledgeHub(p:Props){
               onChange={()=>check(toggle(checked,a.id))}/>}
             <h3>{a.name}</h3><small>v{a.version}</small>
             <span className="k-kind">{types[a.kind]}</span>
-            <span className={"k-state "+(stale?"amber":status(a)==="已生效"?"green":"")}>{stale?"需复核":states[a.state]}</span>
+            <span className={"k-state "+(stale?"amber":friendlyState(a)==="使用中"?"green":"")}>{stale?"原文已变":!live(a)?states[a.state]:friendlyState(a)}</span>
             {pending&&!stale&&<small>{old?(a.body===old.body?"内容未变 · 更新出处":"与已生效版本冲突"):"新增"}</small>}
           </div>
           <p className="k-copy">{a.body}</p>
@@ -196,7 +196,7 @@ export function KnowledgeHub(p:Props){
             <span className="grow"/>
             {stale&&latest&&<button className="outline" disabled={busy} onClick={e=>{
               choose([latest.id]);e.currentTarget.closest("section")?.scrollTo({top:0})
-            }}>用最新版提炼</button>}
+            }}>用新版更新</button>}
             {live(a)&&latest&&<button className="link" disabled={busy}
               onClick={()=>edit({source:latest.id,previous:a})}>{pending?"编辑":"修订"}</button>}
             {pending&&<button className="link" disabled={busy} onClick={()=>review([a.id],"reject")}>忽略</button>}
@@ -212,7 +212,7 @@ export function KnowledgeHub(p:Props){
         const {name,kind,body,aliases,source,quote}=cmd.draft
         const old=items.find(k=>k.id===editor.previous?.id)
         await api.save(scope,{name,kind,body,aliases,source,quote},old?.state==="candidate"?old.id:undefined)
-        setItems(await api.list(scope));p.changed();reset("待确认")
+        setItems(await api.list(scope));p.changed();reset("待你确认")
       })} message={error}/>}
   </section>
 }

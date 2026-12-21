@@ -111,6 +111,7 @@ type NavProps={
 export function SessionRail({projects,home,selected,session,revision,boards,board,rows,view,detail,busy,open,create,add,archive,switchBoard,createBoard,openRow}:NavProps){
   const [scope,filter]=useState<string|null>(null)
   const [archived,history]=useState(false)
+  const [boardsOpen,setBoardsOpen]=useState<Record<string,boolean>>({})
   const [page,show]=useState<SessionPage>()
   const [error,fail]=useState(false)
   const [loading,wait]=useState(false)
@@ -149,11 +150,11 @@ export function SessionRail({projects,home,selected,session,revision,boards,boar
       {!archived&&<button className="session-icon" title="归档会话" aria-label={"归档会话 · "+title} onClick={()=>archive(row,true)}><Archive/></button>}
     </div>
   })
-  const entries=<div className="session-list" aria-label={archived?"已归档会话":scope?"项目会话":"最近会话"}>
+  const entries=<div className="session-list" aria-label={archived?"已归档对话":scope?"项目对话":"最近对话"}>
     {list}
-    {error?<button onClick={()=>void load()}>重试加载会话</button>:page?.before?
+    {error?<button onClick={()=>void load()}>重试加载对话</button>:page?.before?
       <button disabled={loading} onClick={()=>void load(page.before)}>加载更多</button>:
-      !list.length&&!loading&&<small>{archived?"暂无归档":"暂无会话"}</small>}
+      !list.length&&!loading&&<small>{archived?"暂无归档":"暂无对话"}</small>}
   </div>
   return <div className="session-tree">
     <div className="nav-label">项目
@@ -162,41 +163,53 @@ export function SessionRail({projects,home,selected,session,revision,boards,boar
       const expanded=scope===p.id
       const isCurrent=selected===p.id
       const ownedBoards=boards.filter(b=>boardOwner(b)===p.id)
-      const showBoards=expanded||isCurrent
+      const viewingOwnedBoard=view==="board"&&!!board&&ownedBoards.some(b=>b.id===board.id)
+      const showBoards=boardsOpen[p.id]??viewingOwnedBoard
       return <React.Fragment key={p.id}>
         <div className="session-line">
           <button className={isCurrent?"project-active":""} aria-expanded={expanded} aria-label={"项目 · "+p.name}
             onClick={()=>{history(false);filter(expanded?null:p.id)}}>
             {expanded?<ChevronDown/>:<Folder/>}<span>{p.name}</span></button>
-          <button className="session-icon" aria-label={"新建会话 · "+p.name} title="新建会话" onClick={()=>create(p.id)}><Plus/></button>
+          <button className="session-icon" aria-label={"新对话 · "+p.name} title={"在「"+p.name+"」中开始新对话"} onClick={()=>create(p.id)}><Plus/></button>
         </div>
-        {showBoards&&<div className="project-branch">
-          {ownedBoards.map(b=>{
-            const lines=rows.filter(r=>r.board===b.id).slice(0,4)
-            return <div className="ct-board" key={b.id}>
-              <button className={b.id===board?.id&&view==="board"?"current":""}
-                disabled={busy} onClick={()=>switchBoard(b.id,p.id)}>
-                <PanelsTopLeft/><span>{b.name}</span>
+        {(expanded||viewingOwnedBoard)&&<div className="project-branch">
+          {expanded&&entries}
+          {ownedBoards.length>0?<div className="project-boards-group">
+            <div className="session-line project-boards-head">
+              <button type="button" aria-expanded={showBoards}
+                onClick={()=>setBoardsOpen(prev=>({...prev,[p.id]:!showBoards}))}>
+                {showBoards?<ChevronDown size={13}/>:<ChevronRight size={13}/>}
+                <span>画布</span><small>{ownedBoards.length}</small>
               </button>
-              {!!lines.length&&<div className="ct-branch">
-                {lines.map(r=><button key={r.key} title={r.title}
-                  aria-label={"打开任务 · "+r.title}
-                  className={view==="detail"&&r.key===detail?"here":""}
-                  onClick={()=>openRow(r.key)}>{r.mode==="coding"?<CodeXml/>:<FileText/>}<span>{r.title}</span></button>)}
-              </div>}
+              <button type="button" className="session-icon" disabled={busy}
+                aria-label={"新建画布 · "+p.name} title={"在「"+p.name+"」中新建画布"}
+                onClick={()=>createBoard(p.id)}><Plus/></button>
             </div>
-          })}
-          <button className="project-new-board" disabled={busy}
-            aria-label={isCurrent?"新建画布":"新建画布 · "+p.name}
-            title={"在「"+p.name+"」中新建画布"}
-            onClick={()=>createBoard(p.id)}><Plus/><span>新建画布</span></button>
+            {showBoards&&ownedBoards.map(b=>{
+              const lines=rows.filter(r=>r.board===b.id).slice(0,4)
+              return <div className="ct-board" key={b.id}>
+                <button className={b.id===board?.id&&view==="board"?"current":""}
+                  disabled={busy} onClick={()=>switchBoard(b.id,p.id)}>
+                  <PanelsTopLeft/><span>{b.name}</span>
+                </button>
+                {!!lines.length&&<div className="ct-branch">
+                  {lines.map(r=><button key={r.key} title={r.title}
+                    aria-label={"打开任务 · "+r.title}
+                    className={view==="detail"&&r.key===detail?"here":""}
+                    onClick={()=>openRow(r.key)}>{r.mode==="coding"?<CodeXml/>:<FileText/>}<span>{r.title}</span></button>)}
+                </div>}
+              </div>
+            })}
+          </div>:<button className="project-new-board" disabled={busy}
+            aria-label={"启用画布 · "+p.name}
+            title={"为「"+p.name+"」启用画布"}
+            onClick={()=>createBoard(p.id)}><PanelsTopLeft size={14}/><span>启用画布</span></button>}
         </div>}
-        {expanded&&entries}
       </React.Fragment>
     })}
     <div className="session-line session-tabs">
-      <button aria-pressed={!scope&&!archived} onClick={()=>{history(false);filter(null)}}>最近会话</button>
-      <button aria-pressed={archived} title={archived?"查看活跃会话":"查看归档会话"}
+      <button aria-pressed={!scope&&!archived} onClick={()=>{history(false);filter(null)}}>最近对话</button>
+      <button aria-pressed={archived} title={archived?"查看活跃对话":"查看归档对话"}
         onClick={()=>history(!archived)}><Archive/>{archived?"已归档":"归档"}</button>
     </div>
     {!scope&&entries}

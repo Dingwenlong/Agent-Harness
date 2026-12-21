@@ -21,7 +21,7 @@ const modelExamples:Record<string,string[]>={
   DeepSeek:["deepseek-chat","deepseek-reasoner"],
 }
 function status(item:ProviderTask){
-  if(item.status==="completed")return item.outcome==="accepted"?"已采纳":item.outcome==="rejected"?"未采纳":"待验收"
+  if(item.status==="completed")return item.outcome==="accepted"?"已采纳":item.outcome==="rejected"?"未采纳":"待确认"
   return {running:"生成中",failed:"未完成",interrupted:"已中断",stopped:"已停止"}[item.status]
 }
 async function call(method:string,p:object={}){
@@ -154,9 +154,9 @@ export function CustomModels(){
             <h1>{selected}</h1>
             <span className={current?.model?"custom-badge ready":"custom-badge"}>{current?.model?"已配置":"未配置"}</span>
           </div>
-          <p>填写模型 ID 后，在单独的 Windows 窗口输入 API Key。密钥由 Windows 加密保存，仅用于下方官方服务。</p>
+          <p>填写模型名称后，在独立的 Windows 安全窗口输入 API Key。密钥仅加密保存在这台电脑。</p>
           <small>{current?.url}</small>
-          {current&&!current.model&&<p>旧版密钥不会自动导入。升级后首次使用请重新输入。</p>}
+          {current&&!current.model&&<p>首次使用或升级后，请在此输入密钥。</p>}
           {notice&&<p role="status">{notice}</p>}
           <label>模型 ID<input spellCheck={false} autoComplete="off" disabled={!!busy||!current} maxLength={128}
             placeholder={"请输入 "+selected+" 账户可用的模型 ID，例如 "+(modelExamples[selected]?.[0]??"")} value={model} onChange={e=>edit(e.target.value)}/></label>
@@ -173,7 +173,7 @@ export function CustomModels(){
         </div>
         <div className="custom-card">
           <h2>模型任务</h2>
-          <p>发送前核对本次输入和已授权的系统提示。最多 6 轮，回答和用量保存在本机会话中。</p>
+          <p>发送前会先让你逐字确认输入内容与已授权的提示。回答和用量保存在当前对话中。</p>
           <textarea aria-label="自定义模型输入" disabled={!ready} rows={5} maxLength={16384} spellCheck={false}
             placeholder={ready?"输入要发送给 "+selected+" 的文字":"请先保存配置"} value={text} onChange={e=>{write(e.target.value);show("")}}/>
           {current?.model&&<details style={{marginTop:14}}>

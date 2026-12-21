@@ -44,6 +44,10 @@
 .ao-proof b{display:block;margin-top:9px;color:var(--secondary);font-size:var(--read-meta)}
 .ao-proof code{display:block;font:var(--read-meta)/1.65 var(--code-font);overflow-wrap:anywhere;user-select:text}
 .ao-reuse{margin-top:16px}
+.ao-reuse-more{position:relative}
+.ao-reuse-menu{position:absolute;left:0;bottom:calc(100% + 6px);min-width:168px;padding:5px;border-radius:11px;background:var(--paper);border:1px solid var(--edge);box-shadow:var(--float);z-index:15;display:flex;flex-direction:column;gap:2px}
+.ao-reuse-menu button{justify-content:flex-start;width:100%;padding:7px 10px;border-radius:7px;font-size:var(--read-label);color:var(--ink);height:auto}
+.ao-reuse-menu button:hover{background:var(--hover)}
 .ao-withdraw{margin-top:10px}
 .ao-withdraw p{margin-bottom:10px}
 .ao-withdraw .ct-minor{padding-left:0}

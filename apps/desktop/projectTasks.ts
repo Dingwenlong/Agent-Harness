@@ -56,7 +56,7 @@ export function taskStatus(t:TaskRow){
   if(t.invalidated&&t.state==="completed"&&(t.outcome==="pending"||t.outcome==="accepted"))return "引用失效"
   if(t.state==="needs_review")return "待核对"
   if(t.paused)return "已暂停"
-  if(t.state==="completed")return {pending:"待验收",accepted:"已验收",rejected:"未采用",partial:"部分通过",
+  if(t.state==="completed")return {pending:"待确认",accepted:"已完成",rejected:"未采用",partial:"部分通过",
     inconclusive:"待核对",cancelled:"已取消"}[t.outcome]
   return {queued:"排队中",running:"执行中",waiting_approval:"待授权",blocked:"受阻",failed:"执行失败",cancelled:"已取消"}[t.state]
 }

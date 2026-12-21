@@ -5,8 +5,12 @@
 .session-line{display:flex;align-items:center;min-width:0;gap:2px}
 .session-line>button:first-child{flex:1;min-width:0}
 .session-line>button.project-active{color:var(--ink);font-weight:500}
-.project-branch{padding-left:5px;border-left:1px solid var(--edge);margin:2px 0 6px 15px}
-.desktop .shell nav .project-branch .project-new-board{height:31px;font-size:var(--read-meta);color:var(--muted);padding:0 10px}
+.project-branch{padding-left:6px;border-left:1px solid var(--edge);margin:2px 0 6px 15px}
+.project-branch .session-list{padding-left:0;border-left:none;margin-left:0}
+.project-boards-group{margin-top:4px;padding-top:4px;border-top:1px dashed var(--stroke)}
+.desktop .shell nav .project-boards-head>button:first-child{height:29px;font-size:var(--read-meta);color:var(--muted);padding:0 8px;gap:5px}
+.desktop .shell nav .project-boards-head>button:first-child:hover{color:var(--ink)}
+.desktop .shell nav .project-branch .project-new-board{height:30px;font-size:var(--read-meta);color:var(--muted);padding:0 8px;gap:6px;margin-top:2px}
 .desktop .shell nav .project-branch .project-new-board:hover{color:var(--ink);background:var(--hover)}
 .session-line span{min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .session-line svg,.session-line small{flex:none}
@@ -15,8 +19,7 @@
 .session-line small,.session-list>small{font-size:var(--read-meta);color:var(--muted)}
 .session-list>small{display:block;padding:5px 12px}
 .session-line small{margin-left:auto}
-.session-list[aria-label="项目会话"]{padding-left:5px;border-left:1px solid var(--edge);margin-left:15px}
-.session-tabs{margin:8px 0 2px}
+.session-tabs{margin:12px 0 2px;padding-top:8px;border-top:1px solid var(--stroke)}
 .desktop .shell nav .session-tabs button{width:auto;gap:4px;color:var(--muted);font-size:var(--read-meta);white-space:nowrap}
 .desktop .shell nav .session-tabs button[aria-pressed=true]{color:var(--ink);font-weight:500}
 .desktop .shell nav .session-tabs button:last-child{padding-inline:6px}

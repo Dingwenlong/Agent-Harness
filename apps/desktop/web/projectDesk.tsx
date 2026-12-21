@@ -81,10 +81,10 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
   return <section className="ct-thread project-detail">
     <article>
       <div className="row spread">
-        <button className="ct-minor" onClick={back}><ArrowLeft size={16}/>返回任务中心</button>
+        <button className="ct-minor" onClick={back}><ArrowLeft size={16}/>返回任务记录</button>
         <div className="row project-detail-meta">
           <span className="project-path ct-cut">{project} · {localLabels[task.action]}{task.related?" · 关联任务":""}</span>
-          <button type="button" className="link" onClick={()=>setProofOpen(v=>!v)}>{proofOpen?"收起依据":"验收依据"}</button>
+          <button type="button" className="link" onClick={()=>setProofOpen(v=>!v)}>{proofOpen?"收起核对依据":"核对依据"}</button>
         </div>
       </div>
       <TaskGoal key={task.id} task={task} fallback={revise} changed={changed} disabled={!!task.parent||!!task.planTask&&task.state!=="completed"}/>
@@ -114,16 +114,16 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
       {task.state==="completed"&&<div className="ct-decisions row">
         <strong className={"project-outcome "+(task.invalidated?"invalidated":task.outcome)}>{taskStatus(task)}</strong><span className="grow"/>
         {task.outcome==="pending"&&!!task.hash&&!task.paused&&<>
-          <button className="outline" onClick={()=>review(false)}>不采用</button>
-          <button className="primary" disabled={task.invalidated} onClick={()=>review(true)}><Check size={16}/>验收通过</button>
+          <button className="outline" onClick={()=>review(false)}>不满意</button>
+          <button className="primary" disabled={task.invalidated} onClick={()=>review(true)}><Check size={16}/>满意，收下结果</button>
         </>}
       </div>}
       {canLearn(task)&&<div className="row project-learn-bar">
         <span className="project-learn-icon"><Sparkles size={17}/></span>
         <div className="grow"><strong>下次还想沿用这套做法？</strong>
-          <small>把步骤存为本机技能，以后做同类任务时可以加载。</small></div>
+          <small>把步骤存成常用模板，以后做同类任务时一键套用。</small></div>
         <button className="ct-minor" onClick={()=>learn("memory")}>告诉 AI 怎么改进</button>
-        <button className="outline" onClick={()=>learn("learn")}>提炼技能</button>
+        <button className="outline" onClick={()=>learn("learn")}>存为常用模板</button>
       </div>}
       <TaskActions key={task.id} task={task} changed={changed} run={run} resume={resume}/>
     </article>
@@ -176,17 +176,23 @@ export function ProjectDesk({studio}:Props){
   const [backfill,setBackfill]=useState(true)
   const [messageOnly,asMessage]=useState(false)
   const [moreOpen,setMoreOpen]=useState(false)
+  const [moreFilters,setMoreFilters]=useState(false)
+  const [cloudOpen,setCloudOpen]=useState(false)
   const [projectDialog,setProjectDialog]=useState<"rules"|"reconcile">()
   const [libraryAssetId,setLibraryAssetId]=useState<number>()
   const moreRef=useRef<HTMLDivElement>(null)
+  const cloudRef=useRef<HTMLDivElement>(null)
   useEffect(()=>{
-    if(!moreOpen)return
-    const outside=(e:PointerEvent)=>{if(!moreRef.current?.contains(e.target as Node))setMoreOpen(false)}
-    const esc=(e:KeyboardEvent)=>{if(e.key==="Escape")setMoreOpen(false)}
+    if(!moreOpen&&!cloudOpen)return
+    const outside=(e:PointerEvent)=>{
+      if(moreOpen&&!moreRef.current?.contains(e.target as Node))setMoreOpen(false)
+      if(cloudOpen&&!cloudRef.current?.contains(e.target as Node))setCloudOpen(false)
+    }
+    const esc=(e:KeyboardEvent)=>{if(e.key==="Escape"){setMoreOpen(false);setCloudOpen(false)}}
     document.addEventListener("pointerdown",outside)
     document.addEventListener("keydown",esc)
     return ()=>{document.removeEventListener("pointerdown",outside);document.removeEventListener("keydown",esc)}
-  },[moreOpen])
+  },[moreOpen,cloudOpen])
   const lock=useRef(false)
   const sessions=useProjectSessions(fail)
   const thread=sessions.thread
@@ -236,8 +242,8 @@ export function ProjectDesk({studio}:Props){
   const preview=useLearningPreview(id,thread.id,learningBound&&page==="home"&&!entry&&!settings&&!learning)
   const modal=!!sheet||!!learning
   const go=(dest:typeof page)=>{
-    navigate(dest);configure(undefined);show(undefined);setMoreOpen(false);setProjectDialog(undefined);fail("");tell("")
-    if(dest==="tasks"&&page!=="detail"){filterBy("全部");filterMode("all");byScope("all")}
+    navigate(dest);configure(undefined);show(undefined);setMoreOpen(false);setCloudOpen(false);setProjectDialog(undefined);fail("");tell("")
+    if(dest==="tasks"&&page!=="detail"){filterBy("全部");filterMode("all");byScope("all");setMoreFilters(false)}
   }
   const switchTo=async(space:string)=>{
     await sessions.start(space)
@@ -648,15 +654,18 @@ export function ProjectDesk({studio}:Props){
     await switchTo(target.space)
     const session=sessions.latest().id
     const file=await api.reuse({...target,session})
-    if(file)sessions.change(target.space,{...fresh(),sources:[file],sourceKind:target.action,
-      goal:target.purpose==="revise"?"生成新版资料覆盖报告":target.action==="patch"?"对比两个版本":target.action==="review"?"检查源码":"核对资料并生成覆盖报告"})
+    if(file){
+      sessions.change(target.space,{...fresh(),sources:[file],sourceKind:target.action,
+        goal:target.purpose==="revise"?"生成新版资料覆盖报告":target.action==="patch"?"对比两个版本":target.action==="review"?"检查源码":""})
+      requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>(".ct-composer textarea")?.focus())
+    }
   })
 
   const projectPending=tasks.filter(t=>!t.invalidated&&t.outcome==="pending"&&t.state==="completed").length
   const pending=projectPending+(entry&&studioShell?.ready?studioShell.pending:rows.filter(t=>t.pending).length)
   const spaces=data?.spaces.filter(s=>s.name.toLowerCase().includes(query.trim().toLowerCase()))??[]
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
-  const pageTitle=settings?"设置":page==="profile"?"个人空间":page==="library"?"资料空间":page==="learning"?"会话记忆与技能":page==="home"?(draft.sent?"任务对话":"新建任务"):page==="tasks"?"任务中心":page==="plan"?"已保存的计划":"任务详情"
+  const pageTitle=settings?"设置":page==="profile"?"个人空间":page==="library"?"我的文件":page==="learning"?"会话记忆与技能":page==="home"?(draft.sent?"任务对话":"新对话"):page==="tasks"?"任务记录":page==="plan"?"已保存的计划":"任务详情"
   const action=route(draft,canvas)
   const openSwitch=()=>{search("");show("switch")}
   const composer=draft.invalidated?<div className="ct-ref-warning" role="alert">
@@ -736,7 +745,7 @@ export function ProjectDesk({studio}:Props){
         <small>{projectName(p.space)} · {localLabels[p.action]}</small><span className="grow"/>{p.background?"后台任务":"待执行"}<ChevronRight size={15}/></button>})),
     ...rows.map(r=>({boards:[r.board],detached:false,scope:"p/"+data?.home,status:r.status,mode:r.mode,created:r.created,element:<Line key={"b/"+r.key} row={r} boards={boards} open={openRow}/>}))
   ]
-  const statusChoices=[...new Set(["全部","待验收","已验收","未采用",...items.map(i=>i.status)])]
+  const statusChoices=[...new Set(["全部","待确认","已完成",...items.map(i=>i.status)])]
   const filtered=items.filter(t=>(filter==="全部"||filter===t.status)&&
     (modeFilter==="all"||modeFilter===t.mode)&&
     (scope==="all"||scope===t.scope||scope==="projects"&&!t.boards.length&&!t.detached||
@@ -855,29 +864,47 @@ export function ProjectDesk({studio}:Props){
               openBoard={bId=>enter({page:"board",board:bId,space:id})}
               open={ref=>void run(async()=>delivered(await api.detail(ref)))} reuse={reuse} changed={refresh}/>}
             {page==="tasks"&&<section className="ct-start"><div className="project-tasks unified-center">
-              <div className="row spread"><h1>任务中心</h1>
-                <div className="row project-task-links">
-                  <button className="ct-minor" onClick={()=>openPersonal("custom")}>API 模型记录<ChevronRight size={14}/></button>
-                  <button className="ct-minor" onClick={()=>openPersonal("history")}>ChatGPT 任务记录<ChevronRight size={14}/></button>
+              <div className="row spread"><h1>任务记录</h1>
+                <div className="project-cloud-menu" ref={cloudRef}>
+                  <button type="button" className="ct-minor" aria-expanded={cloudOpen} onClick={()=>setCloudOpen(v=>!v)}>
+                    <Sparkles size={14}/>云端模型记录<ChevronDown size={13}/>
+                  </button>
+                  {cloudOpen&&<div className="project-cloud-pop">
+                    <button type="button" onClick={()=>{setCloudOpen(false);openPersonal("history")}}>
+                      <b>ChatGPT 任务记录</b><small>查看本机保存的规划与问答记录</small>
+                    </button>
+                    <button type="button" onClick={()=>{setCloudOpen(false);openPersonal("custom")}}>
+                      <b>自定义 API 模型记录</b><small>Claude · Gemini · DeepSeek 记录</small>
+                    </button>
+                  </div>}
                 </div>
               </div>
               <div className="filters">
-                <select aria-label="任务归属" value={scope} onChange={e=>byScope(e.target.value)}>
-                  <option value="all">全部任务</option><option value="projects">未关联画布</option>
-                  {(items.some(t=>t.detached)||scope==="detached")&&<option value="detached">原画布不可用</option>}
-                  {data?.spaces.map(s=><option key={s.id} value={"p/"+s.id}>项目 · {s.name}</option>)}
-                  {boards.map(b=><option key={b.id} value={"b/"+b.id}>画布 · {b.name}</option>)}
-                </select>
                 <div className="filter-pills" role="group" aria-label="任务状态筛选">
                   {statusChoices.map(f=><button className={filter===f?"active":""} key={f} onClick={()=>filterBy(f)}>{f}</button>)}
                 </div>
+                <span className="grow"/>
+                <button type="button" className={"ct-minor"+(scope!=="all"||modeFilter!=="all"?" active-filter":"")}
+                  aria-expanded={moreFilters||scope!=="all"||modeFilter!=="all"}
+                  onClick={()=>setMoreFilters(v=>!v)}>
+                  更多筛选{(scope!=="all"||modeFilter!=="all")?" · 已选":""}<ChevronDown size={13}/>
+                </button>
+              </div>
+              {(moreFilters||scope!=="all"||modeFilter!=="all")&&<div className="filters secondary-filters">
+                <select aria-label="任务归属" value={scope} onChange={e=>byScope(e.target.value)}>
+                  <option value="all">全部项目与画布</option><option value="projects">仅对话任务</option>
+                  {(items.some(t=>t.detached)||scope==="detached")&&<option value="detached">原画布已移除</option>}
+                  {data?.spaces.map(s=><option key={s.id} value={"p/"+s.id}>项目 · {s.name}</option>)}
+                  {boards.map(b=><option key={b.id} value={"b/"+b.id}>画布 · {b.name}</option>)}
+                </select>
                 <select aria-label="任务模式" value={modeFilter} onChange={e=>filterMode(e.target.value as "all"|"work"|"coding")}>
                   <option value="all">全部类型</option><option value="work">文档与整理</option><option value="coding">代码检查</option>
                 </select>
-              </div>
+                {(scope!=="all"||modeFilter!=="all")&&<button type="button" className="link" onClick={()=>{byScope("all");filterMode("all")}}>清除筛选</button>}
+              </div>}
               {taskPage.controls}
               {taskPage.visible.map(i=>i.element)}
-              {!filtered.length&&<div className="project-empty"><ClipboardCheck size={20}/>还没有符合条件的任务，回「新建任务」挑一张示例卡试试看</div>}
+              {!filtered.length&&<div className="project-empty"><ClipboardCheck size={20}/>还没有符合条件的任务，去「新对话」挑一张示例卡试试看</div>}
             </div></section>}
             {page==="profile"&&<PersonalSpace onBusy={wait} back={()=>go("home")}
               session={learningBound?{project:projectName(id),manage:()=>void run(()=>openLearningPage("memory")),

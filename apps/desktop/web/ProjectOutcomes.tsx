@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import {
-  ArrowUpRight, CheckCircle2, Download, FileText, Files, Image as ImageIcon,
+  ArrowUpRight, CheckCircle2, ChevronDown, Download, FileText, Files, Image as ImageIcon,
   MessageSquareText, PanelsTopLeft, PencilLine, Plus, RefreshCw, Search, Star, Upload,
 } from "lucide-react"
 import type { OutcomeDetail, OutcomeEntry, OutcomeKey, ReuseTarget } from "../outcomes"
@@ -13,9 +13,9 @@ import "./projectOutcomes.css"
 
 const api = window.harness.projects
 const desktop = window.harness
-const labels = { pending: "待验收", accepted: "已验收", rejected: "未采用", withdrawn: "已撤回", superseded: "历史候选" }
+const labels = { pending: "待确认", accepted: "已完成", rejected: "未采用", withdrawn: "已撤回", superseded: "历史版本" }
 const statusOf = (item: OutcomeEntry) => item.invalidated && item.status !== "withdrawn"
-  ? item.status === "accepted" ? "引用失效（原已验收）" : "引用失效"
+  ? item.status === "accepted" ? "引用失效（原已完成）" : "引用失效"
   : labels[item.status]
 const address = ({ space, artifact, version, hash, decision }: OutcomeKey) => ({ space, artifact, version, hash, decision })
 const versionKey = (e: OutcomeEntry) => [e.space, e.artifact, e.version].join("/")
@@ -38,7 +38,7 @@ function Preview({ item, open, reuse, changed, latest, compact = false }: {
   const [detail, setDetail] = useState<OutcomeDetail>()
   const [problem, warn] = useState("")
   const [busy, lock] = useState(false)
-  const [purpose, choose] = useState<ReuseTarget["action"]>("report")
+  const [moreReuse, setMoreReuse] = useState(false)
   useEffect(() => {
     let live = true
     setDetail(undefined)
@@ -65,7 +65,10 @@ function Preview({ item, open, reuse, changed, latest, compact = false }: {
     setDetail(result)
     await changed()
   })
-  const start = (target: "input" | "revise") => run(() => reuse?.({ ...address(item), purpose: target, action: target === "revise" ? "report" : purpose }))
+  const start = (target: "input" | "revise", action: ReuseTarget["action"] = "report") => run(() => {
+    setMoreReuse(false)
+    return reuse?.({ ...address(item), purpose: target, action: target === "revise" ? "report" : action })
+  })
   const canRevise = latest === item.version && ["changes-report.md", "report.md"].includes(item.filename)
   if (!detail) return <p role="status">{problem || "正在读取版本…"}</p>
   return <div className={"ao-preview" + (compact ? " compact" : "")} aria-busy={busy}>
@@ -90,14 +93,17 @@ function Preview({ item, open, reuse, changed, latest, compact = false }: {
       detail.status === "withdrawn" ? <p>此次验收已撤回，后续任务无法再使用该版本。</p> :
         detail.invalidated || detail.status === "accepted" && !detail.usable ? <p>上游成果已失效，当前版本暂不可复用。</p> : null}
     {detail.usable && reuse && <div className="row ao-wrap ao-reuse">
-      <select value={purpose} disabled={busy} aria-label="后续任务用途"
-        onChange={event => choose(event.target.value as ReuseTarget["action"])}>
-        <option value="report">用来整理资料总结</option>
-        <option value="review">用来检查代码问题</option>
-        <option value="patch">用来对比两版改动</option>
-      </select>
-      <button className="primary" disabled={busy} onClick={() => start("input")}>用于新任务</button>
-      {canRevise && <button className="outline" disabled={busy} onClick={() => start("revise")}>修订报告</button>}
+      <button className="primary" disabled={busy} onClick={() => start("input", "report")}>用于新对话</button>
+      {canRevise && <button className="outline" disabled={busy} onClick={() => start("revise", "report")}>修订报告</button>}
+      <div className="ao-reuse-more">
+        <button type="button" className="ct-minor" disabled={busy} aria-expanded={moreReuse} onClick={() => setMoreReuse(v => !v)}>
+          其他用途<ChevronDown size={13} />
+        </button>
+        {moreReuse && <div className="ao-reuse-menu">
+          <button type="button" disabled={busy} onClick={() => start("input", "review")}>用于检查代码问题</button>
+          <button type="button" disabled={busy} onClick={() => start("input", "patch")}>用于对比两版改动</button>
+        </div>}
+      </div>
     </div>}
     {detail.complete && detail.status === "accepted" && <div className="ao-withdraw">
       <button className="ct-minor" disabled={busy} onClick={withdraw}>撤回验收</button>
@@ -421,7 +427,7 @@ function Library({
     onSnapshot?.(next)
     setNoteModal(undefined)
     if (next.result) select("asset:" + next.result)
-    tell(noteModal.previous ? "已保存笔记新版本。" : "笔记已保存到资料空间。")
+    tell(noteModal.previous ? "已保存笔记新版本。" : "笔记已保存到我的文件。")
   })
 
   const toggleFavorite = (a: Asset) => void safely(async () => {
@@ -459,7 +465,7 @@ function Library({
 
   return <div className="ao-library">
     <div className="row ao-wrap ao-header">
-      <h1>资料空间</h1><span className="ct-cut ao-project">{project}</span><span className="grow" />
+      <h1>我的文件</h1><span className="ct-cut ao-project">{project}</span><span className="grow" />
       <button type="button" className="ct-minor" disabled={busy} onClick={() => void reload()}><RefreshCw size={14} />刷新</button>
       <button type="button" className="outline" disabled={busy} onClick={() => setNoteModal({ name: "", text: "" })}>
         <Plus size={14} />新建笔记
@@ -548,7 +554,7 @@ function Library({
         <textarea className="field ao-note-editor" placeholder="输入笔记内容，支持 Markdown" aria-label="笔记内容"
           value={noteModal.text} onChange={e => setNoteModal({ ...noteModal, text: e.target.value })} />
         <div className="row spread">
-          <small>保存到「{project}」资料空间</small>
+          <small>保存到「{project}」我的文件</small>
           <div className="row">
             <button type="button" className="outline" disabled={busy} onClick={() => setNoteModal(undefined)}>取消</button>
             <button className="primary" disabled={busy || !noteModal.name.trim() || !noteModal.text.trim()}>

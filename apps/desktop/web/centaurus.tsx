@@ -16,8 +16,8 @@ import mark from "./centaurus.svg"
 import "./centaurus.css"
 
 export const labels = {
-  home: "新建任务", tasks: "任务中心", library: "资料空间",
-  knowledge: "知识库", learning: "记忆与技能", board: "无限画布", apps: "插件", inbox: "本地资料收件箱",
+  home: "新对话", tasks: "任务记录", library: "我的文件",
+  knowledge: "知识笔记", learning: "会话记忆与技能", board: "无限画布", apps: "工具箱", inbox: "本地资料收件箱",
   detail: "任务详情", settings: "设置", profile: "个人空间",
 }
 export type Page = keyof typeof labels
@@ -34,7 +34,7 @@ export type Row = {
   task?: ModeTask
 }
 const outcomes = {
-  pending: "待验收", accepted: "已验收", rejected: "已拒绝", revoked: "已撤回",
+  pending: "待确认", accepted: "已完成", rejected: "未采用", revoked: "已撤回",
   partial: "部分完成", blocked: "等待验证", stale: "前置失效",
 }
 
@@ -50,7 +50,7 @@ export function taskRows(state: Snapshot) {
     rows.push({
       key: run?.task.key ?? "job:" + job.id, mode: "work", board: job.board,
       title: run ? roundTitle(run) : job.title, job, run, created: job.created, pending,
-      status: invalid.has(job.id) ? "来源失效" : pending ? job.output ? "待验收" : "待处理" : job.state === "accepted" ? "已验收" : "已关闭",
+      status: invalid.has(job.id) ? "来源失效" : pending ? job.output ? "待确认" : "待处理" : job.state === "accepted" ? "已完成" : "已关闭",
     })
   }
   for (const task of state.mode_tasks ?? []) {
@@ -85,11 +85,11 @@ type RailProps = Navigation & {
 export function Rail({ rows, boards, view, board, pending, detail, busy, candidates, go, open, create, switchBoard, sessions }: RailProps) {
   return <>
     <div className="menu">
-      <button onClick={() => go("home")} className={view === "home" ? "active" : ""} aria-label="新建任务" aria-keyshortcuts="Alt+N">
-        <SquarePen/>新建任务
+      <button onClick={() => go("home")} className={view === "home" ? "active" : ""} aria-label="新对话" aria-keyshortcuts="Alt+N" title="开始新对话 (Alt + N)">
+        <SquarePen/>新对话
       </button>
       {(["tasks", "library", "knowledge", "apps"] as const).map(k => (
-        <button key={k} aria-label={labels[k]} className={view === k ? "active" : ""} onClick={() => go(k)}>
+        <button key={k} aria-label={labels[k]} title={{tasks:"查看任务记录与进度",library:"成果与导入资料",knowledge:"整理并确认常用知识",apps:"内置小工具与扩展包"}[k]} className={view === k ? "active" : ""} onClick={() => go(k)}>
           {React.createElement({tasks:ListChecks, library:FolderOpen, knowledge:BookOpen, apps:Blocks}[k])}
           {labels[k]}
           {k === "knowledge" && !!candidates && <em>{candidates}</em>}

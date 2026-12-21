@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, us
 import { createRoot } from "react-dom/client"
 import {
   BookOpen,
+  ChevronDown,
   Layers3,
   FolderOpen,
-  ClipboardCheck,
+  FolderPlus,
   Plus,
   PencilLine,
   X,
@@ -31,7 +32,7 @@ import { SettingsPage } from "./settings"
 import { useAppearance } from "./appearancePanel"
 import { ProjectDesk, type StudioBridge, type StudioEntry, type StudioShellState } from "./projectDesk"
 import { PluginCenter } from "./plugins"
-import { ConnectFolder, FolderPane, useInbox, type FolderImport } from "./portable"
+import { FolderPane, useInbox, type FolderImport } from "./portable"
 import { folderPositions } from "./folderCards"
 import { KnowledgeHub } from "./knowledgeHub"
 import type { LibraryAtom } from "../library"
@@ -61,9 +62,9 @@ const displayDate = (ms: number) =>
 const textFile = (a: Asset) => a.mime.startsWith("text/") || a.mime === "application/json"
 const isRaster = (a: Asset) => ["image/png", "image/jpeg", "image/webp"].includes(a.mime)
 const errText = (e: unknown) => String(e).split("Error: ").at(-1) || "操作失败"
-function CanvasTask({selected,busy,clear,swap,initial,submit,index,openTasks,projectName}:{
+function CanvasTask({selected,busy,clear,swap,initial,submit,projectName}:{
   selected:Asset[];busy:boolean;clear:()=>void;swap:()=>void;initial:string;projectName:string
-  submit:(goal:string)=>void;index:()=>void;openTasks:()=>void
+  submit:(goal:string)=>void
 }){
   const [goal,edit]=useState(initial)
   const input=useRef<HTMLTextAreaElement>(null)
@@ -92,8 +93,6 @@ function CanvasTask({selected,busy,clear,swap,initial,submit,index,openTasks,pro
         ] as const).map(([label,value])=>
           <button key={label} className="ct-minor" onClick={()=>{edit(value);input.current?.focus()}}>{label}</button>)}
       </div>
-      <button className="ct-minor" onClick={index} disabled={busy}><FolderOpen size={15}/>项目目录</button>
-      <button className="ct-minor" onClick={openTasks} disabled={busy}><ClipboardCheck size={15}/>查看任务</button>
     </div>
   </aside>
 }
@@ -231,6 +230,16 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
   const createSpaceTag = entry.space && entry.space !== homeSpace ? entry.space : boardSpaceTag
   const boardProjectName = projects.state?.spaces.find((s) => s.id === boardOwner)?.name ?? "个人项目"
   const locking = useRef(false)
+  const [boardMore, setBoardMore] = useState(false)
+  const boardMoreRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!boardMore) return
+    const outside = (e: PointerEvent) => { if (!boardMoreRef.current?.contains(e.target as Node)) setBoardMore(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setBoardMore(false) }
+    document.addEventListener("pointerdown", outside)
+    document.addEventListener("keydown", esc)
+    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", esc) }
+  }, [boardMore])
   const inbox = useInbox(board?.id)
   useEffect(()=>{
     if(!data) return
@@ -696,17 +705,32 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
         />}
         {(view==="board" || view==="library") && <header className="page-actions">
           {view==="board" && <>
-            <button title="重命名画布" onClick={()=>openDialog("rename")}>重命名</button>
+            <strong className="board-title ct-cut">{board.name}</strong>
             <span className="saved">{busy?"保存中…":"已保存"}</span>
           </>}
-          {view==="library" && <div className="library-tabs" role="tablist" aria-label="资料空间视图">
-            <button type="button" role="tab" aria-selected="false" onClick={()=>leave("library")}>项目成果</button>
+          {view==="library" && <div className="library-tabs" role="tablist" aria-label="我的文件视图">
+            <button type="button" role="tab" aria-selected="false" onClick={()=>leave("library")}>全部文件与成果</button>
             <button type="button" role="tab" aria-selected="true" className="active">画布资料</button>
           </div>}
           <div className="grow"/>
-          {view==="board"&&<ConnectFolder board={board.id} disabled={busy}/>}
           <button className="outline" onClick={()=>openDialog("note")}>新建笔记</button>
           <button className="primary" onClick={()=>importFiles()} disabled={busy}>导入资料</button>
+          {view==="board"&&<div className="board-more" ref={boardMoreRef}>
+            <button type="button" className="outline" disabled={busy} aria-expanded={boardMore} onClick={()=>setBoardMore(v=>!v)}>
+              更多<ChevronDown size={14}/>
+            </button>
+            {boardMore&&<div className="board-more-menu">
+              <button type="button" onClick={()=>{setBoardMore(false);openDialog("rename")}}>
+                <PencilLine size={15}/><span>重命名画布</span>
+              </button>
+              <button type="button" onClick={()=>{setBoardMore(false);void safely(async()=>{await api.inboxOpen(board.id)})}}>
+                <FolderPlus size={15}/><span>连接本机文件夹</span>
+              </button>
+              <button type="button" onClick={()=>{setBoardMore(false);setShowProject(true)}}>
+                <FolderOpen size={15}/><span>浏览项目源码目录</span>
+              </button>
+            </div>}
+          </div>}
         </header>}
         <div className="workspace">
           {view==="detail" && (detail?
@@ -743,7 +767,7 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
                   if(!canvasAllowed||boardOwner!==activeSpace){notify("请先切换到该画布所属项目，再从画布发起任务。");return}
                   leave("home",goal,board.id,selected)
                 }}
-                index={()=>setShowProject(true)} openTasks={openTasks} swap={()=>select(ids=>[...ids].reverse())} clear={()=>select([])}/>
+                swap={()=>select(ids=>[...ids].reverse())} clear={()=>select([])}/>
             </>
           )}
           {view==="knowledge"&&!legacyKnowledge&&<KnowledgeHub

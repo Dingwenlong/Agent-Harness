@@ -38,7 +38,6 @@ function ToolInfo({ hit }: { hit: ToolHit }) {
     <div className="plugin-tool">
       <button onClick={toggle} disabled={loading} aria-expanded={!!details}>
         <strong>{hit.name}</strong>
-        <code>{hit.binding.tool}</code>
         <div className="grow" />
         {details ? "收起说明" : "查看能力"}
         <ChevronDown size={15} />
@@ -47,13 +46,14 @@ function ToolInfo({ hit }: { hit: ToolHit }) {
       {details && (
         <div className="plugin-doc">
           <p>{details.guide.split("\n").slice(2).join("\n").trim()}</p>
-          <div className="plugin-scopes">
-            {details.permissions.map((scope) => (
-              <code key={scope}>{scope}</code>
-            ))}
-          </div>
           <details>
-            <summary>输入输出约束与包摘要</summary>
+            <summary>开发者信息（工具标识、参数格式与校验摘要）</summary>
+            <code>{hit.binding.tool}</code>
+            <div className="plugin-scopes">
+              {details.permissions.map((scope) => (
+                <code key={scope}>{scope}</code>
+              ))}
+            </div>
             <code>SHA-256 · {details.binding.package}</code>
             <pre>{JSON.stringify({ input: details.input, output: details.output }, null, 2)}</pre>
           </details>
@@ -122,7 +122,7 @@ export function PluginCenter({
         {tab === 0 && (
         <>
           <h2>内置小工具</h2>
-          <p>开箱即用的本机小工具，可随时开启或关闭。关闭后，以前生成的文件仍保留在资料空间。</p>
+          <p>开箱即用的本机小工具，可随时开启或关闭。关闭后，以前生成的文件仍保留在「我的文件」。</p>
           {registry.items.map(({ card, enabled }) => (
             <article key={card.id}>
               <div className="app-icon">
