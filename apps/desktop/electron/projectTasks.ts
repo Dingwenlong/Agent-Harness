@@ -7,7 +7,7 @@ import { localLabels, type LocalInput, type ProjectState, type ReviewIntent,
 import {parseProjectPlan} from "../projectPlan"
 import type {ProjectBridge} from "./projectCopy"
 import { recall } from "./library"
-import {ProjectLoop, type LoopChannel} from "./projectLoop"
+import {ProjectLoop, prepareLoopExit, type LoopChannel} from "./projectLoop"
 import {documentLimit,isDocument,parseDocument,saveParsedDocument} from "./documents"
 import {bounded} from "./staticFiles"
 import {projectExtensions,routeNotes} from "./projectExtensions"
@@ -164,7 +164,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     for(const [id,file] of selected)if(!file.plan||file.plan.startsWith("session:"))selected.delete(id)
   }
   let leaving=false
-  const stopPending=()=>{if(!leaving)void (loop??attached?.job)?.stop().catch(()=>{})}
+  const currentLoop=()=>loop??attached?.job
+  const stopPending=()=>{if(!leaving)void currentLoop()?.stop().catch(()=>{})}
   const reset=()=>{epoch++;stopPending();release();selected.clear();holds.clear()}
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
@@ -489,7 +490,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   })
   bind("loop-stop",false,async ref=>activeLoop(ref)?.stop()??false)
   bind("loop-run",true,async(value,v)=>{
-    requireValid(!attached,"ERR_PLAN_BLOCKED")
+    requireValid(!leaving&&!attached,"ERR_PLAN_BLOCKED")
     requireValid(exact(value,["ref","sources"])&&Array.isArray(value.sources))
     requireValid(exact(value.ref,["id","space"])&&valid(value.ref.id)&&valid(value.ref.space))
     const foreground=()=>live(v)&&win.isVisible()&&win.isFocused()&&win.isEnabled()
@@ -737,13 +738,10 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       requireValid(!busy,"ERR_SCOPE_INVALID")
       return currentScope()
     },
-    background:()=>!!(loop?.authorized()||attached),
+    background:()=>loop?.authorized()?loop:attached?.job,
     ensureLedger:async()=>{await ready()},
-    async leave(stop:boolean){
-      const run=loop??attached?.job
-      if(stop&&run&&run.authorized()&&!run.stopped()){
-        if(!await run.stop()&&await run.progress())return false
-      }
+    async leave(run:ProjectLoop,stop:boolean){
+      if(!await prepareLoopExit(run,currentLoop,stop))return false
       leaving=true
       return true
     },
@@ -776,5 +774,5 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
         return await send<PlanRow>({op:"plan.save",plan,...scope})
       }finally{busy=false}
     },
-  } satisfies ProjectBridge & {list:()=>Promise<ProjectState>;background:()=>boolean;leave:(stop:boolean)=>Promise<boolean>;ensureLedger:()=>Promise<void>}
+  } satisfies ProjectBridge & {list:()=>Promise<ProjectState>;background:()=>ProjectLoop|undefined;leave:(run:ProjectLoop,stop:boolean)=>Promise<boolean>;ensureLedger:()=>Promise<void>}
 }

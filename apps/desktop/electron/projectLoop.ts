@@ -14,17 +14,84 @@ function ensure(ok:unknown):asserts ok {
   if(!ok)throw Error("ERR_LOOP_INVALID")
 }
 
+// Both BrowserWindow.close and app.before-quit can fire during one exit.
+// Bind the choice to the original job even if the renderer changes meanwhile.
+export function projectExitGuard(
+  jobs:{background:()=>ProjectLoop|undefined;leave:(run:ProjectLoop,stop:boolean)=>Promise<boolean>},
+  ui:{closed:()=>boolean;choose:()=>Promise<number>;quit:()=>void;pending:()=>void},
+){
+  let quitting=false,choosing=false
+  return async(event:{preventDefault():void})=>{
+    if(quitting||ui.closed())return
+    if(choosing)return event.preventDefault()
+    const run=jobs.background()
+    if(!run)return
+    event.preventDefault()
+    choosing=true
+    try{
+      const response=await ui.choose()
+      if(ui.closed()||(response!==1&&response!==2))return
+      if(!await jobs.leave(run,response===2))return ui.pending()
+      quitting=true
+      ui.quit()
+    }catch{
+      if(!ui.closed())ui.pending()
+    }finally{choosing=false}
+  }
+}
+
+// Native consent can precede the Rust peer check. The kernel only moves
+// past "authorizing" after the daemon has acquired its background permit.
+// Only poll progress. Never resubmit an approval or a model request.
+export async function prepareLoopExit(run:ProjectLoop, current:()=>ProjectLoop|undefined,
+  stop:boolean, timeoutMs=2000):Promise<boolean>{
+  const initial=current()
+  if(initial!==run)return initial===undefined
+  if(!run.authorized())return false
+  let expired=false
+  let timer:ReturnType<typeof setTimeout>|undefined
+  const timeout=new Promise<boolean>(resolve=>{
+    timer=setTimeout(()=>{expired=true;resolve(false)},timeoutMs)
+  })
+  const check=async()=>{
+    if(stop){
+      if(run.stopped()||await run.stop())return true
+      return !expired&&await run.progress()===null
+    }
+    while(!expired&&current()===run){
+      const progress=await run.progress()
+      if(expired||run.stopped())return false
+      // A reattached job can finish after the last list refresh. Only
+      // daemon-confirmed absence counts, never a missing or malformed reply.
+      if(progress===null)return run.reattached()
+      if(!progress)return false
+      if(progress.stage!=="authorizing")
+        return ["planning","executing","paused","saving"].includes(progress.stage)
+      await new Promise(resolve=>setTimeout(resolve,50))
+    }
+    return false
+  }
+  try{
+    const ready=await Promise.race([check(),timeout])
+    const active=current()
+    return !active||(active===run&&ready)
+  }finally{expired=true;clearTimeout(timer)}
+}
+
 // The trusted host discloses a single frozen request. It never receives a
 // model decision, composes feedback, advances a step, or retries a lost reply.
 export class ProjectLoop {
   private readonly abort=new AbortController()
   private approved=false
+  private resumed=false
   constructor(readonly id:string,readonly space:string,private send:Send){}
   static attached(id:string,space:string,send:Send) {
     const loop=new ProjectLoop(id,space,send)
+    loop.resumed=true
     loop.approved=true
     return loop
   }
+  reattached(){return this.resumed}
   authorized(){return this.approved}
   stopped(){return this.abort.signal.aborted}
   progress():Promise<LoopProgress|null>{

@@ -33,8 +33,9 @@ function attach(win,file,valid,textOwner){
       if(method==="provider.review"){
         const item=items.find(item=>item.id===p.id)
         if(!item)throw "ERR_SCOPE_INVALID"
-        if(item.outcome!=="pending")throw "ERR_IDEMPOTENCY_CONFLICT"
-        item.outcome=p.accept?"accepted":"rejected"
+        const decision=p.accept?"accepted":"rejected"
+        if(item.outcome!=="pending"&&item.outcome!==decision)throw "ERR_IDEMPOTENCY_CONFLICT"
+        item.outcome=decision
         return {private:"not for renderer"}
       }
       const config=profiles.find(c=>c.id===(p.endpoint_id??p.provider))
@@ -161,6 +162,12 @@ try{
   }
   const submit=()=>view(()=>document.querySelectorAll(".custom-actions .primary")[1].click())
   const rpc=(op,p={})=>view((op,p)=>window.personalText.request(op,p),op,p)
+  // A previous click or history read does not pin native focus for a later
+  // mutation. Check focus immediately before each IPC, never retry a write.
+  const foregroundRpc=async(op,p)=>{
+    await focus()
+    return rpc(op,p)
+  }
   const trace=()=>app.evaluate(({app})=>app.trace)
   await wait(()=>document.querySelectorAll("nav section button:enabled").length===3)
   assert.deepEqual(await rpc("custom_list"),{profiles})
@@ -194,9 +201,9 @@ try{
     ["custom_save",{...save,tools:options}],
   ])assert.deepEqual(await rpc(method,p),{error:"ERR_INVALID_REQUEST"})
   assert.deepEqual(await trace(),before)
-  assert.deepEqual(await rpc("custom_review",{id:"f".repeat(32),accept:true}),{error:"ERR_SCOPE_INVALID"})
+  assert.deepEqual(await foregroundRpc("custom_review",{id:"f".repeat(32),accept:true}),{error:"ERR_SCOPE_INVALID"})
   await app.evaluate(({app})=>{app.cancel=true})
-  assert.deepEqual(await rpc("custom_save",save),{cancelled:true})
+  assert.deepEqual(await foregroundRpc("custom_save",save),{cancelled:true})
   assert.deepEqual(await rpc("custom_list"),{profiles})
   await app.evaluate(({app})=>{app.cancel=false})
   for(const [idx,provider] of ids.entries()){
@@ -218,7 +225,9 @@ try{
     assert.deepEqual((await trace()).calls.at(-2),{method:"credential.prompt",
       p:{operation:"save",endpoint_id:provider,model,expected_config_revision:0}})
     assert.deepEqual((await rpc("custom_list")).profiles[idx],{id:provider,model,url:urls[idx],revision:1})
-    assert.deepEqual(await rpc("custom_save",{...args,expected_config_revision:0}),{error:"ERR_POLICY_CHANGED"})
+    assert.deepEqual(await foregroundRpc("custom_save",{...args,expected_config_revision:0}),{error:"ERR_POLICY_CHANGED"})
+    assert.deepEqual((await trace()).calls.at(-1),{method:"credential.prompt",
+      p:{operation:"save",endpoint_id:provider,model,expected_config_revision:0}})
     if(idx===0){
       // Cancelling the native picker retains the draft but must consume all
       // tool choices without issuing a provider.send or disclosing a path.
@@ -290,12 +299,20 @@ try{
     assert.equal(items[0].account,provider)
     assert(!JSON.stringify(items).includes("not for renderer"))
     const accept=idx!==1
+    await focus()
     await view(accept=>[...document.querySelectorAll("footer button")].find(el=>
       el.textContent===(accept?"采纳回答":"不采纳")).click(),accept)
     await wait(status=>document.querySelector("footer .decision b")?.textContent===status,accept?"已采纳":"未采纳")
-    assert.deepEqual((await trace()).calls.at(-2),{method:"provider.review",p:{id:items[0].id,accept}})
-    assert.deepEqual(await rpc("custom_review",{id:items[0].id,accept:!accept}),{error:"ERR_IDEMPOTENCY_CONFLICT"})
-    assert.deepEqual(await rpc("custom_remove",args),{saved:true})
+    const decision={id:items[0].id,accept}
+    const opposite={...decision,accept:!accept}
+    assert.deepEqual((await trace()).calls.at(-2),{method:"provider.review",p:decision})
+    // Same choice is idempotent, the opposite conflicts. Both must reach the
+    // paired API ledger rather than failing an earlier foreground check.
+    assert.deepEqual(await foregroundRpc("custom_review",decision),{})
+    assert.deepEqual(await foregroundRpc("custom_review",opposite),{error:"ERR_IDEMPOTENCY_CONFLICT"})
+    assert.deepEqual((await trace()).calls.slice(-2),[decision,opposite].map(p=>({method:"provider.review",p})))
+    assert.equal((await rpc("custom_history")).items[0].outcome,accept?"accepted":"rejected")
+    assert.deepEqual(await foregroundRpc("custom_remove",args),{saved:true})
     assert.deepEqual((await trace()).calls.at(-1),{method:"credential.prompt",
       p:{operation:"remove",endpoint_id:provider,model,expected_config_revision:1}})
     assert.equal((await rpc("custom_list")).profiles[idx].model,"")
@@ -381,6 +398,14 @@ try{
     async()=>({projection:{...projection,files:[],knowledge:[{name:"x",text:"local"}]},recheck:async()=>true})),
     e=>e==="ERR_POLICY_CHANGED")
   const noPermit=async()=>assert.fail("local history/review requested a send permit")
+  const staleDecision={id:"a".repeat(32),accept:false}
+  await assert.rejects(customRequest("custom_review",staleDecision,deniedRpc,()=>false,noPermit),
+    e=>e==="ERR_POLICY_CHANGED")
+  await assert.rejects(customRequest("custom_review",staleDecision,async(method,p)=>{
+    assert.equal(method,"provider.review")
+    assert.deepEqual(p,staleDecision)
+    throw "ERR_IDEMPOTENCY_CONFLICT"
+  },live,noPermit),e=>e==="ERR_IDEMPOTENCY_CONFLICT")
   for(const items of [[{account:"ChatGPT"}],[{id:"a".repeat(32),account:"Claude"}],Array(9).fill({})]){
     await assert.rejects(customRequest("custom_history",{},async()=>({items}),()=>true,noPermit),
       e=>e==="ERR_CUSTOM_HISTORY")

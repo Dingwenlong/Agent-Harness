@@ -9,7 +9,7 @@ const {outputFiles}=await build({
   bundle:true,format:"esm",platform:"node",write:false
 })
 const {projectInput,projectGoal,isProjectInput,parseProjectPlan:parse,planningInput,planningGoal,parseWorkPlan,
-  copyProjectAnswer,copyWorkAnswer,ProjectLoop}=
+  copyProjectAnswer,copyWorkAnswer,ProjectLoop,prepareLoopExit,projectExitGuard}=
   await import("data:text/javascript;base64,"+Buffer.from(outputFiles[0].contents).toString("base64"))
 
 const goal="帮我准备周五的例会\n列一份有先后顺序的清单。"
@@ -166,5 +166,82 @@ for(const mode of ["forged","wrong-goal","early-finish","overflow","quota","stop
     {op:"agent.hold",...ref,paused:true},{op:"agent.progress",...ref},
     {op:"agent.hold",...ref,paused:false},{op:"agent.stop",...ref},
   ]:[])
+}
+// The Windows exit choice belongs to the exact run shown in the native
+// dialog. Delayed Rust admission must not be interpreted as a handoff.
+{
+  const reads=[]
+  let stage="authorizing"
+  const job=ProjectLoop.attached(id,home,async cmd=>{
+    reads.push(cmd)
+    assert.deepEqual(cmd,{op:"agent.progress",...ref})
+    return {stage,facts:[]}
+  })
+  const current=()=>job
+  const pending=prepareLoopExit(job,current,false)
+  assert.equal(reads.length,1)
+  stage="planning"
+  assert.equal(await pending,true)
+  assert.equal(reads.length,2)
+  for(stage of ["paused","executing","saving","stopping","unknown","authorizing"]){
+    assert.equal(await prepareLoopExit(job,current,false,25),["paused","executing","saving"].includes(stage))
+  }
+  const stale=ProjectLoop.attached(id,home,async()=>assert.fail("wrong job"))
+  assert.equal(await prepareLoopExit(job,()=>stale,true),false)
+  assert.equal(await prepareLoopExit(job,()=>undefined,false),true)
+  const blocked=ProjectLoop.attached(id,home,()=>new Promise(()=>{}))
+  assert.equal(await prepareLoopExit(blocked,()=>blocked,false,25),false)
+  const ended=ProjectLoop.attached(id,home,async()=>null)
+  assert.equal(await prepareLoopExit(ended,()=>ended,false),true)
+  const bad=ProjectLoop.attached(id,home,async()=>undefined)
+  assert.equal(await prepareLoopExit(bad,()=>bad,false),false)
+  let active
+  const changed=active=ProjectLoop.attached(id,home,async()=>{
+    active=stale
+    return {stage:"executing",facts:[]}
+  })
+  assert.equal(await prepareLoopExit(changed,()=>active,false),false)
+  const slowStop=ProjectLoop.attached(id,home,()=>new Promise(()=>{}))
+  assert.equal(await prepareLoopExit(slowStop,()=>slowStop,true,25),false)
+  const inactive=new ProjectLoop(id,home,()=>assert.fail("not approved"))
+  assert.equal(await prepareLoopExit(inactive,()=>inactive,false),false)
+  const stopping=ProjectLoop.attached(id,home,async cmd=>{
+    assert.deepEqual(cmd,{op:"agent.stop",...ref})
+    return true
+  })
+  assert.equal(await prepareLoopExit(stopping,()=>stopping,true),true)
+  assert.equal(stopping.stopped(),true)
+  const saving=ProjectLoop.attached(id,home,async cmd=>cmd.op==="agent.stop"?false:{stage:"saving",facts:[]})
+  assert.equal(await prepareLoopExit(saving,()=>saving,true),false)
+}
+// Use the packaged handler with a deterministic offline dialog. Close and
+// before-quit must share one choice. Re-entering quit cannot show it twice.
+for(const response of [0,1,2,"lost","blocked"]){
+  const job=ProjectLoop.attached(id,home,async()=>assert.fail("unexpected RPC"))
+  let prompts=0,prevented=0,quit=0,errors=0,choice
+  const event={preventDefault:()=>prevented++}
+  const decisions=[]
+  const close=projectExitGuard({
+    background:()=>job,
+    leave:async(run,stop)=>{
+      decisions.push([run,stop])
+      if(response==="lost")throw Error("pipe closed")
+      return response!=="blocked"
+    }
+  },{
+    closed:()=>false,
+    choose:()=>new Promise(resolve=>{prompts++;choice=resolve}),
+    quit:()=>{quit++;void close(event)},
+    pending:()=>errors++,
+  })
+  const first=close(event)
+  await close(event)
+  assert.equal(prompts,1)
+  choice(typeof response==="number"?response:1)
+  await first
+  assert.equal(prevented,2)
+  assert.deepEqual(decisions,response===0?[]:[[job,response===2]])
+  assert.equal(quit,Number(response===1||response===2))
+  assert.equal(errors,Number(typeof response==="string"))
 }
 console.log("Single project grant, scope-bound replies, offline control and human handoff passed")

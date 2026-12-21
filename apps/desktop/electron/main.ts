@@ -15,6 +15,7 @@ import { reservedPlanKey } from "./planGate"
 import { createRoundGate } from "./roundGate"
 import { captionHeight } from "./textHost"
 import { registerIndex } from "./indexHost"
+import { projectExitGuard } from "./projectLoop"
 import { registerProjectTasks } from "./projectTasks"
 import { retiredTaskMessage } from "../transition"
 
@@ -158,24 +159,16 @@ async function open() {
   if(app.isPackaged && process.platform==="win32"){
     // Only the already-confirmed project loop can outlive this process. The
     // ordinary document lease is revoked on both exits, including background.
-    let quitting=false,choosing=false
-    const beforeClose=(event:{preventDefault():void})=>{
-      if(quitting||win.isDestroyed()||!projects.background())return
-      event.preventDefault()
-      if(choosing)return
-      choosing=true
-      void dialog.showMessageBox(win,{title:"退出 Centaurus",message:"多步任务仍在运行，退出后如何处理？",
+    const beforeClose=projectExitGuard(projects,{
+      closed:()=>win.isDestroyed(),
+      choose:async()=>(await dialog.showMessageBox(win,{
+        title:"退出 Centaurus",message:"多步任务仍在运行，退出后如何处理？",
         detail:"继续时只有这次已授权的任务可以在剩余时限内使用 ChatGPT 套餐。暂停中的任务不会自行恢复。重新打开应用，到任务中心查看进度和验收成果。",
-        type:"question",buttons:["取消","继续任务并退出","停止任务并退出"],defaultId:0,cancelId:0,noLink:true})
-        .then(async({response})=>{
-          if(win.isDestroyed()||(response!==1&&response!==2))return
-          if(!await projects.leave(response===2))throw Error("ERR_STOP_PENDING")
-          quitting=true
-          app.quit()
-        }).catch(()=>{
-          if(!win.isDestroyed())dialog.showErrorBox("Centaurus","尚未确认任务停止，请留在任务中心核对。")
-        }).finally(()=>{choosing=false})
-    }
+        type:"question",buttons:["取消","继续任务并退出","停止任务并退出"],defaultId:0,cancelId:0,noLink:true,
+      })).response,
+      quit:()=>app.quit(),
+      pending:()=>dialog.showErrorBox("Centaurus","尚未确认后台接管或停止结果。请留在任务中心核对进度，稍后再退出。"),
+    })
     app.on("before-quit",beforeClose)
     win.on("close",beforeClose)
     win.once("closed",()=>app.removeListener("before-quit",beforeClose))
