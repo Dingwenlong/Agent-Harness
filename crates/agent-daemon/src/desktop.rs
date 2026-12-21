@@ -44,20 +44,90 @@ fn parse(line: &[u8]) -> Result<Frame> {
     }
     Ok(f)
 }
-pub(crate) fn reply(lane: &str, id: &str, payload: Value) -> Result<()> {
-    let mut output = io::stdout().lock();
-    let v = json!({"lane":lane,"id":id,"payload":payload});
-    writeln!(output, "{v}")
-        .and_then(|_| output.flush())
-        .map_err(|_| CLOSED)
+#[cfg(windows)]
+mod handoff;
+
+// Old leases retain only their original, revocable sink. Even a late error
+// from a detached run cannot be addressed to a newly connected document.
+#[derive(Clone)]
+pub(crate) struct Output(Arc<Mutex<Option<Box<dyn Write + Send>>>>);
+impl Output {
+    fn new(stream: impl Write + Send + 'static) -> Self {
+        Self(Arc::new(Mutex::new(Some(Box::new(stream)))))
+    }
+    pub(crate) fn reply(&self, lane: &str, id: &str, payload: Value) -> Result<()> {
+        let raw = serde_json::to_vec(&json!({"lane":lane,"id":id,"payload":payload}))
+            .map_err(|_| CLOSED)?;
+        let mut channel = self.0.lock().map_err(|_| CLOSED)?;
+        let out = channel.as_mut().ok_or(CLOSED)?;
+        out.write_all(&raw)
+            .and_then(|_| out.write_all(b"\n"))
+            .and_then(|_| out.flush())
+            .map_err(|_| CLOSED)
+    }
+    fn close(&self) {
+        if let Ok(mut inner) = self.0.lock() {
+            inner.take();
+        }
+    }
 }
 #[derive(Clone)]
 pub(crate) struct Tasks {
     pub path: PathBuf,
     inner: Arc<Mutex<local_tasks::Service>>,
     pub control: Control,
+    approval: Arc<Mutex<Option<Value>>>,
 }
 impl Tasks {
+    fn new(root: &Path) -> Self {
+        let path = root.join("project-tasks/tasks.sqlite3");
+        Self {
+            inner: Arc::new(Mutex::new(local_tasks::Service::new(path.clone()))),
+            path,
+            control: Control::default(),
+            approval: Default::default(),
+        }
+    }
+    #[cfg(windows)]
+    pub(crate) fn authorize_background(&self, identity: Value) -> Result<()> {
+        let mut active = self.approval.lock().map_err(|_| CLOSED)?;
+        if active.is_some() {
+            return Err(CLOSED);
+        }
+        *active = Some(identity);
+        Ok(())
+    }
+    #[cfg(windows)]
+    pub(crate) fn release_background(&self) {
+        if let Ok(mut active) = self.approval.lock() {
+            active.take();
+        }
+    }
+    pub(crate) fn background(&self) -> Option<Value> {
+        self.approval.lock().ok()?.clone()
+    }
+    fn rebind(&self, body: &str) -> Result<Value> {
+        #[derive(Deserialize)]
+        #[serde(tag = "op", deny_unknown_fields)]
+        enum Open {
+            #[cfg(windows)]
+            #[serde(rename = "profile.prepare")]
+            Prepare {},
+            #[serde(rename = "task_space_v1")]
+            Bind { owner: String, create: bool },
+        }
+        match serde_json::from_str(body).map_err(|_| CLOSED)? {
+            #[cfg(windows)]
+            Open::Prepare {} => self.call(json!({"op":"profile.prepare"})),
+            Open::Bind {
+                owner,
+                create: false,
+            } if self.owner()? == owner => {
+                Ok(json!({"capability":"task_space_v1","active":self.background()}))
+            }
+            _ => Err("ERR_SCOPE_INVALID"),
+        }
+    }
     pub fn owner(&self) -> Result<String> {
         self.inner
             .lock()
@@ -129,30 +199,104 @@ fn exclusive(root: &Path) -> Result<std::fs::File> {
 
 pub(crate) fn serve(root: &Path) -> Result<()> {
     let _writer = exclusive(root)?;
-    let path = root.join("project-tasks/tasks.sqlite3");
-    let tasks = Tasks {
-        inner: Arc::new(Mutex::new(local_tasks::Service::new(path.clone()))),
-        path,
-        control: Control::default(),
+    let tasks = Tasks::new(root);
+    #[cfg(windows)]
+    let mut private =
+        crate::personal::Leases::new(tasks.clone(), crate::personal::channel::open().ok());
+    let result = connection(
+        root,
+        &tasks,
+        io::stdin().lock(),
+        Output::new(io::stdout()),
+        false,
+        #[cfg(windows)]
+        &mut private,
+    );
+    tasks.control.disconnect();
+    result
+}
+
+#[cfg(windows)]
+pub(crate) fn resident(root: &Path) -> Result<()> {
+    // Query both stdio pipe peers before the first blocking read.
+    let peer = crate::personal::channel::open().ok();
+    let _writer = match exclusive(root) {
+        Ok(lock) => lock,
+        Err(_) => match handoff::bootstrap(root, peer.ok_or(CLOSED)?)? {
+            Some(lock) => lock,
+            None => return Ok(()),
+        },
     };
-    // Query stdin's pipe peer BEFORE the first blocking read on Windows.
+    let tasks = Tasks::new(root);
+    let mut private = crate::personal::Leases::new(tasks.clone(), peer);
+    writeln!(io::stdout(), "{{\"resident\":true}}").map_err(|_| CLOSED)?;
+    let mut result = connection(
+        root,
+        &tasks,
+        io::stdin().lock(),
+        Output::new(io::stdout()),
+        false,
+        &mut private,
+    );
+    if let Some(pinned) = peer {
+        while tasks.background().is_some() {
+            match handoff::accept(root, pinned, || tasks.background().is_some()) {
+                Ok(Some((io, client))) => {
+                    private.attach(client);
+                    let out = Output::new(io.try_clone().map_err(|_| CLOSED)?);
+                    result = connection(root, &tasks, io, out, true, &mut private);
+                }
+                Ok(None) => break,
+                // A rejected connection must not cancel a valid run.
+                Err(_) => thread::sleep(std::time::Duration::from_millis(80)),
+            }
+        }
+    }
+    tasks.control.disconnect();
+    result
+}
+
+fn connection(
+    root: &Path,
+    tasks: &Tasks,
+    input: impl Read,
+    output: Output,
+    mut rebind: bool,
+    #[cfg(windows)] private: &mut crate::personal::Leases,
+) -> Result<()> {
     #[cfg(windows)]
-    let mut private = crate::personal::Leases::new(tasks.clone());
-    #[cfg(windows)]
-    let paired = private.paired();
+    let paired = private.paired() || rebind;
     #[cfg(not(windows))]
     let paired = false;
     let content = root.join("studio.sqlite3");
     let (send, rx) = mpsc::sync_channel::<Frame>(32);
     let core = tasks.clone();
+    let sink = output.clone();
+    let bound = Arc::new(std::sync::atomic::AtomicBool::new(!rebind));
+    #[cfg(windows)]
+    let authorized = bound.clone();
     let ordinary = thread::spawn(move || {
         let mut studio = None;
         for f in rx {
             let payload = if f.lane == "tasks" {
-                match core.handle(f.payload.get(), paired) {
+                let response = if rebind {
+                    core.rebind(f.payload.get()).inspect(|hello| {
+                        if hello["capability"] == "task_space_v1" {
+                            rebind = false;
+                            bound.store(true, std::sync::atomic::Ordering::Release);
+                        }
+                    })
+                } else {
+                    core.handle(f.payload.get(), paired)
+                };
+                match response {
                     Ok(v) => json!({"ok":v}),
                     Err(code) => json!({"error":code}),
                 }
+            } else if rebind {
+                // A valid package and owner binding are separate checks.
+                // Never open the content library for an unbound session.
+                json!({"error":"ERR_SCOPE_INVALID"})
             } else {
                 if studio.is_none() {
                     studio = workspace::Service::open(&content).ok();
@@ -162,12 +306,12 @@ pub(crate) fn serve(root: &Path) -> Result<()> {
                     None => json!({"error":"ERR_STORAGE_UNAVAILABLE"}),
                 }
             };
-            if reply(&f.lane, &f.id, payload).is_err() {
+            if sink.reply(&f.lane, &f.id, payload).is_err() {
                 break;
             }
         }
     });
-    let mut stdin = io::stdin().lock();
+    let mut stdin = io::BufReader::new(input);
     let result = loop {
         let mut raw = Vec::new();
         match stdin
@@ -184,21 +328,26 @@ pub(crate) fn serve(root: &Path) -> Result<()> {
         };
         if f.lane == "personal" {
             #[cfg(windows)]
-            if private.accept(f.id, f.payload.get()).is_err() {
+            if !authorized.load(std::sync::atomic::Ordering::Acquire)
+                || private.accept(f.id, f.payload.get(), &output).is_err()
+            {
                 break Err(CLOSED);
             }
             #[cfg(not(windows))]
-            if reply("personal", &f.id, json!({"closed":true})).is_err() {
+            if output
+                .reply("personal", &f.id, json!({"closed":true}))
+                .is_err()
+            {
                 break Err(CLOSED);
             }
         } else if send.send(f).is_err() {
             break Err(CLOSED);
         }
     };
-    tasks.control.disconnect();
-    drop(send);
     #[cfg(windows)]
-    drop(private);
+    private.disconnect();
+    drop(send);
+    output.close();
     ordinary.join().map_err(|_| CLOSED)?;
     result
 }

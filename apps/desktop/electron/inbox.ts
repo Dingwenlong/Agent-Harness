@@ -48,8 +48,11 @@ export function registerInbox(win: BrowserWindow, handle: Handle, send: Send) {
   function stop(s: Session) {
     s.generation++
     clearTimeout(s.timer)
-    clearTimeout(s.changes)
-    s.changes = undefined
+    if (s.changes) {
+      clearTimeout(s.changes)
+      s.changes = undefined
+      s.state.changed = true
+    }
     s.watcher?.close()
     s.watcher = undefined
     s.state.watch = "manual"

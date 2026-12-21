@@ -20,6 +20,11 @@ export class ProjectLoop {
   private readonly abort=new AbortController()
   private approved=false
   constructor(readonly id:string,readonly space:string,private send:Send){}
+  static attached(id:string,space:string,send:Send) {
+    const loop=new ProjectLoop(id,space,send)
+    loop.approved=true
+    return loop
+  }
   authorized(){return this.approved}
   stopped(){return this.abort.signal.aborted}
   progress():Promise<LoopProgress|null>{
@@ -50,8 +55,9 @@ export class ProjectLoop {
       const names=sources.map((s,i)=>(i+1)+". "+s.name.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu,"�")+" · "+hash(s.text).slice(0,12))
       const summary=[
         d.account+" · "+d.model+" · ChatGPT 套餐",
-        "仅本次，最多追加 6 次请求，限时 10 分钟。每轮发送原目标、任务类型、固定指令和可选操作，以及已完成步骤的名称和统计值（份数、重复数、行数、字数、覆盖数）。会消耗套餐额度。",
-        "本机可核对输入、统计规模、按相同正文分组、生成并核验成果。不会发送文件名、路径、文件正文或成果原文，不会修改原件或代你验收。关闭窗口后仍会在后台继续，可从托盘重新打开。退出应用会中断任务，不能自动重跑。",
+        "仅本次，最多追加 6 次请求，限时 10 分钟。每轮发送原目标、任务类型、固定指令和可选操作，以及已完成步骤的名称、选定序号和统计值（份数、重复数、行数、字数、覆盖数）。会消耗套餐额度。",
+        "本机可核对输入、统计规模、按相同正文分组、生成并核验成果。统计可按本次输入序号选取单份文件。不会发送文件名、路径、文件正文或成果原文，不会修改原件或代你验收。",
+        "本次授权允许独立后台运行。退出 Centaurus 后，这个任务仍可在原授权和时限内继续请求 ChatGPT。重新打开应用，在任务中心查看、暂停或停止。选择「停止任务并退出」可撤销后续执行。中断后不会自动重跑。",
         "会话 "+session.slice(0,8)+" · "+localLabels[plan.action]+" · "+plan.title,
         "原目标\n"+plan.goal,names.join("\n"),"计划 SHA-256  "+digest,
       ].filter(Boolean).join("\n\n")

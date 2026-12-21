@@ -79,7 +79,16 @@ fn request(
     )
 }
 
+#[cfg(test)]
 fn post(client: &Client, key: &str, turn: Turn<'_>) -> Checked<Request> {
+    post_guided(client, key, turn, &[])
+}
+fn post_guided(
+    client: &Client,
+    key: &str,
+    turn: Turn<'_>,
+    preferences: &[String],
+) -> Checked<Request> {
     let Turn {
         provider,
         model,
@@ -104,6 +113,20 @@ fn post(client: &Client, key: &str, turn: Turn<'_>) -> Checked<Request> {
         "max_tokens": 2048, "stream": true
     });
     turn.configure(&mut body, key)?;
+    let guidance = super::providers::system_guidance(preferences);
+    if !guidance.is_empty() {
+        if guidance.contains(key) || guidance.len() + text.len() > MAX_TEXT {
+            return Err(INVALID);
+        }
+        if provider == "Claude" {
+            body["system"] = json!(guidance);
+        } else {
+            body["messages"]
+                .as_array_mut()
+                .ok_or(INVALID)?
+                .insert(0, json!({"role":"system","content":guidance}));
+        }
+    }
     let post = client
         .post(url)
         .header(header::CONTENT_TYPE, "application/json")
@@ -155,6 +178,7 @@ pub(super) async fn send_turn(
     text: &str,
     tools: &[Value],
     history: &[Value],
+    preferences: &[String],
 ) -> Checked<Reply> {
     let turn = Turn {
         provider,
@@ -164,7 +188,7 @@ pub(super) async fn send_turn(
         history,
     };
     let client = client()?;
-    let post = post(&client, key, turn)?;
+    let post = post_guided(&client, key, turn, preferences)?;
     let mut response = client.execute(post).await.map_err(|_| HTTP)?;
     if response.status() != reqwest::StatusCode::OK {
         return Err(HTTP);

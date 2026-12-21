@@ -118,6 +118,19 @@ export function parseAppearance(raw:unknown):Appearance {
   return {...p,overrides}
 }
 
+export function resolvedSurfaceColors(p:Appearance,systemDark:boolean) {
+  const {mode,palette}=resolve(p,systemDark)
+  const {paper,ink,accent}=palette
+  const dark=mode==="dark"
+  const tint=mix(paper,accent,dark ? .16 : .09)
+  return {
+    accent:readable(accent,tint,ink).toUpperCase(),
+    fill:readable(accent,"#ffffff","#000000").toUpperCase(),
+    paper:paper.toUpperCase(),
+    ink:ink.toUpperCase(),
+  }
+}
+
 export function applyAppearance(p:Appearance,systemDark:boolean) {
   const el=document.documentElement
   const {mode,palette}=resolve(p,systemDark)

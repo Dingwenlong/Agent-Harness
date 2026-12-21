@@ -51,8 +51,18 @@ fn valid_alias(s: &str) -> bool {
         .is_some_and(|n| n.len() == 4 && n.bytes().all(|c| c.is_ascii_digit()))
 }
 
-fn request_digest(h: &Home<'_>, config: u64, c: &Claim<'_>, permit: Option<&str>) -> String {
+fn request_digest(
+    h: &Home<'_>,
+    config: u64,
+    c: &Claim<'_>,
+    permit: Option<&str>,
+    context: Option<&str>,
+) -> String {
     let base = original_digest(h, config, c, permit);
+    let base = match context {
+        Some(stamp) => digest(&("context_v1", base, stamp)),
+        None => base,
+    };
     // Pre-cutover CTPA only had a single 64-hex session. Preserve its
     // original commitment for already approved results.
     if h.session.len() == 64 {
@@ -164,7 +174,7 @@ pub(super) fn dispatch_checked(
     c: &Claim<'_>,
     permit: Option<&str>,
     expected_project: Option<&str>,
-    preferences: Option<&[String]>,
+    preferences: Option<(&[String], &str)>,
 ) -> Result<Option<Dispatch>> {
     if preferences.is_some()
         && (s.project.is_none() || c.team.is_some() || c.decision_for.is_some())
@@ -217,10 +227,11 @@ pub(super) fn dispatch_checked(
         }
         // A preference can be revoked while the native review is open. Check
         // the exact disclosed projection under the same write lock as claim.
-        if let Some(expected) = preferences {
-            let current =
-                agent_storage::local_tasks::store::memory::remote(&tx, &s.owner, space, sid)?;
-            if current.as_slice() != expected {
+        if let Some((expected, stamp)) = preferences {
+            let (current, binding) = agent_storage::local_tasks::store::memory::remote_projection(
+                &tx, &s.owner, space, sid,
+            )?;
+            if current.as_slice() != expected || binding != stamp {
                 return Err(super::STALE);
             }
         }
@@ -236,7 +247,7 @@ pub(super) fn dispatch_checked(
         // FULL-synchronous WAL commit as the root, reservation and receipt.
         tx.execute_batch(V5).map_err(storage)?;
     }
-    let binding = request_digest(&h, s.config, c, permit);
+    let binding = request_digest(&h, s.config, c, permit, preferences.map(|(_, stamp)| stamp));
     let prior:Option<(String,i64)>=tx.query_row(
         "SELECT request_digest,p.grant_revision FROM personal_inference JOIN personal_text p USING(owner_id,space_id,task_id)
         WHERE owner_id=?1 AND space_id=?2 AND task_id=?3",
@@ -257,6 +268,9 @@ pub(super) fn dispatch_checked(
     let mut budget = json!({"version":"personal_text_v1","max_model_attempts":1,"attempts":{},
         "request_digest":binding,"account_label":c.account,"instructions":c.instructions,"enforcement":"local_guard","deadline_ms":deadline,
         "max_input_bytes":16384,"max_output_bytes":65536});
+    if let Some((_, stamp)) = preferences {
+        budget["context_digest"] = json!(stamp);
+    }
     if let Some(p) = permit {
         budget["project_permit"] = json!(p);
         if s.project.is_some() {

@@ -95,7 +95,13 @@ pub(super) fn read(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Record> {
         || !model.bytes().all(|b| {
             b.is_ascii_alphanumeric() || b"._:-".contains(&b) || (permit.is_some() && b == b'/')
         })
-        || request_digest(h, config, &request, permit) != binding
+        || request_digest(
+            h,
+            config,
+            &request,
+            permit,
+            budget["context_digest"].as_str(),
+        ) != binding
         || (permit.is_some()
             && (attempt["channel"] != "api_project"
                 || attempt["provider"] != json!(provider)

@@ -56,6 +56,22 @@ fn procedure(tool: &str) -> Result<(&'static str, &'static str)> {
             "分组汇总",
             "核对分组规则，归类条目，验证分组总数与输入条目数一致。",
         ),
+        "file_excerpt" => (
+            "文件片段核验",
+            "只核对获准片段，标明引用范围，避免从节选推断整份文件。",
+        ),
+        "list_directory" => (
+            "授权清单核验",
+            "按本次获准范围列出清单，区分未授权项和确实不存在的内容。",
+        ),
+        "knowledge_search" => (
+            "已选知识检索",
+            "限定已选知识，核查版本和适用条件，标注未找到依据的结论。",
+        ),
+        "tool_search" => (
+            "工具发现",
+            "按任务需求筛选可用工具，选择前核对权限和输入限制。",
+        ),
         "answer" => (
             "文本回答",
             "围绕本次目标组织回答，列明依据，区分已知信息和待核实事项。",
@@ -274,6 +290,7 @@ pub(super) fn extract(db: &Connection, ctx: Context<'_>, id: &str) -> Result<Tra
              JOIN personal_inference i USING(owner_id,space_id,task_id)
              JOIN messages m USING(owner_id,space_id,session_id,message_id)
              WHERE t.owner_id=? AND t.space_id=? AND t.session_id=? AND t.task_id=?
+             AND instr(t.goal,'Centaurus · 复盘建议 v1'||char(10))<>1
              AND p.grant_revision=1 AND p.policy_revision=1 AND i.status='completed'
              AND m.deleted_at_ms IS NULL AND m.role='human' AND m.scope_json=t.scope_json
              AND t.privacy_mode='sync_to_platform' AND m.privacy_mode=t.privacy_mode
@@ -347,7 +364,12 @@ pub(super) fn extract(db: &Connection, ctx: Context<'_>, id: &str) -> Result<Tra
             (true, "project_local_v3", _) if tool == action && !tools.is_empty() => {}
             (true, "project_loop_call_v1", "model") => {}
             (true, "project_loop_v1", _) => tools.push(tool),
-            (false, "1", "calculate" | "text_stats" | "group_items") => {
+            (
+                false,
+                "1",
+                "calculate" | "text_stats" | "group_items" | "file_excerpt" | "list_directory"
+                | "knowledge_search" | "tool_search",
+            ) => {
                 if field(7)? != "consumed"
                     || field(8)? != "tool"
                     || r.get::<_, usize>(5).map_err(db_error)? != tools.len() + 1

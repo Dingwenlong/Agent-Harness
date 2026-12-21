@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react"
 import {
   ChevronRight,
   SquarePen, ListChecks, FolderOpen, BookOpen, Blocks,
-  PanelsTopLeft, MessageSquare, UserRound, Settings,
+  PanelsTopLeft, UserRound, Settings,
   CodeXml, FileText, Plus, X,
 } from "lucide-react"
 import type { Asset, Board, ChiefRun, Job, ModeTask, Snapshot, TaskMode } from "../shared"
@@ -111,7 +111,7 @@ export function Rail({ rows, boards, view, board, pending, detail, busy, candida
             {lines.map(r => <button key={r.key} title={r.title}
               aria-label={"打开任务 · " + r.title}
               className={view === "detail" && r.key === detail ? "here" : ""}
-              onClick={() => open(r.key)}><MessageSquare/><span>{r.title}</span></button>)}
+              onClick={() => open(r.key)}>{r.mode === "coding" ? <CodeXml/> : <FileText/>}<span>{r.title}</span></button>)}
           </div>}
         </div>
       })}
@@ -125,8 +125,8 @@ export function Rail({ rows, boards, view, board, pending, detail, busy, candida
 }
 
 // No custom key handling can turn a search result or a picker into an approval.
-export function Sheet({ title, close, children }: {
-  title: string; close: () => void; children: React.ReactNode
+export function Sheet({ title, close, variant = "modal", children }: {
+  title: string; close: () => void; variant?: "modal" | "drawer"; children: React.ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -134,12 +134,12 @@ export function Sheet({ title, close, children }: {
     dialog.showModal()
     return () => dialog.close()
   }, [])
-  return <dialog className="ct-sheet" aria-label={title} ref={ref}
+  return <dialog className={variant === "drawer" ? "ct-sheet ct-drawer" : "ct-sheet"} aria-label={title} ref={ref}
     onCancel={e => { e.preventDefault(); close() }}
     onClick={e => { if (e.target === e.currentTarget) close() }}>
     <div className="ct-sheet-body">
-      <div className="row spread"><h2>{title}</h2><button aria-label="关闭" onClick={close}><X size={18}/></button></div>
-      {children}
+      <div className="row spread ct-sheet-head"><h2>{title}</h2><button aria-label="关闭" onClick={close}><X size={18}/></button></div>
+      <div className="ct-sheet-content">{children}</div>
     </div>
   </dialog>
 }

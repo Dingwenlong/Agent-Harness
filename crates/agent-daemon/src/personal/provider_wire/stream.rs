@@ -30,6 +30,7 @@ pub(super) struct Stream<'a> {
 struct Claude {
     started: bool,
     in_delta: bool,
+    unsigned: bool,
     block: Option<Block>,
     index: u64,
     cache_reads: Option<u64>,
@@ -347,7 +348,8 @@ impl Claude {
                     ),
                     Some("redacted_thinking") => Block::Redacted(b["data"].clone()),
                     Some("tool_use")
-                        if b["input"] == json!({})
+                        if !self.unsigned
+                            && b["input"] == json!({})
                             && (b["caller"].is_null() || b["caller"]["type"] == "direct") =>
                     {
                         calls.ok_or(INVALID)?.start(&b["id"], &b["name"])?;
@@ -393,6 +395,9 @@ impl Claude {
                         }
                         Block::Thinking(text, sig) if !sig.is_empty() => calls
                             .block(json!({"type":"thinking","thinking":text,"signature":sig}))?,
+                        // An end_turn response needs no continuation. Never
+                        // replay or approve a tool after an unsigned block.
+                        Block::Thinking(..) => self.unsigned = true,
                         Block::Redacted(data) if data.as_str().is_some_and(|s| !s.is_empty()) => {
                             calls.block(json!({"type":"redacted_thinking","data":data}))?
                         }

@@ -1,6 +1,7 @@
 //! Accepted ChatGPT project plans. No renderer decisions, arbitrary arguments,
 //! files, or previous outputs cross into the model channel. The daemon owns
 //! the native challenge, persistent journal and cancellation of network I/O.
+use crate::tool_calling::{Policy, ProjectAnalysis, StepGuard};
 use agent_proto::{
     local_tasks::{hex, Result, Source},
     sha256,
@@ -20,7 +21,7 @@ const MODEL: &str = "ERR_LOOP_MODEL";
 const STOPPED: &str = "ERR_LOOP_STOPPED";
 const TIMEOUT: &str = "ERR_LOOP_TIMEOUT";
 const STALE: &str = "ERR_POLICY_CHANGED";
-const CALLS: usize = 6;
+const CALLS: usize = crate::tool_calling::LIMIT as usize;
 const LIMIT: Duration = Duration::from_secs(600);
 
 pub trait Host {
@@ -122,6 +123,14 @@ struct Fact {
     action: Action,
     count: u32,
     extra: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    index: Option<u8>,
+}
+
+#[derive(Clone, Copy)]
+struct Decision {
+    action: Action,
+    index: Option<u8>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -136,7 +145,7 @@ impl Menu {
     fn project(
         raw: Value,
         prior: &[Fact],
-        last: Option<Action>,
+        last: Option<Decision>,
         sources: &[Source],
     ) -> Result<Self> {
         use Action::*;
@@ -145,8 +154,11 @@ impl Menu {
         if facts.len() >= CALLS
             || !facts.starts_with(prior)
             || facts.len() != prior.len() + usize::from(last.is_some())
-            || facts.last().map(|f| f.action) != last
-            || prior.iter().any(|f| Some(f.action) == last)
+            || facts.last().map(|f| f.action) != last.map(|v| v.action)
+            || facts.last().and_then(|f| f.index) != last.and_then(|v| v.index)
+            || prior
+                .iter()
+                .any(|f| Some(f.action) == last.map(|v| v.action))
         {
             return Err(INVALID);
         }
@@ -159,16 +171,21 @@ impl Menu {
                         && if sources.is_empty() {
                             (1..=12).contains(&f.count) && f.extra == 0
                         } else {
-                            let unique = sources
-                                .iter()
-                                .map(|s| &s.text)
-                                .collect::<std::collections::HashSet<_>>();
-                            f.count as usize == sources.len()
-                                && f.extra as usize == sources.len() - unique.len()
+                            let (_, duplicates) = ProjectAnalysis::GroupItems
+                                .summary(sources)
+                                .map_err(|_| INVALID)?;
+                            f.count as usize == sources.len() && f.extra as usize == duplicates
                         }
                 }
                 Dedupe => {
-                    f.extra == first.extra && first.count.checked_sub(first.extra) == Some(f.count)
+                    f.extra == first.extra
+                        && first.count.checked_sub(first.extra) == Some(f.count)
+                        && ProjectAnalysis::GroupItems.summary(sources)
+                            == Ok((f.count as usize, f.extra as usize))
+                }
+                Measure if !sources.is_empty() => {
+                    ProjectAnalysis::TextStats(f.index).summary(sources)
+                        == Ok((f.count as usize, f.extra as usize))
                 }
                 Measure | Prepare => {
                     (1..=1_048_576).contains(&f.count) && (1..=1_048_576).contains(&f.extra)
@@ -351,13 +368,12 @@ struct Run<'a> {
 
 impl Run<'_> {
     fn check(&self, host: &impl Host) -> Result<()> {
-        if !host.live() || self.ctrl.stopped()? {
-            return Err(STOPPED);
-        }
-        if Instant::now() >= self.deadline {
-            return Err(TIMEOUT);
-        }
-        Ok(())
+        StepGuard::check(
+            self.deadline,
+            host.live() && !self.ctrl.stopped()?,
+            STOPPED,
+            TIMEOUT,
+        )
     }
 
     // No lock is held around a host call. While paused we still poll an
@@ -416,7 +432,18 @@ impl Run<'_> {
         }
     }
 
-    fn decide(&self, host: &mut impl Host, menu: &Menu, step: usize) -> Result<Action> {
+    fn rules(&self, host: &mut impl Host) -> Result<[Option<Policy>; 4]> {
+        self.check(host)?;
+        let allow = |b: bool| Some(if b { Policy::Allow } else { Policy::Deny });
+        Ok([
+            allow(self.started),
+            allow(self.request.permit(host)? == self.permit),
+            allow(!self.saving && !self.declined),
+            allow(host.live() && !self.ctrl.stopped()?),
+        ])
+    }
+    fn decide(&self, host: &mut impl Host, menu: &Menu, guard: &mut StepGuard) -> Result<Decision> {
+        let step = guard.begin(self.rules(host)?)? as usize;
         self.request.mark(host, "request", Some(step))?;
         // A hold, revocation or timeout can arrive after the reservation.
         if let Err(e) = self.gate(host, "planning", Some(menu), None) {
@@ -458,8 +485,20 @@ impl Run<'_> {
         if result["status"] != "done" || !menu.allowed.contains(&action) {
             return Err(INVALID);
         }
+        let index = match result.get("index") {
+            None => None,
+            Some(v) if action == Action::Measure => Some(
+                v.as_u64()
+                    .filter(|n| (1..=self.request.sources.len() as u64).contains(n))
+                    .ok_or(INVALID)? as u8,
+            ),
+            _ => return Err(INVALID),
+        };
+        if guard.finish(step as u32, id, Policy::Allow, self.rules(host)?)? != Policy::Allow {
+            return Err(STALE);
+        }
         self.request.mark(host, "completed", Some(step))?;
-        Ok(action)
+        Ok(Decision { action, index })
     }
 
     fn execute(&mut self, host: &mut impl Host) -> Result<Value> {
@@ -468,9 +507,11 @@ impl Run<'_> {
         let initial = req.local(host, json!({"op":"loop.start","sources":req.sources}))?;
         self.started = true;
         let mut menu = Menu::project(initial, &[], None, &req.sources)?;
-        for step in 1..=CALLS {
+        let mut guard = StepGuard::new(self.deadline);
+        for _ in 1..=CALLS {
             self.gate(host, "planning", Some(&menu), None)?;
-            let action = self.decide(host, &menu, step)?;
+            let decision = self.decide(host, &menu, &mut guard)?;
+            let action = decision.action;
             match action {
                 Action::Stop => {
                     self.declined = true;
@@ -486,8 +527,12 @@ impl Run<'_> {
                 }
                 _ => {
                     self.gate(host, "executing", Some(&menu), Some(action))?;
-                    let next = req.local(host, json!({"op":"loop.step","action":action}))?;
-                    menu = Menu::project(next, &menu.facts, Some(action), &req.sources)?;
+                    let command = match decision.index {
+                        Some(index) => json!(format!("measure:{index}")),
+                        None => json!(action),
+                    };
+                    let next = req.local(host, json!({"op":"loop.step","action":command}))?;
+                    menu = Menu::project(next, &menu.facts, Some(decision), &req.sources)?;
                 }
             }
         }
@@ -698,6 +743,10 @@ mod tests {
                     if action == "prepare" && self.mode == "tamper" {
                         next["facts"][0]["count"] = json!(3);
                     }
+                    if action == "measure" && self.mode == "wrong aggregate" {
+                        next["facts"].as_array_mut().unwrap().last_mut().unwrap()["count"] =
+                            json!(4);
+                    }
                     Ok(next)
                 }
                 _ => panic!("unexpected local operation"),
@@ -738,7 +787,12 @@ mod tests {
                         }
                         _ => {}
                     }
-                    Ok(json!({"status":"running","id":"a".repeat(32)}))
+                    let id = if self.mode == "replay" || self.turns == 1 {
+                        "a".repeat(32)
+                    } else {
+                        format!("{:032x}", self.turns)
+                    };
+                    Ok(json!({"status":"running","id":id}))
                 }
                 "text.loop_result" => {
                     let action = match self.mode {
@@ -750,6 +804,11 @@ mod tests {
                             "inspect", "prepare", "dedupe", "measure", "verify", "finish",
                         ][self.turns - 1],
                     };
+                    if action == "measure" && matches!(self.mode, "indexed" | "out of bounds") {
+                        return Ok(
+                            json!({"status":"done","action":action,"index":if self.mode=="indexed"{2}else{3}}),
+                        );
+                    }
                     Ok(json!({"status":"done","action":action}))
                 }
                 "text.stop" => {
@@ -759,6 +818,33 @@ mod tests {
                 _ => panic!("unexpected RPC"),
             }
         }
+    }
+
+    #[test]
+    fn only_the_authorized_input_ordinal_can_select_a_measurement() {
+        let mut f = Fixture::new("indexed");
+        let answer = f.run().unwrap();
+        assert!(answer["output"]
+            .as_str()
+            .unwrap()
+            .contains("原始输入第 2 份共 1 行，2 个字符"));
+        assert!(f.local.iter().any(|s| s == "measure:2"));
+        assert_eq!(f.turns, CALLS);
+        let mut bad = Fixture::new("out of bounds");
+        assert_eq!(bad.run(), Err(INVALID));
+        assert!(!bad.local.iter().any(|s| s.starts_with("measure")));
+        let mut replay = Fixture::new("replay");
+        assert_eq!(replay.run(), Err(STALE));
+        assert_eq!(replay.turns, 2);
+        assert!(!replay.local.iter().any(|s| s == "prepare"));
+    }
+
+    #[test]
+    fn aggregate_feedback_must_match_the_exact_frozen_sources_before_another_request() {
+        let mut f = Fixture::new("wrong aggregate");
+        assert_eq!(f.run(), Err(INVALID));
+        assert_eq!(f.turns, 4);
+        assert!(!f.local.iter().any(|action| action == "verify"));
     }
 
     #[test]

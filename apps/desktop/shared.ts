@@ -285,16 +285,17 @@ export type PersonalView = {
   notice?: string
   flow?: string
 }
-export type WorkAppearance = {theme:"light"|"dark"; size:"compact"|"standard"|"large"}
-export type WorkSurface = "work" | "history" | "project" | "custom"
+export type WorkAppearanceColors = {accent:string; fill:string; paper:string; ink:string}
+export type WorkAppearance = {theme:"light"|"dark"; size:"compact"|"standard"|"large"; colors?:WorkAppearanceColors}
+export type WorkSurface = "work" | "history" | "project" | "custom" | "reflect"
 import type { PlanOffer, PlanResult, PlanSelection } from "./workPlan"
-export type WorkExit = {status:"setup"|"unavailable"} | {status:"closed"; asset?:number; offer?:PlanOffer; projectPlan?:string}
+export type WorkExit = {status:"setup"|"unavailable"} | {status:"closed"; asset?:number; offer?:PlanOffer; projectPlan?:string; reflection?:import("./reflection").Reflection}
 import type { LoopRequest, LoopRef, LoopView } from "./toolLoop"
 export type Desktop = {
   library: import("./library").LibraryAPI
   hasStudio: () => Promise<boolean>
   projects: import("./projectTasks").ProjectAPI
-  setCaptionTheme: (theme: WorkAppearance["theme"],size:WorkAppearance["size"]) => Promise<void>
+  setCaptionTheme: (theme: WorkAppearance["theme"],size:WorkAppearance["size"],colors?:WorkAppearanceColors) => Promise<void>
   openWork: (surface:WorkSurface)=>Promise<WorkExit>
   loopStart:(request:LoopRequest)=>Promise<LoopView>
   loopStatus:(source:LoopRef)=>Promise<LoopView>

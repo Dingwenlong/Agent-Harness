@@ -32,6 +32,7 @@ pub(super) fn draft(
     ctx: Context<'_>,
     task: &str,
     name: Option<String>,
+    checks: Vec<Check>,
 ) -> Result<Value> {
     let Context { owner, space, sid } = ctx;
     let trace = trace::extract(db, ctx, task)?;
@@ -55,7 +56,7 @@ pub(super) fn draft(
         };
         let frozen = get(db, original, &slug, version, &hash, "frozen")?;
         if expires > at {
-            if sid != session || task != frozen.task {
+            if sid != session || task != frozen.task || checks != frozen.checks {
                 return Err(CONFLICT);
             }
             frozen.verify(db, ctx)?;
@@ -66,8 +67,12 @@ pub(super) fn draft(
     }
     let version:i64=db.query_row("SELECT coalesce(max(version),0)+1 FROM skills WHERE owner_id=? AND space_id=? AND slug=?",
         [owner,space,&slug],|r|r.get(0)).map_err(db_error)?;
-    let search_tokens = format!("{} {} {}", name, trace.title, trace.steps.join(" "));
-    let skill = Snapshot::new(db, ctx, task, trace, name, version, previous)?;
+    let mut search_tokens = format!("{} {} {}", name, trace.title, trace.steps.join(" "));
+    for check in &checks {
+        search_tokens.push(' ');
+        search_tokens.push_str(check.instruction());
+    }
+    let skill = Snapshot::new(db, ctx, task, trace, name, version, previous, checks)?;
     let execution = skill.operation();
     let request = json!(&skill);
     let hash = digest(&request);

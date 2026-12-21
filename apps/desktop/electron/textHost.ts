@@ -2,6 +2,7 @@ import { BrowserWindow, ipcMain, WebContentsView, type WebContents, type WebPref
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
+import { isReflection,validReflectionInput } from "../reflection"
 import type { WorkSurface, WorkAppearance } from "../shared"
 import {isProjectInput,projectGoal} from "../projectPlan"
 import {providerRequest} from "../provider"
@@ -10,17 +11,34 @@ type Page = "text" | "review"
 const file = (name:Page) => join(__dirname, name+".html")
 export const captionHeight = 46
 
+const safeHex=(value:unknown)=>typeof value==="string"&&/^#[0-9a-f]{6}$/i.test(value)?value.toUpperCase():undefined
+
 // Each task and its confirmation get separate, temporary sessions.
 // Only the task view receives its mode and appearance, never workspace data.
-function isolated(name:"review"):WebPreferences
+function isolated(name:"review",look?:WorkAppearance):WebPreferences
 function isolated(name:"text",surface:WorkSurface,look?:WorkAppearance):WebPreferences
-function isolated(name:Page,surface?:WorkSurface,look?:WorkAppearance):WebPreferences{
+function isolated(name:Page,surfaceOrLook?:WorkSurface|WorkAppearance,maybeLook?:WorkAppearance):WebPreferences{
+  const surface=name==="text"?surfaceOrLook as WorkSurface:undefined
+  const look=name==="text"?maybeLook:surfaceOrLook as WorkAppearance|undefined
+  const accent=safeHex(look?.colors?.accent)
+  const fill=safeHex(look?.colors?.fill)
+  const paper=safeHex(look?.colors?.paper)
+  const ink=safeHex(look?.colors?.ink)
+  const colorArgs=accent&&fill&&paper&&ink?[
+    "--centaurus-accent="+accent,"--centaurus-fill="+fill,
+    "--centaurus-paper="+paper,"--centaurus-ink="+ink,
+  ]:[]
+  const args=name==="text"?[
+    "--centaurus-surface="+surface,
+    ...(look?["--centaurus-theme="+look.theme,"--centaurus-reading="+look.size,...colorArgs]:[]),
+  ]:[
+    ...(look?["--centaurus-theme="+look.theme,...(fill?["--centaurus-fill="+fill]:[])]:[]),
+  ]
   return {
     partition:"centaurus-"+randomUUID(),preload:join(__dirname,name+"Preload.cjs"),
     sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,
     webviewTag:false,devTools:false,spellcheck:false,disableDialogs:true,
-    additionalArguments:name==="text"?["--centaurus-surface="+surface,
-      ...(look?["--centaurus-theme="+look.theme,"--centaurus-reading="+look.size]:[])]:[],
+    additionalArguments:args,
   }
 }
 
@@ -35,12 +53,12 @@ function protect(wc:WebContents,name:Page,close:()=>void){
   wc.once("did-finish-load",()=>wc.on("did-start-navigation",close))
 }
 
-function confirmationWindow(parent:BrowserWindow) {
+function confirmationWindow(parent:BrowserWindow,look?:WorkAppearance) {
   const win=new BrowserWindow({
     parent,modal:true,show:false,autoHideMenuBar:true,
     width:690,height:735,minWidth:520,minHeight:540,
-    icon:join(__dirname,"centaurus.ico"),backgroundColor:"#faf9f7",
-    webPreferences:isolated("review")
+    icon:join(__dirname,"centaurus.ico"),backgroundColor:look?.theme==="dark"?"#16181d":"#ffffff",
+    webPreferences:isolated("review",look)
   })
   protect(win.webContents,"review",()=>{if(!win.isDestroyed())win.destroy()})
   return win
@@ -51,9 +69,9 @@ function trusted(wc:WebContents, name:Page, e:IpcMainEvent|IpcMainInvokeEvent){
     && e.senderFrame.url===pathToFileURL(file(name)).href
 }
 
-export function confirmText(owner:BrowserWindow|undefined, details:unknown, live:()=>boolean):Promise<number>{
+export function confirmText(owner:BrowserWindow|undefined, details:unknown, live:()=>boolean, look?:WorkAppearance):Promise<number>{
   if(!owner||owner.isDestroyed()||!owner.isVisible()||!live())return Promise.resolve(0)
-  const win=confirmationWindow(owner)
+  const win=confirmationWindow(owner,look)
   return new Promise(resolve=>{
     let accepted=false
     // An embedded renderer can disappear while its native owner survives.
@@ -90,7 +108,7 @@ function allowed(method:string,p:any) {
     p.goal&&typeof p.goal==="object"&&Object.keys(p.goal).sort().join(",")==="cases,required,source,text"&&
     ["text","required","source"].every(k=>typeof p.goal[k]==="string")&&Array.isArray(p.goal.cases)&&p.goal.cases.length<=4&&
     Buffer.byteLength(JSON.stringify(p.goal))<=12000
-  if(method==="stop"||method==="save"||method==="saveProject")return keys==="id"
+  if(method==="adoptReflection"||method==="stop"||method==="save"||method==="saveProject")return keys==="id"
   if(method==="review")return keys==="accept,id"&&typeof p.accept==="boolean"
   return method==="send"&&keys==="expected_config_revision,id,text"&&Number.isSafeInteger(p.expected_config_revision)
     &&p.expected_config_revision>0&&typeof p.text==="string"&&Buffer.byteLength(p.text)<=16384
@@ -98,7 +116,7 @@ function allowed(method:string,p:any) {
 
 type Surface = {owner:BrowserWindow; contents:WebContents; mode:WorkSurface; close:()=>void}
 
-export function textHost(call:(win:BrowserWindow,method:string,p:object)=>Promise<unknown>){
+export function textHost(call:(win:BrowserWindow,method:string,p:object,mode:WorkSurface)=>Promise<unknown>){
   let current:Surface|undefined
   ipcMain.handle("personal-text-rpc",async (e,method,p)=>{
     const view=current
@@ -106,18 +124,27 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object)=>Promis
       return {error:"ERR_INVALID_REQUEST"}
     if(method!=="back"&&method.startsWith("custom_")!==(view.mode==="custom"))return {error:"ERR_INVALID_REQUEST"}
     if(method.startsWith("team_")&&view.mode!=="work")return {error:"ERR_INVALID_REQUEST"}
+    if(method==="adoptReflection"&&view.mode!=="reflect")return {error:"ERR_INVALID_REQUEST"}
+    if(method==="send"&&(view.mode==="reflect"?!validReflectionInput(p.text):isReflection(p.text)))return {error:"ERR_INVALID_REQUEST"}
+    if(view.mode==="reflect"&&(method==="save"||method==="saveProject"))
+      return {error:"ERR_INVALID_REQUEST"}
     if(view.mode==="project"&&method==="save")return {error:"ERR_INVALID_REQUEST"}
     if(method==="send"&&(view.mode==="project"?!projectGoal(p.text):isProjectInput(p.text)))
       return {error:"ERR_INVALID_REQUEST"}
-    if(["custom_save","custom_remove","custom_send","custom_review","send","team_start","review","usage","save","saveProject","back"].includes(method)&&
+    if(["adoptReflection","custom_save","custom_remove","custom_send","custom_review","send","team_start","review","usage","save","saveProject","back"].includes(method)&&
         (!view.owner.isVisible()||!view.owner.isFocused()||!view.contents.isFocused()))
       return {error:"ERR_POLICY_CHANGED"}
     if(method==="back"){view.close();return {}}
-    return call(view.owner,method,p)
+    const result=await call(view.owner,method,p,view.mode)
+    // The original foreground gesture and native review authorize this return.
+    // A second IPC after the modal closes races Windows focus restoration.
+    if((method==="saveProject"||method==="adoptReflection")&&current===view&&
+        result&&typeof result==="object"&&"saved" in result&&result.saved===true)view.close()
+    return result
   })
 
   function open(parent:BrowserWindow,mode:WorkSurface,look?:WorkAppearance){
-    if(current||parent.isDestroyed()||(mode!=="work"&&mode!=="history"&&mode!=="project"&&mode!=="custom"))
+    if(current||parent.isDestroyed()||(mode!=="work"&&mode!=="history"&&mode!=="project"&&mode!=="custom"&&mode!=="reflect"))
       return Promise.resolve(false)
 
     // The parent is only the native owner for dialogs. Sender identity is
@@ -157,5 +184,18 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object)=>Promis
       }).catch(close)
     })
   }
-  return {open,owner:()=>current?.owner,close:()=>current?.close()}
+  function syncAppearance(look:WorkAppearance){
+    const view=current
+    if(!view||view.contents.isDestroyed())return
+    const accent=safeHex(look.colors?.accent)
+    const fill=safeHex(look.colors?.fill)
+    const paper=safeHex(look.colors?.paper)
+    const ink=safeHex(look.colors?.ink)
+    view.contents.send("personal-text-appearance",{
+      theme:look.theme,
+      size:look.size,
+      ...(accent&&fill&&paper&&ink?{colors:{accent,fill,paper,ink}}:{}),
+    })
+  }
+  return {open,owner:()=>current?.owner,close:()=>current?.close(),syncAppearance}
 }

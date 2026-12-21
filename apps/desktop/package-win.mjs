@@ -1,6 +1,6 @@
 import { cp, mkdir, copyFile, writeFile, readFile } from "node:fs/promises"
 import { createReadStream } from "node:fs"
-import { execFileSync } from "node:child_process"
+import { verifyBuild } from "./verify-build.mjs"
 import { createHash } from "node:crypto"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
@@ -47,13 +47,7 @@ async function writeDesktop(runtime) {
 }
 
 // Refuse mixed builds before creating any output directory.
-const info = JSON.parse(await readFile("dist/build-info.json", "utf8"))
-const daemonHash = createHash("sha256").update(await readFile(binary)).digest("hex")
-if (info.version !== version || info.daemonSha256 !== daemonHash)
-  throw Error("Stale desktop or daemon. Rebuild the release daemon, then npm run build.")
-const backend = JSON.parse(execFileSync(binary, ["--build-info"], { windowsHide: true, timeout: 10000, encoding: "utf8" }))
-if (backend.version !== version || backend.protocol !== info.protocol || backend.schema !== info.schema)
-  throw Error("Incompatible daemon version, task protocol or CTSK schema")
+await verifyBuild(binary)
 const runtime = require("electron")
 await mkdir(dest)
 await cp(dirname(runtime), dest, {

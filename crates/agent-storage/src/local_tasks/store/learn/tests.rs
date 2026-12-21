@@ -105,6 +105,34 @@ fn cmd(op: &str, p: &Value) -> Value {
 }
 
 #[test]
+fn reflection_checks_are_bounded_reviewed_and_frozen_with_the_skill() {
+    let profile = Profile::new();
+    let mut db = profile.open();
+    let id = local(&mut db, 1, true);
+    let action = |checks: Value| json!({"op":"draft","task":id,"name":"复盘清单","checks":checks});
+    for bad in [
+        json!(["script"]),
+        json!(["units", "units"]),
+        json!(["order", "scope", "units", "coverage", "version"]),
+    ] {
+        assert!(call(&mut db, action(bad)).is_err());
+    }
+    let request = action(json!(["units", "coverage"]));
+    let draft = call(&mut db, request.clone()).unwrap();
+    assert_eq!(call(&mut db, request).unwrap(), draft);
+    assert!(call(&mut db, action(json!(["scope"]))).is_err());
+    assert!(draft["body"].as_str().unwrap().contains("统计口径"));
+    assert!(!draft.to_string().contains("私有"));
+    call(&mut db, cmd("approve", &draft)).unwrap();
+    call(&mut db, cmd("load", &draft)).unwrap();
+    drop(db);
+    assert_eq!(
+        selected(&profile.open()).unwrap().unwrap()["body"],
+        draft["body"]
+    );
+}
+
+#[test]
 fn approved_workflow_loads_on_demand_and_new_version_never_replaces_pinned_context() {
     let profile = Profile::new();
     let mut db = profile.open();
@@ -299,6 +327,12 @@ fn inference(db: &mut Connection, id: &str, plan: Option<Value>, accepted: bool)
     let acceptance = json!({"revision":1,"scope":remote,"criteria":[{"criterion_id":"answer"}]});
     let mut budget = json!({"version":"personal_text_v1","max_model_attempts":6,"project_permit":permit,
         "request_digest":request,"account_label":"Claude","attempts":{},"deadline_ms":120001});
+    let goal = plan
+        .as_ref()
+        .and_then(|p| p.get("reflection_fixture"))
+        .and_then(Value::as_str)
+        .unwrap_or("私有目标")
+        .to_owned();
     let api = plan.is_none();
     let mut model = "model";
     if let Some(extra) = plan {
@@ -316,12 +350,12 @@ fn inference(db: &mut Connection, id: &str, plan: Option<Value>, accepted: bool)
             .extend(extra.as_object().unwrap().clone());
     }
     db.execute("INSERT INTO messages(owner_id,space_id,session_id,message_id,turn_id,ordinal,role,body_json,operation_id,origin_device_id,privacy_mode,scope_json)
-        VALUES(?1,?2,?3,?4,?4,(SELECT coalesce(max(ordinal),0)+1 FROM messages WHERE session_id=?3),'human',json_object('text','私有目标'),?4,?4,'sync_to_platform',?5)",
-        params![OWNER,space,sid,msg,remote.to_string()]).unwrap();
+        VALUES(?1,?2,?3,?4,?4,(SELECT coalesce(max(ordinal),0)+1 FROM messages WHERE session_id=?3),'human',json_object('text',?6),?4,?4,'sync_to_platform',?5)",
+        params![OWNER,space,sid,msg,remote.to_string(),goal]).unwrap();
     db.execute("INSERT INTO tasks(owner_id,space_id,session_id,task_id,root_space_id,root_task_id,submit_hash,goal,state,
         acceptance_json,budget_json,privacy_mode,scope_json,grant_json)
-        VALUES(?1,?2,?3,?4,?2,?4,?5,'私有目标','blocked',?6,?7,'sync_to_platform',?8,json_object('writer_protocol',4))",
-        params![OWNER,space,sid,id,request,acceptance.to_string(),budget.to_string(),remote.to_string()]).unwrap();
+        VALUES(?1,?2,?3,?4,?2,?4,?5,?9,'blocked',?6,?7,'sync_to_platform',?8,json_object('writer_protocol',4))",
+        params![OWNER,space,sid,id,request,acceptance.to_string(),budget.to_string(),remote.to_string(),goal]).unwrap();
     db.execute("INSERT INTO personal_text VALUES(?1,?2,?3,?4,?5,?4,?4,?6,1,'work','space_reasoning',1,1,?6,1,1)",
         params![OWNER,space,sid,id,msg,request]).unwrap();
     db.execute("INSERT INTO personal_inference(owner_id,space_id,task_id,config_revision,request_digest,model,scope_json,created_at_ms)
@@ -363,6 +397,7 @@ fn api_rounds(db: &mut Connection, id: &str, space: &str, sid: &str, permit: &st
         task: id,
         permit,
         preferences: &[],
+        preference_digest: &memory::remote_binding(db, OWNER, space, sid).unwrap(),
     };
     for (round, name) in [(1, "text_stats"), (2, "calculate"), (3, "answer")] {
         run.claim(db, round, &digest(&round), 2).unwrap();
@@ -391,6 +426,39 @@ fn api_rounds(db: &mut Connection, id: &str, space: &str, sid: &str, permit: &st
             .unwrap();
     }
     calls::close(db, OWNER, space, id).unwrap();
+}
+
+#[test]
+fn reflection_receipts_do_not_train_preferences_or_become_skill_sources() {
+    let profile = Profile::new();
+    let mut db = profile.open();
+    let space = project_id(OWNER);
+    let sid = session(OWNER, &space);
+    for n in 1..=2 {
+        let id = format!("{n:032x}");
+        inference(
+            &mut db.db,
+            &id,
+            Some(json!({"reflection_fixture":"Centaurus · 复盘建议 v1\n下次请先标明时区"})),
+            true,
+        );
+        let tx = db.db.transaction().unwrap();
+        memory::record_review(&tx, OWNER, &space, &sid, &id).unwrap();
+        tx.commit().unwrap();
+        assert!(call(&mut db, json!({"op":"draft","task":id})).is_err());
+    }
+    let count: i64 = db
+        .db
+        .query_row(
+            "SELECT count(*) FROM feedback_events WHERE event_type='memory.review'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+    assert!(memory::local(&db.db, OWNER, &space, &sid)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -543,4 +611,85 @@ fn invalid_archive_never_overwrites_the_previous_version_or_reuses_a_consumed_gr
         )
         .unwrap();
     assert_eq!(selected(&db).unwrap(), None);
+}
+
+#[test]
+fn skill_prompt_is_separate_from_the_skill_and_only_valid_for_the_loaded_version() {
+    let profile = Profile::new();
+    let mut store = profile.open();
+    let space = project_id(OWNER);
+    let sid = session(OWNER, &space);
+    let permit = cloud::permit(&store.db, OWNER, &space, &sid).unwrap();
+    cloud::grant(&mut store.db, OWNER, &space, &sid, &permit).unwrap();
+    let task = local(&mut store, 1, true);
+    let draft = call(
+        &mut store,
+        json!({"op":"draft","task":task,"name":"内部差旅清单"}),
+    )
+    .unwrap();
+    call(&mut store, cmd("approve", &draft)).unwrap();
+    call(&mut store, cmd("load", &draft)).unwrap();
+    let read = |db: &Store| memory::remote_projection(&db.db, OWNER, &space, &sid).unwrap();
+    let mem = |db: &mut Store, v: Value| db.learning(&space, &sid, "memory", v);
+    let save = |db: &mut Store, text: &str| {
+        let ctx = mem(db, json!({"action":"context"}))?;
+        mem(
+            db,
+            json!({"action":"draft_prompt","target":"skill","text":text,
+          "source":ctx["prompts"]["skill"]["source"],"revision":ctx["revision"]}),
+        )
+    };
+    let approve = |db: &mut Store, ctx: &Value| {
+        mem(
+            db,
+            json!({"action":"approve_prompt","target":"skill","draft":ctx["prompts"]["skill"]["id"],
+         "revision":ctx["revision"]}),
+        )
+    };
+    assert!(read(&store).0.is_empty());
+    assert_eq!(save(&mut store, "内部差旅清单"), Err("ERR_PROMPT_UNSAFE"));
+    assert_eq!(
+        save(&mut store, "私有材料；不可外发"),
+        Err("ERR_PROMPT_UNSAFE")
+    );
+    let text = "按日期整理材料，再核对是否遗漏必填项";
+    let saved = save(&mut store, text).unwrap();
+    assert!(read(&store).0.is_empty());
+    approve(&mut store, &saved).unwrap();
+    let original = read(&store);
+    assert_eq!(original.0, vec![format!("技能提示：{text}")]);
+    assert!(!original.0[0].contains("私有"));
+    let update = save(&mut store, "合并重复项并标明顺序").unwrap();
+    assert!(read(&store).0.is_empty());
+    approve(&mut store, &update).unwrap();
+    assert!(read(&store).0[0].contains("合并重复"));
+    call(&mut store, json!({"op":"unload"})).unwrap();
+    call(&mut store, cmd("load", &draft)).unwrap();
+    assert!(read(&store).0.is_empty());
+    let pending = save(&mut store, text).unwrap();
+    approve(&mut store, &pending).unwrap();
+    assert_ne!(original.1, read(&store).1);
+    let task = local(&mut store, 2, true);
+    let next = call(
+        &mut store,
+        json!({"op":"draft","task":task,"name":"内部差旅清单"}),
+    )
+    .unwrap();
+    assert!(read(&store).0.is_empty());
+    assert_eq!(approve(&mut store, &pending), Err("ERR_REVISION_CONFLICT"));
+    call(&mut store, cmd("approve", &next)).unwrap();
+    assert!(read(&store).0.is_empty());
+    call(&mut store, cmd("load", &next)).unwrap();
+    assert!(read(&store).0.is_empty());
+    let pending = save(&mut store, text).unwrap();
+    approve(&mut store, &pending).unwrap();
+    assert_eq!(read(&store).0, original.0);
+    store
+        .db
+        .execute(
+            "UPDATE skills SET quality_state='quarantined' WHERE state='active'",
+            [],
+        )
+        .unwrap();
+    assert!(read(&store).0.is_empty());
 }

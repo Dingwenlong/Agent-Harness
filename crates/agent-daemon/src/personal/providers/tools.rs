@@ -1,15 +1,18 @@
 //! One root reservation, one durable row per HTTP request and one consumed
 //! approval per computation. No renderer-supplied arguments or continuation.
 use super::*;
-use agent_kernel::tool_calling::{self, Host, Invocation, Policy, Turn};
+use agent_kernel::tool_calling::{self, Host, Invocation, Policy, Projection, Turn};
 use agent_proto::{digest, DataScope, RouteBinding};
-use agent_storage::local_tasks::store::{calls::Run, memory};
+use agent_storage::local_tasks::store::{
+    calls::{Approval, Run},
+    memory,
+};
 use rusqlite::params;
 use std::sync::atomic::Ordering;
 
-pub(super) fn preferences(s: &Store) -> Result<Vec<String>> {
+pub(super) fn preferences(s: &Store) -> Result<(Vec<String>, String)> {
     let (space, sid) = s.selected()?;
-    s.with_core(|db, c| memory::remote(db, &c.owner, space, sid))
+    s.with_core(|db, c| memory::remote_projection(db, &c.owner, space, sid))
 }
 struct Session<'a, 'b> {
     store: &'a Store,
@@ -17,6 +20,9 @@ struct Session<'a, 'b> {
     p: &'a Send,
     task: &'a str,
     preferences: &'a [String],
+    preference_digest: &'a str,
+    projection: &'a Projection,
+    request_id: &'a str,
     first: Option<Dispatch>,
     route: RouteBinding,
     key: &'a str,
@@ -32,10 +38,21 @@ impl Session<'_, '_> {
             task: self.task,
             permit: &self.p.permit,
             preferences: self.preferences,
+            preference_digest: self.preference_digest,
         })
     }
     fn live(&self) -> bool {
         self.ui.live.load(Ordering::Acquire) && Instant::now() < self.until
+    }
+    fn preflight(&self) -> Result<()> {
+        if !self.live() {
+            return Err(STALE);
+        }
+        self.ui.peer.verify_send()?;
+        validate(self.store, self.p)?;
+        check_projection(self.store, self.p, self.projection)?;
+        let run = self.run()?;
+        self.store.with_core(|db, _| run.check(db, now()?))
     }
     fn ticket(&self) -> Result<Dispatch> {
         let r = self.run()?;
@@ -64,12 +81,15 @@ impl Host for Session<'_, '_> {
         [
             allow(super::super::channel::text_enabled().is_ok()),
             allow(project),
-            allow(validate(self.store, self.p).is_ok()),
+            allow(
+                validate(self.store, self.p).is_ok()
+                    && check_projection(self.store, self.p, self.projection).is_ok(),
+            ),
             allow(self.live()),
         ]
     }
     fn exchange(&mut self, round: u32, tools: &[Value], history: &[Value]) -> Result<Turn> {
-        self.ui.peer.verify_send()?;
+        self.preflight()?;
         let ticket = match self.first.take() {
             Some(d) if round == 1 => d,
             None if round > 1 => self.ticket()?,
@@ -82,11 +102,27 @@ impl Host for Session<'_, '_> {
             round,
             ticket.model(),
             ticket.input(),
+            self.projection.digest(),
+            self.preference_digest,
             tools,
             history,
         ));
         self.store
             .with_core(|db, _| run.claim(db, round, &hash, now()?))?;
+        self.preflight()?;
+        // History may still contain an approved excerpt after a purely local
+        // calculation. Re-read the frozen selection on the original lease at
+        // every egress, including automatic followups. This grants no tool.
+        if self.projection.has_sources() {
+            self.ui.ask(
+                "api_recheck",
+                json!({"request_id":self.request_id,"round":round}),
+                1,
+                self.until,
+            )?;
+            self.preflight()?;
+        }
+        let run = self.run()?;
         let reply = ApiProject {
             service: &self.p.provider,
             revision: self.p.expected_config_revision,
@@ -95,6 +131,7 @@ impl Host for Session<'_, '_> {
             until: self.until,
             tools,
             history,
+            preferences: self.preferences,
         }
         .send(ticket);
         let (state, usage) = match &reply {
@@ -116,51 +153,114 @@ impl Host for Session<'_, '_> {
             None => Turn::Answer(r.answer),
         })
     }
-    fn approve_and_execute(&mut self, round: u32, tool: Invocation) -> Result<Value> {
+    fn approve_and_execute(
+        &mut self,
+        round: u32,
+        tool: Invocation,
+        policy: Policy,
+    ) -> Result<Value> {
+        self.preflight()?;
         let call = tool.request();
-        let ch = self
-            .store
-            .with_core(|db, _| self.run()?.ask(db, round, call, &id()?, now()?))?;
-        let permission=self.ui.ask("api_tool",json!({"vendor":self.p.provider,"account":self.p.provider,"model":self.p.model,
-            "seconds":120,"maxBytes":65536,"step":round,"text":call["arguments"].to_string(),"instructions":call["name"]}),1,self.until);
+        let projected = matches!(
+            call["name"].as_str(),
+            Some("file_excerpt" | "list_directory" | "knowledge_search")
+        );
+        let projection = self.projection.digest();
+        let preview = if projected {
+            Some(self.projection.preview(&tool)?)
+        } else {
+            None
+        };
+        let approval = match policy {
+            Policy::Allow if !projected && self.projection.policy(&tool) == Policy::Allow => {
+                Approval::Batch {
+                    projection: &projection,
+                }
+            }
+            Policy::Ask => Approval::Ask {
+                projection: &projection,
+                result: preview.as_ref().map(|p| &p.output),
+            },
+            _ => return Err(STALE),
+        };
+        let mut body = json!({"arguments":call["arguments"]});
+        if let Some(v) = &preview {
+            body["result"] = v.output.clone();
+            if let Some(local) = &v.local_only {
+                body["localOnly"] = local.clone();
+            }
+        }
+        let text = body.to_string();
+        if text.len() > 16384
+            || text
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect::<String>()
+                .contains(self.key)
+        {
+            return Err(STALE);
+        }
+        let ch = self.store.with_core(|db, _| {
+            self.run()?
+                .authorize(db, round, call, &id()?, now()?, approval)
+        })?;
+        let permission = if policy == Policy::Ask {
+            self.ui.ask("api_tool",json!({"vendor":self.p.provider,"account":self.p.provider,"model":self.p.model,
+                "seconds":120,"maxBytes":65536,"step":round,"text":text,"instructions":call["name"]}),1,self.until).map(|_|())
+        } else {
+            Ok(())
+        };
         let run = self.run()?;
-        let approved = permission.is_ok()
-            && self.live()
-            && self.ui.peer.verify_send().is_ok()
-            && validate(self.store, self.p).is_ok();
+        let approved = permission.is_ok() && self.preflight().is_ok();
         self.store
             .with_core(|db, _| run.decide(db, &ch, approved, now()?))?;
         permission?;
         if !approved {
             return Err(STALE);
         }
-        let result = tool.compute()?;
+        self.preflight()?;
+        let result = match preview {
+            Some(v) => v.output,
+            None => self.projection.preview(&tool)?.output,
+        };
         self.store
             .with_core(|db, _| run.complete(db, ch, &result, now()?))?;
         Ok(result)
     }
 }
+#[allow(clippy::too_many_arguments)]
 pub(super) fn execute(
     store: &Store,
     ui: &mut Native,
     p: &Send,
     task: &str,
     preferences: &[String],
+    preference_digest: &str,
+    projection: &Projection,
+    request_id: &str,
     dispatch: Dispatch,
     key: &str,
 ) -> Result<String> {
     let route = dispatch.route().clone();
-    tool_calling::run(&mut Session {
-        store,
-        ui,
-        p,
-        task,
-        preferences,
-        first: Some(dispatch),
-        route,
-        key,
-        until: deadline(),
-    })
+    let until = deadline();
+    tool_calling::run_projected(
+        &mut Session {
+            store,
+            ui,
+            p,
+            task,
+            preferences,
+            preference_digest,
+            projection,
+            request_id,
+            first: Some(dispatch),
+            route,
+            key,
+            until,
+        },
+        projection,
+        until,
+    )
     .map_err(|e| match e {
         super::super::CANCEL | STALE | TIMEOUT | "ERR_CUSTOM_HTTP" => e,
         _ => FAILURE,

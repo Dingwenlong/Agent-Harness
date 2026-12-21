@@ -2,6 +2,7 @@
 //! opaque 128-bit slot IDs. Keep the lock alive for this profile's lifetime.
 mod core;
 mod secure;
+pub(crate) use secure::prepare_tasks;
 pub(super) use secure::project_file;
 
 use serde_json::json;

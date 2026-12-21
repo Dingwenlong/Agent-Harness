@@ -20,7 +20,7 @@ type Props = {
   hand: boolean
   center: Point
   clear: () => void
-  fit: () => void
+  fit: () => Promise<void>
   onCards: (cards: Point[]) => void
 }
 type Option = { ref: ProjectionRef; label: string; note: string }
@@ -47,7 +47,9 @@ export function ProjectionCards({ space, board, open, surface, scale, hand, cent
   const scope = { space, board: board.id, revision: board.revision }
   const [value, setValue] = useState<ProjectionState>()
   const state = value?.space === space && value.board === scope.board && value.revision === scope.revision ? value : undefined
-  const [busy, setBusy] = useState(false)
+  const [loading, setBusy] = useState(false)
+  const [fitting, setFitting] = useState(false)
+  const busy = fitting || loading
   const [error, setError] = useState("")
   const [picker, setPicker] = useState(false)
   const [detail, setDetail] = useState<OutcomeDetail>()
@@ -109,6 +111,16 @@ export function ProjectionCards({ space, board, open, surface, scale, hand, cent
       drag.current = null
     }
   }, [space, board.id, board.revision])
+
+  // Fitting persists a new board revision. Do not open the old reference
+  // while that save can still invalidate the read and close the sheet.
+  async function locate() {
+    if (busy) return
+    setFitting(true)
+    try { await fit() }
+    catch { setError("定位未保存，请刷新画布引用。") }
+    finally { setFitting(false) }
+  }
 
   async function show(card: ProjectionCard) {
     const ref = card.ref
@@ -201,7 +213,7 @@ export function ProjectionCards({ space, board, open, surface, scale, hand, cent
   return <>
     {surface.current && state && createPortal(state.cards.map(render), surface.current)}
     <div className="pc-tools">
-      {!!state?.cards.length && <button disabled={busy} onClick={fit} aria-label="定位画布引用"
+      {!!state?.cards.length && <button disabled={busy} onClick={locate} aria-label="定位画布引用"
         title={"查看画布上的 " + state.cards.length + " 项引用"}><Scan size={15}/>{state.cards.length} 项引用</button>}
       {error ? <button disabled={busy} onClick={sync} title={error}><RefreshCw size={15}/>刷新引用</button> :
         <button disabled={busy || !state} onClick={() => { clear(); setPicker(true) }}>

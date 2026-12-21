@@ -1,5 +1,5 @@
 import { build } from "esbuild"
-import { createHash } from "node:crypto"
+import { createBuildInfo } from "./verify-build.mjs"
 import { copyFile, readFile, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
@@ -8,11 +8,7 @@ const require = createRequire(import.meta.url)
 const { version } = require("./package.json")
 if (require("./package-lock.json").version !== version || require("./package-lock.json").packages[""].version !== version)
   throw Error("Desktop manifest and lockfile versions disagree")
-const daemon = await readFile("../../target/release/agent-daemon.exe").catch(error => {
-  if (error.code !== "ENOENT") throw error
-})
-const info = { version, protocol: "task_space_v1", schema: 6,
-  daemonSha256: daemon ? createHash("sha256").update(daemon).digest("hex") : null }
+const info = await createBuildInfo()
 const label = "Centaurus " + version + " · " + info.protocol + " · CTSK " + info.schema +
   (info.daemonSha256 ? " · " + info.daemonSha256.slice(0, 12) : " · 开发构建")
 

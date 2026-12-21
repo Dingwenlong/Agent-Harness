@@ -88,6 +88,19 @@ fn with_sid<T>(check: impl FnOnce(PSID) -> Outcome<T>) -> Outcome<T> {
     }
 }
 
+/// Protect new project data at creation. Never rewrite an existing ACL.
+/// An old database can still be opened locally. Its cloud binding performs
+/// the stricter identity and access checks below.
+pub(crate) fn prepare_tasks(path: &Path) -> Outcome<()> {
+    if !path.ends_with("project-tasks") || !path.is_absolute() {
+        return Err(FAIL);
+    }
+    match path.symlink_metadata() {
+        Ok(m) if m.is_dir() && !m.is_symlink() => directory(path).map(drop),
+        Err(e) if e.kind() == ErrorKind::NotFound => root(path, true).map(drop),
+        _ => Err(FAIL),
+    }
+}
 fn create_private(path: &Path) -> Outcome<()> {
     // SAFETY: SID belongs to the current token, SDDL is compiled from it and
     // applied on creation. We never change ACLs on pre-existing directories.
@@ -302,7 +315,7 @@ pub(in crate::personal) fn project_file(path: &Path) -> Outcome<(File, String)> 
             } else if IsWellKnownSid(subject, WinLocalSystemSid) == 0
                 && IsWellKnownSid(subject, WinBuiltinAdministratorsSid) == 0
             {
-                return Err(FAIL);
+                return Err("ERR_PROJECT_ACL");
             }
         }
         if own {

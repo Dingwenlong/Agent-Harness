@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { FileText, FolderOpen, FolderPlus, RefreshCw, Sparkles } from "lucide-react"
 import type { InboxEntry, InboxState, Snapshot } from "../shared"
 import "./folders.css"
@@ -22,7 +22,7 @@ export function useInbox(board?: number) {
   useEffect(() => () => {
     if (board) void api.inboxDisconnect(board).catch(() => {})
   }, [board])
-  return info.filter(folder => folder.board === board)
+  return useMemo(() => info.filter(folder => folder.board === board), [info, board])
 }
 
 export function ConnectFolder({board, disabled, card, label}: {

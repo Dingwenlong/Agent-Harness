@@ -1,10 +1,13 @@
-//! Per-session memory. Only closed, human-approved preferences may cross the
-//! cloud boundary. Feedback, source material and summaries are always local.
+//! Per-session memory. The only cloud inputs are approved labels and separately
+//! authored, reviewed projections. Feedback and evidence always stay local.
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 mod evidence;
+mod instruction;
+mod prompt;
+use prompt::Target;
 #[cfg(test)]
 mod tests;
 use evidence::Sample;
@@ -60,6 +63,30 @@ enum Request {
     Feedback {
         task: String,
         positive: bool,
+        revision: i64,
+    },
+    Note {
+        text: String,
+        revision: i64,
+    },
+    Correct {
+        task: String,
+        text: String,
+        revision: i64,
+    },
+    DraftPrompt {
+        target: Target,
+        source: String,
+        text: String,
+        revision: i64,
+    },
+    ApprovePrompt {
+        target: Target,
+        draft: String,
+        revision: i64,
+    },
+    RevokePrompt {
+        target: Target,
         revision: i64,
     },
     Set {
@@ -186,6 +213,7 @@ impl<'a> MemoryPort<'a> {
         let mut q=self.db.prepare("SELECT memory_id,value_json,origin,state,revision,quality_state,
             max(created_at_ms,coalesce(last_used_at_ms,0)),evidence_json,privacy_mode,scope_json,value_hash,slot_key
             FROM memories m WHERE owner_id=? AND space_id=? AND scope_id=? AND is_head=1 AND deleted_at_ms IS NULL
+              AND slot_key<>'instruction'
               AND NOT EXISTS(SELECT 1 FROM memories n WHERE n.owner_id=m.owner_id AND n.space_id=m.space_id
                               AND n.memory_id=m.memory_id AND n.revision>m.revision)
               AND (m.privacy_mode='local_only' OR EXISTS(
@@ -286,6 +314,11 @@ impl<'a> MemoryPort<'a> {
         let revision = match request {
             Request::Context { .. } | Request::Search { .. } => return Ok(()),
             Request::Mode { revision, .. }
+            | Request::Note { revision, .. }
+            | Request::Correct { revision, .. }
+            | Request::DraftPrompt { revision, .. }
+            | Request::ApprovePrompt { revision, .. }
+            | Request::RevokePrompt { revision, .. }
             | Request::Set { revision, .. }
             | Request::Undo { revision, .. }
             | Request::Restore { revision, .. }
@@ -295,6 +328,16 @@ impl<'a> MemoryPort<'a> {
             return Err(REVISION);
         }
         match request {
+            Request::Note { text, .. } => self.set_note(text)?,
+            Request::Correct { task, text, .. } => self.correct(samples, task, text)?,
+            Request::DraftPrompt {
+                target,
+                source,
+                text,
+                ..
+            } => self.save_draft(*target, source, text)?,
+            Request::ApprovePrompt { target, draft, .. } => self.approve_prompt(*target, draft)?,
+            Request::RevokePrompt { target, .. } => self.revoke_prompt(*target)?,
             Request::Mode { mode, .. } => {
                 if !matches!(mode.as_str(), "hybrid" | "deep_dialectic") {
                     return Err(INVALID);
@@ -367,6 +410,9 @@ impl<'a> MemoryPort<'a> {
             }
             Request::Undo { id, .. } | Request::Restore { id, .. } => {
                 let undo = matches!(request, Request::Undo { .. });
+                if id == &self.note_id() {
+                    return self.toggle_note(samples, undo);
+                }
                 let entries = self.entries()?;
                 let mut entry = entries.into_iter().find(|e| e.id == *id).ok_or(DENIED)?;
                 if !undo {
@@ -411,6 +457,7 @@ impl<'a> MemoryPort<'a> {
         changed_task: Option<&str>,
         changed_mode: bool,
     ) -> Result<()> {
+        self.refresh_instruction(samples)?;
         let now: i64 = self
             .db
             .query_row(
@@ -513,16 +560,6 @@ impl<'a> MemoryPort<'a> {
         }
         Ok(())
     }
-    fn remote_values(&self, entries: &[Entry]) -> Vec<String> {
-        let Some(permit) = self.permit() else {
-            return vec![];
-        };
-        entries
-            .iter()
-            .filter(|e| e.explicit && e.active() && e.permit.as_deref() == Some(&permit))
-            .map(|e| e.value.label().to_owned())
-            .collect()
-    }
     fn search_memory(
         &self,
         entries: &[Entry],
@@ -560,13 +597,30 @@ impl<'a> MemoryPort<'a> {
         let mut entries = self.entries()?;
         entries.sort_by_key(|e| (!e.explicit, e.quality != "active", e.id.clone()));
         let summary = self.summarize(samples)?;
-        let items = self.search_memory(&entries, samples, request)?;
-        let local = entries
+        let mut items = self.search_memory(&entries, samples, request)?;
+        let mut local = entries
             .iter()
             .filter(|e| e.active())
-            .map(|e| e.value.label())
+            .map(|e| e.value.label().to_string())
             .collect::<Vec<_>>();
-        let remote = self.remote_values(&entries);
+        let note = self.note()?;
+        if let Some(n) = note.as_ref() {
+            if n.active() {
+                local.push(n.text.clone());
+            }
+            let visible = match request {
+                Request::Search { query, limit } => {
+                    n.active()
+                        && items.len() < limit.unwrap_or(50)
+                        && n.text.to_lowercase().contains(&query.trim().to_lowercase())
+                }
+                _ => true,
+            };
+            if visible {
+                items.push(n.item(self));
+            }
+        }
+        let (remote, _, prompts) = self.projections(&entries)?;
         let remote_allowed = self.permit().is_some();
         let mode = self.mode()?;
         let revision = self.revision()?;
@@ -581,12 +635,13 @@ impl<'a> MemoryPort<'a> {
             &summary,
             &local,
             &remote,
+            &prompts,
             remote_allowed,
             samples.iter().map(|s| &s.source).collect::<Vec<_>>(),
         ));
         let changed = !matches!(request,Request::Context{cache:Some(old)} if old==&cache);
         Ok(
-            json!({"revision":revision,"items":items,"local":local,"remote":remote,"mode":mode,
+            json!({"revision":revision,"items":items,"local":local,"remote":remote,"mode":mode,"prompts":prompts,
             "summary":summary,"cache":cache,"changed":changed,"remoteAllowed":remote_allowed,
             "delta":if changed{json!({"replace":local,"summary":summary})}else{Value::Null}}),
         )
@@ -644,11 +699,11 @@ pub fn handle(
     let port = MemoryPort::bind(&tx, owner, space, sid)?;
     let mut samples = port.samples()?;
     port.manage(&command, &samples)?;
-    if matches!(command, Request::Feedback { .. }) {
+    if matches!(command, Request::Feedback { .. } | Request::Correct { .. }) {
         samples = port.samples()?;
     }
     let feedback = match &command {
-        Request::Feedback { task, .. } => Some(task.as_str()),
+        Request::Feedback { task, .. } | Request::Correct { task, .. } => Some(task.as_str()),
         _ => None,
     };
     port.refresh(&samples, feedback, matches!(command, Request::Mode { .. }))?;
@@ -692,21 +747,70 @@ pub fn local(db: &Connection, owner: &str, space: &str, sid: &str) -> Result<Vec
         }
     }
     entries.sort_by_key(|e| (!e.explicit, e.quality != "active", e.id.clone()));
-    Ok(entries
+    let mut local = entries
         .into_iter()
         .filter(Entry::active)
         .map(|e| e.value.label().to_owned())
-        .collect())
+        .collect::<Vec<_>>();
+    if let Some(n) = port.note()?.filter(|n| n.active()) {
+        if n.explicit || n.supported(&port.samples()?) {
+            local.push(n.text);
+        }
+    }
+    Ok(local)
 }
 
 /// Production senders must re-query this projection at disclosure and again
 /// at reservation; a renderer-provided cache or a summary is never accepted.
 pub fn remote(db: &Connection, owner: &str, space: &str, sid: &str) -> Result<Vec<String>> {
+    Ok(remote_projection(db, owner, space, sid)?.0)
+}
+
+pub fn remote_binding(db: &Connection, owner: &str, space: &str, sid: &str) -> Result<String> {
+    Ok(remote_projection(db, owner, space, sid)?.1)
+}
+
+/// A new model grant cannot restore an earlier human decision, even when
+/// the model policy digest happens to be the same.
+pub(super) fn reset_grants(db: &Connection, owner: &str, space: &str, sid: &str) -> Result<()> {
+    let port = MemoryPort::bind(db, owner, space, sid)?;
+    port.reset_prompt(Target::Preference)?;
+    port.reset_prompt(Target::Skill)?;
+    for mut entry in port.entries()?.into_iter().filter(|e| e.permit.is_some()) {
+        entry.permit = None;
+        let event = port.record_event(
+            "memory.reset",
+            None,
+            json!({"id":entry.id,"revision":port.revision()?}),
+        )?;
+        port.append(&entry, &event)?;
+    }
+    Ok(())
+}
+
+pub(super) fn clear_skill_prompt(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    sid: &str,
+) -> Result<()> {
+    MemoryPort::bind(db, owner, space, sid)?.revoke_prompt(Target::Skill)
+}
+
+/// Use one snapshot for both the disclosed text and the non-exportable approval
+/// fingerprint. Equal text approved a second time must invalidate the old send.
+pub fn remote_projection(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    sid: &str,
+) -> Result<(Vec<String>, String)> {
     let read = |db: &Connection| {
         let port = MemoryPort::bind(db, owner, space, sid)?;
         let mut entries = port.entries()?;
         entries.sort_by_key(|e| e.id.clone());
-        Ok(port.remote_values(&entries))
+        let (labels, binding, _) = port.projections(&entries)?;
+        Ok((labels, binding))
     };
     if db.is_autocommit() {
         let tx = db.unchecked_transaction().map_err(db_error)?;

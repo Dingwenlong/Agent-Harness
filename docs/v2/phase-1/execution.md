@@ -7,7 +7,7 @@ v2.3 的[进程内审查循环](review-runtime.md)以独立的 `task_review` 用
 **preview.20 桌面运行边界**
 
 - Windows 桌面版通过[私有 stdio](../../../crates/agent-daemon/src/desktop.rs)连接一个持锁的 `agent-daemon desktop`，按 `tasks / personal / studio` 分派。主进程核验配套程序、传递意图和展示受信确认。OAuth 临时回环监听仅接收登录回调。下文命名管道、通用 HTTP RPC 和 SSE 为目标协议。
-- Rust 推进 ChatGPT 项目计划和协作轮次，前者仅在明确授权后可关窗留托盘继续，后者逐次确认。独立 API Key 渠道经 [`tool_calling`](../../../crates/agent-kernel/src/tool_calling.rs) 校验函数与参数，`PolicyGuard` 拒绝优先，每次调用独立审批并记入 `tool_journal`，`api_rounds` 记录模型轮次。中断后不重放。仅开放[三项纯计算工具](../v2.9/personal-models.md)，未开放任意脚本或通用 PTC。
+- Rust 推进 ChatGPT 项目计划和协作轮次，前者仅在 Windows 试用包明确授权后可在 Electron 退出后继续，后者逐次确认。独立 API Key 渠道经 [`tool_calling`](../../../crates/agent-kernel/src/tool_calling.rs) 校验函数与参数，`PolicyGuard` 拒绝优先，按本次策略或单次审批执行，每次调用独立记入 `tool_journal`，`api_rounds` 记录模型轮次。中断后不重放。[计算、统计、分组与工具发现](../v2.9/personal-models.md)可按任务允许。文件片段、目录和本机知识逐次审批，仅使用已选快照。知识匹配禁止回传。未开放任意路径、任意脚本或通用 PTC。
 
 ## 1. 从模型输出到可执行计划
 

@@ -29,6 +29,7 @@ const messages:Record<string,string>={
   ERR_PLAN_REAUTH_REQUIRED:"请重新授权后再试。",
   ERR_PLAN_CONSENT_REQUIRED:"请先授予 ChatGPT 套餐用量权限。",
   ERR_PLAN_VAULT:"无法安全读写本机凭据。请关闭其他试用版实例后重试。",
+  ERR_PROJECT_ACL:"项目任务库允许其他 Windows 用户或组读取。云模型已暂停，请先检查个人数据目录的访问权限。本机任务仍可使用。",
   ERR_POLICY_CHANGED:"配置已变化，请检查最新状态后再操作。",
   ERR_PLAN_LIMIT:"已达到用量限制。请在 ChatGPT 中管理用量。",
   ERR_MODEL_CAPABILITY:"此账号当前不支持该能力。",

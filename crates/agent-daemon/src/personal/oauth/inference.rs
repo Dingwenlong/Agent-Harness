@@ -90,6 +90,7 @@ fn request(
     grant: &Grant,
     model: &str,
     input: &str,
+    instructions: &str,
     cancel: &AtomicBool,
 ) -> Checked<Request> {
     if !(1..=128).contains(&model.len())
@@ -99,11 +100,14 @@ fn request(
     {
         return Err(UNSUPPORTED);
     }
-    if input.len() > MAX_INPUT || input.trim().is_empty() || input.contains('\0') {
+    if input.len() + instructions.len().saturating_sub(INSTRUCTIONS.len()) > MAX_INPUT
+        || input.trim().is_empty()
+        || input.contains('\0')
+    {
         return Err(LIMIT);
     }
     let bytes = serde_json::to_vec(&json!({
-        "model": model, "instructions":INSTRUCTIONS, "input":[{"role":"user","content":input}],
+        "model": model, "instructions":instructions, "input":[{"role":"user","content":input}],
         "store":false, "stream":true
     }))
     .map_err(|_| INVALID)?;
@@ -130,6 +134,7 @@ async fn exchange(
     grant: &Grant,
     model: &str,
     input: &str,
+    instructions: &str,
     cancel: &AtomicBool,
     stream: &mut Stream,
     report: &mut Option<Box<ResponseInfo>>,
@@ -145,7 +150,7 @@ async fn exchange(
         .user_agent("Centaurus/2.9")
         .build()
         .map_err(|_| TEMP)?;
-    let req = request(&client, grant, model, input, cancel)?;
+    let req = request(&client, grant, model, input, instructions, cancel)?;
     check_live(grant, cancel)?;
     let mut res = client.execute(req).await.map_err(|_| TEMP)?;
     let status = res.status().as_u16();
@@ -202,6 +207,7 @@ pub fn send(
     grant: &Grant,
     model: &str,
     input: &str,
+    instructions: &str,
     cancel: &AtomicBool,
     delta: impl FnMut(&str) -> bool,
 ) -> Result<Output, Failure> {
@@ -220,6 +226,7 @@ pub fn send(
                 grant,
                 model,
                 input,
+                instructions,
                 cancel,
                 &mut state,
                 &mut response_info,

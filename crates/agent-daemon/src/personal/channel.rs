@@ -52,8 +52,6 @@ fn peer(known: Option<u32>) -> Result<(u32, PathBuf)> {
     // directions once and re-check the outbound peer against that binding.
     let mut pid = known.unwrap_or(0);
     let mut other = 0;
-    let mut data = vec![0u16; 32_768];
-    let mut len = data.len() as u32;
     // libuv creates both server ends in Electron main before spawning us.
     unsafe {
         if (known.is_none()
@@ -65,6 +63,14 @@ fn peer(known: Option<u32>) -> Result<(u32, PathBuf)> {
         {
             return Err(DENIED);
         }
+    }
+    Ok((pid, image(pid)?))
+}
+
+pub(crate) fn image(pid: u32) -> Result<PathBuf> {
+    let mut data = vec![0u16; 32_768];
+    let mut len = data.len() as u32;
+    unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if p.is_null() {
             return Err(DENIED);
@@ -75,19 +81,66 @@ fn peer(known: Option<u32>) -> Result<(u32, PathBuf)> {
             return Err(DENIED);
         }
     }
-    Ok((
-        pid,
-        PathBuf::from(std::ffi::OsString::from_wide(&data[..len as usize]))
-            .canonicalize()
-            .map_err(|_| DENIED)?,
-    ))
+    PathBuf::from(std::ffi::OsString::from_wide(&data[..len as usize]))
+        .canonicalize()
+        .map_err(|_| DENIED)
 }
 #[derive(Clone, Copy)]
-pub(super) struct Peer(u32);
+pub(crate) struct Peer {
+    pid: u32,
+    inherited: bool,
+    loop_until: Option<std::time::Instant>,
+    // A replacement package cannot take over an existing desktop or grant.
+    seal: [u8; 32],
+}
 impl Peer {
+    pub(crate) fn pid(&self) -> u32 {
+        self.pid
+    }
+    pub(crate) fn reconnect(self, pid: u32) -> Result<Self> {
+        if pid == 0 || pid == std::process::id() || package(Some(image(pid)?))? != self.seal {
+            return Err(DENIED);
+        }
+        Ok(Self {
+            pid,
+            inherited: false,
+            ..self
+        })
+    }
     pub fn verify_send(&self) -> Result<()> {
+        if self.loop_until.is_some() {
+            return Err(DENIED);
+        }
         enabled("personal-text.disabled")?;
-        verify(Some(self.0)).map(|_| ())
+        let desktop = if self.inherited {
+            peer(Some(self.pid))?.1
+        } else {
+            image(self.pid)?
+        };
+        self.check(Some(desktop))
+    }
+    fn check(&self, desktop: Option<PathBuf>) -> Result<()> {
+        if package(desktop)? != self.seal {
+            return Err(DENIED);
+        }
+        Ok(())
+    }
+    // Only a confirmed private loop can use this check. It remains bound to
+    // the original package but does not depend on Electron still being alive.
+    pub(super) fn confirmed_loop(mut self) -> Result<Self> {
+        self.verify_send()?;
+        self.loop_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(600));
+        Ok(self)
+    }
+    pub(super) fn verify_loop(&self) -> Result<()> {
+        if !self
+            .loop_until
+            .is_some_and(|end| std::time::Instant::now() < end)
+        {
+            return Err(DENIED);
+        }
+        enabled("personal-text.disabled")?;
+        self.check(None)
     }
 }
 
@@ -104,23 +157,26 @@ pub(super) fn connect_enabled() -> Result<()> {
 pub(super) fn text_enabled() -> Result<()> {
     enabled("personal-text.disabled")
 }
-pub(super) fn open() -> Result<Peer> {
-    verify(None)
+pub(crate) fn open() -> Result<Peer> {
+    let (pid, desktop) = peer(None)?;
+    Ok(Peer {
+        pid,
+        inherited: true,
+        seal: package(Some(desktop))?,
+        loop_until: None,
+    })
 }
-fn verify(known: Option<u32>) -> Result<Peer> {
+fn package(desktop: Option<PathBuf>) -> Result<[u8; 32]> {
     let bin = std::env::current_exe()
         .and_then(|f| f.canonicalize())
         .map_err(|_| DENIED)?;
     let resources = bin.parent().ok_or(DENIED)?;
     let exe = resources.parent().ok_or(DENIED)?.join("Centaurus.exe");
-    let (pid, image) = peer(known)?;
-    if image != exe || bin != resources.join("agent-daemon.exe") {
+    if desktop.is_some_and(|image| image != exe) || bin != resources.join("agent-daemon.exe") {
         return Err(DENIED);
     }
-    let manifest: Pair = serde_json::from_reader(
-        fs::File::open(resources.join("personal-preview.json")).map_err(|_| DENIED)?,
-    )
-    .map_err(|_| DENIED)?;
+    let bytes = fs::read(resources.join("personal-preview.json")).map_err(|_| DENIED)?;
+    let manifest: Pair = serde_json::from_slice(&bytes).map_err(|_| DENIED)?;
     let app = resources.join("app/dist");
     let required = [
         "textPreload.cjs",
@@ -151,5 +207,5 @@ fn verify(known: Option<u32>) -> Result<Peer> {
     {
         return Err(DENIED);
     }
-    Ok(Peer(pid))
+    Ok(Sha256::digest(bytes).into())
 }

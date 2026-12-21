@@ -23,10 +23,11 @@
 
 | 范围 | 已实现及验证入口 | 仍有的边界 |
 |---|---|---|
-| 常驻服务 | [单进程连接](../../apps/desktop/electron/daemon.ts)与 [Rust 服务](../../crates/agent-daemon/src/desktop.rs)按配置目录互斥，复用三条逻辑通道。[进程回归](../../crates/agent-daemon/tests/desktop.rs) | 已授权项目循环可随桌面退到后台。完全退出、连接丢失、待审批或用量未知都不能自动重发 |
+| 常驻服务 | [单进程连接](../../apps/desktop/electron/daemon.ts)与 [Rust 服务](../../crates/agent-daemon/src/desktop.rs)按配置目录互斥，复用三条逻辑通道。[进程回归](../../crates/agent-daemon/tests/desktop.rs) | [Windows 重连](../../crates/agent-daemon/src/desktop/handoff/tests.rs)只延续获准的项目循环。普通文档断开失效，守护进程丢失、待审批或用量未知均不能重发 |
 | 任务和模型 | [CTSK 6](../../crates/agent-storage/src/local_tasks/store.rs) 是唯一任务库。CTPA 只读导入并保留来源，[迁移和重启](../../crates/agent-daemon/src/personal/store/tests/cutover.rs)按绑定核对。默认绑定唯一，其他项目和会话分别[授权](../../crates/agent-storage/src/local_tasks/store/cloud.rs) | [内容库](../../crates/agent-storage/src/studio/content.rs)从只读旧 Studio 接续资料和未决结算，不能发起第二套任务。跨库核对仍需回执 |
-| 云模型与步骤 | [ModelPort](../../crates/agent-kernel/src/model.rs)复核驻留。[ChatGPT 规划](../../crates/agent-kernel/src/orchestration.rs)和[三家 API 工具请求](../../crates/agent-kernel/src/tool_calling.rs)分别推进。[回归](../../apps/desktop/test/providers.mjs) | 前者只投影获准步骤事实。后者仅计算、文本统计和分组，逐次核参、审批和记账，最多六轮。无文件、命令或任意网络工具 |
-| 记忆与技能 | [会话学习](../../crates/agent-storage/src/local_tasks/store/memory.rs)与[技能归档](../../crates/agent-storage/src/local_tasks/store/learn.rs)接入真实任务与文本验收。[桌面回归](../../apps/desktop/test/learning.mjs) | 本机规则和轨迹模板，不调用后台付费模型。仅明确授权的偏好可在普通文本预览后发送。摘要和技能本机使用，脚本关闭 |
+| 云模型与步骤 | [ModelPort](../../crates/agent-kernel/src/model.rs)复核驻留。[ChatGPT 规划](../../crates/agent-kernel/src/orchestration.rs)和[三家 API 工具请求](../../crates/agent-kernel/src/tool_calling.rs)共用轮次、期限、取消和重复调用检查，以及[统计与分组](../../crates/agent-kernel/src/tool_calling/analysis.rs)的定义和计算。[回归](../../apps/desktop/test/providers.mjs) | ChatGPT 依据当步授权按序号或全部输入统计、按相同正文分组，仅反馈数值。三家 API 另支持工具发现、计算、指定文件片段、单层目录和项目知识查找。资料逐次审批，知识命中仅本机可见。三家仅离线验证 |
+| AI 复盘 | [结构化建议](../../apps/desktop/reflection.ts)经隔离视图、原生确认和会话复核带回。[桌面联测](../../apps/desktop/test/projectPlanFlow.mjs) | 仅手动输入脱敏案例。用户可选填偏好草稿、勾选技能核对项。复盘回答不参与自动学习，不自动执行或发布 |
+| 记忆与技能 | [会话学习](../../crates/agent-storage/src/local_tasks/store/memory.rs)与[技能归档](../../crates/agent-storage/src/local_tasks/store/learn.rs)接入真实任务与文本验收。[桌面回归](../../apps/desktop/test/learning.mjs) | 本机规则按独立验收和纠正更新自然语言偏好。仅会话授权的明确偏好与另写的脱敏提示可加入普通文本系统指令。摘要和技能原文留在本机，脚本关闭 |
 | 知识和分支 | [知识容量规则](v2.9/folders-and-knowledge.md)与[Fork 预算](v2.9/workspace-contracts.md)已写入契约 | 项目必需项和可选推荐已有不同路径。逐原子强制分类、真实分支和在线网页尚未放行 |
 
 ## 共用约束与后续能力

@@ -1,6 +1,37 @@
 use super::*;
 mod turns;
 
+#[test]
+fn only_reviewed_guidance_is_system_context_and_never_part_of_the_goal() {
+    let c = client().unwrap();
+    let prefs = ["偏好：先给结论".to_owned(), "技能提示：核对单位".to_owned()];
+    for provider in ["Claude", "Gemini", "DeepSeek"] {
+        let turn = || Turn {
+            provider,
+            model: "sample",
+            text: "本次输入",
+            tools: &[],
+            history: &[],
+        };
+        let req = post_guided(&c, KEY, turn(), &prefs).unwrap();
+        let v = strict_json(req.body().unwrap().as_bytes().unwrap()).unwrap();
+        let system = if provider == "Claude" {
+            &v["system"]
+        } else {
+            assert_eq!(v["messages"][0]["role"], "system");
+            &v["messages"][0]["content"]
+        };
+        assert_eq!(
+            system,
+            &json!(super::super::providers::system_guidance(&prefs))
+        );
+        assert_eq!(
+            v["messages"].as_array().unwrap().last().unwrap(),
+            &json!({"role":"user","content":"本次输入"})
+        );
+        assert!(post_guided(&c, KEY, turn(), &[KEY.to_owned()]).is_err());
+    }
+}
 const KEY: &str = "sample-test-only";
 
 #[test]

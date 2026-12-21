@@ -1,29 +1,100 @@
-//! Native function calling. A validated call may request only a pure
-//! computation over its own arguments. There are no filesystem or network
-//! handles in this executor. Protocol-only continuation fields stay in RAM.
+//! Closed, schema-checked tools over arguments and an explicit, immutable
+//! disclosure projection. No filesystem or network handles are available.
+//! Both model lanes use the same limits, cancellation and deny-wins rules.
+mod analysis;
+mod projection;
+pub use analysis::{ProjectAnalysis, ProjectTools};
+pub use projection::{catalog, Preview, Projection};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
+use std::time::Instant;
 type Result<T> = std::result::Result<T, &'static str>;
 const DENIED: &str = "ERR_POLICY_CHANGED";
 const INVALID: &str = "ERR_CUSTOM_RESULT";
 pub const LIMIT: u32 = 6;
 
-pub fn catalog() -> Vec<Value> {
-    vec![
+fn computations() -> Vec<Value> {
+    let mut tools = vec![
         json!({"name":"calculate","description":"Integer sum, difference or product of 1 to 32 signed integers with absolute values up to 1000000.",
             "parameters":{"type":"object","properties":{"operation":{"type":"string","enum":["sum","difference","product"]},"values":{"type":"array","items":{"type":"integer"}}},"required":["operation","values"],"additionalProperties":false}}),
-        json!({"name":"text_stats","description":"Count characters, lines and whitespace-separated words in supplied text, up to 4096 UTF-8 bytes.",
-            "parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}}),
-        json!({"name":"group_items","description":"Group 1 to 64 strings by exact equality. Return each group's one-based input positions.",
-            "parameters":{"type":"object","properties":{"items":{"type":"array","items":{"type":"string"}}},"required":["items"],"additionalProperties":false}}),
-    ]
+    ];
+    tools.extend(analysis::literal_tools());
+    tools
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Policy {
     Deny,
     Ask,
     Allow,
+}
+/// One owner for the lifetime of a root's model loop. Reservations never
+/// rewind on errors, rejected actions, cancellation, or ambiguous replies.
+pub(crate) struct StepGuard {
+    deadline: Instant,
+    next: u32,
+    latest: Option<u32>,
+    ids: HashSet<String>,
+}
+impl StepGuard {
+    pub(crate) fn new(deadline: Instant) -> Self {
+        Self {
+            deadline,
+            next: 1,
+            latest: None,
+            ids: HashSet::new(),
+        }
+    }
+    pub(crate) fn check(
+        deadline: Instant,
+        live: bool,
+        cancelled: &'static str,
+        timeout: &'static str,
+    ) -> Result<()> {
+        if !live {
+            return Err(cancelled);
+        }
+        if Instant::now() >= deadline {
+            return Err(timeout);
+        }
+        Ok(())
+    }
+    pub(crate) fn begin(&mut self, rules: [Option<Policy>; 4]) -> Result<u32> {
+        Self::check(self.deadline, true, DENIED, "ERR_LOOP_TIMEOUT")?;
+        if self.next > LIMIT
+            || self.latest.is_some()
+            || policy(Policy::Allow, rules) == Policy::Deny
+        {
+            return Err(DENIED);
+        }
+        self.latest = Some(self.next);
+        self.next += 1;
+        Ok(self.next - 1)
+    }
+    pub(crate) fn finish(
+        &mut self,
+        step: u32,
+        id: &str,
+        base: Policy,
+        rules: [Option<Policy>; 4],
+    ) -> Result<Policy> {
+        Self::check(self.deadline, true, DENIED, "ERR_LOOP_TIMEOUT")?;
+        let decision = policy(base, rules);
+        if self.latest.take() != Some(step)
+            || id.is_empty()
+            || !self.ids.insert(id.to_owned())
+            || decision == Policy::Deny
+        {
+            return Err(DENIED);
+        }
+        Ok(decision)
+    }
+}
+
+pub fn policy(base: Policy, [parent, project, task, session]: [Option<Policy>; 4]) -> Policy {
+    PolicyGuard::decide([Some(base), parent, project, task, session])
 }
 pub struct PolicyGuard;
 impl PolicyGuard {
@@ -39,6 +110,13 @@ impl PolicyGuard {
         }
     }
 }
+fn visible(s: &str) -> bool {
+    !s.is_empty()
+        && !s
+            .chars()
+            .any(|c| matches!(c,'\0'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+}
+
 pub struct Invocation(Value);
 impl Invocation {
     pub fn request(&self) -> &Value {
@@ -48,12 +126,6 @@ impl Invocation {
         let id = raw["id"].as_str().ok_or(INVALID)?;
         let name = raw["name"].as_str().ok_or(INVALID)?;
         let args = raw["arguments"].as_object().ok_or(INVALID)?;
-        let visible = |s: &str| {
-            !s.is_empty()
-                && !s
-                    .chars()
-                    .any(|c| matches!(c,'\0'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
-        };
         if id.is_empty()
             || id.len() > 256
             || !id.is_ascii()
@@ -77,28 +149,36 @@ impl Invocation {
                             })
                     })
             }
-            "text_stats" => {
-                args.len() == 1
-                    && raw["arguments"]["text"]
-                        .as_str()
-                        .is_some_and(|t| visible(t) && t.len() <= 4096)
+            "file_excerpt" => {
+                args.len() == 3
+                    && bounded(args.get("index"), 1, 8)
+                    && bounded(args.get("start"), 0, 4095)
+                    && bounded(args.get("length"), 1, 512)
             }
-            "group_items" => {
-                args.len() == 1
-                    && raw["arguments"]["items"].as_array().is_some_and(|v| {
-                        (1..=64).contains(&v.len())
-                            && v.iter()
-                                .all(|n| n.as_str().is_some_and(|t| visible(t) && t.len() <= 128))
+            "list_directory" => {
+                args.len() == 2
+                    && bounded(args.get("offset"), 0, 31)
+                    && bounded(args.get("limit"), 1, 16)
+            }
+            "knowledge_search" | "tool_search" => {
+                args.len() == 2
+                    && bounded(args.get("limit"), 1, 8)
+                    && args.get("query").and_then(Value::as_str).is_some_and(|s| {
+                        !s.is_empty()
+                            && s.len() <= 128
+                            && visible(s)
+                            && !s.chars().any(char::is_control)
+                            && !s.trim().is_empty()
                     })
             }
-            _ => false,
+            _ => analysis::literal(name, &raw["arguments"]).is_ok(),
         };
         if !valid {
             return Err(INVALID);
         }
         Ok(Self(json!({"id":id,"name":name,"arguments":args})))
     }
-    pub fn compute(self) -> Result<Value> {
+    pub fn compute(&self) -> Result<Value> {
         let a = &self.0["arguments"];
         match self.0["name"].as_str() {
             Some("calculate") => {
@@ -120,25 +200,17 @@ impl Invocation {
                 // Decimal text preserves all signed 64-bit results in JS hosts.
                 Ok(json!({"value":result.to_string()}))
             }
-            Some("text_stats") => {
-                let t = a["text"].as_str().ok_or(INVALID)?;
-                Ok(
-                    json!({"characters":t.chars().count(),"lines":t.lines().count(),"words":t.split_whitespace().count()}),
-                )
-            }
-            Some("group_items") => {
-                let mut groups = BTreeMap::<&str, Vec<usize>>::new();
-                for (i, x) in a["items"].as_array().ok_or(INVALID)?.iter().enumerate() {
-                    groups
-                        .entry(x.as_str().ok_or(INVALID)?)
-                        .or_default()
-                        .push(i + 1);
-                }
-                Ok(json!({"positions":groups.into_values().collect::<Vec<_>>()}))
-            }
+            Some(name) => analysis::literal(name, a)
+                .map(|v| v.compute())
+                .map_err(|_| DENIED),
             _ => Err(DENIED),
         }
     }
+}
+fn bounded(value: Option<&Value>, lo: u64, hi: u64) -> bool {
+    value
+        .and_then(Value::as_u64)
+        .is_some_and(|n| (lo..=hi).contains(&n))
 }
 pub enum Turn {
     Answer(String),
@@ -147,33 +219,44 @@ pub enum Turn {
 pub trait Host {
     fn exchange(&mut self, round: u32, tools: &[Value], history: &[Value]) -> Result<Turn>;
     fn rules(&self) -> [Option<Policy>; 4];
-    fn approve_and_execute(&mut self, round: u32, call: Invocation) -> Result<Value>;
+    fn approve_and_execute(
+        &mut self,
+        round: u32,
+        call: Invocation,
+        policy: Policy,
+    ) -> Result<Value>;
 }
 pub fn run(host: &mut impl Host) -> Result<String> {
-    let tools = catalog();
+    run_projected(
+        host,
+        &Projection::default(),
+        Instant::now() + std::time::Duration::from_secs(600),
+    )
+}
+pub fn run_projected(
+    host: &mut impl Host,
+    projection: &Projection,
+    deadline: Instant,
+) -> Result<String> {
+    let tools = projection.catalog();
     let mut history = Vec::new();
-    let mut seen = HashSet::new();
-    for step in 1..=LIMIT {
-        let [parent, project, task, session] = host.rules();
-        if PolicyGuard::decide([Some(Policy::Ask), parent, project, task, session]) != Policy::Ask {
-            return Err(DENIED);
-        }
+    let mut guard = StepGuard::new(deadline);
+    for _ in 1..=LIMIT {
+        let step = guard.begin(host.rules())?;
         match host.exchange(step, if step == LIMIT { &[] } else { &tools }, &history)? {
             Turn::Answer(text) if !text.trim().is_empty() && text.len() <= 65536 => {
-                return Ok(text)
+                guard.finish(step, "#answer", Policy::Allow, host.rules())?;
+                return Ok(text);
             }
             Turn::Call(call) if step < LIMIT => {
                 let input = Invocation::parse(&call)?;
-                if !seen.insert(call["id"].as_str().ok_or(INVALID)?.to_owned()) {
-                    return Err(INVALID);
-                }
-                let [parent, project, task, session] = host.rules();
-                if PolicyGuard::decide([Some(Policy::Ask), parent, project, task, session])
-                    != Policy::Ask
-                {
-                    return Err(DENIED);
-                }
-                let result = host.approve_and_execute(step, input)?;
+                let decision = guard.finish(
+                    step,
+                    call["id"].as_str().ok_or(INVALID)?,
+                    projection.policy(&input),
+                    host.rules(),
+                )?;
+                let result = host.approve_and_execute(step, input, decision)?;
                 if !result.is_object() || result.to_string().len() > 8192 {
                     return Err(INVALID);
                 }
@@ -215,7 +298,13 @@ mod tests {
                 json!({"id":if self.repeat{"a".into()}else{step.to_string()},"name":"calculate","arguments":{"operation":"product","values":[n,2]},"_wire":"private"}),
             ))
         }
-        fn approve_and_execute(&mut self, _step: u32, call: Invocation) -> Result<Value> {
+        fn approve_and_execute(
+            &mut self,
+            _step: u32,
+            call: Invocation,
+            policy: Policy,
+        ) -> Result<Value> {
+            assert_eq!(policy, Policy::Ask);
             assert!(call.request().get("_wire").is_none());
             self.executions += 1;
             call.compute()
@@ -238,6 +327,33 @@ mod tests {
         assert!(run(&mut h).is_err());
         assert_eq!(h.executions, 8);
     }
+    #[test]
+    fn guard_rechecks_cancellation_budget_and_policy_before_a_tool_step() {
+        let active = [Some(Policy::Allow); 4];
+        let mut guard = StepGuard::new(Instant::now() + std::time::Duration::from_secs(60));
+        for n in 1..=LIMIT {
+            assert_eq!(guard.begin(active), Ok(n));
+            assert!(guard.begin(active).is_err());
+            let mut rules = active;
+            rules[1] = Some(Policy::Ask);
+            assert_eq!(
+                guard.finish(n, &n.to_string(), Policy::Allow, rules),
+                Ok(Policy::Ask)
+            );
+        }
+        assert!(guard.begin(active).is_err());
+        let mut guard = StepGuard::new(Instant::now() + std::time::Duration::from_secs(60));
+        let n = guard.begin(active).unwrap();
+        let mut cancelled = active;
+        cancelled[3] = Some(Policy::Deny);
+        assert_eq!(
+            guard.finish(n, "first", Policy::Allow, cancelled),
+            Err(DENIED)
+        );
+        assert!(guard.finish(n, "first", Policy::Allow, active).is_err());
+        assert!(StepGuard::new(Instant::now()).begin(active).is_err());
+    }
+
     #[test]
     fn deny_and_unknown_override_every_layer() {
         for i in 0..5 {

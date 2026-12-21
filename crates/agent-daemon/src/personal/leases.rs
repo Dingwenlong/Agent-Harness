@@ -13,30 +13,35 @@ impl Drop for Document {
         self.live.store(false, Ordering::Release);
     }
 }
-type Start = (String, Arc<AtomicBool>, Inbox);
+use crate::desktop::Output;
+type Start = (String, Arc<AtomicBool>, Inbox, Output, channel::Peer);
 pub(crate) struct Leases {
     current: Option<Document>,
     queue: Option<mpsc::SyncSender<Start>>,
     worker: Option<thread::JoinHandle<()>>,
+    peer: Option<channel::Peer>,
+    tasks: Tasks,
 }
 impl Leases {
-    pub(crate) fn new(tasks: Tasks) -> Self {
+    pub(crate) fn new(tasks: Tasks, peer: Option<channel::Peer>) -> Self {
         let mut host = Self {
             current: None,
             queue: None,
             worker: None,
+            peer,
+            tasks: tasks.clone(),
         };
-        if let Ok(peer) = channel::open() {
+        if peer.is_some() {
             let (send, sessions) = mpsc::sync_channel::<Start>(2);
             host.queue = Some(send);
             host.worker = Some(thread::spawn(move || {
                 let mut store = None;
-                for (id, live, rx) in sessions {
+                for (id, live, rx, output, peer) in sessions {
                     if !live.load(Ordering::Acquire) {
                         continue;
                     }
-                    if serve(peer, &id, live, rx, &tasks, &mut store).is_err() {
-                        let _ = crate::desktop::reply("personal", &id, json!({"closed":true}));
+                    if serve(peer, output.clone(), &id, live, rx, &tasks, &mut store).is_err() {
+                        let _ = output.reply("personal", &id, json!({"closed":true}));
                     }
                     // Drop the sole writer on ambiguous termination. On the
                     // next open, unfinished claims are settled, never resent.
@@ -54,22 +59,33 @@ impl Leases {
     pub(crate) fn paired(&self) -> bool {
         self.queue.is_some()
     }
-    pub(crate) fn accept(&mut self, id: String, raw: &str) -> Result<()> {
+    pub(crate) fn disconnect(&mut self) {
+        self.current.take();
+        self.peer = None;
+    }
+    pub(crate) fn attach(&mut self, peer: channel::Peer) {
+        self.disconnect();
+        self.peer = Some(peer);
+    }
+    pub(crate) fn accept(&mut self, id: String, raw: &str, output: &Output) -> Result<()> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Lease {
             lease: String,
         }
-        let Some(queue) = &self.queue else {
-            return crate::desktop::reply("personal", &id, json!({"closed":true}));
+        let (Some(queue), Some(peer)) = (&self.queue, self.peer) else {
+            return output.reply("personal", &id, json!({"closed":true}));
         };
         if let Ok(Lease { lease }) = serde_json::from_str(raw) {
             match lease.as_str() {
-                "open" if self.current.is_none() => {
+                "open" if self.current.is_none() && self.tasks.background().is_none() => {
                     let (inbox, rx) = mpsc::sync_channel(8);
                     let live = Arc::new(AtomicBool::new(true));
-                    if queue.try_send((id.clone(), live.clone(), rx)).is_err() {
-                        return crate::desktop::reply("personal", &id, json!({"closed":true}));
+                    if queue
+                        .try_send((id.clone(), live.clone(), rx, output.clone(), peer))
+                        .is_err()
+                    {
+                        return output.reply("personal", &id, json!({"closed":true}));
                     }
                     self.current = Some(Document { id, live, inbox });
                 }
@@ -77,12 +93,12 @@ impl Leases {
                     self.current.take();
                 }
                 "close" => {}
-                _ => return crate::desktop::reply("personal", &id, json!({"closed":true})),
+                _ => return output.reply("personal", &id, json!({"closed":true})),
             }
         } else if let Some(d) = self.current.as_ref().filter(|d| d.id == id) {
             if d.inbox.try_send(raw.as_bytes().to_vec()).is_err() {
                 self.current.take();
-                return crate::desktop::reply("personal", &id, json!({"closed":true}));
+                return output.reply("personal", &id, json!({"closed":true}));
             }
         }
         Ok(())

@@ -197,6 +197,23 @@ try {
     await page.getByText("已保存",{exact:true}).waitFor()
     assert.equal(await page.locator("nav .menu .active").count(),0)
     assert.equal(await page.locator("nav .ct-board > button.current").count(),1)
+    assert.equal(await page.locator("nav .session-tree").isVisible(),true)
+    const nodesBefore=(await state()).boards[0].scene.nodes.length
+    const tile=page.locator(".canvas-shell .tile").first()
+    await tile.press("Space")
+    await page.locator(".canvas-shell .tile.chosen").waitFor()
+    // The session rail and the hidden canvas share the same window.
+    await button("最近会话").press("Delete")
+    assert.equal(await tile.getAttribute("aria-pressed"),"true")
+    await click("设置")
+    await page.getByRole("region",{name:"设置"}).waitFor()
+    await page.evaluate(()=>document.activeElement?.blur())
+    await page.keyboard.press("Delete")
+    await click("返回")
+    assert.equal((await state()).boards[0].scene.nodes.length,nodesBefore)
+    assert.equal(await tile.getAttribute("aria-pressed"),"true")
+    await page.keyboard.press("Escape")
+    await page.locator(".canvas-shell .tile.chosen").waitFor({state:"detached"})
     await shot("canvas")
     await click("新建任务")
     await click("设置")
@@ -236,13 +253,40 @@ try {
     assert.equal(await font(".type-preview"),"18px")
     await click("返回")
     assert.equal(await font(".ct-composer textarea"), "18px")
+    assert.equal(await font(".session-tabs button"), "15px")
+    await click("记忆与技能")
+    const drawer=page.locator("dialog.ct-sheet.ct-drawer")
+    await drawer.waitFor()
+    const drawerBox=await drawer.boundingBox()
+    const viewport=await page.evaluate(()=>({w:innerWidth,h:innerHeight}))
+    assert.ok(drawerBox&&Math.abs((drawerBox.x+drawerBox.width)-viewport.w)<=2&&drawerBox.height>=viewport.h-4)
+    await shot("learning-drawer")
+    await page.keyboard.press("Escape")
+    await drawer.waitFor({state:"detached"})
     const handle=page.getByRole("separator",{name:"调整左侧栏宽度"})
     await handle.focus()
     await page.keyboard.press("Home")
     await click("展开侧栏")
     await click("任务中心")
     await page.locator(".unified-center").waitFor()
+    assert.equal(await page.getByLabel("任务模式").count(),1)
+    assert.equal(await page.getByLabel("任务状态或工作方式").count(),0)
     assert.equal(await page.locator(".unified-center .ct-line").count(),0)
+    if (process.platform === "win32") {
+      const rejectedLook = await page.evaluate(async () => {
+        const bad = [
+          { accent: "#FFFFFF", fill: "#EEEEEE", paper: "#FFFFFF", ink: "#FAFAFA" },
+          { accent: "red", fill: "#3066EB", paper: "#FFFFFF", ink: "#191D27" },
+        ]
+        const results = []
+        for (const colors of bad) {
+          try { await window.harness.setCaptionTheme("light", "standard", colors); results.push("accepted") }
+          catch { results.push("rejected") }
+        }
+        return results
+      })
+      assert.deepEqual(rejectedLook, ["rejected", "rejected"])
+    }
     await shot("jobs")
     await resize(1440,900)
     await handle.focus()

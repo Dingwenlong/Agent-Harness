@@ -120,6 +120,7 @@ type Props = {
   canRedo: boolean
   importFile: () => void
   note: () => void
+  active: boolean
 }
 type Drag = {
   action: "node" | "pan" | "box"
@@ -158,20 +159,26 @@ export function Canvas(p: Props) {
     if (folders.chosen.length) void folders.remove(folders.chosen)
     if (p.selected.length) p.remove()
   }
-  useEffect(() => {
-    if (!folders.chosen.length) return
+  // One owner for both regular and folder cards. Hidden pages, rail buttons,
+  // search and editors must never edit the underlying scene.
+  useLayoutEffect(() => {
+    if (!p.active) return
     function keys(e: KeyboardEvent) {
-      if (e.isComposing || document.querySelector("dialog[open]") ||
+      if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]") ||
           (e.target instanceof Element && e.target.closest("input,textarea,select,[contenteditable=true]"))) return
-      if (e.key === "Escape") folders.choose([])
-      if (e.key === "Delete" && (e.target === document.body ||
-          (e.target instanceof Element && e.target.closest(".canvas-shell")))) {
-        e.stopPropagation()
+      if (e.key === "Escape") { folders.choose([]); return }
+      if (e.target !== document.body &&
+          (!(e.target instanceof Element) || !e.target.closest(".canvas-shell"))) return
+      if (e.key === "Delete" && selectedIds.length) {
+        e.preventDefault()
         remove()
+      } else if (e.ctrlKey && e.key.toLowerCase() === "z") {
+        e.preventDefault()
+        e.shiftKey ? p.redo() : p.undo()
       }
     }
-    window.addEventListener("keydown", keys, true)
-    return () => window.removeEventListener("keydown", keys, true)
+    window.addEventListener("keydown", keys)
+    return () => window.removeEventListener("keydown", keys)
   })
   const canUngroup = v.nodes.some((n) => selectedIds.includes(n.id) && n.group)
   function toggleGroup() {
@@ -379,7 +386,7 @@ export function Canvas(p: Props) {
       {p.projects?.state?.home && <ProjectionCards
         space={p.projects.state.home} open={p.projects.open} board={p.board} surface={surface}
         scale={scale} hand={hand} onCards={setCards} clear={() => select([])}
-        fit={() => void save(fitScene(v, cards))}
+        fit={() => save(fitScene(v, cards))}
         center={{x:340-v.x/v.zoom, y:265-v.y/v.zoom}}
       />}
       {!v.nodes.length && !cards.length && (

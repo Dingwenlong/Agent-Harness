@@ -143,6 +143,7 @@ try{
     page.setDefaultTimeout(8000)
     await page.waitForFunction(()=>document.getElementById("text")?.textContent)
     assert.equal(await page.locator("#text").textContent(),text)
+    assert.equal(await page.locator("#disclosure").evaluate(el=>el.scrollWidth<=el.clientWidth+2),true)
     assert.equal(await page.evaluate(()=>typeof window.personalText),"undefined")
     assert(await app.evaluate(({app})=>{
       const [modal]=app.fixture.parent.getChildWindows()

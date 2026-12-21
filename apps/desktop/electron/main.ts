@@ -101,8 +101,9 @@ async function open() {
   win.webContents.on("will-navigate", (e) => e.preventDefault())
   // Opening the application or completing a project task must not initialize Studio.
   const daemon=startDaemon()
-  const send = <T>(cmd:unknown) => {
+  const send = async <T>(cmd:unknown):Promise<T> => {
     checkStudio(cmd)
+    if(await daemon.reattached)await projects.ensureLedger()
     return daemon.studio<T>(cmd)
   }
   const handle = (channel: string, fn: (input: any) => Promise<unknown>) => {
@@ -117,46 +118,99 @@ async function open() {
     })
   }
   let appearance:WorkAppearance={theme:"light",size:"standard"}
+  let syncWorkAppearance:(look:WorkAppearance)=>void=()=>{}
+  const validHex=(v:unknown):v is string=>typeof v==="string"&&/^#[0-9a-f]{6}$/i.test(v)
+  const luminance=(hex:string)=>{
+    const [r,g,b]=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255)
+      .map(c=>c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4)
+    return 0.2126*r+0.7152*g+0.0722*b
+  }
+  const contrast=(a:string,b:string)=>{
+    const x=luminance(a),y=luminance(b)
+    return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05)
+  }
   if (process.platform === "win32") {
     handle("shell-caption-theme", async value => {
-      const {theme,size}=value??{}
+      const {theme,size,colors}=value??{}
       if ((theme!=="light"&&theme!=="dark")||!["compact","standard","large"].includes(size))
         throw Error("无效的外观")
-      appearance={theme,size}
+      let clean:WorkAppearance["colors"]
+      if (colors!==undefined) {
+        if (!colors||typeof colors!=="object"||Array.isArray(colors)||
+            Object.keys(colors).some(k=>!["accent","fill","paper","ink"].includes(k))||
+            !validHex(colors.accent)||!validHex(colors.fill)||!validHex(colors.paper)||!validHex(colors.ink))
+          throw Error("无效的外观")
+        clean={
+          accent:colors.accent.toUpperCase(),
+          fill:colors.fill.toUpperCase(),
+          paper:colors.paper.toUpperCase(),
+          ink:colors.ink.toUpperCase(),
+        }
+        if (contrast(clean.ink,clean.paper)<4.5||contrast(clean.fill,"#FFFFFF")<4.5||contrast(clean.accent,clean.paper)<3)
+          throw Error("无效的外观")
+      }
+      appearance={theme,size,...(clean?{colors:clean}:{})}
       win.setTitleBarOverlay(caption(theme === "dark"))
+      syncWorkAppearance(appearance)
     })
   }
   const projects=registerProjectTasks(win, handle, daemon.tasks, send)
-  // Keep the native host and its pipe alive only for previously approved
-  // background work. A real Quit always releases the lease and closes stdin.
-  let quitting=false,tray:Tray|undefined
-  app.once("before-quit",()=>{quitting=true})
-  const restore=()=>{if(!win.isDestroyed()){win.show();win.focus()}}
-  const clearTray=()=>{tray?.destroy();tray=undefined}
-  win.on("close",event=>{
-    if(quitting||!projects.background())return
-    event.preventDefault()
-    if(!tray){
-      try{
-        tray=new Tray(join(__dirname,"centaurus.ico"))
-        tray.setToolTip("Centaurus · 打开查看任务")
-        tray.setContextMenu(Menu.buildFromTemplate([
-          {label:"打开 Centaurus",click:restore},
-          {label:"退出并中断后台任务",click:()=>app.quit()},
-        ]))
-        tray.on("click",restore)
-      }catch{
-        clearTray()
-        win.minimize()
-        return
-      }
+  if(app.isPackaged && process.platform==="win32"){
+    // Only the already-confirmed project loop can outlive this process. The
+    // ordinary document lease is revoked on both exits, including background.
+    let quitting=false,choosing=false
+    const beforeClose=(event:{preventDefault():void})=>{
+      if(quitting||win.isDestroyed()||!projects.background())return
+      event.preventDefault()
+      if(choosing)return
+      choosing=true
+      void dialog.showMessageBox(win,{title:"退出 Centaurus",message:"多步任务仍在运行，退出后如何处理？",
+        detail:"继续时只有这次已授权的任务可以在剩余时限内使用 ChatGPT 套餐。暂停中的任务不会自行恢复。重新打开应用，到任务中心查看进度和验收成果。",
+        type:"question",buttons:["取消","继续任务并退出","停止任务并退出"],defaultId:0,cancelId:0,noLink:true})
+        .then(async({response})=>{
+          if(win.isDestroyed()||(response!==1&&response!==2))return
+          if(!await projects.leave(response===2))throw Error("ERR_STOP_PENDING")
+          quitting=true
+          app.quit()
+        }).catch(()=>{
+          if(!win.isDestroyed())dialog.showErrorBox("Centaurus","尚未确认任务停止，请留在任务中心核对。")
+        }).finally(()=>{choosing=false})
     }
-    win.hide()
-  })
-  win.on("show",clearTray)
-  win.once("closed",clearTray)
+    app.on("before-quit",beforeClose)
+    win.on("close",beforeClose)
+    win.once("closed",()=>app.removeListener("before-quit",beforeClose))
+  }else{
+    // Keep the native host and its pipe alive only for previously approved
+    // background work. A real Quit always releases the lease and closes stdin.
+    let quitting=false,tray:Tray|undefined
+    app.once("before-quit",()=>{quitting=true})
+    const restore=()=>{if(!win.isDestroyed()){win.show();win.focus()}}
+    const clearTray=()=>{tray?.destroy();tray=undefined}
+    win.on("close",event=>{
+      if(quitting||!projects.background())return
+      event.preventDefault()
+      if(!tray){
+        try{
+          tray=new Tray(join(__dirname,"centaurus.ico"))
+          tray.setToolTip("Centaurus · 打开查看任务")
+          tray.setContextMenu(Menu.buildFromTemplate([
+            {label:"打开 Centaurus",click:restore},
+            {label:"退出并中断后台任务",click:()=>app.quit()},
+          ]))
+          tray.on("click",restore)
+        }catch{
+          clearTray()
+          win.minimize()
+          return
+        }
+      }
+      win.hide()
+    })
+    win.on("show",clearTray)
+    win.once("closed",clearTray)
+  }
   registerLibrary(win, handle, send, projects.list)
-  registerPersonal(win, handle, send, ()=>appearance, projects, daemon)
+  syncWorkAppearance=registerPersonal(win, handle, send, ()=>appearance, projects, daemon).syncAppearance
   const workFocused=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()&&!win.contentView.children.length
   handle("tool-loop-start",retiredStart)
   handle("tool-loop-status",retiredStart)

@@ -46,8 +46,8 @@ const api: Desktop = {
     review: intent => ipcRenderer.invoke("project-review",intent),
     export: ref => ipcRenderer.invoke("project-export",ref),
   },
-  setCaptionTheme: async (theme,size) => {
-    if (process.platform === "win32") await ipcRenderer.invoke("shell-caption-theme", {theme,size})
+  setCaptionTheme: async (theme,size,colors) => {
+    if (process.platform === "win32") await ipcRenderer.invoke("shell-caption-theme", {theme,size,colors})
   },
   openWork: surface => ipcRenderer.invoke("personal-work-open",surface),
   loopStart: request => ipcRenderer.invoke("tool-loop-start",request),

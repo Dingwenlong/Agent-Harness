@@ -7,9 +7,12 @@ import { copyWorkAnswer, type WorkspaceSend } from "./workCopy"
 import { copyProjectAnswer, type ProjectBridge, type ProjectScope } from "./projectCopy"
 import type { ConfirmLoop } from "./projectLoop"
 import { retiredTaskMessage } from "../transition"
+import {checkLabels,isReflection,parseReflection,type Reflection} from "../reflection"
 import type { PersonalView, PersonalAction, WorkExit, WorkAppearance } from "../shared"
 
-import { customRequest } from "./customModels"
+import { customRequest, projectionRecheck } from "./customModels"
+import { selectTools, SelectionError, textExtensions } from "./toolSelection"
+import { hasContent } from "./library"
 import { confirmText, textHost } from "./textHost"
 
 type Register = (channel: string, handler: (input: any)=>Promise<unknown>)=>void
@@ -99,9 +102,10 @@ async function packageBinary() {
   return file
 }
 
-function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>BrowserWindow|undefined,confirmLoop:ConfirmLoop,daemon:DesktopDaemon){
+function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>BrowserWindow|undefined,confirmLoop:ConfirmLoop,daemon:DesktopDaemon,appearance:()=>WorkAppearance){
   let closed=false, opening=true, prompting=false
-  let pending:{id:string, resolve:(v:any)=>void, reject:(why:string)=>void,permit?:()=>Promise<boolean>,large?:boolean}|undefined
+  let pending:{id:string, resolve:(v:any)=>void, reject:(why:string)=>void,permit?:()=>Promise<boolean>,
+    recheck?:ReturnType<typeof projectionRecheck>,large?:boolean}|undefined
   let team:{id:string,step:number,permit:()=>Promise<boolean>}|undefined
   let notice:string|undefined,flow:string|undefined
   const live=()=>!closed&&valid()&&!win.isDestroyed()
@@ -128,7 +132,7 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
     if(!owner.isVisible()||!owner.isFocused()||!owner.isEnabled())return 2
     if(!await active.permit()||!current())return 0
     if(!owner.isVisible()||!owner.isFocused()||!owner.isEnabled())return 2
-    const choice=await confirmText(owner,d.review,()=>current()&&owner.isVisible())
+    const choice=await confirmText(owner,d.review,()=>current()&&owner.isVisible(),appearance())
     if(choice!==1||!current()||!await active.permit()||!current()||!owner.isVisible())return 0
     active.step++
     return 1
@@ -149,14 +153,19 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
       }else if(m.challenge){
         if(prompting || !/^[a-f0-9]{32}$/.test(m.challenge))return close()
         prompting=true
+        const request=pending
+        const reviewSend=async()=>{
+          const current=()=>live()&&!!request&&pending===request
+          if(!current()||!request?.permit||!await request.permit()||!current())return 0
+          return confirmText(textOwner(),m.details,current,appearance())
+        }
         const decision=m.kind==="team_send" ? reviewTurn(m.details) :
           m.kind==="loop" ? confirmLoop(m.details) :
-          m.kind==="send"||m.kind==="api_tool" ? confirmText(textOwner(),m.details,live) : prompt(win,m.kind,m.details,live)
+          m.kind==="api_recheck" ? request?.recheck?.(m.details,()=>live()&&pending===request)??Promise.resolve(0) :
+          m.kind==="send"||m.kind==="api_tool" ? reviewSend() : prompt(win,m.kind,m.details,live)
         decision
           .then(async choice=>{
-            const request=pending
-            if(m.kind==="api_tool"&&(!request?.permit||!pending))choice=0
-            if((m.kind==="send"||m.kind==="api_tool")&&choice===1&&request?.permit&&!await request.permit())choice=0
+            if((m.kind==="send"||m.kind==="api_tool")&&choice===1&&(!request?.permit||!await request.permit()))choice=0
             if(live()&&(m.kind==="team_send"||pending===request))write({challenge:m.challenge,choice})
           })
           .catch(close).finally(()=>{prompting=false})
@@ -178,7 +187,7 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
     const reply=await new Promise<any>((resolve,reject)=>{
       const id=randomUUID()
       const large=method==="text.loop_run"
-      pending={id,resolve,reject,permit,large}
+      pending={id,resolve,reject,permit,large,recheck:projectionRecheck(method,id,params,permit)}
       timer=setTimeout(close,large?850_000:300_000)
       try{write({request_id:id,method,params})}catch{close()}
     })
@@ -232,12 +241,13 @@ async function promptUsage(win:BrowserWindow){
 export function registerPersonal(win:BrowserWindow,handle:Register,studio:WorkspaceSend,appearance:()=>WorkAppearance,projects:ProjectBridge,daemon:DesktopDaemon){
   let lastAsset:number|undefined
   let lastProjectPlan:string|undefined
+  let reflection:Reflection|undefined
   const foreground=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()
   let generation=0, busy=false, channel:ReturnType<typeof attach>|undefined
   let leaseScope:ProjectScope|undefined
   const sameScope=(scope?:ProjectScope)=>leaseScope?.space===scope?.space&&leaseScope?.session===scope?.session
   let loopConsent:ConfirmLoop|undefined
-  const text=textHost(async(owner,method,p)=>{
+  const text=textHost(async(owner,method,p,mode)=>{
     if(!channel?.live())return {error:"ERR_SERVICE_CLOSED"}
     if(busy)return {error:"ERR_PLAN_BUSY"}
     const doc=generation
@@ -250,10 +260,89 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
       if(method.startsWith("custom_")){
         const bound=channel
         const live=()=>doc===generation&&bound.live()&&text.owner()===owner&&owner.isVisible()
-        const result=await customRequest(method,p,bound.rpc,live,projects.planningPermit)
+        const result=await customRequest(method,p,bound.rpc,live,projects.planningPermit,async options=>{
+          try{
+            return await selectTools(options,{
+              live,permit:projects.planningPermit,target:projects.target,tasks:daemon.tasks,
+              privateRoots:[app.getPath("userData"),app.getPath("appData"),app.getPath("sessionData")],
+              scope:async()=>{
+                const scope=await projects.scope()
+                if(!sameScope(scope)||!live())throw "ERR_POLICY_CHANGED"
+                return scope
+              },
+              studio:async<T>(cmd:unknown)=>{
+                if(!await hasContent())throw new SelectionError("当前项目没有知识库。请先确认知识或取消勾选本机知识检索。")
+                return studio<T>(cmd)
+              },
+              pick:async kind=>{
+                if(!live()||!owner.isFocused())throw "ERR_POLICY_CHANGED"
+                const files=kind==="files"
+                const choice=await dialog.showOpenDialog(owner,{
+                  title:files?"选择本次文件 · 最多 8 个，每个限 4 KiB":"选择本次目录 · 仅第一层名称，最多 32 项",
+                  properties:files?["openFile","multiSelections","dontAddToRecent","noResolveAliases"]:
+                    ["openDirectory","dontAddToRecent","noResolveAliases"],
+                  filters:files?[{name:"UTF-8 文本",extensions:textExtensions}]:undefined,
+                })
+                return choice.canceled?null:choice.filePaths
+              },
+              choose:async(message,detail,buttons)=>{
+                if(!live()||!owner.isFocused())throw "ERR_POLICY_CHANGED"
+                const {response}=await dialog.showMessageBox(owner,{type:"question",title:"Centaurus · 本机知识",
+                  message,detail,buttons:["取消",...buttons],defaultId:0,cancelId:0,noLink:true})
+                return live()?response:0
+              },
+            })
+          }catch(e){
+            if(!(e instanceof SelectionError))throw e
+            if(live())await dialog.showMessageBox(owner,{type:"warning",message:"本次选择未生效",detail:e.message,buttons:["知道了"]})
+            throw "ERR_TOOL_SELECTION"
+          }
+        })
         if((method==="custom_history"||method==="custom_send")&&(!sameScope(await projects.scope())||!live()))
           throw "ERR_POLICY_CHANGED"
         return result
+      }
+      if(mode==="reflect"&&(method==="history"||method==="review"||method==="stop"||method==="status")){
+        const bound=channel
+        const read=async()=>{
+          const history=await bound.rpc("text.history")
+          if(!leaseScope||!sameScope(await projects.scope())||doc!==generation||!bound.live()||text.owner()!==owner)
+            throw "ERR_SCOPE_INVALID"
+          return history.items.filter((item:{team?:unknown;text:string})=>!item.team&&isReflection(item.text))
+        }
+        if(method==="history")return {items:await read()}
+        const known=async(id:string)=>(await read()).some((item:{id:string})=>item.id===id)
+        if(method!=="status"&&!await known((p as {id:string}).id))throw "ERR_SCOPE_INVALID"
+        const state=await bound.rpc("text."+method,p)
+        if(state.next||state.run&&!await known(state.run.id))throw "ERR_SCOPE_INVALID"
+        return state
+      }
+      if(method==="adoptReflection"){
+        const bound=channel
+        const live=()=>doc===generation&&bound.live()&&text.owner()===owner&&owner.isVisible()&&!!leaseScope
+        const read=async()=>{
+          if(!live()||!sameScope(await projects.scope()))throw "ERR_SCOPE_INVALID"
+          const history=await bound.rpc("text.history")
+          const rows=history.items.filter((row:{id:string})=>row.id===(p as {id:string}).id)
+          const row=rows[0]
+          if(!live()||rows.length!==1||row.team||row.status!=="completed"||row.outcome!=="accepted"||
+            !isReflection(row.text)||!parseReflection(row.answer))throw "ERR_SCOPE_INVALID"
+          return row
+        }
+        const before=await read()
+        const proposal=parseReflection(before.answer)!
+        const until=performance.now()+120000
+        const {response}=await dialog.showMessageBox(owner,{title:"Centaurus · 复盘建议",
+          message:"将这些建议带回当前会话的「记忆与技能」？",
+          detail:[proposal.cause,proposal.preference,...proposal.checks.map(k=>checkLabels[k]),
+            "仅作待选建议。不会直接修改偏好、发布技能或授权后续发送。"].join("\n\n"),
+          buttons:["取消","带回建议"],defaultId:0,cancelId:0,noLink:true})
+        if(response!==1||performance.now()>=until||!live())return {cancelled:true}
+        const after=await read()
+        if(before.answer!==after.answer||before.text!==after.text||!sameScope(await projects.scope())||!live())
+          throw "ERR_POLICY_CHANGED"
+        reflection=proposal
+        return {saved:true}
       }
       if(method==="saveProject"){
         const bound=channel
@@ -327,7 +416,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
   win.once("closed",reset)
-  app.once("before-quit",reset)
+  app.once("will-quit",reset)
   // Only an explicit choice of surface can come from the workspace.
   // This handler never takes a goal, history id, attachment, or approval.
   async function connected(doc:number,planScope?:ProjectScope){
@@ -338,7 +427,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
       const binary=await packageBinary()
       if(doc!==generation)throw stopped
       leaseScope=scope
-      channel=attach(win,binary,()=>doc===generation,text.owner,d=>loopConsent?.(d)??Promise.resolve(0),daemon)
+      channel=attach(win,binary,()=>doc===generation,text.owner,d=>loopConsent?.(d)??Promise.resolve(0),daemon,appearance)
       const opening=channel
       try{await opening.open(scope)}catch(e){opening.close();throw e}
     }
@@ -373,13 +462,14 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     }
   })
   handle("personal-work-open",async (mode:unknown):Promise<WorkExit>=>{
-    if((mode!=="work"&&mode!=="history"&&mode!=="project"&&mode!=="custom")||busy||text.owner()||!win.isFocused()||!win.isEnabled())
+    if((mode!=="work"&&mode!=="history"&&mode!=="project"&&mode!=="custom"&&mode!=="reflect")||busy||text.owner()||!win.isFocused()||!win.isEnabled())
       return {status:"unavailable"}
     const doc=generation
     let opening=false
     busy=true
     try{
       const bound=await connected(doc)
+      if(mode==="reflect"&&!leaseScope)return {status:"unavailable"}
       if(mode==="custom"){
         if(!bound.live()||!win.isFocused()||!win.isEnabled())return {status:"unavailable"}
         opening=true
@@ -393,10 +483,15 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
         return {status:"setup"}
       lastAsset=undefined
       lastProjectPlan=undefined
+      reflection=undefined
       busy=false
       opening=true
       const opened=await text.open(win,mode,appearance())
       if(doc!==generation||!opened)return {status:"unavailable"}
+      if(mode==="reflect"){
+        if(!sameScope(await projects.scope())||doc!==generation||!bound.live())return {status:"unavailable"}
+        return {status:"closed",reflection}
+      }
       if(lastProjectPlan)return {status:"closed",projectPlan:lastProjectPlan}
       return {status:"closed",asset:lastAsset}
     }catch{
@@ -404,6 +499,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     }finally{
       if(doc===generation){
         if(opening){
+          reflection=undefined
           // Saved copies carry no tool grant into the workspace.
           generation++
           channel?.close()
@@ -427,4 +523,5 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
       return failure(safe(e))
     }finally{if(doc===generation)busy=false}
   })
+  return {syncAppearance:(look:WorkAppearance)=>text.syncAppearance(look)}
 }

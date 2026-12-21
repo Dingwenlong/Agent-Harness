@@ -1,6 +1,6 @@
 //! One private, short-lived control channel per trusted desktop document.
 //! The workspace FIFO has no operation that can reach this module.
-mod channel;
+pub(crate) mod channel;
 mod leases;
 mod ledger;
 mod loop_host;
@@ -10,7 +10,6 @@ mod provider_prompt;
 mod provider_wire;
 mod providers;
 mod store;
-#[allow(dead_code)] // Frozen P0-A submissions stay internal.
 mod tasks;
 mod team;
 mod text;
@@ -106,6 +105,7 @@ impl Request {
 
 type Inbox = mpsc::Receiver<Vec<u8>>;
 struct Native<'a> {
+    output: crate::desktop::Output,
     lease: &'a str,
     live: Arc<AtomicBool>,
     rx: &'a Inbox,
@@ -117,7 +117,7 @@ impl Native<'_> {
         if !self.live.load(Ordering::Acquire) {
             return Err(CANCEL);
         }
-        crate::desktop::reply("personal", self.lease, v)
+        self.output.reply("personal", self.lease, v)
     }
     // Only the authenticated Electron main process handles this private frame.
     // All choices including saved accounts and model rows are daemon-originated.
@@ -419,6 +419,7 @@ fn handle(s: &mut Store, f: &mut Option<Flow>, ui: &mut Native, r: &Request) -> 
 }
 fn serve(
     peer: channel::Peer,
+    output: crate::desktop::Output,
     lease: &str,
     live: Arc<AtomicBool>,
     rx: Inbox,
@@ -426,6 +427,7 @@ fn serve(
     store: &mut Option<Store>,
 ) -> Result<()> {
     let mut ui = Native {
+        output,
         peer,
         lease,
         live,
@@ -464,6 +466,14 @@ fn serve(
                 }
             }
         };
+        // A closed document may have had requests buffered in the channel.
+        // None of those requests inherits the already-running loop's grant.
+        if !ui.live.load(Ordering::Acquire) {
+            if let Some(s) = store.as_mut() {
+                work.disconnect(s)?;
+            }
+            return Ok(());
+        }
         let result = if request.method == "profile.personal.open" {
             (|| {
                 if opened {

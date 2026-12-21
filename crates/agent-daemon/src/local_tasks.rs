@@ -1,4 +1,6 @@
-//! Private task_space_v1 pipe. No Studio, model, filesystem or credential commands.
+//! Private task_space_v1 pipe. The native picker guard returns identity only.
+#[cfg(windows)]
+mod selection;
 use agent_proto::local_tasks::{hex, Draft, PlanCopy, Result, Source};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -13,6 +15,9 @@ const INVALID: &str = "ERR_INVALID_REQUEST";
 #[derive(Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
 enum Request {
+    #[cfg(windows)]
+    #[serde(rename = "profile.prepare")]
+    Prepare {},
     #[serde(rename = "task_space_v1")]
     Open { owner: String, create: bool },
     #[serde(rename = "space.list")]
@@ -44,6 +49,15 @@ enum Request {
     },
     #[serde(rename = "task.files")]
     Files {},
+    #[cfg(windows)]
+    #[serde(rename = "selection.guard")]
+    Guard {
+        space: Option<String>,
+        session: Option<String>,
+        permit: String,
+        files: Vec<String>,
+        directory: Option<String>,
+    },
     #[serde(rename = "context.command")]
     Context { input: Value },
     #[serde(rename = "session.learning")]
@@ -133,6 +147,14 @@ fn valid(d: &Draft) -> bool {
 
 fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
     use Request::*;
+    #[cfg(windows)]
+    if let Prepare {} = r {
+        if !path.ends_with("project-tasks/tasks.sqlite3") || !path.is_absolute() {
+            return Err(INVALID);
+        }
+        crate::personal::vault::prepare_tasks(path.parent().ok_or(INVALID)?)?;
+        return Ok(json!({"ready":true}));
+    }
     if let Open { owner, create } = r {
         if db.is_some() || !hex(&owner, 32) {
             return Err(INVALID);
@@ -147,6 +169,8 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
     }
     let db = db.as_mut().ok_or("ERR_SCOPE_INVALID")?;
     match r {
+        #[cfg(windows)]
+        Prepare {} => Err(INVALID),
         List {} => db.list(),
         TaskPage { after } => db.list_page(after, true),
         Sessions {
@@ -163,6 +187,22 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
             archived,
         } => db.archive(&space, &id, generation, archived),
         Files {} => db.files(),
+        #[cfg(windows)]
+        Guard {
+            space,
+            session,
+            permit,
+            files,
+            directory,
+        } => {
+            if !hex(&permit, 64)
+                || db.planning_permit_for(space.as_deref(), session.as_deref())? != permit
+            {
+                return Err("ERR_POLICY_CHANGED");
+            }
+            let root = path.parent().and_then(Path::parent).ok_or(INVALID)?;
+            selection::guard(root, &files, directory.as_deref())
+        }
         Context { input } => db.context(input),
         Learning {
             space,

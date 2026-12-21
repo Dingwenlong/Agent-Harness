@@ -110,6 +110,12 @@ pub fn grant(
     if permit(&tx, owner, space, id)? != expected {
         return Err(STALE);
     }
+    if allowed(&tx, owner, space, id, expected)? {
+        return Ok(());
+    }
+    // Regranting the same project does not re-authorize an old preference
+    // or skill projection. The grant and the revocation are one transaction.
+    memory::reset_grants(&tx, owner, space, id)?;
     tx.execute(
         "UPDATE spaces SET privacy_mode='sync_to_platform' WHERE owner_id=? AND space_id=?",
         [owner, space],
@@ -126,7 +132,12 @@ pub fn grant(
         owner,
         space,
         None,
-        &format!("model.access.{expected}"),
+        &format!(
+            "model.access.{expected}.{}",
+            tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r
+                .get::<_, String>(0))
+                .map_err(db_error)?
+        ),
         json!({"session_id":id}),
     )?;
     tx.commit().map_err(db_error)

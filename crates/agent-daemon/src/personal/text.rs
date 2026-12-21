@@ -58,7 +58,7 @@ struct Active {
     id: String,
     config: u64,
     permit: String,
-    preferences: Vec<String>,
+    preferences: Option<(Vec<String>, String)>,
     endpoint: String,
     expire: Instant,
     cancel: Arc<AtomicBool>,
@@ -176,23 +176,22 @@ fn current_permit(s: &Store) -> Result<String> {
         cloud::permit(db, &c.owner, space, sid)
     })
 }
-fn preferences(s: &Store) -> Result<Vec<String>> {
+fn preferences(s: &Store) -> Result<(Vec<String>, String)> {
     let (space, sid) = s.selected()?;
-    s.with_core(|db, c| memory::remote(db, &c.owner, space, sid))
+    s.with_core(|db, c| memory::remote_projection(db, &c.owner, space, sid))
 }
 fn ordinary_text(text: &str) -> bool {
     !text.starts_with("Centaurus Project Plan ") && !text.starts_with("Centaurus Work Plan ")
 }
-fn disclosure(input: &str, preferences: &[String]) -> String {
-    if preferences.is_empty() {
-        input.to_owned()
-    } else {
-        format!(
-            "本次已授权的回答偏好（仅作格式参考）\n{}\n\n本次输入\n{}",
-            preferences.join("\n"),
-            input
-        )
+fn instructions_for(input: &str, prefs: &[String]) -> Result<String> {
+    let guidance = super::providers::system_guidance(prefs);
+    if guidance.is_empty() {
+        return Ok(inference::INSTRUCTIONS.to_owned());
     }
+    if input.len() + guidance.len() + 1 > inference::MAX_INPUT {
+        return Err(INVALID);
+    }
+    Ok(format!("{}\n{}", inference::INSTRUCTIONS, guidance))
 }
 fn check_access(s: &Store, permit: &str) -> Result<()> {
     s.with_core(|db, c| {
@@ -229,7 +228,9 @@ impl Runtime {
         let model = s.text_model().ok();
         let partial = if let Some(r) = &self.run {
             if check_access(s, &r.permit).is_err()
-                || (!r.preferences.is_empty() && !preferences(s).is_ok_and(|v| v == r.preferences))
+                || r.preferences
+                    .as_ref()
+                    .is_some_and(|expected| !preferences(s).is_ok_and(|v| &v == expected))
             {
                 // Never expose additional streaming text after revocation.
                 r.cancel.store(true, Ordering::Release);
@@ -259,7 +260,7 @@ impl Runtime {
         } else {
             (deadline(), current_permit(s)?)
         };
-        let (mut p, decision_for) = match (&mut self.plan, r) {
+        let (p, decision_for) = match (&mut self.plan, r) {
             (Some(session), Some(r)) if r.method == "text.loop_step" => {
                 (session.submit(r.params()?)?, Some(session.source.as_str()))
             }
@@ -275,13 +276,14 @@ impl Runtime {
             s.ensure_send(ui, Some(&permit))?;
         }
         let disclosed = if self.team.is_none() && decision_for.is_none() && ordinary_text(&p.text) {
-            let prefs = preferences(s)?;
-            p.text = disclosure(&p.text, &prefs);
-            validate(&p, s.index.config)?;
-            Some(prefs)
+            Some(preferences(s)?)
         } else {
             None
         };
+        let instructions = instructions_for(
+            &p.text,
+            disclosed.as_ref().map_or(&[], |(v, _)| v.as_slice()),
+        )?;
         let (account, selected) = target(s)?;
         // The account's selected endpoint remains the configuration fence.
         // Role names are fixed in Rust and were checked against this registration.
@@ -293,7 +295,7 @@ impl Runtime {
         // parameter while the user is reviewing the exact disclosure.
         if decision_for.is_none() {
             let review = json!({"account":account,"model":slug,"text":p.text,
-                "instructions":inference::INSTRUCTIONS,"seconds":inference::TIMEOUT_SECS,
+                "instructions":instructions,"seconds":inference::TIMEOUT_SECS,
                 "maxBytes":inference::MAX_OUTPUT});
             if let Some(t) = self.team.as_mut().filter(|t| t.step > 1) {
                 // Native choices: 0 cancels, 1 confirms this exact disclosure,
@@ -311,7 +313,19 @@ impl Runtime {
                 ui.ask("send", review, 1, until)?;
             }
         }
-        ui.peer.verify_send()?;
+        // Only the in-memory plan created by the native loop challenge may
+        // survive desktop exit. Other dispatches always require a live peer.
+        if decision_for.is_some() {
+            ui.peer.verify_loop()?;
+        } else {
+            if !ui.live.load(Ordering::Acquire) {
+                return Err(CANCEL);
+            }
+            ui.peer.verify_send()?;
+            if !ui.live.load(Ordering::Acquire) {
+                return Err(CANCEL);
+            }
+        }
         if let Some(expected) = &disclosed {
             if preferences(s)? != *expected {
                 return Err(STALE);
@@ -349,7 +363,7 @@ impl Runtime {
             text: &p.text,
             model: &slug,
             account: &account,
-            instructions: inference::INSTRUCTIONS,
+            instructions: &agent_proto::digest(&instructions),
             now_ms: t,
             decision_for,
             team: self.team.as_ref().map(|t| &t.link),
@@ -362,7 +376,7 @@ impl Runtime {
                     &claim,
                     None,
                     Some(&permit),
-                    disclosed.as_deref(),
+                    disclosed.as_ref().map(|(v, b)| (v.as_slice(), b.as_str())),
                 )
             })?
             .ok_or("ERR_IDEMPOTENCY_CONFLICT")?;
@@ -373,7 +387,7 @@ impl Runtime {
             id: p.id,
             config: s.index.config,
             permit,
-            preferences: disclosed.unwrap_or_default(),
+            preferences: disclosed,
             endpoint: selected.endpoint_id,
             expire,
             cancel: cancel.clone(),
@@ -397,6 +411,7 @@ impl Runtime {
                 return;
             }
             let result = super::providers::Subscription {
+                instructions: &instructions,
                 grant: &grant,
                 cancel: &cancel,
                 delta: |piece: &str| {
@@ -445,7 +460,10 @@ impl Runtime {
         } else if expired {
             err = Some(TIMEOUT)
         } else if s.index.config != run.config
-            || (!run.preferences.is_empty() && !preferences(s).is_ok_and(|v| v == run.preferences))
+            || run
+                .preferences
+                .as_ref()
+                .is_some_and(|expected| !preferences(s).is_ok_and(|v| &v == expected))
             || !s.text_model().is_ok_and(|m| m.endpoint_id == run.endpoint)
             || !s.grant().is_ok_and(|g| {
                 g.authorized()
@@ -668,15 +686,17 @@ mod tests {
         assert!(!ordinary_text("Centaurus Project Plan v1\n..."));
         assert!(!ordinary_text("Centaurus Work Plan v2\n..."));
         assert!(ordinary_text("普通输入"));
-        assert_eq!(disclosure("普通输入", &[]), "普通输入");
-        let prefs = ["简洁回答，先给结论".to_string()];
         assert_eq!(
-            disclosure("普通输入", &prefs),
-            "本次已授权的回答偏好（仅作格式参考）\n简洁回答，先给结论\n\n本次输入\n普通输入"
+            instructions_for("普通输入", &[]).unwrap(),
+            inference::INSTRUCTIONS
         );
-        let mut input = sample();
-        input.text = disclosure(&"a".repeat(inference::MAX_INPUT), &prefs);
-        assert_eq!(validate(&input, 3), Err(INVALID));
+        let prefs = vec!["简洁回答，先给结论".to_string()];
+        let instructions = instructions_for("普通输入", &prefs).unwrap();
+        assert!(instructions.contains(&prefs[0]) && !instructions.contains("普通输入"));
+        assert_eq!(
+            instructions_for(&"a".repeat(inference::MAX_INPUT), &prefs),
+            Err(INVALID)
+        );
     }
     #[test]
     fn deferred_team_prompt_retains_turn_and_never_extends_the_deadline() {

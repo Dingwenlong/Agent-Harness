@@ -282,13 +282,14 @@ fn independent_chatgpt_reviews_are_local_and_undo_invalidates_an_open_disclosure
         let task = id().unwrap();
         store
             .with_core(|db, c| {
+                let stamp = memory::remote_binding(db, OWNER, space, sid)?;
                 assert!(ledger::dispatch_checked(
                     db,
                     c,
                     &claim(&task),
                     None,
                     Some(&permit),
-                    Some(&[])
+                    Some((&[], &stamp))
                 )?
                 .is_some());
                 assert!(ledger::finish_bound(
@@ -342,7 +343,7 @@ fn independent_chatgpt_reviews_are_local_and_undo_invalidates_an_open_disclosure
         "remote":true,"revision":state["revision"]}),
     )
     .unwrap();
-    let preferences = memory::remote(&other, OWNER, space, sid).unwrap();
+    let (preferences, stamp) = memory::remote_projection(&other, OWNER, space, sid).unwrap();
     assert_eq!(preferences.len(), 1);
     let request = id().unwrap();
     let disclosed = format!("{}\nuser input", preferences[0]);
@@ -361,10 +362,15 @@ fn independent_chatgpt_reviews_are_local_and_undo_invalidates_an_open_disclosure
     .unwrap();
     store
         .with_core(|db, c| {
-            assert!(
-                ledger::dispatch_checked(db, c, &q, None, Some(&permit), Some(&preferences))
-                    .is_err()
-            );
+            assert!(ledger::dispatch_checked(
+                db,
+                c,
+                &q,
+                None,
+                Some(&permit),
+                Some((&preferences, &stamp))
+            )
+            .is_err());
             assert_eq!(
                 db.query_row(
                     "SELECT count(*) FROM tasks WHERE task_id=?",
@@ -398,7 +404,8 @@ fn multi_round_charges_one_shot_tool_grants_and_abandoned_turns_share_one_root()
         for root in [&task,&abandoned]{
             let request=ledger::Claim{account:"DeepSeek",instructions:crate::personal::provider_wire::endpoint("DeepSeek").unwrap(),..claim(root)};
             assert!(ledger::dispatch(db,c,&request,Some(&permit))?.is_some());
-            let run=Run{owner:OWNER,space,session:sid,task:root,permit:&permit,preferences:&[]};
+            let run=Run{owner:OWNER,space,session:sid,task:root,permit:&permit,preferences:&[],
+                preference_digest:&agent_storage::local_tasks::store::memory::remote_binding(db,OWNER,space,sid)?};
             assert!(run.claim(db,2,&digest(&"out-of-order"),1001).is_err());
             for n in 1..=2{
                 let hash=digest(&(root,n));
@@ -445,4 +452,66 @@ fn multi_round_charges_one_shot_tool_grants_and_abandoned_turns_share_one_root()
         assert_eq!(states,("interrupted".into(),"cancelled".into(),"invalidated".into()));
         Ok(())
     }).unwrap();
+}
+
+#[test]
+fn api_batch_receipts_do_not_authorize_data_or_replay_preference_grants() {
+    use agent_proto::digest;
+    use agent_storage::local_tasks::store::{
+        calls::{Approval, Run},
+        memory,
+    };
+    use serde_json::json;
+    let p = Profile::new();
+    let project = ProjectDb::new();
+    let local = project.local(true);
+    let s = project.bind(&p).unwrap();
+    let (space, sid) = s.selected().unwrap();
+    let task = id().unwrap();
+    s.with_core(|db,c|{
+        let permit=cloud::permit(db,OWNER,space,sid)?;
+        cloud::grant(db,OWNER,space,sid,&permit)?;
+        let request=ledger::Claim{account:"Claude",instructions:crate::personal::provider_wire::endpoint("Claude").unwrap(),..claim(&task)};
+        assert!(ledger::dispatch(db,c,&request,Some(&permit))?.is_some());
+        let binding=memory::remote_binding(db,OWNER,space,sid)?;
+        let run=Run{owner:OWNER,space,session:sid,task:&task,permit:&permit,
+            preference_digest:&binding,preferences:&[]};
+        let stale=Run{preference_digest:&"d".repeat(64),..run};
+        assert!(stale.claim(db,1,&digest(&"stale"),1001).is_err());
+        let proof=digest(&"projection");
+        let batch=||Approval::Batch{projection:&proof};
+        let get=json!({"name":"file_excerpt","id":"fragment","arguments":{"index":1,"start":0,"length":12}});
+        let out=json!({"text":"do-not-store"});
+        let read=||Approval::Ask{projection:&proof,result:Some(&out)};
+        for n in 1..=3 {
+            run.claim(db,n,&digest(&n),1001)?;
+            run.returned(db,n,"tool",&json!({"total":7}))?;
+            assert!(run.authorize(db,n,&get,&id()?,1002,batch()).is_err());
+            if n==1 {
+                let tool=json!({"name":"calculate","id":"sum","arguments":{"operation":"sum","values":[3,4]}});
+                let ch=run.authorize(db,n,&tool,&id()?,1002,batch())?;
+                assert!(stale.decide(db,&ch,true,1003).is_err());
+                run.decide(db,&ch,true,1003)?;
+                assert!(run.decide(db,&ch,true,1003).is_err());
+                run.complete(db,ch,&json!({"value":"7"}),1005)?;
+            } else if n==2 {
+                let ch=run.authorize(db,n,&get,&id()?,1002,read())?;
+                run.decide(db,&ch,true,1003)?;
+                run.complete(db,ch,&out,1005)?;
+            } else {
+                let mut next=get.clone();
+                next["id"]=json!("second-read");
+                let ch=run.authorize(db,n,&next,&id()?,1002,read())?;
+                run.decide(db,&ch,true,1003)?;
+                assert!(run.complete(db,ch,&json!({"text":"changed"}),1005).is_err());
+                assert!(run.claim(db,4,&digest(&4),1006).is_err());
+            }
+        }
+        let requests:String=db.query_row("SELECT group_concat(request_json||COALESCE(result_json,'')) FROM tool_journal WHERE task_id=?",
+            [&task],|r|r.get(0)).unwrap();
+        assert!(requests.contains("native_ask")&&requests.contains("batch_allow"));
+        assert!(requests.contains(&proof)&&!requests.contains("do-not-store"));
+        Ok(())
+    }).unwrap();
+    drop(local);
 }

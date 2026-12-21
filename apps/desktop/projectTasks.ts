@@ -63,14 +63,14 @@ export function taskStatus(t:TaskRow){
 export type PlanRow = TaskRef & {
   session:string
   goal:string; answer:string; action:LocalAction; title:string; hash:string
-  delivered:boolean; blocked?:boolean
+  delivered:boolean; blocked?:boolean; background?:boolean
   interruption?:"cancelled"|"failed"|"declined"|"interrupted"; lastTool?:ProjectTool
 }
 export const projectTools = {
   inspect:"核对输入", measure:"统计规模", dedupe:"合并重复内容", prepare:"生成成果", verify:"核验覆盖范围",
 }
 export type ProjectTool = keyof typeof projectTools
-export type ToolFact = {action:ProjectTool; count:number; extra:number}
+export type ToolFact = {action:ProjectTool; count:number; extra:number; index?:number}
 export type LoopProgress = {
   stage:"authorizing"|"planning"|"executing"|"paused"|"saving"|"stopping"
   facts:ToolFact[]; tool?:ProjectTool

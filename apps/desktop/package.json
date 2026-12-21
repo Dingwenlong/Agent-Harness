@@ -6,6 +6,8 @@
   "main": "dist/main.cjs",
   "scripts": {
     "build": "tsc --noEmit && node build.mjs",
+    "prestart": "node verify-build.mjs",
+    "pretest": "node test/verify-build.mjs && node verify-build.mjs && node test/toolSelection.mjs && node test/markdown.mjs",
     "start": "electron .",
     "test": "node test/daemon.mjs && node test/documents.mjs && node test/searchIndex.mjs && node test/symbols.mjs && node test/indexWorker.mjs && node test/compileProject.mjs && node test/verify.mjs && node test/workspace.mjs && node test/modes.mjs && node test/plugins.mjs && node test/progress.mjs && node test/indexIdle.mjs && node test/portable.mjs && node test/folders.mjs && node test/knowledge.mjs && node test/centaurus.mjs && node test/text.mjs && node test/workSurface.mjs && node test/personalSurface.mjs && node test/providers.mjs && node test/workCopy.mjs && node test/projectTasks.mjs && node test/projectKnowledge.mjs && node test/projectPlan.mjs && node test/projectPlanFlow.mjs && node test/projectRouting.mjs && node test/outcomes.mjs && node test/projections.mjs && node test/projectTransition.mjs && node test/learning.mjs",
     "test:legacy": "node test/legacySuite.mjs",

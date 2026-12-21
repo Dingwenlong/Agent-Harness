@@ -123,9 +123,9 @@ flowchart LR
   P -->|"固定 HTTPS 端点"| R["获准模型服务"]
 ```
 
-- [桌面主进程](../../apps/desktop/electron/daemon.ts)与[守护进程](../../crates/agent-daemon/src/desktop.rs)分别执行单实例和配置目录排他检查。`tasks`、`personal`、`studio` 在同一标准输入输出连接上按通道和请求标识复用。私有模型请求还绑定可信宿主与当前文档租约。旧命令行入口用于兼容与验证。
+- [桌面主进程](../../apps/desktop/electron/daemon.ts)与[守护进程](../../crates/agent-daemon/src/desktop.rs)分别执行单实例和配置目录排他检查。`tasks`、`personal`、`studio` 按通道和请求标识复用。开发环境使用标准输入输出，Windows 试用包使用按用户和登录会话隔离的本机命名管道。私有模型请求还绑定可信宿主与当前文档租约。旧命令行入口用于兼容与验证。
 - [Kernel](../../crates/agent-kernel/src/orchestration.rs)推进步骤，校验出站投影、期限、暂停与停止。daemon 负责装配、受保护凭据、模型协议和宿主回调，存储层维护持久事实与迁移。Rust 版本来自 Cargo 包元数据，构建无需读取桌面包配置。
-- 已批准的 ChatGPT 项目多步循环可在关闭窗口后继续，用户可从托盘恢复窗口。原生宿主和管道保持存活。真正退出应用或管道中断终止会话租约。重启按动作日志和回执核对，禁止将未知结果当成未执行。其他待确认操作不能借后台模式取得许可。
+- 只有单独授权的 ChatGPT 项目多步循环能在 Electron 退出后继续。Windows 试用包可选择继续或停止再退出。意外断线撤销文档租约，保留已授权且未过期的项目循环。重新打开应用时经一次性握手、进程和配置目录验证后接管。daemon 崩溃后按动作日志和回执核对，结果未知不重发。
 
 ### 5.1 先交付个人模型
 
@@ -135,9 +135,9 @@ flowchart LR
 |---|---|
 | ChatGPT 套餐 | 合资格用户分别完成账号连接和用量授权。可单独选模，或由 Astra 规划与复核、Sol 执行与返工，最终采纳权归用户。项目计划另行授权多步执行，最多追加 6 次请求、限时 10 分钟，只发送已披露的目标、指令、操作与步骤统计，不发送文件名、路径、正文或成果原文 |
 | Claude、Gemini、DeepSeek | 各自独立 API Key，Windows 由 Rust 原生输入和 DPAPI 托管。Electron 不接收明文密钥、不直接调用厂商。使用[固定 HTTPS 端点和流式协议](../../crates/agent-daemon/src/personal/provider_wire.rs)。Claude 使用 Messages，Gemini 使用 OpenAI 兼容接口，DeepSeek 使用 Chat Completions |
-| [带参工具循环](../../crates/agent-kernel/src/tool_calling.rs) | 三家 API Key 通道支持整数计算、文本统计和按相同字符串分组（`group_items`）。只计算调用提供的参数，无文件或网络句柄。每轮至多一个完整调用，逐次审批，最多 6 次模型请求，末轮只收最终回答。中断、截断、重复或非法调用均不能触发新动作 |
+| [带参工具循环](../../crates/agent-kernel/src/tool_calling.rs) | 与 ChatGPT 项目规划共用步号、在途、授权、重复调用与时限检查。API Key 通道通过原生函数调用执行计算、统计、分组与工具发现，可经单次确认允许这四项。文件片段、目录和项目知识只读本次选择，每个调用另行审批。知识匹配仅在本机展示。最多 6 轮，末轮只收最终回答 |
 
-**会话记忆。** [MemoryPort](../../crates/agent-storage/src/local_tasks/store/memory.rs)在本机处理简洁度与格式偏好。默认 `hybrid` 根据变化更新，`deep_dialectic` 额外复核正反证据。多个独立根任务提供足够支持才可生成 `inferred_ref`，不能覆盖 `explicit_default`。负反馈、撤回和长期闲置可导致降权或暂停。撤销后禁止自动恢复，手动恢复不恢复外发许可。下一轮按会话、授权和修订重算上下文，缓存只用于识别变化。摘要、推断与技能正文留在本机。仅用户显式授权且发送前复核的明确偏好可随普通文本发送。
+**会话记忆。** [MemoryPort](../../crates/agent-storage/src/local_tasks/store/memory.rs)在本机处理简洁度与格式偏好。默认 `hybrid` 根据变化更新，`deep_dialectic` 额外复核正反证据。多个独立根任务提供足够支持才可生成 `inferred_ref`，不能覆盖 `explicit_default`。负反馈、撤回和长期闲置可导致降权或暂停。撤销后禁止自动恢复，手动恢复不恢复外发许可。下一轮按会话、授权和修订重算上下文，缓存只用于识别变化。摘要、推断与技能正文留在本机。用户可直接编写本机自然语言偏好，或在两次独立验收中纠正相同要求。只有单独授权并在发送前复核的明确偏好及另写的脱敏提示可加入普通文本的系统指令。
 
 **技能提炼。** [`/learn`](../../crates/agent-storage/src/local_tasks/store/learn.rs)从同会话已验收且仍有效的轨迹提炼操作步骤。`skills/drafts/` 保存候选，用户核对冻结内容和摘要后一次性批准。发布到 `skills/<slug>/archive/v<N>/SKILL.md` 的只读版本，保留旧版。检索限项目，加载限会话，按版本、摘要和来源重新核权。`scripts/` 保持关闭。审批、任务原文和模型回答不随技能传播。
 

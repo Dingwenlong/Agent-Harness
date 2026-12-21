@@ -1,7 +1,7 @@
 // Exercise the main-process confirmation boundary and the real Studio / CTSK
 // ledgers. Only native confirmation clicks are simulated. No model is needed.
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
@@ -31,7 +31,7 @@ async function session(run, directory = profile) {
       app.prompts = []
       dialog.showMessageBox = async (win, opts) => {
         if (win !== owner || opts.defaultId !== 0 || opts.cancelId !== 0 || opts.buttons?.[0] !== "取消" ||
-          !["确认关联","确认执行","验收通过","保存规则"].includes(opts.buttons[1])) throw Error("unexpected confirmation")
+          !["确认关联","确认执行","验收通过","保存规则","创建项目"].includes(opts.buttons[1])) throw Error("unexpected confirmation")
         app.prompts.push({ title: opts.title, detail: opts.detail, action: opts.buttons[1] })
         return { response: 1 }
       }
@@ -64,7 +64,7 @@ async function session(run, directory = profile) {
       await picker.locator(".pc-option").filter({hasText:text}).first().click()
       await picker.waitFor({state:"detached"})
     }
-    await run({page,projects,studio,click,input,prompts,card,open,add})
+    await run({app,page,projects,studio,click,input,prompts,card,open,add})
     assert.deepEqual(errors,[])
   } finally {
     await app.close()
@@ -137,7 +137,7 @@ async function posters() {
 
 try {
   let taskId, originalHash
-  await session(async ({page,projects,studio,click,input,prompts,card,open,add}) => {
+  await session(async ({app,page,projects,studio,click,input,prompts,card,open,add}) => {
     assert.equal((await projects()).tasks.length,0)
     await click("选择画布")
     await click("启用画布")
@@ -208,13 +208,37 @@ try {
     await version.getByRole("button",{name:"关闭"}).click()
     await card("session").getByRole("button",{name:"移除引用"}).click()
     await card("session").waitFor({state:"detached"})
+    // A task projection leaves Studio without changing the native window.
+    // Revoke the real in-memory index immediately, not at its idle deadline.
+    const source=join(profile,"example-index")
+    await mkdir(source)
+    await writeFile(join(source,"example.ts"),"export const count = 1")
+    await app.evaluate(({dialog},dir)=>{
+      dialog.showOpenDialog=async (_win,opts)=>{
+        if(opts.buttonLabel!=="允许只读索引")throw Error("unexpected picker")
+        return {canceled:false,filePaths:[dir]}
+      }
+    },source)
+    await page.evaluate(()=>{
+      window.closedIndexes=[]
+      window.stopTracking=window.harness.onIndexClosed(id=>window.closedIndexes.push(id))
+    })
+    await click("项目目录")
+    await click("选择项目目录")
+    await page.locator(".index-meta").filter({hasText:"已索引 1 份"}).waitFor()
+    await click("关闭项目工作区")
+    assert.deepEqual(await page.evaluate(()=>window.closedIndexes),[])
     await card("task").locator(".pc-open").click()
+    await page.locator(".project-detail").waitFor()
+    const closed=await page.evaluate(()=>{window.stopTracking();return window.closedIndexes})
+    assert.equal(closed.length,1)
+    await assert.rejects(page.evaluate(id=>window.harness.indexSearch(id,"count"),closed[0]),/失效/)
     await click("验收通过")
     await page.locator(".project-outcome").filter({hasText:"已验收"}).waitFor()
     assert.deepEqual((await prompts()).map(c=>c.action),["确认关联","确认执行","验收通过"])
   })
 
-  await session(async ({page,projects,studio,card,open,prompts}) => {
+  await session(async ({page,projects,studio,card,open,prompts,click}) => {
     for (const board of boards) {
       await open(board)
       for (const type of ["task","artifact"]) {
@@ -244,6 +268,32 @@ try {
     },{space:home,board:snapshot.boards[0].id,revision:snapshot.boards[0].revision})
     assert.deepEqual(denied,["sources","select"])
     assert.deepEqual(await prompts(),[])
+
+    // A blank thread in a different project must bind before the model view
+    // tries to open. This disposable profile cannot open a real model channel.
+    await click("添加项目")
+    await page.getByLabel("项目名称",{exact:true}).fill("工作区边界")
+    await click("创建项目")
+    await page.locator(".project-current").filter({hasText:"工作区边界"}).waitFor()
+    const other=(await projects()).spaces.find(p=>p.name==="工作区边界")
+    assert.ok(other&&other.id!==home)
+    const sessions=()=>page.evaluate(id=>window.harness.projects.sessions(id,false),other.id)
+    const before=(await sessions()).entries
+    await open(boards[0])
+    const editor=page.getByLabel("画布任务目标",{exact:true})
+    const draft="此草稿只应保留在画布上"
+    await editor.fill(draft)
+    await click("预览任务")
+    await page.getByText("请先切换到个人项目，再从画布发起任务。",{exact:true}).waitFor()
+    assert.equal(await editor.inputValue(),draft)
+    assert.deepEqual((await sessions()).entries,before)
+    await click("设置")
+    await click("管理自定义模型")
+    await page.getByText("请在 Windows 个人试用包中打开自定义模型。",{exact:true}).waitFor()
+    assert.equal((await sessions()).entries.length,before.length+1)
+    await click("返回")
+    assert.equal(await editor.inputValue(),draft)
+    assert.equal((await projects()).tasks.length,1)
   })
   console.log("One selected version, one task, one decision across three boards, no legacy jobs or replay")
   await posters()

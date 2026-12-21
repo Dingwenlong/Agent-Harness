@@ -131,6 +131,104 @@ fn denies_prompt_injection_early_finish_replay_and_changed_results() {
 }
 
 #[test]
+fn indexed_measurement_requires_an_explicit_in_range_file_and_frozen_feedback() {
+    let mut s = session();
+    s.submit(frame(&["inspect", "stop"], &[])).unwrap();
+    assert_eq!(s.parse("measure:1"), Err(BAD_ACTION));
+    s.settle(Ok(Action::Inspect));
+    s.poll().unwrap();
+    let first = json!({"action":"inspect","count":2,"extra":0});
+    let choices = ["measure", "prepare", "stop"];
+    s.submit(frame(&choices, std::slice::from_ref(&first)))
+        .unwrap();
+    for bad in [
+        "measure:0",
+        "measure:3",
+        "measure:01",
+        "measure:+1",
+        "measure:../../source",
+        "measure:1\ninspect",
+    ] {
+        assert_eq!(s.parse(bad), Err(BAD_ACTION));
+    }
+    let valid = s.parse("measure:2");
+    assert_eq!(valid, Ok(Action::MeasureAt(2)));
+    s.settle(valid);
+    assert_eq!(
+        s.poll().unwrap().0,
+        json!({"status":"done","action":"measure","index":2})
+    );
+    let mut facts = [
+        first,
+        json!({"action":"measure","index":1,"count":10,"extra":40}),
+    ];
+    assert!(s.submit(frame(&["prepare", "stop"], &facts)).is_err());
+    facts[1]["index"] = json!(2);
+    let turn = s.submit(frame(&["prepare", "stop"], &facts)).unwrap();
+    assert!(turn.text.contains(&json!(facts).to_string()));
+}
+
+#[test]
+fn tools_follow_the_validated_menu_and_never_take_literal_data() {
+    let mut run = session();
+    let stats = r#"{"name":"text_stats","arguments":{"index":2}}"#;
+    let group = r#"{"name":"group_items","arguments":{}}"#;
+    let first = run.submit(frame(&["inspect", "stop"], &[])).unwrap();
+    assert!(!first.text.contains("\"tools\":"));
+    assert_eq!(run.parse(stats), Err(BAD_ACTION));
+    run.settle(Ok(Action::Inspect));
+    run.poll().unwrap();
+    let mut facts = vec![json!({"action":"inspect","count":2,"extra":1})];
+    let prompt = run
+        .submit(frame(&["measure", "dedupe", "prepare", "stop"], &facts))
+        .unwrap();
+    let context: Value = serde_json::from_str(prompt.text.lines().last().unwrap()).unwrap();
+    assert_eq!(context["tools"][0]["name"], "text_stats");
+    assert_eq!(
+        context["tools"][0]["parameters"]["properties"]["index"]["maximum"],
+        2
+    );
+    assert_eq!(context["tools"][1]["name"], "group_items");
+    assert_eq!(run.parse(group), Ok(Action::Dedupe));
+    assert_eq!(
+        run.parse(r#"{"name":"text_stats","arguments":{}}"#),
+        Ok(Action::Measure)
+    );
+    assert_eq!(run.parse(stats), Ok(Action::MeasureAt(2)));
+    for invalid in [
+        r#"{"name":"text_stats","arguments":{"index":0}}"#,
+        r#"{"name":"text_stats","arguments":{"index":3}}"#,
+        r#"{"name":"text_stats","arguments":{"index":null}}"#,
+        r#"{"name":"text_stats","arguments":{"index":1,"index":2}}"#,
+        r#"{"name":"text_stats","arguments":{"text":"private"}}"#,
+        r#"{"name":"text_stats","arguments":{"index":2,"path":"file"}}"#,
+        r#"{"name":"text_stats","arguments":{},"id":"1"}"#,
+        r#"{"name":"group_items","arguments":{"items":["untrusted"]}}"#,
+        r#"{"name":"file_excerpt","arguments":{"index":1,"start":0,"length":2}}"#,
+        r#"{"name":"text_stats","arguments":{}} {}"#,
+        r#"{"name":"text_stats","arguments":[]}"#,
+        r#"["text_stats",{}]"#,
+    ] {
+        assert_eq!(run.parse(invalid), Err(BAD_ACTION), "{invalid}");
+    }
+    let decision = run.parse(stats);
+    run.settle(decision);
+    assert_eq!(
+        run.poll().unwrap().0,
+        json!({"status":"done","action":"measure","index":2})
+    );
+    facts.push(json!({"action":"measure","index":2,"count":1,"extra":10}));
+    let next = run
+        .submit(frame(&["dedupe", "prepare", "stop"], &facts))
+        .unwrap();
+    let context: Value = serde_json::from_str(next.text.lines().last().unwrap()).unwrap();
+    assert_eq!(context["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(context["tools"][0]["name"], "group_items");
+    assert_eq!(run.parse(stats), Err(BAD_ACTION));
+    assert_eq!(run.parse(group), Ok(Action::Dedupe));
+}
+
+#[test]
 fn a_stop_after_settlement_still_revokes_the_next_step() {
     let mut run = session();
     let call = run.submit(frame(&["inspect", "stop"], &[])).unwrap();

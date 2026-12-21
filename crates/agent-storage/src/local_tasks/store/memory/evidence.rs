@@ -9,6 +9,7 @@ pub(super) struct Sample {
     pub value: Preference,
     pub accepted: bool,
     pub positive: Option<bool>,
+    pub instruction: Option<String>,
 }
 impl Sample {
     pub fn supports(&self, value: Preference) -> bool {
@@ -80,6 +81,7 @@ impl MemoryPort<'_> {
              AND json_extract(t.evaluation_json,'$.task_id')=t.task_id
              AND json_extract(t.evaluation_json,'$.outcome')=t.outcome
              AND json_type(t.budget_json,'$.decision_for') IS NULL
+             AND instr(t.goal,'Centaurus · 复盘建议 v1'||char(10))<>1
              AND p.grant_revision=1 AND i.status='completed'",
                 params![self.owner, self.space, self.sid, id],
                 |r| {
@@ -124,7 +126,14 @@ impl MemoryPort<'_> {
               (SELECT json_extract(v.payload_json,'$.positive') FROM feedback_events v
                WHERE v.owner_id=t.owner_id AND v.space_id=t.space_id AND v.task_id=t.task_id
                AND v.event_type='memory.feedback' AND json_extract(v.payload_json,'$.sid')=t.session_id
-               AND json_extract(v.payload_json,'$.review')=f.event_id ORDER BY v.rowid DESC LIMIT 1)
+                AND json_extract(v.payload_json,'$.review')=f.event_id ORDER BY v.rowid DESC LIMIT 1),
+              (SELECT json_extract(c.payload_json,'$.text') FROM feedback_events c
+               WHERE c.owner_id=t.owner_id AND c.space_id=t.space_id AND c.task_id=t.task_id
+                AND c.event_type='memory.correction' AND c.privacy_mode='local_only'
+                AND json_extract(c.payload_json,'$.sid')=t.session_id AND json_extract(c.payload_json,'$.review')=f.event_id
+                ORDER BY c.rowid DESC LIMIT 1),
+              CASE WHEN json_type(t.budget_json,'$.team') IS NULL AND json_type(t.budget_json,'$.decision_for') IS NULL
+                THEN substr(t.goal,1,2048) ELSE '' END
             FROM feedback_events f JOIN tasks t USING(owner_id,space_id,task_id)
             WHERE t.owner_id=? AND t.space_id=? AND t.session_id=? AND t.root_space_id=t.space_id
              AND t.state='completed' AND t.outcome IN ('accepted','rejected')
@@ -135,7 +144,8 @@ impl MemoryPort<'_> {
              AND ((f.event_type='task.review' AND f.scope_json=t.scope_json
                AND json_extract(f.payload_json,'$.acceptance_revision')=t.acceptance_revision
                AND json_extract(f.payload_json,'$.evidence_digest')=json_extract(t.evaluation_json,'$.evidence_digest'))
-             OR (f.event_type='memory.review' AND json_extract(f.payload_json,'$.sid')=t.session_id
+             OR (f.event_type='memory.review' AND instr(t.goal,'Centaurus · 复盘建议 v1'||char(10))<>1
+               AND json_extract(f.payload_json,'$.sid')=t.session_id
                AND json_extract(f.payload_json,'$.evaluation_revision')=t.evaluation_revision))
              AND NOT EXISTS(SELECT 1 FROM feedback_events x WHERE x.owner_id=f.owner_id AND x.space_id=f.space_id
                AND x.task_id=f.task_id AND x.event_type='task.review.retract'
@@ -188,13 +198,25 @@ impl MemoryPort<'_> {
             };
             let Some(value) = value else { continue };
             if roots.insert(root.clone()) {
+                let correction: Option<String> = r.get(7).map_err(db_error)?;
+                let positive: Option<bool> = r.get(6).map_err(db_error)?;
+                let instruction = if accepted {
+                    match correction {
+                        Some(text) => instruction::normalize(&text),
+                        None if positive != Some(false) => instruction::from_goal(&field(8)?),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
                 samples.push(Sample {
                     id,
                     root,
                     source,
                     value,
                     accepted,
-                    positive: r.get(6).map_err(db_error)?,
+                    positive,
+                    instruction,
                 });
             }
         }

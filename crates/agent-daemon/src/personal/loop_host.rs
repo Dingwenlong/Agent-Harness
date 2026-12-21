@@ -8,10 +8,19 @@ struct Session<'a, 'b> {
     store: &'a mut Store,
     ui: &'a mut Native<'b>,
     work: &'a mut text::Runtime,
+    approved: Option<channel::Peer>,
+    identity: Value,
+}
+impl Drop for Session<'_, '_> {
+    fn drop(&mut self) {
+        if self.approved.is_some() {
+            self.tasks.release_background();
+        }
+    }
 }
 impl Host for Session<'_, '_> {
     fn live(&self) -> bool {
-        self.ui.live.load(Ordering::Acquire)
+        self.approved.is_some() || self.ui.live.load(Ordering::Acquire)
     }
     fn local(&mut self, op: Value) -> Result<Value> {
         let (space, sid) = self.store.selected()?;
@@ -48,7 +57,28 @@ impl Host for Session<'_, '_> {
             method: method.to_owned(),
             params: serde_json::value::to_raw_value(&params).map_err(|_| INVALID)?,
         };
-        self.work.call(self.store, self.ui, &request)
+        if method == "text.loop_open" {
+            if self.approved.is_some() {
+                return Err(STALE);
+            }
+            let result = self.work.call(self.store, self.ui, &request)?;
+            if result["ready"] != true || !self.ui.live.load(Ordering::Acquire) {
+                return Err(CANCEL);
+            }
+            let permit = self.ui.peer.confirmed_loop()?;
+            if !self.ui.live.load(Ordering::Acquire) {
+                return Err(CANCEL);
+            }
+            self.tasks.authorize_background(self.identity.clone())?;
+            self.approved = Some(permit);
+            Ok(result)
+        } else {
+            let permit = self.approved.ok_or(STALE)?;
+            let original = std::mem::replace(&mut self.ui.peer, permit);
+            let result = self.work.call(self.store, self.ui, &request);
+            self.ui.peer = original;
+            result
+        }
     }
 }
 
@@ -77,6 +107,8 @@ pub(super) fn run(
             store: s,
             ui,
             work: &mut run,
+            approved: None,
+            identity: json!({"space":params["space"],"session":params["session"],"id":params["id"]}),
         },
         &tasks.control,
         params,

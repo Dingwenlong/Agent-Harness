@@ -39,11 +39,27 @@ pub struct Run<'a> {
     pub task: &'a str,
     pub permit: &'a str,
     pub preferences: &'a [String],
+    pub preference_digest: &'a str,
+}
+/// Set by the kernel after intersecting the user's one-root selection with
+/// the live grant. A batch decision cannot authorize a projected read.
+pub enum Approval<'a> {
+    Ask {
+        projection: &'a str,
+        result: Option<&'a Value>,
+    },
+    Batch {
+        projection: &'a str,
+    },
 }
 pub struct Challenge {
     execution: String,
     hash: String,
     proof: String,
+    round: u32,
+    binding: String,
+    result: Option<String>,
+    batch: bool,
 }
 fn one(update: rusqlite::Result<usize>) -> Result<()> {
     if update.map_err(db_error)? == 1 {
@@ -54,8 +70,11 @@ fn one(update: rusqlite::Result<usize>) -> Result<()> {
 }
 impl Run<'_> {
     pub fn check(&self, db: &Connection, now: i64) -> Result<()> {
+        let (selected, binding) =
+            memory::remote_projection(db, self.owner, self.space, self.session)?;
         if !cloud::allowed(db, self.owner, self.space, self.session, self.permit)?
-            || memory::remote(db, self.owner, self.space, self.session)? != self.preferences
+            || selected != self.preferences
+            || binding != self.preference_digest
         {
             return Err(DENIED);
         }
@@ -118,6 +137,24 @@ impl Run<'_> {
         )?;
         tx.commit().map_err(db_error)
     }
+    fn binding(&self, db: &Connection, round: u32) -> Result<String> {
+        let context:(String,String,i64,String,i64)=db.query_row(
+            "SELECT a.request_hash,i.model,i.config_revision,i.request_digest,json_extract(t.budget_json,'$.deadline_ms')
+              FROM tasks t JOIN personal_inference i USING(owner_id,space_id,task_id)
+              JOIN api_rounds a USING(owner_id,space_id,task_id)
+              WHERE t.owner_id=? AND t.space_id=? AND t.session_id=? AND t.task_id=? AND a.round=? AND a.state='tool'",
+              params![self.owner,self.space,self.session,self.task,round],
+              |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).map_err(|_|STALE)?;
+        Ok(digest(&(
+            self.owner,
+            self.space,
+            self.session,
+            self.task,
+            self.permit,
+            self.preference_digest,
+            context,
+        )))
+    }
     pub fn ask(
         &self,
         db: &mut Connection,
@@ -126,6 +163,27 @@ impl Run<'_> {
         nonce: &str,
         now: i64,
     ) -> Result<Challenge> {
+        self.authorize(
+            db,
+            round,
+            call,
+            nonce,
+            now,
+            Approval::Ask {
+                projection: &digest(&"arguments_only"),
+                result: None,
+            },
+        )
+    }
+    pub fn authorize(
+        &self,
+        db: &mut Connection,
+        round: u32,
+        call: &Value,
+        nonce: &str,
+        now: i64,
+        approval: Approval<'_>,
+    ) -> Result<Challenge> {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
@@ -133,11 +191,24 @@ impl Run<'_> {
         let id = call["id"].as_str().ok_or(INVALID)?;
         let name = call["name"].as_str().ok_or(INVALID)?;
         let args = call["arguments"].as_object().ok_or(INVALID)?;
+        let (projection, result, batch) = match approval {
+            Approval::Ask { projection, result } => (projection, result.map(digest), false),
+            Approval::Batch { projection } => (projection, None, true),
+        };
+        let projected = matches!(name, "file_excerpt" | "list_directory" | "knowledge_search");
         if !(1..=5).contains(&round)
             || id.is_empty()
             || id.len() > 256
             || nonce.len() != 32
-            || !matches!(name, "calculate" | "text_stats" | "group_items")
+            || !nonce.bytes().all(|c| c.is_ascii_hexdigit())
+            || call["arguments"].to_string().len() > 5000
+            || !matches!(
+                name,
+                "calculate" | "text_stats" | "group_items" | "tool_search"
+            ) && !projected
+            || projected != result.is_some()
+            || projection.len() != 64
+            || !projection.bytes().all(|c| c.is_ascii_hexdigit())
         {
             return Err(DENIED);
         }
@@ -149,14 +220,19 @@ impl Run<'_> {
             self.task,
             id,
         ));
-        let hash = digest(&(&execution, round, name, args, self.permit));
+        let binding = self.binding(&tx, round)?;
+        let source = if batch { "batch_allow" } else { "native_ask" };
+        let hash = digest(&(
+            &execution, round, name, args, &binding, source, projection, &result,
+        ));
         let proof = digest(&(&execution, &hash, nonce));
-        let encoded = json!({"arguments":args,"step":round}).to_string();
+        let encoded = json!({"arguments_digest":digest(args),"step":round,"approval_source":source,
+            "projection":projection,"binding":binding,"result_digest":result})
+        .to_string();
         if encoded.len() > 8192 {
             return Err(DENIED);
         }
-        // Only approved, pure computations over the same model's parameters.
-        // Never read a local source or send a local journal document.
+        // Local-only hits and document bodies are never part of the journal.
         one(tx.execute("INSERT INTO tool_journal(execution_id,owner_id,space_id,task_id,session_id,turn_id,step,tool_call_id,tool_name,tool_version,
                 request_json,request_hash,policy_revision,idempotency_key,state,privacy_mode,scope_json)
             SELECT ?1,?2,?3,?4,?5,?4,?6,?7,?8,'1',?9,?10,1,?1,'pending_approval','sync_to_platform',t.scope_json
@@ -171,14 +247,18 @@ impl Run<'_> {
             self.owner,
             self.space,
             Some(self.task),
-            &format!("tool.ask.{round}"),
-            json!({"tool":name,"hash":hash}),
+            &format!("tool.{}.{round}", if batch { "allow" } else { "ask" }),
+            json!({"tool":name,"hash":hash,"approval_source":source}),
         )?;
         tx.commit().map_err(db_error)?;
         Ok(Challenge {
             execution,
             hash,
             proof,
+            round,
+            binding,
+            result,
+            batch,
         })
     }
     pub fn decide(
@@ -193,6 +273,9 @@ impl Run<'_> {
             .map_err(db_error)?;
         if accept {
             self.check(&tx, now)?;
+            if self.binding(&tx, ch.round)? != ch.binding {
+                return Err(STALE);
+            }
         }
         let state = if accept { "approved" } else { "denied" };
         one(tx.execute("UPDATE approvals SET state=?1,decided_at_ms=?2 WHERE owner_id=?3 AND space_id=?4 AND execution_id=?5
@@ -212,7 +295,7 @@ impl Run<'_> {
             self.space,
             Some(self.task),
             &format!("tool.{state}.{}", ch.execution),
-            json!({"request_hash":ch.hash}),
+            json!({"request_hash":ch.hash,"approval_source":if ch.batch{"batch_allow"}else{"native_ask"}}),
         )?;
         tx.commit().map_err(db_error)
     }
@@ -227,6 +310,19 @@ impl Run<'_> {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
         self.check(&tx, now)?;
+        if self.binding(&tx, ch.round)? != ch.binding {
+            return Err(STALE);
+        }
+        let receipt;
+        let result = if let Some(expected) = ch.result {
+            if digest(result) != expected {
+                return Err(STALE);
+            }
+            receipt = json!({"disclosure_digest":expected});
+            &receipt
+        } else {
+            result
+        };
         one(tx.execute("UPDATE tool_journal SET state='completed',result_json=?,result_hash=? WHERE owner_id=? AND space_id=? AND task_id=?
             AND session_id=? AND execution_id=? AND request_hash=? AND state='dispatched'",
             params![result.to_string(),digest(result),self.owner,self.space,self.task,self.session,ch.execution,ch.hash]))?;

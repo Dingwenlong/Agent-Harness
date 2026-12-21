@@ -1,5 +1,5 @@
 import React,{useState,useEffect} from "react"
-import {validModel,type ProviderProfile,type ProviderTask} from "../provider"
+import {defaultTools,validModel,type ProviderProfile,type ProviderTask,type ToolOptions} from "../provider"
 
 const notices:Record<string,string>={
   ERR_POLICY_CHANGED:"项目权限或模型配置已变更。请核对本机记录和厂商用量，避免重复发送。",
@@ -8,6 +8,7 @@ const notices:Record<string,string>={
   ERR_CUSTOM_HTTP:"请求未成功，请检查厂商账户的密钥、模型权限和额度。",
   ERR_CUSTOM_INPUT:"请检查模型 ID、密钥及输入长度。",
   ERR_INVALID_REQUEST:"请检查模型 ID 和输入内容，移除不可见的控制字符。",
+  ERR_TOOL_SELECTION:"请重新选择符合限制的本机资料。",
   ERR_CUSTOM_RESULT:"没有收到完整回答，未重试。厂商可能已计费。",
   ERR_CUSTOM_HISTORY:"无法核对本机任务记录，请刷新后再查看。请勿重复发送。",
   ERR_SCOPE_INVALID:"当前会话无权访问该记录，请返回工作台核对项目和会话。",
@@ -28,7 +29,10 @@ export function CustomModels(){
   const [profiles,set]=useState<ProviderProfile[]>([])
   const [selected,select]=useState("Claude")
   const [model,edit]=useState("")
-  const [text,write]=useState("")
+  const [drafts,setDrafts]=useState<Record<string,string>>({})
+  const text=drafts[selected]??""
+  const write=(next:string,provider=selected)=>setDrafts(prev=>({...prev,[provider]:next}))
+  const [tools,setTools]=useState<ToolOptions>(defaultTools)
   const [tasks,setTasks]=useState<ProviderTask[]>([])
   const [opened,show]=useState("")
   const entry=tasks.find(t=>t.id===opened)
@@ -38,7 +42,7 @@ export function CustomModels(){
   const modelId=model.trim()
   const ready=current?.model&&current.model===modelId&&!busy
   function choose(p:ProviderProfile){
-    select(p.id);edit(p.model);note("");write("");show("")
+    select(p.id);edit(p.model);note("");show("");setTools(defaultTools)
   }
   async function refresh(id=opened){
     try{
@@ -68,15 +72,17 @@ export function CustomModels(){
       if(action==="send"&&current){
         let result
         try{
-          result=await call("custom_send",{provider:current.id,model:modelId,expected_config_revision:current.revision,text})
+          const specified=tools.policy!=="ask"||tools.files||tools.directory||tools.knowledge
+          result=await call("custom_send",{provider:current.id,model:modelId,expected_config_revision:current.revision,text,
+            ...(specified?{tools}:{})})
         }catch(e){
           // A failed/ambiguous attempt can still have a charge. Read the
           // journal, never retry or copy an old task into the composer.
           await refresh()
           throw e
-        }
+        }finally{setTools(defaultTools)}
         if(result.cancelled){note("已取消。");return}
-        write("")
+        write("",current.id)
         await refresh(result.id)
         return
       }
@@ -138,26 +144,56 @@ export function CustomModels(){
         </div>:null}
         <button disabled={!!busy} onClick={()=>{show("");note("")}}>返回输入</button>
       </footer></>:<article><section className="custom-model">
-        <h1>{selected}</h1>
-        <p>填写模型 ID 后，在单独的 Windows 窗口输入 API Key。密钥由 Windows 加密保存，仅用于下方官方服务。</p>
-        <small>{current?.url}</small>
-        {current&&!current.model&&<p>旧版密钥不会自动导入。升级后首次使用请重新输入。</p>}
-        {notice&&<p role="status">{notice}</p>}
-        <label>模型 ID<input spellCheck={false} autoComplete="off" disabled={!!busy||!current} maxLength={128}
-          placeholder={"请输入 "+selected+" 账户可用的模型 ID"} value={model} onChange={e=>edit(e.target.value)}/></label>
-        <div className="custom-actions">
-          {current?.model&&<button disabled={!!busy} onClick={()=>run("remove")}>移除配置</button>}
-          <button className="primary" disabled={!current||!!busy||!validModel(modelId)}
-            onClick={()=>run("save")}>{busy==="save"?"等待确认…":current?.model?"更新模型或密钥":"配置 API Key"}</button>
+        <div className="custom-card">
+          <div className="custom-head">
+            <h1>{selected}</h1>
+            <span className={current?.model?"custom-badge ready":"custom-badge"}>{current?.model?"已配置":"未配置"}</span>
+          </div>
+          <p>填写模型 ID 后，在单独的 Windows 窗口输入 API Key。密钥由 Windows 加密保存，仅用于下方官方服务。</p>
+          <small>{current?.url}</small>
+          {current&&!current.model&&<p>旧版密钥不会自动导入。升级后首次使用请重新输入。</p>}
+          {notice&&<p role="status">{notice}</p>}
+          <label>模型 ID<input spellCheck={false} autoComplete="off" disabled={!!busy||!current} maxLength={128}
+            placeholder={"请输入 "+selected+" 账户可用的模型 ID"} value={model} onChange={e=>edit(e.target.value)}/></label>
+          <div className="custom-actions">
+            {current?.model&&<button disabled={!!busy} onClick={()=>run("remove")}>移除配置</button>}
+            <button className="primary" disabled={!current||!!busy||!validModel(modelId)}
+              onClick={()=>run("save")}>{busy==="save"?"等待确认…":current?.model?"更新模型或密钥":"配置 API Key"}</button>
+          </div>
         </div>
-        <h2>模型任务</h2>
-        <p>发送前核对本次输入和明确允许的偏好。模型可请求计算、统计或分组，每步需确认，最多 6 轮。回答和用量保存在本机会话中。</p>
-        <textarea aria-label="自定义模型输入" disabled={!ready} rows={5} maxLength={16384} spellCheck={false}
-          placeholder={ready?"输入要发送给 "+selected+" 的文字":"请先保存配置"} value={text} onChange={e=>{write(e.target.value);show("")}}/>
-        <div className="custom-actions">
-          <small>由 {selected} API 计费</small>
-          <button className="primary" disabled={!ready||!text.trim()||new TextEncoder().encode(text).length>16384}
-            onClick={()=>{show("");void run("send")}}>{busy==="send"?"处理中…":"核对并发送"}</button>
+        <div className="custom-card">
+          <h2>模型任务</h2>
+          <p>发送前核对本次输入和已授权的系统提示。最多 6 轮，回答和用量保存在本机会话中。</p>
+          <textarea aria-label="自定义模型输入" disabled={!ready} rows={5} maxLength={16384} spellCheck={false}
+            placeholder={ready?"输入要发送给 "+selected+" 的文字":"请先保存配置"} value={text} onChange={e=>{write(e.target.value);show("")}}/>
+          {current?.model&&<details style={{marginTop:14}}>
+            <summary style={{cursor:"pointer"}}>本次工具 · {tools.policy==="deny"?"已关闭":tools.policy==="allow"?"允许纯计算和工具发现":"逐次确认"}
+              {(tools.files||tools.directory||tools.knowledge)&&" · 已选择资料类型"}</summary>
+            <label style={{marginTop:10}}>计算、统计、分组和工具发现
+              <select aria-label="本次工具权限" value={tools.policy} disabled={!ready}
+                style={{marginLeft:12,padding:"5px 8px",borderRadius:6,color:"inherit",background:"var(--soft)",border:"1px solid var(--line)"}}
+                onChange={e=>{
+                  const policy=e.target.value as ToolOptions["policy"]
+                  setTools({...(policy==="deny"?defaultTools:tools),policy})
+                }}>
+                <option value="ask">逐次确认</option><option value="allow">本次允许</option><option value="deny">关闭全部工具</option>
+              </select>
+            </label>
+            {tools.policy!=="deny"&&<>
+              <p>勾选后，在系统窗口选择本次资料。文件片段和目录名称每次都需核对才能发送。知识匹配内容只在本机查看。</p>
+              {([["files","文件片段"],["directory","所选目录中的文件名"],["knowledge","本机知识检索"]] as const).map(([key,label])=>
+                <label key={key} style={{marginTop:8,display:"flex",alignItems:"center",gap:8}}>
+                  <input type="checkbox" disabled={!ready} checked={tools[key]} style={{width:16,height:16,margin:0,padding:0}}
+                    onChange={e=>setTools({...tools,[key]:e.target.checked})}/>{label}
+                </label>)}
+            </>}
+            <small>本次发送或取消后恢复默认设置。</small>
+          </details>}
+          <div className="custom-actions">
+            <small>由 {selected} API 计费</small>
+            <button className="primary" disabled={!ready||!text.trim()||new TextEncoder().encode(text).length>16384}
+              onClick={()=>{show("");void run("send")}}>{busy==="send"?"处理中…":"核对并发送"}</button>
+          </div>
         </div>
       </section></article>}
     </main>

@@ -20,7 +20,7 @@ fn fixed_responses_request_has_only_visible_fields_and_one_input() {
     let client = Client::builder().no_proxy().build().unwrap();
     let mut g = grant();
     let text = "  讲一个故事。\n";
-    let r = request(&client, &g, "model-1", text, &cancel).unwrap();
+    let r = request(&client, &g, "model-1", text, INSTRUCTIONS, &cancel).unwrap();
     assert_eq!(r.method(), reqwest::Method::POST);
     assert_eq!(r.url().as_str(), "https://api.openai.com/v1/responses");
     assert_eq!(r.headers()[header::ACCEPT], "text/event-stream");
@@ -33,26 +33,42 @@ fn fixed_responses_request_has_only_visible_fields_and_one_input() {
         json!({"instructions":INSTRUCTIONS,"model":"model-1","stream":true,"store":false,
         "input":[{"role":"user","content":text}]})
     );
+    let reviewed = format!("{INSTRUCTIONS}\n先给结论");
+    let guided = request(&client, &g, "model-1", text, &reviewed, &cancel).unwrap();
+    let body = http::strict::<Value>(guided.body().unwrap().as_bytes().unwrap()).unwrap();
+    assert_eq!(body["instructions"], reviewed);
+    assert_eq!(body["input"], json!([{"role":"user","content":text}]));
     for bad in ["", "  ", "\0", &"中".repeat(MAX_INPUT / 3 + 1)] {
-        assert_eq!(request(&client, &g, "ok", bad, &cancel).err(), Some(LIMIT))
+        assert_eq!(
+            request(&client, &g, "ok", bad, INSTRUCTIONS, &cancel).err(),
+            Some(LIMIT)
+        )
     }
     assert_eq!(
-        request(&client, &g, "https://elsewhere", text, &cancel).err(),
+        request(
+            &client,
+            &g,
+            "https://elsewhere",
+            text,
+            INSTRUCTIONS,
+            &cancel
+        )
+        .err(),
         Some(UNSUPPORTED)
     );
     g.expires_at_ms = 0;
     assert_eq!(
-        request(&client, &g, "ok", text, &cancel).err(),
+        request(&client, &g, "ok", text, INSTRUCTIONS, &cancel).err(),
         Some(REAUTH)
     );
     g.scopes.pop();
     assert_eq!(
-        request(&client, &g, "ok", text, &cancel).err(),
+        request(&client, &g, "ok", text, INSTRUCTIONS, &cancel).err(),
         Some(CONSENT)
     );
     cancel.store(true, Ordering::Release);
     assert_eq!(
-        send(&grant(), "ok", text, &cancel, |_| panic!())
+        send(&grant(), "ok", text, INSTRUCTIONS, &cancel, |_| panic!())
             .err()
             .unwrap()
             .code,

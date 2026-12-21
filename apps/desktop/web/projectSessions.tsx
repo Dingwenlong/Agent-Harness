@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from "react"
-import {Archive,ArchiveRestore,ChevronDown,ChevronRight,Folder,MessageSquare,Plus} from "lucide-react"
+import {Archive,ArchiveRestore,ChevronDown,ChevronRight,FileText,Folder,MessageSquare,Plus} from "lucide-react"
 import {fresh,GoalBubble,type RequestDraft} from "./conversation"
 import type {Project,SessionKey,SessionMessage,SessionPage,SessionRow,SessionTurn} from "../projectTasks"
 import "./projectSessions.css"
@@ -177,7 +177,12 @@ export function History({turns,more,older,detail}:{turns:SessionTurn[];more:bool
     {turns.slice(0,-1).map(t=><div key={t.position}>
       <GoalBubble text={t.goal}/>
       {t.refs.length>0&&<small>{t.refs.map(f=>f.name).join(" · ")}</small>}
-      {t.task?<button className="ct-minor" onClick={()=>detail(t.task!)}>查看任务<ChevronRight size={14}/></button>:<p>{t.response}</p>}
+      {t.task?<button className="ct-task-card" onClick={()=>detail(t.task!)}>
+        <span className="ct-glyph"><FileText size={16}/></span>
+        <span className="ct-task-card-label">查看任务</span>
+        <span className="grow"/>
+        <ChevronRight size={15}/>
+      </button>:<p>{t.response}</p>}
     </div>)}
   </>
 }

@@ -99,6 +99,31 @@ fn chunks(frames: &[Value]) -> String {
 }
 
 #[test]
+fn static_schema_and_text_completion_are_compatible_for_all_provider_routes() {
+    let p = agent_kernel::tool_calling::Projection::parse(&json!({
+        "policy":"allow","files":[{"name":"private.txt","text":"unpublished document"}],
+        "directory":["private.txt"],"knowledgeLocal":true,
+        "knowledge":[{"name":"private","text":"private knowledge"}]
+    }))
+    .unwrap();
+    let catalog = p.catalog();
+    for provider in ["Claude", "Gemini", "DeepSeek"] {
+        let t = turn(provider, &catalog, &[]);
+        let req = request_body(t).unwrap();
+        assert_eq!(req["tools"].as_array().unwrap().len(), 7);
+        assert!(!req.to_string().contains("unpublished"));
+        assert!(!req.to_string().contains("private"));
+        let body = if provider == "Claude" {
+            claude()
+        } else {
+            chat("正常", "回答", true)
+        };
+        let result = parse_turn(t, &body).unwrap();
+        assert!(result.call.is_none() && !result.answer.is_empty());
+    }
+}
+
+#[test]
 fn claude_replays_exact_signed_blocks_and_matches_tool_result() {
     let tools = menu();
     let t = turn("Claude", &tools, &[]);
@@ -190,6 +215,9 @@ fn claude_rejects_missing_stops_wrong_block_types_and_parallel_proposals() {
     let tools = menu();
     let t = turn("Claude", &tools, &[]);
     let frames = claude_tool();
+    let mut unsigned = frames.clone();
+    unsigned.remove(3);
+    assert!(parse_turn(t, &events(&unsigned)).is_err());
     for n in 0..frames.len() {
         assert!(parse_turn(t, &events(&frames[..n])).is_err());
     }

@@ -36,12 +36,40 @@ impl Context<'_> {
     }
 }
 
+// Only typed, non-executable quality checks can extend a frozen procedure.
+#[derive(Clone, Copy, Eq, PartialEq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Check {
+    Scope,
+    Units,
+    Order,
+    Duplicates,
+    Coverage,
+    Evidence,
+    Version,
+}
+impl Check {
+    fn instruction(self) -> &'static str {
+        match self {
+            Self::Scope => "列出适用范围和例外，缺少条件时先澄清。",
+            Self::Units => "统一单位和统计口径，核对分母、正负号与舍入规则。",
+            Self::Order => "核对执行顺序，先验证依赖再进入下一步。",
+            Self::Duplicates => "标记重复项并保留每个出处，防止重复计入。",
+            Self::Coverage => "按要求逐项检查覆盖情况，单列遗漏和待补项。",
+            Self::Evidence => "为关键结论标注依据，区分事实和推测。",
+            Self::Version => "核对来源版本和更新时间，指出不一致的版本。",
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Action {
     Draft {
         task: String,
         name: Option<String>,
+        #[serde(default)]
+        checks: Vec<Check>,
     },
     Approve {
         slug: String,
@@ -76,6 +104,9 @@ struct Snapshot {
     task: String,
     session: String,
     policy: String,
+    // Omit empty checks so existing snapshot hashes and approvals remain valid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    checks: Vec<Check>,
 }
 impl Snapshot {
     fn preview(&self, full: bool) -> Value {
@@ -96,12 +127,20 @@ impl Snapshot {
         name: String,
         version: i64,
         previous: Option<i64>,
+        checks: Vec<Check>,
     ) -> Result<Self> {
         let slug = slug(ctx, &name)?;
         let policy = ctx.policy(db)?;
         let mut body=format!("---\nname: {slug}\ndescription: {name}\n---\n# {name} · v{version}\n\n仅供当前项目在本机参考。每次重新确认输入和权限，禁止脚本和自动外发。\n\n");
         for (i, step) in trace.steps.iter().enumerate() {
             body.push_str(&format!("{}. {step}\n", i + 1));
+        }
+        if !checks.is_empty() {
+            body.push_str("\n额外核对项\n");
+            for check in &checks {
+                body.push_str(&format!("- {}\n", check.instruction()));
+            }
+            body.push('\n');
         }
         body.push_str("交付前核对原始要求、证据与缺口，提交用户验收。\n");
         let seal = digest(&(&trace.seal, &policy, previous));
@@ -116,6 +155,7 @@ impl Snapshot {
             task: task.into(),
             session: ctx.sid.into(),
             policy,
+            checks,
             previous_active_version: previous,
         })
     }
@@ -136,6 +176,7 @@ impl Snapshot {
             self.name.clone(),
             self.version,
             self.previous_active_version,
+            self.checks.clone(),
         )?;
         if self.operation() != expected.operation() {
             return Err(STALE);
@@ -261,7 +302,23 @@ pub fn handle(
     let tx = db.transaction_with_behavior(behavior).map_err(db_error)?;
     ctx.authorize(&tx)?;
     let result = match action {
-        Action::Draft { task, name } => publish::draft(&tx, ctx, &task, name)?,
+        Action::Draft { task, name, checks } => {
+            if checks.len() > 4
+                || checks
+                    .iter()
+                    .enumerate()
+                    .any(|(i, c)| checks[..i].contains(c))
+            {
+                return Err(DENIED);
+            }
+            let result = publish::draft(&tx, ctx, &task, name, checks)?;
+            let selected:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM learned_selection WHERE owner_id=? AND space_id=? AND session_id=? AND slug=?)",
+                params![owner,space,sid,result["slug"].as_str().ok_or(INVALID)?],|r|r.get(0)).map_err(db_error)?;
+            if selected {
+                memory::clear_skill_prompt(&tx, owner, space, sid)?;
+            }
+            result
+        }
         Action::Cancel {
             slug,
             version,
@@ -288,6 +345,7 @@ pub fn handle(
             digest,
         } => {
             let skill = active(&tx, ctx, &slug, version, &digest)?;
+            memory::clear_skill_prompt(&tx, owner, space, sid)?;
             tx.execute(
                 "INSERT INTO learned_selection VALUES(?,?,?,?,?,?)
                 ON CONFLICT(owner_id,space_id,session_id) DO UPDATE SET slug=excluded.slug,
@@ -298,6 +356,7 @@ pub fn handle(
             skill.preview(true)
         }
         Action::Unload {} => {
+            memory::clear_skill_prompt(&tx, owner, space, sid)?;
             tx.execute(
                 "DELETE FROM learned_selection WHERE owner_id=? AND space_id=? AND session_id=?",
                 [owner, space, sid],

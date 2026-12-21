@@ -3,6 +3,7 @@ import {createRoot} from "react-dom/client"
 import {parseWorkPlan,planningGoal,planningInput,type WorkPlan} from "../workPlan"
 import {isProjectInput,parseProjectPlan,projectGoal,projectInput,type ProjectPlan} from "../projectPlan"
 import type {WorkSurface} from "../shared"
+import {isReflection,reflectionTitle,reflectionInput,parseReflection,checkLabels} from "../reflection"
 import {CustomModels} from "./customModels"
 import "./text.css"
 
@@ -30,6 +31,7 @@ declare global{
 }
 const surface=window.personalText.surface
 const project=surface==="project"
+const reflecting=surface==="reflect"
 const exit="返回工作台"
 const notes:Record<string,string>={
   ERR_TEAM_MODEL:"当前 ChatGPT 目录未同时提供 GPT-6.3-Astra 和 GPT-6.2-Sol，已停止。不会切换计费方式。",
@@ -91,6 +93,7 @@ const projectSamples=[
   ["对比版本","把两份代码快照的改动整理成补丁，保留原文件。"],
 ]
 function historyLabel(item:Item){
+  if(isReflection(item.text))return "复盘 · "+reflectionTitle(item.text)
   if(item.team)return "协作 · "+item.text
   if(isProjectInput(item.text))return "当前项目 · "+(projectGoal(item.text)??"目标不可用")
   const goal=planningGoal(item.text)
@@ -230,7 +233,7 @@ function TextWork(){
   const restricted=state?.quota==="limit_reached"?"ERR_PLAN_LIMIT":state?.quota==="unavailable"?"ERR_PLAN_UNAVAILABLE":null
   const ready=state?.auth==="authorized"&&state.model&&!restricted
   const goal=project?text.trim():""
-  const outgoing=project?projectInput(goal):planning?planningInput(text):text
+  const outgoing=reflecting?reflectionInput(text):project?projectInput(goal):planning?planningInput(text):text
   const invalidGoal=project&&!!goal&&!projectGoal(outgoing)
   const example=planning?planSample:sample
   const bytes=new TextEncoder().encode(outgoing).length
@@ -242,7 +245,8 @@ function TextWork(){
   const invalidLimit=criteria.limit!==""&&(!/^[0-9]+$/.test(criteria.limit)||Number(criteria.limit)<1||Number(criteria.limit)>65536)
   const canSend=!state?.next&&!!ready&&!busy&&!run&&!invalidLimit&&!invalidGoal&&bytes<=(teamMode?4000:16384)&&!!text.trim()
   const rules=entry&&checks.get(entry.id)
-  const canSave=entry?.status==="completed"&&entry.outcome==="accepted"&&!!entry.answer&&
+  const suggestion=reflecting&&isReflection(entry?.text)?parseReflection(entry?.answer):undefined
+  const canSave=(!reflecting||!!suggestion)&&entry?.status==="completed"&&entry.outcome==="accepted"&&!!entry.answer&&
     (!projectRequest||!!proposal)
   const alreadySaved=!!entry&&saved.has(entry.id)
 
@@ -263,10 +267,9 @@ function TextWork(){
         return
       }
       if(action==="save"&&entry){
-        const result=await request<{saved?:boolean;cancelled?:boolean}>(projectRequest?"saveProject":"save",{id:entry.id})
+        const result=await request<{saved?:boolean;cancelled?:boolean}>(reflecting?"adoptReflection":projectRequest?"saveProject":"save",{id:entry.id})
         if(result.saved===true){
           setSaved(prev=>new Set(prev).add(entry.id))
-          if(projectRequest)await request("back")
         }
         else if(result.cancelled===true)setSaveNote("已取消保存。")
         else throw "ERR_SERVICE_CLOSED"
@@ -279,7 +282,7 @@ function TextWork(){
       if(firstLoad.current||action!=="status"||(!next.run&&(!next.next||next.next.step!==state?.next?.step))){
         reading=true
         const history=await request<{items:Item[]}>("history")
-        const visible=project?history.items.filter(item=>!item.team&&isProjectInput(item.text)):history.items
+        const visible=reflecting?history.items.filter(item=>!item.team&&isReflection(item.text)):project?history.items.filter(item=>!item.team&&isProjectInput(item.text)):history.items
         if(project&&next.run&&!visible.some(item=>item.id===next.run?.id))throw "ERR_SCOPE_INVALID"
         if((action==="send"||action==="team_start")&&p){
           if((next.run&&next.run.id!==p.id)||!visible.some(i=>i.id===p.id))throw "ERR_SCOPE_INVALID"
@@ -328,7 +331,7 @@ function TextWork(){
         setState(undefined);setItems([]);select(undefined);edit("");setPlanning(false)
         setCriteria(emptyCriteria);setChecks(new Map());setSaved(new Set());setSaveNote("")
       }
-      if(!invalid&&action==="save")setSaveNote(projectRequest?
+      if(!invalid&&action==="save")setSaveNote(reflecting?"未能带回复盘建议，请核对当前会话。":projectRequest?
         "未能确认保存结果，请返回当前项目查看计划。":"未能确认保存结果，请返回工作台检查资料空间。")
       else note(describe(e))
     }finally{
@@ -372,14 +375,14 @@ function TextWork(){
     <nav>
       <button className="back" disabled={!!run||!!busy} onClick={()=>sync("back")}>{exit}</button>
       <button className="new" disabled={!!run||!!busy||!state} onClick={()=>open()}>新建任务</button>
-      <small>{project?"最近规划":"最近任务"} · 仅在本机</small>
+      <small>{reflecting?"最近复盘":project?"最近规划":"最近任务"} · 仅在本机</small>
       <section>
         {items.length===0&&<p>发送后可在这里查看</p>}
         {items.map(i=><button key={i.id} aria-current={i.id===id} disabled={!!run||!!busy} onClick={()=>open(i.id)}>
           <span>{historyLabel(i)}</span><small>{title(i)} · {new Date(i.created_at_ms).toLocaleDateString("zh-CN")}</small>
         </button>)}
       </section>
-      <small>{project?"仅列出最近 8 条任务中的项目规划":"显示最近 8 条"}<br/>新任务不会带入历史</small>
+      <small>{reflecting?"仅列出最近 8 条任务中的复盘":project?"仅列出最近 8 条任务中的项目规划":"显示最近 8 条"}<br/>新任务不会带入历史</small>
     </nav>
     <main>
       <header>
@@ -390,20 +393,20 @@ function TextWork(){
         {notice&&<p role="alert">{notice}</p>}
         {restricted&&<p role="alert">{describe(restricted)}</p>}
         {!entry&&!run?<section className="compose">
-          {project?<small>当前项目 · ChatGPT 规划</small>:<div className="task-kind" role="group" aria-label="任务类型">
+          {reflecting?<small>记忆与技能 · ChatGPT 复盘</small>:project?<small>当前项目 · ChatGPT 规划</small>:<div className="task-kind" role="group" aria-label="任务类型">
             <button disabled={!!busy} aria-pressed={!planning&&!teamMode} onClick={()=>{switchTeam(false);setPlanning(false)}}>文本任务</button>
             <button disabled={!!busy} aria-pressed={planning} onClick={()=>{switchTeam(false);setPlanning(true)}}>规划任务</button>
             {surface==="work"&&<button disabled={!!busy} aria-pressed={teamMode} onClick={()=>{switchTeam(true);setPlanning(false)}}>协作任务</button>}
           </div>}
-          <h1>{teamMode?"让 Astra 和 Sol 协作完成什么？":project||planning?"想让 ChatGPT 规划什么任务？":"这次想让 ChatGPT 做什么？"}</h1>
-          <p>{teamMode?"Astra 规划并逐项验收，Sol 执行和返工。最多 4 轮、9 次套餐请求，15 分钟内逐次确认。仅使用本页新输入和本次任务生成的内容，确认后会发送给 OpenAI。":
+          <h1>{reflecting?"这次有哪些经验值得保留？":teamMode?"让 Astra 和 Sol 协作完成什么？":project||planning?"想让 ChatGPT 规划什么任务？":"这次想让 ChatGPT 做什么？"}</h1>
+          <p>{reflecting?"用不含敏感信息的例子描述做法、问题和纠正结果。只发送此处新写的内容、复盘指令和已授权的会话提示。不会自动读取任务、纠正记录或技能。":teamMode?"Astra 规划并逐项验收，Sol 执行和返工。最多 4 轮、9 次套餐请求，15 分钟内逐次确认。仅使用本页新输入和本次任务生成的内容，确认后会发送给 OpenAI。":
             project?"ChatGPT 会根据目标建议一种本机工具。本次只发送规划说明、下方目标和固定指令。保存计划后，可选择单步执行或授权 AI 根据每步结果继续。":
             planning?"只发送规划说明、下方目标和固定指令。工具结果、资料、知识和验收条件留在本机。":
             "发送前可核对正文、固定指令和你允许发给模型的偏好。画布资料、知识和验收条件留在本机。"}请勿粘贴仅限本机的内容。</p>
           {state&&!ready&&!restricted&&<p role="alert">{exit}，在「管理 ChatGPT」中完成套餐授权并选择模型。</p>}
           <div className="box">
             <textarea aria-label="本次输入" ref={input} autoFocus rows={5} spellCheck={false} disabled={!!busy||!ready}
-              placeholder={project?"例如，下周要办一场产品体验会，帮我列出筹备步骤":
+              placeholder={reflecting?"例如，两次月报都把退款算进销售额。下次应先统一净额口径，再核对总额。":project?"例如，下周要办一场产品体验会，帮我列出筹备步骤":
                 planning?"例如先整理资料，再根据报告起草一份通知":"输入文字，按 Ctrl + Enter 核对发送内容"} value={text}
               aria-invalid={invalidGoal}
               onChange={e=>edit(e.target.value)}
@@ -421,10 +424,10 @@ function TextWork(){
             {projectSamples.map(([label,goal])=><button key={label} disabled={!ready||!!busy||!!text}
               onClick={()=>{edit(goal);input.current?.focus()}}>{label}</button>)}
           </div>}
-          {(planning||project)&&<details className="plan-raw">
-            <summary>核对规划说明和目标</summary>
+          {(planning||project||reflecting)&&<details className="plan-raw">
+            <summary>{reflecting?"核对复盘请求":"核对规划说明和目标"}</summary>
             <pre>{outgoing}</pre>
-            <small>{project?"模型仅提供建议。保存计划后需单独确认本机工具执行。":"模型仅提供建议。工具执行和本机写稿需要分别确认。"}</small>
+            <small>{reflecting?"采纳回答后可将建议带回当前会话，确认后才会保存。":project?"模型仅提供建议。保存计划后需单独确认本机工具执行。":"模型仅提供建议。工具执行和本机写稿需要分别确认。"}</small>
           </details>}
           {teamMode&&<details className="criteria"><summary>附加要求与 TypeScript 用例（可选，随任务发送）</summary>
             <p>只填写允许发送的示例。填写源码后，将在本机 QuickJS 隔离运行原版和候选，不修改文件。keep 为 true 的用例同时核对原版。</p>
@@ -434,7 +437,7 @@ function TextWork(){
               <label>函数用例（JSON）<textarea rows={4} value={examples} spellCheck={false} onChange={e=>setExamples(e.target.value)}
                 placeholder={'[{"symbol":"price","args":[],"expected":0,"keep":true},{"symbol":"price","args":[3],"expected":6,"keep":false}]'}/></label>
             </fieldset></details>}
-          {!project&&!teamMode&&<>
+          {!project&&!teamMode&&!reflecting&&<>
             <details className="criteria">
               <summary>本机验收条件</summary>
               <small>可选，仅用于{planning?"模型返回的计划原文":"本次回答"}。条件不发给模型，返回工作台后清除。</small>
@@ -450,8 +453,12 @@ function TextWork(){
             </details>
             {invalidLimit&&<p role="alert">最多字数请填写 1 到 65,536 之间的整数，或留空。</p>}
           </>}
-          {!project&&<button className="example" disabled={!ready||!!busy||!!text} onClick={()=>{edit(example);input.current?.focus()}}>试一句　{example}</button>}
+          {!project&&!reflecting&&<button className="example" disabled={!ready||!!busy||!!text} onClick={()=>{edit(example);input.current?.focus()}}>试一句　{example}</button>}
         </section>:<section className="result" key={id}>
+          {reflecting&&entry?.status==="completed"&&(suggestion?<section className="plan-preview">
+            <h3>复盘建议</h3><p>{suggestion.cause}</p><p>建议偏好 · {suggestion.preference}</p>
+            <ol>{suggestion.checks.map(k=><li key={k}>{checkLabels[k]}</li>)}</ol>
+          </section>:<p role="alert">复盘格式不完整。保留原文供核对，不能带回建议。</p>)}
           {requestedPlan&&entry?<><small>本次目标</small><pre className="question">{requestedPlan}</pre>
             <details className="plan-raw"><summary>本次规划说明和目标</summary><pre>{entry.text}</pre></details></>:
             <><small>本次输入</small><pre className="question">{entry?.text}</pre></>}
@@ -479,7 +486,7 @@ function TextWork(){
         state?.next?<footer><small>等待确认第 {state.next.step} 次请求</small><button disabled={!!busy} onClick={()=>sync("stop",{id:state.next!.id})}>停止协作</button></footer>:
         entry?<footer><div className="decision">
           <b>{title(entry)}</b>
-          {canSave&&(projectRequest?<small role="status">{saveNote||(alreadySaved?"计划已保存，请返回当前项目。":"保存后转到当前项目。执行工具仍需单独确认。")}</small>:
+          {canSave&&(reflecting?<small role="status">{saveNote||"带回后需在记忆与技能中逐项确认。"}</small>:projectRequest?<small role="status">{saveNote||(alreadySaved?"计划已保存，请返回当前项目。":"保存后转到当前项目。执行工具仍需单独确认。")}</small>:
             alreadySaved?<small role="status">{plan?"返回工作台后，选择资料并逐次确认工具调用。":"返回工作台后，可从资料空间提炼知识、制作简报。"}</small>:
             <small role="status">{saveNote||(plan?"先保存计划，再返回工作台确认执行。":"可将回答另存为本机文本资料，不含问题和验收条件。")}</small>)}
         </div>
@@ -490,7 +497,7 @@ function TextWork(){
           </div>:<div>
             <button disabled={!!busy} onClick={()=>open()}>开始新任务</button>
             {canSave&&<button className="primary" disabled={!!busy||alreadySaved} onClick={()=>sync("save")}>
-              {busy==="save"?"正在核对…":projectRequest?(alreadySaved?"已保存到当前项目":"保存到当前项目"):
+              {busy==="save"?"正在核对…":reflecting?"带回建议":projectRequest?(alreadySaved?"已保存到当前项目":"保存到当前项目"):
                 alreadySaved?"已保存到资料空间":"保存到资料空间"}
             </button>}
           </div>}</footer>:

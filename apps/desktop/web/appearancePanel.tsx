@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useState } from "react"
 import {
   accentChoice, accentPresets, applyAppearance, changeColor, codeFonts, colors, defaults, fonts, keys, modes,
-  palettes, parseAppearance, resolve, select, sizes, validHex, type Appearance, type ColorKey,
+  palettes, parseAppearance, resolve, resolvedSurfaceColors, select, sizes, validHex, type Appearance, type ColorKey,
 } from "./appearance"
 import "./appearance.css"
 
@@ -19,6 +19,7 @@ export function useAppearance() {
   const [systemDark, setDark]=useState(()=>matchMedia("(prefers-color-scheme: dark)").matches)
   const [saved, setSaved]=useState(true)
   const {mode}=resolve(prefs,systemDark)
+  const surface=resolvedSurfaceColors(prefs,systemDark)
   useEffect(()=>{
     const media=matchMedia("(prefers-color-scheme: dark)")
     const sync=()=>setDark(media.matches)
@@ -28,8 +29,8 @@ export function useAppearance() {
   },[])
   useLayoutEffect(()=>applyAppearance(prefs,systemDark),[prefs,systemDark])
   useLayoutEffect(()=>{
-    void window.harness.setCaptionTheme(mode,prefs.size).catch(()=>{})
-  },[mode,prefs.size])
+    void window.harness.setCaptionTheme(mode,prefs.size,surface).catch(()=>{})
+  },[mode,prefs.size,surface.accent,surface.fill,surface.paper,surface.ink])
 
   function update(value:Appearance){
     setPrefs(value)

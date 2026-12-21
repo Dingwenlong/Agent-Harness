@@ -12,7 +12,7 @@ import { _electron } from "playwright-core"
 
 const parent = resolve(tmpdir())
 const root = await mkdtemp(join(parent, "centaurus-project-plan-"))
-const profile = join(root, "profile")
+let profile = join(root, "profile")
 const dir = join(root, "apps", "desktop")
 const material = join(root, "local-only.txt")
 const duplicate = join(root, "local-copy.txt")
@@ -39,6 +39,7 @@ const sha = text => createHash("sha256").update(text).digest("hex")
 
 const channel = `
 import { projectInput as fixtureInput } from "../projectPlan"
+import {reflectionInput} from "../reflection"
 async function packageBinary(){
   if(app.isPackaged||!app.commandLine.hasSwitch("user-data-dir"))throw Error("not isolated")
   app.trace.opened++
@@ -49,7 +50,7 @@ function attach(win,file,valid,textOwner,confirmLoop,daemon) {
   const live=()=>active&&valid()
   const state={config:2,account:"ChatGPT 0001",model:"example",auth:"authorized",quota:"unknown",run:null}
   const {scenario,trace}=app
-  const expected=fixtureInput(scenario.goal)
+  const expected=scenario.reflection?reflectionInput(scenario.goal):fixtureInput(scenario.goal)
   const items=[]
   let context
   return {open:async scope=>{context=scope;trace.scopes.push(scope)},close:()=>{if(active)trace.closed++; active=false},live,
@@ -100,7 +101,7 @@ function attach(win,file,valid,textOwner,confirmLoop,daemon) {
         }finally{app.control=undefined}
       }
       if(method==="text.status")return state
-      if(method==="text.history")return {items}
+      if(method==="text.history")return {items:scenario.reflection?[...items,{id:"c".repeat(32),text:"ordinary message"}]:items}
       if(method==="text.send"){
         if(p.text!==expected||p.expected_config_revision!==state.config||items.length)throw "ERR_INVALID_REQUEST"
         const consent=await confirmText(textOwner(),{account:state.account,model:state.model,
@@ -598,6 +599,72 @@ try{
       await api.profile({space,revision,action:"set",settings:{...settings,no_model:true}})
     })
     await plan(ctx,{...report,noModel:true})
+  })
+  // Only synthetic text is sent to the offline adapter.
+  profile=join(root,"reflection-profile")
+  const reflection={reflection:true,goal:"两次汇总的退款计入口径不一致",
+    answer:JSON.stringify({cause:"统计口径不同",preference:"先核对金额的统计口径",checks:["units","evidence"]})}
+  await session(reflection,async({app,page,home,allow,click,trace})=>{
+    await home.fill("准备清单；核对本机资料；核对本机资料")
+    await allow("确认执行")
+    await click("发送")
+    await page.locator(".project-detail .project-outcome.pending").waitFor()
+    await allow("验收通过")
+    await click("验收通过")
+    await click("提炼技能")
+    const sheet=page.getByRole("dialog",{name:"记忆与技能"})
+    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
+    await page.waitForFunction(()=>document.hasFocus())
+    await sheet.getByRole("button",{name:"用 ChatGPT 复盘"}).click()
+    const view=(fn,...args)=>app.evaluate(({BrowserWindow},js)=>{
+      const win=BrowserWindow.getAllWindows().find(w=>!w.isModal())
+      const child=win.contentView.children[0]?.webContents
+      if(!child||child.isLoadingMainFrame())return false
+      win.focus();child.focus()
+      return child.executeJavaScript(js)
+    },"("+fn.toString()+")(..."+JSON.stringify(args)+")")
+    const press=label=>until(()=>view(name=>{
+      const button=[...document.querySelectorAll("button")].find(b=>b.textContent===name&&!b.disabled)
+      if(!button)return false
+      button.click();return true
+    },label),label)
+    await until(()=>view(()=>window.personalText?.surface==="reflect"&&document.querySelector("textarea")?.disabled===false),"empty reflection input")
+    assert.equal(await view(()=>document.querySelector("textarea").value),"")
+    assert.deepEqual(await view(async()=>await window.personalText.request("history",{})),{items:[]})
+    assert.equal(await view(async()=> (await window.personalText.request("review",{id:"c".repeat(32),accept:true})).error),"ERR_SCOPE_INVALID")
+    assert.equal(await view(async()=> (await window.personalText.request("send",{id:"a".repeat(32),text:"no prefix",expected_config_revision:2})).error),"ERR_INVALID_REQUEST")
+    await view(goal=>{
+      const el=document.querySelector("textarea")
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(el,goal)
+      el.dispatchEvent(new Event("input",{bubbles:true}))
+    },reflection.goal)
+    const next=app.waitForEvent("window")
+    await press("核对并发送")
+    const review=await next
+    await review.waitForFunction(()=>document.getElementById("text")?.textContent)
+    const text=await review.locator("#text").textContent()
+    assert(text.endsWith(reflection.goal)&&!text.includes("核对本机资料"))
+    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.isModal()).focus())
+    await review.locator("#disclosure").evaluate(el=>{el.scrollTop=el.scrollHeight})
+    await review.locator("#yes").click()
+    await until(()=>view(()=>document.body.innerText.includes("采纳回答")),"completed reflection")
+    const {id}=(await trace()).sent[0]
+    assert.equal(await view(async id=>(await window.personalText.request("adoptReflection",{id})).error,id),"ERR_SCOPE_INVALID")
+    await press("采纳回答")
+    await press("带回建议")
+    await until(()=>view(()=>document.body.innerText.includes("已取消")),"cancelled adoption")
+    await allow("带回建议")
+    await press("带回建议")
+    await sheet.getByRole("button",{name:"填入本机偏好"}).click()
+    assert.equal(await sheet.getByLabel("本机偏好",{exact:true}).inputValue(),"先核对金额的统计口径")
+    assert.equal((await trace()).sent.length,1)
+    await sheet.getByRole("button",{name:"查看技能核对项"}).click()
+    await sheet.getByLabel("统一单位和统计口径").check()
+    await allow("确认发布")
+    await sheet.getByRole("button",{name:"提炼技能",exact:true}).click()
+    await sheet.getByText(/技能已发布/).waitFor()
+    const summary=(await trace()).prompts.at(-1).detail
+    assert(summary.includes("统计口径")&&!summary.includes("为关键结论")&&!summary.includes("核对本机资料")&&!summary.includes("先核对金额"))
   })
   console.log("Offline project planning, bounded feedback, stop, restart, report, checklist, review and replay passed")
 }finally{

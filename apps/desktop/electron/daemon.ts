@@ -3,6 +3,7 @@ import {spawn} from "node:child_process"
 import {randomUUID} from "node:crypto"
 import {join} from "node:path"
 import {createInterface} from "node:readline"
+import {createConnection,type Socket} from "node:net"
 
 type Lane="tasks"|"studio"
 type Request={lane:Lane;resolve:(value:any)=>void;reject:(error:Error)=>void}
@@ -10,39 +11,64 @@ type Listener={id:string;receive:(message:any)=>void;close:()=>void}
 const MiB=1024*1024
 const unavailable=()=>Error("本机服务已断开，请重新打开应用并核对任务记录。")
 
-// One child and one pair of pipes for this application profile. A renderer
-// cannot specify the lane, native lease, envelope id or filesystem root.
+// A packaged Windows launch either owns the original stdio pair or receives
+// a one-shot local pipe introduction from its own verified native child.
+// No renderer can choose a pipe, lease, envelope id or profile.
 export function startDaemon(){
   const binary=process.platform==="win32"?"agent-daemon.exe":"agent-daemon"
   const file=app.isPackaged?join(process.resourcesPath,binary):join(app.getAppPath(),"../../target/release",binary)
-  const child=spawn(file,["desktop",app.getPath("userData")],{windowsHide:true,shell:false,stdio:["pipe","pipe","ignore"]})
+  const resident=process.platform==="win32"&&app.isPackaged
+  const child=spawn(file,[resident?"desktop-resident":"desktop",app.getPath("userData")],{
+    windowsHide:true,shell:false,detached:resident,stdio:["pipe","pipe","ignore"]})
+  if(resident)child.unref()
+  let pipe:Socket|undefined,ready=!resident
+  let negotiated!:(attached:boolean)=>void
+  const reattached=new Promise<boolean>(resolve=>{negotiated=resolve})
+  if(!resident)negotiated(false)
+  const initial:string[]=[]
+  let bytes=0
+  const timeout=resident?setTimeout(shutdown,25_000):undefined
   const requests=new Map<string,Request>()
   let personal:Listener|undefined
   let stopped=false
   function shutdown(){
     if(stopped)return
     stopped=true
+    negotiated(false)
+    clearTimeout(timeout)
+    initial.length=0
     const listener=personal
     personal=undefined
     listener?.close()
     for(const r of requests.values())r.reject(unavailable())
     requests.clear()
     child.stdin.end()
+    pipe?.end()
+    if(resident){child.stdout.destroy();pipe?.unref()}
+  }
+  function release(){
+    if(stopped||ready)return shutdown()
+    clearTimeout(timeout)
+    ready=true
+    negotiated(!!pipe)
+    const output=pipe??child.stdin
+    for(const frame of initial)output.write(frame)
+    initial.length=0
+    bytes=0
   }
   function write(lane:Lane|"personal",id:string,payload:unknown,limit:number){
-    if(stopped||!child.stdin.writable)throw unavailable()
+    const output=pipe??child.stdin
+    if(stopped||(ready&&!output.writable))throw unavailable()
     const body=JSON.stringify(payload)
     if(!body||Buffer.byteLength(body)+1>limit)throw Error("资料或请求过大。")
-    if(child.stdin.writableLength>32*MiB)throw Error("本机服务正忙，请稍后核对。")
-    child.stdin.write('{"lane":"'+lane+'","id":"'+id+'","payload":'+body+'}\n')
+    if(output.writableLength+bytes>32*MiB)throw Error("本机服务正忙，请稍后核对。")
+    const frame='{"lane":"'+lane+'","id":"'+id+'","payload":'+body+'}\n'
+    if(ready)output.write(frame)
+    else{initial.push(frame);bytes+=Buffer.byteLength(frame)}
   }
-  child.on("error",shutdown)
-  child.on("close",shutdown)
-  child.stdin.on("error",shutdown)
-  child.stdout.on("error",shutdown)
-  const lines=createInterface({input:child.stdout})
-  lines.on("close",shutdown)
-  lines.on("line",line=>{
+  // Serialize only brand new requests during bootstrap. A disconnect never
+  // triggers a transport retry or transfers a previous document's queue.
+  function route(line:string){
     if(stopped)return
     try{
       const {id,lane,payload}=JSON.parse(line)
@@ -57,6 +83,34 @@ export function startDaemon(){
       else if(Object.hasOwn(payload,"ok"))request.resolve(payload.ok)
       else return shutdown()
       requests.delete(id)
+    }catch{shutdown()}
+  }
+  function childEnded(){if(!pipe)shutdown()}
+  child.on("error",childEnded)
+  child.on("close",childEnded)
+  child.stdin.on("error",childEnded)
+  child.stdout.on("error",childEnded)
+  const lines=createInterface({input:child.stdout})
+  lines.on("close",childEnded)
+  lines.on("line",line=>{
+    if(stopped||pipe)return
+    if(ready)return route(line)
+    try{
+      const {resident:own,connect,proof}=JSON.parse(line)
+      if(own===true)return release()
+      if(![connect,proof].every(v=>typeof v==="string"&&/^[0-9a-f]{64}$/.test(v)))return shutdown()
+      pipe=createConnection("\\\\.\\pipe\\centaurus-desktop-"+connect)
+      pipe.on("error",shutdown)
+      pipe.on("close",shutdown)
+      const input=createInterface({input:pipe})
+      input.on("close",shutdown)
+      input.on("line",body=>{
+        if(ready)return route(body)
+        // The proof is delivered through the child's inherited stdout. No
+        // application bytes go to the named pipe until its server proves it.
+        if(body!==JSON.stringify({proof}))return shutdown()
+        release()
+      })
     }catch{shutdown()}
   })
   app.once("will-quit",shutdown)
@@ -88,6 +142,6 @@ export function startDaemon(){
       },
     }
   }
-  return {tasks:bind("tasks"),studio:bind("studio"),lease}
+  return {tasks:bind("tasks"),studio:bind("studio"),lease,reattached}
 }
 export type DesktopDaemon=ReturnType<typeof startDaemon>

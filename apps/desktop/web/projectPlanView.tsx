@@ -25,25 +25,28 @@ function statistics(f:ToolFact,checklist:boolean){
   const {count,extra}=f
   switch(f.action){
     case "inspect":return checklist?count+" 项待办":count+" 份材料，重复 "+extra+" 份"
-    case "measure":return count+(checklist?" 项":" 行")+"，"+extra+" 字符"
+    case "measure":return (f.index?"第 "+f.index+" 份 · ":"")+count+(checklist?" 项":" 行")+"，"+extra+" 字符"
     case "dedupe":return "保留 "+count+" 份正文，合并 "+extra+" 份"
     case "prepare":return count+" 行，"+extra+" 字符"
     case "verify":return "已覆盖 "+count+" / "+extra
   }
 }
 
-function Running({plan,replace}:{plan:PlanRow;replace:(text:string)=>Promise<void>}){
+function Running({plan,replace,settled}:{plan:PlanRow;replace:(text:string)=>Promise<void>;settled?:()=>Promise<void>}){
   const api=window.harness.projects
   const [state,set]=useState<LoopProgress>({stage:"authorizing",facts:[]})
   const [error,fail]=useState(false)
   const {id,space}=plan
   const [editing,setEditing]=useState(false)
+  const finished=useRef(settled)
+  finished.current=settled
   useEffect(()=>{
     let live=true, timer:ReturnType<typeof setTimeout>
     async function update(){
       try{
         const next=await api.loopStatus({id,space})
         if(live&&next){set(next);fail(false)}
+        if(live&&!next&&finished.current){await finished.current();return}
       }catch{if(live)fail(true)}
       if(live)timer=setTimeout(update,250)
     }
@@ -57,7 +60,7 @@ function Running({plan,replace}:{plan:PlanRow;replace:(text:string)=>Promise<voi
   }[state.stage]
   return <section className="ct-start"><article className="project-plan">
     <p className="row project-plan-origin"><Sparkles size={16}/>ChatGPT · 多步自主执行</p>
-    <GoalBubble text={plan.goal} busy={state.stage==="authorizing"||state.stage==="saving"||state.stage==="stopping"}
+    <GoalBubble text={plan.goal} busy={!!plan.background||state.stage==="authorizing"||state.stage==="saving"||state.stage==="stopping"}
       pause={async paused=>{
         if(!await api.holdLoop({id,space},paused))throw Error("当前步骤无法暂停，请等待状态更新。")
         setEditing(paused)
@@ -75,6 +78,9 @@ function Running({plan,replace}:{plan:PlanRow;replace:(text:string)=>Promise<voi
     </div>
     <div className="row project-plan-footer">
       <span>限时 10 分钟 · 停止后不会重跑，已发出的请求可能消耗额度</span><span className="grow"/>
+      {plan.background&&<button className="outline" disabled={state.stage==="authorizing"||state.stage==="saving"||state.stage==="stopping"}
+        onClick={()=>void api.holdLoop({id,space},state.stage!=="paused").then(ok=>{if(!ok)fail(true)}).catch(()=>fail(true))}>
+        {state.stage==="paused"?"继续执行":"暂停执行"}</button>}
       <button className="outline" disabled={editing||state.stage==="saving"||state.stage==="stopping"}
         onClick={()=>void api.stopLoop({id,space}).then(ok=>{if(!ok)fail(true)}).catch(()=>fail(true))}><Square size={14}/>停止执行</button>
     </div>
@@ -134,6 +140,12 @@ export function ProjectPlanView({plan,project,back,run,refresh,delivered,busy,re
     }
   })
   if(running)return <Running plan={plan} replace={replace}/>
+  if(plan.background)return <Running plan={plan} replace={replace} settled={async()=>{
+    const saved=(await api.list()).plans.find(p=>p.id===ref.id&&p.space===ref.space&&p.session===plan.session)
+    if(saved?.background)throw Error("正在核对后台任务")
+    if(saved?.delivered)delivered(await api.detail(ref))
+    await refresh()
+  }}/>
   return <section className="ct-start">
     <article className="project-plan" inert={busy}>
       <div className="row spread">
@@ -149,7 +161,7 @@ export function ProjectPlanView({plan,project,back,run,refresh,delivered,busy,re
           <button aria-pressed={multi} onClick={()=>switchMode(true)}><Sparkles size={15}/>多步自主执行</button>
         </div>
         {multi&&<p className="project-loop-note">ChatGPT 根据每步结果决定下一步，可在核验前补充统计或合并重复资料。
-          最多追加 6 次套餐请求，限时 10 分钟。{max>0&&"切换模式后需重新选择文件。"}关闭窗口后会在后台继续，可从托盘返回。停止后不能重跑此计划。</p>}
+          最多追加 6 次套餐请求，限时 10 分钟。{max>0&&"切换模式后需重新选择文件。"}退出时可选择后台继续，再打开应用到任务中心查看。停止后不能重跑此计划。</p>}
       </>}
       <div className="project-plan-body">
         <h2>{localLabels[plan.action]}</h2>

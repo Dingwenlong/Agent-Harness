@@ -21,6 +21,12 @@ fn main() {
             desktop::serve(std::path::Path::new(&args[1])).is_err(),
         ));
     }
+    #[cfg(windows)]
+    if args.len() == 2 && args[0] == "desktop-resident" {
+        std::process::exit(i32::from(
+            desktop::resident(std::path::Path::new(&args[1])).is_err(),
+        ));
+    }
     if args.len() == 2 && args[0] == "local-tasks" {
         std::process::exit(i32::from(
             local_tasks::serve(std::path::Path::new(&args[1])).is_err(),

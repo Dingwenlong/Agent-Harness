@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import {
   BookOpen,
@@ -29,7 +29,7 @@ import { RunDetails, isActive, stage } from "./writing"
 import "./style.css"
 import { SettingsPage } from "./settings"
 import { useAppearance } from "./appearancePanel"
-import { ProjectDesk, type StudioEntry } from "./projectDesk"
+import { ProjectDesk, type StudioBridge, type StudioEntry, type StudioShellState } from "./projectDesk"
 import { PluginCenter } from "./plugins"
 import { ConnectFolder, FolderPane, useInbox, type FolderImport } from "./portable"
 import { folderPositions } from "./folderCards"
@@ -47,9 +47,7 @@ import { AtomEditor, Knowledge, Citations, type Editor } from "./knowledge"
 
 const api = window.harness
 import { invalidRoundJobs } from "../rounds"
-import { Rail, TaskDetail, labels, Mark, taskRows, type Page } from "./centaurus"
-
-import { DesktopFrame, RailSplitter } from "./shell"
+import { TaskDetail, labels, Mark, taskRows, type Page } from "./centaurus"
 import { WorkspaceSearch, type ProjectNavigation, type SearchHit } from "./workspaceEntries"
 
 const displayDate = (ms: number) =>
@@ -94,9 +92,14 @@ function CanvasTask({selected,busy,clear,swap,initial,submit,index,openTasks}:{
   </aside>
 }
 
-function Studio({entry,leave,appearance,projects}:{
+function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating}:{
   projects:ProjectNavigation
   entry:StudioEntry;leave:(page:"home"|"tasks",goal?:string,board?:number,ids?:number[])=>void;appearance:ReturnType<typeof useAppearance>
+  onShell:(shell:StudioShellState)=>void
+  bridge:React.RefObject<StudioBridge|null>
+  preparePersonal:()=>Promise<void>
+  canvasAllowed:boolean
+  navigating:boolean
 }) {
   const [data, update] = useState<Snapshot>()
   const [view, setView] = useState<Page>(entry.page)
@@ -120,10 +123,18 @@ function Studio({entry,leave,appearance,projects}:{
   const [filter, filterBy] = useState("全部")
   const [editor, setEditor] = useState<Editor>()
   const [project, setProject] = useState<IndexInfo>()
+  const indexSessionRef = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => { indexSessionRef.current = project?.session }, [project?.session])
+  useEffect(() => () => {
+    const session = indexSessionRef.current
+    if (session) void api.indexClose(session).catch(() => {})
+  }, [])
+  const [loadFailed, setLoadFailed] = useState(false)
   const [showProject, setShowProject] = useState(!!entry.indexGoal)
   const [revealCode,setRevealCode]=useState<Extract<SearchHit,{type:"code"}>>()
   const [revealInbox,setRevealInbox]=useState<Extract<SearchHit,{type:"inbox"}>>()
   useEffect(()=>api.onIndexClosed(session=>{
+    if(indexSessionRef.current===session)indexSessionRef.current=undefined
     setProject(current=>current?.session===session?undefined:current)
     setRevealCode(current=>current?.session===session?undefined:current)
   }),[])
@@ -156,14 +167,16 @@ function Studio({entry,leave,appearance,projects}:{
     setSavedCopy(asset.id)
     show(asset)
   }
-  useEffect(() => {
+  const loadInitial = useCallback(() => {
+    setLoadFailed(false)
     commit({ op: "state" }).then(snapshot=>{
       if(entry.create)openDialog("new")
       if(entry.atomId)focusKnowledge({id:entry.atomId})
       if(entry.assetId)show(snapshot.assets.find(a=>a.id===entry.assetId))
       if(entry.saved?.asset!==undefined)revealSaved(snapshot,entry.saved)
-    }).catch(msg)
+    }).catch(e => { setLoadFailed(true); msg(e) })
   }, [])
+  useEffect(() => { loadInitial() }, [loadInitial])
   useEffect(() => {
     if (!toast) return
     const t = setTimeout(() => notify(""), 3600)
@@ -325,7 +338,7 @@ function Studio({entry,leave,appearance,projects}:{
   }
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (showProject || document.querySelector("dialog[open]") || e.isComposing) return
+      if (!state || !board || navigating || searching || showProject || document.querySelector("dialog[open]") || e.isComposing || e.defaultPrevented) return
       if (!editor && !dialog && !preview && !busy) {
         if ((e.ctrlKey || e.metaKey) && e.key === ",") {
           e.preventDefault()
@@ -356,40 +369,68 @@ function Studio({entry,leave,appearance,projects}:{
         else select([])
         return
       }
-      if (
-        view !== "board" ||
-        e.target instanceof HTMLSelectElement ||
-        editor ||
-        dialog ||
-        preview ||
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
-      )
-        return
-      if (e.key === "Delete") remove()
-      if (e.ctrlKey && e.key.toLowerCase() === "z") {
-        e.preventDefault()
-        e.shiftKey ? redo() : undo()
-      }
     }
     window.addEventListener("keydown", keys)
     return () => window.removeEventListener("keydown", keys)
   })
-  if (!state || !board)
+  const rows = useMemo(() => (state ? taskRows(state) : []), [state])
+  const invalidRounds = useMemo(() => (state ? invalidRoundJobs(state) : new Set<number>()), [state])
+  const pending = useMemo(
+    () =>
+      state
+        ? state.jobs.filter((j) => j.state === "pending" && !invalidRounds.has(j.id)).length +
+          (state.mode_tasks ?? []).filter((t) => t.outcome === "pending").length
+        : 0,
+    [state, invalidRounds],
+  )
+  const candidates = useMemo(() => {
+    if (!state || !board) return 0
+    const boardAtoms = state.atoms.filter((a) => a.board === board.id)
+    return [...boardAtoms, ...library].filter((a) => a.state === "candidate" && a.fresh).length
+  }, [state, board?.id, library])
+  const modalOpen = searching || showProject || !!editor || !!dialog || !!preview
+  // Publish actions only from a committed render, in sync with the shell state.
+  useImperativeHandle(bridge, () => ({
+    go,
+    switchBoard: changeBoard,
+    createBoard: () => openDialog("new"),
+    openRow,
+    openSearch: () => setSearching(true),
+    openInbox: () => go("inbox"),
+    disconnect: disconnectFolders,
+  }))
+  useLayoutEffect(() => {
+    onShell({
+      ready: Boolean(state && board),
+      view: currentPage,
+      board,
+      boards: state?.boards ?? [],
+      rows,
+      detail: detailKey,
+      inbox,
+      busy,
+      modalOpen,
+      settings: Boolean(settings),
+      pending,
+      candidates,
+    })
+  }, [onShell, state, board, currentPage, rows, detailKey, inbox, busy, modalOpen, settings, pending, candidates])
+  if (!state || !board) {
     return (
-      <DesktopFrame><div className="start">
+      <main aria-label={labels[currentPage]}><div className="start">
         <Mark />
-        <h2>{toast || "正在打开本机工作空间…"}</h2>
-        <button className="outline" onClick={() => location.reload()}>
-          重新载入
-        </button>
-      </div></DesktopFrame>
+        <h2>{toast || (loadFailed ? "无法打开本机工作空间" : "正在打开本机工作空间…")}</h2>
+        <div className="row">
+          {loadFailed && <button className="primary" onClick={loadInitial}>重试</button>}
+          <button className="outline" onClick={() => leave("home")}>返回首页</button>
+          <button className="outline" onClick={() => location.reload()}>重新载入</button>
+        </div>
+      </div></main>
     )
+  }
   const { jobs, boards, assets, mode_tasks: modeTasks = [] } = state
-  const rows = taskRows(state)
-  const invalidRounds = invalidRoundJobs(state)
   const detail = rows.find(r => r.key === detailKey)
-  const openRow = (key: string) => {
+  function openRow(key: string) {
     setDetailKey(key)
     setSearching(false)
     go("detail")
@@ -398,9 +439,6 @@ function Studio({entry,leave,appearance,projects}:{
   const codingJobs = new Map(state.runs.filter((r) => r.mode_task).map((r) => [r.mode_task, r]))
   const lookup = (id: number) => assets.find((a) => a.id === id)!
   const selectedAssets = selected.map(lookup).filter(Boolean)
-  const pending =
-    jobs.filter((j) => j.state === "pending" && !invalidRounds.has(j.id)).length +
-    modeTasks.filter((t) => t.outcome === "pending").length
   const series = new Set<number>()
   const latest = assets.filter((a) => {
     if (series.has(a.series)) return false
@@ -421,7 +459,7 @@ function Studio({entry,leave,appearance,projects}:{
     })
   function go(v: Page) {
     if(v==="home"||v==="tasks"){
-      void safely(()=>leaveStudio(v))
+      leave(v)
       return
     }
     if (v === "settings") {
@@ -561,34 +599,42 @@ function Studio({entry,leave,appearance,projects}:{
       notify(accept ? "任务已验收" : "任务已关闭，资料将保留")
     })
   async function disconnectFolders(){
-    if(project)await api.indexClose(project.session)
-    if(inbox.length)await api.inboxDisconnect(board!.id)
-  }
-  async function leaveStudio(page:"home"|"tasks",goal?:string,boardId?:number,ids?:number[]){
-    await disconnectFolders()
-    leave(page,goal,boardId,ids)
-  }
-  const openPersonal=(mode:"work"|"history"|"custom")=>safely(async()=>{
-    const result=await api.openWork(mode)
-    if(mode==="custom"&&result.status!=="closed"){notify("请在 Windows 个人试用包中打开自定义模型。");return}
-    if(result.status==="setup")return
-    if(result.status!=="closed"){notify("暂时无法打开 ChatGPT 任务，请重试。");return}
-    if(result.projectPlan){
-      if(working){notify("计划已保存，本机任务结束后可在任务中心查看。");return}
-      await disconnectFolders()
-      projects.open({kind:"plan",id:result.projectPlan})
-    }else if(result.asset!==undefined){
-      const fresh=await commit({op:"state"})
-      search("");filterBy("全部")
-      go("library")
-      revealSaved(fresh,result)
+    if (locking.current) throw Error("请等待当前操作完成后再切换。")
+    const session = indexSessionRef.current
+    if (session) {
+      try { await api.indexClose(session) }
+      catch (e) { if(indexSessionRef.current===session)throw e }
+      indexSessionRef.current = undefined
+      setProject(undefined)
     }
-  })
+    if (board && inbox.length) await api.inboxDisconnect(board.id)
+  }
+  async function openPersonal(mode:"work"|"history"|"custom"){
+    let savedPlan:string|undefined
+    await safely(async()=>{
+      await preparePersonal()
+      const result=await api.openWork(mode)
+      if(mode==="custom"&&result.status!=="closed"){notify("请在 Windows 个人试用包中打开自定义模型。");return}
+      if(result.status==="setup")return
+      if(result.status!=="closed"){notify("暂时无法打开 ChatGPT 任务，请重试。");return}
+      if(result.projectPlan){
+        if(working){notify("计划已保存，本机任务结束后可在任务中心查看。");return}
+        savedPlan=result.projectPlan
+      }else if(result.asset!==undefined){
+        const fresh=await commit({op:"state"})
+        search("");filterBy("全部")
+        go("library")
+        revealSaved(fresh,result)
+      }
+    })
+    // Navigation owns the disconnect and must run after the child lock releases.
+    if(savedPlan)projects.open({kind:"plan",id:savedPlan})
+  }
   function openHit(hit:SearchHit) {
     if (busy) return
     setSearching(false)
     if(hit.type==="project"){
-      void safely(async()=>{await disconnectFolders();projects.open(hit.hit)})
+      projects.open(hit.hit)
       return
     }
     if(hit.type==="code"&&project?.session===hit.session&&project.board===board?.id){
@@ -627,21 +673,10 @@ function Studio({entry,leave,appearance,projects}:{
     }
     notify("内容已变化，请重新搜索")
   }
-  // Editing a local model request fences the worker at its next safe boundary.
-  // Retire its old key before starting a revision. Never mutate the earlier evidence.
-  const modalOpen = showProject || !!editor || !!dialog || !!preview
+  const canvasActive = view === "board" && !settings && !modalOpen && !busy && !navigating
   return (
-    <DesktopFrame
-      openFolder={()=>go("inbox")}
-      inbox={inbox} find={()=>setSearching(true)} blocked={modalOpen || busy}>
-    <div className="shell">
-      <nav id="left-navigation" data-left-rail="" inert={modalOpen || (!!settings && busy)} aria-label="主菜单">
-        <Rail view={currentPage} rows={rows} boards={boards} board={board} busy={busy}
-          detail={detailKey} pending={pending} candidates={[...atoms,...library].filter(a=>a.state==="candidate"&&a.fresh).length}
-          go={go} open={openRow} create={()=>openDialog("new")} switchBoard={changeBoard}/>
-      </nav>
-      <RailSplitter/>
-      <main aria-label={labels[currentPage]} className={settings ? "show-settings" : undefined} inert={modalOpen}>
+    <>
+      <main aria-label={labels[currentPage]} className={settings ? "show-settings" : undefined} inert={modalOpen || navigating}>
         {settings && <SettingsPage appearance={appearance} openTasks={openPersonal} personal={settings==="personal"}
           busy={busy} back={()=>setSettings(undefined)}
         />}
@@ -668,6 +703,7 @@ function Studio({entry,leave,appearance,projects}:{
               <Canvas
                 inbox={inbox} onFolderImport={handleFolderImport} affected={affected}
                 projects={projects}
+                active={canvasActive}
                 key={board.id}
                 board={board}
                 assets={assets}
@@ -684,7 +720,10 @@ function Studio({entry,leave,appearance,projects}:{
                 note={() => openDialog("note")}
               />
               <CanvasTask key={"task:"+board.id} selected={selectedAssets} busy={busy} initial={initialGoal}
-                submit={goal=>void safely(()=>leaveStudio("home",goal,board.id,selected))}
+                submit={goal=>{
+                  if(!canvasAllowed){notify("请先切换到个人项目，再从画布发起任务。");return}
+                  leave("home",goal,board.id,selected)
+                }}
                 index={()=>setShowProject(true)} openTasks={openTasks} swap={()=>select(ids=>[...ids].reverse())} clear={()=>select([])}/>
             </>
           )}
@@ -1053,10 +1092,9 @@ function Studio({entry,leave,appearance,projects}:{
           {toast}
         </div>
       )}
-    </div>
-    </DesktopFrame>
+    </>
   )
 }
 createRoot(document.getElementById("root")!).render(
-  <ProjectDesk studio={(entry,leave,appearance,projects)=><Studio {...{entry,leave,appearance,projects}}/>}/>
+  <ProjectDesk studio={(entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating)=><Studio {...{entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating}}/>}/>
 )

@@ -13,6 +13,8 @@ struct Fact {
     action: &'static str,
     count: usize,
     extra: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    index: Option<usize>,
 }
 
 pub(in crate::local_tasks::store) struct Run {
@@ -102,7 +104,10 @@ impl Run {
             } else {
                 "行"
             };
-            let summary = format!("原始输入共 {} {unit}，{} 个字符。", m.count, m.extra);
+            let selected = m
+                .index
+                .map_or_else(|| "原始输入".to_owned(), |n| format!("原始输入第 {n} 份"));
+            let summary = format!("{selected}共 {} {unit}，{} 个字符。", m.count, m.extra);
             if self.draft.action != "patch" {
                 out.output
                     .push_str(&format!("\n## 输入统计\n\n{summary}\n"));
@@ -169,12 +174,24 @@ impl Run {
         valid.then(|| self.units()).ok_or(VERIFY)
     }
 
-    fn execute(&mut self, executors: Executors, action: &'static str) -> Result<Fact> {
+    fn execute(
+        &mut self,
+        executors: Executors,
+        action: &'static str,
+        index: Option<usize>,
+    ) -> Result<Fact> {
         let sources = &self.draft.sources;
         let (count, extra) = match action {
             "inspect" => {
                 let unique = sources.iter().map(|s| &s.text).collect::<HashSet<_>>();
                 (self.units(), sources.len() - unique.len())
+            }
+            "measure" if index.is_some() => {
+                let text = &sources
+                    .get(index.and_then(|n| n.checked_sub(1)).ok_or(INVALID)?)
+                    .ok_or(INVALID)?
+                    .text;
+                (text.lines().count(), text.chars().count())
             }
             "measure" => {
                 let items = &self.plan.tool.items;
@@ -211,6 +228,7 @@ impl Run {
             action,
             count,
             extra,
+            index,
         };
         if self.candidate.is_some() && matches!(action, "measure" | "dedupe") {
             // The planner may revise a candidate after seeing its size. Rebuild
@@ -259,7 +277,10 @@ impl Run {
     ) -> Result<()> {
         let step = self.facts.len() + 1;
         let id = digest(&("project_loop_v1", owner, &self.binding, step));
-        let req = json!({"action":action,"step":step,"binding":self.binding});
+        let mut req = json!({"action":action,"step":step,"binding":self.binding});
+        if let Some(index) = result.get("index") {
+            req["index"] = index.clone();
+        }
         db.execute(
             "INSERT INTO tool_journal(execution_id,owner_id,space_id,task_id,session_id,turn_id,
                 step,tool_call_id,tool_name,tool_version,request_json,request_hash,policy_revision,
@@ -443,6 +464,19 @@ impl Store {
         {
             return Err(STALE);
         }
+        // The only parameter is a one-based position in this exact frozen
+        // source list. A model never supplies a file name, path or body.
+        let (action, index) = match action.strip_prefix("measure:") {
+            Some(s) if matches!(s.as_bytes(), [b'1'..=b'8']) => {
+                let n = (s.as_bytes()[0] - b'0') as usize;
+                if n > run.draft.sources.len() {
+                    return Err(INVALID);
+                }
+                ("measure", Some(n))
+            }
+            Some(_) => return Err(INVALID),
+            None => (action, None),
+        };
         let allowed = run
             .allowed()
             .into_iter()
@@ -493,7 +527,7 @@ impl Store {
                 json!({"task":task})
             }
             _ => {
-                let fact = match run.execute(self.executors, allowed) {
+                let fact = match run.execute(self.executors, allowed, index) {
                     Ok(f) => f,
                     Err(code) => {
                         tx.execute("UPDATE tasks SET state='failed' WHERE owner_id=? AND space_id=? AND task_id=?",

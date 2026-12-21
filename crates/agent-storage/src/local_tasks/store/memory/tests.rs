@@ -37,10 +37,20 @@ fn snapshot(store: &mut Store) -> Value {
     run(store, json!({"action":"context"})).unwrap()
 }
 fn review(store: &mut Store, number: u32, accept: bool) -> String {
+    review_goal(
+        store,
+        number,
+        accept,
+        &format!("机密项目 {number}；确认备货"),
+    )
+}
+fn review_goal(store: &mut Store, number: u32, accept: bool, goal: &str) -> String {
     let (space, session) = keys();
     let id = format!("{number:032x}");
-    let d:Draft=serde_json::from_value(json!({"id":id,"space":space,"session":session,"revision":1,
-        "mode":"work","action":"checklist","goal":format!("机密项目 {number}；确认备货"),"sources":[]})).unwrap();
+    let d: Draft =
+        serde_json::from_value(json!({"id":id,"space":space,"session":session,"revision":1,
+        "mode":"work","action":"checklist","goal":goal,"sources":[]}))
+        .unwrap();
     let preview = store.preview(&d).unwrap();
     let row = store
         .submit(&d, preview["digest"].as_str().unwrap())
@@ -300,4 +310,154 @@ fn local_context_rechecks_receipts_without_writing_or_crossing_sessions() {
         ),
         Err(DENIED)
     );
+}
+
+fn change(store: &mut Store, mut command: Value) -> Result<Value> {
+    command["revision"] = snapshot(store)["revision"].clone();
+    run(store, command)
+}
+#[test]
+fn repeated_instructions_from_accepted_goals_stay_local_and_lose_support_with_the_source() {
+    let path = Temp::new();
+    let mut db = path.open();
+    let (space, sid) = keys();
+    let first = review_goal(&mut db, 1, true, "核对出货；以后按时区标注交付时间。");
+    review_goal(&mut db, 2, false, "核对订货；以后按时区标注交付时间。");
+    assert!(!snapshot(&mut db)["local"].to_string().contains("按时区"));
+    review_goal(&mut db, 3, true, "核对入库；下次请按时区标注交付时间");
+    let active = snapshot(&mut db);
+    assert!(active["local"].to_string().contains("按时区标注交付时间"));
+    assert_eq!(active["remote"], json!([]));
+    assert_eq!(active["prompts"], json!({}));
+    db.db
+        .execute(
+            "UPDATE messages SET deleted_at_ms=1 WHERE turn_id=? AND role='assistant'",
+            [first],
+        )
+        .unwrap();
+    assert!(!local(&db.db, OWNER, &space, &sid)
+        .unwrap()
+        .join("")
+        .contains("按时区"));
+    assert!(!snapshot(&mut db)["local"].to_string().contains("按时区"));
+}
+#[test]
+fn corrections_are_root_bound_and_cannot_overwrite_a_note() {
+    let path = Temp::new();
+    let mut db = path.open();
+    let task = review(&mut db, 1, true);
+    let second = review(&mut db, 2, true);
+    let rejected = review(&mut db, 3, false);
+    let correction = |id: &str, text: &str| json!({"action":"correct","task":id,"text":text});
+    for _ in 0..2 {
+        let v = change(&mut db, correction(&task, "下次先列风险，再给时间表。")).unwrap();
+        assert!(!v["local"].to_string().contains("先列风险"));
+    }
+    assert_eq!(
+        change(&mut db, correction(&rejected, "先列风险，再给时间表")),
+        Err(DENIED)
+    );
+    let learned = change(&mut db, correction(&second, "请先列风险，再给时间表")).unwrap();
+    let note = learned["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["value"] == "instruction")
+        .unwrap();
+    assert_eq!(note["origin"], INFERRED);
+    assert_eq!(note["count"], 2);
+    assert_eq!(learned["prompts"]["preference"], Value::Null);
+    let lost = change(&mut db, correction(&second, "")).unwrap();
+    assert!(!lost["local"].to_string().contains("先列风险"));
+    change(&mut db, correction(&second, "先列风险，再给时间表")).unwrap();
+    change(&mut db, json!({"action":"undo","id":note["id"]})).unwrap();
+    let muted = change(&mut db, correction(&second, "先列风险，再给时间表")).unwrap();
+    assert!(!muted["local"].to_string().contains("先列风险"));
+    let label = "根据客户行业补充风险提示";
+    change(&mut db, json!({"action":"note","text":label})).unwrap();
+    let after = change(&mut db, correction(&second, "先列风险，再给时间表")).unwrap();
+    assert!(after["local"].to_string().contains(label));
+    assert!(!after["local"].to_string().contains("先列风险"));
+    assert!(after["remote"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn prompt_requires_a_new_grant_after_edits_undo_replacement_or_reauthorization() {
+    let path = Temp::new();
+    let mut db = path.open();
+    let (space, sid) = keys();
+    let permit = cloud::permit(&db.db, OWNER, &space, &sid).unwrap();
+    let local = "预先核对保密预算和业务代码";
+    let state = change(&mut db, json!({"action":"note","text":local})).unwrap();
+    let source = &state["prompts"]["preference"]["source"];
+    let draft = |text: &str| json!({"action":"draft_prompt","text":text,"target":"preference","source":source});
+    let approve = |state: &Value| json!({"action":"approve_prompt","target":"preference","draft":state["prompts"]["preference"]["id"]});
+    for invalid in [
+        local,
+        "预先核对保密预算 和业务代码！",
+        "sk-private-key",
+        "查看 https://example.org",
+        "隔离\n输入",
+    ] {
+        assert_eq!(change(&mut db, draft(invalid)), Err("ERR_PROMPT_UNSAFE"));
+    }
+    let text = "交付前核对货币单位";
+    let pending = change(&mut db, draft(text)).unwrap();
+    assert_eq!(change(&mut db, approve(&pending)), Err(DENIED));
+    cloud::grant(&mut db.db, OWNER, &space, &sid, &permit).unwrap();
+    assert_eq!(change(&mut db, approve(&pending)), Err(REVISION));
+    let proposal = snapshot(&mut db);
+    assert_eq!(proposal["remote"], json!([]));
+    let approved = change(&mut db, approve(&proposal)).unwrap();
+    assert_eq!(approved["remote"], json!(["偏好：交付前核对货币单位"]));
+    let send = |db: &Store| remote_projection(&db.db, OWNER, &space, &sid).unwrap();
+    let original = send(&db);
+    assert_eq!(original.0, vec!["偏好：交付前核对货币单位"]);
+    assert!(!original.0.join("").contains(local));
+    let next = change(&mut db, draft("先说明计量单位，再给出金额")).unwrap();
+    assert!(send(&db).0.is_empty());
+    assert_eq!(change(&mut db, approve(&proposal)), Err(REVISION));
+    change(&mut db, approve(&next)).unwrap();
+    assert!(send(&db).0[0].contains("计量单位"));
+    change(
+        &mut db,
+        json!({"action":"revoke_prompt","target":"preference"}),
+    )
+    .unwrap();
+    assert!(send(&db).0.is_empty());
+    let again = change(&mut db, draft(text)).unwrap();
+    change(&mut db, approve(&again)).unwrap();
+    assert_eq!(send(&db).0, original.0);
+    assert_ne!(send(&db).1, original.1);
+    drop(db);
+    let mut db = path.open();
+    assert_eq!(send(&db).0, original.0);
+    db.write_session(
+        serde_json::from_value(json!({"space":space,"id":OTHER,"generation":0,
+        "goal":"另一会话","model":"auto","kind":"","sources":[]}))
+        .unwrap(),
+    )
+    .unwrap();
+    let permit2 = cloud::permit(&db.db, OWNER, &space, OTHER).unwrap();
+    cloud::grant(&mut db.db, OWNER, &space, OTHER, &permit2).unwrap();
+    assert!(remote(&db.db, OWNER, &space, OTHER).unwrap().is_empty());
+    db.db
+        .execute("DELETE FROM model_access WHERE session_id=?", [&sid])
+        .unwrap();
+    assert!(send(&db).0.is_empty());
+    cloud::grant(&mut db.db, OWNER, &space, &sid, &permit).unwrap();
+    assert!(send(&db).0.is_empty());
+    let renewed = change(&mut db, draft(text)).unwrap();
+    change(&mut db, approve(&renewed)).unwrap();
+    change(
+        &mut db,
+        json!({"action":"note","text":"注明适用税率与生效范围"}),
+    )
+    .unwrap();
+    assert!(send(&db).0.is_empty());
+    assert_eq!(change(&mut db, draft(text)), Err(REVISION));
+    let id = &state["items"][0]["id"];
+    change(&mut db, json!({"action":"undo","id":id})).unwrap();
+    change(&mut db, json!({"action":"restore","id":id})).unwrap();
+    assert!(send(&db).0.is_empty());
 }

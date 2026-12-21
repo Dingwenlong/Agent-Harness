@@ -1,8 +1,11 @@
 //! The trusted owner executor serializes these operations with activation and
 //! policy changes, inside Vault::with_core. No bridge command or sender here.
 use agent_proto::digest;
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+#[cfg(test)]
+use rusqlite::TransactionBehavior;
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
+#[cfg(test)]
 use std::collections::HashSet;
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -21,7 +24,8 @@ fn valid(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
-/// Constructed only from a verified personal profile and current channel.
+// Frozen P0-A submission fixtures are never compiled into the desktop binary.
+#[cfg(test)]
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Context {
     pub owner: String,
@@ -36,6 +40,7 @@ pub(super) struct Context {
 
 /// A preview issued by the trusted front end for one new human message.
 /// No caller-supplied sources, grants, credentials or model routes.
+#[cfg(test)]
 pub(super) struct Frozen {
     ctx: Context,
     task: String,
@@ -45,6 +50,7 @@ pub(super) struct Frozen {
     deadline_ms: i64,
 }
 
+#[cfg(test)]
 impl Frozen {
     pub fn new(
         ctx: Context,
@@ -120,6 +126,7 @@ impl<'a> Home<'a> {
         }
         Self::from_profile(db, &c.owner, &c.init)
     }
+    #[cfg(test)]
     fn load(db: &Connection, c: &'a Context) -> Result<Self> {
         if ![&c.owner, &c.init, &c.connection, &c.window]
             .into_iter()
@@ -326,11 +333,13 @@ impl Home<'_> {
 
 /// Keep the fence for the lifetime of the owner executor. An aborted revoke
 /// stays fenced until its durable retry. A reopened store rechecks each grant.
+#[cfg(test)]
 #[derive(Default)]
 pub(super) struct Tasks {
     fenced: HashSet<(String, String)>,
 }
 
+#[cfg(test)]
 impl Tasks {
     fn guard(&self, active: &Context, item: &Frozen) -> Result<()> {
         if active != &item.ctx
