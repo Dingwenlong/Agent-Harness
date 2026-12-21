@@ -146,7 +146,7 @@ try {
   assert.equal(await page.getByLabel("交付目标").inputValue(),"根据资料写一段简明介绍")
   assert.equal(await page.getByLabel("最多返工").inputValue(),"2")
   assert(await page.getByRole("button",{name:"核对并启动"}).isDisabled())
-  await page.getByText(/启用或导入本机模型包/).waitFor()
+  await page.getByText(/本机模型已停用/).waitFor()
   assert.equal((await state()).runs.length,0)
   await click("新建任务")
   assert.equal(await page.getByLabel("任务目标").inputValue(),"仅在工作台的草稿")

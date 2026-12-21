@@ -73,8 +73,6 @@ const api: Desktop = {
     ipcRenderer.on("inbox-update",update)
     return ()=>{ipcRenderer.removeListener("inbox-update",update)}
   },
-  modelPack: (action) => ipcRenderer.invoke("model-pack", action),
-  cancelModelImport: () => ipcRenderer.invoke("model-cancel"),
   toolSearch: (board, mode, query) => ipcRenderer.invoke("tool-search", { board, mode, query }),
   toolDescribe: (binding) => ipcRenderer.invoke("tool-describe", binding),
   progress: (key, known) => ipcRenderer.invoke("chief-progress", { key, known }),

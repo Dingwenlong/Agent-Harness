@@ -167,6 +167,7 @@ try {
     const initial = await projects()
     assert.equal(initial.tasks.length,1)
     const [task] = initial.tasks
+    assert.equal(task.boards.length,1)
     taskId = task.id
     originalHash = task.hash
     const detail = await page.evaluate(({space,id})=>window.harness.projects.detail({space,id}),task)
@@ -227,6 +228,7 @@ try {
     assert.equal(snapshot.mode_tasks.length,0)
     const {home,tasks} = await projects()
     assert.equal(tasks.length,1)
+    assert.deepEqual(tasks[0].boards,snapshot.boards.map(b=>b.id).sort((a,b)=>a-b))
     assert.equal(tasks[0].id,taskId)
     assert.equal(tasks[0].hash,originalHash)
     const row = await page.evaluate(ref=>window.harness.projects.detail(ref),{space:home,id:taskId})

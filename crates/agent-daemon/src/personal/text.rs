@@ -1,6 +1,7 @@
 //! One user-confirmed Work message or a separately authorized project loop.
 //! No generic tools, credentials or URLs are accepted from the desktop.
 mod planning;
+use super::team;
 use super::{
     channel, deadline, ledger, now,
     oauth::inference::{self, Usage},
@@ -65,8 +66,94 @@ impl Drop for Active {
         self.cancel.store(true, Ordering::Release)
     }
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TeamRequest {
+    id: String,
+    expected_config_revision: u64,
+    goal: team::Goal,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Next {
+    id: String,
+    step: usize,
+}
+
+struct Session {
+    root: String,
+    config: u64,
+    expires: Instant,
+    step: usize,
+    prompt: String,
+    link: Value,
+}
+impl Session {
+    fn start(s: &mut Store, ui: &mut Native, r: TeamRequest) -> Result<Self> {
+        let (account, selected) = target(s)?;
+        let root = r.id;
+        let prompt = r.goal.initial()?;
+        if !valid_id(&root) || s.index.config != r.expected_config_revision {
+            return Err(STALE);
+        }
+        ui.ask(
+            "catalog",
+            json!({"account":account,"selection":selected.slug}),
+            1,
+            deadline(),
+        )?;
+        let grant = s.ready()?;
+        if !grant.authorized() || !grant.scopes.iter().any(|v| v == "resource.invoke") {
+            return Err(CONSENT);
+        }
+        let models = super::oauth::catalog(&grant)?;
+        if ![team::HIGH, team::LOW]
+            .iter()
+            .all(|name| models.iter().any(|m| m.slug == *name))
+        {
+            return Err("ERR_TEAM_MODEL");
+        }
+        Ok(Self {
+            config: r.expected_config_revision,
+            step: 1,
+            prompt,
+            link: team::link(&root, &[], None),
+            root,
+            expires: Instant::now() + Duration::from_secs(900),
+        })
+    }
+    fn advance(&mut self, s: &Store) -> Result<bool> {
+        let steps = s.with_core(|db, scope| ledger::team_log(db, scope, &self.root))?;
+        if steps.len() != self.step
+            || s.index.config != self.config
+            || Instant::now() >= self.expires
+        {
+            return Err(STALE);
+        }
+        let check = team::gate(&steps)?;
+        let Some(prompt) = team::timeline(&steps, check.as_ref())?.next else {
+            return Ok(false);
+        };
+        self.step += 1;
+        self.link = team::link(&self.root, &steps, check);
+        self.prompt = prompt;
+        Ok(true)
+    }
+    fn submit(&self) -> Result<Submit> {
+        if self.step > team::MAX || Instant::now() >= self.expires {
+            return Err(TIMEOUT);
+        }
+        Ok(Submit {
+            id: team::turn_id(&self.root, self.step),
+            text: self.prompt.clone(),
+            expected_config_revision: self.config,
+        })
+    }
+}
 #[derive(Default)]
 pub(super) struct Runtime {
+    team: Option<Session>,
+    team_error: Option<&'static str>,
     run: Option<Active>,
     plan: Option<planning::Session>,
 }
@@ -83,14 +170,14 @@ fn target(s: &Store) -> Result<(String, super::store::Choice)> {
 }
 impl Runtime {
     pub fn active(&self) -> bool {
-        self.run.is_some() || self.plan.is_some()
+        self.run.is_some() || self.plan.is_some() || self.team.is_some()
     }
-    fn view(&self, s: &Store) -> Result<Value> {
+    fn view(&mut self, s: &Store) -> Result<Value> {
         let account = s.registration();
         let model = s.text_model().ok();
         let partial = if let Some(r) = &self.run {
             let draft = r.partial.lock().map_err(|_| VAULT)?;
-            json!({"id":r.id,"partial":if r.cancel.load(Ordering::Acquire){""}else{draft.as_str()},"stopping":r.cancel.load(Ordering::Acquire)})
+            json!({"id":self.team.as_ref().map_or(&r.id,|t|&t.root),"partial":if r.cancel.load(Ordering::Acquire){""}else{draft.as_str()},"stopping":r.cancel.load(Ordering::Acquire)})
         } else {
             Value::Null
         };
@@ -100,6 +187,8 @@ impl Runtime {
             "model":model.map(|m|&m.slug),
             "quota":account.map(|r|r.quota.as_str()).unwrap_or("unknown"),
             "auth":s.index.active.as_ref().map(|a|a.state()).unwrap_or("disconnected"),
+            "next":self.team.as_ref().filter(|_|self.run.is_none()).map(|t|json!({"id":t.root,"step":t.step})),
+            "teamError":self.team_error.take(),
             "run":partial
         }))
     }
@@ -112,17 +201,26 @@ impl Runtime {
             (Some(session), "text.loop_step") => {
                 (session.submit(r.params()?)?, Some(session.source.as_str()))
             }
+            (None, "text.team_start" | "text.team_next") => {
+                (self.team.as_ref().ok_or(STALE)?.submit()?, None)
+            }
             (None, "text.send") => (r.params()?, None),
             _ => return Err(BUSY),
         };
         validate(&p, s.index.config)?;
-        let (account, model) = target(s)?;
+        let (account, selected) = target(s)?;
+        // The account's selected endpoint remains the configuration fence.
+        // Role names are fixed in Rust and were checked against this registration.
+        let slug = self.team.as_ref().map_or_else(
+            || selected.slug.clone(),
+            |t| team::model(t.step).to_string(),
+        );
         // The challenge is generated privately. The renderer cannot alter any
         // parameter while the user is reviewing the exact disclosure.
         if decision_for.is_none() {
             ui.ask(
                 "send",
-                json!({"account":account,"model":model.slug,"text":p.text,
+                json!({"account":account,"model":slug,"text":p.text,
             "instructions":inference::INSTRUCTIONS,"seconds":inference::TIMEOUT_SECS,
             "maxBytes":inference::MAX_OUTPUT}),
                 1,
@@ -136,7 +234,11 @@ impl Runtime {
         }
         if Instant::now() >= until
             || s.index.config != p.expected_config_revision
-            || s.text_model()?.endpoint_id != model.endpoint_id
+            || s.text_model()?.endpoint_id != selected.endpoint_id
+            || self
+                .team
+                .as_ref()
+                .is_some_and(|t| Instant::now() >= t.expires)
         {
             return Err(STALE);
         }
@@ -154,11 +256,12 @@ impl Runtime {
         let claim = ledger::Claim {
             id: &p.id,
             text: &p.text,
-            model: &model.slug,
+            model: &slug,
             account: &account,
             instructions: inference::INSTRUCTIONS,
             now_ms: t,
             decision_for,
+            team: self.team.as_ref().map(|t| &t.link),
         };
         if !s.with_core(|db, scope| ledger::claim(db, scope, &claim))? {
             return Err("ERR_IDEMPOTENCY_CONFLICT");
@@ -169,7 +272,7 @@ impl Runtime {
         self.run = Some(Active {
             id: p.id,
             config: s.index.config,
-            endpoint: model.endpoint_id,
+            endpoint: selected.endpoint_id,
             expire,
             cancel: cancel.clone(),
             partial: partial.clone(),
@@ -191,7 +294,7 @@ impl Runtime {
                 }));
                 return;
             }
-            let result = inference::send(&grant, &model.slug, &p.text, &cancel, |piece| {
+            let result = inference::send(&grant, &slug, &p.text, &cancel, |piece| {
                 if cancel.load(Ordering::Acquire) {
                     return false;
                 }
@@ -285,11 +388,28 @@ impl Runtime {
             session.settle(decision);
         }
         self.run.take();
+        if let Some(mut session) = self.team.take() {
+            if err.is_none() {
+                match session.advance(s) {
+                    Ok(true) => self.team = Some(session),
+                    Ok(false) => {}
+                    Err(e) => self.team_error = Some(e),
+                }
+            }
+        }
         Ok(())
     }
     pub fn call(&mut self, s: &mut Store, ui: &mut Native, r: &Request) -> Result<Value> {
         if s.sealed {
             return Err(VAULT);
+        }
+        if self.team.is_some()
+            && !matches!(
+                r.method.as_str(),
+                "text.status" | "text.history" | "text.stop" | "text.team_next"
+            )
+        {
+            return Err(BUSY);
         }
         if self.plan.is_some()
             && !matches!(
@@ -300,6 +420,28 @@ impl Runtime {
             return Err(BUSY);
         }
         match r.method.as_str() {
+            "text.team_start" | "text.team_next" => {
+                if self.run.is_some() {
+                    return Err(BUSY);
+                }
+                if r.method == "text.team_start" {
+                    self.team_error = None;
+                    self.team = Some(Session::start(s, ui, r.params()?)?);
+                } else {
+                    let p: Next = r.params()?;
+                    if !self
+                        .team
+                        .as_ref()
+                        .is_some_and(|t| t.root == p.id && t.step == p.step)
+                    {
+                        return Err(STALE);
+                    }
+                }
+                if let Err(e) = self.start(s, ui, r) {
+                    self.team.take();
+                    return Err(e);
+                }
+            }
             "text.loop_open" => {
                 if self.active() {
                     return Err(BUSY);
@@ -342,7 +484,17 @@ impl Runtime {
                 if !valid_id(&id) {
                     return Err(INVALID);
                 }
-                if let Some(run) = self.run.as_ref().filter(|v| v.id == id) {
+                let team_stop = self.team.as_ref().is_some_and(|t| t.root == id);
+                if team_stop && self.run.is_none() {
+                    self.team.take();
+                }
+                if let Some(run) = self.run.as_ref().filter(|v| {
+                    if self.team.is_some() {
+                        team_stop
+                    } else {
+                        v.id == id
+                    }
+                }) {
                     run.cancel.store(true, Ordering::Release);
                 }
                 self.settle(s)?;

@@ -25,7 +25,7 @@ export function ProjectRules({project}:{project:Project}){
     try{
       const examples=cases.trim()?JSON.parse(cases):[]
       if(!Array.isArray(examples)||examples.length>4)throw Error("最多设置四组验证用例。")
-      const result=await api.profile({action:"set",space:project.id,revision:view.revision,settings:{...view.settings,cases:examples}})
+      const result=await api.profile({action:"set",space:project.id,revision:view.revision,settings:{...view.settings,model:"off",cases:examples}})
       if(result)show(undefined)
     }catch(e){warn(e instanceof SyntaxError?"请核对验证用例的 JSON 格式。":String(e).split("Error: ").at(-1)??"保存失败")}
     finally{wait(false)}
@@ -45,13 +45,6 @@ export function ProjectRules({project}:{project:Project}){
           排版海报 v1.0.0 · 输入「海报」加标题，支持文本快照，不使用图片</label>
         <label><input type="checkbox" checked={settings.skill} onChange={e=>show({...view,settings:{...settings,skill:e.target.checked}})}/>
           资料摘要技能 v1.0.0 · 输入「逐份摘要」提取每份资料首段</label>
-        <label>本机模型包
-          <select className="field" value={settings.model} disabled={settings.no_model}
-            onChange={e=>show({...view,settings:{...settings,model:e.target.value as typeof settings.model}})}>
-            <option value="off">关闭</option><option value="bundled">随应用提供的 Qwen</option>
-            <option value="installed">已安装的 Qwen</option>
-          </select>
-        </label>
         <label><input type="checkbox" checked={settings.no_model} onChange={e=>show({...view,settings:{...settings,no_model:e.target.checked}})}/>
           禁止模型参与本项目执行</label>
         <details><summary>JS / TS 隔离验证用例 · 最多四组</summary>

@@ -1,0 +1,187 @@
+//! Only the owning daemon may recognize a live local dispatch. Reopening a
+//! store without its worker never creates a lease or replays a debit.
+use super::*;
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+#[derive(Default)]
+pub(super) struct Pool {
+    jobs: Vec<Job>,
+    #[cfg(test)]
+    pub(super) ready: Option<std::sync::mpsc::Receiver<()>>,
+    #[cfg(test)]
+    pub(super) setup: Option<fn(&Connection)>,
+}
+
+struct Job {
+    execution: String,
+    stop: Arc<AtomicBool>,
+    thread: JoinHandle<Result<()>>,
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        for job in &self.jobs {
+            job.stop.store(true, Ordering::Release);
+        }
+    }
+}
+
+impl Pool {
+    pub(super) fn reserve(&mut self, db: &Connection) -> Result<Connection> {
+        self.jobs.retain(|job| !job.thread.is_finished());
+        if self.jobs.len() >= 4 {
+            return Err("ERR_WORKERS_BUSY");
+        }
+        let path = db.path().filter(|p| !p.is_empty()).ok_or(DENIED)?;
+        let worker = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(db_error)?;
+        worker
+            .execute_batch(
+                "PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;
+            PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF;",
+            )
+            .map_err(db_error)?;
+        #[cfg(test)]
+        if let Some(setup) = self.setup.take() {
+            setup(&worker)
+        }
+        Ok(worker)
+    }
+
+    pub(super) fn launch(
+        &mut self,
+        db: Connection,
+        owner: String,
+        d: Draft,
+        execution: String,
+        attempt: i64,
+    ) -> Result<()> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let cancel = stop.clone();
+        let key = execution.clone();
+        #[cfg(test)]
+        let ready = self.ready.take();
+        let thread =
+            thread::Builder::new()
+                .name("project-task".into())
+                .spawn(move || {
+                    #[cfg(test)]
+                    if let Some(start) = ready {
+                        start
+                            .recv_timeout(Duration::from_secs(8))
+                            .map_err(|_| STALE)?;
+                    }
+                    let result = context::execute(&db, &owner, &d, &key, &cancel);
+                    let tx = gate(&db, &key, &cancel)?;
+                    let revision: i64 = tx.query_row(
+                "SELECT revision FROM tasks WHERE owner_id=? AND space_id=? AND task_id=?",
+                [&owner,&d.space,&d.id], |r|r.get(0)).map_err(db_error)?;
+                    lifecycle::finish(&tx, &owner, &d, &key, attempt, revision, result)?;
+                    tx.commit().map_err(db_error)
+                })
+                .map_err(|_| UNAVAILABLE)?;
+        self.jobs.push(Job {
+            execution,
+            stop,
+            thread,
+        });
+        Ok(())
+    }
+
+    pub(super) fn cancel(&self, key: &str) {
+        if let Some(job) = self.jobs.iter().find(|j| j.execution == key) {
+            job.stop.store(true, Ordering::Release);
+        }
+    }
+
+    // Never mask an unresolved child, a nested callback or an older attempt.
+    pub(super) fn project(&self, db: &Connection, owner: &str, row: &mut Value) {
+        Self::project_at(db, owner, row, &self.live_keys())
+    }
+
+    // Capture worker ownership before a read snapshot. A worker can commit
+    // after SQLite pins the snapshot but before the row is decoded. In that
+    // interval a fresh is_finished() would mislabel a live dispatch as unknown.
+    pub(super) fn live_keys(&self) -> Vec<String> {
+        self.jobs
+            .iter()
+            .filter(|job| !job.thread.is_finished())
+            .map(|job| job.execution.clone())
+            .collect()
+    }
+    pub(super) fn project_at(db: &Connection, owner: &str, row: &mut Value, active: &[String]) {
+        if row["state"] != "needs_review" || row["managed"] != 1 || active.is_empty() {
+            return;
+        }
+        let (Some(space), Some(id)) = (row["space"].as_str(), row["id"].as_str()) else {
+            return;
+        };
+        let key: rusqlite::Result<String> = db.query_row(
+            "SELECT r.execution_id FROM tasks t JOIN task_runs r USING(owner_id,space_id,task_id)
+             JOIN tool_journal j ON j.execution_id=r.execution_id
+             WHERE t.owner_id=?1 AND t.space_id=?2 AND t.task_id=?3 AND t.root_task_id=t.task_id
+             AND t.state='running' AND t.acceptance_revision=r.attempt AND j.state='dispatched'
+             AND NOT EXISTS (SELECT 1 FROM tasks c JOIN tool_journal x USING(owner_id,space_id,task_id)
+                WHERE c.owner_id=?1 AND c.root_space_id=?2 AND c.root_task_id=?3 AND x.execution_id<>r.execution_id
+                AND (x.state IN ('dispatched','suspended','needs_review','partial') OR
+                    (x.parent_execution_id IS NOT NULL AND x.state IN ('planned','pending_approval'))))",
+            [owner,space,id], |r| r.get(0));
+        if key.is_ok_and(|key| active.contains(&key)) {
+            row["state"] = json!("running");
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn join(&mut self) -> Result<()> {
+        for job in self.jobs.drain(..) {
+            job.thread.join().map_err(|_| UNAVAILABLE)??;
+        }
+        Ok(())
+    }
+}
+
+// Pause at the next unit or output boundary, never sleep with a write lock.
+// A cancelled or superseded worker cannot publish even a late model reply.
+pub(super) fn gate<'a>(
+    db: &'a Connection,
+    key: &str,
+    stop: &AtomicBool,
+) -> Result<rusqlite::Transaction<'a>> {
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return Err(STALE);
+        }
+        let tx = rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        let held: bool = tx
+            .query_row(
+                "SELECT json_extract(t.grant_json,'$.hold') IS NOT NULL FROM tasks t
+             JOIN task_runs r USING(owner_id,space_id,task_id)
+             JOIN tool_journal j ON j.execution_id=r.execution_id
+             WHERE r.execution_id=? AND t.acceptance_revision=r.attempt AND t.state='running'
+             AND t.outcome='pending' AND j.state='dispatched'",
+                [key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_error)?
+            .ok_or(STALE)?;
+        if !held {
+            return Ok(tx);
+        }
+        drop(tx);
+        thread::sleep(Duration::from_millis(75));
+    }
+}

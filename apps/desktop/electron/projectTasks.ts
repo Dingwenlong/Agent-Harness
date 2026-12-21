@@ -25,11 +25,14 @@ const exact = (o:any,names:string[])=>o && typeof o==="object" && !Array.isArray
 const errors:Record<string,string> = {
   ERR_POSTER_TITLE:"请用「海报」加 1 至 12 字的标题。",
   ERR_POSTER_SOURCES:"海报仅支持文本快照，副标题含分隔符最多 35 字。",
-  ERR_EXECUTOR_UNAVAILABLE:"执行所需的项目技能、插件或本机模型不可用。请核对项目规则和已安装的模型包。",
+  ERR_EXECUTOR_UNAVAILABLE:"当前项目缺少相应的技能或插件。模型任务请使用 ChatGPT 独立入口，资料不会自动发送。",
+  ERR_WORKERS_BUSY:"本机任务执行槽已满，任务仍在排队。请稍后继续执行。",
   ERR_PROJECT_RULE:"项目强制规则未满足。请核对必含文字或模型限制。",
   ERR_VERIFICATION_REQUIRED:"请在项目规则设置 JS 或 TS 行为用例。兼容性任务需要保留旧行为和验证新行为的用例。",
   ERR_VERIFIER_UNAVAILABLE:"隔离验证器不可用，尚未验证任务结果。",
   ERR_CASE_FAILED:"编译或行为用例未通过。不会交付未经验证的变更说明。",
+  ERR_REVIEW_INVALID:"本机模型未按要求列明验收条件或逐项复核，已停止交付。",
+  ERR_REVIEW_EXHAUSTED:"返工次数已用完。请查看最后一轮复核意见。",
   ERR_REVIEW_FAILED:"本机模型复核未通过。请核对输入和任务要求。",
   ERR_SUBMISSIONS_DISABLED:"当前项目已暂停新派发，仍可查看记录和核对结果。",
   ERR_INPUT_INVALID:"请检查目标、文件名及正文。文件须为非空 UTF-8 文本。",
@@ -106,11 +109,30 @@ async function initialize(connect:(args:string[])=>Send):Promise<Send> {
 export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(args:string[])=>Send,studio?:Send):ProjectBridge & {list:()=>Promise<ProjectState>}{
   let init:Promise<Send>|undefined
   const send=async<T>(cmd:unknown)=> (await (init??=initialize(connect)))<T>(cmd)
-  const list=()=>send<ProjectState>({op:"space.list"})
+  // Only main follows backend cursors. Keep the combined search index and
+  // status counts complete without putting an unbounded page on the pipe.
+  async function list():Promise<ProjectState>{
+    type Cursor=[number,string,string]
+    type Page=ProjectState & {next:Cursor|null}
+    const {home,spaces,plans,tasks,next}=await send<Page>({op:"space.page",after:null})
+    let after=next
+    const seen=new Set<string>()
+    while(after){
+      const key=JSON.stringify(after)
+      requireValid(!seen.has(key),"ERR_SCOPE_INVALID")
+      seen.add(key)
+      const page:Page=await send<Page>({op:"space.page",after})
+      requireValid(page.home===home,"ERR_SCOPE_INVALID")
+      tasks.push(...page.tasks)
+      after=page.next
+    }
+    return {home,spaces,plans,tasks}
+  }
   let epoch=0,busy=false
   let loop:ProjectLoop|undefined,loopChannel:LoopChannel|undefined
   const drafts=new Map<string,string>()
   const holds=new Map<string,string>()
+  const controlling=new Set<string>()
   // The renderer can reorder or remove selected versions, never supply file bytes.
   const selected=new Map<string,Picked & {space:string;action:string;plan?:string;binding?:OutcomeBinding}>()
   const confirmedPlans=new Set<string>()
@@ -129,7 +151,9 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   const bind=(channel:string,exclusive:boolean,fn:(value:any,v:number)=>Promise<unknown>)=>{
     handle("project-"+channel,async input=>{
       const v=epoch
-      if(!live(v)||(exclusive&&busy))throw Error("请先完成当前操作。")
+      const controlKey=channel==="control"?v+"/"+input?.space+"/"+input?.id:undefined
+      if(!live(v)||(exclusive&&busy)||(controlKey&&controlling.has(controlKey)))throw Error("请先完成当前操作。")
+      if(controlKey)controlling.add(controlKey)
       if(exclusive)busy=true
       try{
         const value=await fn(input,v)
@@ -138,7 +162,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
       }catch(e){
         const code=e instanceof Error?e.message:""
         throw Error(Object.hasOwn(errors,code)?errors[code]:"未能核实操作结果，请重开应用查看任务中心。")
-      }finally{if(exclusive)busy=false}
+      }finally{if(exclusive)busy=false;if(controlKey)controlling.delete(controlKey)}
     })
   }
   async function confirm(version:number,title:string,message:string,detail:string,action:string){
@@ -466,12 +490,24 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
   async function dispatch(task:TaskDetail,v:number){
     verifyTask(task,task)
     if(task.state!=="queued"||task.paused)return task
-    return control({space:task.space,id:task.id,revision:task.revision,action:"advance"},v)
+    const ref={space:task.space,id:task.id}
+    let started:TaskDetail
+    try{started=await control({...ref,revision:task.revision,action:"advance"},v)}
+    catch(e){
+      // Admission failed before debit. Keep the committed task visible.
+      if(e instanceof Error&&e.message==="ERR_WORKERS_BUSY")return detail(ref)
+      throw e
+    }
+    if(started.state!=="running")return started
+    // Fast local tools normally finish before the first paint. Never wait
+    // for inference or loop on this IPC handler.
+    await new Promise(resolve=>setTimeout(resolve,50))
+    return detail(ref)
   }
-  bind("control",true,async(input:TaskControl,v)=>{
+  bind("control",false,async(input:TaskControl,v)=>{
     const hasGoal=input?.action==="amend"||input?.action==="link"
     requireValid(exact(input,["space","id","revision","action",...(hasGoal?["goal"]:[])])&&
-      ["pause","resume","stop","advance","amend","link","correct"].includes(input.action)&&Number.isSafeInteger(input.revision))
+      ["pause","resume","stop","advance","renew","amend","link","correct"].includes(input.action)&&Number.isSafeInteger(input.revision))
     const {space,id,action,goal}=input
     const task=await detail({space,id})
     requireValid(task.revision===input.revision&&task.state!=="needs_review","ERR_APPROVAL_STALE")
@@ -489,7 +525,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     }else if(action==="link"){
       requireValid(valid(goal),"ERR_SCOPE_INVALID")
       if(!await confirm(v,"引用任务",task.goal,"仅在所选同项目会话中添加引用，保留原任务和原验收。","添加引用"))return null
-    }else if(action==="amend"||action==="advance"){
+    }else if(action==="amend"||action==="advance"||action==="renew"){
+      if(action==="renew")requireValid(task.state==="waiting_approval"&&!task.paused,"ERR_APPROVAL_STALE")
       if(action==="amend")requireValid(typeof goal==="string"&&!!goal.trim()&&[...goal].length<=500)
       requireValid(task.managed===1&&task.outcome==="pending","ERR_APPROVAL_STALE")
       const files=task.sources.map(s=>s.name+" · "+s.hash.slice(0,12))
@@ -502,7 +539,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
       return control({...input,action:"recover"},v)
     }
     const result=await control(input,v)
-    return action==="amend"?dispatch(result,v):result
+    return action==="amend"||action==="renew"?dispatch(result,v):result
   })
   bind("run",true,async(value,v)=>{
     requireValid(exact(value,["ticket","input"])&&drafts.has(value.ticket),"ERR_APPROVAL_STALE")
@@ -581,8 +618,11 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,connect:(
     const project=(await list()).spaces.find(s=>s.id===ref.space)
     requireValid(project,"ERR_SCOPE_INVALID")
     const accept=ref.decision==="accept",action=accept?"验收通过":"不采用"
+    requireValid(!accept||!current.invalidated,"ERR_APPROVAL_STALE")
+    const count=current.artifacts?.length||1
+    const effect=accept?"确认后，这次交付的全部成果将一并通过验收。":"确认后，这次交付的全部成果都将标记为未采用，历史记录保留。"
     if(!await confirm(v,"任务验收",action+" · "+project.name,
-      [current.goal,current.criterion,current.evidence,...(current.artifacts?.length?
+      [effect+"共 "+count+" 项。","任务目标　"+current.goal,"验收条件　"+current.criterion,"执行证据　"+current.evidence,...(current.artifacts?.length?
         current.artifacts.map(a=>(a.filename||"消息")+" · v"+a.version+"\nSHA-256  "+a.hash):
         [current.filename+"\nSHA-256  "+current.hash])].join("\n\n"),action))return null
     return send({op:"task.review",space:ref.space,id:ref.id,revision:ref.revision,hash:ref.hash,accept})

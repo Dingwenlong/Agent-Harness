@@ -82,8 +82,17 @@ export function confirmText(owner:BrowserWindow|undefined, details:unknown, live
 function allowed(method:string,p:any) {
   if(!p || typeof p!=="object" || Array.isArray(p))return false
   const keys=Object.keys(p).sort().join(",")
+  if(method==="custom_list")return !keys
+  if(method==="custom_remove")return keys==="provider"
+  if(method==="custom_save")return keys==="key,model,provider"&&typeof p.key==="string"&&p.key.length<=4096
+  if(method==="custom_send")return keys==="model,provider,text"&&typeof p.text==="string"&&Buffer.byteLength(p.text)<=16384
   if(["status","history","usage","back"].includes(method))return !Object.keys(p).length
   if(typeof p.id!=="string"||!/^[a-f0-9]{32}$/.test(p.id))return false
+  if(method==="team_next")return keys==="id,step"&&Number.isSafeInteger(p.step)&&p.step>=2&&p.step<=9
+  if(method==="team_start")return keys==="expected_config_revision,goal,id"&&Number.isSafeInteger(p.expected_config_revision)&&p.expected_config_revision>0&&
+    p.goal&&typeof p.goal==="object"&&Object.keys(p.goal).sort().join(",")==="cases,required,source,text"&&
+    ["text","required","source"].every(k=>typeof p.goal[k]==="string")&&Array.isArray(p.goal.cases)&&p.goal.cases.length<=4&&
+    Buffer.byteLength(JSON.stringify(p.goal))<=12000
   if(method==="stop"||method==="save"||method==="saveProject")return keys==="id"
   if(method==="review")return keys==="accept,id"&&typeof p.accept==="boolean"
   return method==="send"&&keys==="expected_config_revision,id,text"&&Number.isSafeInteger(p.expected_config_revision)
@@ -98,10 +107,12 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object)=>Promis
     const view=current
     if(!view||view.owner.isDestroyed()||!trusted(view.contents,"text",e)||typeof method!=="string"||!allowed(method,p))
       return {error:"ERR_INVALID_REQUEST"}
+    if(method!=="back"&&method.startsWith("custom_")!==(view.mode==="custom"))return {error:"ERR_INVALID_REQUEST"}
+    if(method.startsWith("team_")&&view.mode!=="work")return {error:"ERR_INVALID_REQUEST"}
     if(view.mode==="project"&&method==="save")return {error:"ERR_INVALID_REQUEST"}
     if(method==="send"&&(view.mode==="project"?!projectGoal(p.text):isProjectInput(p.text)))
       return {error:"ERR_INVALID_REQUEST"}
-    if(["send","review","usage","save","saveProject","back"].includes(method)&&
+    if(["custom_save","custom_remove","custom_send","send","team_start","team_next","review","usage","save","saveProject","back"].includes(method)&&
         (!view.owner.isVisible()||!view.owner.isFocused()||!view.contents.isFocused()))
       return {error:"ERR_POLICY_CHANGED"}
     if(method==="back"){view.close();return {}}
@@ -109,7 +120,7 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object)=>Promis
   })
 
   function open(parent:BrowserWindow,mode:WorkSurface,look?:WorkAppearance){
-    if(current||parent.isDestroyed()||(mode!=="work"&&mode!=="history"&&mode!=="project"))
+    if(current||parent.isDestroyed()||(mode!=="work"&&mode!=="history"&&mode!=="project"&&mode!=="custom"))
       return Promise.resolve(false)
 
     // The parent is only the native owner for dialogs. Sender identity is

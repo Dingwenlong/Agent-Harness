@@ -143,7 +143,7 @@ export function createToolLoop(studio:WorkspaceSend,confirm:Confirm,focused:()=>
       ...(p.allowRepair?["预览覆盖不全时，允许排除空白和非文本资料，重新预览一次。"]:[]),
       (p.allowText?"允许读取所列原文，统计字数。"+(p.allowPreview?"允许预览报告。"+preface:"禁止预览。"):"禁止读取原件正文。"),
       p.allowSave?"允许申请保存一份报告，写入前会再次确认。":"仅核对，不保存报告。",
-      "本机 Qwen2.5 只接收目标和统计，不接收文件名或资料正文。不联网。最多 7 次工具调用、8 次决策，限时 10 分钟。"
+      "本机模型 只接收目标和统计，不接收文件名或资料正文。不联网。最多 7 次工具调用、8 次决策，限时 10 分钟。"
     ].join("\n"))
 
     async function verify(){

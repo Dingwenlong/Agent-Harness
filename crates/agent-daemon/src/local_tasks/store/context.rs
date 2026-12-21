@@ -25,7 +25,7 @@ pub(super) struct Profile {
     pub(super) cases: Vec<Value>,
 }
 
-fn valid_cases(cases: &[Value]) -> bool {
+pub(crate) fn valid_cases(cases: &[Value]) -> bool {
     let scalar = |v: &Value| {
         v.is_boolean()
             || v.is_null()
@@ -102,7 +102,7 @@ impl Store {
                     || next.required.chars().count() > 120
                     || next.required.chars().any(char::is_control)
                     || next.required.trim() != next.required
-                    || !matches!(next.model.as_str(), "off" | "bundled" | "installed")
+                    || next.model != "off"
                 {
                     return Err(INVALID);
                 }
@@ -166,6 +166,43 @@ pub(super) fn challenge(d: &Draft, base: String) -> Result<String> {
         None => Ok(base),
     }
 }
+fn requires_checks(goal: &str) -> bool {
+    [
+        "验证",
+        "补测",
+        "兼容",
+        "用例",
+        "复验",
+        "修复",
+        "留空",
+        "可选",
+        "非必填",
+        "不必填",
+        "允许为空",
+        "可为空",
+        "可省略",
+        "不传",
+        "未传",
+        "缺省",
+        "省略参数",
+        "无需传",
+    ]
+    .iter()
+    .any(|term| goal.contains(term))
+}
+
+// Resolve the executor before computing either side of the preview digest.
+// This cannot change the authorized picker purpose or expand file access.
+pub(in crate::local_tasks) fn route(mut draft: Draft) -> Draft {
+    if draft.action == "patch"
+        && draft.executor.as_deref().unwrap_or("tool") == "tool"
+        && requires_checks(&draft.goal)
+    {
+        draft.executor = Some("checked_patch".into());
+    }
+    draft
+}
+
 fn build(d: &Draft, p: &Profile, revision: i64) -> Result<Value> {
     if d.policy.unwrap_or(1) != revision {
         return Err(STALE);
@@ -182,9 +219,7 @@ fn build(d: &Draft, p: &Profile, revision: i64) -> Result<Value> {
     // A goal revision can add obligations without changing the action.
     // Require a new preview rather than silently running the less capable route.
     let wants = |terms: &[&str]| terms.iter().any(|term| d.goal.contains(term));
-    if (d.action == "patch"
-        && wants(&["验证", "补测", "兼容", "用例", "复验", "修复", "留空"])
-        && executor != "checked_patch")
+    if (d.action == "patch" && requires_checks(&d.goal) && executor != "checked_patch")
         || (d.action == "review" && wants(&["修复", "重构", "补充测试"]) && executor != "repair")
     {
         return Err("ERR_VERIFICATION_REQUIRED");
@@ -216,44 +251,6 @@ fn build(d: &Draft, p: &Profile, revision: i64) -> Result<Value> {
             0,
             "逐条列示来源、证据及缺口，保留原始序号",
         )],
-        ("write", "report" | "checklist") if !p.no_model && p.model != "off" => vec![
-            unit("work", "plan", None, 1, "按授权输入列出写作要求"),
-            unit("work", "draft", Some(1), 1, "只生成正文候选"),
-            unit(
-                "work",
-                "verify",
-                Some(2),
-                1,
-                "复核目标、正文和项目规则，保留用户验收",
-            ),
-        ],
-        ("repair", "review") if !p.no_model && p.model != "off" && d.sources.len() == 1 => {
-            verify_scope(d, p)?;
-            let mut v = vec![
-                unit("coding", "plan", None, 1, "锁定源码版本、兼容要求和检查项"),
-                unit("coding", "edit", Some(1), 1, "只生成单行替换候选，不写回"),
-                unit(
-                    "coding",
-                    "verify",
-                    Some(2),
-                    1,
-                    "独立核对变更及兼容条件，未验证时阻断交接",
-                ),
-            ];
-            if ["说明", "文档", "报告", "解释"]
-                .iter()
-                .any(|s| d.goal.contains(s))
-            {
-                v.push(unit(
-                    "work",
-                    "explain",
-                    Some(3),
-                    0,
-                    "仅引用已核验的变更和证据",
-                ));
-            }
-            v
-        }
         ("checked_patch", "patch") => {
             verify_scope(d, p)?;
             vec![
@@ -270,13 +267,12 @@ fn build(d: &Draft, p: &Profile, revision: i64) -> Result<Value> {
         }
         _ => return Err(MISSING),
     };
-    let model = matches!(executor, "repair" | "write");
     Ok(
         json!({"mode":mode,"revision":revision,"executor":executor,"packageHash":package(d)?,
-        "model":if model{&p.model}else{"off"},"required":p.required,
-        "cases":if matches!(executor,"repair"|"checked_patch"){p.cases.clone()}else{vec![]},
+        "model":"off","required":p.required,
+        "cases":if executor=="checked_patch"{p.cases.clone()}else{vec![]},
         "privacy":"local_only","billing":"device","network":false,"units":units,
-        "maxModelCalls":if model{3}else{0},"delivery":d.delivery.as_deref().unwrap_or("file"),
+        "maxModelCalls":0,"delivery":d.delivery.as_deref().unwrap_or("file"),
         "skill":p.skill.then_some(SKILL),"inspector":p.inspector.then_some(INSPECT),"poster":p.poster.then_some(poster::ID)}),
     )
 }
@@ -343,25 +339,6 @@ pub(super) fn resolve(db: &Connection, owner: &str, d: &Draft) -> Result<Value> 
         let citations = agent_storage::studio::library::citations(&source, &d.space, &d.knowledge)
             .map_err(|_| STALE)?;
         route["knowledge"] = citations;
-    }
-    if route["model"] != "off" {
-        if !crate::chief::ProjectModel::available(
-            Path::new(db.path().ok_or(MISSING)?),
-            &policy.model,
-        ) {
-            return Err(MISSING);
-        }
-        let knowledge_size = route["knowledge"].as_array().map_or(0, |items| {
-            json!(items
-                .iter()
-                .map(|k| json!([k["name"], k["body"]]))
-                .collect::<Vec<_>>())
-            .to_string()
-            .len()
-        });
-        if d.sources.iter().map(|s| s.text.len()).sum::<usize>() + knowledge_size > 8000 {
-            return Err("ERR_RESULT_LIMIT");
-        }
     }
     Ok(route)
 }

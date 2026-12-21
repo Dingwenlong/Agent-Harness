@@ -53,7 +53,10 @@ impl View<'_> {
                     &db.query_row("SELECT summary FROM project_status WHERE owner_id=? AND space_id=? AND task_id=?",
                         [owner,space,id],|r|r.get::<_,String>(0)).optional().map_err(db_error)?.ok_or(DENIED)?
                 ).map_err(|_| DENIED)?;
-                outcomes::readable(db, owner, space, id)?;
+                outcomes::annotate(db, owner, space, id, &mut summary)?;
+                if let Some(workers) = self.workers {
+                    workers.project(db, owner, &mut summary);
+                }
                 if summary["planTask"] == 1
                     && summary["state"] == "running"
                     && !self.active.is_some_and(|run| run.owns(space, id))
@@ -65,12 +68,12 @@ impl View<'_> {
                 }
                 Ok(
                     json!({"label":label(&summary,"goal")?,"revision":summary["revision"],
-                    "state":if summary["state"]=="completed"{&summary["outcome"]}else{&summary["state"]}}),
+                    "state":if summary["withdrawn"]==true {"withdrawn"} else if summary["invalidated"]==true {"invalidated"} else if summary["state"]=="completed"{summary["outcome"].as_str().ok_or(DENIED)?}else{summary["state"].as_str().ok_or(DENIED)?}}),
                 )
             }
             Reference::Artifact { id, version } if valid_hash(id) && *version > 0 => {
                 let row = outcomes::read(db, owner, space, id, *version)?;
-                if row["status"] == "withdrawn" {
+                if row["status"] == "withdrawn" || row["invalidated"] == true {
                     return Err(DENIED);
                 }
                 let name = label(&row, "filename")?;

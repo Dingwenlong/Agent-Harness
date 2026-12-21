@@ -2,10 +2,13 @@ import { useEffect, useMemo, useState } from "react"
 import { ArrowUpRight, CheckCircle2, FileText, Files, MessageSquareText, RefreshCw, Search } from "lucide-react"
 import type { OutcomeDetail, OutcomeEntry, OutcomeKey, ReuseTarget } from "../outcomes"
 import type { TaskDetail, TaskRef } from "../projectTasks"
+import {useListPage} from "./ListPage"
 import "./projectOutcomes.css"
 
 const api=window.harness.projects
 const labels={pending:"待验收",accepted:"已验收",rejected:"未采用",withdrawn:"已撤回",superseded:"历史候选"}
+const statusOf=(item:OutcomeEntry)=>item.invalidated&&item.status!=="withdrawn"?
+  item.status==="accepted"?"引用失效（原已验收）":"引用失效":labels[item.status]
 const address=({space,artifact,version,hash,decision}:OutcomeKey)=>({space,artifact,version,hash,decision})
 const versionKey=(e:OutcomeEntry)=>[e.space,e.artifact,e.version].join("/")
 const identity=(e:OutcomeEntry)=>[e.space,e.artifact,e.version,e.decision,e.hash].join("/")
@@ -14,6 +17,7 @@ type Reuse=(target:ReuseTarget)=>Promise<void>|void
 type Change=()=>Promise<void>|void
 
 function Status({item}:{item:OutcomeEntry}){
+  if(item.invalidated&&item.status!=="withdrawn")return <span className="ao-status">{statusOf(item)}</span>
   return <span className={"ao-status "+item.status}>
     {item.status==="accepted"&&<CheckCircle2 aria-hidden size={13}/>}{labels[item.status]}
   </span>
@@ -75,7 +79,7 @@ function Preview({item,open,reuse,changed,latest,compact=false}:{
     </details>
     {!detail.complete?<p>旧记录缺少完整执行证据，保留查阅。</p>:
       detail.status==="withdrawn"?<p>此次验收已撤回，后续任务无法再使用该版本。</p>:
-      detail.status==="accepted"&&!detail.usable?<p>上游成果已失效，当前版本暂不可复用。</p>:null}
+      detail.invalidated||detail.status==="accepted"&&!detail.usable?<p>上游成果已失效，当前版本暂不可复用。</p>:null}
     {detail.usable&&reuse&&<div className="row ao-wrap ao-reuse">
       <select value={purpose} disabled={busy} aria-label="后续任务用途"
         onChange={event=>choose(event.target.value as ReuseTarget["action"])}>
@@ -178,11 +182,12 @@ function Library({space,project,open,reuse,changed}:Props){
     }
     const term=query.trim().toLowerCase()
     return Array.from(result.values()).map(v=>v.sort((a,b)=>b.version-a.version)).filter(
-      v=>v.some(i=>[title(i),i.goal,labels[i.status]].some(s=>s.toLowerCase().includes(term)))
+      v=>v.some(i=>[title(i),i.goal,statusOf(i)].some(s=>s.toLowerCase().includes(term)))
     )
   },[entries,query])
   // Refresh the decision while keeping the version the user was inspecting.
-  const versions=groups.find(v=>v.some(i=>versionKey(i)===selected))??groups[0]
+  const catalog=useListPage(groups,space+":"+query,16)
+  const versions=catalog.visible.find(v=>v.some(i=>versionKey(i)===selected))??catalog.visible[0]
   const item=versions?.find(i=>versionKey(i)===selected)??versions?.[0]
   return <div className="ao-library">
     <div className="row ao-wrap">
@@ -196,8 +201,9 @@ function Library({space,project,open,reuse,changed}:Props){
         <div className="ao-catalog">
           <label><Search size={15}/><input placeholder="搜索成果或任务" aria-label="搜索成果或任务"
             value={query} onChange={e=>search(e.target.value)}/></label>
+          {catalog.controls}
           <div role="group" aria-label="项目成果">
-            {groups.map(v=>{
+            {catalog.visible.map(v=>{
               const head=v[0]
               const Icon=head.kind==="message"?MessageSquareText:FileText
               return <button key={head.artifact} aria-pressed={head.artifact===item?.artifact}
@@ -214,7 +220,7 @@ function Library({space,project,open,reuse,changed}:Props){
           <div className="row ao-wrap">
             <h2 className="ct-cut">{title(item)}</h2><span className="grow"/>
             <select aria-label="成果版本" value={versionKey(item)} onChange={e=>select(e.target.value)}>
-              {versions.map(v=><option key={v.version} value={versionKey(v)}>v{v.version} · {labels[v.status]}</option>)}
+              {versions.map(v=><option key={v.version} value={versionKey(v)}>v{v.version} · {statusOf(v)}</option>)}
             </select>
           </div>
           <p className="ao-goal">{item.goal}</p>

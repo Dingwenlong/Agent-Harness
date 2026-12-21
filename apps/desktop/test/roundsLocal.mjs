@@ -1,4 +1,4 @@
-// Optional integration test for an agent-daemon with both local Qwen models.
+// Optional integration test for an agent-daemon with a local inference provider.
 // Invoke explicitly with node test/roundsLocal.mjs <path-to-agent-daemon>.
 // This is an isolated Studio, not a personal account or a simulated Chief.
 import assert from "node:assert/strict"
@@ -42,7 +42,7 @@ try {
   }
   const state=()=>studio({op:"state"})
   const initial=await state()
-  assert(initial.modelsReady,"Both local Qwen models are required")
+  assert(initial.modelsReady,"A local inference provider is required")
   const board=initial.boards[0].id
   const asset=initial.assets.find(a=>a.name==="创意方向")
   assert(asset)

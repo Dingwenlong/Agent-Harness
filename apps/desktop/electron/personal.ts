@@ -11,6 +11,7 @@ import { isProjectInput } from "../projectPlan"
 import { retiredTaskMessage } from "../transition"
 import type { PersonalView, PersonalAction, WorkExit, WorkAppearance } from "../shared"
 
+import { customRequest } from "./customModels"
 import { confirmText, textHost } from "./textHost"
 
 type Register = (channel: string, handler: (input: any)=>Promise<unknown>)=>void
@@ -42,7 +43,7 @@ export async function prompt(win: BrowserWindow, kind: string, d: any, live:()=>
   async function show(message:string, detail:string, options:string[]) {
     if(!live()) return 0
     const { response } = await dialog.showMessageBox(win,{
-      type:"question",title:"Centaurus · 个人模型",message,detail,
+      type:"question",title:"Centaurus · ChatGPT 账号与模型",message,detail,
       buttons:["取消",...options.map(s=>s.replaceAll("&","&&"))],
       defaultId:0,cancelId:0,noLink:true
     })
@@ -208,7 +209,23 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
   const foreground=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()
   let generation=0, busy=false, channel:ReturnType<typeof attach>|undefined
   let loopConsent:ConfirmLoop|undefined
+  let teamPermit:string|undefined
   const text=textHost(async(owner,method,p)=>{
+    if(method.startsWith("custom_")){
+      if(busy)return {error:"ERR_PLAN_BUSY"}
+      busy=true
+      const doc=generation
+      const live=()=>doc===generation&&text.owner()===owner&&!owner.isDestroyed()&&owner.isVisible()
+      try{
+        const permit=method==="custom_send"?await projects.planningPermit():undefined
+        return await customRequest(owner,method,p,live,async()=>{
+          if(!permit||!live())return false
+          const latest=await projects.planningPermit().catch(()=>undefined)
+          return live()&&latest===permit
+        })
+      }catch{return {error:"ERR_POLICY_CHANGED"}}
+      finally{if(generation===doc)busy=false}
+    }
     if(!channel?.live())return {error:"ERR_SERVICE_CLOSED"}
     if(busy)return {error:"ERR_PLAN_BUSY"}
     const doc=generation
@@ -256,6 +273,15 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
         if(await promptUsage(owner)&&channel?.live()&&text.owner()===owner)
           await shell.openExternal("https://chatgpt.com/settings/usage")
         return {}
+      }
+      if(method==="team_start"||method==="team_next"){
+        const permit=await projects.planningPermit()
+        if(method==="team_start")teamPermit=permit
+        if(!permit||permit!==teamPermit||doc!==generation||!channel?.live()||text.owner()!==owner||!owner.isFocused())throw "ERR_POLICY_CHANGED"
+        return await channel.rpc("text."+method,p,async()=>{
+          const current=await projects.planningPermit().catch(()=>undefined)
+          return current===permit&&doc===generation&&text.owner()===owner
+        })
       }
       if(method==="send"&&isProjectInput((p as {text:string}).text)){
         const permit=await projects.planningPermit()
@@ -320,12 +346,19 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     }
   })
   handle("personal-work-open",async (mode:unknown):Promise<WorkExit>=>{
-    if((mode!=="work"&&mode!=="history"&&mode!=="project")||busy||text.owner()||!win.isFocused()||!win.isEnabled())
+    if((mode!=="work"&&mode!=="history"&&mode!=="project"&&mode!=="custom")||busy||text.owner()||!win.isFocused()||!win.isEnabled())
       return {status:"unavailable"}
     const doc=generation
     let opening=false
     busy=true
     try{
+      if(mode==="custom"){
+        await packageBinary()
+        if(doc!==generation||!win.isFocused()||!win.isEnabled())return {status:"unavailable"}
+        opening=true
+        busy=false
+        return await text.open(win,mode,appearance())?{status:"closed"}:{status:"unavailable"}
+      }
       const bound=await connected(doc)
       const state=await bound.act("status")
       if(!bound.live()||!win.isFocused()||!win.isEnabled())return {status:"unavailable"}
@@ -345,6 +378,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     }finally{
       if(doc===generation){
         if(opening){
+          teamPermit=undefined
           // Saved copies carry no tool grant into the workspace.
           generation++
           channel?.close()

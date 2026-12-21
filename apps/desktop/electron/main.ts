@@ -11,7 +11,6 @@ import { registerInbox } from "./inbox"
 import { bounded } from "./staticFiles"
 import { documentExtensions, documentLimit, importDocument, isDocument, isImageOnlyPdfError, readOriginal } from "./documents"
 import { registerLibrary } from "./library"
-import { registerModels } from "./modelPack"
 import { registerPersonal } from "./personal"
 import { reservedPlanKey } from "./planGate"
 import { createRoundGate } from "./roundGate"
@@ -188,7 +187,6 @@ async function open() {
   win.webContents.on("render-process-gone",resetLocal)
   win.on("closed",resetLocal)
   registerIndex(win, handle, send)
-  registerModels(win, handle, send)
   registerPortable(win,handle,send)
   registerInbox(win,handle,send)
   handle("tool-search", ({ board, mode, query }) => send({ op: "tool_search", board, task_mode: mode, query }))

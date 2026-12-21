@@ -568,8 +568,9 @@ function Studio({entry,leave,appearance,projects}:{
     await disconnectFolders()
     leave(page,goal,boardId,ids)
   }
-  const openPersonal=(mode:"work"|"history")=>safely(async()=>{
+  const openPersonal=(mode:"work"|"history"|"custom")=>safely(async()=>{
     const result=await api.openWork(mode)
+    if(mode==="custom"&&result.status!=="closed"){notify("请在 Windows 个人试用包中打开自定义模型。");return}
     if(result.status==="setup")return
     if(result.status!=="closed"){notify("暂时无法打开 ChatGPT 任务，请重试。");return}
     if(result.projectPlan){
@@ -643,16 +644,6 @@ function Studio({entry,leave,appearance,projects}:{
       <main aria-label={labels[currentPage]} className={settings ? "show-settings" : undefined} inert={modalOpen}>
         {settings && <SettingsPage appearance={appearance} openTasks={openPersonal} personal={settings==="personal"}
           busy={busy} back={()=>setSettings(undefined)}
-          modelsReady={state.modelsReady}
-          models={state.modelPack}
-          modelBusy={!!working}
-          onModel={(action) => safely(async () => {
-            const next = await api.modelPack(action)
-            if (next) {
-              update(next)
-              notify(action === "off" ? "已停用本机模型" : "模型包校验通过，已启用")
-            } else notify("已取消导入")
-          })}
         />}
         {(view==="board" || view==="library") && <header className="page-actions">
           {view==="board" && <>
@@ -847,7 +838,7 @@ function Studio({entry,leave,appearance,projects}:{
               </select>
               <span className="grow" />
               {sources.some(a=>a.id===preview.id)&&<button className="link" disabled={busy}
-                onClick={()=>extract([preview.id])}><Sparkles size={14}/>AI 提炼</button>}
+                onClick={()=>extract([preview.id])}><Sparkles size={14}/>本机摘录</button>}
               {sources.some((a) => a.id === preview.id) && (
                 <button
                   title="手动添加到旧画布知识"

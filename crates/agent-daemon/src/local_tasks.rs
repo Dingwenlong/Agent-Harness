@@ -8,6 +8,7 @@ use std::path::Path;
 mod execute;
 mod store;
 use execute::{criterion, produce};
+pub(crate) use store::context::valid_cases;
 use store::Store;
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -75,6 +76,10 @@ enum Request {
     Open { owner: String, create: bool },
     #[serde(rename = "space.list")]
     List {},
+    #[serde(rename = "space.page")]
+    TaskPage {
+        after: Option<(i64, String, String)>,
+    },
     #[serde(rename = "session.list")]
     Sessions {
         space: Option<String>,
@@ -188,6 +193,7 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
     let db = db.as_mut().ok_or("ERR_SCOPE_INVALID")?;
     match r {
         List {} => db.list(),
+        TaskPage { after } => db.list_page(after, true),
         Sessions {
             space,
             archived,
@@ -207,11 +213,13 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
         Projection { input } => db.projections(input),
         Transition { input } => db.transition(input),
         Create { id, name } if hex(&id, 32) => db.create_space(&id, &name),
-        Preview { draft } if valid(&draft) && draft.generation.is_some() => db.preview(&draft),
+        Preview { draft } if valid(&draft) && draft.generation.is_some() => {
+            db.preview(&store::context::route(draft))
+        }
         Submit { draft, digest }
             if valid(&draft) && draft.generation.is_some() && hex(&digest, 64) =>
         {
-            db.submit(&draft, &digest)
+            db.submit(&store::context::route(draft), &digest)
         }
         PlanPermission {} => db.planning_permit(),
         PlanSave { plan } => db.save_plan(plan),
@@ -245,7 +253,7 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
             db.loop_step(&space, &id, &action, reason.as_deref())
         }
         Receipt { input } => db.receipt(input),
-        Control { input } => db.control(input),
+        Control { input } => db.control_async(input),
         Detail { space, id } if hex(&space, 32) && hex(&id, 32) => db.detail(&space, &id),
         Review {
             space,

@@ -123,3 +123,14 @@ main>footer button{background:var(--soft);white-space:nowrap}
   .privacy{padding:8px 16px}
 }
 @media(max-height:620px){article{padding-block:18px}textarea{height:106px}header{padding-block:10px}.privacy{padding-block:8px}}
+
+.custom-model{max-width:640px;margin:clamp(20px,6vh,62px) auto 48px;color:var(--ink)}
+.custom-model h1{font-size:26px;margin:0 0 8px}
+.custom-model h2{margin:28px 0 6px;padding-top:22px;border-top:1px solid var(--line);font-size:17px}
+.custom-model label{display:block;margin-top:18px;font-weight:500}
+.custom-model input,.custom-model textarea,.criteria textarea{display:block;box-sizing:border-box;width:100%;background:var(--soft);border:1px solid var(--line);padding:10px 12px;margin-top:6px;border-radius:9px;color:inherit;font:inherit;font-weight:400;resize:vertical}
+.custom-model :is(textarea,input):focus,.criteria textarea:focus{outline:2px solid var(--accent)}
+.custom-actions{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:16px}
+.custom-actions small{margin-right:auto}
+.custom-model pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);padding:16px;border-radius:10px}
+.custom-model [role="status"]{color:var(--accent)}

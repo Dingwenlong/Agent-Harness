@@ -464,9 +464,10 @@ impl Store {
     }
 
     pub(in crate::local_tasks) fn detail(&self, space: &str, id: &str) -> Result<Value> {
+        let active = self.workers.live_keys();
         let tx = self.db.unchecked_transaction().map_err(db_error)?;
         let mut result = lifecycle::detail(&tx, &self.owner, space, id)?;
-        self.project_progress(&mut result);
+        self.project_progress(&mut result, &active);
         tx.commit().map_err(db_error)?;
         Ok(result)
     }

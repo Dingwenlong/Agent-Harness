@@ -38,7 +38,7 @@ const messages:Record<string,string>={
   MODEL_SAVED:"已保存选择。打开文本任务后，核对本次内容再发送。",
 }
 
-export type OpenTaskView=(mode:"work"|"history")=>Promise<unknown>
+export type OpenTaskView=(mode:"work"|"history"|"custom")=>Promise<unknown>
 
 export function PersonalSettings({initialOpen,disabled,openTasks}:{
   initialOpen:boolean;disabled:boolean;openTasks:OpenTaskView
@@ -46,7 +46,7 @@ export function PersonalSettings({initialOpen,disabled,openTasks}:{
   const [opened,open]=useState(initialOpen)
   const [state,set]=useState<PersonalView>()
   const [viewing,setViewing]=useState(false)
-  async function launch(mode:"work"|"history"){
+  async function launch(mode:"work"|"history"|"custom"){
     if(disabled||viewing)return
     // Release the settings dialog while the isolated view owns focus.
     // If we return here, remount it to recheck the account and model.
@@ -55,7 +55,7 @@ export function PersonalSettings({initialOpen,disabled,openTasks}:{
   }
   return <>
     <button className="outline" onClick={()=>open(true)} disabled={disabled} aria-haspopup="dialog" title="管理 ChatGPT 授权与模型选择">
-      个人模型
+      管理 ChatGPT
     </button>
     {opened&&!viewing&&createPortal(<PlanDialog state={state} update={set} dismiss={()=>open(false)} launch={launch}/>,document.body)}
   </>
@@ -102,9 +102,9 @@ function PlanDialog({state,update,dismiss,launch}:{state?:PersonalView;update:(v
     dismiss()
   }
   const label=loading?"正在读取":fault||unavailable?"连接不可用":titles[auth]
-  return <dialog aria-label="个人模型" className="ct-plan" ref={ref}
+  return <dialog aria-label="ChatGPT 账号与模型" className="ct-plan" ref={ref}
     onCancel={e=>{e.preventDefault();void close()}}>
-    <header><h2>个人模型</h2><button type="button" aria-label="关闭个人模型" disabled={locked}
+    <header><h2>ChatGPT 账号与模型</h2><button type="button" aria-label="关闭 ChatGPT 账号与模型" disabled={locked}
       onClick={()=>void close()}>关闭</button></header>
     <section>
       <div className="ct-plan-line">

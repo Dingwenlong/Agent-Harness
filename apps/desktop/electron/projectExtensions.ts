@@ -4,7 +4,7 @@ import {randomBytes,createHash} from "node:crypto"
 import type {BoardSelection,Profile,ProfileRequest,ProjectSettings,Routing} from "../projectTasks"
 import type {TransitionItem,TransitionRequest,TransitionCatalog} from "../transition"
 import type {ProjectionInput,ProjectionState} from "../projections"
-import type {OutcomeCommand,OutcomeDetail} from "../outcomes"
+import type {OutcomeCommand,OutcomeDetail,OutcomeEntry} from "../outcomes"
 
 type Send=<T>(cmd:unknown)=>Promise<T>
 type Confirm=(v:number,title:string,message:string,detail:string,action:string)=>Promise<boolean>
@@ -19,7 +19,7 @@ const fields=(o:unknown,...names:string[])=>o!==null&&typeof o==="object"&&!Arra
   Object.keys(o).length===names.length&&names.every(k=>Object.hasOwn(o,k))
 
 function describe(s:ProjectSettings){
-  return [s.no_model?"禁止使用模型":"本机模型包 · "+({off:"关闭",installed:"应用内已安装",bundled:"随应用提供"})[s.model],
+  return [s.no_model?"禁止使用模型":"本机工具 · 不自动发送资料",
     "资料摘要技能 v1.0.0 · "+(s.skill?"启用":"关闭"),"资料检查插件 v1.0.0 · "+(s.inspector?"启用":"关闭"),
     "排版海报 v1.0.0 · "+(s.poster?"启用":"关闭"),"成果必含文字 · "+(s.required||"无"),"隔离验证用例 · "+JSON.stringify(s.cases)].join("\n")
 }
@@ -27,7 +27,7 @@ export function routeNotes(route:Routing){
   return [route.mode==="work"?"Work · 本机处理":"Coding · 本机快照",
     route.packageHash?"插件指纹 · "+route.packageHash:"",
     ...route.units.map((u,i)=>[i+1,u.mode,u.criterion].join(" · ")),
-    route.maxModelCalls?"本机 Qwen 最多 "+route.maxModelCalls+" 次，不联网，不使用云端额度。":"本机工具，不调用模型，不联网。",
+    route.maxModelCalls?"最多调用模型 "+route.maxModelCalls+" 次，不联网，不使用云端额度。":"本机工具，不调用模型，不联网。",
     route.required?"成果必含文字 · "+route.required:"",
     route.cases?.length?"在隔离的 QuickJS 中执行所选版本和候选版本，核对以下用例\n"+JSON.stringify(route.cases):"",
     route.delivery==="message"?"交付为任务消息":"交付为本机成果文件"].filter(Boolean).join("\n")
@@ -53,7 +53,7 @@ export function projectExtensions(send:Send,confirm:Confirm){
     }
     check(input.action==="set"&&fields(input,"action","space","revision","settings")&&int(input.revision))
     const s=input.settings
-    check(fields(s,"model","required","no_model","skill","inspector","poster","cases")&&["off","bundled","installed"].includes(s.model)&&
+    check(fields(s,"model","required","no_model","skill","inspector","poster","cases")&&s.model==="off"&&
       [s.no_model,s.skill,s.inspector,s.poster].every(x=>typeof x==="boolean")&&typeof s.required==="string"&&s.required.length<=240&&
       !/[\p{Cc}\p{Cf}]/u.test(s.required)&&Array.isArray(s.cases)&&s.cases.length<=4&&JSON.stringify(s.cases).length<3500)
     const name=await target(input.space)
@@ -148,7 +148,19 @@ export function projectExtensions(send:Send,confirm:Confirm){
     check(hex(input?.space))
     if(input.action==="list"){
       check(fields(input,"action","space"))
-      return send({op:"outcome.command",input})
+      type Cursor=[number,number,string]
+      const entries:OutcomeEntry[]=[],seen=new Set<string>()
+      let after:Cursor|null=null
+      do{
+        const page:{entries:OutcomeEntry[];next:Cursor|null}=await send({op:"outcome.command",
+          input:{action:"page",space:input.space,after}})
+        entries.push(...page.entries)
+        after=page.next
+        const key=JSON.stringify(after)
+        check(!seen.has(key))
+        seen.add(key)
+      }while(after)
+      return {entries}
     }
     check((input.action==="read"||input.action==="withdraw")&&fields(input,"space","action","artifact","version","hash","decision")&&
       hex(input.artifact,64)&&int(input.version)&&hex(input.hash,64)&&Number.isSafeInteger(input.decision))

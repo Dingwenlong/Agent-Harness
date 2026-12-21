@@ -50,14 +50,14 @@ try{
   assert.equal(await page.evaluate(()=>typeof window.personalText),"undefined")
   const button=name=>page.getByRole("button",{name,exact:true})
   const click=name=>button(name).click()
-  const panel=page.getByRole("dialog",{name:"个人模型"})
+  const panel=page.getByRole("dialog",{name:"ChatGPT 账号与模型"})
   const start=async()=>{
     await click("设置")
-    await click("个人模型")
+    await click("管理 ChatGPT")
     await panel.waitFor()
   }
   const back=async()=>{
-    await click("关闭个人模型")
+    await click("关闭 ChatGPT 账号与模型")
     await panel.waitFor({state:"hidden"})
     await click("返回")
   }

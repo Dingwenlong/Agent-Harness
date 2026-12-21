@@ -1055,7 +1055,7 @@ fn final_result_and_proof_must_match_finished_units() {
         let (d, _) = enqueue(&mut db, i);
         let (_, exec, _) = lifecycle::current(&db.db, OWNER, &d.space, &d.id).unwrap();
         lifecycle::begin(&db.db, OWNER, &d, &exec, 1).unwrap();
-        let mut changed = context::execute(&db.db, OWNER, &d, &exec).unwrap();
+        let mut changed = context::execute(&db.db, OWNER, &d, &exec, &Default::default()).unwrap();
         if i == 1 {
             changed.output.push('!')
         } else {
@@ -1085,6 +1085,24 @@ fn compatibility_requires_distinct_old_and_new_behaviors_of_one_symbol() {
         context::resolve(&db.db, OWNER, &downgraded),
         Err("ERR_VERIFICATION_REQUIRED")
     );
+    for goal in [
+        "旧版参数可选",
+        "旧接口不传参数保持原样",
+        "旧版参数非必填",
+        "旧接口可留空",
+    ] {
+        downgraded.goal = format!("对比两个版本，{goal}");
+        assert_eq!(
+            context::route(downgraded.clone()).executor.as_deref(),
+            Some("checked_patch")
+        );
+        assert_eq!(
+            context::resolve(&db.db, OWNER, &downgraded),
+            Err("ERR_VERIFICATION_REQUIRED")
+        );
+    }
+    downgraded.goal = "对比两个版本".into();
+    assert_eq!(context::route(downgraded).executor.as_deref(), Some("tool"));
     d.sources = vec![
         Source {
             name: "old.ts".into(),
@@ -1208,6 +1226,167 @@ fn lifecycle_versioned_rework_budget_and_late_approval() {
     assert_eq!(review["spent"], 4);
 }
 #[test]
+fn worker_finishing_during_a_read_preserves_snapshot_ownership() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let (d, queued) = enqueue(&mut db, 1);
+    let (start, ready) = std::sync::mpsc::channel();
+    db.workers.ready = Some(ready);
+    db.control_async(control(&queued, "advance", 509)).unwrap();
+    let keys = db.workers.live_keys();
+    let tx = db.db.unchecked_transaction().unwrap();
+    let mut old = lifecycle::detail(&tx, OWNER, &d.space, &d.id).unwrap();
+    assert_eq!(old["state"], "needs_review");
+    start.send(()).unwrap();
+    db.workers.join().unwrap();
+    workers::Pool::project_at(&tx, OWNER, &mut old, &keys);
+    assert_eq!(old["state"], "running");
+    tx.commit().unwrap();
+    let row = db.detail(&d.space, &d.id).unwrap();
+    assert_eq!(row["state"], "completed");
+    assert_eq!(row["spent"], 1);
+}
+
+#[test]
+fn live_owner_pause_resume_and_independent_dispatch() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let (first, queued) = enqueue(&mut db, 1);
+    let (second, other) = enqueue(&mut db, 2);
+    let peer = Store::open(&path.0, OWNER, false).unwrap();
+    let (start, ready) = std::sync::mpsc::channel();
+    db.workers.ready = Some(ready);
+    let running = db.control_async(control(&queued, "advance", 510)).unwrap();
+    assert_eq!(running["state"], "running");
+    assert_eq!(
+        db.control_async(control(&queued, "advance", 510)).unwrap()["spent"],
+        1
+    );
+    let rows = db.list().unwrap();
+    assert!(rows["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["id"] == first.id && r["state"] == "running"));
+    assert_eq!(
+        peer.detail(&first.space, &first.id).unwrap()["state"],
+        "needs_review"
+    );
+    let paused = db.control_async(control(&running, "pause", 511)).unwrap();
+    assert_eq!(paused["paused"], 1);
+    start.send(()).unwrap();
+    db.control_async(control(&other, "advance", 512)).unwrap();
+    for _ in 0..150 {
+        if db.detail(&second.space, &second.id).unwrap()["state"] == "completed" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(
+        db.detail(&second.space, &second.id).unwrap()["state"],
+        "completed"
+    );
+    assert_eq!(
+        db.detail(&first.space, &first.id).unwrap()["units"][0]["state"],
+        "queued"
+    );
+    let mut resume = control(&paused, "resume", 513);
+    resume.hold = Some(format!("{:032x}", 511));
+    db.control_async(resume).unwrap();
+    db.workers.join().unwrap();
+    let done = db.detail(&first.space, &first.id).unwrap();
+    assert_eq!(done["state"], "completed");
+    assert_eq!(done["spent"], 1);
+}
+
+#[test]
+fn superseded_worker_cannot_deliver_after_edit_or_stop() {
+    for edit in [true, false] {
+        let path = Temp::new();
+        let mut db = Store::open(&path.0, OWNER, true).unwrap();
+        let (d, queued) = enqueue(&mut db, 1);
+        let (start, ready) = std::sync::mpsc::channel();
+        db.workers.ready = Some(ready);
+        let running = db.control_async(control(&queued, "advance", 520)).unwrap();
+        let row = if edit {
+            let held = db.control_async(control(&running, "pause", 521)).unwrap();
+            let mut revise = control(&held, "amend", 522);
+            revise.hold = Some(format!("{:032x}", 521));
+            revise.goal = Some("只保留修订版；提交修订".into());
+            db.control_async(revise).unwrap()
+        } else {
+            db.control_async(control(&running, "stop", 523)).unwrap()
+        };
+        start.send(()).unwrap();
+        assert_eq!(db.workers.join(), Err(STALE));
+        assert_eq!(db.files().unwrap(), json!([]));
+        assert_eq!(
+            db.detail(&d.space, &d.id).unwrap()["runs"][0]["state"],
+            "cancelled"
+        );
+        if edit {
+            let completed = db.control(control(&row, "advance", 524)).unwrap();
+            assert_eq!(completed["spent"], 2);
+            assert!(completed["output"]
+                .as_str()
+                .unwrap()
+                .contains("只保留修订版"));
+        } else {
+            assert_eq!(row["state"], "cancelled")
+        }
+    }
+}
+
+#[test]
+fn expired_approvals_renew_without_creating_attempts_or_turns() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let (d, mut row) = enqueue(&mut db, 1);
+    assert_eq!(db.control(control(&row, "renew", 600)), Err(STALE));
+    let head = sessions::head(&db.db, OWNER, &d.space, &d.session).unwrap();
+    for n in 1..=6 {
+        // Issue a historical approval in the disposable fixture. Keep every
+        // policy, immutable-field and state-transition trigger active.
+        let tx = db.db.transaction().unwrap();
+        tx.execute_batch(
+            "CREATE TEMP TABLE fixture AS SELECT * FROM approvals WHERE state='approved';
+            DELETE FROM approvals WHERE state='approved';
+            INSERT INTO approvals(owner_id,space_id,approval_id,execution_id,actor_id,request_hash,
+                policy_revision,challenge_hash,created_at_ms,expires_at_ms)
+              SELECT owner_id,space_id,approval_id,execution_id,actor_id,request_hash,
+                policy_revision,challenge_hash,1,3 FROM fixture;
+            UPDATE approvals SET state='approved', decided_at_ms=2 WHERE state='pending';
+            DROP TABLE fixture;",
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let expired = db.detail(&d.space, &d.id).unwrap();
+        assert_eq!(expired["state"], "waiting_approval");
+        row = db.control(control(&expired, "renew", 600 + n)).unwrap();
+        assert_eq!(
+            db.control(control(&expired, "renew", 600 + n)).unwrap(),
+            row
+        );
+        assert_eq!(row["state"], "queued");
+        assert_eq!(row["spent"], 0);
+        assert_eq!(row["attempt"], 1);
+        assert_eq!(row["runs"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            sessions::head(&db.db, OWNER, &d.space, &d.session).unwrap(),
+            head
+        );
+    }
+    let expired:i64=db.db.query_row("SELECT count(*) FROM audit_logs WHERE event_type LIKE 'task.expired.%' AND json_extract(payload_json,'$.state')='expired'",[],|r|r.get(0)).unwrap();
+    assert_eq!(expired, 6);
+    drop(db);
+    let mut db = Store::open(&path.0, OWNER, false).unwrap();
+    let result = db.control(control(&row, "advance", 610)).unwrap();
+    assert_eq!(result["state"], "completed");
+    assert_eq!(result["attempt"], 1);
+    assert_eq!(result["spent"], 1);
+}
+
+#[test]
 fn lifecycle_racing_keys_pauses_and_unknown_results() {
     let path = Temp::new();
     let mut db = Store::open(&path.0, OWNER, true).unwrap();
@@ -1229,7 +1408,9 @@ fn lifecycle_racing_keys_pauses_and_unknown_results() {
     let mut resume = control(&held, "resume", 3);
     resume.hold = Some(format!("{:032x}", 1));
     let ready = db.control(resume).unwrap();
-    db.db.execute_batch("CREATE TEMP TRIGGER crash BEFORE INSERT ON main.deliverables BEGIN SELECT RAISE(ABORT,'fault'); END;").unwrap();
+    db.workers.setup = Some(|worker| {
+        worker.execute_batch("CREATE TEMP TRIGGER crash BEFORE INSERT ON main.deliverables BEGIN SELECT RAISE(ABORT,'fault'); END;").unwrap()
+    });
     assert_eq!(db.control(control(&ready, "advance", 4)), Err(UNAVAILABLE));
     drop(db);
     let mut db = Store::open(&path.0, OWNER, false).unwrap();

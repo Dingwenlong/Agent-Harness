@@ -6,6 +6,7 @@ mod oauth;
 mod store;
 #[allow(dead_code)] // Frozen P0-A submissions stay internal.
 mod tasks;
+mod team;
 mod text;
 pub(crate) mod vault;
 

@@ -43,7 +43,7 @@ export function TaskGoal({task,changed,fallback,disabled=false}:{
     lease.current=undefined
     await changed(updated)
   }
-  const editable=!disabled&&!task.paused&&task.state!=="needs_review"&&task.state!=="running"&&
+  const editable=!disabled&&(!task.paused||!!lease.current)&&task.state!=="needs_review"&&
     (!open||(task.attempt??0)<4)
   return <GoalBubble text={task.goal} separate={open&&editable&&task.state==="completed"?separate:undefined} pause={editable&&open?pause:undefined} apply={editable?(open?apply:fallback):undefined}/>
 }
@@ -88,10 +88,12 @@ export function TaskActions({task,changed,resume,run}:{
   const stopped=task.state==="cancelled"
   const done=task.state==="completed"
   const awaiting=task.state==="waiting_approval"
-  const exhausted=(task.attempt??0)>=(task.limit??4)||(task.spent??0)>=(task.limit??4)
+  const exhausted=(task.spent??0)>=(task.limit??4)||
+    (task.state!=="waiting_approval"&&task.state!=="queued"&&(task.attempt??0)>=(task.limit??4))
   return <div className="task-controls">
     {unknown?<p>上次执行的结果尚未核实。请核对执行步骤，刷新只读取记录，不会重新派发。</p>:
       task.paused?<p>编辑已暂停后续工作。解除暂停不会自动重发。</p>:
+      task.state==="running"?<p>正在执行。编辑目标会暂停后续步骤与交付。</p>:
       exhausted&&task.outcome==="pending"?<p>本次任务已达到执行上限。请核对最后一次结果和未通过的验收条件。</p>:
       task.state==="blocked"?<p>原计划已停止，无法重放。请核对已完成的步骤。</p>:
       task.state==="failed"?<p>执行失败。请检查目标和输入快照。{task.reason}</p>:
@@ -104,7 +106,7 @@ export function TaskActions({task,changed,resume,run}:{
         {task.state==="queued"&&<button className="outline" onClick={()=>act("advance")}>继续执行</button>}
         {task.state==="failed"&&!exhausted&&task.canCorrect&&
           <button className="outline" onClick={()=>act("correct")}>选择修正版并复验</button>}
-        {awaiting&&!exhausted&&<button className="outline" onClick={()=>act("amend",task.goal)}>重新授权</button>}
+        {awaiting&&!exhausted&&<button className="outline" onClick={()=>act("renew")}>重新授权</button>}
         {!done&&<button className="outline" onClick={()=>act("stop")}><Square size={13}/>停止任务</button>}
       </>:<button className="outline" onClick={()=>act("resume")}>解除暂停</button>)}
       <button className="ct-minor" onClick={resume}><MessageSquare size={14}/>继续对话</button>

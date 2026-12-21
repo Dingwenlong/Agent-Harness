@@ -124,7 +124,7 @@ function Session({ source, state, busy, refresh, open }: Props) {
   // The saved input list also survives restarts when live steps may be absent.
   const result = saved && row ? state.mode_tasks.find(t => "mode:" + t.id === row && t.board === board) : undefined
   const retained = result ? result.inputs.length - (result.after === null ? 0 : 1) : undefined
-  const problem = !state.modelsReady || state.modelPack?.blocked ? "请先在「设置 → 模型选择」启用本机模型。"
+  const problem = !state.modelsReady || state.modelPack?.blocked ? "本机模型已停用，仍可手动使用工具。"
     : state.runs.some(isActive) ? "请等待当前本机任务结束。"
     : !current || current.revision !== revision ? "画布已变化，请收起后重新核对。"
     : view?.inspector === false && !allowText ? "去重不可用，请先启用资料检查插件，或选择需要的正文工具。"
@@ -223,7 +223,7 @@ function Session({ source, state, busy, refresh, open }: Props) {
         {allowRepair && <small>首次预览覆盖不全时，可自动排除非文本和空白资料，再预览一次。报告只保留可读部分。</small>}
         {kind === "report" && allowPreview && <small>预览与保存时会附上来源报告前 320 字。撤回来源验收后，新报告也会失效。</small>}
         <small>{!allowText ? "未授权正文，仅在检查插件可用时按 SHA-256 去重。" : !allowSave ? "本次只读，不保存报告。" : "同一来源最多保存一份报告。"}
-          本机 Qwen 只接收目标和统计，不接收资料正文。</small>
+          本机模型 只接收目标和统计，不接收资料正文。</small>
       </fieldset>
       {problem && <p role="alert">{problem}</p>}
       <div className="loop-line">

@@ -2,6 +2,7 @@
 //! Called only by the exclusive personal executor, inside Vault::with_core.
 //! Network work can begin only after claim returns Ok(true) AND the vault
 //! closes successfully. Neither reopening nor looking up a receipt sends.
+use super::team;
 use super::{
     oauth::inference::{ResponseInfo, Usage},
     tasks::{Home, Submission},
@@ -37,6 +38,7 @@ pub(super) struct Claim<'a> {
     pub now_ms: i64,
     // Private planning turns are metered attempts, never Work candidates.
     pub decision_for: Option<&'a str>,
+    pub team: Option<&'a Value>,
 }
 
 fn valid_alias(s: &str) -> bool {
@@ -57,6 +59,9 @@ fn request_digest(h: &Home<'_>, config: u64, c: &Claim<'_>) -> String {
         c.instructions,
         c.text
     ]));
+    if let Some(link) = c.team {
+        return digest(&("chatgpt_team_v1", link, binding));
+    }
     match c.decision_for {
         Some(source) => digest(&("personal_decision_v1", source, binding)),
         None => binding,
@@ -133,6 +138,25 @@ pub(super) fn claim(db: &mut Connection, s: &Scope, c: &Claim<'_>) -> Result<boo
     let mut budget = json!({"version":"personal_text_v1","max_model_attempts":1,"attempts":{},
         "request_digest":binding,"account_label":c.account,"instructions":c.instructions,"enforcement":"local_guard","deadline_ms":deadline,
         "max_input_bytes":16384,"max_output_bytes":65536});
+    if let Some(link) = c.team {
+        let root = link["root"].as_str().ok_or(DENIED)?;
+        let steps = team_steps(&tx, &h, root)?;
+        let n = steps.len() + 1;
+        if c.decision_for.is_some()
+            || n > team::MAX
+            || team::turn_id(root, n) != c.id
+            || team::model(n) != c.model
+            || *link != team::link(root, &steps, Some(link["gate"].clone()))
+            || steps.iter().any(|v| {
+                v["status"] != "completed" || v["account"] != c.account || v["outcome"] != "pending"
+            })
+            || (!steps.is_empty()
+                && team::timeline(&steps, Some(&link["gate"]))?.next.as_deref() != Some(c.text))
+        {
+            return Err(DENIED);
+        }
+        budget["team"] = link.clone();
+    }
     if let Some(source) = c.decision_for {
         // Also re-check the original grant and evidence inside every claim.
         let original = accepted(&tx, &h, source)?;
@@ -369,6 +393,24 @@ fn settle(
     )
 }
 
+fn team_steps(db: &Connection, h: &Home<'_>, root: &str) -> Result<Vec<Value>> {
+    let mut q=db.prepare("SELECT task_id FROM tasks WHERE owner_id=?1 AND space_id=?2
+        AND json_extract(budget_json,'$.team.root')=?3 ORDER BY json_extract(budget_json,'$.team.step') LIMIT 10").map_err(storage)?;
+    let mut rows = q.query(params![h.owner, h.space, root]).map_err(storage)?;
+    let mut out = vec![];
+    while let Some(r) = rows.next().map_err(storage)? {
+        let id: String = r.get(0).map_err(storage)?;
+        out.push(record::read(db, h, &id)?.entry);
+    }
+    Ok(out)
+}
+
+pub(super) fn team_log(db: &mut Connection, s: &Scope, root: &str) -> Result<Vec<Value>> {
+    let tx = db.transaction().map_err(storage)?;
+    let h = Home::from_profile(&tx, &s.owner, &s.init)?;
+    team_steps(&tx, &h, root)
+}
+
 pub(super) fn history(db: &mut Connection, s: &Scope) -> Result<Vec<Value>> {
     if version(db)? == 4 {
         return Ok(Vec::new());
@@ -381,13 +423,17 @@ pub(super) fn history(db: &mut Connection, s: &Scope) -> Result<Vec<Value>> {
         "SELECT i.task_id FROM personal_inference i JOIN personal_text p USING(owner_id,space_id,task_id)
          JOIN tasks t USING(owner_id,space_id,task_id)
          WHERE i.owner_id=?1 AND i.space_id=?2 AND p.grant_revision=1 AND json_type(t.budget_json,'$.decision_for') IS NULL
+         AND (json_type(t.budget_json,'$.team') IS NULL OR json_extract(t.budget_json,'$.team.root')=i.task_id)
          ORDER BY i.created_at_ms DESC,i.rowid DESC LIMIT 8").map_err(storage)?;
     let mut rows = stmt.query(params![h.owner, h.space]).map_err(storage)?;
     let mut out = Vec::new();
     let mut size = 2;
     while let Some(r) = rows.next().map_err(storage)? {
         let id: String = r.get(0).map_err(storage)?;
-        let entry = record::read(&tx, &h, &id)?.entry;
+        let mut entry = record::read(&tx, &h, &id)?.entry;
+        if entry["team"].is_object() {
+            entry = team::timeline(&team_steps(&tx, &h, &id)?, None)?.item;
+        }
         size += entry.to_string().len() + 1;
         if size >= 900 * 1024 {
             break;
@@ -417,7 +463,11 @@ fn project_origin(h: &Home<'_>, id: &str) -> String {
 fn accepted(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Value> {
     let record = record::read(tx, h, id)?;
     let row = record.entry;
-    if record.decision || row["status"] != "completed" || row["outcome"] != "accepted" {
+    if record.decision
+        || row["team"].is_object()
+        || row["status"] != "completed"
+        || row["outcome"] != "accepted"
+    {
         return Err(DENIED);
     }
     let verified: bool = tx
@@ -496,6 +546,19 @@ pub(super) fn review(db: &mut Connection, s: &Scope, id: &str, accept: bool) -> 
     if version(&tx)? != 5 {
         return Err(DENIED);
     }
+    let root = record::read(&tx, &h, id)?.entry;
+    let target;
+    let id = if root["team"].is_object() {
+        if root["team"]["root"] != id {
+            return Err(DENIED);
+        }
+        target = team::timeline(&team_steps(&tx, &h, id)?, None)?
+            .approved
+            .ok_or(DENIED)?;
+        target.as_str()
+    } else {
+        id
+    };
     let record::Record {
         entry,
         evidence,

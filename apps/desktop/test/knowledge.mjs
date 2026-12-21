@@ -7,7 +7,7 @@ import { _electron } from "playwright-core"
 import { utils, write } from "@e965/xlsx"
 import { openCurrentBoard } from "./boardNavigation.mjs"
 
-// Pass a bundled offline package and --model to exercise real inference too.
+// Pass --model to exercise the local extraction pipeline on a linked workbook.
 // Native file/confirmation dialogs use synthetic data in a disposable profile.
 const packaged = process.argv.slice(2).find(arg => !arg.startsWith("--"))
 const inference = process.argv.includes("--model")
@@ -62,7 +62,6 @@ try {
       await assert.rejects(p.evaluate(op=>window.harness.command({op}),op))
     if(inference) {
       await click(p,"开始提炼")
-      await p.getByRole("button",{name:"停止提炼"}).waitFor()
       await p.locator(".kh-receipt").waitFor({timeout:180000})
       const rows=await list()
       assert.ok(rows.length>=2,await p.locator(".kh-page").innerText())
@@ -150,7 +149,7 @@ try {
     const panel=p.getByRole("dialog",{name:"文件夹资料"})
     await allow("导入此文件")
     await panel.getByLabel("选择 差旅标准.xlsx").check()
-    await click(panel,"AI 提炼知识")
+    await click(panel,"摘录知识")
     await p.locator(".kh-picked").getByText("差旅标准.xlsx · v1").waitFor()
     await p.getByLabel("知识适用范围").selectOption("personal")
     await click(p,"开始提炼")
@@ -162,7 +161,7 @@ try {
     assert.ok(rows.every(a=>a.state==="candidate"&&a.generator==="local"))
     assert.ok((await list()).every(a=>a.filename!=="差旅标准.xlsx"))
   })
-  console.log("Scoped knowledge review, recall, acceptance, stale sources and frozen citations passed"+(inference?" with local Qwen and a linked Excel workbook":""))
+  console.log("Scoped knowledge review, recall, acceptance, stale sources and frozen citations passed"+(inference?" with local excerpts and a linked Excel workbook":""))
 } finally {
   if(dirname(folder)===parent&&basename(folder).startsWith("centaurus-knowledge-e2e-"))
     await rm(folder,{recursive:true,maxRetries:4,retryDelay:200})

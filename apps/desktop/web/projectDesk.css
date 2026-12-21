@@ -64,3 +64,10 @@
 .task-link-list{display:flex;flex-direction:column;align-items:stretch;max-height:214px;overflow:auto;background:var(--sheet);border-radius:12px;padding:6px;margin-top:6px}
 .task-link-list button{justify-content:flex-start;padding:8px 12px;overflow-wrap:anywhere}
 .task-link-list button:hover{background:var(--hover)}
+.ct-pages{display:flex;align-items:center;justify-content:flex-end;gap:10px;font-size:var(--read-label);font-variant-numeric:tabular-nums;margin:10px 0}
+.ct-pages button{display:grid;place-items:center;width:30px;height:30px;border-radius:7px;background:transparent;color:inherit;border:1px solid var(--line)}
+.ct-pages button:disabled{opacity:.4;cursor:default}
+.ct-pages button:hover:enabled{background:var(--soft)}
+.ct-review-note,.ct-ref-warning{margin:12px 0;font-size:var(--read-label);line-height:1.65}
+.ct-ref-warning{padding:14px 16px;border-left:3px solid currentColor;background:var(--soft);border-radius:6px;max-width:740px}
+.ct-ref-warning p{margin:6px 0 12px}

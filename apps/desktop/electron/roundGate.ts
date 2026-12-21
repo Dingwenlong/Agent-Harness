@@ -100,7 +100,7 @@ export function createRoundGate(studio:WorkspaceSend,confirm:(message:string,det
       ...e.files.map(f=>(p.kind==="inspect"?"统计":task.inputs.includes(f.id)?"全文":"重复跳过")+" #"+f.id+" · "+label(f.name)+" v"+f.version),
       ...e.rules.map(a=>"知识 K"+a.id+" · "+label(a.name)+" v"+a.version),
       "上限 "+p.max_chars+" 字"+(p.required.length?"，必含「"+p.required.join("」「")+"」":""),
-      "本机 Qwen2.5 · 最多返工 "+p.retries+" 次，推理 "+budgetFor(p.retries)+" 次，限时 15 分钟。",
+      "本机模型 · 最多返工 "+p.retries+" 次，推理 "+budgetFor(p.retries)+" 次，限时 15 分钟。",
       "不联网。通过审查后保存一份待验收文稿，可能加入画布。不会改写原件或再次运行来源工具。",
       "来源 SHA-256  "+e.hash,
     ].join("\n")

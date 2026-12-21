@@ -34,7 +34,7 @@ export type SessionDraft={
   goal:string; model:"auto"|"local"|"chatgpt"; kind:LocalAction|""; sources:ProjectSource[]
 }
 export type Conversation=SessionKey & {
-  generation:number; draft:SessionDraft; turns:SessionTurn[]; before:number|null
+  generation:number; draft:SessionDraft & {invalidated?:boolean}; turns:SessionTurn[]; before:number|null
 }
 export type SessionWrite=SessionKey & SessionDraft & {generation:number;message:SessionMessage|null}
 export type LocalInput = {
@@ -46,11 +46,14 @@ export type TaskRow = TaskRef & {
   goal:string; mode:"work"|"coding"; action:LocalAction; created:number; revision:number
   state:"queued"|"running"|"waiting_approval"|"blocked"|"needs_review"|"completed"|"failed"|"cancelled"
   outcome:"pending"|"accepted"|"rejected"|"partial"|"inconclusive"|"cancelled"; hash:string
+  boards?:number[]; detached?:boolean; invalidated?:boolean; withdrawn?:boolean
   paused?:number; planTask?:number; managed?:number; attempt?:number; reason?:string; root?:string; parent?:string; related?:string
 }
-export type TaskAction="pause"|"resume"|"stop"|"advance"|"amend"|"link"|"correct"
+export type TaskAction="pause"|"resume"|"stop"|"advance"|"renew"|"amend"|"link"|"correct"
 export type TaskControl=TaskRef & {revision:number; action:TaskAction; goal?:string}
 export function taskStatus(t:TaskRow){
+  if(t.withdrawn)return "已撤回"
+  if(t.invalidated&&t.state==="completed"&&(t.outcome==="pending"||t.outcome==="accepted"))return "引用失效"
   if(t.state==="needs_review")return "待核对"
   if(t.paused)return "已暂停"
   if(t.state==="completed")return {pending:"待验收",accepted:"已验收",rejected:"未采用",partial:"部分通过",

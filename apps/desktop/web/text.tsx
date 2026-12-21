@@ -3,15 +3,20 @@ import {createRoot} from "react-dom/client"
 import {parseWorkPlan,planningGoal,planningInput,type WorkPlan} from "../workPlan"
 import {isProjectInput,parseProjectPlan,projectGoal,projectInput,type ProjectPlan} from "../projectPlan"
 import type {WorkSurface} from "../shared"
+import {CustomModels} from "./customModels"
 import "./text.css"
 
 type Run={id:string,partial:string,stopping:boolean}
-type State={account:string|null,auth:string,model:string|null,config:number,quota:string,run:Run|null}
+type State={teamError?:string|null,next?:{id:string;step:number}|null,account:string|null,auth:string,model:string|null,config:number,quota:string,run:Run|null}
 type ResponseInfo={
   status:number,content_types:string[],fields:number,body:string,
   encoding:string,transfer:string,length:number|null,protocol:string
 }
+type TeamStep={step:number;model:string;status:string;total:number|null;passed?:boolean;
+  verification?:{ok:boolean;detail:string};checks?:{id:number;pass:boolean;reason:string;fix:string|null}[]}
+type TeamGoal={text:string;required:string;source:string;cases:unknown[]}
 type Item={
+  team?:{criteria:string[];steps:TeamStep[]}
   id:string,text:string,model:string,account:string,answer:string|null,created_at_ms:number,
   status:"running"|"completed"|"failed"|"interrupted"|"stopped",outcome:string,error:string|null,
   input:number|null,output:number|null,total:number|null
@@ -27,8 +32,12 @@ const surface=window.personalText.surface
 const project=surface==="project"
 const exit="返回工作台"
 const notes:Record<string,string>={
+  ERR_TEAM_MODEL:"当前 ChatGPT 目录未同时提供 GPT-6.3-Astra 和 GPT-6.2-Sol，已停止。不会切换计费方式。",
+  ERR_REVIEW_INVALID:"没有获得完整的验收标准或逐项意见，已停止交付。",
+  ERR_REVIEW_EXHAUSTED:"四轮复核均未通过，已停止。可查看各轮意见。",
+  ERR_VERIFIER_UNAVAILABLE:"无法核对原始用例或隔离验证器不可用，已停止交付。",
   ERR_PLAN_DISABLED:"此安装包已暂停发送，可以继续查看本机记录。",
-  ERR_MODEL_CONFIG:"当前模型或服务地址不可用，请检查个人模型设置。",
+  ERR_MODEL_CONFIG:"当前模型或服务地址不可用，请检查ChatGPT 设置。",
   ERR_PLAN_CANCELLED:"已取消，未发送。你可以继续编辑。",
   ERR_PLAN_EXPIRED:"确认或请求已超时。",
   ERR_INVALID_REQUEST:"请检查输入长度，去掉隐藏的控制字符。",
@@ -36,10 +45,10 @@ const notes:Record<string,string>={
   ERR_PLAN_UNAVAILABLE:"当前账号或工作区不符合套餐共享条件。",
   ERR_PLAN_LIMIT:"已达到套餐用量限制。请在 ChatGPT 中管理用量，此账号已暂停发送。",
   ERR_PLAN_BUSY:"正在处理另一项操作。",
-  ERR_PLAN_REAUTH_REQUIRED:"授权已过期。请"+exit+"，在个人模型中重新授权。",
-  ERR_PLAN_CONSENT_REQUIRED:"缺少套餐用量许可。请在个人模型中重新授权。",
+  ERR_PLAN_REAUTH_REQUIRED:"授权已过期。请"+exit+"，在「管理 ChatGPT」中重新授权。",
+  ERR_PLAN_CONSENT_REQUIRED:"缺少套餐用量许可。请在「管理 ChatGPT」中重新授权。",
   ERR_PLAN_VAULT:"无法核对本机个人库，已停止操作。",
-  ERR_MODEL_CAPABILITY:"当前模型返回了不支持的内容，请在个人模型中检查选择。",
+  ERR_MODEL_CAPABILITY:"当前模型返回了不支持的内容，请在「管理 ChatGPT」中检查选择。",
   ERR_MODEL_STREAM:"旧版没有收到完整、可核对的回答，未记录具体失败环节。",
   ERR_STREAM_MIME:"旧版未通过响应头检查，未记录实际格式。",
   ERR_STREAM_MEDIA:"响应头中的内容类型不受支持或相互冲突，已停止接收。",
@@ -70,7 +79,7 @@ const notes:Record<string,string>={
   ERR_PLAN_INTERRUPTED:"上次任务中断，无法确认远端是否完成。",
   ERR_SERVICE_CLOSED:"与本机服务的连接已断开。请"+exit+"后重新打开，查看本机记录。"
 }
-const describe=(e:unknown)=>Object.hasOwn(notes,String(e))?notes[String(e)]:"未能完成操作，请"+exit+"后检查个人模型和本机记录。"
+const describe=(e:unknown)=>Object.hasOwn(notes,String(e))?notes[String(e)]:"未能完成操作，请"+exit+"后检查管理 ChatGPT和本机记录。"
 const title=(i:Item)=>i.status==="completed"?({accepted:"已采纳",rejected:"未采纳"}[i.outcome]??"待验收"):
   ({running:"生成中",stopped:"已停止",failed:"未完成",interrupted:"已中断"}[i.status])
 const sample="将周五例会改为线上，写一条简短通知。"
@@ -82,6 +91,7 @@ const projectSamples=[
   ["对比版本","把两份代码快照的改动整理成补丁，保留原文件。"],
 ]
 function historyLabel(item:Item){
+  if(item.team)return "协作 · "+item.text
   if(isProjectInput(item.text))return "个人项目 · "+(projectGoal(item.text)??"目标不可用")
   const goal=planningGoal(item.text)
   return goal?"规划 · "+goal:item.text
@@ -173,12 +183,36 @@ function LocalChecks({criteria,answer}:{criteria:Criteria;answer:string}){
   </section>
 }
 
+function TeamTrace({team}:{team:NonNullable<Item["team"]>}){
+  return <section className="plan-preview" aria-label="协作记录">
+    <h3>协作记录 · {team.steps.length} / 9 次</h3>
+    {team.steps.map(s=><details key={s.step} open={s.step===team.steps.length}>
+      <summary>{s.step===1?"规划":`第 ${Math.floor(s.step/2)} 轮 · ${s.step%2?"复核":s.step===2?"执行":"修正"}`} · {s.model}
+        {s.passed==null?"":s.passed?" · 通过":" · 未通过"}</summary>
+      {s.step===1&&<ol>{team.criteria.map(c=><li key={c}>{c}</li>)}</ol>}
+      {s.verification&&<p>本机核验 · {s.verification.detail}</p>}
+      {s.checks?.map(c=><p key={c.id}>{c.id}. {team.criteria[c.id-1]} · {c.pass?"通过":"未通过"}<br/>
+        {c.reason}{c.fix&&<><br/>修改建议 · {c.fix}</>}</p>)}
+      <small>{s.total??"未知"} Token</small>
+    </details>)}
+  </section>
+}
+
 function TextWork(){
   const [state,setState]=useState<State>()
   const [items,setItems]=useState<Item[]>([])
   const [id,select]=useState<string>()
   const [text,edit]=useState("")
   const [planning,setPlanning]=useState(false)
+  const [teamMode,teamModeSet]=useState(false)
+  const [required,requireText]=useState("")
+  const [source,setSource]=useState("")
+  const [examples,setExamples]=useState("")
+  const activeTeam=useRef<string|undefined>(undefined)
+  function switchTeam(value:boolean){
+    if(value!==teamMode){edit("");requireText("");setSource("");setExamples("");setCriteria(emptyCriteria)}
+    teamModeSet(value)
+  }
   const [notice,note]=useState("")
   const [busy,lock]=useState("loading")
   const [criteria,setCriteria]=useState(emptyCriteria)
@@ -200,24 +234,25 @@ function TextWork(){
   const invalidGoal=project&&!!goal&&!projectGoal(outgoing)
   const example=planning?planSample:sample
   const bytes=new TextEncoder().encode(outgoing).length
-  const projectRequest=!!entry&&isProjectInput(entry.text)
-  const requestedPlan=entry&&(projectRequest?projectGoal(entry.text):planningGoal(entry.text))
+  const projectRequest=!!entry&&!entry.team&&isProjectInput(entry.text)
+  const requestedPlan=entry&&!entry.team&&(projectRequest?projectGoal(entry.text):planningGoal(entry.text))
   const planningAnswer=requestedPlan&&!run&&entry?.status==="completed"&&entry.answer
   const plan=!projectRequest&&planningAnswer?parseWorkPlan(planningAnswer,entry?.text):undefined
   const proposal=projectRequest&&planningAnswer?parseProjectPlan(planningAnswer):undefined
   const invalidLimit=criteria.limit!==""&&(!/^[0-9]+$/.test(criteria.limit)||Number(criteria.limit)<1||Number(criteria.limit)>65536)
-  const canSend=!!ready&&!busy&&!run&&!invalidLimit&&!invalidGoal&&bytes<=16384&&!!text.trim()
+  const canSend=!state?.next&&!!ready&&!busy&&!run&&!invalidLimit&&!invalidGoal&&bytes<=(teamMode?4000:16384)&&!!text.trim()
   const rules=entry&&checks.get(entry.id)
   const canSave=entry?.status==="completed"&&entry.outcome==="accepted"&&!!entry.answer&&
     (!projectRequest||!!proposal)
   const alreadySaved=!!entry&&saved.has(entry.id)
 
-  async function sync(action:string,p?:{id:string;text?:string;expected_config_revision?:number;accept?:boolean}){
+  async function sync(action:string,p?:{id:string;text?:string;expected_config_revision?:number;accept?:boolean;step?:number;goal?:TeamGoal}){
     if(gate.current){
       if(action==="stop"&&run)queuedStop.current=run.id
       return
     }
-    if(action==="back"&&(busy||run))return
+    if(action==="back"&&(busy||run||state?.next))return
+    if(action==="stop")activeTeam.current=undefined
     if(action==="save"&&(!canSave||alreadySaved||busy||run||!entry))return
     gate.current=true
     if(action!=="status"){lock(action);note("");setSaveNote("")}
@@ -244,9 +279,9 @@ function TextWork(){
       if(firstLoad.current||action!=="status"||!next.run){
         reading=true
         const history=await request<{items:Item[]}>("history")
-        const visible=project?history.items.filter(item=>isProjectInput(item.text)):history.items
+        const visible=project?history.items.filter(item=>!item.team&&isProjectInput(item.text)):history.items
         if(project&&next.run&&!visible.some(item=>item.id===next.run?.id))throw "ERR_SCOPE_INVALID"
-        if(action==="send"&&p){
+        if((action==="send"||action==="team_start")&&p){
           if((next.run&&next.run.id!==p.id)||!visible.some(i=>i.id===p.id))throw "ERR_SCOPE_INVALID"
           const retained=new Map<string,Criteria>()
           for(const item of visible){
@@ -254,6 +289,7 @@ function TextWork(){
             if(value)retained.set(item.id,value)
           }
           setChecks(retained)
+          if(action==="team_start"){activeTeam.current=p.id;switchTeam(false)}
           setCriteria(emptyCriteria)
           setPlanning(false)
           edit("")
@@ -268,8 +304,21 @@ function TextWork(){
         firstLoad.current=false
         setItems(visible)
       }
+      if(next.teamError)note(describe(next.teamError))
       setState(next)
     }catch(e){
+      if(action==="team_next"||action==="team_start"||action==="status"){
+        const root=activeTeam.current
+        activeTeam.current=undefined
+        if(root){
+          try{
+            const stopped=await request<State>("stop",{id:root})
+            const history=await request<{items:Item[]}>("history")
+            setItems(history.items)
+            setState(stopped)
+          }catch{setState(undefined)}
+        }
+      }
       const invalid=reading||action==="status"||[
         "ERR_SERVICE_CLOSED","ERR_PLAN_VAULT","ERR_STORAGE_UNAVAILABLE","ERR_SCOPE_INVALID",
         "ERR_POLICY_CHANGED","ERR_PROFILE_UNBOUND","ERR_PLAN_REAUTH_REQUIRED","ERR_PLAN_CONSENT_REQUIRED"
@@ -296,12 +345,32 @@ function TextWork(){
     const timer=setInterval(()=>void sync("status"),220)
     return ()=>clearInterval(timer)
   },[run?.id])
+  useEffect(()=>{
+    const next=state?.next
+    if(!next||run||busy||next.id!==activeTeam.current||surface!=="work")return
+    // Only this new foreground task may advance. Restoring history never sends.
+    const timer=setTimeout(()=>void sync("team_next",next),450)
+    return ()=>clearTimeout(timer)
+  },[state?.next?.id,state?.next?.step,run?.id,busy])
   function send(){
     if(!canSend||!state)return
+    if(teamMode&&surface==="work"){
+      let cases:unknown[]=[]
+      try{
+        if(examples.trim())cases=JSON.parse(examples)
+        if(!Array.isArray(cases)||cases.length>4||!!source.trim()!==!!cases.length)throw Error()
+      }catch{note("如需接口核验，请同时填写源码和 1 至 4 组 JSON 用例。");return}
+      const encode=(v:string)=>new TextEncoder().encode(v).length
+      if(encode(text)>4000||encode(source)>4000||encode(required)>400){note("目标和源码各限 4,000 字节，必含文字限 400 字节。");return}
+      void sync("team_start",{id:crypto.randomUUID().replaceAll("-",""),goal:{text,required,source,cases},expected_config_revision:state.config})
+      return
+    }
     void sync("send",{id:crypto.randomUUID().replaceAll("-",""),text:outgoing,expected_config_revision:state.config})
   }
   function open(id?:string){
-    if(run||busy)return
+    if(run||busy||state?.next)return
+    activeTeam.current=undefined
+    if(!id){edit("");requireText("");setSource("");setExamples("")}
     select(id);note("");setSaveNote("")
     if(!id)requestAnimationFrame(()=>input.current?.focus())
   }
@@ -320,7 +389,7 @@ function TextWork(){
     </nav>
     <main>
       <header>
-        <div><b>{state?.model??"ChatGPT 文本任务"}</b><small>{state?.account??"个人空间"} · ChatGPT 套餐</small></div>
+        <div><b>{entry?.team||teamMode?"GPT-6.3-Astra · GPT-6.2-Sol":state?.model??"ChatGPT 文本任务"}</b><small>{state?.account??"个人空间"} · ChatGPT 套餐</small></div>
         <button disabled={!!busy||!!run||!state} onClick={()=>sync("usage")}>管理用量</button>
       </header>
       <article ref={article}>
@@ -328,14 +397,16 @@ function TextWork(){
         {restricted&&<p role="alert">{describe(restricted)}</p>}
         {!entry&&!run?<section className="compose">
           {project?<small>个人项目 · ChatGPT 规划</small>:<div className="task-kind" role="group" aria-label="任务类型">
-            <button disabled={!!busy} aria-pressed={!planning} onClick={()=>setPlanning(false)}>文本任务</button>
-            <button disabled={!!busy} aria-pressed={planning} onClick={()=>setPlanning(true)}>规划任务</button>
+            <button disabled={!!busy} aria-pressed={!planning&&!teamMode} onClick={()=>{switchTeam(false);setPlanning(false)}}>文本任务</button>
+            <button disabled={!!busy} aria-pressed={planning} onClick={()=>{switchTeam(false);setPlanning(true)}}>规划任务</button>
+            {surface==="work"&&<button disabled={!!busy} aria-pressed={teamMode} onClick={()=>{switchTeam(true);setPlanning(false)}}>协作任务</button>}
           </div>}
-          <h1>{project||planning?"想让 ChatGPT 规划什么任务？":"这次想让 ChatGPT 做什么？"}</h1>
-          <p>{project?"ChatGPT 会根据目标建议一种本机工具。本次只发送规划说明、下方目标和固定指令。保存计划后，可选择单步执行或授权 AI 根据每步结果继续。":
+          <h1>{teamMode?"让 Astra 和 Sol 协作完成什么？":project||planning?"想让 ChatGPT 规划什么任务？":"这次想让 ChatGPT 做什么？"}</h1>
+          <p>{teamMode?"Astra 规划并逐项验收，Sol 执行和返工。最多 4 轮、9 次套餐请求，15 分钟内逐次确认。仅使用本页新输入和本次任务生成的内容，确认后会发送给 OpenAI。":
+            project?"ChatGPT 会根据目标建议一种本机工具。本次只发送规划说明、下方目标和固定指令。保存计划后，可选择单步执行或授权 AI 根据每步结果继续。":
             planning?"只发送规划说明、下方目标和固定指令。工具结果、资料、知识和验收条件留在本机。":
             "只发送下方正文和固定指令。画布资料、知识与验收条件均留在本机。"}请勿粘贴仅限本机的内容。</p>
-          {state&&!ready&&!restricted&&<p role="alert">{exit}，在「个人模型」中完成套餐授权并选择模型。</p>}
+          {state&&!ready&&!restricted&&<p role="alert">{exit}，在「管理 ChatGPT」中完成套餐授权并选择模型。</p>}
           <div className="box">
             <textarea aria-label="本次输入" ref={input} autoFocus rows={5} spellCheck={false} disabled={!!busy||!ready}
               placeholder={project?"例如，下周要办一场产品体验会，帮我列出筹备步骤":
@@ -345,10 +416,10 @@ function TextWork(){
               onKeyDown={e=>{
                 if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.nativeEvent.isComposing){e.preventDefault();send()}
               }}/>
-            <footer><small className={invalidGoal||bytes>16384?"warn":""}>
-              {project?Array.from(goal).length+" / 500 字":bytes.toLocaleString("en-US")+" / 16,384 字节"}
+            <footer><small className={invalidGoal||bytes>(teamMode?4000:16384)?"warn":""}>
+              {project?Array.from(goal).length+" / 500 字":bytes.toLocaleString("en-US")+(teamMode?" / 4,000 字节":" / 16,384 字节")}
             </small>
-              <button className="primary" disabled={!canSend} onClick={send}>{busy==="send"?"等待确认…":"核对并发送"}</button></footer>
+              <button className="primary" disabled={!canSend} onClick={send}>{busy==="send"||busy==="team_start"?"等待确认…":teamMode?"核对并开始":"核对并发送"}</button></footer>
           </div>
           {invalidGoal&&<p role="alert">目标最多 500 字，可分行，请去掉隐藏的控制字符。</p>}
           {project&&<div className="project-examples" role="group" aria-label="试用示例">
@@ -361,7 +432,15 @@ function TextWork(){
             <pre>{outgoing}</pre>
             <small>{project?"模型仅提供建议。保存计划后需单独确认本机工具执行。":"模型仅提供建议。工具执行和本机写稿需要分别确认。"}</small>
           </details>}
-          {!project&&<>
+          {teamMode&&<details className="criteria"><summary>附加要求与 TypeScript 用例（可选，随任务发送）</summary>
+            <p>只填写允许发送的示例。填写源码后，将在本机 QuickJS 隔离运行原版和候选，不修改文件。keep 为 true 的用例同时核对原版。</p>
+            <fieldset disabled={!!busy||!ready}>
+              <label>必含文字<input value={required} onChange={e=>requireText(e.target.value)}/></label>
+              <label>原始源码<textarea rows={3} value={source} spellCheck={false} onChange={e=>setSource(e.target.value)} placeholder="export function price(x?: number) { return x ?? 0 }"/></label>
+              <label>函数用例（JSON）<textarea rows={4} value={examples} spellCheck={false} onChange={e=>setExamples(e.target.value)}
+                placeholder={'[{"symbol":"price","args":[],"expected":0,"keep":true},{"symbol":"price","args":[3],"expected":6,"keep":false}]'}/></label>
+            </fieldset></details>}
+          {!project&&!teamMode&&<>
             <details className="criteria">
               <summary>本机验收条件</summary>
               <small>可选，仅用于{planning?"模型返回的计划原文":"本次回答"}。条件不发给模型，返回工作台后清除。</small>
@@ -382,10 +461,11 @@ function TextWork(){
           {requestedPlan&&entry?<><small>本次目标</small><pre className="question">{requestedPlan}</pre>
             <details className="plan-raw"><summary>本次规划说明和目标</summary><pre>{entry.text}</pre></details></>:
             <><small>本次输入</small><pre className="question">{entry?.text}</pre></>}
+          {entry?.team&&<TeamTrace team={entry.team}/>}
           <h2>{entry?.model??state?.model} · {entry?.account??state?.account}</h2>
           {run?<><small role="status">{run.stopping?"正在停止…":"正在生成，内容尚未核验"}</small>
             <pre>{run.partial}</pre></>:entry&&<>
-            {entry.status==="completed"?(
+            {state?.next?<p role="status">下一步将单独核对发送内容。</p>:entry.status==="completed"?(
               proposal&&entry.answer?<ProjectPreview plan={proposal} answer={entry.answer}/>:
               plan&&entry.answer?<PlanPreview plan={plan} answer={entry.answer}/>:<>
                 {projectRequest?<p role="alert">这份回答没有可执行的项目计划。可新建任务，尝试拆解目标、整理资料、检查源码或对比版本。</p>:
@@ -395,13 +475,14 @@ function TextWork(){
             ):<p>{entry.status==="stopped"?"已停止。":describe(entry.error)} 未自动重发。请求可能已产生用量。</p>}
             {rules&&entry.status==="completed"&&entry.answer&&<LocalChecks criteria={rules} answer={entry.answer}/>}
             {entry.status==="failed"&&entry.error&&Object.hasOwn(notes,entry.error)&&<small>诊断代码　{entry.error}</small>}
-            <div className="usage">1 次本机尝试 · 输入 {entry.input??"未知"} / 输出 {entry.output??"未知"} / 合计 {entry.total??"未知"} Token<br/>
+            <div className="usage">{entry.team?.steps.length??1} 次本机尝试 · 输入 {entry.input??"未知"} / 输出 {entry.output??"未知"} / 合计 {entry.total??"未知"} Token<br/>
               金额未提供，实际用量请在 ChatGPT 设置中核对。</div>
             {entry.response_info&&<ResponseDetails key={entry.id} info={entry.response_info}/>}
           </>}
         </section>}
       </article>
       {run?<footer><small>停止后仍可能产生用量。</small><button disabled={!!busy||run.stopping} onClick={()=>sync("stop",{id:run.id})}>停止生成</button></footer>:
+        state?.next?<footer><small>等待确认第 {state.next.step} 次请求</small><button disabled={!!busy} onClick={()=>sync("stop",{id:state.next!.id})}>停止协作</button></footer>:
         entry?<footer><div className="decision">
           <b>{title(entry)}</b>
           {canSave&&(projectRequest?<small role="status">{saveNote||(alreadySaved?"计划已保存，请返回个人项目。":"保存后转到个人项目。执行工具仍需单独确认。")}</small>:
@@ -423,4 +504,4 @@ function TextWork(){
     </main>
   </>
 }
-createRoot(document.getElementById("root")!).render(<TextWork/>)
+createRoot(document.getElementById("root")!).render(surface==="custom"?<CustomModels/>:<TextWork/>)

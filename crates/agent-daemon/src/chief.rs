@@ -3,7 +3,6 @@
 mod coding;
 mod inference;
 mod knowledge;
-mod packs;
 mod planning;
 mod process_guard;
 mod project;
@@ -29,60 +28,6 @@ use std::{
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-
-// A project resolves the pack without opening Studio. Only the two application
-// locations known to Packs are admissible. Keep all validated handles alive
-// across planning, generation and review.
-pub(crate) struct ProjectModel {
-    directory: PathBuf,
-    _pins: Vec<std::fs::File>,
-    stop: AtomicBool,
-}
-impl ProjectModel {
-    fn pack(db: &Path, source: &str) -> Result<packs::Packs> {
-        let choice = match source {
-            "installed" => workspace::ModelSource::Installed,
-            "bundled" => workspace::ModelSource::Bundled,
-            _ => return Err(Error::Denied),
-        };
-        let root = db.parent().and_then(Path::parent).ok_or(Error::Denied)?;
-        packs::Packs::new(&root.join("project-tasks"), choice)
-    }
-    pub(crate) fn available(db: &Path, source: &str) -> bool {
-        Self::pack(db, source)
-            .ok()
-            .and_then(|p| p.active())
-            .is_some()
-    }
-    pub(crate) fn open(db: &Path, source: &str) -> Result<Self> {
-        let pack = Self::pack(db, source)?;
-        let directory = pack.active().ok_or(Error::Denied)?;
-        let stop = AtomicBool::new(false);
-        let pins = pack.guard()(&directory, &stop)?;
-        Ok(Self {
-            directory,
-            _pins: pins,
-            stop,
-        })
-    }
-    pub(crate) fn generate(
-        &self,
-        high: bool,
-        system: &str,
-        payload: Value,
-        tokens: u32,
-    ) -> Result<String> {
-        generate_local(
-            &self.directory,
-            &self.stop,
-            if high { HIGH } else { LOW },
-            system,
-            payload,
-            tokens,
-            None,
-        )
-    }
-}
 
 fn now() -> Millis {
     SystemTime::now()
@@ -134,7 +79,7 @@ fn spec(f: &FrozenTask) -> (ReviewSpec, Authority, TaskBudget) {
             session_epoch: 1,
             config_revision: 1,
             backend: ModelBackend::LocalModel,
-            endpoint_id: "bundled-qwen-gguf".into(),
+            endpoint_id: "local-adapter".into(),
             provider: Provider::Local,
             auth_method: AuthMethod::None,
             billing_source: BillingSource::LocalCompute,
@@ -272,7 +217,7 @@ fn drive(
     studio: &mut Studio,
     path: &Path,
     input: &FrozenTask,
-    base: PathBuf,
+    model: LocalModel,
     stop: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
 ) -> Result<()> {
@@ -283,7 +228,7 @@ fn drive(
     start(&mut store, spec, Some(budget), &auth)?;
     let mut host = Local {
         auth,
-        base,
+        model,
         input,
         stop: stop.clone(),
     };
@@ -352,36 +297,37 @@ pub enum TaskKind {
 
 pub struct Chief {
     path: PathBuf,
-    packs: packs::Packs,
+    model: Option<LocalModel>,
     worker: Option<Worker>,
     selector: Option<planning::Selector>,
     extraction: Option<knowledge::Extraction>,
 }
 impl Chief {
-    pub fn new(path: &Path, source: workspace::ModelSource) -> Result<Self> {
+    pub fn new(path: &Path, _legacy_source: workspace::ModelSource) -> Result<Self> {
         Ok(Self {
             path: path.into(),
-            packs: packs::Packs::new(path, source)?,
+            model: None,
             worker: None,
             selector: None,
             extraction: None,
         })
     }
     pub fn model_select(&mut self, db: &mut Studio, source: workspace::ModelSource) -> Result<()> {
-        if self.worker.is_some() || self.choosing() || self.extracting() {
-            return Err(Error::Stale);
+        // Older profiles may still name a bundled or imported model. Those
+        // values grant no inference rights and never select a network model.
+        if source != workspace::ModelSource::Off {
+            return Err(Error::Denied);
         }
-        self.packs.select(db, source)
+        db.set_model_source(source)
     }
     pub fn model_status(&self) -> Value {
-        self.packs.status()
+        json!({"source":"off","bundled":false,"installed":false,"blocked":false})
     }
     pub fn available(&self) -> bool {
-        self.packs.active().is_some()
+        self.model.is_some()
     }
     pub fn start(&mut self, studio: &mut Studio, t: ChiefTask, mode: TaskKind) -> Result<()> {
-        let base = self.packs.active().ok_or(Error::Denied)?;
-        let guard = self.packs.guard();
+        let model = self.model.clone().ok_or(Error::Denied)?;
         self.reap(studio)?;
         if self.choosing()
             || self.extracting()
@@ -406,8 +352,7 @@ impl Chief {
         let join = thread::spawn(move || {
             let mut db = Studio::open(&path, vec![])?;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let _verified = guard(&base, &stop)?;
-                drive(&mut db, &path, &input, base, stop.clone(), hold)
+                drive(&mut db, &path, &input, model, stop.clone(), hold)
             }))
             .unwrap_or(Err(Error::Invalid));
             if let Err(err) = result {
@@ -420,9 +365,6 @@ impl Chief {
                             Error::Budget => "达到时间或上下文上限，请精简输入。",
                             Error::Denied | Error::Stale => {
                                 "输入依据或任务状态已变化，请重新检查。"
-                            }
-                            Error::Storage(s) if s == "model-pack" => {
-                                "本机模型包校验失败，已阻止推理。请在小应用中检查来源。"
                             }
                             Error::Storage(s) if s == "isolated-verification" => {
                                 "隔离验证器不可用、超时或报告无效，已停止交付。请检查应用组件。"

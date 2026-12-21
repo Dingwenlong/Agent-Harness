@@ -99,7 +99,9 @@ pub(super) fn current(
         || grant["task_mode"] != d.mode
         || scope.to_string() != local
         || record::preview_digest(owner, &d, &prompt, None) != expected
-        || criterion(&d)? != prompt
+        // Existing checked-patch receipts predate the explicit verification label.
+        || (criterion(&d)? != prompt && !(d.executor.as_deref()==Some("checked_patch") &&
+            prompt=="以第一份为原版、第二份为候选版，生成统一差异补丁，标明增删行数。不运行测试，不写回原件。"))
     {
         return Err(DENIED);
     }
@@ -134,7 +136,7 @@ pub(super) fn proof(d: &Draft, reference: &str, hash: &str, report: &str, versio
 
 pub(super) fn detail(db: &Connection, owner: &str, space: &str, id: &str) -> Result<Value> {
     let mut row = status(db, owner, space, id)?;
-    outcomes::readable(db, owner, space, id)?;
+    outcomes::annotate(db, owner, space, id, &mut row)?;
     if row["managed"] != 1
         && row["state"] == "completed"
         && row["hash"] != ""
@@ -357,14 +359,57 @@ pub(super) fn queue(
     context::freeze(db, owner, d, &execution)
 }
 
+// CTSK 4 has one active approval slot per execution. Preserve every field of
+// the expired receipt in the local audit log before rotating that slot. Both
+// writes share the transaction with the revision check and idempotency receipt.
+fn renew(db: &Connection, owner: &str, d: &Draft, execution: &str, key: &str) -> Result<()> {
+    transition::enabled(db, owner, &d.space)?;
+    outcomes::validate(db, owner, d)?;
+    context::pinned(db, owner, d, execution)?;
+    let at = now(db)?;
+    one(db.execute(
+        "UPDATE approvals SET state='expired' WHERE owner_id=? AND space_id=?
+        AND execution_id=? AND state='approved' AND expires_at_ms<=? AND consumed_at_ms IS NULL",
+        params![owner, d.space, execution, at],
+    ))?;
+    let (old, hash, receipt):(String,String,String)=db.query_row(
+        "SELECT approval_id,request_hash,json_object('owner_id',owner_id,'space_id',space_id,
+        'approval_id',approval_id,'execution_id',execution_id,'actor_id',actor_id,'request_hash',request_hash,
+        'policy_revision',policy_revision,'challenge_hash',challenge_hash,'state',state,'created_at_ms',created_at_ms,
+        'expires_at_ms',expires_at_ms,'decided_at_ms',decided_at_ms,'consumed_at_ms',consumed_at_ms)
+        FROM approvals WHERE execution_id=? AND state='expired'",[execution],
+        |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(db_error)?;
+    let fresh = digest(&(owner, execution, key, "renew"));
+    event(
+        db,
+        owner,
+        &d.space,
+        Some(&d.id),
+        &format!("task.expired.{old}"),
+        parse(&receipt)?,
+    )?;
+    one(db.execute("DELETE FROM approvals WHERE owner_id=? AND space_id=? AND approval_id=? AND state='expired'
+        AND execution_id=? AND consumed_at_ms IS NULL",params![owner,d.space,old,execution]))?;
+    one(db.execute("INSERT INTO approvals(owner_id,space_id,approval_id,execution_id,actor_id,request_hash,
+        policy_revision,challenge_hash,created_at_ms,expires_at_ms) VALUES(?1,?2,?3,?4,?1,?5,1,?6,?7,?7+120000)",
+        params![owner,d.space,fresh,execution,hash,digest(&(&fresh,&hash)),at]))?;
+    one(db.execute("UPDATE approvals SET state='approved',decided_at_ms=? WHERE execution_id=? AND state='pending'",
+        params![at,execution]))?;
+    one(db.execute(
+        "UPDATE tasks SET revision=revision+1 WHERE owner_id=? AND space_id=? AND task_id=?
+        AND state='queued' AND outcome='pending'",
+        params![owner, d.space, d.id],
+    ))
+}
+
 fn invalidate(db: &Connection, execution: &str) -> Result<()> {
     db.execute(
-        "UPDATE task_units SET state='cancelled' WHERE execution_id=? AND state='queued'",
+        "UPDATE task_units SET state='cancelled' WHERE execution_id=? AND state IN ('queued','running')",
         [execution],
     )
     .map_err(db_error)?;
     db.execute("UPDATE approvals SET state='invalidated' WHERE execution_id=? AND state IN ('pending','approved')",[execution]).map_err(db_error)?;
-    db.execute("UPDATE tool_journal SET state='cancelled' WHERE execution_id=? AND state IN ('planned','pending_approval')",[execution]).map_err(db_error)?;
+    db.execute("UPDATE tool_journal SET state='cancelled' WHERE execution_id=? AND state IN ('planned','pending_approval','dispatched')",[execution]).map_err(db_error)?;
     Ok(())
 }
 
@@ -489,8 +534,10 @@ fn link(db: &Connection, owner: &str, c: &Control, row: &Value) -> Result<()> {
 
 impl Store {
     pub(in crate::local_tasks) fn receipt(&self, c: Control) -> Result<Value> {
+        let active = self.workers.live_keys();
         let db = self.db.unchecked_transaction().map_err(db_error)?;
-        let result = detail(&db, &self.owner, &c.space, &c.id)?;
+        let mut result = detail(&db, &self.owner, &c.space, &c.id)?;
+        workers::Pool::project_at(&db, &self.owner, &mut result, &active);
         let stored: Option<String> = db
             .query_row(
                 "SELECT fingerprint FROM task_operations WHERE owner_id=? AND operation_key=?",
@@ -505,7 +552,18 @@ impl Store {
             _ => Err(CONFLICT),
         }
     }
+    #[cfg(test)]
     pub(in crate::local_tasks) fn control(&mut self, c: Control) -> Result<Value> {
+        let advance = c.action == "advance";
+        let value = self.control_async(c)?;
+        if advance {
+            self.workers.join()?;
+            return self.detail(field(&value, "space")?, field(&value, "id")?);
+        }
+        Ok(value)
+    }
+
+    pub(in crate::local_tasks) fn control_async(&mut self, c: Control) -> Result<Value> {
         if !valid_id(&c.space) || !valid_id(&c.id) || !valid_id(&c.op_key) || c.revision < 1 {
             return Err(INVALID);
         }
@@ -515,7 +573,8 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
-        let row = detail(&tx, owner, &c.space, &c.id)?;
+        let mut row = detail(&tx, owner, &c.space, &c.id)?;
+        self.workers.project(&tx, owner, &mut row);
         let fingerprint = digest(&c);
         let prior: Option<String> = tx
             .query_row(
@@ -568,12 +627,21 @@ impl Store {
         if (hold != c.hold && c.action != "recover") || c.action != "amend" && c.goal.is_some() {
             return Err(STALE);
         }
-        let mut dispatch = false;
+        // CTSK 3 handoffs have no frozen route to renew. They require a new
+        // preview and execution identity while preserving the invalidated row.
+        let handoff = row["state"] == "waiting_approval"
+            && hold.is_none()
+            && row["runs"]
+                .as_array()
+                .and_then(|runs| runs.last())
+                .is_some_and(|r| r["approval"] == "invalidated" && r["state"] == "cancelled");
+        let mut worker = None;
+        let retiring = row["state"] == "running" && matches!(c.action.as_str(), "stop" | "amend");
         match c.action.as_str() {
             "pause" if hold.is_none() => {
                 let generation = sessions::head(&tx, owner, &d.space, &d.session)?.0;
                 one(tx.execute("UPDATE tasks SET grant_json=json_set(grant_json,'$.hold',?4,'$.hold_generation',?5),revision=revision+1
-                    WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND state IN ('queued','completed','failed','blocked')",
+                    WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND state IN ('queued','running','completed','failed','blocked')",
                     params![owner,c.space,c.id,c.op_key,generation]))?;
             }
             "resume" | "recover" if hold.is_some() => {
@@ -583,11 +651,11 @@ impl Store {
             "stop" if hold.is_none() && row["state"] != "completed" => {
                 invalidate(&tx, &execution)?;
                 one(tx.execute("UPDATE tasks SET state='cancelled',outcome='cancelled',revision=revision+1
-                    WHERE owner_id=? AND space_id=? AND task_id=? AND state IN ('queued','blocked','failed','waiting_approval')",key))?;
+                    WHERE owner_id=? AND space_id=? AND task_id=? AND state IN ('queued','running','blocked','failed','waiting_approval')",key))?;
             }
             "advance" if hold.is_none() && row["state"] == "queued" => {
+                worker = Some(self.workers.reserve(&tx)?);
                 begin(&tx, owner, &d, &execution, attempt)?;
-                dispatch = true;
             }
             "correct" if hold.is_none() && row["state"] == "failed" => {
                 if attempt >= LIMIT || number(&row, "spent")? >= number(&row, "limit")? {
@@ -620,12 +688,19 @@ impl Store {
                     "修正候选并复验",
                 )?;
             }
-            "amend" if hold.is_some() || row["state"] == "waiting_approval" => {
+            "renew" if hold.is_none() && !handoff && row["state"] == "waiting_approval" => {
+                renew(&tx, owner, &d, &execution, &c.op_key)?;
+            }
+            "amend" | "renew" if handoff || (c.action == "amend" && hold.is_some()) => {
                 if attempt >= LIMIT || number(&row, "spent")? >= number(&row, "limit")? {
                     return Err("ERR_ATTEMPT_LIMIT");
                 }
-                let goal = c.goal.as_ref().ok_or(INVALID)?;
-                if goal == &d.goal && row["state"] != "waiting_approval" {
+                let goal = if handoff && c.action == "renew" {
+                    &d.goal
+                } else {
+                    c.goal.as_ref().ok_or(INVALID)?
+                };
+                if (goal == &d.goal) != handoff {
                     return Err(INVALID);
                 }
                 invalidate(&tx, &execution)?;
@@ -653,8 +728,8 @@ impl Store {
                     &prompt,
                     &hash,
                     attempt + 1,
-                    if row["state"] == "waiting_approval" {
-                        "授权到期"
+                    if handoff {
+                        "升级后重新授权"
                     } else {
                         "用户修订"
                     },
@@ -672,15 +747,13 @@ impl Store {
             &fingerprint,
         )?;
         tx.commit().map_err(db_error)?;
-        if dispatch {
-            // The consumed grant and debit survive a crash before the result transaction.
-            let result = context::execute(&self.db, owner, &d, &execution);
-            let tx = self
-                .db
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(db_error)?;
-            finish(&tx, owner, &d, &execution, attempt, c.revision + 1, result)?;
-            tx.commit().map_err(db_error)?;
+        if retiring {
+            self.workers.cancel(&execution);
+        }
+        if let Some(db) = worker {
+            // The grant and budget debit committed before the worker can run.
+            self.workers
+                .launch(db, owner.clone(), d, execution, attempt)?;
         }
         self.detail(&c.space, &c.id)
     }

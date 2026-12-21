@@ -62,8 +62,8 @@ export function useProjectSessions(fail:(s:string)=>void){
   async function open(ref:SessionKey){
     await flush()
     const saved=await api.openSession({space:ref.space,id:ref.id})
-    const {goal,model,kind,sources}=saved.draft
-    const draft={...fresh(),goal,model,sources,sourceKind:kind||undefined,sent:saved.turns.at(-1)?.goal}
+    const {goal,model,kind,sources,invalidated}=saved.draft
+    const draft={...fresh(),goal,model,sources,invalidated,sourceKind:kind||undefined,sent:saved.turns.at(-1)?.goal}
     display({...saved,draft})
     return current.current
   }
@@ -78,6 +78,7 @@ export function useProjectSessions(fail:(s:string)=>void){
     await flush()
     const t=current.current
     if(t.space&&t.space!==space)throw Error("请重新打开目标项目。")
+    if(t.draft.invalidated||draft.invalidated)throw Error("请先核对已失效的成果引用。")
     current.current={...t,space,draft}
     try{await write({goal:draft.sent!,response,edit,...(separate?{separate:true}:{})})}catch(e){current.current=t;throw e}
   }

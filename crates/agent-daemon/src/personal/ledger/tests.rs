@@ -25,6 +25,7 @@ fn ask(id: &str) -> Claim<'_> {
         instructions: "plain",
         now_ms: 1000,
         decision_for: None,
+        team: None,
     }
 }
 
@@ -572,4 +573,181 @@ fn local_receipt_keeps_only_checked_response_info_without_changing_schema() {
     assert!(!row.to_string().contains("secret"));
     assert_eq!(version(&db), Ok(5));
     assert_eq!(claim(&mut db, &s, &ask(ID)), Ok(false));
+}
+
+fn collaborate(goal: team::Goal, answers: &[&str]) -> (Connection, Scope, Value) {
+    let (mut db, s) = fixture();
+    let mut steps = vec![];
+    for (i, answer) in answers.iter().enumerate() {
+        let n = i + 1;
+        let gate = if i == 0 {
+            None
+        } else {
+            team::gate(&steps).unwrap()
+        };
+        let prompt = if i == 0 {
+            goal.initial().unwrap()
+        } else {
+            team::timeline(&steps, gate.as_ref()).unwrap().next.unwrap()
+        };
+        if n == 4 {
+            assert!(prompt.contains("feedback"));
+            assert!(prompt.contains(answers[1]));
+        }
+        let id = team::turn_id(ID, n);
+        let link = team::link(ID, &steps, gate);
+        let req = Claim {
+            id: &id,
+            model: team::model(n),
+            team: Some(&link),
+            text: &prompt,
+            now_ms: 1000 + n as i64 * 100,
+            ..ask(&id)
+        };
+        assert_eq!(claim(&mut db, &s, &req), Ok(true));
+        assert_eq!(claim(&mut db, &s, &req), Ok(false));
+        assert_eq!(history(&mut db, &s).unwrap()[0]["status"], "running");
+        finish(
+            &mut db,
+            &s,
+            &id,
+            "completed",
+            Some(answer),
+            None,
+            Usage::default(),
+            None,
+            req.now_ms + 10,
+        )
+        .unwrap();
+        steps = team_log(&mut db, &s, ID).unwrap();
+        assert_eq!(steps.len(), n);
+        if i > 0 {
+            assert_eq!(review(&mut db, &s, &id, true), Err(DENIED));
+        }
+    }
+    let log = history(&mut db, &s).unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0]["id"], ID);
+    assert_eq!(
+        log[0]["team"]["steps"].as_array().unwrap().len(),
+        answers.len()
+    );
+    (db, s, log[0].clone())
+}
+fn notice() -> team::Goal {
+    team::Goal {
+        text: "写明天九点开会的通知".into(),
+        required: "开会".into(),
+        source: String::new(),
+        cases: vec![],
+    }
+}
+
+#[test]
+fn chatgpt_team_one_history_item_unmodified_criteria_and_user_acceptance() {
+    let (mut db, s, item) = collaborate(
+        notice(),
+        &[
+            "会议日期\n会议时间",
+            "明天开会",
+            "1|通过|日期明确\n2|修改|缺时间|补上九点",
+            "明天九点开会",
+            "1|通过|日期明确\n2|通过|时间明确",
+        ],
+    );
+    assert_eq!(item["status"], "completed");
+    assert_eq!(item["answer"], "明天九点开会");
+    assert_eq!(item["outcome"], "pending");
+    assert_eq!(item["team"]["steps"][2]["checks"][1]["fix"], "补上九点");
+    let steps = team_log(&mut db, &s, ID).unwrap();
+    assert!(steps[3]["text"].as_str().unwrap().contains("补上九点"));
+    for (v, m) in steps.iter().zip([
+        "gpt-6.3-astra",
+        "gpt-6.2-sol",
+        "gpt-6.3-astra",
+        "gpt-6.2-sol",
+        "gpt-6.3-astra",
+    ]) {
+        assert_eq!(v["model"], m)
+    }
+    assert!(team::timeline(&steps, None).unwrap().next.is_none());
+    review(&mut db, &s, ID, true).unwrap();
+    assert_eq!(history(&mut db, &s).unwrap()[0]["outcome"], "accepted");
+    assert_eq!(review(&mut db, &s, ID, false), Err(CONFLICT));
+    assert_eq!(
+        project_copy(&mut db, &s, &team::turn_id(ID, 4)),
+        Err(DENIED)
+    );
+    let mut forged = steps;
+    forged[2]["answer"] = json!("1|通过|日期明确\n2|通过|时间明确");
+    assert!(team::timeline(&forged, None).is_err());
+}
+
+#[test]
+fn chatgpt_team_never_adopts_partial_or_rejected_output() {
+    for answers in [
+        vec!["日期\n时间", "开会", "1|通过|明确日期"],
+        vec!["时间", "开会", "1|修改|无时间"],
+        vec!["时间", "开会", "PASS"],
+        vec!["时间", "开会", "1|通过|有时间\n1|通过|有时间"],
+        vec!["重复\n重复"],
+    ] {
+        let (mut db, s, item) = collaborate(notice(), &answers);
+        assert_eq!(item["error"], "ERR_REVIEW_INVALID");
+        assert_eq!(review(&mut db, &s, ID, true), Err(DENIED));
+    }
+    let (mut db, s, item) = collaborate(
+        notice(),
+        &[
+            "会议日期",
+            "明天",
+            "1|通过|日期明确",
+            "明天",
+            "1|通过|日期明确",
+            "明天",
+            "1|通过|日期明确",
+            "明天",
+            "1|通过|日期明确",
+        ],
+    );
+    assert_eq!(item["error"], "ERR_REVIEW_EXHAUSTED");
+    assert!(item["answer"].is_null());
+    assert_eq!(review(&mut db, &s, ID, true), Err(DENIED));
+    assert!(team::timeline(&team_log(&mut db, &s, ID).unwrap(), None)
+        .unwrap()
+        .next
+        .is_none());
+}
+
+#[test]
+fn chatgpt_team_interruption_does_not_create_a_dispatch_or_a_deliverable() {
+    let (mut db, s, item) = collaborate(notice(), &["会议时间", "明天开会"]);
+    assert_eq!(item["status"], "interrupted");
+    assert!(item["answer"].is_null());
+    assert_eq!(review(&mut db, &s, ID, true), Err(DENIED));
+    recover(&mut db, &s).unwrap();
+    assert_eq!(history(&mut db, &s).unwrap(), vec![item]);
+    assert_eq!(team_log(&mut db, &s, ID).unwrap().len(), 2);
+}
+
+#[test]
+#[ignore = "requires built desktop verifier and Electron"]
+fn chatgpt_team_real_quickjs_rejects_required_parameter_and_rechecks_default() {
+    let goal = team::Goal {
+        text: "价格翻倍，允许省略参数".into(),
+        required: String::new(),
+        source: "export function price(x?: number) { return x ?? 0 }".into(),
+        cases: vec![
+            json!({"symbol":"price","args":[],"expected":0,"keep":true}),
+            json!({"symbol":"price","args":[3],"expected":6,"keep":false}),
+        ],
+    };
+    let fixed = "export function price(x: number = 0) { return x * 2 }";
+    let (_,_,item)=collaborate(goal,&["省略参数返回零\n输入三返回六",
+        "export function price(x: number) { return x * 2 }",
+        "1|修改|参数必填，省略时结果为NaN|将参数改为x: number = 0\n2|通过|price(3)返回6，符合预期",
+        fixed,"1|通过|默认参数为零\n2|通过|三乘二等于六"]);
+    assert_eq!(item["team"]["steps"][2]["verification"]["ok"], false);
+    assert_eq!(item["team"]["steps"][4]["verification"]["ok"], true);
+    assert_eq!(item["answer"], fixed);
 }

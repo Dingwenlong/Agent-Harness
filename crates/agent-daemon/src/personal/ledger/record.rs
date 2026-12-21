@@ -84,6 +84,7 @@ pub(super) fn read(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Record> {
         instructions,
         now_ms: created,
         decision_for,
+        team: budget.get("team"),
     };
     let attempt = &budget["attempts"][id];
     let usage = &attempt["usage"];
@@ -110,10 +111,14 @@ pub(super) fn read(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Record> {
             return Err(DENIED);
         }
     }
-    let entry = json!({"id":id,"text":text,"model":model,"account":account,"answer":answer,"status":status,
+    let link = request.team.cloned();
+    let mut entry = json!({"id":id,"text":text,"model":model,"account":account,"answer":answer,"status":status,
         "error":error,"created_at_ms":created,"outcome":outcome,
         "response_info":ResponseInfo::project(&attempt["response_info"]),
         "input":usage["input"],"output":usage["output"],"total":usage["total"]});
+    if let Some(link) = link {
+        entry["team"] = link;
+    }
     Ok(Record {
         entry,
         evidence,

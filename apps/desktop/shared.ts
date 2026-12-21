@@ -286,7 +286,7 @@ export type PersonalView = {
   flow?: string
 }
 export type WorkAppearance = {theme:"light"|"dark"; size:"compact"|"standard"|"large"}
-export type WorkSurface = "work" | "history" | "project"
+export type WorkSurface = "work" | "history" | "project" | "custom"
 import type { PlanOffer, PlanResult, PlanSelection } from "./workPlan"
 export type WorkExit = {status:"setup"|"unavailable"} | {status:"closed"; asset?:number; offer?:PlanOffer; projectPlan?:string}
 import type { LoopRequest, LoopRef, LoopView } from "./toolLoop"
@@ -316,8 +316,6 @@ export type Desktop = {
   inboxAction:(session:string, action:"refresh"|"watch"|"pause"|"close")=>Promise<InboxState|null>
   inboxImport:(session:string,revision:number,id:string)=>Promise<Snapshot|null>
   onInbox:(notify:(info:InboxState[])=>void)=>()=>void
-  modelPack: (action: ModelSource | "import") => Promise<Snapshot | null>
-  cancelModelImport: () => Promise<void>
   toolSearch: (board: number, mode: TaskMode, query: string) => Promise<ToolHit[]>
   toolDescribe: (binding: ToolBinding) => Promise<ToolDetails>
   progress: (key: string, known?: string) => Promise<ChiefDelta>

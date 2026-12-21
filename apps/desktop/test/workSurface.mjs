@@ -50,6 +50,19 @@ try {
           if(owner!==parent) throw Error("The embedded task lost its window owner")
           if(method==="status")return state
           if(method==="history")return {items}
+          if(method==="team_start"||method==="team_next"){
+            const n=method==="team_start"?1:p.step
+            if(n===1){
+              trace.team=[p.goal]
+              items.unshift({...record(p.id,p.goal.text,null,5000),status:"interrupted",team:{steps:[],criteria:["核对兼容"]}})
+            }else trace.team.push(p)
+            const item=items[0]
+            if(p.id!==item.id||n!==item.team.steps.length+1||n>3)return {error:"ERR_INVALID_REQUEST"}
+            item.team.steps.push({step:n,model:n%2?"gpt-6.3-astra":"gpt-6.2-sol"})
+            if(n===3)Object.assign(item,{status:"completed",answer:"已核对兼容"})
+            state.next=n===3?null:{id:p.id,step:n+1}
+            return {...state,next:null,run:{id:p.id,partial:"",stopping:false}}
+          }
           if(method==="send"){
             trace.attempts.push(p)
             if(p.text!==${JSON.stringify(goal)}&&p.text!==planned)return {error:"ERR_INVALID_REQUEST"}
@@ -339,13 +352,25 @@ try {
   assert(!await view(()=>document.querySelector(".checks")))
   await click("返回工作台")
   await closed(4,reopened)
+  const collab=await open("work")
+  await click("协作任务")
+  await fill("本次输入","核对接口兼容")
+  await click("核对并开始")
+  await until(()=>view(()=>document.body.innerText.includes("已核对兼容")),"team result")
+  assert.equal(await view(()=>document.querySelectorAll('[aria-label="协作记录"] details').length),3)
+  await click("返回工作台")
+  await closed(5,collab)
   const final=await trace()
+  assert.deepEqual(final.team[0],{text:"核对接口兼容",required:"",source:"",cases:[]})
+  assert.equal(final.team.length,3)
+  assert.deepEqual(final.team[2],{id:final.team[1].id,step:3})
+  assert.equal(final.team[1].step,2)
   assert.equal(final.sent.length,2)
   assert.equal(final.attempts.length,3)
   assert.deepEqual(final.reviews,[{id,accept:true},{id:planId,accept:true}])
   assert.deepEqual(final.saves,[{id},{id:planId}])
   assert.deepEqual(final.unexpected,[])
-  console.log("Embedded Work isolation, text and plan disclosure, local checks, review, save and history passed")
+  console.log("Embedded Work isolation, text and plan disclosure, team steps, local checks, review, save and history passed")
 } finally {
   if(app){
     for(const win of app.windows().reverse())if(!win.isClosed())await win.close().catch(()=>{})

@@ -1,4 +1,4 @@
-// Packaged integration test with real Studio, plugin discovery and local Qwen.
+// Packaged integration test with real Studio, plugin discovery and a local inference provider.
 // Optional --simulate-focus affects only this isolated test window.
 import assert from "node:assert/strict"
 import { mkdtemp, rm } from "node:fs/promises"

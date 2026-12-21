@@ -7,17 +7,19 @@ import "./conversation.css"
 export type Route="auto"|"local"|"chatgpt"
 export type RequestDraft={
   goal:string; ids:number[]; sources:ProjectSource[]; sourceKind?:LocalAction; model:Route
-  ticket?:string; sent?:string
+  ticket?:string; sent?:string; invalidated?:boolean
 }
 export const fresh=():RequestDraft=>({goal:"",ids:[],sources:[],model:"auto"})
 export type Intent=LocalAction|"write"|"code"|"brief"|"index"|"clarify"
+// File count is a readiness check, never a reason to change a picker grant.
 export function inferGoal(text:string,files:string[]=[],model:Route="auto"):Intent{
   if(/^(制作|排版|生成)?海报/.test(text))return files.length?"report":"checklist"
   const code=/源码|代码|函数|接口|\bbug\b|单元测试|仓库|程序|脚本|\bTODO\b|合并冲突/i.test(text)||
     files.some(s=>/\.(ts|tsx|js|jsx|rs|py|go|java|cpp|cs)$/i.test(s))
   if(/(?:查找|索引|浏览|打开|查看|扫描).*(?:工程目录|项目目录|仓库|项目工作区)/.test(text))return "index"
   if(/补丁|对比.*版本|对比.*快照|统一差异|\bdiff\b/i.test(text))return "patch"
-  if(code&&/修复|修改/.test(text)&&/兼容|旧版|留空/.test(text)&&(files.length===2||!files.length&&model==="auto"))return "patch"
+  const compatibility=/兼容|旧版|旧接口|留空|可选|非必填|不必填|为空|可省略|不传|未传|缺省|省略参数|无需传/.test(text)
+  if(model==="auto"&&(code||/参数|调用方/.test(text))&&/修复|修改/.test(text)&&compatibility)return "patch"
   if(/查重|重复分组|检查重复|资料检查|摘要技能|逐份摘要/.test(text))return "report"
   if(/检查遗留事项/.test(text))return "review"
   if(/检查|审查|检视|审阅|查找|排查|核查|review/i.test(text)&&code&&!/修复|增加|修改|实现|重构|补充测试/.test(text))return "review"
@@ -100,7 +102,7 @@ export function GoalBubble({text,busy,pause,apply,separate}:EditProps){
     {error&&<p role="alert" className="project-error">{error}</p>}
   </div>
 }
-const routes={auto:"自动选模型",local:"本机模型",chatgpt:"ChatGPT"}
+const routes={auto:"自动选模型",local:"本机工具",chatgpt:"ChatGPT"}
 export function Composer({draft,change,send,board,boards,canvasAllowed,choose,load,initialize,add,files,busy,project,openProject}:{
   draft:RequestDraft; change:(d:RequestDraft)=>void;send:(goal:string)=>void
   board?:Board;boards:Board[];canvasAllowed:boolean;choose:(id?:number)=>void;load:()=>Promise<void>;initialize:()=>void;add:()=>void
@@ -153,7 +155,7 @@ export function Composer({draft,change,send,board,boards,canvasAllowed,choose,lo
         {menu==="models"&&<div className="choice-menu model-choices">
           {(Object.keys(routes) as Route[]).map(r=><button key={r} aria-label={routes[r]} aria-pressed={r===draft.model}
             onClick={()=>{close();update({model:r})}}>{r==="local"?<Monitor size={15}/>:<Sparkles size={15}/>}
-            <span>{routes[r]}<small>{r==="auto"?"优先本机工具，不自动外发":r==="local"?"使用项目获准的本机模型包":"套餐 · 发送前核对模型和文字"}</small></span>
+            <span>{routes[r]}<small>{r==="auto"?"优先本机工具，不自动外发":r==="local"?"只用项目获准的本机工具":"套餐 · 发送前核对模型和文字"}</small></span>
             <span className="grow"/>{r===draft.model&&<Check size={14}/>}</button>)}
         </div>}
       </div>

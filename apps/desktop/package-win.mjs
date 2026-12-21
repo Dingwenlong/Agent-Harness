@@ -1,4 +1,4 @@
-import { cp, mkdir, copyFile, writeFile, lstat, readFile } from "node:fs/promises"
+import { cp, mkdir, copyFile, writeFile, readFile } from "node:fs/promises"
 import { createReadStream } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -18,24 +18,8 @@ const binary = resolve(process.argv[3] || "../../target/release/agent-daemon.exe
 if (process.platform !== "win32") throw Error("Windows build required")
 const option = process.argv[4] ?? "--lite"
 const personal = process.argv[5] === "--personal-local"
-if (process.argv.length > (personal ? 6 : 5) || (option.startsWith("--") && option !== "--lite"))
-  throw Error("Expected --lite or a verified local model directory")
-const models = option === "--lite" ? undefined : resolve(option)
-const components = []
-const manifest = JSON.parse(await readFile(new URL("./models-win.json", import.meta.url), "utf8"))
-const files = [...Object.keys(manifest), "LICENSE-Qwen", "LICENSE-LLVM-OpenMP", "LICENSE-llama.cpp"]
-if (models) {
-  for (const file of files) {
-    const source = join(models, file)
-    const stat = await lstat(source)
-    if (!stat.isFile() || !stat.size) throw Error("Invalid model component: " + file)
-    components.push({ file, bytes: stat.size, sha256: manifest[file] ?? null })
-    if (!manifest[file]) continue
-    const hash = createHash("sha256")
-    for await (const chunk of createReadStream(source)) hash.update(chunk)
-    if (hash.digest("hex") !== manifest[file]) throw Error("Model checksum mismatch: " + file)
-  }
-}
+if (process.argv.length > (personal ? 6 : 5) || option !== "--lite")
+  throw Error("Only --lite is supported")
 // Explorer reads the executable's icon group. Embed it before computing the
 // personal package digest, without changing the shared Electron installation.
 async function writeDesktop(runtime) {
@@ -96,18 +80,6 @@ await copyFile("saxes-LICENSE.txt", join(documentLicenses, "saxes.txt"))
 await cp("examples/workspace", join(dest, "examples", "workspace"), { recursive: true })
 await cp("examples/portable", join(dest, "examples", "portable"), { recursive: true })
 await copyFile(binary, join(dest, "resources", "agent-daemon.exe"))
-if (models) {
-  const examples = join(dest, "examples")
-  await mkdir(examples, { recursive: true })
-  for (const file of ["price.ts", "limit.ts", "notes.ts"]) {
-    await copyFile(new URL("./examples/project/" + file, import.meta.url), join(examples, file))
-  }
-  const target = join(dest, "resources", "models")
-  await mkdir(target)
-  for (const file of files) await copyFile(join(models, file), join(target, file))
-  for (const file of ["MODELS.md", "models-win.json"])
-    await copyFile(new URL(file, import.meta.url), join(target, file))
-}
 await writeFile(
   join(app, "package.json"),
   JSON.stringify({
@@ -119,7 +91,7 @@ await writeFile(
 )
 await writeFile(
   join(dest, "resources", "edition.json"),
-  JSON.stringify({ edition: models ? "offline" : "lite", components }, null, 2) + "\n",
+  JSON.stringify({ edition: "lite", components: [] }, null, 2) + "\n",
 )
 // Existing editions stay offline. Only the explicitly requested local test
 // distribution pairs its renderer, privileged main and private Rust service.

@@ -51,24 +51,36 @@ try{
   assert.equal(other.settings.skill,false)
   assert.equal(other.settings.inspector,false)
   assert.deepEqual(other.settings.cases,[])
-  const execute=async (text,local=false)=>{
+  const execute=async (text,local=false,split=false)=>{
     await button("新建任务").click()
     if(local){
       await button("选择模型").click()
-      await button("本机模型").click()
+      await button("本机工具").click()
     }
     await goal.fill(text)
+    if(split)await app.evaluate(({dialog},paths)=>{
+      const remaining=[...paths]
+      dialog.showOpenDialog=async()=>({filePaths:[remaining.shift()],canceled:false})
+    },files)
     await button("添加资料").click()
     await page.locator(".ct-attachments button").first().waitFor()
+    if(split){
+      await button("添加资料").click()
+      await page.locator(".ct-attachments button").nth(1).waitFor()
+    }
     await button("发送").click()
     await page.locator(".project-detail").waitFor()
+    await page.locator(".project-detail .project-state").filter({hasText:/执行完成|执行失败/}).waitFor()
     return page.evaluate(async ({space,text})=>{
       const api=window.harness.projects
       const task=(await api.list()).tasks.find(t=>t.goal===text)
       return api.detail({space,id:task.id})
     },{space,text})
   }
-  const bad=await execute("检查并修复接口，旧版可留空，再写说明")
+  const bad=await execute("检查并修复接口，旧版可留空，再写说明",false,true)
+  assert.equal(bad.routing.executor,"checked_patch")
+  assert.deepEqual(bad.sources.map(f=>f.name),["price.ts","next.ts"])
+  assert.match(bad.criterion,/运行项目配置的兼容与新行为用例/)
   assert.equal(bad.state,"failed")
   assert.equal(bad.reason,"ERR_CASE_FAILED")
   assert.equal(bad.units[2].state,"blocked")
@@ -94,6 +106,10 @@ try{
   assert.equal(ok.artifacts.length,2)
   assert.match(ok.evidence,/QuickJS.*2 例/)
   assert.equal(await page.evaluate(async()=> (await window.harness.projects.list()).tasks.length),1)
+  const equivalent=await execute("对比两个版本，旧接口参数可选")
+  assert.equal(equivalent.routing.executor,"checked_patch")
+  assert.equal(equivalent.state,"completed")
+  assert.deepEqual(equivalent.sources.map(f=>f.hash),ok.sources.map(f=>f.hash))
   const inspected=await execute("资料查重",true)
   assert.equal(inspected.routing.executor,"inspect")
   assert.match(inspected.routing.packageHash,/^[a-f0-9]{64}$/)

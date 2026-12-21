@@ -82,8 +82,7 @@ impl Chief {
         {
             return Err(Error::Stale);
         }
-        let base = self.packs.active().ok_or(Error::Denied)?;
-        let pin = self.packs.guard();
+        let model = self.model.clone().ok_or(Error::Denied)?;
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let payload = json!({
@@ -102,8 +101,7 @@ impl Chief {
         }
         let join = thread::Builder::new()
             .spawn(move || {
-                let _verified = pin(&base, &flag)?;
-                let word = generate_local(&base, &flag, HIGH, &guide, payload, 24, Some(grammar))?;
+                let word = model(&flag, HIGH, &guide, payload, 24, Some(grammar))?;
                 allowed
                     .into_iter()
                     .find(|a| name(*a) == word)

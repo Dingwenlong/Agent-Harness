@@ -189,6 +189,17 @@ fn claim(db: &Connection, owner: &str, space: &str, task: &str) -> Result<Option
     Ok(Some(Claim { input, proof, used }))
 }
 
+pub(super) fn origin(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    task: &str,
+) -> Result<Option<(String, i64)>> {
+    Ok(claim(db, owner, space, task)?
+        .filter(|c| c.used)
+        .map(|c| (c.input.library, c.input.board)))
+}
+
 impl Claim {
     fn check(&self, db: &Connection, owner: &str, d: &Draft) -> Result<()> {
         let input = &self.input;

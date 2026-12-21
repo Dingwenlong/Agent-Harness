@@ -1,3 +1,4 @@
+import {useListPage} from "./ListPage"
 import React, { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { ArrowUpRight, ClipboardList, FileText, GripHorizontal, Link2, MessageSquare, Plus, RefreshCw, Scan, X } from "lucide-react"
@@ -29,7 +30,7 @@ const icons = { task: ClipboardList, artifact: FileText, session: MessageSquare 
 const states: Record<string, string> = {
   open: "可查看", archived: "已归档", queued: "排队中", running: "执行中", paused: "已暂停", waiting_approval: "待授权",
   needs_review: "待核对", blocked: "受阻", failed: "执行失败", cancelled: "已取消", pending: "待验收",
-  accepted: "已验收", rejected: "未采用", partial: "部分通过", inconclusive: "待核对", superseded: "历史版本",
+  withdrawn:"已撤回", invalidated:"引用失效", accepted: "已验收", rejected: "未采用", partial: "部分通过", inconclusive: "待核对", superseded: "历史版本",
 }
 const version = (ref: ProjectionRef) => ref.kind === "artifact" ? " · v" + ref.version : ""
 const identity = (ref: ProjectionRef) => ref.kind + "/" + ref.id + version(ref)
@@ -37,7 +38,7 @@ const identity = (ref: ProjectionRef) => ref.kind + "/" + ref.id + version(ref)
 async function artifacts(space: string) {
   const result = await api.outcome({ action: "list", space })
   if (!result || !("entries" in result)) throw Error("unavailable")
-  return result.entries.filter(item => item.space === space && item.status !== "withdrawn")
+  return result.entries.filter(item => item.space === space && item.status !== "withdrawn" && !item.invalidated)
 }
 
 // Keep reference cards outside scene.nodes. Moving or removing them cannot
@@ -124,7 +125,7 @@ export function ProjectionCards({ space, board, open, surface, scale, hand, cent
         decision: card.revision, hash: card.hash })
       if (serial.current !== id) return
       if (!result || !("output" in result) || result.space !== space || result.artifact !== ref.id ||
-          result.version !== ref.version || result.hash !== card.hash || result.status === "withdrawn") throw Error("stale")
+          result.version !== ref.version || result.hash !== card.hash || result.status === "withdrawn" || result.invalidated) throw Error("stale")
       setDetail(result)
     } catch {
       if (serial.current === id) sync()
@@ -253,6 +254,7 @@ function Picker({state, close, busy, attach}:{
     return () => { live = false }
   }, [tab,space,page])
 
+  const optionsPage=useListPage(options??[],space+":"+tab,16)
   const choice = ({ref,label,note}:Option) => {
     const linked = state.cards.some(item => identity(item.ref) === identity(ref))
     return <button key={identity(ref)} className="pc-option" disabled={busy || linked} onClick={() => attach(ref)}>
@@ -270,9 +272,10 @@ function Picker({state, close, busy, attach}:{
       {(["task","artifact","session"] as const).map(kind =>
         <button key={kind} aria-pressed={tab === kind} onClick={() => {setTab(kind);setPage(null)}}>{labels[kind]}</button>)}
     </div>
+    {tab!=="session"&&optionsPage.controls}
     <div className="pc-options">
       {message ? <p role="alert">{message}</p> : !options ? <p>正在读取项目记录…</p> :
-        options.length ? options.map(choice) : <p>当前项目还没有可添加的{labels[tab]}。</p>}
+        options.length ? (tab==="session"?options:optionsPage.visible).map(choice) : <p>当前项目还没有可添加的{labels[tab]}。</p>}
       {more && <button className="link" onClick={() => setPage(more)}>更多会话</button>}
     </div>
   </Sheet>

@@ -169,6 +169,26 @@ fn snapshot(db: &Connection, owner: &str, space: &str, id: &str, version: i64) -
     )
 }
 
+pub(super) fn annotate(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    task: &str,
+    row: &mut Value,
+) -> Result<()> {
+    projections::readable(db, owner, space, task)?;
+    if !inputs::available(db, owner, space, task, None)? {
+        row["invalidated"] = json!(true);
+    }
+    if row["outcome"]=="inconclusive" && db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM feedback_events WHERE owner_id=?1 AND space_id=?2 AND task_id=?3
+        AND event_type='task.review.retract' AND json_extract(payload_json,'$.acceptance_revision')=?4)",
+        params![owner,space,task,row["attempt"].as_i64()],|r|r.get::<_,bool>(0)).map_err(db_error)?{
+        row["withdrawn"]=json!(true);
+    }
+    Ok(())
+}
+
 pub(super) fn readable(db: &Connection, owner: &str, space: &str, task: &str) -> Result<()> {
     projections::readable(db, owner, space, task)?;
     // Loss of authorization hides inherited bytes. A retracted decision alone
@@ -187,6 +207,7 @@ pub(super) fn read(
     let mut row = snapshot(db, owner, space, artifact, version)?;
     if !inputs::available(db, owner, space, field(&row, "task")?, None)? {
         row["usable"] = json!(false);
+        row["invalidated"] = json!(true);
     }
     Ok(row)
 }
@@ -228,6 +249,10 @@ enum Command {
     List {
         space: String,
     },
+    Page {
+        space: String,
+        after: Option<(i64, i64, String)>,
+    },
     Read {
         space: String,
         artifact: String,
@@ -258,15 +283,39 @@ impl Store {
             })
             .map_err(db_error)?;
         home(&tx, owner)?;
+        let paged = matches!(command, Command::Page { .. });
+        let after = match &command {
+            Command::Page { after, .. } => after.as_ref(),
+            _ => None,
+        }
+        .cloned();
+        if after
+            .as_ref()
+            .is_some_and(|(time, version, id)| *time < 0 || *version <= 0 || !hex(id, 64))
+        {
+            return Err(INVALID);
+        }
         let result = match command {
-            Command::List { space } => {
+            Command::List { space } | Command::Page { space, .. } => {
                 if !valid_id(&space)||!tx.query_row("SELECT EXISTS(SELECT 1 FROM visible_sessions WHERE owner_id=? AND space_id=?)",
                     [owner,&space],|r|r.get::<_,bool>(0)).map_err(db_error)?{return Err(DENIED)}
-                let mut q=tx.prepare("SELECT d.deliverable_id,d.version FROM deliverables d
+                let mut q=tx.prepare("SELECT d.deliverable_id,d.version,d.created_at_ms FROM deliverables d
                     JOIN project_status p USING(owner_id,space_id,task_id)
                     WHERE d.owner_id=? AND d.space_id=? AND d.state='ready' AND d.privacy_mode='local_only'
+                    AND (?3 IS NULL OR (d.created_at_ms,d.version)<(?3,?4)
+                        OR ((d.created_at_ms,d.version)=(?3,?4) AND d.deliverable_id>?5))
                     ORDER BY d.created_at_ms DESC,d.version DESC,d.deliverable_id").map_err(db_error)?;
-                let mut rows = q.query([owner, &space]).map_err(db_error)?;
+                let mut rows = q
+                    .query(params![
+                        owner,
+                        space,
+                        after.as_ref().map(|x| x.0),
+                        after.as_ref().map(|x| x.1),
+                        after.as_ref().map(|x| &x.2)
+                    ])
+                    .map_err(db_error)?;
+                let mut last = Value::Null;
+                let mut next = Value::Null;
                 let mut entries = Vec::new();
                 while let Some(r) = rows.next().map_err(db_error)? {
                     match read(
@@ -276,12 +325,27 @@ impl Store {
                         &r.get::<_, String>(0).map_err(db_error)?,
                         r.get(1).map_err(db_error)?,
                     ) {
-                        Ok(value) => entries.push(metadata(value)),
+                        Ok(value) => {
+                            if paged && entries.len() == 32 {
+                                next = last;
+                                break;
+                            }
+                            last = json!([
+                                r.get::<_, i64>(2).map_err(db_error)?,
+                                value["version"],
+                                value["artifact"]
+                            ]);
+                            entries.push(metadata(value))
+                        }
                         Err(DENIED) => continue,
                         Err(e) => return Err(e),
                     }
                 }
-                json!({"entries":entries})
+                if paged {
+                    json!({"entries":entries,"next":next})
+                } else {
+                    json!({"entries":entries})
+                }
             }
             Command::Read {
                 space,

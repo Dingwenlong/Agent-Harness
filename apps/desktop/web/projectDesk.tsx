@@ -17,6 +17,7 @@ import {useAppearance} from "./appearancePanel"
 import {PlanEvidence,ProjectPlanView} from "./projectPlanView"
 import {History,SessionRail,useProjectSessions} from "./projectSessions"
 import {Attempts,TaskActions,TaskGoal} from "./taskLifecycle"
+import {useListPage} from "./ListPage"
 import "./projectDesk.css"
 
 export type StudioEntry={page:Page;create?:boolean;board?:number;detail?:string;indexGoal?:string;assetId?:number;atomId?:number;space?:string;knowledgeIds?:number[];libraryId?:number;saved?:Extract<WorkExit,{status:"closed"}>}
@@ -64,11 +65,16 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
         <div className="ct-result-body"><pre className={task.mode==="coding"?"project-code":""}>{task.output}</pre></div>
       </div>}
       <TaskOutcomes task={task} changed={changed} reuse={reuse}/>
+      {task.invalidated?<p className="ct-ref-warning" role="alert">上游成果已撤回或引用失效。保留执行记录，不能继续验收通过或复用，请重新选择有效版本。</p>:
+        task.withdrawn?<p className="ct-ref-warning">本次验收已撤回，全部交付项停止复用。</p>:
+        task.state==="completed"&&task.outcome==="pending"&&!!task.hash&&<p className="ct-review-note">
+          执行已完成，等待你核对验收条件和证据。{(task.artifacts?.length??0)>1?"本次 "+task.artifacts!.length+" 项成果一并验收。":!task.filename?"本次验收对象为消息正文。":""}
+        </p>}
       {task.state==="completed"&&<div className="ct-decisions row">
-        <strong className={"project-outcome "+task.outcome}>{taskStatus(task)}</strong><span className="grow"/>
+        <strong className={"project-outcome "+(task.invalidated?"invalidated":task.outcome)}>{taskStatus(task)}</strong><span className="grow"/>
         {task.outcome==="pending"&&!!task.hash&&!task.paused&&<>
           <button className="outline" onClick={()=>review(false)}>不采用</button>
-          <button className="primary" onClick={()=>review(true)}><Check size={16}/>验收通过</button>
+          <button className="primary" disabled={task.invalidated} onClick={()=>review(true)}><Check size={16}/>验收通过</button>
         </>}
       </div>}
       <TaskActions key={task.id} task={task} changed={changed} run={run} resume={resume}/>
@@ -148,6 +154,7 @@ export function ProjectDesk({studio}:Props){
     if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight
   },[draftKey,draft.sent,last?.position,page])
   const change=(next:RequestDraft)=>{
+    if(draft.invalidated&&next.invalidated){fail("请先核对已失效的成果引用。");return}
     fail("")
     if(draft.ids!==next.ids||draft.model!==next.model||draft.sources!==next.sources)next={...next,ticket:undefined}
     sessions.change(id,next)
@@ -159,7 +166,7 @@ export function ProjectDesk({studio}:Props){
   const modal=!!sheet
   const go=(dest:typeof page)=>{
     navigate(dest);configure(undefined);show(undefined);fail("");tell("")
-    if(dest==="tasks"){filterBy("全部");byScope("all")}
+    if(dest==="tasks"&&page!=="detail"){filterBy("全部");byScope("all")}
   }
   const switchTo=async(space:string)=>{
     await sessions.start(space)
@@ -191,6 +198,38 @@ export function ProjectDesk({studio}:Props){
   async function existing(){
     if(await desktop.hasStudio())await loadBoard()
   }
+  // Poll only while this view has a live local task. Reads never dispatch.
+  // Do not let an old response replace a newer revision or a different task.
+  const running=tasks.some(t=>t.managed&&t.state==="running"&&!t.paused)
+  const watch=page==="detail"&&detail?.managed&&detail.state==="running"&&!detail.paused?detail:undefined
+  useEffect(()=>{
+    if(entry||busy||(!watch&&!running))return
+    let current=true
+    let timer:ReturnType<typeof setTimeout>
+    async function poll(){
+      try{
+        const update=watch?await api.detail(refOf(watch)):undefined
+        if(!current)return
+        if(update)inspect(prev=>prev&&prev.id===update.id&&prev.space===update.space&&prev.revision<=update.revision?update:prev)
+        if(update?.state==="running"&&!update.paused){
+          timer=setTimeout(poll,750)
+          return
+        }
+        const state=await api.list()
+        if(!current)return
+        setData(state)
+        if(!state.tasks.some(t=>t.managed&&t.state==="running"&&!t.paused)){
+          sessions.refresh()
+          return
+        }
+      }catch{
+        if(current)fail("无法读取任务进度，请刷新核对。")
+      }
+      if(current)timer=setTimeout(poll,750)
+    }
+    timer=setTimeout(poll,300)
+    return ()=>{current=false;clearTimeout(timer)}
+  },[entry,busy,running,watch?.space,watch?.id,watch?.revision])
   const find=()=>show("find")
   useEffect(()=>{void run(async()=>{await refresh();await existing()})},[])
   useEffect(()=>{if(notice){const timer=setTimeout(()=>tell(""),3500);return ()=>clearTimeout(timer)}},[notice])
@@ -235,7 +274,8 @@ export function ProjectDesk({studio}:Props){
     setPersonal(true)
     try{
       const result=await desktop.openWork(surface)
-      if(result.status==="setup")fail("需要先在设置中连接 ChatGPT 并确认套餐模型。草稿已保留。")
+      if(surface==="custom"&&result.status!=="closed")fail("请在 Windows 个人试用包中打开自定义模型。")
+      else if(result.status==="setup")fail("需要先在设置中连接 ChatGPT 并确认套餐模型。草稿已保留。")
       else if(result.status!=="closed")fail("无法打开 ChatGPT 任务，请回到当前窗口后重试。")
       else if(result.projectPlan)await resume(result.projectPlan)
       else if(result.asset!==undefined)enter({page:"library",saved:result})
@@ -267,10 +307,11 @@ export function ProjectDesk({studio}:Props){
     const goal=draft.goal||draft.sent||""
     const intent=knowledgeGoal(goal)?"report":inferGoal(goal,files,draft.model)
     const kind=intent==="code"?"review":intent==="review"||intent==="patch"?intent:"report"
+    if(draft.sources.length&&draft.sourceKind!==kind)throw Error("文件用途已变化，请移除旧选择并重新选取。")
+    if(draft.sources.length>=maxSources(kind))throw Error("本次附件已选齐，如需更换请先移除。")
     const sources=await api.select(id,kind,thread.id)
     if(!sources.length)return
     if(sources.length+draft.sources.length>maxSources(kind))throw Error("本次最多选择 "+maxSources(kind)+" 份文件。")
-    if(draft.sources.length&&draft.sourceKind!==kind)throw Error("文件用途已变化，请移除旧选择并重新选取。")
     change({...draft,sources:[...draft.sources,...sources],sourceKind:kind,ticket:undefined})
   })
   const toggle=(key:number)=>change({...draft,ids:draft.ids.includes(key)?draft.ids.filter(i=>i!==key):[...draft.ids,key]})
@@ -316,14 +357,15 @@ export function ProjectDesk({studio}:Props){
     if(boardId!=null&&id!==data?.home)return {note:"当前画布仅关联个人项目，请切换到个人项目或移除画布。"}
     if(d.ids.some(k=>!selected?.scene.nodes.some(n=>n.id===k)||!asset(k)||state?.mode_tasks?.some(t=>t.output===k)))
       return {note:"所选版本已变化或需要单独引用。请重新选择输入。"}
-    const repair=intent==="code"||d.model==="local"&&intent==="review"
+    const repair=intent==="code"
     const specific=intent==="report"&&/查重|重复分组|资料检查|检查重复|摘要技能|逐份摘要/.test(text)
-    const writing=!specific&&!repair&&(intent==="write"||d.model==="local"&&intent!=="patch")
+    const writing=!specific&&!repair&&intent==="write"
+    if((repair||writing)&&!/^(制作|排版|生成)?海报/.test(text))return {note:"模型生成请在个人项目新建 ChatGPT 协作任务，逐次核对发送内容。本机资料不会带入。"}
     const action:LocalAction=repair?"review":writing?names.length?"report":"checklist":intent==="brief"?"report":intent
     const executor:Executor=/^(制作|排版|生成)?海报/.test(text)?"poster":repair?"repair":writing?"write":
       action==="report"&&/查重|重复分组|资料检查|检查重复/.test(text)?"inspect":
       action==="report"&&/摘要技能|逐份摘要/.test(text)?"skill":
-      action==="patch"&&/验证|补测|兼容|用例|复验|修复|留空/.test(text)?"checked_patch":"tool"
+      "tool"
     if(d.sources.length&&d.sourceKind!==action)return {note:"文件授权用途与目标不一致，请按新用途重新选择。"}
     if(action==="patch"&&names.length!==2)return {note:"需要两个版本。请用加号依次添加原版和候选版。"}
     if(repair&&names.length!==1)return {note:"请用加号选择一份源码快照，并在项目规则中填写新旧行为用例。"}
@@ -331,6 +373,7 @@ export function ProjectDesk({studio}:Props){
     return {intent:action,executor,note:"仅使用当前项目获准的输入，执行前会展示验收条件。"}
   }
   async function dispatch(next:RequestDraft,space=id,boardId=canvas,source=snapshot){
+    if(next.invalidated)throw Error("请先核对已失效的成果引用。")
     if(boardId!=null&&(space!==data?.home||next.sources.length))throw Error("请核对画布所属项目和附件。")
     if(boardId==null&&next.ids.length)throw Error("请重新选择画布资料。")
     const text=next.sent!
@@ -450,14 +493,18 @@ export function ProjectDesk({studio}:Props){
     if(file)sessions.change(target.space,{...fresh(),sources:[file],sourceKind:target.action,
       goal:target.purpose==="revise"?"生成新版资料覆盖报告":target.action==="patch"?"对比两个版本":target.action==="review"?"检查源码":"核对资料并生成覆盖报告"})
   })
-  if(entry)return studio({space:id,...entry},leave,appearance,{state:data,open:openProject})
-  const pending=tasks.filter(t=>t.outcome==="pending"&&t.state==="completed").length+rows.filter(t=>t.pending).length
+
+  const pending=tasks.filter(t=>!t.invalidated&&t.outcome==="pending"&&t.state==="completed").length+rows.filter(t=>t.pending).length
   const spaces=data?.spaces.filter(s=>s.name.toLowerCase().includes(query.trim().toLowerCase()))??[]
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
   const pageTitle=settings?"设置":page==="library"?"资料空间":page==="home"?(draft.sent?"任务对话":"新建任务"):page==="tasks"?"任务中心":page==="plan"?"已保存的计划":"任务详情"
   const action=route(draft,canvas)
   const openSwitch=()=>{search("");show("switch")}
-  const composer=<>
+  const composer=draft.invalidated?<div className="ct-ref-warning" role="alert">
+    <b>草稿中的成果引用已失效</b>
+    <p>失效版本已停止引用。请确认移除后再选择有效版本。目标和其余有效附件会保留。</p>
+    <button className="outline" disabled={busy} onClick={()=>change({...draft,invalidated:false,ticket:undefined})}>确认移除失效引用</button>
+  </div>:<>
     <Composer key={draftKey} draft={draft} change={change} send={send} board={board} boards={boards}
     canvasAllowed={canvasAllowed} choose={chooseCanvas} initialize={()=>void run(async()=>{
       if(!canvasAllowed||draft.sources.length)throw Error("请在个人项目中移除本机附件后启用画布。")
@@ -479,20 +526,25 @@ export function ProjectDesk({studio}:Props){
     else if(hit.type==="library")enter({page:"knowledge",space:hit.scope,libraryId:hit.id})
     else if(hit.type==="asset")enter({page:"library",assetId:hit.id})
   }
+  const linked=(t:TaskRow)=>(t.boards??[]).flatMap(id=>boards.filter(b=>b.id===id).map(b=>b.name))
+  const locationOf=(t:TaskRow)=>[projectName(t.space),...linked(t),...(t.detached?["原画布不可用"]:[])].join(" · ")
   const items=[
-    ...tasks.map(t=>({scope:"p/"+t.space,status:taskStatus(t),mode:t.mode,created:t.created,element:
+    ...tasks.map(t=>({boards:t.boards??[],detached:!!t.detached,scope:"p/"+t.space,status:taskStatus(t),mode:t.mode,created:t.created,element:
       <button key={"p/"+t.space+"/"+t.id} className="ct-line project-row" onClick={()=>open(t)}>
         <span className="ct-glyph">{t.mode==="coding"?<CodeXml/>:<FileText/>}</span><span className="ct-cut">{titleOf(t)}</span>
-        <small className="ct-cut">{projectName(t.space)}</small><span className="grow"/>
-        <span className={"ct-status "+t.outcome}>{taskStatus(t)}</span><time>{time(t.created)}</time></button>})),
-    ...saved.map(p=>({scope:"p/"+p.space,status:p.blocked?"执行受阻":"待执行",mode:p.action==="patch"||p.action==="review"?"coding":"work",created:Infinity,element:
+        <small className="ct-cut" title={locationOf(t)}>{locationOf(t)}</small><span className="grow"/>
+        <span className={"ct-status "+(t.invalidated?"invalidated":t.outcome)}>{taskStatus(t)}</span><time>{time(t.created)}</time></button>})),
+    ...saved.map(p=>({boards:[] as number[],detached:false,scope:"p/"+p.space,status:p.blocked?"执行受阻":"待执行",mode:p.action==="patch"||p.action==="review"?"coding":"work",created:Infinity,element:
       <button key={"plan/"+p.id} className="ct-line project-row project-plan-row" onClick={()=>run(()=>resume(p.id))}>
         <span className="ct-glyph"><Sparkles/></span><span className="ct-cut">{p.title}</span>
         <small>个人项目 · {localLabels[p.action]}</small><span className="grow"/>{p.blocked?"执行受阻":"待执行"}<ChevronRight size={15}/></button>})),
-    ...rows.map(r=>({scope:"b/"+r.board,status:r.status,mode:r.mode,created:r.created,element:<Line key={"b/"+r.key} row={r} boards={boards} open={openRow}/>}))
+    ...rows.map(r=>({boards:[r.board],detached:false,scope:"p/"+data?.home,status:r.status,mode:r.mode,created:r.created,element:<Line key={"b/"+r.key} row={r} boards={boards} open={openRow}/>}))
   ]
   const filtered=items.filter(t=>(filter==="全部"||filter===t.status||filter===t.mode)&&
-    (scope==="all"||scope===t.scope||scope==="projects"&&t.scope.startsWith("p/"))).sort((a,b)=>b.created-a.created)
+    (scope==="all"||scope===t.scope||scope==="projects"&&!t.boards.length&&!t.detached||
+     scope==="detached"&&t.detached||t.boards.some(b=>scope==="b/"+b))).sort((a,b)=>b.created-a.created)
+  const taskPage=useListPage(filtered,scope+":"+filter)
+  if(entry)return studio({space:id,...entry},leave,appearance,{state:data,open:openProject})
   const latest=(snapshot?.assets??[]).filter((a,i,all)=>all.findIndex(s=>s.series===a.series)===i)
   return <DesktopFrame find={find} openFolder={()=>enter({page:"inbox",board:canvas})} blocked={busy||modal}>
     <div className="shell project-shell" inert={personal}>
@@ -515,14 +567,7 @@ export function ProjectDesk({studio}:Props){
       <main aria-label={pageTitle} className={settings?"show-settings":undefined}>
         {!sheet&&alert}
         {settings?<SettingsPage appearance={appearance} openTasks={openPersonal} back={()=>configure(undefined)} personal={settings==="personal"}
-          busy={busy} {...(snapshot?{
-            modelsReady:snapshot.modelsReady,models:snapshot.modelPack,modelBusy:!!working,
-            onModel:async(source:Parameters<typeof desktop.modelPack>[0])=>{
-              const next=await desktop.modelPack(source)
-              if(next)setSnapshot(next)
-              return !!next
-            }
-          }:{openStudio:()=>void run(async()=>{await loadBoard()})})}/>:
+          busy={busy}/>:
           !project?<div className="start"><Mark/>{!problem?"正在打开本机项目…":<button onClick={()=>location.reload()}>重新载入</button>}</div>:
           <div className="workspace" inert={busy&&page!=="plan"||modal}>
             {page==="home"&&(!draft.sent?<section className="ct-start">
@@ -535,21 +580,21 @@ export function ProjectDesk({studio}:Props){
                   <div className="session-context">{project.name}</div>
                   <History turns={thread.turns} more={!!thread.before} older={()=>void run(sessions.older)}
                     detail={key=>void run(async()=>delivered(await api.detail({space:id,id:key})))}/>
-                {lastTask?<TaskGoal key={draftKey+lastTask.id} task={lastTask} disabled={!!last?.linked||busy}
+                {lastTask?<TaskGoal key={draftKey+lastTask.id} task={lastTask} disabled={!!last?.linked||busy||draft.invalidated}
                   changed={taskChanged} fallback={(text,separate)=>send(text,true,separate)}/>:
-                  <GoalBubble key={draftKey} text={draft.sent} busy={busy} apply={last?.task||last?.restricted?undefined:text=>send(text,true)}/>}
+                  <GoalBubble key={draftKey} text={draft.sent} busy={busy} apply={last?.task||last?.restricted||draft.invalidated?undefined:text=>send(text,true)}/>}
 
                 <div className="row ct-sender"><Mark/><b>Centaurus</b></div>
                 {last?.task?<button className="ct-minor" onClick={()=>void run(async()=>delivered(await api.detail({space:id,id:last.task!})))}>
                   查看任务{lastTask?" · "+taskStatus(lastTask):""}<ChevronRight size={14}/></button>:
                   <p>{last?.restricted?last.response:canvas==null&&action.intent&&!busy?"目标已保存，继续执行前会再次确认。":action.note}</p>}
                 <div className="row">
-                  {!last?.task&&!last?.restricted&&action.remote&&<>
+                  {!last?.task&&!last?.restricted&&!draft.invalidated&&action.remote&&<>
                     <button className="outline" onClick={()=>openPersonal("work")}>打开 ChatGPT</button>
                     <button className="outline" onClick={()=>openPersonal("project")}>ChatGPT 规划</button>
                   </>}
-                  {!last?.task&&!last?.restricted&&action.intent&&!busy&&<button className="outline" onClick={()=>run(()=>dispatch(draft))}>继续执行</button>}
-                  {!last?.task&&!last?.restricted&&action.knowledge&&!busy&&<button className="outline" onClick={files.length?()=>run(()=>dispatch(draft)):add}>
+                  {!last?.task&&!last?.restricted&&!draft.invalidated&&action.intent&&!busy&&<button className="outline" onClick={()=>run(()=>dispatch(draft))}>继续执行</button>}
+                  {!last?.task&&!last?.restricted&&!draft.invalidated&&action.knowledge&&!busy&&<button className="outline" onClick={files.length?()=>run(()=>dispatch(draft)):add}>
                     {files.length?"前往知识库提炼":"添加提炼资料"}</button>}
                   {draft.sources.length===2&&draft.sourceKind==="patch"&&<button onClick={()=>change({...draft,ticket:undefined,sources:[...draft.sources].reverse()})}><ArrowUpDown size={14}/>交换顺序</button>}
                   {problem&&draft.model==="chatgpt"&&<button onClick={()=>configure("personal")}>连接或配置模型</button>}
@@ -566,6 +611,7 @@ export function ProjectDesk({studio}:Props){
               <div className="filters">
                 <select aria-label="任务归属" value={scope} onChange={e=>byScope(e.target.value)}>
                   <option value="all">全部任务</option><option value="projects">未关联画布</option>
+                  {(items.some(t=>t.detached)||scope==="detached")&&<option value="detached">原画布不可用</option>}
                   {data?.spaces.map(s=><option key={s.id} value={"p/"+s.id}>项目 · {s.name}</option>)}
                   {boards.map(b=><option key={b.id} value={"b/"+b.id}>画布 · {b.name}</option>)}
                 </select>
@@ -575,7 +621,8 @@ export function ProjectDesk({studio}:Props){
                     <option key={f} value={f}>{f==="work"?"Work":f==="coding"?"Coding":f==="全部"?"全部状态":f}</option>)}
                 </select>
               </div>
-              {filtered.map(i=>i.element)}
+              {taskPage.controls}
+              {taskPage.visible.map(i=>i.element)}
               {!filtered.length&&<div className="project-empty"><ClipboardCheck size={20}/>暂无符合条件的任务</div>}
             </div></section>}
             {page==="plan"&&currentPlan&&<ProjectPlanView key={currentPlan.id} plan={currentPlan} busy={busy}

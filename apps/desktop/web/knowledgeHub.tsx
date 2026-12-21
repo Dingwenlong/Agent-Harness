@@ -81,7 +81,7 @@ export function KnowledgeHub(p:Props){
   })
   const extract=()=>run(async()=>{
     extracting.current=true
-    report("正在准备本机模型…")
+    report("正在核对原文…")
     try{
       const r=await api.extract(scope,ids)
       setItems(await api.list(scope))
@@ -108,7 +108,6 @@ export function KnowledgeHub(p:Props){
       tell("已"+({approve:"确认",reject:"忽略",retire:"停用"})[decision]+" "+ids.length+" 条知识")
     })
   }
-  const ready=state.modelsReady
   return <section className="k-page kh-page">
     <div className="kh-wrap">
       <div className="row kh-head">
@@ -125,7 +124,7 @@ export function KnowledgeHub(p:Props){
       <div className="kh-intake">
         <div className="row kh-actions">
           <i><Sparkles size={20}/></i>
-          <div className="grow"><h3>让 AI 从文件中提炼知识</h3>
+          <div className="grow"><h3>从本机原文摘录知识</h3>
             <p className="k-desc">支持 TXT、Markdown、Word、Excel、CSV 和文字版 PDF</p>
           </div>
           <button className="outline" disabled={busy||!sources.length} onClick={()=>pick(!picker)}>
@@ -147,11 +146,9 @@ export function KnowledgeHub(p:Props){
         <div className="row kh-actions kh-note">
           <LockKeyhole size={14}/><span className="grow">{progress||"仅在本机处理。确认后"+(scope==="personal"?"各项目都可引用。":"仅「"+label+"」可引用。")}</span>
           {progress?<button className="outline" onClick={()=>{report("正在停止…");void api.cancel()}}>停止提炼</button>:
-            !ready?<button className="link" disabled={busy} onClick={p.settings}>启用本机模型</button>:
             !!ids.length&&<button className="primary" disabled={busy||picked.length!==ids.length} onClick={extract}>
               <Sparkles size={15}/>开始提炼</button>}
         </div>
-        {!!ids.length&&!ready&&<p className="k-warning">文件已保存在本机。请在设置中启用或导入模型包，再返回这里开始提炼。</p>}
         {busy&&!progress&&<p role="status">正在处理…</p>}
       </div>
       {message&&<p className="kh-receipt" role="status">{message}</p>}
@@ -169,7 +166,7 @@ export function KnowledgeHub(p:Props){
           <button disabled={busy} className="primary" onClick={()=>review(selected,"approve")}><Check size={14}/>确认所选（{selected.length}）</button></>}
       </div>}
       {!shown.length&&<div className="kh-empty">
-        {!items.length&&!query?<><h3>从一份资料开始</h3><p>选择文件后，AI 会逐条整理知识点并附上原文。你可以修改、忽略或批量确认。</p></>:
+        {!items.length&&!query?<><h3>从一份资料开始</h3><p>选择文件后，按段落和表格摘录原文，保留出处。你可以修改、忽略或批量确认。</p></>:
           <p>当前筛选下没有知识。</p>}
       </div>}
       {shown.map(a=>{
@@ -195,7 +192,7 @@ export function KnowledgeHub(p:Props){
             <blockquote>{a.quote}</blockquote></details>
           <div className="row k-footer">
             {original&&<button className="link" onClick={()=>p.open(original)}>查看来源</button>}
-            <small>{a.generator==="local"?"本机 AI":"手动整理"}</small>
+            <small>{a.generator==="local"?"本机处理":"手动整理"}</small>
             <span className="grow"/>
             {stale&&latest&&<button className="outline" disabled={busy} onClick={e=>{
               choose([latest.id]);e.currentTarget.closest("section")?.scrollTo({top:0})

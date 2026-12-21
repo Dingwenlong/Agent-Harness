@@ -42,6 +42,12 @@ fn unavailable() -> Error {
 fn launcher() -> Result<Command> {
     let exe = std::env::current_exe().map_err(|_| unavailable())?;
     let bin = exe.parent().ok_or_else(unavailable)?;
+    #[cfg(test)]
+    let bin = if bin.ends_with("deps") {
+        bin.parent().ok_or_else(unavailable)?
+    } else {
+        bin
+    };
     let (engine, dist) = if bin.ends_with("resources") {
         (
             bin.parent().ok_or_else(unavailable)?.join("Centaurus.exe"),
@@ -140,6 +146,7 @@ pub(crate) fn project_cases(
     base: &str,
     candidate: &str,
     cases: &[Value],
+    stop: &AtomicBool,
 ) -> Result<Value> {
     let before = json!([{"path":name,"text":base}]);
     let after = json!([{"path":name,"text":candidate}]);
@@ -149,27 +156,47 @@ pub(crate) fn project_cases(
         .collect::<Vec<_>>();
     let binding = digest(&(PROBE_PROFILE, &before, &after, &probes));
     let payload = json!({"binding":binding,"before":before,"after":after,"cases":probes});
-    let response = invoke(payload.to_string().into_bytes(), &AtomicBool::new(false))?;
+    let response = invoke(payload.to_string().into_bytes(), stop)?;
     if response["binding"] != binding {
         return Err(unavailable());
     }
     let mut evidence = vec![];
+    let mut failed = vec![];
     for side in ["before", "after"] {
         let result = &response[side];
         if observation(&result["status"], true)? != "ok" {
-            return Err(Error::Invalid);
+            if side == "before" {
+                return Err(Error::Invalid);
+            }
+            return Ok(json!({"binding":binding,"failed":"候选未通过隔离编译或执行检查"}));
         }
         let values = result["values"]
             .as_array()
             .filter(|v| v.len() == cases.len())
             .ok_or_else(unavailable)?;
-        for (case, v) in cases.iter().zip(values) {
+        for (i, (case, v)) in cases.iter().zip(values).enumerate() {
             let actual = observation(v, false)?;
             if (side == "after" || case["keep"] == true) && actual != case["expected"].to_string() {
-                return Err(Error::Invalid);
+                if side == "before" {
+                    return Err(Error::Invalid);
+                }
+                failed.push(format!(
+                    "第 {} 例（{}）",
+                    i + 1,
+                    if case["keep"] == true {
+                        "旧版兼容"
+                    } else {
+                        "新行为"
+                    }
+                ));
             }
             evidence.push(json!({"side":side,"actual":actual}));
         }
+    }
+    if !failed.is_empty() {
+        return Ok(
+            json!({"binding":binding,"failed":format!("{}结果不符合预期",failed.join("、"))}),
+        );
     }
     Ok(json!({"binding":binding,"verified":cases.len(),"observations":evidence}))
 }

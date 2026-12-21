@@ -4,7 +4,22 @@
 
 **第一项可交付结果**　个人用户在桌面连接自己的 ChatGPT，选择该注册可用的模型，主动发送一条获准的前台纯文本请求，看到完整答案和用量状态，重启后能安全续期、切换和断开。仅完成浏览器登录不能通过这项验收。
 
-[P0-A/B 精确契约](p0-ab/README.md)已覆盖个人库、受保护索引、[ChatGPT 套餐授权](p0-ab/chatgpt.md)和选模。[离线记录](p0-ab/verification.md)与真实渠道验收分列。[Windows 个人试用包](p0-ab/preview.md)已接入授权与选模。[P0-C 试用包](p0-c/preview.md)记录单次 Work 文本请求的实测范围，以及规划后在 Studio 手选资料的限制。本页记录完整候选设计，沿用 [Phase 1 身份](../phase-1/identity.md)、[服务商授权](../phase-1/provider-auth.md)、[Gateway](../phase-1/gateway.md)、[控制面](../phase-1/execution.md)和[存储](../phase-1/storage.md)。既有个人离线入口保持独立。ChatGPT 先行，OpenAI 项目 Key、Google Gemini Key 和兼容服务按各自契约后续接入。用户可以一直不配置云模型。
+[P0-A/B 精确契约](p0-ab/README.md)已覆盖个人库、受保护索引、[ChatGPT 套餐授权](p0-ab/chatgpt.md)和选模。[离线记录](p0-ab/verification.md)与真实渠道验收分列。[Windows 个人试用包](p0-ab/preview.md)已接入授权与选模。[P0-C 试用包](p0-c/preview.md)记录单次 Work 文本请求的实测范围，以及规划后在 Studio 手选资料的限制。本页记录完整候选设计，沿用 [Phase 1 身份](../phase-1/identity.md)、[服务商授权](../phase-1/provider-auth.md)、[Gateway](../phase-1/gateway.md)、[控制面](../phase-1/execution.md)和[存储](../phase-1/storage.md)。既有个人离线入口保持独立。当前可用范围见下表。用户可以一直不配置云模型。
+
+## preview.18 个人版可用范围
+
+「个人」指账号所属的工作区。设置页直接显示服务名称和凭据管理入口。下列范围优先于后文的早期放行计划。
+
+| 设置入口 | 认证与计费 | 调用范围 |
+| --- | --- | --- |
+| 管理 ChatGPT | ChatGPT 授权和套餐额度 | 普通文本与原有规划保留原选模。新建协作任务检查同一注册目录，按步骤使用 Astra 和 Sol |
+| 管理自定义模型 → Claude | 独立 API Key | [Messages](https://platform.claude.com/docs/en/api/messages/create)，仅单次文本 |
+| 管理自定义模型 → Gemini | 独立 API Key | [Google 兼容接口](https://ai.google.dev/gemini-api/docs/openai)，仅单次文本 |
+| 管理自定义模型 → DeepSeek | 独立 API Key | [Chat Completions](https://api-docs.deepseek.com/)，仅单次文本 |
+
+- 仅限打包的 Windows 个人预览版。按厂商保存一组模型 ID 和加密密钥。密钥只能用于对应官方地址，拒绝重定向。禁止跨厂商复用、自动重发、套餐转 API 或代替失效的本机执行器。
+- 自定义模型使用独立视图。主页面只能打开该视图，无法读取密钥或提交正文。保存、删除需确认，保存不发请求。发送须重新核对权限、配置及预览，单次输入上限 16 KiB，超时 120 秒。主动复制粘贴的文字会按确认内容发送。
+- 协作任务由 Rust 核对任务身份、前序回执、角色、材料和验收项。每次提交都需要新的发送确认。前台中断或变更权限后停止推进。仅经本机核验和逐项复核通过的最终候选可由用户采纳。单次 API 文本不进入这条协作链。
 
 ## 1 产品范围与放行顺序
 

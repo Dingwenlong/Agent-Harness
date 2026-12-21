@@ -8,7 +8,7 @@ export type OutcomeEntry = OutcomeKey & {
   task:string; attempt:number; revision:number|null; run:string|null; proof?:string
   kind:"file"|"message"; filename:string; privacy:"local_only"; goal:string
   status:"pending"|"accepted"|"rejected"|"withdrawn"|"superseded"
-  complete:boolean; usable:boolean
+  complete:boolean; usable:boolean; invalidated?:boolean
 }
 export type OutcomeDetail = OutcomeEntry & {
   output:string; evidence:string; criterion:string; sources:{name:string;hash:string}[]

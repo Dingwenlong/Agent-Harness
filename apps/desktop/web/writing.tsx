@@ -110,7 +110,7 @@ export function ModelDialog({
   function warning() {
     if (coding && source.problem) return source.problem
     if (probes.problem) return probes.problem
-    if (!available) return "尚未安装本机模型。可以核对源码与需求，安装模型后才能启动任务。"
+    if (!available) return "本机模型已停用，可核对历史任务。ChatGPT 协作需单独新建。"
     if (!coding && selected.some((a) => !a.mime.startsWith("text/") && a.mime !== "application/json"))
       return "本机写作只读取文本。请先取消选中的图片或 PDF。"
     if (ids.length > 8 || selected.length > 8)
@@ -161,11 +161,11 @@ export function ModelDialog({
         </div>
         <div className="ai-roles">
           <span>
-            {coding && !project ? "定位与独立审查" : "规划与审查"}<b>Qwen2.5 · 1.5B</b>
+            {coding && !project ? "定位与独立审查" : "规划与审查"}<b>本机规划已停用</b>
           </span>
           <ArrowRight size={15} />
           <span>
-            {coding ? "修改、建议用例与返工" : "写稿、自检与返工"}<b>Qwen2.5 · 0.5B</b>
+            {coding ? "修改、建议用例与返工" : "写稿、自检与返工"}<b>本机执行已停用</b>
           </span>
           <div className="grow" />
           <Cpu size={16} />
@@ -351,8 +351,8 @@ export function RunDetails({ run: r, files = [] }: { run: ChiefRun; files?: Asse
           <p>正文上限 {r.task.max_chars} 字 · 本机调用上限 {budgetFor(r.task.retries)} 次</p>
         </>}
         <p>
-          {r.coding && !r.targets?.length ? "定位 / 独立审查" : "规划 / 审查"} · {p.high || "Qwen2.5-1.5B"}　
-          {r.coding ? "修改 / 建议用例" : "写稿 / 自检"} · {p.low || "Qwen2.5-0.5B"}
+          {r.coding && !r.targets?.length ? "定位 / 独立审查" : "规划 / 审查"} · {p.high || "历史规划模型"}　
+          {r.coding ? "修改 / 建议用例" : "写稿 / 自检"} · {p.low || "历史执行模型"}
         </p>
         <p>
           最多返工 {r.task.retries} 次

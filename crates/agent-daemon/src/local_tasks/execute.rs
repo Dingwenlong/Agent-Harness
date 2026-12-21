@@ -187,6 +187,9 @@ pub(super) fn planned_criterion(d: &Draft, plan: Option<&ToolPlan>) -> Result<St
             if d.sources.iter().any(|s| s.text.lines().count() > 100_000) {
                 return Err(LIMIT);
             }
+            if d.executor.as_deref() == Some("checked_patch") {
+                return Ok("以第一份为原版、第二份为候选版，生成差异补丁，在隔离环境编译并运行项目配置的兼容与新行为用例。全部通过才交付，不写回原件。".into());
+            }
             Ok("以第一份为原版、第二份为候选版，生成统一差异补丁，标明增删行数。不运行测试，不写回原件。".into())
         }
         _ => Err(INPUT),

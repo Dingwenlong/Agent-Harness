@@ -207,7 +207,7 @@ export function FolderTile({controller, node, selected, board, onDown, assetIds}
             title="选中资料后建立关联，不会把文件夹内容加入任务" onClick={changeLinks}>
             <Link2 size={14}/>{assetIds.length ? "关联所选" : card.links.length ? "解除关联" : "关联资料"}
           </button>
-          <button onClick={open} title="导入资料、加入画布、发起任务或让 AI 提炼知识">查看全部</button>
+          <button onClick={open} title="导入资料、加入画布、发起任务或从原文摘录知识">查看全部</button>
         </div>
       </>}
     </> : <div className="folder-paused" onPointerDown={e=>e.stopPropagation()}>

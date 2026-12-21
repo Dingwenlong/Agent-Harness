@@ -166,7 +166,7 @@ export function FolderFiles({folder: s, onImport, affected}: Pick<Props, "onImpo
       <button className="outline" disabled={busy || !picks.length || s.changed}
         onClick={() => copy("task")}>发起任务</button>
       <button className="primary" disabled={busy || !picks.length || s.changed}
-        onClick={() => copy("knowledge")}><Sparkles size={15}/>AI 提炼知识</button>
+        onClick={() => copy("knowledge")}><Sparkles size={15}/>摘录知识</button>
     </div>}
     {error && <p role="alert" className="transfer-error">{error}</p>}
     {note && <p className="transfer-note" role="status">{note}</p>}

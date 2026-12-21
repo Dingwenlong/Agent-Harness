@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from "electron"
 
 const option=(name:string)=>process.argv.slice().reverse().find(v=>v.startsWith("--centaurus-"+name+"="))?.split("=")[1]
 const mode=option("surface")
-if(mode!=="work"&&mode!=="history"&&mode!=="project")throw Error("Invalid task surface")
+if(mode!=="work"&&mode!=="history"&&mode!=="project"&&mode!=="custom")throw Error("Invalid task surface")
 window.addEventListener("DOMContentLoaded",()=>{
   const theme=option("theme"),size=option("reading")
   if(theme==="light"||theme==="dark")document.documentElement.dataset.theme=theme

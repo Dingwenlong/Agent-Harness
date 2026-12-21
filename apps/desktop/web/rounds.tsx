@@ -56,7 +56,7 @@ function RoundEditor({ source, state, busy, suggestion, message, start }: Props)
   const badLimit = !Number.isInteger(max) || max < 1 || max > 300
   const actual = badGoal ? max : effectiveLimit(goal,max)
   const tooLong = !badLimit && required.some(w => length(w) > actual)
-  const problem = !state.modelsReady || state.modelPack?.blocked ? "请先在「设置 → 模型选择」启用或导入本机模型包。"
+  const problem = !state.modelsReady || state.modelPack?.blocked ? "本机模型已停用。可另建 ChatGPT 协作任务，原资料不会发送。"
     : !board || board.revision !== revision ? "画布已变化，请收起后重新核对。"
     : state.runs.some(isActive) ? "已有本机任务运行中，请在它结束后启动。"
     : badGoal ? "请填写 1 至 200 字的目标，去掉隐藏的控制字符。"

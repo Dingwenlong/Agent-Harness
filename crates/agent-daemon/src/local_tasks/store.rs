@@ -11,6 +11,7 @@ mod plans;
 mod projections;
 mod record;
 mod transition;
+mod workers;
 pub(super) use lifecycle::Control;
 const LIFECYCLE: &str = include_str!("store/lifecycle.sql");
 const UNIFIED: &str = concat!(
@@ -163,6 +164,7 @@ pub(super) struct Store {
     owner: String,
     loop_ref: Option<String>,
     active: Option<plans::Run>,
+    workers: workers::Pool,
 }
 
 impl Store {
@@ -287,11 +289,13 @@ impl Store {
             owner: owner.to_owned(),
             loop_ref: None,
             active: None,
+            workers: workers::Pool::default(),
         })
     }
 
     // A connection without the live one-shot grant can inspect a plan, never resume it.
-    fn project_progress(&self, row: &mut Value) {
+    fn project_progress(&self, row: &mut Value, active: &[String]) {
+        workers::Pool::project_at(&self.db, &self.owner, row, active);
         if row["planTask"] == 1
             && row["state"] == "running"
             && !self.active.as_ref().is_some_and(|run| {
@@ -306,6 +310,20 @@ impl Store {
     }
 
     pub(super) fn list(&self) -> Result<Value> {
+        self.list_page(None, false)
+    }
+    pub(super) fn list_page(
+        &self,
+        after: Option<(i64, String, String)>,
+        paged: bool,
+    ) -> Result<Value> {
+        if after
+            .as_ref()
+            .is_some_and(|(time, task, space)| *time < 0 || !valid_id(task) || !valid_id(space))
+        {
+            return Err(INVALID);
+        }
+        let active = self.workers.live_keys();
         let db = self.db.unchecked_transaction().map_err(db_error)?;
         let home = home(&db, &self.owner)?;
         let rows = |sql: &str| -> Result<Vec<Value>> {
@@ -324,19 +342,50 @@ impl Store {
             "SELECT json_object('id',space_id,'name',name,'session',session_id,'revision',revision)
             FROM local_spaces JOIN visible_sessions USING(owner_id,space_id,session_id) WHERE owner_id=?1 AND first_session=1 ORDER BY name,space_id",
         )?;
-        let mut tasks=rows("SELECT summary FROM project_status WHERE owner_id=?1 AND parent_task_id IS NULL ORDER BY created_at_ms DESC,task_id")?;
-        // The goal and status are derived data too. Never expose them when an
-        // original or inherited source can no longer be read.
-        tasks.retain(|row| {
-            matches!((row["space"].as_str(), row["id"].as_str()),
-                (Some(space), Some(id)) if outcomes::readable(&db, &self.owner, space, id).is_ok())
-        });
-        for row in &mut tasks {
-            self.project_progress(row)
+        let mut tasks = Vec::new();
+        let mut next = Value::Null;
+        {
+            // Seek by the complete key. Only a visible row can advance the public cursor.
+            let mut stmt=db.prepare("SELECT summary,space_id,task_id FROM project_status
+                WHERE owner_id=?1 AND parent_task_id IS NULL AND
+                (?2 IS NULL OR created_at_ms<?2 OR (created_at_ms=?2 AND (task_id,space_id)>(?3,?4)))
+                ORDER BY created_at_ms DESC,task_id,space_id").map_err(db_error)?;
+            let mut matches = stmt
+                .query(params![
+                    self.owner,
+                    after.as_ref().map(|x| x.0),
+                    after.as_ref().map(|x| &x.1),
+                    after.as_ref().map(|x| &x.2)
+                ])
+                .map_err(db_error)?;
+            while let Some(raw) = matches.next().map_err(db_error)? {
+                let space: String = raw.get(1).map_err(db_error)?;
+                let task: String = raw.get(2).map_err(db_error)?;
+                let mut row: Value =
+                    serde_json::from_str(&raw.get::<_, String>(0).map_err(db_error)?)
+                        .map_err(|_| DENIED)?;
+                // Visibility includes inherited source rights. Lost approval alone
+                // leaves a legible history, but prevents acceptance and reuse.
+                if outcomes::annotate(&db, &self.owner, &space, &task, &mut row).is_err() {
+                    continue;
+                }
+                if paged && tasks.len() == 32 {
+                    let last: &Value = tasks.last().ok_or(DENIED)?;
+                    next = json!([last["created"], last["id"], last["space"]]);
+                    break;
+                }
+                self.project_progress(&mut row, &active);
+                tasks.push(row)
+            }
         }
+        projections::list_boards(&db, &self.owner, &mut tasks)?;
         let plans = plans::list(&db, &self.owner, &home)?;
         db.commit().map_err(db_error)?;
-        Ok(json!({"home":home,"spaces":spaces,"tasks":tasks,"plans":plans}))
+        let mut result = json!({"home":home,"spaces":spaces,"tasks":tasks,"plans":plans});
+        if paged {
+            result["next"] = next;
+        }
+        Ok(result)
     }
 
     pub(super) fn create_space(&mut self, id: &str, name: &str) -> Result<Value> {
