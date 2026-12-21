@@ -12,10 +12,11 @@ export type Asset = {
   favorite: 0 | 1
   excerpt: string | null
   created: number
+  space?: string | null
 }
 export type NodeRef = { id: number; x: number; y: number; group?: number }
 export type Scene = { nodes: NodeRef[]; x: number; y: number; zoom: number }
-export type Board = { id: number; name: string; scene: Scene; revision: number; default_task_mode: TaskMode }
+export type Board = { id: number; name: string; scene: Scene; revision: number; default_task_mode: TaskMode; space?: string | null }
 export type Kind = "brief" | "poster" | "inspect" | "todo"
 export type AtomKind = "term" | "metric" | "rule" | "process" | "faq" | "action" | "capability"
 export type AtomDraft = {
@@ -212,11 +213,11 @@ export type Command =
   | { op: "chief_cancel"; key: string }
   | { op: "propose"; board: number; draft: AtomDraft }
   | { op: "review_atom"; board: number; id: number; decision: "approve" | "reject" | "retire" }
-  | { op: "board"; name: string }
+  | { op: "board"; name: string; space?: string }
   | { op: "rename"; board: number; name: string }
   | { op: "save"; board: number; revision: number; scene: Scene }
   | { op: "favorite"; id: number; value: boolean }
-  | { op: "note"; name: string; text: string; previous?: number }
+  | { op: "note"; name: string; text: string; previous?: number; space?: string }
   | {
       op: "run"
       key: string
@@ -331,7 +332,7 @@ export type Desktop = {
   command: (cmd: Command) => Promise<Snapshot>
   read: (id: number) => Promise<string>
   find: (query: string) => Promise<number[]>
-  importFiles: (previous?: number) => Promise<null | { ids: number[]; snapshot: Snapshot }>
+  importFiles: (previous?: number, space?: string) => Promise<null | { ids: number[]; snapshot: Snapshot }>
   exportFile: (id: number) => Promise<boolean>
 }
 declare global {

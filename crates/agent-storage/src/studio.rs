@@ -16,6 +16,15 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::Path;
 
+pub(super) const SPACES_SQL: &str = "CREATE TABLE IF NOT EXISTS board_spaces(
+                board INTEGER PRIMARY KEY REFERENCES boards(id) ON DELETE CASCADE,
+                space_id TEXT NOT NULL CHECK(length(space_id)=32)
+            ) STRICT;
+            CREATE TABLE IF NOT EXISTS asset_spaces(
+                asset INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+                space_id TEXT NOT NULL CHECK(length(space_id)=32)
+            ) STRICT;";
+
 const SCHEMA: &str = include_str!("../migrations/studio-001.sql");
 pub struct Studio(Connection);
 
@@ -23,6 +32,58 @@ fn valid_name(s: &str) -> bool {
     !s.trim().is_empty()
         && s.chars().count() <= 180
         && !s.chars().any(|c| c.is_control() || c == '/' || c == '\\')
+}
+
+fn valid_space(space: &Option<String>) -> bool {
+    match space {
+        None => true,
+        Some(s) => s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+    }
+}
+
+pub(super) fn board_space(c: &Connection, board: i64) -> Result<Option<String>> {
+    c.query_row(
+        "SELECT space_id FROM board_spaces WHERE board=?",
+        [board],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(db)
+}
+
+fn asset_space(c: &Connection, asset: i64) -> Result<Option<String>> {
+    c.query_row(
+        "SELECT space_id FROM asset_spaces WHERE asset=?",
+        [asset],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(db)
+}
+
+pub(super) fn tag_asset(
+    c: &Connection,
+    asset: i64,
+    previous: Option<i64>,
+    space: Option<String>,
+) -> Result<()> {
+    let target = if let Some(prev) = previous {
+        let existing = asset_space(c, prev)?;
+        if space.is_some() && space != existing {
+            return Err(Error::Denied);
+        }
+        existing
+    } else {
+        space
+    };
+    if let Some(s) = target {
+        c.execute(
+            "INSERT INTO asset_spaces(asset,space_id) VALUES(?,?)",
+            params![asset, s],
+        )
+        .map_err(db)?;
+    }
+    Ok(())
 }
 
 fn validate_import(mime: &str, bytes: &[u8]) -> bool {
@@ -126,6 +187,7 @@ fn save(c: &Connection, id: i64, rev: i64, scene: &Scene) -> Result<()> {
     {
         return Err(Error::Invalid);
     }
+    let owner_space = board_space(c, id)?;
     for n in &scene.nodes {
         if !seen.insert(n.id)
             || n.group == Some(0)
@@ -138,6 +200,7 @@ fn save(c: &Connection, id: i64, rev: i64, scene: &Scene) -> Result<()> {
                     |r| r.get::<_, bool>(0),
                 )
                 .map_err(db)?
+            || asset_space(c, n.id)? != owner_space
         {
             return Err(Error::Invalid);
         }
@@ -162,11 +225,12 @@ fn list(c: &Connection, sql: &str) -> Result<Vec<Value>> {
 }
 
 const ASSETS_SQL: &str = "SELECT json_patch(json_object('id',id,'series',series,'version',version,'name',name,'mime',mime,
-        'size',length(bytes),'hash',hash,'favorite',favorite,'origin',origin,'created',created,'excerpt',substr(body,1,160)),
+        'size',length(bytes),'hash',hash,'favorite',favorite,'origin',origin,'created',created,'excerpt',substr(body,1,160),
+        'space',(SELECT space_id FROM asset_spaces WHERE asset=assets.id)),
         coalesce((SELECT json_object('original_hash',original_hash,'folder_key',folder_key)
           FROM document_sources WHERE asset=assets.id),'{}'))
         FROM assets";
-const BOARDS_SQL: &str = "SELECT json_object('id',id,'name',name,'revision',revision,'default_task_mode',default_task_mode,'scene',json(scene)) FROM boards";
+const BOARDS_SQL: &str = "SELECT json_object('id',id,'name',name,'revision',revision,'default_task_mode',default_task_mode,'space',(SELECT space_id FROM board_spaces WHERE board=boards.id),'scene',json(scene)) FROM boards";
 const JOBS_SQL: &str = "SELECT json_object('id',id,'board',board,'kind',kind,'title',title,'inputs',json(inputs),'output',output,
         'atoms',(SELECT json_group_array(atom ORDER BY ordinal) FROM job_knowledge WHERE job=jobs.id),
         'plugin',json((SELECT binding FROM job_plugins WHERE job=jobs.id)),
@@ -247,6 +311,7 @@ impl Studio {
         portable::install(&tx)?;
         documents::install(&tx)?;
         library::install(&tx)?;
+        tx.execute_batch(SPACES_SQL).map_err(db)?;
         tx.commit().map_err(db)?;
         Ok(Self(c))
     }
@@ -350,13 +415,21 @@ impl Studio {
                     .map_err(db)?;
                 return Ok(json!({"ids":ids}));
             }
-            Command::Board { name } if valid_name(&name) => {
+            Command::Board { name, space } if valid_name(&name) && valid_space(&space) => {
                 tx.execute(
                     "INSERT INTO boards(name,scene) VALUES(?,?)",
                     params![name, json!(Scene::default()).to_string()],
                 )
                 .map_err(db)?;
-                id = Some(tx.last_insert_rowid());
+                let board_id = tx.last_insert_rowid();
+                if let Some(s) = space {
+                    tx.execute(
+                        "INSERT INTO board_spaces(board,space_id) VALUES(?,?)",
+                        params![board_id, s],
+                    )
+                    .map_err(db)?;
+                }
+                id = Some(board_id);
             }
             Command::Rename { board, name } if valid_name(&name) => {
                 if tx
@@ -398,34 +471,41 @@ impl Studio {
                 original,
                 previous,
                 folder_key,
-            } => {
+                space,
+            } if valid_space(&space) => {
                 let bytes = STANDARD.decode(data).map_err(|_| Error::Invalid)?;
-                id = Some(documents::import(
+                let asset = documents::import(
                     &tx,
                     Product { name, mime, bytes },
                     original,
                     previous,
                     folder_key,
-                )?);
+                )?;
+                tag_asset(&tx, asset, previous, space)?;
+                id = Some(asset);
             }
             Command::Import {
                 name,
                 mime,
                 data,
                 previous,
-            } => {
+                space,
+            } if valid_space(&space) => {
                 let bytes = STANDARD.decode(data).map_err(|_| Error::Invalid)?;
                 if !validate_import(&mime, &bytes) {
                     return Err(Error::Invalid);
                 }
-                id = Some(put(&tx, Product { name, mime, bytes }, "import", previous)?);
+                let asset = put(&tx, Product { name, mime, bytes }, "import", previous)?;
+                tag_asset(&tx, asset, previous, space)?;
+                id = Some(asset);
             }
             Command::Note {
                 name,
                 text,
                 previous,
-            } if !text.trim().is_empty() && text.len() <= 1_048_576 => {
-                id = Some(put(
+                space,
+            } if !text.trim().is_empty() && text.len() <= 1_048_576 && valid_space(&space) => {
+                let asset = put(
                     &tx,
                     Product {
                         name,
@@ -434,7 +514,9 @@ impl Studio {
                     },
                     "note",
                     previous,
-                )?);
+                )?;
+                tag_asset(&tx, asset, previous, space)?;
+                id = Some(asset);
             }
             Command::Propose { board, draft } => {
                 id = Some(knowledge::propose(&tx, board, draft)?);
@@ -575,6 +657,7 @@ impl Studio {
                             "output",
                             None,
                         )?;
+                        tag_asset(&tx, out, None, board_space(&tx, board)?)?;
                         if scene.nodes.len() < 250 {
                             let x = scene.nodes.iter().map(|n| n.x).fold(0., f64::max) + 360.;
                             let y = scene

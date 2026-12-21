@@ -1,9 +1,13 @@
 .desktop .shell nav .boards > *{flex-shrink:0}
 .desktop .shell nav .boards .nav-label button{width:28px;height:28px;justify-content:center;padding:0}
-.desktop .shell nav .session-tree{padding-bottom:10px;border-bottom:1px solid var(--stroke)}
+.desktop .shell nav .session-tree{padding-bottom:10px}
 .desktop .shell nav .session-tree .nav-label{margin-top:4px}
 .session-line{display:flex;align-items:center;min-width:0;gap:2px}
 .session-line>button:first-child{flex:1;min-width:0}
+.session-line>button.project-active{color:var(--ink);font-weight:500}
+.project-branch{padding-left:5px;border-left:1px solid var(--edge);margin:2px 0 6px 15px}
+.desktop .shell nav .project-branch .project-new-board{height:31px;font-size:var(--read-meta);color:var(--muted);padding:0 10px}
+.desktop .shell nav .project-branch .project-new-board:hover{color:var(--ink);background:var(--hover)}
 .session-line span{min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .session-line svg,.session-line small{flex:none}
 .desktop .shell nav .session-line .session-icon{width:27px;height:28px;justify-content:center;padding:0;color:var(--muted);opacity:.45;transition:opacity .14s,background .14s,color .14s}

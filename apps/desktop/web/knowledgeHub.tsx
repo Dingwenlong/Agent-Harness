@@ -124,8 +124,8 @@ export function KnowledgeHub(p:Props){
       <div className="kh-intake">
         <div className="row kh-actions">
           <i><Sparkles size={20}/></i>
-          <div className="grow"><h3>从本机原文摘录知识</h3>
-            <p className="k-desc">支持 TXT、Markdown、Word、Excel、CSV 和文字版 PDF</p>
+          <div className="grow"><h3>从文件里整理常用知识</h3>
+            <p className="k-desc">① 选文件（支持 TXT / Markdown / Word / Excel / CSV / 文字版 PDF）→ ② 自动挑出重点 → ③ 确认后答问题自动参考</p>
           </div>
           <button className="outline" disabled={busy||!sources.length} onClick={()=>pick(!picker)}>
             <FolderOpen size={15}/>{picker?"收起资料":"从资料空间选择"}</button>
@@ -166,7 +166,7 @@ export function KnowledgeHub(p:Props){
           <button disabled={busy} className="primary" onClick={()=>review(selected,"approve")}><Check size={14}/>确认所选（{selected.length}）</button></>}
       </div>}
       {!shown.length&&<div className="kh-empty">
-        {!items.length&&!query?<><h3>从一份资料开始</h3><p>选择文件后，按段落和表格摘录原文，保留出处。你可以修改、忽略或批量确认。</p></>:
+        {!items.length&&!query?<><h3>让 AI 记住你的常用资料</h3><p>点上方「选择文件」导入文档，系统会自动挑出重点句子并附上原文出处；你点确认后，以后做任务就能自动参考。</p></>:
           <p>当前筛选下没有知识。</p>}
       </div>}
       {shown.map(a=>{

@@ -97,8 +97,8 @@ button:hover {
 }
 button:focus-visible,
 .tile:focus-visible {
-  outline: 3px solid #5d79f3;
-  outline-offset: 2px;
+  outline: 1.5px solid color-mix(in srgb, var(--primary) 50%, transparent);
+  outline-offset: 1px;
 }
 button:disabled {
   cursor: default;

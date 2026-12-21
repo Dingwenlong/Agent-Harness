@@ -61,30 +61,36 @@ const displayDate = (ms: number) =>
 const textFile = (a: Asset) => a.mime.startsWith("text/") || a.mime === "application/json"
 const isRaster = (a: Asset) => ["image/png", "image/jpeg", "image/webp"].includes(a.mime)
 const errText = (e: unknown) => String(e).split("Error: ").at(-1) || "操作失败"
-function CanvasTask({selected,busy,clear,swap,initial,submit,index,openTasks}:{
-  selected:Asset[];busy:boolean;clear:()=>void;swap:()=>void;initial:string
+function CanvasTask({selected,busy,clear,swap,initial,submit,index,openTasks,projectName}:{
+  selected:Asset[];busy:boolean;clear:()=>void;swap:()=>void;initial:string;projectName:string
   submit:(goal:string)=>void;index:()=>void;openTasks:()=>void
 }){
   const [goal,edit]=useState(initial)
   const input=useRef<HTMLTextAreaElement>(null)
   useEffect(()=>{edit(initial);if(initial)input.current?.focus()},[initial])
   return <aside className="chief">
-    <div className="chief-heading"><i><Sparkles size={19}/></i><h2>新建任务</h2><small>个人项目</small></div>
+    <div className="chief-heading"><i><Sparkles size={19}/></i><h2>用资料提问</h2><small>{projectName}</small></div>
     <div className="chief-body">
       <form onSubmit={e=>{e.preventDefault();if(!busy&&goal.trim())submit(goal.trim())}}>
-        <textarea ref={input} className="field board-goal" aria-label="画布任务目标" placeholder="说明要完成的工作…" maxLength={500}
+        <textarea ref={input} className="field board-goal" aria-label="画布任务目标" placeholder="说出你想基于这些资料做什么…" maxLength={500}
           value={goal} onChange={e=>edit(e.target.value)}/>
-        <div className="row spread"><h3>本次选择 · {selected.length}</h3>
+        <div className="row spread"><h3>已选资料 · {selected.length}</h3>
           {selected.length===2&&<button type="button" className="link" onClick={swap}>交换顺序</button>}
           {!!selected.length&&<button type="button" className="link" onClick={clear}>清空</button>}
         </div>
-        <div className="picked">{selected.map((a,i)=><p className="ct-cut" key={a.id}>{i+1} · {clean(a)} · v{a.version}</p>)}</div>
-        <p className="ct-note">仅带入选中的文本版本。执行前确认权限与验收条件，成果可回填为版本卡。</p>
+        {selected.length?<div className="picked">{selected.map((a,i)=><p className="ct-cut" key={a.id}>{i+1} · {clean(a)} · v{a.version}</p>)}</div>:
+          <p className="ct-note">① 先在左边画布点选资料卡 → ② 在上方输入想做的事，或点下方快捷按钮。</p>}
         <button className="primary" disabled={busy||!goal.trim()||selected.length>8}>预览任务</button>
       </form>
       <div className="board-shortcuts">
-        {["生成资料覆盖报告","资料查重","检查源码","对比两个版本","整理待办清单"].map(s=>
-          <button key={s} className="ct-minor" onClick={()=>{edit(s);input.current?.focus()}}>{s}</button>)}
+        {([
+          ["总结所选资料","生成资料覆盖报告"],
+          ["查找重复内容","资料查重"],
+          ["检查代码问题","检查源码"],
+          ["对比两个版本","对比两个版本"],
+          ["整理待办清单","整理待办清单"],
+        ] as const).map(([label,value])=>
+          <button key={label} className="ct-minor" onClick={()=>{edit(value);input.current?.focus()}}>{label}</button>)}
       </div>
       <button className="ct-minor" onClick={index} disabled={busy}><FolderOpen size={15}/>项目目录</button>
       <button className="ct-minor" onClick={openTasks} disabled={busy}><ClipboardCheck size={15}/>查看任务</button>
@@ -94,7 +100,7 @@ function CanvasTask({selected,busy,clear,swap,initial,submit,index,openTasks}:{
 
 function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating}:{
   projects:ProjectNavigation
-  entry:StudioEntry;leave:(page:"home"|"tasks"|"learning",goal?:string,board?:number,ids?:number[])=>void;appearance:ReturnType<typeof useAppearance>
+  entry:StudioEntry;leave:(page:"home"|"tasks"|"library"|"learning"|"profile",goal?:string,board?:number,ids?:number[])=>void;appearance:ReturnType<typeof useAppearance>
   onShell:(shell:StudioShellState)=>void
   bridge:React.RefObject<StudioBridge|null>
   preparePersonal:()=>Promise<void>
@@ -216,7 +222,14 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
     }
   }, [query, data?.assets.length])
   const state = data
-  const board = data?.boards.find((b) => b.id === active) ?? data?.boards[0]
+  const homeSpace = projects.state?.home ?? ""
+  const activeSpace = entry.space || homeSpace
+  const ownerOf = (b?: { space?: string | null }) => b?.space ?? homeSpace
+  const board = data?.boards.find((b) => b.id === active) ?? data?.boards.find((b) => ownerOf(b) === activeSpace) ?? data?.boards[0]
+  const boardOwner = board ? ownerOf(board) : activeSpace
+  const boardSpaceTag = boardOwner && boardOwner !== homeSpace ? boardOwner : undefined
+  const createSpaceTag = entry.space && entry.space !== homeSpace ? entry.space : boardSpaceTag
+  const boardProjectName = projects.state?.spaces.find((s) => s.id === boardOwner)?.name ?? "个人项目"
   const locking = useRef(false)
   const inbox = useInbox(board?.id)
   useEffect(()=>{
@@ -428,7 +441,8 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
       </div></main>
     )
   }
-  const { jobs, boards, assets, mode_tasks: modeTasks = [] } = state
+  const { jobs, boards, assets: allAssets, mode_tasks: modeTasks = [] } = state
+  const assets = allAssets.filter((a) => (a.space ?? homeSpace) === boardOwner)
   const detail = rows.find(r => r.key === detailKey)
   function openRow(key: string) {
     setDetailKey(key)
@@ -458,7 +472,7 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
       notify(cmd.op === "propose" ? "已保存候选，请核对原文并确认。" : "知识状态已更新")
     })
   function go(v: Page) {
-    if(v==="home"||v==="tasks"||v==="learning"){
+    if(v==="home"||v==="tasks"||v==="learning"||v==="library"||v==="profile"){
       leave(v)
       return
     }
@@ -538,7 +552,7 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
   }
   const importFiles = (prev?: number) =>
     safely(async () => {
-      const result = await api.importFiles(prev)
+      const result = await api.importFiles(prev, prev ? undefined : boardSpaceTag)
       if (!result) return
       update(result.snapshot)
       show(undefined)
@@ -561,10 +575,10 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
     safely(async () => {
       const r = await commit(
         dialog === "new"
-          ? { op: "board", name: name.trim() }
+          ? { op: "board", name: name.trim(), ...(createSpaceTag ? { space: createSpaceTag } : {}) }
           : dialog === "rename"
             ? { op: "rename", name: name.trim(), board: board!.id }
-            : { op: "note", name: name.trim(), text: note, previous },
+            : { op: "note", name: name.trim(), text: note, previous, ...(previous ? {} : boardSpaceTag ? { space: boardSpaceTag } : {}) },
       )
       if (dialog === "new") changeBoard(r.result!)
       if (dialog === "note" && view === "board") await place([r.result!])
@@ -685,6 +699,10 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
             <button title="重命名画布" onClick={()=>openDialog("rename")}>重命名</button>
             <span className="saved">{busy?"保存中…":"已保存"}</span>
           </>}
+          {view==="library" && <div className="library-tabs" role="tablist" aria-label="资料空间视图">
+            <button type="button" role="tab" aria-selected="false" onClick={()=>leave("library")}>项目成果</button>
+            <button type="button" role="tab" aria-selected="true" className="active">画布资料</button>
+          </div>}
           <div className="grow"/>
           {view==="board"&&<ConnectFolder board={board.id} disabled={busy}/>}
           <button className="outline" onClick={()=>openDialog("note")}>新建笔记</button>
@@ -720,8 +738,9 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
                 note={() => openDialog("note")}
               />
               <CanvasTask key={"task:"+board.id} selected={selectedAssets} busy={busy} initial={initialGoal}
+                projectName={boardProjectName}
                 submit={goal=>{
-                  if(!canvasAllowed){notify("请先切换到个人项目，再从画布发起任务。");return}
+                  if(!canvasAllowed||boardOwner!==activeSpace){notify("请先切换到该画布所属项目，再从画布发起任务。");return}
                   leave("home",goal,board.id,selected)
                 }}
                 index={()=>setShowProject(true)} openTasks={openTasks} swap={()=>select(ids=>[...ids].reverse())} clear={()=>select([])}/>

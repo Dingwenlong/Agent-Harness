@@ -60,6 +60,8 @@ enum Request {
     },
     #[serde(rename = "context.command")]
     Context { input: Value },
+    #[serde(rename = "personal.memory")]
+    PersonalMemory { input: Value },
     #[serde(rename = "session.learning")]
     Learning {
         space: String,
@@ -204,6 +206,7 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
             selection::guard(root, &files, directory.as_deref())
         }
         Context { input } => db.context(input),
+        PersonalMemory { input } => db.personal_memory(input),
         Learning {
             space,
             session,
@@ -338,6 +341,10 @@ mod tests {
             Err("ERR_SCOPE_INVALID")
         );
         assert_eq!(
+            service.handle(br#"{"op":"personal.memory","input":{"action":"read"}}"#),
+            Err("ERR_SCOPE_INVALID")
+        );
+        assert_eq!(
             service.handle(br#"{"op":"task_space_v1","owner":"x","create":true}"#),
             Err(INVALID)
         );
@@ -346,6 +353,7 @@ mod tests {
     #[test]
     fn rejects_foreign_fields_and_rebinding() {
         for s in [
+            r#"{"op":"personal.memory","input":{"action":"read"},"owner":"forged"}"#,
             r#"{"op":"space.list","owner":"forged"}"#,
             r#"{"op":"task.files","owner":"forged"}"#,
             r#"{"op":"task.files","path":"notes.txt"}"#,

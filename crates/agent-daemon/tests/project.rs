@@ -295,6 +295,7 @@ fn read_only_references_need_the_same_origin_and_board_authority_as_targets() {
                 name: "outside.ts".into(),
                 text: "outside".into(),
                 previous: None,
+                space: None,
             },
             produce,
         )

@@ -962,3 +962,80 @@ fn enabled_skill_and_inspector_share_the_direct_route_and_can_skip_backfill() {
         0
     );
 }
+
+#[test]
+fn scoped_project_boards_isolated_from_home_and_each_other() {
+    use agent_proto::workspace::{Command, Node, Scene};
+    let profile = Profile::new();
+    let mut db = profile.open();
+    let other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    db.create_space(other, "商城").unwrap();
+    let _seed = profile.studio();
+    let mut studio = Studio::open(&profile.0.join("studio.sqlite3"), vec![]).unwrap();
+    let created = studio
+        .apply(
+            Command::Board {
+                name: "商城规划".into(),
+                space: Some(other.into()),
+            },
+            |_, _, _, _| unreachable!(),
+        )
+        .unwrap();
+    let board_id = created["result"].as_i64().unwrap();
+    let note = studio
+        .apply(
+            Command::Note {
+                name: "商城笔记.md".into(),
+                text: "商城需求清单".into(),
+                previous: None,
+                space: Some(other.into()),
+            },
+            |_, _, _, _| unreachable!(),
+        )
+        .unwrap();
+    let asset_id = note["result"].as_i64().unwrap();
+    // Cross-project placement (home asset #1 onto 商城 board) must be rejected.
+    assert!(studio
+        .apply(
+            Command::Save {
+                board: board_id,
+                revision: 1,
+                scene: Scene {
+                    nodes: vec![Node { id: 1, x: 0., y: 0., group: None }],
+                    ..Scene::default()
+                },
+            },
+            |_, _, _, _| unreachable!(),
+        )
+        .is_err());
+    // Same-project asset placement succeeds.
+    studio
+        .apply(
+            Command::Save {
+                board: board_id,
+                revision: 1,
+                scene: Scene {
+                    nodes: vec![Node { id: asset_id, x: 0., y: 0., group: None }],
+                    ..Scene::default()
+                },
+            },
+            |_, _, _, _| unreachable!(),
+        )
+        .unwrap();
+    // Legacy home board #1 rejects non-home project.
+    assert_eq!(
+        db.projections(json!({"space":other,"board":1,"revision":1,"action":"sync","exists":true,"writable":true})),
+        Err(DENIED)
+    );
+    // Scoped board rejects home project.
+    assert_eq!(
+        db.projections(json!({"space":space(),"board":board_id,"revision":2,"action":"sync","exists":true,"writable":true})),
+        Err(DENIED)
+    );
+    // Scoped board succeeds for its owning project.
+    let synced = db
+        .projections(json!({"space":other,"board":board_id,"revision":2,"action":"sync","exists":true,"writable":true}))
+        .unwrap();
+    assert_eq!(synced["space"], other);
+    assert_eq!(synced["board"], board_id);
+}

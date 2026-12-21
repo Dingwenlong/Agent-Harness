@@ -15,6 +15,11 @@ const notices:Record<string,string>={
   ERR_IDEMPOTENCY_CONFLICT:"此任务已有验收结果，请刷新记录。",
   ERR_SERVICE_CLOSED:"本机服务已断开，请返回设置后重新打开。未自动重试。",
 }
+const modelExamples:Record<string,string[]>={
+  Claude:["claude-sonnet-4-5","claude-opus-4-1"],
+  Gemini:["gemini-2.5-pro","gemini-2.5-flash"],
+  DeepSeek:["deepseek-chat","deepseek-reasoner"],
+}
 function status(item:ProviderTask){
   if(item.status==="completed")return item.outcome==="accepted"?"已采纳":item.outcome==="rejected"?"未采纳":"待验收"
   return {running:"生成中",failed:"未完成",interrupted:"已中断",stopped:"已停止"}[item.status]
@@ -154,7 +159,12 @@ export function CustomModels(){
           {current&&!current.model&&<p>旧版密钥不会自动导入。升级后首次使用请重新输入。</p>}
           {notice&&<p role="status">{notice}</p>}
           <label>模型 ID<input spellCheck={false} autoComplete="off" disabled={!!busy||!current} maxLength={128}
-            placeholder={"请输入 "+selected+" 账户可用的模型 ID"} value={model} onChange={e=>edit(e.target.value)}/></label>
+            placeholder={"请输入 "+selected+" 账户可用的模型 ID，例如 "+(modelExamples[selected]?.[0]??"")} value={model} onChange={e=>edit(e.target.value)}/></label>
+          {!!modelExamples[selected]?.length&&<div className="custom-examples">
+            <small>常用型号参考：</small>
+            {modelExamples[selected].map(sample=><button key={sample} type="button" disabled={!!busy||!current}
+              onClick={()=>edit(sample)}>{sample}</button>)}
+          </div>}
           <div className="custom-actions">
             {current?.model&&<button disabled={!!busy} onClick={()=>run("remove")}>移除配置</button>}
             <button className="primary" disabled={!current||!!busy||!validModel(modelId)}
@@ -167,8 +177,8 @@ export function CustomModels(){
           <textarea aria-label="自定义模型输入" disabled={!ready} rows={5} maxLength={16384} spellCheck={false}
             placeholder={ready?"输入要发送给 "+selected+" 的文字":"请先保存配置"} value={text} onChange={e=>{write(e.target.value);show("")}}/>
           {current?.model&&<details style={{marginTop:14}}>
-            <summary style={{cursor:"pointer"}}>本次工具 · {tools.policy==="deny"?"已关闭":tools.policy==="allow"?"允许纯计算和工具发现":"逐次确认"}
-              {(tools.files||tools.directory||tools.knowledge)&&" · 已选择资料类型"}</summary>
+            <summary style={{cursor:"pointer"}}>本次辅助工具 · {tools.policy==="deny"?"已关闭":tools.policy==="allow"?"允许辅助计算与查工具":"每次调用前先问我"}
+              {(tools.files||tools.directory||tools.knowledge)&&" · 已勾选本机资料"}</summary>
             <label style={{marginTop:10}}>计算、统计、分组和工具发现
               <select aria-label="本次工具权限" value={tools.policy} disabled={!ready}
                 style={{marginLeft:12,padding:"5px 8px",borderRadius:6,color:"inherit",background:"var(--soft)",border:"1px solid var(--line)"}}

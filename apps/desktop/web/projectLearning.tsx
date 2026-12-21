@@ -8,11 +8,11 @@ import "./projectLearning.css"
 type Entry={id:string;label:string;origin:string;state:string;quality:string;count:number;value:string}
 type Target="preference"|"skill"
 type Prompt={source:string;version:number;prefix:string;state?:"draft"|"approved"|"expired";id?:string;text?:string}
-type Memory={revision:number;mode:string;items:Entry[];summary:string;cache:string;local:string[];remote:string[];remoteAllowed:boolean;prompts:Partial<Record<Target,Prompt>>}
+type Memory={revision:number;mode:string;items:Entry[];summary:string;cache:string;local:string[];personal:string[];remote:string[];remoteAllowed:boolean;prompts:Partial<Record<Target,Prompt>>}
 type Skill={slug:string;version:number;name:string;digest:string;scripts:false}
 type Turn={memory:Memory;skill:(Skill&{body:string})|null}
 type Source={id:string;title:string}
-export type LearningScope={space:string;session:string;project:string;task?:Source;tab:"memory"|"learn";title?:string}
+export type LearningScope={space:string;session:string;project:string;task?:Source;tab:"memory"|"learn";title?:string;personalNote?:string}
 export const canLearn=(t:TaskRow)=>t.state==="completed"&&t.outcome==="accepted"&&!!t.hash&&
   !t.invalidated&&!t.withdrawn&&!t.paused&&!t.parent
 
@@ -23,6 +23,11 @@ const preferences=[
   ["report","优先整理为报告","报告"],
   ["code","优先给出代码示例","代码示例"],
 ] as const
+
+function PersonalDefaults({values}:{values?:string[]}){
+  const active=preferences.filter(([v])=>values?.includes(v)).map(([, ,label])=>label)
+  return active.length?<p className="learning-defaults">沿用个人偏好 · {active.join("、")}（仅本机）</p>:null
+}
 
 function inferred(m:Entry){
   return m.origin==="inferred_ref"&&m.state==="current"&&m.quality==="active"&&m.count>=2
@@ -180,7 +185,7 @@ export function LearningEntry({space,session,bound,preview,ensureSession,openMan
   const activeItems=(turn?.memory.items??[]).filter(m=>m.state==="current"&&m.quality==="active")
   const auto=preview.insights>0
   const disabled=busy||(bound&&!turn)
-  const count=(turn?.memory.local.length??0)+(turn?.skill?1:0)
+  const count=(turn?.memory.local.length??0)+(turn?.memory.personal?.length??0)+(turn?.skill?1:0)
   const loaded=turn?.skill
   return <div className="learning-anchor" ref={hostRef}>
     <button type="button" ref={trigger} className="ct-minor learning-trigger" aria-label="会话偏好" aria-haspopup="dialog" aria-expanded={open}
@@ -199,6 +204,7 @@ export function LearningEntry({space,session,bound,preview,ensureSession,openMan
       <section className="learning-pop-section">
         <div className="row spread"><small>回答风格 · 对后续任务生效</small>
           {!!turn?.memory.local.length&&<small className="learning-pop-meta">已启用 {turn.memory.local.length} 项</small>}</div>
+        {bound?<PersonalDefaults values={turn?.memory.personal}/>:<p className="learning-defaults">未单独设置的选项沿用个人偏好。</p>}
         <StyleChoices items={activeItems} disabled={disabled} save={(input,msg)=>void mutate("memory",input,msg)}/>
         {activeItems.filter(m=>m.value==="instruction").map(m=><div key={m.id} className="row learning-pop-custom">
           <span className="ct-cut grow">自定义：{m.label}</span>
@@ -224,7 +230,7 @@ export function LearningEntry({space,session,bound,preview,ensureSession,openMan
       <div className="row spread learning-pop-foot">
         <small className="row">{turn?.memory.remote.length?<><Cloud size={13}/>含 {turn.memory.remote.length} 条云端提示</>:<><Monitor size={13}/>默认仅本机</>}</small>
         <button type="button" className="link learning-pop-manage" disabled={busy} onClick={()=>{setOpen(false);openManager("memory")}}>
-          管理全部<ChevronRight size={14}/>
+          管理本会话<ChevronRight size={14}/>
         </button>
       </div>
     </div>}
@@ -274,7 +280,7 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
   const [query,find]=useState("")
   const [skills,list]=useState<Skill[]>()
   const [revision,refresh]=useState(0)
-  const [instruction,write]=useState("")
+  const [instruction,write]=useState(scope.personalNote??"")
   const [proposal,suggest]=useState<Reflection>()
   const [checks,setChecks]=useState<CheckId[]>([])
   const [correction,correct]=useState("")
@@ -466,6 +472,7 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
             <strong>正在生效的习惯</strong>
             <small>{memory.remote.length?"含 "+memory.remote.length+" 条云端授权":"仅在本机生效"}</small>
           </div>
+          <PersonalDefaults values={memory.personal}/>
           {activeItems.length?activeItems.map(m=>{
             const tone=memory.remote.includes(m.label)?"accent":"ok"
             const status=memory.remote.includes(m.label)?"云端可用":"仅本机"
@@ -485,7 +492,7 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
               {m.value==="instruction"&&<button className="ct-minor" onClick={()=>write(m.label)}>{m.origin==="explicit_default"?"编辑":"采纳编辑"}</button>}
               <button className="ct-minor" onClick={()=>save({action:"undo",id:m.id},"已撤销，不会自动恢复。")}><Undo2 size={14}/>撤销</button>
             </div>
-          }):<p className="learning-muted">还没设置偏好。可以选择下方的回答风格，也可以直接写一句要求。</p>}
+          }):!memory.personal?.length&&<p className="learning-muted">这个会话还没有单独设置偏好。</p>}
           {loaded?.scripts===false&&<div className="row learning-active-skill">
             <Layers size={14}/><span>当前会话已启用技能：<b>{loaded.name}</b> v{loaded.version}</span>
           </div>}
@@ -498,9 +505,10 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
           <form className="learning-note-form" onSubmit={e=>{e.preventDefault()
             if(validText(instruction))save({action:"note",text:instruction.trim()},"偏好已保存，仅在本机使用。")
           }}>
-            <label>本机偏好<input className="field" value={instruction} autoComplete="off" onChange={e=>write(e.target.value)}
+            {scope.personalNote&&instruction===scope.personalNote&&<small>来自个人记忆。保存后仅更新本会话的本机偏好，个人空间原文保持不变。</small>}
+            <label>本机偏好<input className="field" autoFocus={!!scope.personalNote} value={instruction} autoComplete="off" onChange={e=>write(e.target.value)}
               placeholder="比如：先用一句话给结论，再按步骤写清楚"/></label>
-            <div className="row learning-form-foot"><small className="grow">最多 240 字，会替换上一条自定义要求。</small>
+            <div className="row learning-form-foot"><small className="grow">{instruction.trim()&&!validText(instruction)?"内容过长，请缩短到 240 字、720 字节以内。":"最多 240 字，会替换上一条自定义要求。"}</small>
               <button className="primary" disabled={!validText(instruction)}>保存本机偏好</button></div>
           </form>
         </div>
@@ -590,8 +598,8 @@ export function LearningPage({scope,back,onBusy}:{scope:LearningScope;back:()=>v
       <button className="ct-minor learning-back" onClick={back}><ArrowLeft size={15}/>返回当前会话</button>
       <div className="row spread learning-page-head">
         <div>
-          <h1>记忆与技能</h1>
-          <p className="learning-page-sub">偏好决定回答方式，技能保存做事步骤。默认仅在本机使用。</p>
+          <h1>会话记忆与技能</h1>
+          <p className="learning-page-sub">这里的调整只用于当前会话。个人默认值在左下角「个人空间」管理。</p>
         </div>
         <span className="learning-scope-pill">{scope.project} · 当前会话</span>
       </div>

@@ -23,6 +23,7 @@ pub(super) fn attach(
         .map(|n| n.x)
         .reduce(f64::max)
         .map_or(0., |x| x + 355.);
+    let owner_space = board_space(tx, board)?;
     let mut ids = Vec::with_capacity(files.len());
     for (i, file) in files.into_iter().enumerate() {
         let id = insert_product(
@@ -35,6 +36,7 @@ pub(super) fn attach(
             "import",
             None,
         )?;
+        tag_asset(tx, id, None, owner_space.clone())?;
         scene.nodes.push(Node {
             id,
             x: left + 355. * (i / 2) as f64,

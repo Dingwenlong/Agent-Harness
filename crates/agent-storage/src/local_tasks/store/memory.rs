@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 mod evidence;
 mod instruction;
+mod personal;
 mod prompt;
 use prompt::Target;
 #[cfg(test)]
@@ -598,6 +599,7 @@ impl<'a> MemoryPort<'a> {
         entries.sort_by_key(|e| (!e.explicit, e.quality != "active", e.id.clone()));
         let summary = self.summarize(samples)?;
         let mut items = self.search_memory(&entries, samples, request)?;
+        let personal = self.personal_defaults(&entries)?;
         let mut local = entries
             .iter()
             .filter(|e| e.active())
@@ -634,6 +636,7 @@ impl<'a> MemoryPort<'a> {
             &items,
             &summary,
             &local,
+            &personal,
             &remote,
             &prompts,
             remote_allowed,
@@ -641,7 +644,7 @@ impl<'a> MemoryPort<'a> {
         ));
         let changed = !matches!(request,Request::Context{cache:Some(old)} if old==&cache);
         Ok(
-            json!({"revision":revision,"items":items,"local":local,"remote":remote,"mode":mode,"prompts":prompts,
+            json!({"revision":revision,"items":items,"local":local,"personal":personal,"remote":remote,"mode":mode,"prompts":prompts,
             "summary":summary,"cache":cache,"changed":changed,"remoteAllowed":remote_allowed,
             "delta":if changed{json!({"replace":local,"summary":summary})}else{Value::Null}}),
         )
@@ -747,10 +750,13 @@ pub fn local(db: &Connection, owner: &str, space: &str, sid: &str) -> Result<Vec
         }
     }
     entries.sort_by_key(|e| (!e.explicit, e.quality != "active", e.id.clone()));
+    let personal = port.personal_defaults(&entries)?;
     let mut local = entries
         .into_iter()
         .filter(Entry::active)
-        .map(|e| e.value.label().to_owned())
+        .map(|e| e.value)
+        .chain(personal)
+        .map(|v| v.label().to_owned())
         .collect::<Vec<_>>();
     if let Some(n) = port.note()?.filter(|n| n.active()) {
         if n.explicit || n.supported(&port.samples()?) {

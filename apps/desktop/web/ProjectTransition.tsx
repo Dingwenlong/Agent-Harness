@@ -6,7 +6,7 @@ import type {TransitionAPI, TransitionCatalog, TransitionItem, TransitionKind,
 import {Sheet} from "./centaurus"
 import "./projectTransition.css"
 
-type Props={project:Project;command:TransitionAPI}
+type Props={project:Project;command:TransitionAPI;open?:boolean;onClose?:()=>void}
 const kinds:Record<TransitionSource,TransitionKind[]>={
   project:["task","plan","message","delivery","execution"],
   studio:["asset","board","job","mode","run"],
@@ -28,13 +28,14 @@ const states:Record<string,string>={
   planning:"规划中",delivered:"已交付",planned:"已规划",stopping:"停止中",suspended:"暂停中",
 }
 
-export function ProjectTransition({project,command}:Props) {
+export function ProjectTransition({project,command,open,onClose}:Props) {
   const [target,setTarget]=useState<string>()
+  const visible=open!==undefined?open:target===project.id
   return <>
-    <button className="ct-minor" onClick={()=>setTarget(project.id)}>
+    {open===undefined&&<button className="ct-minor" onClick={()=>setTarget(project.id)}>
       <ClipboardCheck size={15}/>项目核对
-    </button>
-    {target===project.id&&<Panel key={project.id} project={project} command={command} close={()=>setTarget(undefined)}/>}
+    </button>}
+    {visible&&<Panel key={project.id} project={project} command={command} close={()=>{setTarget(undefined);onClose?.()}}/>}
   </>
 }
 function Panel({project,command,close}:Props & {close:()=>void}){
@@ -95,6 +96,7 @@ function Panel({project,command,close}:Props & {close:()=>void}){
         <strong>{project.name}</strong>
         <button className="ct-minor" disabled={busy} onClick={()=>{setNote("");refresh(n=>n+1)}}><RefreshCw size={14}/>刷新</button>
       </div>
+      <p>这里是本机任务与旧版记录的核对账本，日常使用通常不需要手动操作。</p>
       {status&&<>
         <dl className="reconcile-totals">{(Object.keys(totals) as (keyof typeof totals)[]).map(k=>
           <div key={k}><dt>{totals[k]}</dt><dd>{status.counts[k]}</dd></div>

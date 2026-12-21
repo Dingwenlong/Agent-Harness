@@ -89,7 +89,15 @@ export type TaskDetail = TaskRow & {
   sources:{name:string;text:string;hash:string}[]
 }
 export type ReviewIntent = TaskRef & { revision:number; hash:string; decision:"accept"|"reject" }
+export type PersonalMemory = {
+  revision:number
+  verbosity:"concise"|"detailed"|null
+  format:"list"|"report"|"code"|null
+  items:{id:string;text:string}[]
+}
+export type PersonalMemoryInput = {action:"read"} | ({action:"save"} & PersonalMemory)
 export type ProjectAPI = OutcomeAPI & {
+  personalMemory:(input:PersonalMemoryInput)=>Promise<PersonalMemory>
   learning:(request:{space:string;session:string;kind:"turn"|"memory"|"learn";input:object})=>Promise<any>
   profile:(request:ProfileRequest)=>Promise<Profile|null>
   projection:(input:ProjectionInput)=>Promise<ProjectionState>

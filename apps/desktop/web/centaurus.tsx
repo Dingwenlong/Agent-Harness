@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react"
 import {
   ChevronRight,
-  SquarePen, ListChecks, FolderOpen, BookOpen, Blocks, Sparkles,
+  SquarePen, ListChecks, FolderOpen, BookOpen, Blocks,
   PanelsTopLeft, UserRound, Settings,
   CodeXml, FileText, Plus, X,
 } from "lucide-react"
@@ -18,7 +18,7 @@ import "./centaurus.css"
 export const labels = {
   home: "新建任务", tasks: "任务中心", library: "资料空间",
   knowledge: "知识库", learning: "记忆与技能", board: "无限画布", apps: "插件", inbox: "本地资料收件箱",
-  detail: "任务详情", settings: "设置",
+  detail: "任务详情", settings: "设置", profile: "个人空间",
 }
 export type Page = keyof typeof labels
 export type Row = {
@@ -78,47 +78,51 @@ export function Mark() {
 type Navigation = { rows: Row[]; boards: Board[]; go: (page: Page) => void; open: (key: string) => void }
 type RailProps = Navigation & {
   view: Page; board?: Board; detail?: string; busy: boolean
-  pending: number; candidates: number; insights?: number; create: () => void
+  pending: number; candidates: number; create: () => void
   sessions?: React.ReactNode
   switchBoard: (id: number) => void
 }
-export function Rail({ rows, boards, view, board, pending, detail, busy, candidates, insights = 0, go, open, create, switchBoard, sessions }: RailProps) {
+export function Rail({ rows, boards, view, board, pending, detail, busy, candidates, go, open, create, switchBoard, sessions }: RailProps) {
   return <>
     <div className="menu">
       <button onClick={() => go("home")} className={view === "home" ? "active" : ""} aria-label="新建任务" aria-keyshortcuts="Alt+N">
         <SquarePen/>新建任务
       </button>
-      {(["tasks", "library", "knowledge", "learning", "apps"] as const).map(k => (
+      {(["tasks", "library", "knowledge", "apps"] as const).map(k => (
         <button key={k} aria-label={labels[k]} className={view === k ? "active" : ""} onClick={() => go(k)}>
-          {React.createElement({tasks:ListChecks, library:FolderOpen, knowledge:BookOpen, learning:Sparkles, apps:Blocks}[k])}
+          {React.createElement({tasks:ListChecks, library:FolderOpen, knowledge:BookOpen, apps:Blocks}[k])}
           {labels[k]}
           {k === "knowledge" && !!candidates && <em>{candidates}</em>}
-          {k === "learning" && !!insights && <em>{insights}</em>}
           {k === "tasks" && !!pending && <em>{pending}</em>}
         </button>
       ))}
     </div>
     <div className="boards">
-      {sessions}
-      <div className="nav-label">我的画布<button disabled={busy} aria-label="新建画布" title="新建画布" onClick={create}><Plus/></button></div>
-      {boards.map(b => {
-        const lines = rows.filter(r => r.board === b.id).slice(0, 4)
-        return <div className="ct-board" key={b.id}>
-          <button className={b.id === board?.id && view === "board" ? "current" : ""}
-            disabled={busy} onClick={() => switchBoard(b.id)}>
-            <PanelsTopLeft/><span>{b.name}</span>
-          </button>
-          {!!lines.length && <div className="ct-branch">
-            {lines.map(r => <button key={r.key} title={r.title}
-              aria-label={"打开任务 · " + r.title}
-              className={view === "detail" && r.key === detail ? "here" : ""}
-              onClick={() => open(r.key)}>{r.mode === "coding" ? <CodeXml/> : <FileText/>}<span>{r.title}</span></button>)}
-          </div>}
-        </div>
-      })}
+      {sessions ?? <>
+        <div className="nav-label">我的画布<button disabled={busy} aria-label="新建画布" title="新建画布" onClick={create}><Plus/></button></div>
+        {boards.map(b => {
+          const lines = rows.filter(r => r.board === b.id).slice(0, 4)
+          return <div className="ct-board" key={b.id}>
+            <button className={b.id === board?.id && view === "board" ? "current" : ""}
+              disabled={busy} onClick={() => switchBoard(b.id)}>
+              <PanelsTopLeft/><span>{b.name}</span>
+            </button>
+            {!!lines.length && <div className="ct-branch">
+              {lines.map(r => <button key={r.key} title={r.title}
+                aria-label={"打开任务 · " + r.title}
+                className={view === "detail" && r.key === detail ? "here" : ""}
+                onClick={() => open(r.key)}>{r.mode === "coding" ? <CodeXml/> : <FileText/>}<span>{r.title}</span></button>)}
+            </div>}
+          </div>
+        })}
+      </>}
     </div>
     <footer>
-      <UserRound/><div><b>个人空间</b><small>仅在本机</small></div>
+      <button className="personal-space-entry" aria-label="个人空间" title="管理个人记忆和回答偏好"
+        aria-current={view==="profile"?"page":undefined} disabled={busy} onClick={()=>go("profile")}>
+        <span className="personal-avatar"><UserRound/></span>
+        <span><b>个人空间</b><small>仅在本机</small></span>
+      </button>
       <button className="settings-entry" aria-label="设置" title="设置 (Ctrl + ,)"
         aria-current={view==="settings"?"page":undefined} onClick={()=>go("settings")}><Settings/><span>设置</span></button>
     </footer>

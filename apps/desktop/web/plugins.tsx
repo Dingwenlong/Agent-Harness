@@ -4,7 +4,7 @@ import type { PluginRegistry, TaskMode, ToolDetails, ToolHit } from "../shared"
 import "./plugins.css"
 import { PortablePane } from "./portable"
 
-const tabs = ["插件", "Mini App"] as const
+const tabs = ["内置小工具", "扩展工具包"] as const
 type Props = {
   registry: PluginRegistry
   board: number
@@ -78,7 +78,7 @@ export function PluginCenter({
   const [results, setResults] = useState<ToolHit[]>()
   const [error, setError] = useState(false)
   useEffect(() => {
-    if (tab !== 1) return
+    if (tab !== 0) return
     let current = true
     setResults(undefined)
     setError(false)
@@ -119,13 +119,10 @@ export function PluginCenter({
         ))}
       </div>
       <div role="tabpanel" id="extension-panel-0" aria-labelledby="extension-tab-0" hidden={tab !== 0}>
-        {tab === 0 && <PortablePane board={board} boardName={boardName} />}
-      </div>
-      <div role="tabpanel" id="extension-panel-1" aria-labelledby="extension-tab-1" hidden={tab !== 1}>
-        {tab === 1 && (
+        {tab === 0 && (
         <>
-          <h2>Mini App</h2>
-          <p>在当前工作区启用或停用小应用。停用后，已有报告仍可在资料空间查看。</p>
+          <h2>内置小工具</h2>
+          <p>开箱即用的本机小工具，可随时开启或关闭。关闭后，以前生成的文件仍保留在资料空间。</p>
           {registry.items.map(({ card, enabled }) => (
             <article key={card.id}>
               <div className="app-icon">
@@ -138,7 +135,7 @@ export function PluginCenter({
                 </h3>
                 <p>{card.description}</p>
                 <span>
-                  {card.view.scope} · {card.runtime === "wasm" ? "Wasm" : "声明式"} v{card.version}
+                  {card.view.scope} · 本机安全运行 · v{card.version}
                 </span>
               </div>
               <div className="plugin-actions">
@@ -169,7 +166,7 @@ export function PluginCenter({
             <div role="group" aria-label="工具适用模式">
               {(["work", "coding"] as const).map((value) => (
                 <button key={value} aria-pressed={mode === value} onClick={() => setMode(value)}>
-                  {value === "work" ? "Work" : "Coding"}
+                  {value === "work" ? "文档与整理" : "代码检查"}
                 </button>
               ))}
             </div>
@@ -186,7 +183,7 @@ export function PluginCenter({
               />
             </label>
             {error ? (
-              <p role="alert">无法读取目录，请重新打开 Mini App。</p>
+              <p role="alert">无法读取目录，请重新打开内置小工具。</p>
             ) : results?.length ? (
               results.map((hit) => <ToolInfo key={hit.binding.tool} hit={hit} />)
             ) : (
@@ -196,13 +193,16 @@ export function PluginCenter({
                   : query.trim()
                     ? "没有匹配的已启用工具"
                     : mode === "coding"
-                      ? "Coding 暂无可用的 Mini App。"
-                      : "当前没有已启用的 Mini App。"}
+                      ? "代码检查暂无可用的内置小工具。"
+                      : "当前没有已启用的内置小工具。"}
               </p>
             )}
           </div>
         </>
         )}
+      </div>
+      <div role="tabpanel" id="extension-panel-1" aria-labelledby="extension-tab-1" hidden={tab !== 1}>
+        {tab === 1 && <PortablePane board={board} boardName={boardName} />}
       </div>
     </section>
   )

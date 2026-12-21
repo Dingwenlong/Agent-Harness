@@ -25,12 +25,12 @@ export function SettingsPage({appearance, back, personal, openTasks, busy}:Props
       <h2>模型选择</h2>
       <div className="settings-row setting-model">
         <BrainCircuit/>
-        <div><h3>ChatGPT</h3><p>使用 ChatGPT 套餐。可单独选模，或由 Astra 规划和验收、Sol 执行和返工。</p></div>
+        <div><h3>ChatGPT</h3><p>连接你的 ChatGPT 账号，帮你写文案、拆解复杂任务并自动检查质量。</p></div>
         <PersonalSettings initialOpen={personal} disabled={busy} openTasks={openTasks}/>
       </div>
       <div className="settings-row setting-model">
         <SlidersHorizontal/>
-        <div><h3>自定义模型</h3><p>Claude、Gemini、DeepSeek · 使用各自的 API Key，按厂商账户计费。</p></div>
+        <div><h3>自定义模型</h3><p>接入 Claude、Gemini、DeepSeek，使用你自己的账号密钥，按厂商用量计费。</p></div>
         <button className="outline" disabled={busy} onClick={()=>void openTasks("custom")}>管理自定义模型</button>
       </div>
       {typeof __BUILD_LABEL__!=="undefined"&&<small className="settings-build">{__BUILD_LABEL__}</small>}

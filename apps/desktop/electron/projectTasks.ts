@@ -12,7 +12,7 @@ import {documentLimit,isDocument,parseDocument,saveParsedDocument} from "./docum
 import {bounded} from "./staticFiles"
 import {projectExtensions,routeNotes} from "./projectExtensions"
 import type {OutcomeBinding,OutcomeDetail,ReuseInput} from "../outcomes"
-import type {Routing} from "../projectTasks"
+import type {PersonalMemory,Routing} from "../projectTasks"
 
 type Send = <T>(cmd:unknown)=>Promise<T>
 type Register = (channel:string,fn:(value:any)=>Promise<unknown>)=>void
@@ -56,10 +56,24 @@ const errors:Record<string,string> = {
   ERR_LOOP_INVALID:"本轮决策或工具结果未通过核对，已停止执行。",
   ERR_LOOP_TIMEOUT:"已达到本次授权的时间或轮数上限，执行停止。",
   ERR_APPROVAL_STALE:"确认已失效，请重新打开任务核对。",
+  ERR_REVISION_CONFLICT:"内容已更新，请重新打开页面，核对最新内容后再保存。",
   ERR_STORAGE_UNAVAILABLE:"本机任务库不可用，请检查磁盘空间和原资料库。",
 }
 function requireValid(condition:unknown,code="ERR_INVALID_REQUEST"):asserts condition {
   if(!condition)throw Error(code)
+}
+const personalFields=["revision","verbosity","format","items"]
+function checkPersonalMemory({revision,verbosity,format,items}:PersonalMemory){
+  requireValid(Number.isSafeInteger(revision)&&revision>=0&&
+    [null,"concise","detailed"].includes(verbosity)&&[null,"list","report","code"].includes(format)&&
+    Array.isArray(items)&&items.length<=32&&Object.keys(items).length===items.length)
+  const ids=new Set<string>()
+  for(const item of items){
+    requireValid(exact(item,["id","text"])&&valid(item.id)&&!ids.has(item.id)&&
+      typeof item.text==="string"&&item.text.length<=480&&!/[\p{Cc}\p{Cs}]/u.test(item.text)&&
+      item.text.trim().length>0&&[...item.text.trim()].length<=240)
+    ids.add(item.id)
+  }
 }
 async function existing(path:string){
   try {return await lstat(path,{bigint:true})}
@@ -281,6 +295,18 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     return selectedSources(sources,space,action,plan).map(({name,text})=>({name,text}))
   }
   const same=(space:string,id:string)=>active?.space===space&&active.id===id
+  // Only the bound local owner scopes this snapshot. No renderer-supplied project or session.
+  bind("personal-memory",false,async input=>{
+    if(input?.action==="read")requireValid(exact(input,["action"]))
+    else{
+      requireValid(input?.action==="save"&&exact(input,["action",...personalFields]))
+      checkPersonalMemory(input)
+    }
+    const snapshot=await send<PersonalMemory>({op:"personal.memory",input})
+    requireValid(exact(snapshot,personalFields),"ERR_SCOPE_INVALID")
+    checkPersonalMemory(snapshot)
+    return snapshot
+  })
   bind("learning",false,async(value,v)=>{
     requireValid(exact(value,["space","session","kind","input"]))
     const {space,session,kind,input}=value

@@ -16,6 +16,7 @@ const api: Desktop = {
   },
   hasStudio: () => ipcRenderer.invoke("has-studio"),
   projects: {
+    personalMemory:input=>ipcRenderer.invoke("project-personal-memory",input),
     learning:input=>ipcRenderer.invoke("project-learning",input),
     profile: input=>ipcRenderer.invoke("project-profile",input),
     outcome: input=>ipcRenderer.invoke("project-outcome",input),
@@ -92,7 +93,7 @@ const api: Desktop = {
   command: (cmd) => ipcRenderer.invoke("workspace", cmd),
   read: (id) => ipcRenderer.invoke("content", id),
   find: (query) => ipcRenderer.invoke("find", query),
-  importFiles: (previous) => ipcRenderer.invoke("import", previous),
+  importFiles: (previous, space) => ipcRenderer.invoke("import", space ? { previous, space } : previous),
   exportFile: (id) => ipcRenderer.invoke("export", id),
 }
 contextBridge.exposeInMainWorld("harness", api)

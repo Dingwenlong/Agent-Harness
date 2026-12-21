@@ -140,6 +140,9 @@ main>footer button{background:var(--soft);white-space:nowrap}
 .custom-model :is(textarea,input):focus,.criteria textarea:focus{outline:2px solid var(--accent)}
 .custom-actions{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:16px}
 .custom-actions small{margin-right:auto}
+.custom-examples{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:8px}
+.custom-examples button{padding:3px 9px;border-radius:999px;font-size:12px;background:var(--soft);border:1px solid var(--line);color:var(--muted)}
+.custom-examples button:hover:enabled{background:var(--tint);border-color:var(--accent);color:var(--accent)}
 .custom-nav section:first-of-type{flex:0 1 auto;min-height:65px}
 .custom-nav section:last-of-type{flex:1 1 100px}
 .custom-nav+main footer{flex-wrap:wrap}

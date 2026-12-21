@@ -1,11 +1,11 @@
-import {useState} from "react"
+import {useEffect,useState} from "react"
 import {Settings2} from "lucide-react"
 import type {Profile,Project,TaskDetail} from "../projectTasks"
 import {Sheet} from "./centaurus"
 import "./projectRules.css"
 
 const api=window.harness.projects
-export function ProjectRules({project}:{project:Project}){
+export function ProjectRules({project,open,onClose}:{project:Project;open?:boolean;onClose?:()=>void}){
   const [view,show]=useState<Profile|null>()
   const [busy,wait]=useState(false)
   const [error,warn]=useState("")
@@ -19,6 +19,15 @@ export function ProjectRules({project}:{project:Project}){
     }catch{warn("无法读取本项目的权限，请核对项目状态。")}
     finally{wait(false)}
   }
+  useEffect(()=>{
+    if(open)void load()
+    else if(open===false)show(undefined)
+  },[open])
+  function dismiss(){
+    if(busy)return
+    show(undefined)
+    onClose?.()
+  }
   async function save(){
     if(!view||busy)return
     warn("");wait(true)
@@ -26,29 +35,29 @@ export function ProjectRules({project}:{project:Project}){
       const examples=cases.trim()?JSON.parse(cases):[]
       if(!Array.isArray(examples)||examples.length>4)throw Error("最多设置四组验证用例。")
       const result=await api.profile({action:"set",space:project.id,revision:view.revision,settings:{...view.settings,model:"off",cases:examples}})
-      if(result)show(undefined)
+      if(result){show(undefined);onClose?.()}
     }catch(e){warn(e instanceof SyntaxError?"请核对验证用例的 JSON 格式。":String(e).split("Error: ").at(-1)??"保存失败")}
     finally{wait(false)}
   }
   const settings=view?.settings
   return <>
-    <button className="ct-minor" onClick={load} disabled={busy}><Settings2 size={15}/>项目规则</button>
+    {open===undefined&&<button className="ct-minor" onClick={load} disabled={busy}><Settings2 size={15}/>项目规则</button>}
     {!view&&error&&<span role="alert">{error}</span>}
-    {view&&settings&&<Sheet title="项目规则" close={()=>{if(!busy)show(undefined)}}>
+    {view&&settings&&<Sheet title="项目规则" close={dismiss}>
       <div className="project-rules">
-        <p>{project.name} · 授权版本 {view.revision} · 仅在本机处理</p>
-        <label>成果必须包含的文字<input className="field" value={settings.required} maxLength={120} placeholder="可选，缺少时不交付"
+        <p>在这里设置「{project.name}」的默认要求和本机小工具。所有规则只影响当前项目，数据留在这台电脑上。<small>（规则版本 v{view.revision}）</small></p>
+        <label>成果里必须包含的文字<input className="field" value={settings.required} maxLength={120} placeholder="可选，比如固定落款或关键词，缺少时不会交付"
           onChange={e=>show({...view,settings:{...settings,required:e.target.value}})}/></label>
         <label><input type="checkbox" checked={settings.inspector} onChange={e=>show({...view,settings:{...settings,inspector:e.target.checked}})}/>
-          资料检查插件 v1.0.0 · 输入「资料查重」核对版本和重复分组</label>
+          资料检查工具 · 输入「资料查重」可找出重复内容</label>
         <label><input type="checkbox" checked={settings.poster} onChange={e=>show({...view,settings:{...settings,poster:e.target.checked}})}/>
-          排版海报 v1.0.0 · 输入「海报」加标题，支持文本快照，不使用图片</label>
+          排版海报工具 · 输入「海报」加标题即可制作文字海报</label>
         <label><input type="checkbox" checked={settings.skill} onChange={e=>show({...view,settings:{...settings,skill:e.target.checked}})}/>
-          资料摘要技能 v1.0.0 · 输入「逐份摘要」提取每份资料首段</label>
+          逐份摘要工具 · 输入「逐份摘要」可快速提取每份文件开头</label>
         <label><input type="checkbox" checked={settings.no_model} onChange={e=>show({...view,settings:{...settings,no_model:e.target.checked}})}/>
-          禁止模型参与本项目执行</label>
-        <details><summary>JS / TS 隔离验证用例 · 最多四组</summary>
-          <p>输入「对比版本并验证」检查两个快照。keep 为 true 时，旧版也必须满足这条预期。用例只用于本机验证。</p>
+          本项目禁止联网调用 AI 模型（纯本机模式）</label>
+        <details><summary>高级：代码自动验证用例（开发者用，最多四组）</summary>
+          <p>用于「对比版本并验证」时自动检查代码函数结果。keep 为 true 表示旧版也要通过，全部在本机运行。</p>
           <textarea aria-label="隔离验证用例" className="field" rows={6} value={cases} onChange={e=>edit(e.target.value)}
             placeholder={'[{"symbol":"price","args":[],"expected":0,"keep":true}]'}/>
         </details>
@@ -68,7 +77,7 @@ export function UnitResults({task}:{task:TaskDetail}){
     {r.required&&<p>必含文字 · {r.required}</p>}
     {r.units.map((u,i)=>{
       const s=task.units?.[i]
-      return <div key={i}><strong>{i+1} · {u.mode==="work"?"Work":"Coding"} · {s&&state[s.state]}</strong>
+      return <div key={i}><strong>{i+1} · {u.mode==="work"?"文档与整理":"代码检查"} · {s&&state[s.state]}</strong>
         <p>{u.criterion}</p>{u.dependency&&<small>依赖步骤 {u.dependency} · </small>}
         <small>模型调用 {s?.used??0} / {u.maxCalls}</small>
         {s?.evidence&&<p>{s.evidence}</p>}

@@ -254,6 +254,8 @@ pub enum Command {
     },
     Board {
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space: Option<String>,
     },
     Save {
         board: i64,
@@ -268,6 +270,8 @@ pub enum Command {
         name: String,
         text: String,
         previous: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space: Option<String>,
     },
     Propose {
         board: i64,
@@ -304,6 +308,8 @@ pub enum Command {
         mime: String,
         data: String,
         previous: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space: Option<String>,
     },
     ImportDocument {
         name: String,
@@ -312,6 +318,8 @@ pub enum Command {
         original: Option<String>,
         previous: Option<i64>,
         folder_key: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space: Option<String>,
     },
     Favorite {
         id: i64,

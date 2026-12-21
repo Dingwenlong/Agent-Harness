@@ -75,6 +75,7 @@ async function posters() {
   const directory = join(profile, "poster-profile")
   await session(async ({page,projects,click,input,prompts}) => {
     assert.equal(await page.evaluate(()=>window.harness.hasStudio()), false)
+    await click("更多设置")
     await click("项目规则")
     const rules = page.getByRole("dialog",{name:"项目规则"})
     const poster = rules.getByRole("checkbox",{name:/排版海报/})
@@ -155,7 +156,9 @@ try {
     await inputs.getByRole("button",{name:/创意方向/}).click()
     await click("完成")
     await input.fill(goal)
+    await click("更多设置")
     assert.equal(await page.getByRole("checkbox",{name:"交付后回填画布"}).isChecked(),true)
+    await click("更多设置")
     await click("发送")
     await page.locator(".project-outcome").filter({hasText:"待验收"}).waitFor()
     const confirmations = await prompts()

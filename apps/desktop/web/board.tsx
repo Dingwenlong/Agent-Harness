@@ -384,7 +384,7 @@ export function Canvas(p: Props) {
         {box && <div className="rubber" style={box} />}
       </div>
       {p.projects?.state?.home && <ProjectionCards
-        space={p.projects.state.home} open={p.projects.open} board={p.board} surface={surface}
+        space={p.board.space ?? p.projects.state.home} open={p.projects.open} board={p.board} surface={surface}
         scale={scale} hand={hand} onCards={setCards} clear={() => select([])}
         fit={() => save(fitScene(v, cards))}
         center={{x:340-v.x/v.zoom, y:265-v.y/v.zoom}}

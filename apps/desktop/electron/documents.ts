@@ -84,22 +84,23 @@ export async function parseDocument(name: string, bytes: Buffer) {
 }
 
 export async function importDocument(
-  send: Send, name: string, bytes: Buffer, previous?: number, folderKey?: string,
+  send: Send, name: string, bytes: Buffer, previous?: number, folderKey?: string, space?: string,
 ) {
-  return saveParsedDocument(send, name, bytes, await parseDocument(name, bytes), previous, folderKey)
+  return saveParsedDocument(send, name, bytes, await parseDocument(name, bytes), previous, folderKey, space)
 }
 
 // Only the main process keeps this pair. A project draft may approve the same
 // snapshot much later, after the file on disk has been replaced or deleted.
 export function saveParsedDocument(
   send: Send, name: string, bytes: Buffer, { text, mime }: { text: string; mime: string },
-  previous?: number, folderKey?: string,
+  previous?: number, folderKey?: string, space?: string,
 ) {
   const extracted = Buffer.from(text)
   return send<Snapshot>({
     op: "import_document", name, mime, data: extracted.toString("base64"), previous,
     original: extracted.equals(bytes) ? undefined : bytes.toString("base64"),
     folder_key: folderKey,
+    ...(space ? { space } : {}),
   })
 }
 

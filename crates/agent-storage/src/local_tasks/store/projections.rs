@@ -315,13 +315,35 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
-        // Legacy Studio has no project dimension. Never infer another mapping by
-        // matching a project name, numeric view id, or the contents of an asset.
-        if space != home(&tx, owner)? {
+        // Authorize against the board's explicit project binding when present;
+        // legacy Studio boards without a space binding belong exclusively to home.
+        let exists_space: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM visible_sessions WHERE owner_id=? AND space_id=? AND first_session=1)",
+                [owner, &space],
+                |r| r.get(0),
+            )
+            .map_err(db_error)?;
+        if !exists_space {
             return Err(DENIED);
         }
         let (connection, library) = transition::studio(&tx)?;
         let studio = connection.unchecked_transaction().map_err(db_error)?;
+        let board_owner: Option<String> = studio
+            .query_row(
+                "SELECT space_id FROM board_spaces WHERE board=?",
+                [board],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap_or(None);
+        let expected_space = match board_owner {
+            Some(s) => s,
+            None => home(&tx, owner)?,
+        };
+        if space != expected_space {
+            return Err(DENIED);
+        }
         if let Action::Sync { exists, writable } = &request.action {
             let current: Option<i64> = studio
                 .query_row("SELECT revision FROM boards WHERE id=?", [board], |r| {

@@ -155,6 +155,7 @@ try{
     assert.equal(result.counts.imports,1)
     assert.equal(result.counts.tasks,0)
     const click=name=>page.getByRole("button",{name,exact:true}).click()
+    await click("更多设置")
     await click("项目核对")
     const panel=page.getByRole("dialog",{name:"项目核对",exact:true})
     await panel.getByText("恢复新提交",{exact:true}).waitFor()

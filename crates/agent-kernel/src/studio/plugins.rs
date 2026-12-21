@@ -223,6 +223,7 @@ mod tests {
                 name: "unplaced".into(),
                 text: "private".into(),
                 previous: None,
+                space: None,
             },
             Some(cat),
         )

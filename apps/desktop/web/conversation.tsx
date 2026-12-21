@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from "react"
-import {ArrowUp,Check,ChevronDown,Folder,Monitor,Pencil,Plus,Sparkles,X} from "lucide-react"
+import {ArrowUp,Check,ChevronDown,PanelsTopLeft,Monitor,Pencil,Plus,Sparkles,X} from "lucide-react"
 import type {Board} from "../shared"
 import type {LocalAction,ProjectSource} from "../projectTasks"
 import "./conversation.css"
@@ -103,10 +103,10 @@ export function GoalBubble({text,busy,pause,apply,separate}:EditProps){
   </div>
 }
 const routes={auto:"自动选模型",local:"本机工具",chatgpt:"ChatGPT"}
-export function Composer({draft,change,send,board,boards,canvasAllowed,choose,load,initialize,add,files,busy,project,openProject,custom}:{
+export function Composer({draft,change,send,board,boards,canvasAllowed,choose,load,initialize,add,files,busy,custom}:{
   draft:RequestDraft; change:(d:RequestDraft)=>void;send:(goal:string)=>void
   board?:Board;boards:Board[];canvasAllowed:boolean;choose:(id?:number)=>void;load:()=>Promise<void>;initialize:()=>void;add:()=>void
-  files:string[];busy:boolean;project:string;openProject:()=>void;custom:()=>void
+  files:string[];busy:boolean;custom:()=>void
 }){
   const [menu,toggle]=useState<"boards"|"models">()
   const box=useRef<HTMLDivElement>(null)
@@ -129,22 +129,20 @@ export function Composer({draft,change,send,board,boards,canvasAllowed,choose,lo
         <span className="ct-cut">{draft.sourceKind==="patch"?(i?"候选版 · ":"原版 · "):""}{f}</span><X size={14}/></button>)}
     </div>}
     <textarea ref={input} disabled={busy} aria-label={draft.sent?"继续对话":"任务目标"} value={draft.goal}
-      placeholder={draft.sent?"继续对话…":"描述你想完成的任务…"}
+      placeholder={draft.sent?"继续补充或追问…":""}
       onFocus={()=>toggle(undefined)} onChange={e=>update({goal:e.target.value})}
       onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();submit()}}}/>
     <div className="row ct-tools">
       {!draft.sent&&<div className="choice">
-        <button aria-label="选择画布" aria-expanded={menu==="boards"} title={board?.name??"不关联画布 · "+project}
+        <button className={board?"choice-active":undefined} aria-label="选择画布" aria-expanded={menu==="boards"} title={board?"已关联画布 · "+board.name:"当前不关联画布，可点此选择画布"}
           onClick={()=>{if(menu==="boards")close();else{toggle("boards");void load()}}}>
-          <Folder size={16}/><span className="ct-cut">{board?.name??"选择画布"}</span><ChevronDown size={13}/>
+          <PanelsTopLeft size={16}/><span className="ct-cut">{board?.name??"不关联画布"}</span><ChevronDown size={13}/>
         </button>
         {menu==="boards"&&<div className="choice-menu">
           <button aria-pressed={!board} onClick={()=>{close();choose()}}>不关联画布<span className="grow"/>{!board&&<Check size={15}/>}</button>
-          <button aria-label="选择项目" onClick={()=>{close();openProject()}} className="project-choose"><span className="ct-cut">项目 · {project}</span><ChevronDown size={13}/></button>
-          {!canvasAllowed&&<small>画布仅支持个人项目</small>}
-          {canvasAllowed&&!boards.length&&<button onClick={()=>{close();initialize()}}><Plus size={15}/>启用画布</button>}
-          {canvasAllowed&&boards.map(b=><button key={b.id} aria-pressed={board?.id===b.id} onClick={()=>{close();choose(b.id)}}>
-            <span className="ct-cut">{b.name}</span><span className="grow"/>{board?.id===b.id&&<Check size={15}/>}</button>)}
+          {!boards.length&&<button onClick={()=>{close();initialize()}}><Plus size={15}/>启用画布</button>}
+          {boards.map(b=><button key={b.id} aria-pressed={board?.id===b.id} onClick={()=>{close();choose(b.id)}}>
+            <PanelsTopLeft size={14}/><span className="ct-cut">{b.name}</span><span className="grow"/>{board?.id===b.id&&<Check size={15}/>}</button>)}
         </div>}
       </div>}
       <button className="add-source" title="添加资料" aria-label="添加资料" onClick={()=>{close();add()}}><Plus size={19}/></button>
@@ -155,10 +153,10 @@ export function Composer({draft,change,send,board,boards,canvasAllowed,choose,lo
         {menu==="models"&&<div className="choice-menu model-choices">
           {(Object.keys(routes) as Route[]).map(r=><button key={r} aria-label={routes[r]} aria-pressed={r===draft.model}
             onClick={()=>{close();update({model:r})}}>{r==="local"?<Monitor size={15}/>:<Sparkles size={15}/>}
-            <span>{routes[r]}<small>{r==="auto"?"优先本机工具，不自动外发":r==="local"?"只用项目获准的本机工具":"套餐 · 发送前核对模型和文字"}</small></span>
+            <span>{routes[r]}<small>{r==="auto"?"优先用这台电脑完成，不自动联网":r==="local"?"只在这台电脑上处理，文件不外发":"用 ChatGPT 套餐，发前逐字确认"}</small></span>
             <span className="grow"/>{r===draft.model&&<Check size={14}/>}</button>)}
           <button aria-label="自定义模型" onClick={()=>{close();custom()}}><Sparkles size={15}/>
-            <span>自定义模型<small>Claude、Gemini、DeepSeek · 单独核对文字</small></span></button>
+            <span>自定义模型<small>Claude / Gemini / DeepSeek · 发前确认</small></span></button>
         </div>}
       </div>
       <button className="ct-send" aria-label="发送" disabled={!draft.goal.trim()||busy} onClick={submit}><ArrowUp size={20}/></button>

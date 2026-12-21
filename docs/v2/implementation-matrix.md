@@ -24,10 +24,10 @@
 | 范围 | 已实现及验证入口 | 仍有的边界 |
 |---|---|---|
 | 常驻服务 | [单进程连接](../../apps/desktop/electron/daemon.ts)与 [Rust 服务](../../crates/agent-daemon/src/desktop.rs)按配置目录互斥，复用三条逻辑通道。[进程回归](../../crates/agent-daemon/tests/desktop.rs) · [退出交接校验](../../apps/desktop/test/projectPlan.mjs) · [Windows 离线跨进程重连](../../crates/agent-daemon/src/desktop/handoff/tests.rs) | 只延续获准的项目循环。真实套餐已验证任务结束后冷启动恢复，仍需验证运行中退出、后台续跑及重连。普通文档断开失效，守护进程丢失、待审批或用量未知均不能重发 |
-| 任务和模型 | [CTSK 6](../../crates/agent-storage/src/local_tasks/store.rs) 是唯一任务库。CTPA 只读导入并保留来源，[迁移和重启](../../crates/agent-daemon/src/personal/store/tests/cutover.rs)按绑定核对。默认绑定唯一，其他项目和会话分别[授权](../../crates/agent-storage/src/local_tasks/store/cloud.rs) | [内容库](../../crates/agent-storage/src/studio/content.rs)从只读旧 Studio 接续资料和未决结算，不能发起第二套任务。跨库核对仍需回执 |
+| 任务和模型 | [CTSK 6](../../crates/agent-storage/src/local_tasks/store.rs) 是唯一任务库。CTPA 只读导入并保留来源，[迁移和重启](../../crates/agent-daemon/src/personal/store/tests/cutover.rs)按绑定核对。默认绑定唯一，其他项目和会话分别[授权](../../crates/agent-storage/src/local_tasks/store/cloud.rs)。[内容库](../../crates/agent-storage/src/studio/content.rs)通过 `board_spaces` / `asset_spaces` 支持各项目独立画布与资料隔离并平滑升级旧库（[投影隔离单测](../../crates/agent-storage/src/local_tasks/store/projections/tests.rs)） | 旧 Studio 仅只读接续资料和未决结算，不能发起第二套任务；历史无归属画布仍严格锁定在默认个人项目。跨库核对仍需回执 |
 | 云模型与步骤 | [ModelPort](../../crates/agent-kernel/src/model.rs)复核驻留。[ChatGPT 规划](../../crates/agent-kernel/src/orchestration.rs)和[三家 API 工具请求](../../crates/agent-kernel/src/tool_calling.rs)共用轮次、期限、取消和重复调用检查，以及[统计与分组](../../crates/agent-kernel/src/tool_calling/analysis.rs)的定义和计算。[回归](../../apps/desktop/test/providers.mjs) | ChatGPT 依据当步授权按序号或全部输入统计、按相同正文分组，仅反馈数值。三家 API 另支持工具发现、计算、指定文件片段、单层目录和项目知识查找。资料逐次审批，知识命中仅本机可见。三家仅离线验证 |
 | AI 复盘 | [结构化建议](../../apps/desktop/reflection.ts)经隔离视图、原生确认和会话复核带回。[桌面联测](../../apps/desktop/test/projectPlanFlow.mjs) | 仅手动输入脱敏案例。用户可选填偏好草稿、勾选技能核对项。复盘回答不参与自动学习，不自动执行或发布 |
-| 记忆与技能 | [会话学习](../../crates/agent-storage/src/local_tasks/store/memory.rs)与[技能归档](../../crates/agent-storage/src/local_tasks/store/learn.rs)接入真实任务与文本验收。[桌面回归](../../apps/desktop/test/learning.mjs) | 本机规则按独立验收和纠正更新自然语言偏好。仅会话授权的明确偏好与另写的脱敏提示可加入普通文本系统指令。摘要和技能原文留在本机，脚本关闭 |
+| 记忆与技能 | [个人空间](../../crates/agent-storage/src/local_tasks/store/memory/personal.rs)（`personal.memory`）、[会话学习](../../crates/agent-storage/src/local_tasks/store/memory.rs)与[技能归档](../../crates/agent-storage/src/local_tasks/store/learn.rs)接入真实任务与文本验收，主界面分离「个人空间」「会话偏好」浮层与「会话记忆与技能」管理页。[桌面回归](../../apps/desktop/test/learning.mjs) · [个人空间回归](../../apps/desktop/test/personalSpace.mjs) | 本机规则按独立验收和纠正更新自然语言偏好。个人记忆不自动注入云端，仅会话授权的明确偏好与另写的脱敏提示可加入普通文本系统指令。摘要和技能原文留在本机，脚本关闭 |
 | 知识和分支 | [知识容量规则](v2.9/folders-and-knowledge.md)与[Fork 预算](v2.9/workspace-contracts.md)已写入契约 | 项目必需项和可选推荐已有不同路径。逐原子强制分类、真实分支和在线网页尚未放行 |
 
 ## 共用约束与后续能力
@@ -71,8 +71,8 @@
 | 场景 | 能力与决策 | 状态 | 现有入口或契约 | 缺口与下一项验收 |
 |---|---|---|---|---|
 | W01、W02 | 任务中心与前置依赖 · AD06、AD08、AD27 | 部分 | [统一入口](../../apps/desktop/web/projectDesk.tsx) · [实机回归](../../apps/desktop/test/centaurus.mjs) · [工作空间](../../apps/desktop/web/app.tsx) · [桌面回归](../../apps/desktop/test/workspace.mjs) | 已有待办、依赖和验收。新任务共用同一身份，旧记录按原权限结算。待验证自动拆分、并行调度、重复简报与撤回 |
-| W03、W04 | 资料版本和撤权 · AD09 | 部分 | [Studio](../../crates/agent-storage/src/studio.rs) · [文件夹连接](../../apps/desktop/electron/inbox.ts) | 已有本机版本和按次复制。待验跨会话、企业来源失权、旧视图和缓存遮蔽 |
-| W05、W06、W07 | 无限画布、选区与回填 · AD03、AD09 | 预览 | [画布](../../apps/desktop/web/board.tsx) · [回填](../../crates/agent-storage/src/studio/chief.rs) | 回归多画布引用、混合驻留选区、布局变化和完成事件重投 |
+| W03、W04 | 资料版本和撤权 · AD09 | 部分 | [统一资料空间](../../apps/desktop/web/ProjectOutcomes.tsx) · [Studio](../../crates/agent-storage/src/studio.rs) · [文件夹连接](../../apps/desktop/electron/inbox.ts) | 已融合项目成果与本机资料并按 `asset_spaces` 分项目隔离。待验跨会话、企业来源失权、旧视图和缓存遮蔽 |
+| W05、W06、W07 | 无限画布、选区与回填 · AD03、AD09 | 预览 | [项目树与画布](../../apps/desktop/web/projectSessions.tsx) · [画布](../../apps/desktop/web/board.tsx) · [项目画布鉴权](../../crates/agent-storage/src/local_tasks/store/projections.rs) · [回填](../../crates/agent-storage/src/studio/chief.rs) | 已按 `board_spaces` 融合至项目树并禁止跨项目放置。继续回归多画布引用、混合驻留选区、布局变化和完成事件重投 |
 | W08、W09、W10 | 多媒体生成 · AD14 | 设计 | [媒体契约目标](../archive/v2/architecture-v2.7.md#411-多媒体生成) · [现有海报](../../crates/agent-local-tools/src/studio/plugins/poster.rs) | 已有静态排版。生成图片、视频、语音、转写和音乐需插件接入，逐项核对部分交付、费用、重试和取消 |
 | W11、W12 | 端云协作 · AD05 | 暂缓 | [交接规则](../archive/v2/architecture-v2.7.md#64-端云协同) | 待企业适配。断线、重复接管和迟到回执不得造成双重执行 |
 | W13、W14 | Mini App 与升级 · AD14、AD15 | 部分 | [内置界面](../../apps/desktop/web/plugins.tsx) · [插件目标](phase-1/plugins.md) | 已有内置工具入口。外部界面隔离、升级拒绝和卸载需专项验证 |

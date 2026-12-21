@@ -305,7 +305,11 @@ async function open() {
   }
   handle("content", bytes)
   handle("find", async (query: string) => (await send<{ ids: number[] }>({ op: "search", query })).ids)
-  handle("import", async (previous?: number) => {
+  handle("import", async (arg?: number | { previous?: number; space?: string }) => {
+    const previous = typeof arg === "number" ? arg : arg?.previous
+    const space = typeof arg === "object" && arg !== null ? arg.space : undefined
+    if (space !== undefined && (typeof space !== "string" || !/^[0-9a-f]{32}$/.test(space)))
+      throw Error("项目参数无效。")
     const pick = await dialog.showOpenDialog(win, {
       title: previous ? "选择同格式的新版本" : "导入到本机资料空间",
       properties: previous ? ["openFile"] : ["openFile", "multiSelections"],
@@ -323,11 +327,11 @@ async function open() {
             throw Error("请选择本机普通文件。文本、CSV 最大 1 MiB，Office、PDF 最大 7 MiB。")
           })
           try {
-            snapshot = await importDocument(send, name, data, previous)
+            snapshot = await importDocument(send, name, data, previous, undefined, space)
           } catch (e) {
             if (extname(name).toLowerCase() !== ".pdf" || !isImageOnlyPdfError(e)) throw e
             // Scans can still be preserved as original-only assets outside the AI intake.
-            snapshot = await send<Snapshot>({op:"import",name,mime:"application/pdf",data:data.toString("base64"),previous})
+            snapshot = await send<Snapshot>({op:"import",name,mime:"application/pdf",data:data.toString("base64"),previous,...(space?{space}:{})})
           }
           ids.push(snapshot.result!)
           continue
@@ -340,7 +344,7 @@ async function open() {
         if ((mime.startsWith("text/") || mime === "application/json") && info.size > 1024 * 1024)
           throw Error("源码和文本文件不能超过 1 MB。")
         const data = (await readFile(file)).toString("base64")
-        snapshot = await send<Snapshot>({ op: "import", name: basename(file), mime, data, previous })
+        snapshot = await send<Snapshot>({ op: "import", name: basename(file), mime, data, previous, ...(space ? { space } : {}) })
         ids.push(snapshot.result!)
       }
     } catch (e) {

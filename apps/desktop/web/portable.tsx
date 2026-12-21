@@ -210,13 +210,13 @@ export function PortablePane({ board, boardName }: { board: number; boardName: s
             <Upload size={16} />导入插件目录
           </button>
         </div>
-        <p>所有画布都可以查看已导入的插件。仅保存静态内容，不执行脚本。</p>
+        <p>导入外部扩展工具包供各画布查看。只保存静态说明和素材，不会自动运行外部脚本。</p>
         {plugins.length ? (
           <ul>{plugins.map(r => row(r, "plugins"))}</ul>
         ) : !busy && !warning && (
           <div className="extension-card bundle-empty">
             <span className="bundle-icon"><PackageOpen size={22}/></span>
-            <div><h3>暂无插件</h3><p>选择本机插件目录，预览并确认要导入的内容。</p></div>
+            <div><h3>暂无插件</h3><p>需要额外工具包时，可从本机文件夹导入并预览内容。</p></div>
           </div>
         )}
       </section>
@@ -229,13 +229,13 @@ export function PortablePane({ board, boardName }: { board: number; boardName: s
             <Upload size={16} />导入技能
           </button>
         </div>
-        <p>按来源和版本分组。启用或停用整组技能只影响当前画布「{boardName}」。</p>
+        <p>这里管理从外部导入的提示词说明包（与「记忆与技能」里的常用模板分开）。启停只影响画布「{boardName}」。</p>
         {skills.length ? (
           <ul>{skills.map(r => row(r, "skills"))}</ul>
         ) : !busy && !warning && (
           <div className="extension-card bundle-empty">
             <span className="bundle-icon"><FileText size={22}/></span>
-            <div><h3>暂无技能</h3><p>可单独导入 SKILL.md，插件附带的技能也会显示在这里。</p></div>
+            <div><h3>暂无技能</h3><p>如果有外部写好的提示词说明文件（SKILL.md），可点击右上角导入。</p></div>
           </div>
         )}
       </section>

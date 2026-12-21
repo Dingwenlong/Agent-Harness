@@ -1,5 +1,5 @@
 import React, {useEffect,useRef,useState} from "react"
-import {ArrowLeft,Check,CheckCircle2,ChevronRight,ClipboardCheck,CodeXml,Download,FileText,Folder,Plus,Sparkles,ArrowUpDown} from "lucide-react"
+import {ArrowLeft,Check,CheckCircle2,ChevronDown,ChevronRight,ClipboardCheck,CodeXml,Download,FileText,Folder,ListChecks,Plus,Settings2,Sparkles,ArrowUpDown} from "lucide-react"
 import {localLabels,taskStatus,type ProjectState,type TaskDetail,type TaskRow,type LocalAction,type Executor} from "../projectTasks"
 import type {Board,InboxState,Snapshot,WorkExit,WorkSurface} from "../shared"
 import {DesktopFrame,RailSplitter} from "./shell"
@@ -11,6 +11,7 @@ import {ProjectTransition} from "./ProjectTransition"
 import {ProjectOutcomes,TaskOutcomes} from "./ProjectOutcomes"
 import {ProjectRules,UnitResults} from "./projectRules"
 import {DiscoveryBanner,LearningEntry,LearningPage,LearningSheet,canLearn,useLearningPreview,type LearningScope} from "./projectLearning"
+import {PersonalSpace} from "./personalSpace"
 import type {ReuseTarget} from "../outcomes"
 import {isActive} from "./writing"
 import {SettingsPage} from "./settings"
@@ -31,7 +32,7 @@ export type StudioBridge={
   go:(page:Page)=>void;switchBoard:(id:number)=>void;createBoard:()=>void
   openRow:(key:string)=>void;openSearch:()=>void;openInbox:()=>void;disconnect:()=>Promise<void>
 }
-type Leave=(page:"home"|"tasks"|"learning",goal?:string,board?:number,ids?:number[])=>void
+type Leave=(page:"home"|"tasks"|"library"|"learning"|"profile",goal?:string,board?:number,ids?:number[])=>void
 type Props={studio:(entry:StudioEntry,leave:Leave,appearance:ReturnType<typeof useAppearance>,projects:ProjectNavigation,
   onShell:(shell:StudioShellState)=>void,bridge:React.RefObject<StudioBridge|null>,
   preparePersonal:()=>Promise<void>,canvasAllowed:boolean,navigating:boolean)=>React.ReactNode}
@@ -41,7 +42,12 @@ const maxSources=(action:LocalAction)=>action==="patch"?2:action==="checklist"?0
 const time=(value:number)=>new Date(value).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})
 const refOf=(r:TaskRow)=>({space:r.space,id:r.id})
 const titleOf=(r:TaskRow)=>r.goal.replace(/\s+/g," ")
-// Keep extraction separate from tasks that merely ask to use existing knowledge.
+const starters=[
+  {icon:ListChecks,title:"整理待办清单",hint:"把零散事项理清先后步骤",text:"待办：筹备下周产品体验会；确认场地；发送邀请"},
+  {icon:FileText,title:"总结几份文档",hint:"挑选文件，快速提炼重点",text:"帮我核对资料并生成覆盖报告"},
+  {icon:ArrowUpDown,title:"对比两版改动",hint:"找出原版和修改版的区别",text:"对比两个版本的改动并生成补丁"},
+  {icon:CodeXml,title:"检查代码问题",hint:"查找源码里的待办和冲突",text:"检查源码中的遗留事项和合并冲突"},
+]
 function knowledgeGoal(text:string) {
   const goal=text.replace(/\s/g,"")
   return !/(?:不要|别|不用|无需|禁止|不想).{0,8}(?:存|提|整|入|加|抽|梳)/.test(goal)&&
@@ -59,7 +65,7 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
   const version=[task.space,task.id,task.revision,task.hash].join("/")
   const [formattedFor,format]=useState<string>()
   const rich=markdownable&&formattedFor===version
-  const [proofOpen,setProofOpen]=useState(true)
+  const [proofOpen,setProofOpen]=useState(source!==undefined)
   // Searching the same source twice fetches a new detail with the same ID and hash.
   useEffect(()=>{
     if(source!==undefined)setProofOpen(true)
@@ -83,15 +89,15 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
       </div>
       <TaskGoal key={task.id} task={task} fallback={revise} changed={changed} disabled={!!task.parent||!!task.planTask&&task.state!=="completed"}/>
       <div className="row project-state">{task.state==="completed"?<><CheckCircle2 size={17}/>执行完成</>:taskStatus(task)}
-        <span className="project-meta-pill">{task.mode==="coding"?"Coding":"Work"}</span>
-        {!!task.sources.length&&<span className="project-meta-pill">{task.sources.length} 份输入</span>}
-        {!!task.routing?.knowledge?.length&&<span className="project-meta-pill">引用 {task.routing.knowledge.length} 条知识</span>}
-        <span className="grow"/><small>{time(task.created)} · 本机工具</small></div>
+        <span className="project-meta-pill">{task.mode==="coding"?"代码检查":"文档与整理"}</span>
+        {!!task.sources.length&&<span className="project-meta-pill">{task.sources.length} 份参考文件</span>}
+        {!!task.routing?.knowledge?.length&&<span className="project-meta-pill">参考了 {task.routing.knowledge.length} 条知识</span>}
+        <span className="grow"/><small>{time(task.created)} · 本机完成</small></div>
       {task.state==="completed"&&task.hash&&<div className="ct-result">
-        <div className="row project-file"><FileText size={17}/><span className="ct-cut">{task.filename||"消息交付"} · v{task.artifacts?.[0]?.version??task.attempt??1}</span><span className="grow"/>
+        <div className="row project-file"><FileText size={17}/><span className="ct-cut">{task.filename||"文字回复"} · v{task.artifacts?.[0]?.version??task.attempt??1}</span><span className="grow"/>
           {markdownable&&<div className="project-view-toggle" role="group" aria-label="成果阅读视图">
             <button type="button" aria-pressed={!rich} onClick={()=>format(undefined)}>原文</button>
-            <button type="button" aria-pressed={rich} onClick={()=>format(version)}>排版</button>
+            <button type="button" aria-pressed={rich} title="切换为更易读的排版格式" onClick={()=>format(version)}>排版</button>
           </div>}
           {task.filename&&<button className="ct-minor" onClick={save}><Download size={15}/>导出副本</button>}
         </div>
@@ -103,7 +109,7 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
       {task.invalidated?<p className="ct-ref-warning" role="alert">上游成果已撤回或引用失效。保留执行记录，不能继续验收通过或复用，请重新选择有效版本。</p>:
         task.withdrawn?<p className="ct-ref-warning">本次验收已撤回，全部交付项停止复用。</p>:
         task.state==="completed"&&task.outcome==="pending"&&!!task.hash&&<p className="ct-review-note">
-          执行已完成，等待你核对验收条件和证据。{(task.artifacts?.length??0)>1?"本次 "+task.artifacts!.length+" 项成果一并验收。":!task.filename?"本次验收对象为消息正文。":""}
+          结果已准备好，请检查上方内容后确认是否收下。{(task.artifacts?.length??0)>1?"本次共 "+task.artifacts!.length+" 项成果会一并确认。":!task.filename?"本次结果为文字回复。":""}
         </p>}
       {task.state==="completed"&&<div className="ct-decisions row">
         <strong className={"project-outcome "+(task.invalidated?"invalidated":task.outcome)}>{taskStatus(task)}</strong><span className="grow"/>
@@ -152,7 +158,7 @@ export function ProjectDesk({studio}:Props){
   const [snapshot,setSnapshot]=useState<Snapshot>()
   const [active,choose]=useState("")
   const [canvas,selectCanvas]=useState<number>()
-  const [page,navigate]=useState<"home"|"tasks"|"detail"|"plan"|"library"|"learning">("home")
+  const [page,navigate]=useState<"home"|"tasks"|"detail"|"plan"|"library"|"learning"|"profile">("home")
   const [planId,viewPlan]=useState("")
   const [settings,configure]=useState<"main"|"personal">()
   const [sheet,show]=useState<"name"|"switch"|"find"|"inputs">()
@@ -169,6 +175,18 @@ export function ProjectDesk({studio}:Props){
   const [personal,setPersonal]=useState(false)
   const [backfill,setBackfill]=useState(true)
   const [messageOnly,asMessage]=useState(false)
+  const [moreOpen,setMoreOpen]=useState(false)
+  const [projectDialog,setProjectDialog]=useState<"rules"|"reconcile">()
+  const [libraryAssetId,setLibraryAssetId]=useState<number>()
+  const moreRef=useRef<HTMLDivElement>(null)
+  useEffect(()=>{
+    if(!moreOpen)return
+    const outside=(e:PointerEvent)=>{if(!moreRef.current?.contains(e.target as Node))setMoreOpen(false)}
+    const esc=(e:KeyboardEvent)=>{if(e.key==="Escape")setMoreOpen(false)}
+    document.addEventListener("pointerdown",outside)
+    document.addEventListener("keydown",esc)
+    return ()=>{document.removeEventListener("pointerdown",outside);document.removeEventListener("keydown",esc)}
+  },[moreOpen])
   const lock=useRef(false)
   const sessions=useProjectSessions(fail)
   const thread=sessions.thread
@@ -189,9 +207,12 @@ export function ProjectDesk({studio}:Props){
   const background=saved.find(p=>p.background)
   const currentPlan=plans.find(p=>p.id===planId&&p.space===id)
   const projectName=(key:string)=>data?.spaces.find(p=>p.id===key)?.name??""
+  const homeId=data?.home??""
+  const boardOwner=(b:Board)=>b.space??homeId
   const boards=snapshot?.boards??[]
-  const canvasAllowed=!!id&&id===data?.home
-  const board=canvasAllowed?boards.find(b=>b.id===canvas):undefined
+  const projectBoards=boards.filter(b=>boardOwner(b)===id)
+  const canvasAllowed=!!id
+  const board=projectBoards.find(b=>b.id===canvas)
   const draftKey=id+":"+thread.id
   const draft=thread.space&&thread.space!==id?fresh():thread.draft
   const last=thread.space===id?thread.turns.at(-1):undefined
@@ -215,7 +236,7 @@ export function ProjectDesk({studio}:Props){
   const preview=useLearningPreview(id,thread.id,learningBound&&page==="home"&&!entry&&!settings&&!learning)
   const modal=!!sheet||!!learning
   const go=(dest:typeof page)=>{
-    navigate(dest);configure(undefined);show(undefined);fail("");tell("")
+    navigate(dest);configure(undefined);show(undefined);setMoreOpen(false);setProjectDialog(undefined);fail("");tell("")
     if(dest==="tasks"&&page!=="detail"){filterBy("全部");filterMode("all");byScope("all")}
   }
   const switchTo=async(space:string)=>{
@@ -359,7 +380,11 @@ export function ProjectDesk({studio}:Props){
       else if(result.status==="setup")fail("需要先在设置中连接 ChatGPT 并确认套餐模型。草稿已保留。")
       else if(result.status!=="closed")fail("无法打开 ChatGPT 任务，请回到当前窗口后重试。")
       else if(result.projectPlan)await resume(result.projectPlan)
-      else if(result.asset!==undefined)enter({page:"library",saved:result})
+      else if(result.asset!==undefined){
+        await loadBoard()
+        setLibraryAssetId(result.asset)
+        go("library")
+      }
     }finally{setPersonal(false)}
   })
   const open=(task:TaskRow)=>run(async()=>delivered(await api.detail(refOf(task))))
@@ -380,7 +405,8 @@ export function ProjectDesk({studio}:Props){
     if(busy)return
     if(p==="home")start()
     else if(p==="tasks"){go("tasks");void run(async()=>{await refresh();await existing()})}
-    else if(p==="library")void run(async()=>go("library"))
+    else if(p==="library")void run(async()=>{setLibraryAssetId(undefined);await existing();go("library")})
+    else if(p==="profile")void run(async()=>go("profile"))
     else if(p==="learning")void run(()=>openLearningPage("memory"))
     else if(p==="settings")configure("main")
     else enter({page:p,board:canvas})
@@ -401,8 +427,8 @@ export function ProjectDesk({studio}:Props){
   })
   const toggle=(key:number)=>change({...draft,ids:draft.ids.includes(key)?draft.ids.filter(i=>i!==key):[...draft.ids,key]})
   const importFiles=()=>run(async()=>{
-    if(!board||!canvasAllowed||sessions.latest().id!==thread.id)throw Error("请重新选择个人项目画布。")
-    const result=await desktop.importFiles()
+    if(!board||sessions.latest().id!==thread.id)throw Error("请重新选择当前项目的画布。")
+    const result=await desktop.importFiles(undefined,id&&id!==homeId?id:undefined)
     if(!result)return
     setSnapshot(result.snapshot)
     const current=result.snapshot.boards.find(b=>b.id===board.id)
@@ -425,7 +451,7 @@ export function ProjectDesk({studio}:Props){
     const intent=inferGoal(text,names,d.model)
     if(knowledgeGoal(text)){
       if(!names.length)return {knowledge:true,note:"请点加号添加要提炼的资料，支持文本、Word、Excel、CSV 和 PDF。只在本机处理。"}
-      if(boardId!=null&&(id!==data?.home||d.ids.some(k=>!selected?.scene.nodes.some(n=>n.id===k)||!asset(k))))
+      if(boardId!=null&&((selected&&boardOwner(selected)!==id)||d.ids.some(k=>!selected?.scene.nodes.some(n=>n.id===k)||!asset(k))))
         return {note:"画布资料不可用，请重新选择。"}
       if(d.sources.length&&d.sourceKind!=="report")return {note:"请移除其他用途的附件，重新添加要提炼的文档。"}
       return {knowledge:true,note:"前往当前项目的知识库，核对来源后开始本机提炼。你确认的知识才会生效，附件不会发送给 ChatGPT。"}
@@ -439,7 +465,7 @@ export function ProjectDesk({studio}:Props){
     if([...text].length>500)return {note:"目标超过 500 字，请点消息下方的笔缩短后再提交。"}
     if(intent==="clarify")return {note:"你希望得到什么结果？可以补充一句，例如「把这些事项整理成待办清单」。"}
     if(intent==="index")return boardId==null?{note:"需要在画布中选择项目目录。可新建任务并选择画布，不会自动授权目录。"}:{intent,note:"请选择要检查的项目目录。"}
-    if(boardId!=null&&id!==data?.home)return {note:"当前画布仅关联个人项目，请切换到个人项目或移除画布。"}
+    if(boardId!=null&&selected&&boardOwner(selected)!==id)return {note:"当前画布不属于这个项目，请切换项目或移除画布。"}
     if(d.ids.some(k=>!selected?.scene.nodes.some(n=>n.id===k)||!asset(k)||state?.mode_tasks?.some(t=>t.output===k)))
       return {note:"所选版本已变化或需要单独引用。请重新选择输入。"}
     const repair=intent==="code"
@@ -459,7 +485,8 @@ export function ProjectDesk({studio}:Props){
   }
   async function dispatch(next:RequestDraft,space=id,boardId=canvas,source=snapshot){
     if(next.invalidated)throw Error("请先核对已失效的成果引用。")
-    if(boardId!=null&&(space!==data?.home||next.sources.length))throw Error("请核对画布所属项目和附件。")
+    const targetBoard=source?.boards.find(x=>x.id===boardId)
+    if(boardId!=null&&((targetBoard&&boardOwner(targetBoard)!==space)||next.sources.length))throw Error("请核对画布所属项目和附件。")
     if(boardId==null&&next.ids.length)throw Error("请重新选择画布资料。")
     const text=next.sent!
     const {intent,executor,knowledge}=route(next,boardId,source)
@@ -497,7 +524,10 @@ export function ProjectDesk({studio}:Props){
   }
   function chooseCanvas(next?:number){
     if(next===canvas)return
-    if(next!=null&&!canvasAllowed){fail("该画布没有绑定到当前项目。");return}
+    if(next!=null){
+      const picked=boards.find(b=>b.id===next)
+      if(picked&&boardOwner(picked)!==id){fail("该画布不属于当前项目。");return}
+    }
     if(next!=null&&draft.sources.length){fail("请先移除本机附件，再选择画布。");return}
     if(draft.ids.length)change({...draft,ids:[]})
     selectCanvas(next)
@@ -560,10 +590,9 @@ export function ProjectDesk({studio}:Props){
   const leave:Leave=(destination,text,boardId,ids)=>{
     void run(async()=>{
       if(text&&boardId){
-        if(!canvasAllowed)throw Error("请先切换到个人项目，再从画布发起任务。")
         const state=await loadBoard()
         const origin=state.boards.find(b=>b.id===boardId)
-        if(!origin||ids?.some(key=>!origin.scene.nodes.some(n=>n.id===key)))
+        if(!origin||boardOwner(origin)!==id||ids?.some(key=>!origin.scene.nodes.some(n=>n.id===key)))
           throw Error("原画布或所选资料已变化，请重新选择。")
         // Keep the editor mounted until the target thread owns the draft.
         await sessions.start(id)
@@ -627,7 +656,7 @@ export function ProjectDesk({studio}:Props){
   const pending=projectPending+(entry&&studioShell?.ready?studioShell.pending:rows.filter(t=>t.pending).length)
   const spaces=data?.spaces.filter(s=>s.name.toLowerCase().includes(query.trim().toLowerCase()))??[]
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
-  const pageTitle=settings?"设置":page==="library"?"资料空间":page==="learning"?"记忆与技能":page==="home"?(draft.sent?"任务对话":"新建任务"):page==="tasks"?"任务中心":page==="plan"?"已保存的计划":"任务详情"
+  const pageTitle=settings?"设置":page==="profile"?"个人空间":page==="library"?"资料空间":page==="learning"?"会话记忆与技能":page==="home"?(draft.sent?"任务对话":"新建任务"):page==="tasks"?"任务中心":page==="plan"?"已保存的计划":"任务详情"
   const action=route(draft,canvas)
   const openSwitch=()=>{search("");show("switch")}
   const composer=draft.invalidated?<div className="ct-ref-warning" role="alert">
@@ -636,31 +665,62 @@ export function ProjectDesk({studio}:Props){
     <button className="outline" disabled={busy} onClick={()=>change({...draft,invalidated:false,ticket:undefined})}>确认移除失效引用</button>
   </div>:<>
     <DiscoveryBanner key={"disc:"+draftKey} space={id} session={thread.id} preview={preview}/>
-    <Composer key={draftKey} draft={draft} change={change} send={send} board={board} boards={boards}
+    <Composer key={draftKey} draft={draft} change={change} send={send} board={board} boards={projectBoards}
     canvasAllowed={canvasAllowed} choose={chooseCanvas} initialize={()=>void run(async()=>{
-      if(!canvasAllowed||draft.sources.length)throw Error("请在个人项目中移除本机附件后启用画布。")
-      const s=await loadBoard()
-      chooseCanvas(s.boards[0]?.id)
-    })} load={async()=>{if(canvasAllowed)try{await existing()}catch{fail("画布暂不可用。")}}}
-    project={project?.name??""} openProject={openSwitch} busy={busy} add={add} files={files} custom={()=>openPersonal("custom")}/>
+      if(draft.sources.length)throw Error("请先移除本机附件，再启用画布。")
+      const s=snapshot??await loadBoard()
+      let owned=s.boards.filter(b=>boardOwner(b)===id)
+      if(!owned.length){
+        const created=await desktop.command({
+          op:"board",
+          name:(project?.name||"项目")+" · 画布",
+          ...(id&&id!==homeId?{space:id}:{}),
+        })
+        setSnapshot(created)
+        owned=created.boards.filter(b=>boardOwner(b)===id)
+        if(created.result){chooseCanvas(created.result);return}
+      }
+      if(owned[0])chooseCanvas(owned[0].id)
+    })} load={async()=>{try{await existing()}catch{fail("画布暂不可用。")}}}
+    busy={busy} add={add} files={files} custom={()=>openPersonal("custom")}/>
     {project&&<div className="project-tools">
-      <button className="ct-minor project-current" aria-label="切换当前项目" title={"当前项目 · "+project.name+"（点击切换）"} onClick={openSwitch}>
-        <Folder size={14}/><span className="ct-cut">{project.name}</span></button>
-      <ProjectRules key={id} project={project}/><ProjectTransition project={project} command={api.transition}/>
+      <button className="ct-minor project-current" aria-label="切换当前项目" title={"任务将保存到「"+project.name+"」（点击切换项目）"} onClick={openSwitch}>
+        <span className="project-current-label">项目</span><span className="ct-cut">{project.name}</span><ChevronDown size={12}/></button>
       <LearningEntry key={draftKey} space={id} session={thread.id} bound={learningBound} preview={preview}
         ensureSession={ensureLearningSession} openManager={tab=>void run(()=>openLearningPage(tab))}/>
-      <span className="grow"/>{board&&<label className="project-toggle"><input type="checkbox" checked={backfill} onChange={e=>setBackfill(e.target.checked)}/>交付后回填画布</label>}
-      {!board&&<label className="project-toggle"><input type="checkbox" checked={messageOnly} onChange={e=>asMessage(e.target.checked)}/>仅交付消息</label>}
+      <span className="grow"/>
+      {!board&&messageOnly&&<span className="project-flag">仅发文字</span>}
+      {board&&!backfill&&<span className="project-flag">不回填画布</span>}
+      <div className="project-more" ref={moreRef}>
+        <button className="ct-minor" aria-label="更多设置" aria-expanded={moreOpen} onClick={()=>setMoreOpen(v=>!v)}>
+          <Settings2 size={14}/>更多设置<ChevronDown size={13}/></button>
+        {moreOpen&&<div className="project-more-menu">
+          <button type="button" aria-label="项目规则" onClick={()=>{setMoreOpen(false);setProjectDialog("rules")}}>
+            <Settings2 size={15}/><span><b>项目规则</b><small>必含文字、小工具与联网开关</small></span></button>
+          <button type="button" aria-label="项目核对" onClick={()=>{setMoreOpen(false);setProjectDialog("reconcile")}}>
+            <ClipboardCheck size={15}/><span><b>项目核对</b><small>本机任务与旧版记录账本</small></span></button>
+          <div className="project-more-sep"/>
+          {board&&<label className="project-toggle"><input type="checkbox" checked={backfill} onChange={e=>setBackfill(e.target.checked)}/>交付后回填画布</label>}
+          {!board&&<label className="project-toggle"><input type="checkbox" checked={messageOnly} onChange={e=>asMessage(e.target.checked)}/>仅交付消息</label>}
+        </div>}
+      </div>
+      <ProjectRules key={"rules:"+id} project={project} open={projectDialog==="rules"} onClose={()=>setProjectDialog(undefined)}/>
+      <ProjectTransition key={"reconcile:"+id} project={project} command={api.transition} open={projectDialog==="reconcile"} onClose={()=>setProjectDialog(undefined)}/>
     </div>}
   </>
   function openHit(hit:SearchHit){
     close()
     if(hit.type==="project")openProject(hit.hit)
     else if(hit.type==="task")openRow(hit.key)
-    else if(hit.type==="board")enter({page:"board",board:hit.id})
+    else if(hit.type==="board"){
+      const target=boards.find(b=>b.id===hit.id)
+      const owner=target?boardOwner(target):id
+      if(owner&&owner!==id)choose(owner)
+      enter({page:"board",board:hit.id,space:owner})
+    }
     else if(hit.type==="atom")enter({page:"knowledge",board:snapshot?.atoms.find(a=>a.id===hit.id)?.board,atomId:hit.id})
     else if(hit.type==="library")enter({page:"knowledge",space:hit.scope,libraryId:hit.id})
-    else if(hit.type==="asset")enter({page:"library",assetId:hit.id})
+    else if(hit.type==="asset"){setLibraryAssetId(hit.id);go("library")}
   }
   const linked=(t:TaskRow)=>(t.boards??[]).flatMap(id=>boards.filter(b=>b.id===id).map(b=>b.name))
   const locationOf=(t:TaskRow)=>[projectName(t.space),...linked(t),...(t.detached?["原画布不可用"]:[])].join(" · ")
@@ -685,7 +745,7 @@ export function ProjectDesk({studio}:Props){
   const latest=(snapshot?.assets??[]).filter((a,i,all)=>all.findIndex(s=>s.series===a.series)===i)
   const studioReady=!!entry&&!!studioShell?.ready
   const frameBlocked=entry?(!studioReady||studioShell!.modalOpen||studioShell!.busy||busy||modal):(busy||modal)
-  const railView:Page=entry?(studioShell?.view??entry.page):(settings?"settings":page==="library"?"library":page==="learning"?"learning":page==="home"?(draft.sent?"detail":"home"):"tasks")
+  const railView:Page=entry?(studioShell?.view??entry.page):(settings?"settings":page==="profile"||page==="library"||page==="learning"?page:page==="home"?(draft.sent?"detail":"home"):"tasks")
   const railCandidates=studioReady?studioShell!.candidates:((snapshot?.atoms.filter(a=>a.state==="candidate").length??0)+availableKnowledge.filter(a=>a.state==="candidate"&&a.fresh).length)
   return <DesktopFrame
     inbox={studioReady?studioShell!.inbox:[]}
@@ -694,7 +754,12 @@ export function ProjectDesk({studio}:Props){
     blocked={frameBlocked}>
     <div className="shell project-shell" inert={personal}>
       <nav id="left-navigation" data-left-rail="" inert={frameBlocked} aria-label="主菜单">
-        <Rail sessions={data&&<SessionRail projects={data.spaces} selected={id} revision={sessions.revision}
+        <Rail sessions={data&&<SessionRail projects={data.spaces} home={homeId} selected={id} revision={sessions.revision}
+          boards={studioReady?studioShell!.boards:boards}
+          board={studioReady?studioShell!.board:board}
+          rows={studioReady?studioShell!.rows:rows}
+          view={railView} detail={studioReady?studioShell!.detail:undefined}
+          busy={entry?(!studioReady||studioShell!.busy||busy):busy}
           session={!entry&&!settings&&page==="home"?thread.id:undefined}
           create={space=>void run(async()=>{await exitStudio();await switchTo(space)})}
           add={()=>{rename("");show("name")}} open={row=>void resumeSession(row.space,row.id)}
@@ -702,14 +767,31 @@ export function ProjectDesk({studio}:Props){
             const active=await sessions.archive(row,archived)
             if(active){selectCanvas(undefined);setLearningPage(undefined);if(!entry&&(page==="home"||page==="learning"))go("home")}
             tell(archived?"会话已归档，关联任务保留在任务中心。":"会话已恢复。")
-          })}/>}
+          })}
+          openRow={k=>{if(entry){if(studioReady)studioBridge.current?.openRow(k)}else openRow(k)}}
+          switchBoard={(b,space)=>{
+            if(entry&&space===id){if(studioReady)studioBridge.current?.switchBoard(b);return}
+            void run(async()=>{
+              if(entry)await exitStudio(false)
+              if(space!==id){await sessions.start(space);choose(space);selectCanvas(undefined)}
+              enter({page:"board",board:b,space})
+            })
+          }}
+          createBoard={space=>{
+            if(entry&&space===id){if(studioReady)studioBridge.current?.createBoard();return}
+            void run(async()=>{
+              if(entry)await exitStudio(false)
+              if(space!==id){await sessions.start(space);choose(space);selectCanvas(undefined)}
+              enter({page:"board",create:true,space})
+            })
+          }}/>}
           view={railView} rows={studioReady?studioShell!.rows:rows} boards={studioReady?studioShell!.boards:boards}
           board={studioReady?studioShell!.board:board} detail={studioReady?studioShell!.detail:undefined}
-          busy={entry?(!studioReady||studioShell!.busy||busy):busy} pending={pending} candidates={railCandidates} insights={preview.insights}
+          busy={entry?(!studioReady||studioShell!.busy||busy):busy} pending={pending} candidates={railCandidates}
           go={p=>{if(entry){if(studioReady)studioBridge.current?.go(p)}else renderPage(p)}}
           open={k=>{if(entry){if(studioReady)studioBridge.current?.openRow(k)}else openRow(k)}}
-          switchBoard={b=>{if(entry){if(studioReady)studioBridge.current?.switchBoard(b)}else enter({page:"board",board:b})}}
-          create={()=>{if(entry){if(studioReady)studioBridge.current?.createBoard()}else enter({page:"board",create:true})}}/>
+          switchBoard={b=>{if(entry){if(studioReady)studioBridge.current?.switchBoard(b)}else enter({page:"board",board:b,space:id})}}
+          create={()=>{if(entry){if(studioReady)studioBridge.current?.createBoard()}else enter({page:"board",create:true,space:id})}}/>
       </nav>
       <RailSplitter/>
       {entry?studio({space:id,...entry},leave,appearance,{state:data,open:openProject},setStudioShell,studioBridge,ensureSessionBound,canvasAllowed,busy):
@@ -721,8 +803,21 @@ export function ProjectDesk({studio}:Props){
           <div className="workspace" inert={busy&&page!=="plan"||modal}>
             {page==="home"&&(!draft.sent?<section className="ct-start">
               <div className="ct-home single-home">
-                <div className="ct-hero"><Mark/><h1>今天想完成什么？</h1></div>
+                <div className="ct-hero"><h1>今天想完成什么？</h1></div>
                 {composer}
+                <div className="ct-starters" aria-label="快速开始示例">
+                  {starters.map(item=>{
+                    const Icon=item.icon
+                    return <button key={item.title} type="button" className="ct-starter" disabled={busy||draft.invalidated}
+                      onClick={()=>{
+                        change({...draft,goal:item.text,ticket:undefined})
+                        requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>(".ct-composer textarea")?.focus())
+                      }}>
+                      <span className="ct-starter-icon"><Icon size={16}/></span>
+                      <span className="ct-starter-copy"><b>{item.title}</b><small>{item.hint}</small></span>
+                    </button>
+                  })}
+                </div>
               </div>
             </section>:<section className="turn-page">
               <div className="turn-scroll" ref={scroll}>
@@ -754,11 +849,11 @@ export function ProjectDesk({studio}:Props){
                 </div>
               </div>{composer}
             </section>)}
-            {page==="library"&&<div className="project-library">
-              <div className="row"><strong>项目成果</strong><span className="grow"/>
-                <button className="ct-minor" onClick={()=>enter({page:"library",board:canvas})}>画布资料</button></div>
-              <ProjectOutcomes space={id} project={project.name} open={ref=>void run(async()=>delivered(await api.detail(ref)))} reuse={reuse} changed={refresh}/>
-            </div>}
+            {page==="library"&&<ProjectOutcomes space={id} home={homeId} project={project.name}
+              snapshot={snapshot} onSnapshot={setSnapshot} ensureStudio={loadBoard}
+              activeBoard={board?.id??projectBoards[0]?.id} initialAssetId={libraryAssetId}
+              openBoard={bId=>enter({page:"board",board:bId,space:id})}
+              open={ref=>void run(async()=>delivered(await api.detail(ref)))} reuse={reuse} changed={refresh}/>}
             {page==="tasks"&&<section className="ct-start"><div className="project-tasks unified-center">
               <div className="row spread"><h1>任务中心</h1>
                 <div className="row project-task-links">
@@ -777,13 +872,19 @@ export function ProjectDesk({studio}:Props){
                   {statusChoices.map(f=><button className={filter===f?"active":""} key={f} onClick={()=>filterBy(f)}>{f}</button>)}
                 </div>
                 <select aria-label="任务模式" value={modeFilter} onChange={e=>filterMode(e.target.value as "all"|"work"|"coding")}>
-                  <option value="all">全部模式</option><option value="work">Work</option><option value="coding">Coding</option>
+                  <option value="all">全部类型</option><option value="work">文档与整理</option><option value="coding">代码检查</option>
                 </select>
               </div>
               {taskPage.controls}
               {taskPage.visible.map(i=>i.element)}
-              {!filtered.length&&<div className="project-empty"><ClipboardCheck size={20}/>暂无符合条件的任务</div>}
+              {!filtered.length&&<div className="project-empty"><ClipboardCheck size={20}/>还没有符合条件的任务，回「新建任务」挑一张示例卡试试看</div>}
             </div></section>}
+            {page==="profile"&&<PersonalSpace onBusy={wait} back={()=>go("home")}
+              session={learningBound?{project:projectName(id),manage:()=>void run(()=>openLearningPage("memory")),
+                useNote:text=>void run(async()=>{
+                  const scope=await bindLearningScope("memory")
+                  setLearning({...scope,personalNote:text})
+                })}:undefined}/>}
             {page==="learning"&&learningPage?.session===thread.id&&learningPage.space===id&&<LearningPage key={learningPage.space+":"+learningPage.session+":"+learningPage.tab}
               scope={learningPage} back={()=>go("home")} onBusy={wait}/>}
             {page==="plan"&&currentPlan&&<ProjectPlanView key={currentPlan.id} plan={currentPlan} project={projectName(currentPlan.space)} busy={busy}

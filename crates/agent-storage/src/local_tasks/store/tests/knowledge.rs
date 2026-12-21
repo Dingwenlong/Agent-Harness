@@ -43,6 +43,7 @@ fn note(studio: &mut Studio, text: &str, previous: Option<i64>) -> i64 {
                 name: "备货规范.md".into(),
                 text: format!("# 备货规范\n{text}"),
                 previous,
+                space: None,
             },
             |_, _, _, _| unreachable!(),
         )

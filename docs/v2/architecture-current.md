@@ -51,8 +51,8 @@ flowchart TD
 - **桌面进程。** [Electron 主进程](../../apps/desktop/electron/daemon.ts)按配置目录连接一个[常驻 daemon](../../crates/agent-daemon/src/desktop.rs)，在同一私有连接上区分 tasks、personal、studio。Windows 试用包通过本机命名管道重连。已明确授权后台运行的 ChatGPT 项目计划可在 Electron 退出后按原预算继续。普通文档租约随断开失效。daemon 崩溃或结果未知时先核账，禁止自动重发。独立 CLI 仅作兼容和验证。
 - **编译边界。** [五个 crate](../../Cargo.toml)中，agent-proto 定义消息，agent-local-tools 做本机计算，agent-storage 管理任务持久化，agent-kernel 决定编排、投影、工具策略与验收，agent-daemon 装配适配器、可信输入和恢复。模型、记忆、上下文、工具、策略、沙箱是逻辑端口，无须按端口数拆进程。
 - **一个任务事实源。** `project-tasks/tasks.sqlite3`（CTSK 6）保存项目、会话、唯一 `personal_home`、任务、模型账本、审批、工具动作与学习记录。旧 `agent_local.db`（CTPA）只读导入，保留来源和旧身份。默认绑定不限制云模型使用范围，其他项目与会话必须显式授权。[迁移契约](phase-1/storage.md)
-- **内容与历史。** 旧 `studio.sqlite3` 仅作只读来源。`content/content.sqlite3` 管资料、画布投影及旧任务查阅和未决结算，不接收新 Studio 作业。内容库和任务库之间凭版本与回执核对，禁止假定跨库原子提交。
-- **模型与学习。** [个人模型](v2.9/personal-models.md)经 Rust 核权、外发和结算。ChatGPT 套餐与三家独立 Key 分开。凭据由 Windows DPAPI 保护。普通文本发送前展示当前会话已授权的偏好及单独审阅的技能提示，摘要和技能原文留在本机。[记忆与技能](phase-1/learning.md)分别管理，技能脚本关闭。
+- **内容与历史。** 旧 `studio.sqlite3` 仅作只读来源。`content/content.sqlite3` 管资料、画布投影及旧任务查阅和未决结算，不接收新 Studio 作业；通过兼容附属表 `board_spaces` / `asset_spaces`（已有旧库在写入打开时原地平滑补建）记录项目归属，支持各项目独立画布与资料空间，历史未绑定画布仍严格限定在 `personal_home`，跨项目放入画布在 SQLite 事务层拒绝。内容库和任务库之间凭版本与回执核对，禁止假定跨库原子提交。
+- **模型与学习。** [个人模型](v2.9/personal-models.md)经 Rust 核权、外发和结算。ChatGPT 套餐与三家独立 Key 分开。凭据由 Windows DPAPI 保护。普通文本发送前展示当前会话已授权的偏好及单独审阅的技能提示，摘要和技能原文留在本机。左下角「个人空间」经 `personal.memory` 管理本机属主级个人记忆与回答默认值，与会话级[记忆与技能](phase-1/learning.md)分别治理，均默认留在本机，技能脚本关闭。
 - **知识与预算。** [强制规则](v2.9/folders-and-knowledge.md)装不下须阻断并提示，仅可跳过可选知识。[Fork 契约](v2.9/workspace-contracts.md)要求分支限额和主线保留量，尚未开放真实分支。
 
 ## Coding 的五种承诺

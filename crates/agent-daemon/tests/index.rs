@@ -135,12 +135,14 @@ fn bad_batches_and_ordinary_commands_cannot_create_path_labels() {
             name: "src/a.ts".into(),
             text: "x".into(),
             previous: None,
+            space: None,
         },
         Command::Import {
             name: "src/a.ts".into(),
             mime: "text/plain".into(),
             data: "eA==".into(),
             previous: None,
+            space: None,
         },
     ] {
         assert!(db.apply(cmd, produce).is_err());

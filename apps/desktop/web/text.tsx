@@ -153,7 +153,7 @@ function ResponseDetails({info}:{info:ResponseInfo}){
   const same=types.length>1&&types.every(v=>v===types[0])
   const media=same?types[0]+" × "+types.length:types.join(" / ")||"未提供"
   return <details className="response-info">
-    <summary>HTTP {info.status} · Content-Type <bdi>{media}</bdi> · 正文 {bodyLabels[info.body]??"未知"}</summary>
+    <summary>连接详情 · HTTP {info.status} · <span style={{opacity:0.7}}>Content-Type <bdi>{media}</bdi> · 正文 {bodyLabels[info.body]??"未知"}</span></summary>
     <dl>
       <dt>协议</dt><dd>{info.protocol}</dd>
       <dt>Content-Type 字段数</dt><dd>{info.fields}</dd>

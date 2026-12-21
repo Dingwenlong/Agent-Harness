@@ -8,20 +8,20 @@
 </head>
 <body>
   <header>
-    <small>Centaurus &nbsp; / &nbsp; Work</small>
+    <small class="badge">发送前最后确认 · Centaurus</small>
     <h1 id="heading">这次要发给 OpenAI 的内容</h1>
-    <div><b id="account"></b> &nbsp; · &nbsp; <span id="model"></span> &nbsp; · &nbsp; <span id="billing">ChatGPT 套餐</span></div>
+    <div class="recipient"><b id="account"></b> &nbsp; · &nbsp; <span id="model"></span> &nbsp; · &nbsp; <span id="billing">ChatGPT 套餐</span></div>
   </header>
   <main tabindex="0" id="disclosure" aria-label="完整发送预览">
-    <h2 id="label">系统指令</h2><pre id="instructions"></pre>
-    <div id="extra" hidden><h2>本会话已授权的系统提示</h2><pre id="guidance"></pre></div>
-    <h2 id="inputLabel">本次输入</h2><pre id="text"></pre>
-    <small id="scope">以上是全部正文。不会附加历史、画布、文件或工具。</small>
+    <h2 id="inputLabel">本次发送的内容</h2><pre id="text" class="primary-box"></pre>
+    <div id="extra" hidden><h2>本会话已授权的补充提示</h2><pre id="guidance"></pre></div>
+    <h2 id="label">附带的系统指令</h2><pre id="instructions"></pre>
+    <small id="scope">以上是要发出的全部内容。不会附带聊天历史、画布、本地文件或其他工具。</small>
   </main>
   <footer>
-    <p id="meter">仅发送一次。使用套餐额度，也可能消耗你在 ChatGPT 中开启的额外点数。本机最多接收 64 KiB 文本，最长等待 120 秒。停止后仍可能产生用量。本机限制无法保证服务端用量或费用上限。</p>
-    <p id="retention">输入和回答保存在本机。首次发送会升级个人库，旧版无法再管理此库。原画布不受影响。</p>
-    <section><small id="hint">请滚动到正文末尾</small><button id="no">取消</button><button id="yes" disabled>确认发送一次</button></section>
+    <p id="meter">仅发送这一次。使用你的套餐额度（可能消耗额外点数），最多接收 64 KiB 文本，最长等待 120 秒。</p>
+    <p id="retention">输入和回答会保存在这台电脑上，原画布内容不受影响。</p>
+    <section><small id="hint">↓ 请先向下滑动看完上方内容，即可解锁确认按钮</small><button id="no">取消</button><button id="yes" disabled>确认发送一次</button></section>
   </footer>
 </body>
 </html>

@@ -192,14 +192,38 @@ fn integrity(c: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn compatible(actual: &Schema) -> Result<bool> {
+    let want = expected()?;
+    if actual == want {
+        return Ok(true);
+    }
+    let prior: Schema = want
+        .iter()
+        .filter(|(name, _)| !matches!(name.as_str(), "board_spaces" | "asset_spaces"))
+        .cloned()
+        .collect();
+    Ok(actual == &prior)
+}
+
 fn current(path: &Path, write: bool) -> Result<(Connection, String, String)> {
-    let (c, file) = connect(path, write)?;
-    if &schema(&c)? != expected()?
+    let (mut c, file) = connect(path, write)?;
+    let actual = schema(&c)?;
+    if !compatible(&actual)?
         || c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .map_err(db)?
             != 2
     {
         return Err(Error::Denied);
+    }
+    if write && &actual != expected()? {
+        let tx = c
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        tx.execute_batch(SPACES_SQL).map_err(db)?;
+        tx.commit().map_err(db)?;
+        if &schema(&c)? != expected()? {
+            return Err(Error::Denied);
+        }
     }
     let library: String = c
         .query_row(

@@ -39,8 +39,12 @@
 .desktop .shell nav .boards{flex:1 0 94px;min-height:94px;overflow:auto}
 .desktop .shell nav .boards svg{width:15px;height:15px}
 .desktop .shell nav .nav-label{padding-top:0;margin-top:14px;height:40px}
-.desktop .shell nav footer{justify-content:flex-start;gap:8px;padding:14px 4px 14px 10px;flex:none}
+.desktop .shell nav footer{justify-content:flex-start;gap:4px;padding:9px 0;flex:none}
 .desktop .shell nav footer b{font-weight:400}
+.desktop .shell nav footer .personal-space-entry{justify-content:flex-start;flex:1;gap:9px;padding:7px 9px;text-align:left;font-size:var(--read-label);color:var(--ink)}
+.desktop .shell nav footer .personal-space-entry[aria-current=page]{background:var(--tint);color:var(--primary)}
+.desktop .shell nav footer .personal-avatar{width:29px;height:29px;display:grid;place-items:center;border-radius:50%;background:color-mix(in srgb,var(--primary) 12%,var(--paper));color:var(--primary)}
+.desktop .shell nav footer .personal-avatar svg{width:16px;height:16px}
 .desktop .shell nav footer .settings-entry{margin-left:auto;padding:7px 9px;gap:7px;font-size:var(--read-label);color:var(--secondary)}
 .desktop .shell nav footer .settings-entry[aria-current=page]{background:var(--tint);color:var(--primary)}
 @container rail (max-width:208px){.desktop .shell nav :is(.settings-entry span,.menu small,.menu kbd){display:none}}

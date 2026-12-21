@@ -128,7 +128,7 @@ export function projectExtensions(send:Send,confirm:Confirm){
     check(previews.every(p=>p.eligible),"ERR_SCOPE_INVALID")
     const pending=previews.filter(p=>!p.mapped)
     if(pending.length){
-      if(!await confirm(v,"核对画布来源","将所选版本关联到个人项目？",
+      if(!await confirm(v,"核对画布来源","将所选版本关联到当前项目？",
         pending.map(p=>p.name+" · v"+p.version+" · "+p.hash.slice(0,12)).join("\n")+
         "\n\n仅关联这些本机快照。不带入整板、邻接内容、旧审批或账号。执行将单独确认。","确认关联"))return null
       for(const [i,p] of previews.entries())if(!p.mapped)

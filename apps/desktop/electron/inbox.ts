@@ -341,7 +341,8 @@ export function registerInbox(win: BrowserWindow, handle: Handle, send: Send) {
           await verify()
           return send<T>(cmd)
         }
-        snapshot = await importDocument(guarded, item.name, data, previous?.id, item.source)
+        const boardSpace = state.boards.find(b => b.id === s.state.board)?.space ?? undefined
+        snapshot = await importDocument(guarded, item.name, data, previous?.id, item.source, boardSpace)
       }
       if (liveSession(s) && snapshot.result) {
         // Rotate the single-use file handle, retaining metadata for explicit reuse.

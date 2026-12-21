@@ -36,6 +36,169 @@ fn run(store: &mut Store, cmd: Value) -> Result<Value> {
 fn snapshot(store: &mut Store) -> Value {
     run(store, json!({"action":"context"})).unwrap()
 }
+
+fn personal_save(revision: i64, text: &str) -> Value {
+    json!({"action":"save","revision":revision,"verbosity":"detailed","format":"list",
+        "items":[{"id":OTHER,"text":text}]})
+}
+
+#[test]
+fn personal_memory_is_owner_bound_versioned_and_persistent_without_session_writes() {
+    let path = Temp::new();
+    let mut store = path.open();
+    let mut peer = path.open();
+    let read = json!({"action":"read"});
+    let empty = json!({"revision":0,"verbosity":null,"format":null,"items":[]});
+    let before = store.list().unwrap();
+    assert_eq!(store.personal_memory(read.clone()).unwrap(), empty);
+    let saved = store
+        .personal_memory(personal_save(0, " 私人笔记 "))
+        .unwrap();
+    assert_eq!(saved["items"][0]["text"], "私人笔记");
+    assert_eq!(saved["revision"], 1);
+    assert_eq!(
+        peer.personal_memory(personal_save(0, "陈旧改动")),
+        Err(REVISION)
+    );
+    assert_eq!(peer.personal_memory(read.clone()).unwrap(), saved);
+    let edited = peer.personal_memory(personal_save(1, "更正记录")).unwrap();
+    assert_eq!(edited["revision"], 2);
+    assert_eq!(edited["items"][0]["text"], "更正记录");
+    drop(store);
+    drop(peer);
+    assert!(Store::open(&path.0, OTHER, false).is_err());
+    let mut reopened = path.open();
+    assert_eq!(reopened.personal_memory(read.clone()).unwrap(), edited);
+    let clear = json!({"action":"save","revision":2,"verbosity":null,"format":null,"items":[]});
+    let cleared = reopened.personal_memory(clear).unwrap();
+    assert_eq!(
+        cleared,
+        json!({"revision":3,"verbosity":null,"format":null,"items":[]})
+    );
+    assert_eq!(reopened.personal_memory(read).unwrap(), cleared);
+    assert_eq!(before, reopened.list().unwrap());
+    let counts: (i64, i64, i64) = reopened
+        .db
+        .query_row(
+            "SELECT (SELECT count(*) FROM sessions),
+                (SELECT count(*) FROM memories WHERE scope_id='personal' AND is_head=1),
+                (SELECT count(*) FROM memories_fts WHERE search_tokens<>'')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(counts, (1, 1, 0));
+}
+
+#[test]
+fn personal_memory_rolls_back_the_head_and_source_if_audit_fails() {
+    let path = Temp::new();
+    let mut db = path.open();
+    let first = db.personal_memory(personal_save(0, "保留")).unwrap();
+    db.db
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_personal_audit BEFORE INSERT ON audit_logs
+         WHEN NEW.event_type GLOB 'personal.saved.*'
+         BEGIN SELECT RAISE(ABORT,'test rollback'); END;",
+        )
+        .unwrap();
+    assert_eq!(
+        db.personal_memory(personal_save(1, "未保存")),
+        Err(UNAVAILABLE)
+    );
+    assert_eq!(db.personal_memory(json!({"action":"read"})).unwrap(), first);
+    db.db
+        .execute_batch("DROP TRIGGER temp.fail_personal_audit")
+        .unwrap();
+    assert_eq!(
+        db.personal_memory(personal_save(1, "重试")).unwrap()["revision"],
+        2
+    );
+}
+
+#[test]
+fn personal_memory_rejects_scope_overrides_and_malformed_snapshots() {
+    let path = Temp::new();
+    let mut db = path.open();
+    let mut duplicate = personal_save(0, "重复");
+    duplicate["items"] = json!([duplicate["items"][0], duplicate["items"][0]]);
+    let mut many = personal_save(0, "过多");
+    many["items"] = json!((0..33)
+        .map(|i| json!({"id":format!("{i:032x}"),"text":"项"}))
+        .collect::<Vec<_>>());
+    for bad in [
+        duplicate,
+        many,
+        json!({"action":"read","owner":OTHER}),
+        json!({"action":"save","revision":0,"items":[],"verbosity":null}),
+        json!({"action":"save","revision":0,"items":[],"verbosity":"list","format":"concise"}),
+        json!({"action":"save","revision":0,"items":[],"verbosity":null,"format":null,"sid":OTHER}),
+        json!({"action":"save","revision":0,"items":[{"id":OTHER.to_uppercase(),"text":"x"}],"verbosity":null,"format":null}),
+        json!({"action":"save","revision":0,"items":[{"id":OTHER,"text":"x","remote":true}],"verbosity":null,"format":null}),
+        personal_save(-1, "负数"),
+        personal_save(0, "   "),
+        personal_save(0, "中\n断"),
+        personal_save(0, "换行\n"),
+        personal_save(0, "\u{FEFF}"),
+        personal_save(0, &"字".repeat(241)),
+    ] {
+        assert_eq!(db.personal_memory(bad.clone()), Err(INVALID), "{bad}");
+    }
+    let max = db
+        .personal_memory(personal_save(0, &"🌱".repeat(240)))
+        .unwrap();
+    assert_eq!(max["revision"], 1);
+}
+
+#[test]
+fn personal_memory_defaults_fill_only_unoccupied_local_slots_across_projects() {
+    let path = Temp::new();
+    let mut db = path.open();
+    let (space, sid) = keys();
+    db.create_space(OTHER, "第二个项目").unwrap();
+    let permit = cloud::permit(&db.db, OWNER, &space, &sid).unwrap();
+    cloud::grant(&mut db.db, OWNER, &space, &sid, &permit).unwrap();
+    let remote_before = remote_projection(&db.db, OWNER, &space, &sid).unwrap();
+    let first = snapshot(&mut db);
+    db.personal_memory(personal_save(0, "绝不带入会话"))
+        .unwrap();
+    let turn = db
+        .learning(&space, &sid, "turn", json!({"cache":first["cache"]}))
+        .unwrap();
+    assert!(!turn.to_string().contains("绝不带入会话"));
+    assert_eq!(turn["memory"]["changed"], true);
+    assert_eq!(turn["memory"]["local"], json!([]));
+    assert_eq!(turn["memory"]["revision"], first["revision"]);
+    assert_eq!(turn["memory"]["personal"], json!(["detailed", "list"]));
+    db.personal_memory(personal_save(1, "只有笔记变化"))
+        .unwrap();
+    let next = db
+        .learning(
+            &space,
+            &sid,
+            "turn",
+            json!({"cache":turn["memory"]["cache"]}),
+        )
+        .unwrap();
+    assert_eq!(next["memory"]["changed"], false);
+    let cmd = json!({"action":"set","revision":first["revision"],"value":"concise","remote":false});
+    let state = run(&mut db, cmd).unwrap();
+    assert_eq!(state["personal"], json!(["list"]));
+    assert_eq!(state["local"], json!([Preference::Concise.label()]));
+    assert_eq!(
+        local(&db.db, OWNER, &space, &sid).unwrap(),
+        [Preference::Concise.label(), Preference::List.label()]
+    );
+    assert_eq!(
+        local(&db.db, OWNER, OTHER, &session(OWNER, OTHER)).unwrap(),
+        [Preference::Detailed.label(), Preference::List.label()]
+    );
+    assert_eq!(
+        remote_projection(&db.db, OWNER, &space, &sid).unwrap(),
+        remote_before
+    );
+}
+
 fn review(store: &mut Store, number: u32, accept: bool) -> String {
     review_goal(
         store,
