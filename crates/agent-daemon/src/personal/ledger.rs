@@ -135,6 +135,7 @@ fn vendor(account: &str, instructions: &str, permit: Option<&str>) -> Result<Pro
                 && super::provider_wire::endpoint(account) == Some(instructions) =>
         {
             match account {
+                "OpenAI" => Ok(Provider::OpenAi),
                 "Claude" => Ok(Provider::Anthropic),
                 "Gemini" => Ok(Provider::Google),
                 "DeepSeek" => Ok(Provider::DeepSeek),

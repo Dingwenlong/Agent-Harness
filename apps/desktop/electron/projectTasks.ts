@@ -223,8 +223,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   bind("list",false,async input=>{requireValid(input===undefined);return list()})
   bind("files",false,async input=>{requireValid(input===undefined);return send({op:"task.files"})})
   bind("create",true,async(name,v)=>{
-    requireValid(typeof name==="string"&&name.trim()&&[...name].length<=64&&!/[\p{Cc}\p{Cf}]/u.test(name))
-    if(!await confirm(v,"新建项目",name.trim(),"在本机创建独立的项目和首个会话。不会授权目录或联网。","创建项目"))return null
+    requireValid(live(v)&&typeof name==="string"&&name.trim()&&[...name].length<=64&&!/[\p{Cc}\p{Cf}]/u.test(name))
     return send({op:"space.create",id:key(),name:name.trim()})
   })
   async function pick(space:string,action:string,v:number,plan?:string){
@@ -407,9 +406,10 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   const refOK=(ref:SessionKey)=>exact(ref,["space","id"])&&valid(ref.space)&&valid(ref.id)
   const pageOK=(n:number|null)=>n===null||Number.isSafeInteger(n)&&n>0
   bind("sessions",false,async input=>{
-    requireValid(exact(input,["space","archived","before"])&&(input.space===null||valid(input.space))&&
-      typeof input.archived==="boolean"&&pageOK(input.before))
-    return send({op:"session.list",...input})
+    requireValid(exact(input,["space","archived","before","turnsOnly"])&&typeof input.turnsOnly==="boolean"&&
+      (input.space===null?!input.turnsOnly:valid(input.space))&&typeof input.archived==="boolean"&&pageOK(input.before))
+    const {space,archived,before,turnsOnly}=input
+    return send({op:turnsOnly?"session.conversations":"session.list",space,archived,before})
   })
   bind("release-session",true,async input=>{requireValid(input===undefined);release()})
   bind("open-session",true,async(input,v)=>{

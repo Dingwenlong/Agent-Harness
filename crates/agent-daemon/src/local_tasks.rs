@@ -32,6 +32,12 @@ enum Request {
         archived: bool,
         before: Option<i64>,
     },
+    #[serde(rename = "session.conversations")]
+    ProjectConversations {
+        space: String,
+        archived: bool,
+        before: Option<i64>,
+    },
     #[serde(rename = "session.open")]
     ReadSession {
         space: String,
@@ -180,6 +186,11 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
             archived,
             before,
         } => db.sessions(space.as_deref(), archived, before),
+        ProjectConversations {
+            space,
+            archived,
+            before,
+        } => db.project_conversations(&space, archived, before),
         ReadSession { space, id, before } => db.open_session(&space, &id, before),
         SaveSession { input } => db.write_session(input),
         Archive {

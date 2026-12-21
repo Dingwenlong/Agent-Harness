@@ -5,7 +5,7 @@ const SECOND: &str = "fe112233445566778899aabbccddeeff";
 
 #[test]
 fn api_project_claim_is_bound_metered_and_excluded_from_plan_reuse() {
-    for vendor in ["Claude", "Gemini", "DeepSeek"] {
+    for vendor in ["OpenAI", "Claude", "Gemini", "DeepSeek"] {
         let (mut db, s) = fixture();
         let permit = "c".repeat(64);
         let c = Claim {

@@ -38,6 +38,7 @@ const KEY: &str = "sample-test-only";
 fn requests_pin_each_url_and_auth_scheme_and_send_only_the_confirmed_message() {
     let c = client().unwrap();
     for (provider, url) in [
+        ("OpenAI", "https://api.openai.com/v1/chat/completions"),
         ("Claude", "https://api.anthropic.com/v1/messages"),
         (
             "Gemini",
@@ -76,7 +77,7 @@ fn requests_pin_each_url_and_auth_scheme_and_send_only_the_confirmed_message() {
 #[test]
 fn invalid_route_or_disclosure_cannot_build_a_request() {
     let c = client().unwrap();
-    for provider in ["claude", "https://example.org", "DeepSeek ", "OpenAI"] {
+    for provider in ["claude", "https://example.org", "DeepSeek ", "openai"] {
         assert!(request(&c, provider, "model", KEY, "hi").is_err());
     }
     for (model, key, text) in [

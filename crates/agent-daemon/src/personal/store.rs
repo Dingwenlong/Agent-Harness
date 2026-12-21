@@ -261,6 +261,11 @@ impl Store {
         )
     }
 
+    pub(super) fn plan_generation(&self) -> Option<(usize, u64)> {
+        let a = self.index.active.as_ref()?;
+        (a.state() == "authorized").then_some((a.registration, a.generation))
+    }
+
     pub fn text_model(&self) -> Result<&Choice> {
         let a = self.index.active.as_ref().ok_or(UNBOUND)?;
         if a.state() == "reauth_required" {

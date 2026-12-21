@@ -218,7 +218,8 @@ try {
     assert.equal(state.draft.sources.length,2)
     assert(!JSON.stringify(state).includes("changed after selection"))
     stale=state.draft.sources
-    await click("归档会话 · 订单兼容规则")
+    await page.getByRole("button",{name:"打开会话 · 订单兼容规则",exact:true}).click({button:"right"})
+    await page.getByRole("menuitem",{name:"归档对话"}).click()
     await page.getByRole("button",{name:"打开会话 · 订单兼容规则",exact:true}).waitFor({state:"hidden"})
     await assert.rejects(page.evaluate(ref=>window.harness.projects.openSession(ref),{space:chat.space,id:chat.id}))
     assert.deepEqual(await list(),saved)
@@ -227,9 +228,10 @@ try {
   assert.equal(await readFile(candidate, "utf8"), "changed after selection")
   await session(async ({ page, click, input, result, status, list, prompts, pickers, allow }) => {
     assert.deepEqual(await list(), saved)
-    await click("归档")
+    await click("对话列表选项")
+    await page.getByRole("menuitem",{name:"查看已归档对话"}).click()
     await click("恢复会话 · 订单兼容规则")
-    await click("已归档")
+    await click("退出归档视图")
     await click("打开会话 · 订单兼容规则")
     const continuation=page.getByLabel("继续对话",{exact:true})
     assert.equal(await continuation.inputValue(),"先保留这里")

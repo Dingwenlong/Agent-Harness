@@ -1,6 +1,6 @@
 // Metadata only. A provider key can be entered only in the daemon's native
 // prompt. Validate before crossing the renderer IPC boundary and again in main.
-export const providerIds=["Claude","Gemini","DeepSeek"] as const
+export const providerIds=["OpenAI","Claude","Gemini","DeepSeek"] as const
 type Provider=typeof providerIds[number]
 export type ProviderProfile={id:Provider;model:string;url:string;revision:number}
 export type ToolOptions={policy:"ask"|"allow"|"deny";files:boolean;directory:boolean;knowledge:boolean}

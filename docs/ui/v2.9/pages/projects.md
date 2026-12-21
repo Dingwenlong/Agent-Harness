@@ -12,7 +12,11 @@
 
 1. 首次使用有个人项目。点输入框下的当前项目可切换或创建新项目。
 2. 已有画布时展开「画布」查看数量、标题和关联任务。没有画布时提供「启用画布」。
-3. 最近对话按同一会话键打开，归档后可恢复。
+3. 展开项目只列出已经发送过消息的对话。首个会话、空白新对话和未发送草稿不占项目列表或分页位置。已有消息的对话即使还有草稿也继续显示。
+4. 有文字或附件的草稿可从「最近对话」找回，归档后可恢复。只切换模型不会在空白页新建会话记录。
+5. 左键打开对话，右键选择「打开对话」或「归档对话」。列表行不显示归档按钮。右键本身不会切换当前对话。
+6. 点「最近对话」旁的「…」或右键点「最近对话」，选择「查看已归档对话」。已展开项目时查看该项目的归档。点「最近对话」可切回全部项目。在归档中点击条目或右键选择「恢复对话」。
+7. 聚焦条目后按 Shift + F10 或菜单键打开操作菜单，方向键选择，Enter 执行，Esc 取消。点击外部、滚动或切换窗口时收起菜单。
 
 ## 边界与异常
 
@@ -20,10 +24,10 @@
 
 ## 走查
 
-展开左栏的个人项目和画布，再切换归档。核对折叠与新建入口分开，个人空间不在项目列表中。
+展开左栏的个人项目和画布，再切换归档。在空白页切换模型，检查项目中没有新增行。输入文字后只在最近对话显示草稿，首次发送后项目出现一条对话。
 
 桌面对照　[projectSessions.tsx](../../../../apps/desktop/web/projectSessions.tsx) · [projectDesk.tsx](../../../../apps/desktop/web/projectDesk.tsx) · [shell.tsx](../../../../apps/desktop/web/shell.tsx)
 
-相关测试　[centaurus.mjs](../../../../apps/desktop/test/centaurus.mjs) · [projectTasks.mjs](../../../../apps/desktop/test/projectTasks.mjs)
+相关测试　[选模与项目会话](../../../../apps/desktop/test/planCatalog.mjs) · [centaurus.mjs](../../../../apps/desktop/test/centaurus.mjs) · [projectTasks.mjs](../../../../apps/desktop/test/projectTasks.mjs)
 
 [新对话](home.md) · [项目画布](canvas.md) · [个人空间](personal-space.md)

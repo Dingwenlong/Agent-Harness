@@ -16,6 +16,7 @@ const notices:Record<string,string>={
   ERR_SERVICE_CLOSED:"本机服务已断开，请返回设置后重新打开。未自动重试。",
 }
 const modelExamples:Record<string,string[]>={
+  OpenAI:["gpt-5.4","gpt-5.4-mini","o4-mini"],
   Claude:["claude-sonnet-4-5","claude-opus-4-1"],
   Gemini:["gemini-2.5-pro","gemini-2.5-flash"],
   DeepSeek:["deepseek-chat","deepseek-reasoner"],
@@ -32,7 +33,7 @@ async function call(method:string,p:object={}){
 
 export function CustomModels(){
   const [profiles,set]=useState<ProviderProfile[]>([])
-  const [selected,select]=useState("Claude")
+  const [selected,select]=useState("OpenAI")
   const [model,edit]=useState("")
   const [drafts,setDrafts]=useState<Record<string,string>>({})
   const text=drafts[selected]??""

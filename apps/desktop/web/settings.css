@@ -1,19 +1,28 @@
 main.show-settings>.workspace,main.show-settings>.page-actions{display:none}
-.settings-page{flex:1;min-height:0;min-width:0;overflow:auto;scrollbar-width:thin;scrollbar-gutter:stable both-edges;background:var(--paper);color:var(--ink);font-size:var(--read-label)}
-.settings-content{max-width:832px;margin:0 auto;padding:clamp(22px,4vh,40px) 32px 44px}
+.settings-page{flex:1;min-height:0;min-width:0;display:flex;background:var(--paper);color:var(--ink);font-size:var(--read-label)}
+.settings-shell{flex:1;min-height:0;min-width:0;display:flex}
+.settings-nav{width:206px;flex:none;display:flex;flex-direction:column;gap:4px;padding:clamp(22px,4vh,36px) 12px 16px;border-right:1px solid var(--stroke);background:var(--paper)}
+.settings-nav h1{font-size:20px;font-weight:650;margin:0 10px 14px;line-height:1.35}
+.settings-tabs{display:flex;flex-direction:column;gap:3px}
+.settings-page .settings-tabs button{width:100%;justify-content:flex-start;gap:9px;height:36px;padding:0 10px;border-radius:9px;color:var(--secondary);font-weight:400}
+.settings-page .settings-tabs button.active{background:var(--tint);color:var(--primary);font-weight:500}
+.settings-build{margin-top:auto;padding:10px 10px 0;font-size:11.5px;color:var(--muted);overflow-wrap:anywhere}
+.settings-main{flex:1;min-height:0;min-width:0;overflow:auto;scrollbar-width:thin;scrollbar-gutter:stable both-edges}
+.settings-content{max-width:740px;margin:0 auto;padding:clamp(22px,4vh,38px) 34px 48px}
 .settings-title,.settings-row,.settings-page button,.pref-choice,.pref-choice label,.settings-actions{display:flex;align-items:center}
 .settings-title{justify-content:space-between}
-.settings-page .settings-back{margin-right:-8px;padding-inline:8px}
-.settings-page h1,.settings-page h2,.settings-page h3,.settings-page p{margin:0;line-height:1.55}
-.settings-page h1{font-size:26px;font-weight:650}
-.settings-page h2{font-size:17px;margin-top:26px;padding-bottom:9px;border-bottom:1px solid var(--stroke);font-weight:600}
+.settings-page h2,.settings-page h3,.settings-page p{margin:0;line-height:1.55}
+.settings-page h2{font-size:19px;margin-top:0;padding-bottom:11px;border-bottom:1px solid var(--stroke);font-weight:600}
+.settings-lead{margin:12px 0 6px!important;color:var(--muted);font-size:var(--read-meta)}
 .settings-page h3{font-size:var(--read-label);font-weight:600}
 .settings-page h3 small{color:var(--muted);margin-left:8px;font-weight:400;font-size:var(--read-meta)}
-.settings-page svg{width:17px;height:17px;flex:none;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.settings-page svg:not(.provider-glyph){width:17px;height:17px;flex:none;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.settings-provider-icon{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:var(--sheet);border:1px solid var(--stroke);flex:none;margin-top:1px}
+.settings-provider-icon svg{width:17px;height:17px}
 .settings-page button,.pref-choice label{font:inherit;cursor:pointer;white-space:nowrap;gap:6px;border:1px solid transparent;border-radius:8px;padding:6px 12px;background:transparent;color:var(--secondary);justify-content:center}
 .settings-page button{transition-property:box-shadow}
 .settings-page button:disabled{opacity:.55;cursor:default}
-.settings-page .outline{border-color:var(--edge);min-width:111px;min-height:35px}
+.settings-page .outline{border-color:var(--edge);min-width:108px;min-height:34px}
 .settings-page button:enabled:hover,.pref-choice label:hover{color:var(--ink);background:var(--hover)}
 .settings-row{gap:12px;min-height:64px}
 .settings-row>svg{color:var(--secondary)}
@@ -27,21 +36,31 @@ main.show-settings>.workspace,main.show-settings>.page-actions{display:none}
 .settings-page .type-preview{border-radius:11px;padding:12px 16px;margin:3px 0 0;background:var(--sheet);border:1px solid var(--stroke);font-size:var(--read-body);line-height:1.65}
 .settings-page .type-preview code{display:block;font:var(--read-label)/1.65 var(--code-font);background:none;color:var(--secondary);padding:0}
 .settings-page .type-preview small,.settings-page p{display:block;color:var(--muted);font-size:var(--read-meta);white-space:normal;margin:4px 0 0;overflow-wrap:anywhere}
-.setting-model{padding:15px 0;align-items:start}
-.setting-model>svg{margin-top:3px}
+.setting-model{padding:16px 0;align-items:start}
 .setting-model>div:first-of-type{flex:1;min-width:0}
 .setting-model>button,.settings-actions{align-self:center;flex:none}
-.settings-actions{gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:240px}
+.settings-actions{gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.settings-data-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:11px;border-bottom:1px solid var(--stroke)}
+.settings-data-head h2{border-bottom:none;padding-bottom:0}
+.settings-project-select,.settings-data select{padding:6px 10px;border-radius:8px;border:1px solid var(--edge);background:var(--paper);color:var(--ink);font:inherit;font-size:var(--read-label)}
+.settings-data-card{margin-top:16px;padding:18px 20px;border-radius:14px;border:1px solid var(--stroke);background:var(--paper)}
 @media(max-height:760px){
   .settings-content{padding-block:20px 30px}
-  .settings-page h2{margin-top:17px}
   .settings-row{min-height:56px}
   .setting-model{padding-block:13px}
 }
+@media(max-width:780px){
+  .settings-shell{flex-direction:column}
+  .settings-nav{width:auto;border-right:none;border-bottom:1px solid var(--stroke);padding:12px 18px 10px;flex-direction:row;align-items:center;flex-wrap:wrap;gap:8px}
+  .settings-nav h1{margin:0 8px 0 0;font-size:18px}
+  .settings-tabs{flex-direction:row}
+  .settings-page .settings-tabs button{width:auto;height:33px;padding:0 12px}
+  .settings-build{display:none}
+  .settings-content{padding:18px 18px 30px}
+}
 @media(max-width:640px){
-  .settings-content{padding:16px}
-  .settings-page .settings-row{flex-wrap:wrap;gap:6px;padding:13px 0}
-  .settings-page .setting-model>div:first-of-type{flex-basis:calc(100% - 24px)}
-  .setting-model>button,.settings-actions{margin-left:23px}
+  .settings-page .settings-row{flex-wrap:wrap;gap:8px;padding:13px 0}
+  .settings-page .setting-model>div:first-of-type{flex-basis:calc(100% - 42px)}
+  .setting-model>button,.settings-actions{margin-left:42px}
   .pref-choice button,.pref-choice label{min-width:52px;padding:4px 7px}
 }

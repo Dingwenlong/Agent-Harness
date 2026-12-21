@@ -128,7 +128,8 @@ export function LearningEntry({space,session,bound,preview,ensureSession,openMan
       const below=innerHeight-box.bottom-20,above=box.top-60
       const up=below<el.scrollHeight+2&&above>below
       el.style.maxHeight=Math.max(120,up?above:below)+"px"
-      el.style.left=Math.max(12,Math.min(box.left,innerWidth-el.offsetWidth-12))+"px"
+      const preferredLeft=box.right-el.offsetWidth
+      el.style.left=Math.max(12,Math.min(preferredLeft,innerWidth-el.offsetWidth-12))+"px"
       el.style.top=(up?box.top-el.offsetHeight-8:box.bottom+8)+"px"
     }
     position()

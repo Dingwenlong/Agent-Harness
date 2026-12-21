@@ -1,4 +1,4 @@
-.ct-plan{box-sizing:border-box;width:min(484px,90vw);border:1px solid var(--edge);border-radius:18px;padding:24px;background:var(--paper);color:var(--ink);box-shadow:var(--float);max-height:90vh;overflow:auto;scrollbar-width:thin;line-height:1.65}
+.ct-plan{box-sizing:border-box;width:min(524px,90vw);border:1px solid var(--edge);border-radius:18px;padding:24px;background:var(--paper);color:var(--ink);box-shadow:var(--float);max-height:90vh;overflow:auto;scrollbar-width:thin;line-height:1.65}
 .ct-plan::backdrop{background:#09132d4a;backdrop-filter:blur(4px)}
 .ct-plan header,.ct-plan-line,.ct-plan dl div{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .ct-plan header{height:auto;min-height:0;padding:0 0 14px}
@@ -14,7 +14,14 @@
 .ct-plan-line [data-active=true]{color:var(--primary);background:var(--tint)}
 .ct-plan p{font-size:var(--read-label);margin:12px 0;color:var(--secondary);line-height:1.8}
 .ct-plan p.ct-plan-note{background:var(--paper);padding:10px 12px;border-radius:8px}
-.ct-plan p.ct-plan-id{margin-bottom:-6px;overflow-wrap:anywhere;font-weight:600;color:var(--ink)}
+.ct-plan .ct-plan-id{margin-left:10px;overflow-wrap:anywhere;font-size:var(--read-label);font-weight:400;color:var(--muted)}
+.ct-plan[data-authorized=true]{padding:18px 22px}
+.ct-plan[data-authorized=true] section{margin:12px 0;padding:14px 18px}
+.ct-plan[data-authorized=true] dl{padding:5px 0;margin-top:10px}
+.ct-plan[data-authorized=true] dl div{padding:2px 0}
+.ct-plan[data-authorized=true] .ct-plan-actions{margin-top:10px}
+.ct-plan[data-authorized=true] .ct-plan-secondary{margin-top:6px}
+.ct-plan[data-authorized=true] .ct-plan-note{margin:6px 0;padding:6px 10px}
 .ct-plan-actions,.ct-plan-secondary{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:16px}
 .ct-plan .ct-signin,.ct-plan .ct-save{width:100%;font:600 15px var(--ui-font);background:var(--ink);color:var(--paper);min-height:44px;border-radius:22px}
 .ct-plan .ct-save{background:var(--accent);color:white;flex:1;width:auto;border-radius:10px}
@@ -26,11 +33,21 @@
 .ct-plan dl{font-size:var(--read-label);margin:16px 0 0;padding:10px 0;border:solid var(--stroke);border-width:1px 0}
 .ct-plan dl div{padding:4px 0}
 .ct-plan dt{color:var(--muted);flex:none}
-.ct-plan dd{margin:0;text-align:right;color:var(--ink)}
+.ct-plan dd{margin:0;text-align:right;color:var(--ink);overflow-wrap:anywhere}
+.ct-plan :is(dd,.ct-catalog-list) small{display:block;color:var(--muted);font:12px/1.55 var(--ui-font);overflow-wrap:anywhere}
+.ct-catalog-head,.ct-plan .ct-catalog-head button,.ct-plan .ct-catalog-list button{display:flex;align-items:center;justify-content:space-between;gap:7px}
+.ct-catalog-head{margin-top:12px;font-size:var(--read-label)}
+.ct-plan .ct-catalog-head button{color:var(--primary);margin-right:-6px}
+.ct-plan .ct-catalog-hint{font-size:var(--read-meta);color:var(--muted);margin:3px 0}
+.ct-catalog{margin-top:7px;border:1px solid var(--stroke);background:var(--paper);border-radius:12px;overflow:hidden}
+.ct-plan .ct-catalog input{display:block;width:100%;padding:10px 13px;border:none;border-bottom:1px solid var(--stroke);outline-offset:-2px;border-radius:0;background:transparent;color:var(--ink);font:inherit;font-size:var(--read-label)}
+.ct-catalog-list{padding:4px;max-height:min(30vh,240px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.ct-plan .ct-catalog-list button{width:100%;height:auto;text-align:left;outline-offset:-2px;white-space:normal;color:var(--ink)}
+.ct-catalog-list button span{min-width:0;overflow-wrap:anywhere}
+.ct-catalog-list svg{flex:none}
+.ct-plan .ct-catalog-list button[aria-pressed=true]{opacity:1;color:var(--primary);background:var(--tint)}
+.ct-plan .ct-catalog p{margin:6px 10px}
 .ct-plan .ct-plan-actions:empty{display:none}
-.ct-plan .ct-plan-actions:has(.ct-save)+.ct-plan-actions{margin-top:10px}
-.ct-plan-actions:has(.ct-save)+.ct-plan-actions .ct-save{background:var(--paper);color:var(--ink);border:1px solid var(--edge)}
-.ct-plan-actions:has(.ct-save)+.ct-plan-actions .ct-save:hover{background:var(--hover);opacity:1}
 @media(max-width:480px){
   .ct-plan{width:94vw;padding:16px}
   .ct-plan section{padding:14px}

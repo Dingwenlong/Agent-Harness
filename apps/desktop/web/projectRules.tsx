@@ -43,9 +43,9 @@ export function ProjectRules({project,open,onClose}:{project:Project;open?:boole
   return <>
     {open===undefined&&<button className="ct-minor" onClick={load} disabled={busy}><Settings2 size={15}/>项目规则</button>}
     {!view&&error&&<span role="alert">{error}</span>}
-    {view&&settings&&<Sheet title="项目规则" close={dismiss}>
+    {view&&settings&&<Sheet title={"项目设置 · "+project.name} close={dismiss}>
       <div className="project-rules">
-        <p>在这里设置「{project.name}」的默认要求和本机小工具。所有规则只影响当前项目，数据留在这台电脑上。<small>（规则版本 v{view.revision}）</small></p>
+        <p>设置「{project.name}」的联网隐私锁、必含文字与项目小工具。仅影响当前项目，规则留在这台电脑上。<small>（v{view.revision}）</small></p>
         <label>成果里必须包含的文字<input className="field" value={settings.required} maxLength={120} placeholder="可选，比如固定落款或关键词，缺少时不会交付"
           onChange={e=>show({...view,settings:{...settings,required:e.target.value}})}/></label>
         <label><input type="checkbox" checked={settings.inspector} onChange={e=>show({...view,settings:{...settings,inspector:e.target.checked}})}/>

@@ -37,12 +37,15 @@
 | `plan.reauthorize` | expected | 同上。限定原活动注册。用户明确选择重新授予套餐权限时才请求重新同意 |
 | `plan.cancel` | `{flow_id}` | `{}`。只取消原频道同一未提交流程，已结束、旧 ID 或重复取消不影响新流程。连接本身失效时拒绝 |
 | `plan.disconnect` | expected | `{config_revision,local_disconnected:true,remote_revocation_confirmed}`。本机禁用失败不能返回成功。远端未确认单独呈现 |
-| `model.status` | `{}` | 下述模型投影。只读已提交选择，不刷新目录 |
-| `model.configure` | expected | 在受信界面单独授权读取目录、确认目标，再回最新模型投影。取消、目录失败和写冲突保留原选择。没有通用查目录 RPC |
+| `model.status` | `{}` | 下述模型投影。只读已提交选择及当前租约内仍有效的目录，不联网 |
+| `model.configure` | expected | 原生确认后仅读取当前账号的套餐目录，返回临时候选。不能传入网址或模型名，不改已保存选择 |
+| `model.select` | `{expected_config_revision,ticket}` | 点选后按本次候选的随机标识定位并保存套餐模型，无二次确认。不发起推理。过期和冲突保留原选择 |
 
 **状态投影**　`auth_state` 取 `disconnected / authorizing / identity_only / authorized / reauth_required`。有待决流程时展示 `authorizing`，隐藏候选，原配置保留但暂停套餐操作。原生界面显示具体进度及最终失败类别。发起方法已经应答时不发送第二个响应，主进程按需读取 `plan.status`，结束即停。`account_label` 只允许已核验映射的 `ChatGPT ` 加 2–6 位本地随机数字，同一 owner 内去重。`disconnected` 不带别名，额度为 `unknown`。`quota_state` 另取 `unknown / available / limit_reached / unavailable`。身份成功或目录成功不能推定额度可用，`identity_only` 不显示 `available`。注册的限制在本机重启、重登和断开后保留。
 
-**模型投影**　无选择仅 `{configured:false,config_revision}`。已选另带 `configured:true, backend, provider, auth_method, billing_source, credential_ready, endpoint_id` 及相同修订。只允许 `direct_api / openai / chatgpt_oauth / chatgpt_plan` 或 `local_model / local / none / local_compute` 两组。`endpoint_id` 为本机非秘密路由号，不能换取凭据。`credential_ready` 仅报告该路由认证前置条件，不能代表额度、数据许可或发送能力。具体模型、账户和计费归属在受信界面展示，详细路由和 `slug` 不交给渲染器控制。P0-C 的逐次发送确认要重新展示实际目标。
+**模型投影**　无选择时返回 `{configured:false,config_revision}`。已选时带 `selected:{display_name,slug}` 和 `configured:true, backend, provider, auth_method, billing_source, credential_ready, endpoint_id` 及相同修订。只允许 `direct_api / openai / chatgpt_oauth / chatgpt_plan` 或 `local_model / local / none / local_compute` 两组。`endpoint_id` 为本机非秘密路由号，不能换取凭据。`credential_ready` 仅报告该路由认证前置条件，不能代表额度、数据许可或发送能力。具体模型、账户和计费归属在受信界面展示，详细路由和 `slug` 不交给渲染器控制。P0-C 的逐次发送确认要重新展示实际目标。
+
+**套餐候选**　私有通道握手声明 `plan_catalog_v1`。获准读取后，模型投影可附带 `catalog:{expires_at,models:[{display_name,slug,ticket}]}`。时间为 Unix 毫秒。只有名称和标识用于展示，选择请求只接受当前修订和单行的 32 位小写十六进制随机票据。通过当前租约与配置校验后，在写入本机偏好前轮换该行票据，旧票据不可重放。选择成功只更新配置修订，不延长目录期限。换号、续期、重新读取、关闭租约或最长 120 秒后均须重新获取。目录不写入会话、磁盘或日志。
 
 **只连接示例**　初始修订 1，浏览器授权及原生确认完成后读本机状态。以下为合成消息，最后一条仍无选定模型。
 

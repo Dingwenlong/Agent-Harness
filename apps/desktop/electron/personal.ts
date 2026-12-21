@@ -8,7 +8,9 @@ import { copyProjectAnswer, type ProjectBridge, type ProjectScope } from "./proj
 import type { ConfirmLoop } from "./projectLoop"
 import { retiredTaskMessage } from "../transition"
 import {checkLabels,isReflection,parseReflection,type Reflection} from "../reflection"
-import type { PersonalView, PersonalAction, WorkExit, WorkAppearance } from "../shared"
+import type { ConfiguredModels, CustomProviderId, PersonalView, PersonalAction, WorkExit, WorkAppearance } from "../shared"
+import { projectPlanModels } from "./planModels"
+import { providerIds, validModel } from "../provider"
 
 import { customRequest, projectionRecheck } from "./customModels"
 import { selectTools, SelectionError, textExtensions } from "./toolSelection"
@@ -16,18 +18,20 @@ import { hasContent } from "./library"
 import { confirmText, textHost } from "./textHost"
 
 type Register = (channel: string, handler: (input: any)=>Promise<unknown>)=>void
-const actions:PersonalAction[] = ["status","connect","reauthorize","cancel","configure","disconnect","usage"]
+const actions:PersonalAction[] = ["status","connect","reauthorize","cancel","configure","select","disconnect","usage"]
 const stopped = "ERR_PLAN_UNAVAILABLE"
 const failure = (notice:string):PersonalView => ({
   auth_state:"disconnected", quota_state:"unknown", config_revision:0, configured:false, notice
 })
 const safe = (e:unknown) => typeof e==="string" && /^ERR_[A-Z_]{1,48}$/.test(e) ? e : stopped
-
 export function validPersonalAction(value: any) {
   if (!value || typeof value!=="object" || Array.isArray(value) ||
-      !actions.includes(value.action) || Object.keys(value).some(k=>k!=="action" && k!=="revision" && k!=="flow")) return false
+      !actions.includes(value.action) || Object.keys(value).some(k=>k!=="action" && k!=="revision" && k!=="flow" && k!=="ticket")) return false
+  if(value.action==="select"){
+    if(typeof value.ticket!=="string"||!/^[a-f0-9]{32}$/.test(value.ticket))return false
+  }else if(value.ticket!==undefined)return false
   if(value.action==="cancel"){
-    if(typeof value.flow!=="string" || !/^[a-f0-9]{32}$/.test(value.flow))return false
+    if(typeof value.flow!=="string"||!/^[a-f0-9]{32}$/.test(value.flow))return false
   }else if(value.flow!==undefined)return false
   if (value.action==="status" || value.action==="usage") return value.revision===undefined
   return Number.isSafeInteger(value.revision) && value.revision>0
@@ -66,14 +70,10 @@ export async function prompt(win: BrowserWindow, kind: string, d: any, live:()=>
   if(kind==="catalog") return show("读取可用模型？",d.account+" · ChatGPT 套餐"+
     (d.selection?"\n当前选择  "+d.selection:"")+
     "\n\n仅向 OpenAI 获取此注册的模型目录。必要时将安全续期。不发送任何任务。",["读取目录"])
-  if(kind==="select") return show("保存此模型？",d.model.display_name+"\n"+d.model.slug+
-    "\n\n"+d.account+" · ChatGPT 套餐\n个人空间 · 文本与任务规划\n\n普通请求逐次确认。多步执行需单独授权本次范围和轮数。",["确认选择"])
   if(kind==="disconnect") return show("断开 "+(d.account??"ChatGPT")+"？",
     "立即停用本机授权并尝试撤销远端会话。你的本机资料和订阅不受影响。",["断开连接"])
-  if(kind==="models" || kind==="accounts"){
-    const models=kind==="models"
-    const labels:string[]=models ? d.models.map((m:any)=>m.display_name+"  ·  "+m.slug) :
-      [...d.accounts,"添加其他账号或工作区"]
+  if(kind==="accounts"){
+    const labels:string[]=[...d.accounts,"添加其他账号或工作区"]
     // Windows native buttons are width constrained. Number the rows instead
     // of making provider-controlled text into action labels.
     for(let start=0;live();){
@@ -82,7 +82,7 @@ export async function prompt(win: BrowserWindow, kind: string, d: any, live:()=>
       const prev=start>0
       if(prev) options.push("上一页")
       if(start+rows.length<labels.length) options.push("下一页")
-      const pick=await show(models?"为 "+d.account+" 选择模型":"选择要连接的账号",
+      const pick=await show("选择要连接的账号",
         rows.map((s,i)=>(start+i+1)+"    "+s).join("\n\n"),options)
       if(!pick) return 0
       if(pick<=rows.length) return start+pick
@@ -93,12 +93,15 @@ export async function prompt(win: BrowserWindow, kind: string, d: any, live:()=>
 }
 
 async function packageBinary() {
-  if(!app.isPackaged || process.platform!=="win32") throw stopped
+  if(process.platform!=="win32")throw "ERR_PLAN_PLATFORM"
+  if(!app.isPackaged)throw "ERR_PLAN_DEV_BUILD"
   if(app.commandLine.hasSwitch("user-data-dir"))throw "ERR_ISOLATED_PROFILE"
   const file=join(process.resourcesPath,"agent-daemon.exe")
-  const pair=JSON.parse(await readFile(join(process.resourcesPath,"personal-preview.json"),"utf8"))
-  if(pair.text_capability!=="personal_text_v1" || pair.capability!=="plan_connect_v1" || pair.channel!=="personal-local-preview" ||
-     pair.daemon!==createHash("sha256").update(await readFile(file)).digest("hex")) throw stopped
+  try{
+    const pair=JSON.parse(await readFile(join(process.resourcesPath,"personal-preview.json"),"utf8"))
+    if(pair.text_capability!=="personal_text_v1" || pair.capability!=="plan_connect_v1" || pair.channel!=="personal-local-preview" ||
+       pair.daemon!==createHash("sha256").update(await readFile(file)).digest("hex"))throw stopped
+  }catch{throw "ERR_PLAN_PACKAGE"}
   return file
 }
 
@@ -148,7 +151,10 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
       const limit=pending?.large?8*1_048_576:1_048_576
       if(Buffer.byteLength(JSON.stringify(m))>limit)return close()
       if(opening){
-        if(m.text!=="personal_text_v1"||m.capability!=="plan_connect_v1")return close()
+        if(m.text!=="personal_text_v1"||m.capability!=="plan_connect_v1"||m.catalog!=="plan_catalog_v1"){
+          pending?.reject("ERR_PLAN_PACKAGE")
+          return close()
+        }
         clearTimeout(timer);opening=false;pending?.resolve(null);pending=undefined
       }else if(m.challenge){
         if(prompting || !/^[a-f0-9]{32}$/.test(m.challenge))return close()
@@ -200,7 +206,7 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
     await hello
     await rpc("profile.personal.open",scope)
   }
-  async function act(action:PersonalAction,revision?:number,cancelFlow?:string):Promise<PersonalView>{
+  async function act(action:PersonalAction,revision?:number,cancelFlow?:string,ticket?:string):Promise<PersonalView>{
     let feedback:string|undefined
     try{
       const expected={expected_config_revision:revision}
@@ -213,6 +219,8 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
         flow=undefined
       }else if(action==="configure"){
         await rpc("model.configure",expected)
+      }else if(action==="select"){
+        await rpc("model.select",{...expected,ticket})
         feedback="MODEL_SAVED"
       }else if(action==="disconnect"){
         const receipt=await rpc("plan.disconnect",expected)
@@ -225,8 +233,9 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
     const s=await rpc("plan.status")
     const m=await rpc("model.status")
     if(s.auth_state!=="authorizing")flow=undefined
+    const plan=projectPlanModels(s,m)
     const result:PersonalView={auth_state:s.auth_state,quota_state:s.quota_state,config_revision:s.config_revision,
-      flow,account_label:s.account_label,configured:m.config_revision===s.config_revision&&m.configured===true,notice:feedback??notice}
+      ...plan,flow,account_label:s.account_label,configured:!!plan?.selected,notice:feedback??notice}
     notice=undefined
     return result
   }
@@ -510,6 +519,30 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
       }
     }
   })
+  handle("personal-models",async (input:unknown):Promise<ConfiguredModels>=>{
+    const empty:ConfiguredModels={custom:[]}
+    if(input!==undefined||busy||text.owner())return empty
+    const doc=generation
+    busy=true
+    try{
+      const bound=await connected(doc)
+      const s=await bound.rpc("plan.status")
+      const m=await bound.rpc("model.status")
+      const plan=projectPlanModels(s,m)
+      const listed=await bound.rpc("provider.list",{}).catch(()=>undefined)
+      const custom:{id:CustomProviderId;model:string}[]=[]
+      if(Array.isArray(listed?.profiles)){
+        for(const id of providerIds){
+          const p=listed.profiles.find((v:any)=>v?.id===id)
+          if(p&&typeof p.model==="string"&&validModel(p.model))custom.push({id,model:p.model})
+        }
+      }
+      return {plan,custom}
+    }catch{
+      if(doc===generation&&!channel?.live()){channel?.close();channel=undefined}
+      return empty
+    }finally{if(doc===generation)busy=false}
+  })
   handle("personal-plan",async value=>{
     if(!validPersonalAction(value))return failure("ERR_INVALID_REQUEST")
     if(busy||text.owner())return failure("ERR_PLAN_BUSY")
@@ -517,7 +550,8 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     busy=true
     try{
       const bound=await connected(doc)
-      return await bound.act(value.action,value.revision,value.flow)
+      if(value.action==="select"&&!foreground())return {...await bound.act("status"),notice:"ERR_POLICY_CHANGED"}
+      return await bound.act(value.action,value.revision,value.flow,value.ticket)
     }catch(e){
       if(doc===generation){channel?.close();channel=undefined}
       return failure(safe(e))

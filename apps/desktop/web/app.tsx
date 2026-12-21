@@ -701,6 +701,7 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
     <>
       <main aria-label={labels[currentPage]} className={settings ? "show-settings" : undefined} inert={modalOpen || navigating}>
         {settings && <SettingsPage appearance={appearance} openTasks={openPersonal} personal={settings==="personal"}
+          projects={projects.state?.spaces} currentSpace={activeSpace} transition={api.projects.transition}
           busy={busy} back={()=>setSettings(undefined)}
         />}
         {(view==="board" || view==="library") && <header className="page-actions">

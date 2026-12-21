@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use std::{sync::atomic::AtomicBool, time::Instant};
 mod tools;
 
-const SERVICES: [&str; 3] = ["Claude", "Gemini", "DeepSeek"];
+const SERVICES: [&str; 4] = ["OpenAI", "Claude", "Gemini", "DeepSeek"];
 const BAD: &str = "ERR_CUSTOM_INPUT";
 const FAILURE: &str = "ERR_CUSTOM_RESULT";
 

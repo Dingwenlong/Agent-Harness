@@ -12,7 +12,7 @@
 
 | 设置入口 | 认证与计费 | 调用范围 |
 | --- | --- | --- |
-| 管理 ChatGPT | ChatGPT 授权和套餐额度 | 普通文本与原有规划保留原选模。新建协作任务检查同一注册目录，按步骤使用 Astra 和 Sol |
+| OpenAI → Token Plan 授权 | ChatGPT 授权和套餐额度 | 普通文本和项目规划可从当前账号的全部可见模型中选择。新建协作任务单独核验同一注册目录，按步骤使用 Astra 和 Sol |
 | 管理自定义模型 → Claude | 独立 API Key | [Messages](https://platform.claude.com/docs/en/api/messages/create)，文本与受控函数调用 |
 | 管理自定义模型 → Gemini | 独立 API Key | [Google 兼容接口](https://ai.google.dev/gemini-api/docs/openai)，文本与受控函数调用 |
 | 管理自定义模型 → DeepSeek | 独立 API Key | [Chat Completions](https://api-docs.deepseek.com/)，文本与受控函数调用 |
@@ -59,9 +59,12 @@ sequenceDiagram
     U->>T: 确认保存
     T->>D: 按原流程条件提交
     alt 已授予套餐用量且用户主动选模
-        D->>O: 只读获取当前注册模型目录
-        U->>T: 选择并确认模型和计费来源
+        U->>T: 确认读取当前账号的套餐模型目录
         T->>D: model.configure
+        D->>O: 只读获取当前注册模型目录
+        D-->>T: 可选套餐模型和短期票据
+        U->>T: 点选模型
+        T->>D: model.select 提交修订与票据，直接保存
         U->>T: 核对本次目的、内容和接收方，确认发送
         T->>D: 一次性确认
         D->>D: 预留、认领、发送前核权
@@ -97,7 +100,7 @@ sequenceDiagram
 | 对象或阶段 | 约束 |
 |---|---|
 | 路由 | 只接受 `personal / direct_api / openai / chatgpt_oauth / chatgpt_plan`。沿用九字段 `RouteBinding`，实际账户、槽位及代次只由受保护索引解析。新账户、新项目、新用途或新来源均需要重新授权 |
-| 目录 | 用户主动进入选模后，签发独立的 `catalog.read` 许可。仅向 `GET https://api.openai.com/v1/models` 发送相应账户认证，无任务内容。按返回顺序展示 `visibility=list` 的 `display_name`，提交时按 `slug` 校验。模型名作为不可信显示文本处理。切换注册、权限或目录失效后清空，列表不可用时不猜模型 |
+| 目录 | 用户主动进入选模后，签发独立的 `catalog.read` 许可。仅向 `GET https://api.openai.com/v1/models` 发送相应账户认证，无任务内容。按返回顺序展示 `visibility=list` 的 `display_name`，提交时按 `slug` 校验。模型名作为不可信显示文本处理。切换注册、权限或目录失效后清空，列表不可用时不猜模型。设置与新对话共用当前租约内的短期选项，点选仅提交修订与票据，由 daemon 校验后直接保存，不弹窗、不发起推理。独立的 OpenAI API Key 不参与目录读取或套餐回退 |
 | 推理 | `inference.send` 许可只接受 `POST https://api.openai.com/v1/responses`。固定 TLS 目标和路径，不转发到网页后端、通用代理、兼容接口或 API 项目。禁止隐式 SDK 重试、自动跟随跳转、自动调用工具。目录、推理、刷新和撤销分别锁定方法、目标和凭据用途 |
 | 输入 | 按[模型与推理协议](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)使用 `store=false`、`stream=true`、显式 `input` 数组和必要的 `instructions`。真实请求的完整上下文经受信界面列明，固定模板也绑定版本与内容摘要。仅发送已列明的文本及固定模板，拒绝上传文件、工具声明、隐式对话历史和不支持的字段。本地 `max_output_tokens` 不能透传。`store=false` 不构成本机驻留保证 |
 | 收到部分结果 | 只在原视图显示“生成中，尚未核验”。不得作为可信事实、可回传建议、记忆或工具输入。仅唯一合法 `response.completed`、正常收尾、非空有效文本、完整顺序且再次核权后提交。出现工具项、失败、不完整、缺帧、重复终态、流中超额或断线时无成功交付 |

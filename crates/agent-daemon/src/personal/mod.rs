@@ -1,5 +1,6 @@
 //! One private, short-lived control channel per trusted desktop document.
 //! The workspace FIFO has no operation that can reach this module.
+mod catalog;
 pub(crate) mod channel;
 mod leases;
 mod ledger;
@@ -288,64 +289,13 @@ fn settle(s: &mut Store, flow: &mut Option<Flow>, ui: &mut Native) -> Result<()>
         Ok(())
     })
 }
-fn model_status(s: &Store) -> Result<Value> {
-    let Some(m) = &s.index.selection else {
-        return Ok(json!({"configured":false,"config_revision":s.index.config}));
-    };
-    let g = s.grant()?;
-    Ok(
-        json!({"configured":true,"config_revision":s.index.config,"backend":"direct_api","provider":"openai",
-        "auth_method":"chatgpt_oauth","billing_source":"chatgpt_plan","endpoint_id":m.endpoint_id,
-        "credential_ready":g.authorized()&&g.expires_at_ms>now()?}),
-    )
-}
-fn configure(s: &mut Store, ui: &mut Native) -> Result<Value> {
-    let account = s.registration().ok_or(UNBOUND)?.alias.clone();
-    let g = s.grant()?;
-    if !g.authorized() || !g.scopes.iter().any(|v| v == "resource.invoke") {
-        return Err(CONSENT);
-    }
-    drop(g);
-    ui.ask(
-        "catalog",
-        json!({"account":account,"selection":s.index.selection.as_ref().map(|m|&m.slug)}),
-        1,
-        deadline(),
-    )?;
-    let g = s.ready()?;
-    let expires = deadline();
-    let models = match oauth::catalog(&g) {
-        Err(e @ "ERR_PLAN_LIMIT") => {
-            s.restrict("limit_reached")?;
-            return Err(e);
-        }
-        Err(e @ "ERR_PLAN_UNAVAILABLE") => {
-            s.restrict("unavailable")?;
-            return Err(e);
-        }
-        other => other?,
-    };
-    let choice = ui.ask(
-        "models",
-        json!({"account":account,"models":models}),
-        models.len(),
-        expires,
-    )?;
-    let model = &models[choice];
-    ui.ask(
-        "select",
-        json!({"account":account,"model":model}),
-        1,
-        expires,
-    )?;
-    let t = now()?;
-    if Instant::now() >= expires || t < g.received_at_ms || t >= g.expires_at_ms {
-        return Err(TIMEOUT);
-    }
-    s.choose(model)?;
-    model_status(s)
-}
-fn handle(s: &mut Store, f: &mut Option<Flow>, ui: &mut Native, r: &Request) -> Result<Value> {
+fn handle(
+    s: &mut Store,
+    f: &mut Option<Flow>,
+    catalog: &mut Option<catalog::Catalog>,
+    ui: &mut Native,
+    r: &Request,
+) -> Result<Value> {
     if s.sealed {
         return Err(VAULT);
     }
@@ -372,13 +322,14 @@ fn handle(s: &mut Store, f: &mut Option<Flow>, ui: &mut Native, r: &Request) -> 
         }
         "model.status" => {
             r.empty()?;
-            model_status(s)
+            catalog::status(s, catalog)
         }
         "plan.connect" | "plan.reauthorize" => {
             r.expected(s.index.config)?;
             if f.is_some() {
                 return Err(BUSY);
             }
+            *catalog = None;
             let flow = begin(s, ui, r.method == "plan.reauthorize")?;
             let reply = json!({"flow_id":flow.key,"auth_state":"authorizing","expires_at_ms":flow.started+300_000});
             *f = Some(flow);
@@ -402,6 +353,7 @@ fn handle(s: &mut Store, f: &mut Option<Flow>, ui: &mut Native, r: &Request) -> 
                 1,
                 deadline(),
             )?;
+            *catalog = None;
             let confirmed = s.disconnect(f.take().is_some(), oauth::revoke)?;
             Ok(
                 json!({"config_revision":s.index.config,"local_disconnected":true,"remote_revocation_confirmed":confirmed}),
@@ -412,7 +364,16 @@ fn handle(s: &mut Store, f: &mut Option<Flow>, ui: &mut Native, r: &Request) -> 
             if f.is_some() {
                 return Err(BUSY);
             }
-            configure(s, ui)
+            *catalog = None;
+            *catalog = Some(catalog::read(s, ui)?);
+            catalog::status(s, catalog)
+        }
+        "model.select" => {
+            if f.is_some() {
+                return Err(BUSY);
+            }
+            catalog.as_mut().ok_or(STALE)?.select(s, r)?;
+            catalog::status(s, catalog)
         }
         _ => Err(INVALID),
     }
@@ -434,9 +395,10 @@ fn serve(
         rx: &rx,
         backlog: Default::default(),
     };
-    ui.emit(json!({"capability":"plan_connect_v1","text":"personal_text_v1"}))?;
+    ui.emit(json!({"capability":"plan_connect_v1","text":"personal_text_v1","catalog":"plan_catalog_v1"}))?;
     let mut opened = false;
     let mut flow = None;
+    let mut catalog = None;
     let mut work = text::Runtime::default();
     loop {
         let request = if let Some(req) = ui.backlog.pop_front() {
@@ -517,7 +479,7 @@ fn serve(
             {
                 Err(BUSY)
             } else {
-                handle(s, &mut flow, &mut ui, &request)
+                handle(s, &mut flow, &mut catalog, &mut ui, &request)
             }
         } else {
             Err("ERR_AUTH_REQUIRED")

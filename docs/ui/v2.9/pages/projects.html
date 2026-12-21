@@ -15,9 +15,20 @@
     <div class="list"><a class="btn" href="home.html">个人项目　✓</a><a class="btn" href="home.html">产品文档</a></div>
     <button data-open="create" class="outline">＋ 新建项目</button>
     <dialog id="create" aria-label="新建项目"><h2>新建项目</h2><input aria-label="项目名称" autocomplete="off" placeholder="输入项目名称" value=""><p>独立保存任务与输入版本。</p><button class="primary" data-tip="桌面端需要确认，本稿不写入项目">创建项目</button><div class="actions"><button data-close>关闭</button></div></dialog>
-    <div class="rule"><div role="group" class="segment"><button data-switch="projects" data-value="recent" aria-pressed="true">最近对话</button><button data-switch="projects" data-value="archive" aria-pressed="false">已归档</button></div></div>
-    <div data-show="projects" data-when="recent" class="list"><a class="btn" href="conversation.html">筹备产品体验会</a><a class="btn" href="conversation.html">资料清点</a></div>
-    <div data-show="projects" data-when="archive" hidden class="split"><span>上期回访</span><button class="outline" data-tip="仅展示恢复入口，原记录不变">恢复会话</button></div>
+    <div class="rule split"><div role="group" class="segment"><button data-switch="projects" data-value="sent" aria-pressed="true">项目对话</button><button data-switch="projects" data-value="recent" aria-pressed="false">最近对话</button></div>
+      <button aria-label="对话列表选项" popovertarget="list-actions">…</button>
+    </div>
+    <div id="list-actions" popover class="card"><button data-switch="projects" data-value="archive" popovertarget="list-actions" popovertargetaction="hide">查看已归档对话</button></div>
+    <div data-show="projects" data-when="sent recent" id="active-sessions" class="list">
+      <a class="btn" data-show="projects" data-when="recent" hidden href="home.html">整理下周议程<small>草稿</small></a>
+      <a class="btn" href="conversation.html">筹备产品体验会</a><a class="btn" href="conversation.html">资料清点</a>
+    </div>
+    <div data-show="projects" data-when="archive" hidden class="list" id="archived-sessions">
+      <button data-switch="projects" data-value="recent">退出归档视图</button>
+      <a class="btn" href="conversation.html">上期回访</a>
+    </div>
+    <div id="row-actions" popover class="card"><button id="toggle-archive">归档对话</button></div>
+    <small>右键对话或按 Shift + F10 查看操作。示例仅在本页生效。</small>
   </article>
 </main>
 </body>

@@ -1,8 +1,65 @@
-import {useEffect,useLayoutEffect,useRef,useState} from "react"
-import {ArrowUp,Check,ChevronDown,PanelsTopLeft,Monitor,Pencil,Plus,Sparkles,X} from "lucide-react"
-import type {Board} from "../shared"
-import type {LocalAction,ProjectSource} from "../projectTasks"
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react"
+import {ArrowUp,Check,ChevronDown,ChevronRight,Folder,Info,PanelsTopLeft,Pencil,Plus,RefreshCw,SlidersHorizontal,X} from "lucide-react"
+import type {Board,ConfiguredModels,CustomProviderId} from "../shared"
+import type {LocalAction,Project,ProjectSource} from "../projectTasks"
+import {usePlanCatalog} from "./planCatalog"
 import "./conversation.css"
+
+type Effort="low"|"medium"|"high"|"xhigh"
+const effortOptions:[Effort,string][]=[["low","低"],["medium","中"],["high","高"],["xhigh","极高"]]
+const effortLabel:Record<Effort,string>={low:"低",medium:"中",high:"高",xhigh:"极高"}
+const EFFORT_STORAGE_KEY="centaurus.modelEffort"
+function loadEfforts():Record<string,Effort>{
+  try{
+    const raw=localStorage.getItem(EFFORT_STORAGE_KEY)
+    if(!raw)return {}
+    const parsed=JSON.parse(raw)
+    if(!parsed||typeof parsed!=="object")return {}
+    const out:Record<string,Effort>={}
+    for(const [k,v] of Object.entries(parsed))if(v==="low"||v==="medium"||v==="high"||v==="xhigh")out[k]=v
+    return out
+  }catch{return {}}
+}
+function saveEfforts(map:Record<string,Effort>){
+  try{localStorage.setItem(EFFORT_STORAGE_KEY,JSON.stringify(map))}catch{}
+}
+function formatModelTitle(provider:CustomProviderId,model:string){
+  const m=model.trim()
+  if(!m)return provider
+  if(/^claude-/i.test(m)){
+    return "Claude "+m.slice(7).split("-").map(s=>/^[a-z]/.test(s)?s[0].toUpperCase()+s.slice(1):s).join(" ").replace(/(\d) (\d)/g,"$1.$2")
+  }
+  if(/^gemini-/i.test(m)){
+    return "Gemini "+m.slice(7).split("-").map(s=>/^[a-z]/.test(s)?s[0].toUpperCase()+s.slice(1):s).join(" ")
+  }
+  if(/^deepseek-/i.test(m)){
+    return "DeepSeek "+m.slice(9).split("-").map(s=>/^[a-z]/.test(s)?s[0].toUpperCase()+s.slice(1):s).join(" ")
+  }
+  if(provider==="OpenAI"&&/^gpt-/i.test(m))return "GPT-"+m.slice(4)
+  return provider+" · "+m
+}
+export function ProviderGlyph({provider}:{provider:CustomProviderId}){
+  if(provider==="Gemini")return <svg className="provider-glyph" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+    <defs><linearGradient id="g-gem" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor="#4285f4"/><stop offset="55%" stopColor="#9b72cb"/><stop offset="100%" stopColor="#d96570"/></linearGradient></defs>
+    <path fill="url(#g-gem)" d="M8 1c.5 3.6 3.4 6.5 7 7-3.6.5-6.5 3.4-7 7-.5-3.6-3.4-6.5-7-7 3.6-.5 6.5-3.4 7-7z"/>
+  </svg>
+  if(provider==="Claude")return <svg className="provider-glyph" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+    <g stroke="#d97757" strokeWidth="1.45" strokeLinecap="round">
+      <line x1="8" y1="1.8" x2="8" y2="14.2"/><line x1="1.8" y1="8" x2="14.2" y2="8"/>
+      <line x1="3.6" y1="3.6" x2="12.4" y2="12.4"/><line x1="12.4" y1="3.6" x2="3.6" y2="12.4"/>
+    </g>
+  </svg>
+  if(provider==="DeepSeek")return <svg className="provider-glyph" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+    <circle cx="8" cy="8" r="5.5" fill="none" stroke="#4d6bfe" strokeWidth="1.6"/>
+    <path d="M5.2 8.8c1.1-2 3.2-2.6 5.6-1.4-.9 2-3 2.8-5.6 1.4z" fill="#4d6bfe"/>
+  </svg>
+  return <svg className="provider-glyph" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+    <g fill="none" stroke="#10a37f" strokeWidth="1.35">
+      <circle cx="8" cy="8" r="5.6"/><circle cx="8" cy="8" r="2.1"/>
+      <path d="M8 2.4v3.5M12.8 5.2l-3 1.75M12.8 10.8l-3-1.75M8 13.6v-3.5M3.2 10.8l3-1.75M3.2 5.2l3 1.75"/>
+    </g>
+  </svg>
+}
 
 export type Route="auto"|"local"|"chatgpt"
 export type RequestDraft={
@@ -102,64 +159,200 @@ export function GoalBubble({text,busy,pause,apply,separate}:EditProps){
     {error&&<p role="alert" className="project-error">{error}</p>}
   </div>
 }
-const routes={auto:"自动选模型",local:"本机工具",chatgpt:"ChatGPT"}
-export function Composer({draft,change,send,board,boards,canvasAllowed,choose,load,initialize,add,files,busy,custom}:{
+export function Composer({draft,change,send,project,projects,switchProject,board,boards,choose,load,initialize,add,files,busy,models,customProvider,selectCustom,manageModels,refreshModels,choosePlan,trailing}:{
   draft:RequestDraft; change:(d:RequestDraft)=>void;send:(goal:string)=>void
-  board?:Board;boards:Board[];canvasAllowed:boolean;choose:(id?:number)=>void;load:()=>Promise<void>;initialize:()=>void;add:()=>void
-  files:string[];busy:boolean;custom:()=>void
+  project?:Project;projects:Project[];switchProject:(space:string)=>void
+  board?:Board;boards:Board[];choose:(id?:number)=>void;load:()=>Promise<void>;initialize:()=>void;add:()=>void
+  files:string[];busy:boolean;models:ConfiguredModels;customProvider?:CustomProviderId
+  selectCustom:(choice?:CustomProviderId)=>void;manageModels:()=>void;refreshModels:()=>Promise<void>;choosePlan:(ticket?:string)=>Promise<void>
+  trailing?:ReactNode
 }){
-  const [menu,toggle]=useState<"boards"|"models">()
+  const [menu,toggle]=useState<"projects"|"boards"|"models">()
+  const [efforts,setEfforts]=useState<Record<string,Effort>>(loadEfforts)
+  const [hoveredKey,setHoveredKey]=useState<string>()
+  const [flipSub,setFlipSub]=useState(false)
+  const [spinning,setSpinning]=useState(false)
   const box=useRef<HTMLDivElement>(null)
   const input=useRef<HTMLTextAreaElement>(null)
+  const modelMenuRef=useRef<HTMLDivElement>(null)
+  const plan=models.plan
+  const options=usePlanCatalog(plan?.catalog)
   useEffect(()=>{
-    if(!menu)return
+    if(!menu){setHoveredKey(undefined);return}
     function outside(e:PointerEvent){if(!box.current?.contains(e.target as Node))toggle(undefined)}
     function escape(e:KeyboardEvent){if(e.key==="Escape")toggle(undefined)}
     document.addEventListener("pointerdown",outside)
     document.addEventListener("keydown",escape)
     return ()=>{document.removeEventListener("pointerdown",outside);document.removeEventListener("keydown",escape)}
   },[menu])
-  const close=()=>{toggle(undefined);input.current?.focus()}
+  useLayoutEffect(()=>{
+    if(menu!=="models"||!modelMenuRef.current)return
+    const panel=modelMenuRef.current
+    const place=()=>{
+      const trigger=panel.parentElement!.getBoundingClientRect()
+      const above=trigger.top,below=window.innerHeight-trigger.bottom
+      const up=below<Math.min(410,panel.scrollHeight+16)&&above>below
+      panel.dataset.up=String(up)
+      panel.style.setProperty("--model-list-height",Math.max(68,(up?above:below)-112)+"px")
+      setFlipSub(panel.getBoundingClientRect().right+196>window.innerWidth-12)
+    }
+    place()
+    window.addEventListener("resize",place)
+    return ()=>window.removeEventListener("resize",place)
+  },[menu,options,models])
+  const close=()=>{toggle(undefined);setHoveredKey(undefined);input.current?.focus()}
   const update=(changes:Partial<RequestDraft>)=>change({...draft,ticket:undefined,...changes})
   const submit=()=>{if(!busy&&draft.goal.trim()){close();send(draft.goal.trim())}}
-  return <div className="ct-composer unified" ref={box} inert={busy}>
-    {!!files.length&&<div className="ct-attachments">
-      {files.map((f,i)=><button key={i} title={"移除 "+f} onClick={()=>update(board?
-        {ids:draft.ids.filter((_,k)=>k!==i)}:{sources:draft.sources.filter((_,k)=>k!==i)})}>
-        <span className="ct-cut">{draft.sourceKind==="patch"?(i?"候选版 · ":"原版 · "):""}{f}</span><X size={14}/></button>)}
-    </div>}
-    <textarea ref={input} disabled={busy} aria-label={draft.sent?"继续对话":"任务目标"} value={draft.goal}
-      placeholder={draft.sent?"继续补充或追问…":""}
-      onFocus={()=>toggle(undefined)} onChange={e=>update({goal:e.target.value})}
-      onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();submit()}}}/>
-    <div className="row ct-tools">
-      {!draft.sent&&<div className="choice">
-        <button className={board?"choice-active":undefined} aria-label="选择画布" aria-expanded={menu==="boards"} title={board?"已关联画布 · "+board.name:"当前不关联画布，可点此选择画布"}
-          onClick={()=>{if(menu==="boards")close();else{toggle("boards");void load()}}}>
-          <PanelsTopLeft size={16}/><span className="ct-cut">{board?.name??"不关联画布"}</span><ChevronDown size={13}/>
-        </button>
-        {menu==="boards"&&<div className="choice-menu">
-          <button aria-pressed={!board} onClick={()=>{close();choose()}}>不关联画布<span className="grow"/>{!board&&<Check size={15}/>}</button>
-          {!boards.length&&<button onClick={()=>{close();initialize()}}><Plus size={15}/>启用画布</button>}
-          {boards.map(b=><button key={b.id} aria-pressed={board?.id===b.id} onClick={()=>{close();choose(b.id)}}>
-            <PanelsTopLeft size={14}/><span className="ct-cut">{b.name}</span><span className="grow"/>{board?.id===b.id&&<Check size={15}/>}</button>)}
-        </div>}
+  const choices=options??(plan?.selected?[plan.selected]:[])
+  const modelEntries=[
+    ...choices.map(m=>{
+      const saved=m.slug===plan?.selected?.slug
+      const ticket="ticket" in m&&typeof m.ticket==="string"?m.ticket:undefined
+      return {
+        key:"plan:"+m.slug,
+        provider:"OpenAI" as CustomProviderId,
+        title:m.display_name,
+        slug:m.slug,
+        badge:"Token Plan",
+        active:!customProvider&&draft.model==="chatgpt"&&saved,
+        select:()=>{
+          if(!saved&&ticket)return choosePlan(ticket)
+          selectCustom(undefined)
+          update({model:"chatgpt"})
+        },
+      }
+    }),
+    ...models.custom.map(item=>({
+      key:"api:"+item.id,
+      provider:item.id,
+      title:formatModelTitle(item.id,item.model),
+      slug:undefined,
+      badge:item.id==="OpenAI"?"API Key":undefined,
+      active:customProvider===item.id,
+      select:()=>{update({model:"auto"});selectCustom(item.id)},
+    })),
+  ]
+  const selectedEntry=modelEntries.find(e=>e.active)
+  // Keep the existing local effort preference separate from account-specific model IDs.
+  const effortKey=(key:string)=>key.startsWith("plan:")?"chatgpt":key
+  const effortOf=(key:string):Effort=>efforts[effortKey(key)]??"medium"
+  const pickEffort=(entry:typeof modelEntries[number],level:Effort)=>{
+    const next={...efforts,[effortKey(entry.key)]:level}
+    setEfforts(next)
+    saveEfforts(next)
+    void entry.select()
+    close()
+  }
+  const activeHover=modelEntries.find(e=>e.key===hoveredKey)
+  const triggerRefresh=async()=>{
+    setHoveredKey(undefined)
+    setSpinning(true)
+    try{await (plan?choosePlan():refreshModels())}finally{setSpinning(false)}
+  }
+  return <div className="composer-stage" ref={box} inert={busy}>
+    <div className="ct-composer unified">
+      {!!files.length&&<div className="ct-attachments">
+        {files.map((f,i)=><button key={i} title={"移除 "+f} onClick={()=>update(board?
+          {ids:draft.ids.filter((_,k)=>k!==i)}:{sources:draft.sources.filter((_,k)=>k!==i)})}>
+          <span className="ct-cut">{draft.sourceKind==="patch"?(i?"候选版 · ":"原版 · "):""}{f}</span><X size={14}/></button>)}
       </div>}
-      <button className="add-source" title="添加资料" aria-label="添加资料" onClick={()=>{close();add()}}><Plus size={19}/></button>
-      <span className="grow"/>
-      <div className="choice">
-        <button aria-label="选择模型" aria-expanded={menu==="models"} onClick={()=>toggle(menu==="models"?undefined:"models")}>
-          {routes[draft.model]}<ChevronDown size={13}/></button>
-        {menu==="models"&&<div className="choice-menu model-choices">
-          {(Object.keys(routes) as Route[]).map(r=><button key={r} aria-label={routes[r]} aria-pressed={r===draft.model}
-            onClick={()=>{close();update({model:r})}}>{r==="local"?<Monitor size={15}/>:<Sparkles size={15}/>}
-            <span>{routes[r]}<small>{r==="auto"?"优先用这台电脑完成，不自动联网":r==="local"?"只在这台电脑上处理，文件不外发":"用 ChatGPT 套餐，发前逐字确认"}</small></span>
-            <span className="grow"/>{r===draft.model&&<Check size={14}/>}</button>)}
-          <button aria-label="自定义模型" onClick={()=>{close();custom()}}><Sparkles size={15}/>
-            <span>自定义模型<small>Claude / Gemini / DeepSeek · 发前确认</small></span></button>
-        </div>}
+      <textarea ref={input} disabled={busy} aria-label={draft.sent?"继续对话":"任务目标"} value={draft.goal}
+        placeholder={draft.sent?"继续补充或追问…":""}
+        onFocus={()=>toggle(undefined)} onChange={e=>update({goal:e.target.value})}
+        onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();submit()}}}/>
+      <div className="row ct-tools">
+        <button className="add-source" title="添加资料" aria-label="添加资料" onClick={()=>{close();add()}}><Plus size={18}/></button>
+        <span className="grow"/>
+        <div className="choice">
+          <button className="model-trigger" aria-label="选择模型" aria-expanded={menu==="models"}
+            onClick={()=>{if(menu==="models")close();else{toggle("models");void refreshModels()}}}>
+            {selectedEntry?<><ProviderGlyph provider={selectedEntry.provider}/><span className="ct-cut" title={selectedEntry.slug??selectedEntry.title}>{selectedEntry.title}</span>{selectedEntry.badge&&<span className="model-row-badge">{selectedEntry.badge}</span>}<small className="model-pill-effort">{effortLabel[effortOf(selectedEntry.key)]}</small></>:<span>选择模型</span>}
+            <ChevronDown size={13}/>
+          </button>
+          {menu==="models"&&<div className="choice-menu model-choices" ref={modelMenuRef} onMouseLeave={()=>setHoveredKey(undefined)}>
+            <div className="model-menu-head">
+              <span>{options?"套餐模型 · "+options.length:"模型"}</span>
+              <button type="button" className={"model-refresh"+(spinning?" spinning":"")} aria-label="刷新模型列表" title={plan?"确认后从 OpenAI 重新读取当前套餐模型":"重新读取本机配置"} disabled={spinning} onClick={triggerRefresh}>
+                <RefreshCw size={13}/>
+              </button>
+            </div>
+            <div className="model-list">
+              {plan&&!options&&<button type="button" className="plan-read" disabled={spinning} onMouseEnter={()=>setHoveredKey(undefined)} onClick={triggerRefresh}>
+                <RefreshCw size={14}/>{spinning?"正在读取…":"读取全部套餐模型"}
+              </button>}
+              {!plan&&!modelEntries.length&&<p className="choice-empty">暂未配置可用模型</p>}
+              {modelEntries.map(entry=><button key={entry.key} type="button"
+                className={"model-row"+(entry.active?" is-selected":"")+(hoveredKey===entry.key?" is-hovered":"")}
+                aria-pressed={entry.active}
+                onMouseEnter={()=>setHoveredKey(entry.key)}
+                onFocus={()=>setHoveredKey(entry.key)}
+                title={entry.slug?entry.title+" · "+entry.slug:entry.title}
+                onClick={()=>{void entry.select();close()}}>
+                <ProviderGlyph provider={entry.provider}/>
+                <span className="model-row-name"><bdi className="ct-cut">{entry.title}</bdi>{entry.slug&&<small className="ct-cut">{entry.slug}</small>}</span>
+                <span className="grow"/>
+                <span className="model-row-effort">{effortLabel[effortOf(entry.key)]}</span>
+                {entry.badge&&<span className="model-row-badge">{entry.badge}</span>}
+                <ChevronRight size={14} className="model-row-arrow"/>
+              </button>)}
+            </div>
+            <div className="choice-sep"/>
+            <button type="button" className="model-manage-row" aria-label="管理模型" onMouseEnter={()=>setHoveredKey(undefined)} onClick={()=>{close();manageModels()}}>
+              <SlidersHorizontal size={14}/><span>管理模型</span><span className="grow"/><ChevronRight size={14}/>
+            </button>
+            {activeHover&&<div className={"effort-submenu"+(flipSub?" flip-left":"")} role="menu" aria-label="思考深度">
+              <div className="effort-head">
+                <span>思考深度</span>
+                <span className="effort-info" title="思考深度偏好保存在本机；当前各厂商接口按模型默认深度运行"><Info size={13}/></span>
+              </div>
+              {effortOptions.map(([level,label])=>{
+                const checked=effortOf(activeHover.key)===level
+                return <button key={level} type="button" role="menuitemradio" aria-checked={checked}
+                  className={"effort-item"+(checked?" is-checked":"")}
+                  onClick={()=>pickEffort(activeHover,level)}>
+                  <span>{label}</span><span className="grow"/>{checked&&<Check size={14}/>}
+                </button>
+              })}
+            </div>}
+          </div>}
+        </div>
+        <button className="ct-send" aria-label="发送" disabled={!draft.goal.trim()||busy} onClick={submit}><ArrowUp size={20}/></button>
       </div>
-      <button className="ct-send" aria-label="发送" disabled={!draft.goal.trim()||busy} onClick={submit}><ArrowUp size={20}/></button>
     </div>
+    {project&&<div className="composer-meta">
+      <div className="composer-scope">
+        <div className="choice">
+          <button type="button" className="meta-pill" aria-label="切换当前项目" aria-expanded={menu==="projects"}
+            title={"归属项目 · "+project.name+"（点击切换）"}
+            onClick={()=>toggle(menu==="projects"?undefined:"projects")}>
+            <Folder size={14}/><span className="ct-cut">{project.name}</span><ChevronDown size={12}/>
+          </button>
+          {menu==="projects"&&<div className="choice-menu">
+            {projects.map(s=><button key={s.id} aria-pressed={s.id===project.id}
+              onClick={()=>{close();if(s.id!==project.id)switchProject(s.id)}}>
+              <Folder size={14}/><span className="ct-cut">{s.name}</span><span className="grow"/>{s.id===project.id&&<Check size={15}/>}
+            </button>)}
+          </div>}
+        </div>
+        {!draft.sent&&<>
+          <span className="composer-meta-sep" aria-hidden="true"/>
+          <div className="choice">
+            <button type="button" className={"meta-pill"+(board?" choice-active":"")} aria-label="选择画布" aria-expanded={menu==="boards"}
+              title={board?"已关联画布 · "+board.name:"当前不关联画布，可点此选择画布"}
+              onClick={()=>{if(menu==="boards")close();else{toggle("boards");void load()}}}>
+              <PanelsTopLeft size={14}/><span className="ct-cut">{board?.name??"不关联画布"}</span><ChevronDown size={12}/>
+            </button>
+            {menu==="boards"&&<div className="choice-menu">
+              <button aria-pressed={!board} onClick={()=>{close();choose()}}>不关联画布<span className="grow"/>{!board&&<Check size={15}/>}</button>
+              {!boards.length&&<button onClick={()=>{close();initialize()}}><Plus size={15}/>启用画布</button>}
+              {boards.map(b=><button key={b.id} aria-pressed={board?.id===b.id} onClick={()=>{close();choose(b.id)}}>
+                <PanelsTopLeft size={14}/><span className="ct-cut">{b.name}</span><span className="grow"/>{board?.id===b.id&&<Check size={15}/>}</button>)}
+            </div>}
+          </div>
+        </>}
+      </div>
+      <span className="grow"/>
+      {trailing}
+    </div>}
   </div>
 }

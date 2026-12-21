@@ -15,14 +15,22 @@
     <div role="group" class="segment"><button data-switch="auth" data-value="yes" aria-pressed="true">已授权样例</button><button data-switch="auth" data-value="no" aria-pressed="false">未连接样例</button></div>
     <div class="stack" data-show="auth" data-when="yes">
       <div class="split"><b>演示账号</b><span class="ok">已授权</span></div>
-      <div class="lines"><div class="split">计费来源<b>ChatGPT 套餐</b></div><div class="split">模型<b>已保存选择</b></div><div class="split">用量<b>以 ChatGPT 为准</b></div></div>
-      <div class="row"><a class="btn primary" href="chatgpt-text.html">ChatGPT 文本任务</a><button class="outline" data-tip="真实型号取决于账号目录">查看或更换模型</button><button class="" data-tip="离线稿不打开外部服务">管理用量</button></div>
+      <div class="lines"><div class="split">计费来源<b>ChatGPT 套餐</b></div><div class="split">模型<b><span data-show="plan" data-when="a">示例 A</span><span data-show="plan" data-when="b" hidden>示例 B</span></b></div><div class="split">用量<b>以 ChatGPT 为准</b></div></div>
+      <details open>
+        <summary>读取全部模型</summary>
+        <small>以下为离线示例。实际列表由你授权的账号和工作区提供。</small>
+        <div class="list">
+          <button data-switch="plan" data-value="a" aria-pressed="true">示例 A<span data-show="plan" data-when="a">　✓</span><small>example-a</small></button>
+          <button data-switch="plan" data-value="b" aria-pressed="false">示例 B<span data-show="plan" data-when="b" hidden>　✓</span><small>example-b</small></button>
+        </div>
+      </details>
+      <div class="row"><a class="btn primary" href="chatgpt-text.html">ChatGPT 文本任务</a><button class="" data-tip="离线稿不打开外部服务">管理用量</button></div>
       <details><summary>账号操作</summary><button class="" data-tip="需在系统浏览器完成">重新授权</button><button class="" data-tip="仅供查看">切换账号</button><button class="" data-tip="仅供查看">断开连接</button></details>
     </div>
     <div class="stack" data-show="auth" data-when="no" hidden>
       <p>连接账号后还需确认套餐使用权限。</p><button class="primary" data-tip="离线设计稿不发起登录">Continue with ChatGPT</button><a class="text" href="chatgpt-history.html">查看本机文本记录</a>
     </div>
-    <small>每次发送都需要确认。登录不会自动读取历史。</small>
+    <small>读取目录不会发送任务。套餐与 API Key 独立计费。</small>
   </article>
 </main>
 </body>

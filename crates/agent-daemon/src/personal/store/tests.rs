@@ -79,6 +79,103 @@ impl Profile {
     }
 }
 
+#[test]
+fn plan_catalog_binds_every_choice_to_the_lease_and_exact_registration() {
+    use super::super::{
+        catalog::{status, Catalog},
+        deadline, parse, INVALID, TIMEOUT,
+    };
+    use serde_json::json;
+    use std::time::Instant;
+
+    let p = Profile::new();
+    let mut s = p.bound();
+    let rows: Vec<_> = (0..256)
+        .map(|i| Model {
+            display_name: "Same name".into(),
+            slug: format!("future:Model-{i}"),
+        })
+        .collect();
+    let create = |s: &Store| {
+        Catalog::new(
+            s,
+            rows.clone(),
+            now().unwrap(),
+            deadline(),
+            s.grant().unwrap().expires_at_ms,
+        )
+        .unwrap()
+    };
+    let mut picker = Some(create(&s));
+    let view = status(&s, &mut picker).unwrap();
+    assert!(!view.to_string().contains(MARKER));
+    assert_eq!(view["catalog"]["models"].as_array().unwrap().len(), 256);
+    let request = |params| {
+        parse(
+            &serde_json::to_vec(&json!({
+                "method":"model.select", "request_id":"r", "params":params
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let choose = |v: &serde_json::Value, index: usize| {
+        request(json!({
+            "expected_config_revision":v["config_revision"],"ticket":v["catalog"]["models"][index]["ticket"]
+        }))
+    };
+    let last = choose(&view, 255);
+    let bad = request(
+        json!({"expected_config_revision":2, "ticket":view["catalog"]["models"][0]["ticket"], "slug":"paid"}),
+    );
+    let c = picker.as_mut().unwrap();
+    assert_eq!(c.select(&mut s, &bad), Err(INVALID));
+    let malformed = request(json!({"expected_config_revision":2,"ticket":"A".repeat(32)}));
+    assert_eq!(c.select(&mut s, &malformed), Err(INVALID));
+    assert!(s.index.selection.is_none());
+    c.select(&mut s, &last).unwrap();
+    assert_eq!(s.text_model().unwrap().slug, "future:Model-255");
+    assert_eq!(c.select(&mut s, &last), Err(STALE));
+    assert_eq!(c.select(&mut s, &choose(&view, 0)), Err(STALE));
+    let replay = request(json!({
+        "expected_config_revision":s.index.config,"ticket":view["catalog"]["models"][255]["ticket"]
+    }));
+    assert_eq!(c.select(&mut s, &replay), Err(STALE));
+    let saved = status(&s, &mut picker).unwrap();
+    assert_eq!(saved["selected"]["slug"], "future:Model-255");
+    assert_eq!(
+        saved["catalog"]["expires_at"],
+        view["catalog"]["expires_at"]
+    );
+    let first = choose(&saved, 0);
+    assert_eq!(create(&s).select(&mut s, &first), Err(STALE));
+    picker.as_mut().unwrap().select(&mut s, &first).unwrap();
+    assert_eq!(s.text_model().unwrap().slug, "future:Model-0");
+    let next = choose(&status(&s, &mut picker).unwrap(), 255);
+    s.refresh(|_| Ok(grant())).unwrap();
+    assert_eq!(s.index.config, 4);
+    assert_eq!(
+        picker.as_mut().unwrap().select(&mut s, &next),
+        Err(STALE)
+    );
+    assert!(status(&s, &mut picker).unwrap().get("catalog").is_none());
+    assert!(picker.is_none());
+    assert_eq!(
+        Catalog::new(&s, rows.clone(), now().unwrap(), Instant::now(), i64::MAX).err(),
+        Some(TIMEOUT)
+    );
+    drop(s);
+    let mut s = p.open();
+    assert_eq!(s.text_model().unwrap().slug, "future:Model-0");
+    picker = Some(create(&s));
+    s.disconnect(false, |_| Ok(())).unwrap();
+    assert_eq!(
+        status(&s, &mut picker).unwrap(),
+        json!({"configured":false,"config_revision":5})
+    );
+    assert!(picker.is_none());
+}
+
 impl Drop for Profile {
     fn drop(&mut self) {
         assert_eq!(self.0.parent(), Some(std::env::temp_dir().as_path()));

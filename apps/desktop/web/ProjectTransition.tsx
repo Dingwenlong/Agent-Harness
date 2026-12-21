@@ -35,10 +35,16 @@ export function ProjectTransition({project,command,open,onClose}:Props) {
     {open===undefined&&<button className="ct-minor" onClick={()=>setTarget(project.id)}>
       <ClipboardCheck size={15}/>项目核对
     </button>}
-    {visible&&<Panel key={project.id} project={project} command={command} close={()=>{setTarget(undefined);onClose?.()}}/>}
+    {visible&&<ModalPanel key={project.id} project={project} command={command} close={()=>{setTarget(undefined);onClose?.()}}/>}
   </>
 }
-function Panel({project,command,close}:Props & {close:()=>void}){
+function ModalPanel({project,command,close}:Props & {close:()=>void}){
+  const [writing,setWriting]=useState(false)
+  return <Sheet title="项目核对" close={()=>{if(!writing)close()}}>
+    <ProjectTransitionPanel project={project} command={command} onWriting={setWriting}/>
+  </Sheet>
+}
+export function ProjectTransitionPanel({project,command,onWriting}:Props & {onWriting?:(busy:boolean)=>void}){
   const space=project.id
   const [source,setSource]=useState<TransitionSource>("project")
   const [kind,setKind]=useState<TransitionKind>("task")
@@ -75,7 +81,7 @@ function Panel({project,command,close}:Props & {close:()=>void}){
 
   const request=async(input:TransitionRequest)=>{
     if(busy)return
-    setWriting(true)
+    setWriting(true);onWriting?.(true)
     setNote("")
     try{
       const result=await command(input)
@@ -85,13 +91,12 @@ function Panel({project,command,close}:Props & {close:()=>void}){
     }catch{
       setNote("未能确认结果，请核对刷新后的记录。")
     }finally{
-      setWriting(false)
+      setWriting(false);onWriting?.(false)
       refresh(n=>n+1)
     }
   }
   const link=(item:TransitionItem)=>request({action:"import",space,source,kind,id:item.id,version:item.version,receipt:item.receipt})
-  return <Sheet title="项目核对" close={()=>{if(!writing)close()}}>
-    <div className="project-reconcile" aria-busy={busy}>
+  return <div className="project-reconcile" aria-busy={busy}>
       <div className="row spread">
         <strong>{project.name}</strong>
         <button className="ct-minor" disabled={busy} onClick={()=>{setNote("");refresh(n=>n+1)}}><RefreshCw size={14}/>刷新</button>
@@ -140,5 +145,4 @@ function Panel({project,command,close}:Props & {close:()=>void}){
         <button disabled={busy||!page?.more} onClick={()=>setOffset(offset+20)}>下一页<ChevronRight size={14}/></button>
       </div>}
     </div>
-  </Sheet>
 }

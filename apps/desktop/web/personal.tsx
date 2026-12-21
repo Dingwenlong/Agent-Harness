@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import type { PersonalAction, PersonalView } from "../shared"
+import { Check, RefreshCw } from "lucide-react"
+import { usePlanCatalog } from "./planCatalog"
 import "./personal.css"
 
 const titles = {
@@ -11,7 +13,7 @@ const descriptions = {
   disconnected:"使用你的 ChatGPT 账号登录，授权 Centaurus 使用套餐额度。无需填写 API Key。",
   authorizing:"请在系统浏览器中完成登录。返回 Centaurus 后，确认保存这次授权。",
   identity_only:"已验证账号身份。若要使用套餐，请另行授予用量权限。",
-  authorized:"选择模型后即可单独发送文本任务。画布内容和附件留在本机。",
+  authorized:"模型由当前账号和工作区提供。选择后用于文本任务和项目规划，发送前仍需确认。",
   reauth_required:"会话已失效或上一次续期未完成。请使用原账号重新授权。",
 }
 const messages:Record<string,string>={
@@ -22,7 +24,10 @@ const messages:Record<string,string>={
   ERR_PLAN_IDENTITY:"无法核验登录身份。请检查系统时间，并确认选择了原账号和工作区。",
   ERR_PLAN_TEMPORARY:"暂时无法连接 OpenAI。请检查网络，稍后再试。",
   ERR_PLAN_CATALOG:"未能读取可用模型。当前选择保持不变。",
-  ERR_PLAN_UNAVAILABLE:"此版本或当前账号暂不可用。请使用 Centaurus 个人试用版，并检查渠道资格。",
+  ERR_PLAN_DEV_BUILD:"当前运行的是开发版，无法访问套餐凭据。请打开 Windows 个人试用版 Centaurus.exe，再到「模型与授权」连接 ChatGPT。",
+  ERR_PLAN_PLATFORM:"ChatGPT 套餐连接目前仅支持 Windows 个人试用版。",
+  ERR_PLAN_PACKAGE:"当前安装包缺少个人版组件或版本不匹配。请从完整的 Windows 个人试用版目录打开 Centaurus.exe。",
+  ERR_PLAN_UNAVAILABLE:"暂时无法使用 ChatGPT 套餐。请检查连接和账号的套餐授权。",
   ERR_CREDENTIAL_REQUIRED:"请先连接你的 ChatGPT 账号。",
   ERR_PROFILE_UNBOUND:"无法核对个人区的归属，已停止读取。请保留原数据。",
   ERR_PLAN_BUSY:"另一项授权操作正在进行，请稍候。",
@@ -36,13 +41,15 @@ const messages:Record<string,string>={
   ERR_ISOLATED_PROFILE:"自定义数据目录与个人凭据隔离。请直接打开 Centaurus 个人试用版。",
   LOCAL_ONLY:"本机已断开，远端撤销未确认。可在 ChatGPT 设置中检查授权。",
   REVOKED:"本机已断开，远端会话已撤销。",
-  MODEL_SAVED:"已保存选择。打开文本任务后，核对本次内容再发送。",
+  MODEL_SAVED:"已保存套餐模型。不会自动切换至 API Key。",
 }
+
+export const planNotice=(notice:string)=>messages[notice]??"请检查当前连接状态后重试。"
 
 export type OpenTaskView=(mode:"work"|"history"|"custom")=>Promise<unknown>
 
-export function PersonalSettings({initialOpen,disabled,openTasks}:{
-  initialOpen:boolean;disabled:boolean;openTasks:OpenTaskView
+export function PersonalSettings({initialOpen,disabled,openTasks,buttonLabel="管理 ChatGPT"}:{
+  initialOpen:boolean;disabled:boolean;openTasks:OpenTaskView;buttonLabel?:string
 }){
   const [opened,open]=useState(initialOpen)
   const [state,set]=useState<PersonalView>()
@@ -55,8 +62,8 @@ export function PersonalSettings({initialOpen,disabled,openTasks}:{
     try{await openTasks(mode)}finally{setViewing(false)}
   }
   return <>
-    <button className="outline" onClick={()=>open(true)} disabled={disabled} aria-haspopup="dialog" title="管理 ChatGPT 授权与模型选择">
-      管理 ChatGPT
+    <button className="outline" onClick={()=>open(true)} disabled={disabled} aria-haspopup="dialog" title="管理 OpenAI Token Plan（ChatGPT 套餐）授权与模型选择">
+      {buttonLabel}
     </button>
     {opened&&!viewing&&createPortal(<PlanDialog state={state} update={set} dismiss={()=>open(false)} launch={launch}/>,document.body)}
   </>
@@ -74,12 +81,17 @@ function PlanDialog({state,update,dismiss,launch}:{state?:PersonalView;update:(v
   const linked=auth!=="disconnected"&&!waiting
   const locked=!!pending&&pending!=="status"
   const notice=state?.notice
-  async function perform(action:PersonalAction){
+  const models=usePlanCatalog(state?.catalog)
+  const [query,search]=useState("")
+  const matches=models?.filter(m=>(m.display_name+" "+m.slug).toLowerCase().includes(query.trim().toLowerCase()))
+  const missing=!!models&&!!state?.selected&&!models.some(m=>m.slug===state.selected?.slug)
+  async function perform(action:PersonalAction,ticket?:string){
     if(busy.current)return
     busy.current=true
     setPending(action)
     try{
-      const v=await window.harness.personal(action,action==="status"||action==="usage"?undefined:state?.config_revision,action==="cancel"?state?.flow:undefined)
+      const v=await window.harness.personal(action,action==="status"||action==="usage"?undefined:state?.config_revision,action==="cancel"?state?.flow:undefined,ticket)
+      if(action!=="select")search("")
       update(v)
       error(false)
     }catch{error(true)}
@@ -96,59 +108,79 @@ function PlanDialog({state,update,dismiss,launch}:{state?:PersonalView;update:(v
     const timer=setInterval(()=>void perform("status"),900)
     return ()=>clearInterval(timer)
   },[waiting,fault,loading])
-  const canCompose=auth==="authorized"&&state?.configured===true
+  const canCompose=auth==="authorized"&&state?.configured===true&&!missing
   async function close(){
     if(locked||busy.current)return
     if(waiting)await perform("cancel")
     dismiss()
   }
-  const label=loading?"正在读取":fault||unavailable?"连接不可用":titles[auth]
-  return <dialog aria-label="ChatGPT 账号与模型" className="ct-plan" ref={ref}
+  const label=loading?"正在读取":notice==="ERR_PLAN_DEV_BUILD"?"开发版":fault||unavailable?"连接不可用":titles[auth]
+  return <dialog aria-label="ChatGPT 账号与模型" className="ct-plan" data-authorized={auth==="authorized"&&!loading&&!fault&&!unavailable} ref={ref}
     onCancel={e=>{e.preventDefault();void close()}}>
     <header><h2>ChatGPT 账号与模型</h2><button type="button" aria-label="关闭 ChatGPT 账号与模型" disabled={locked}
       onClick={()=>void close()}>关闭</button></header>
     <section>
       <div className="ct-plan-line">
-        <strong>ChatGPT</strong>
+        <strong>ChatGPT{!loading&&!fault&&state?.account_label&&<small className="ct-plan-id">{state.account_label}</small>}</strong>
         <span role="status" data-active={auth==="authorized"&&!unavailable}>{label}</span>
       </div>
       {!loading&&!fault&&!unavailable&&<>
-        {state?.account_label&&<p className="ct-plan-id">{state.account_label}</p>}
-        <p>{descriptions[auth]}</p>
+        {(!models||auth!=="authorized")&&<p>{descriptions[auth]}</p>}
         {linked&&<dl>
           <div><dt>计费来源</dt><dd>ChatGPT 套餐</dd></div>
-          <div><dt>模型</dt><dd>{state?.configured?"已保存选择":"尚未选择"}</dd></div>
+          <div><dt>模型</dt><dd>{state?.selected?<><bdi>{state.selected.display_name}</bdi><small>{state.selected.slug}</small></>:state?.configured?"已保存选择":"尚未选择"}</dd></div>
           <div><dt>用量</dt><dd>{state?.quota_state==="limit_reached"?"已达限制":
             state?.quota_state==="unavailable"?"暂不可用":"以 ChatGPT 为准"}</dd></div>
         </dl>}
       </>}
+      {!loading&&!fault&&!unavailable&&auth==="authorized"&&<>
+        <div className="ct-catalog-head">
+          <strong>套餐模型{models&&" · "+models.length}</strong>
+          <button type="button" disabled={locked} onClick={()=>perform("configure")}>
+            <RefreshCw size={14}/>{pending==="configure"?"正在读取…":models?"刷新列表":"读取全部模型"}
+          </button>
+        </div>
+        {models?<div className="ct-catalog">
+          {missing&&<p role="alert">上次选择已不在当前目录中，请重新选择。</p>}
+          {models.length>6&&<input type="search" value={query} placeholder="按模型名称或标识搜索" aria-label="搜索套餐模型"
+            disabled={locked} onChange={e=>search(e.target.value)}/>}
+          <div className="ct-catalog-list" role="group" aria-label="可选套餐模型">
+            {matches?.map(m=>{
+              const current=state?.selected?.slug===m.slug
+              return <button key={m.slug} type="button" disabled={locked||current} aria-pressed={current}
+                onClick={()=>perform("select",m.ticket)}>
+                <span><bdi>{m.display_name}</bdi><small>{m.slug}</small></span>
+                {current&&<Check size={16} aria-label="已选"/>}
+              </button>
+            })}
+            {!matches?.length&&<p role="status">没有匹配的模型</p>}
+          </div>
+        </div>:<p className="ct-catalog-hint">{state?.catalog?"列表已过期，请重新读取。":"确认后从 OpenAI 读取可选模型，不发送对话或文件。"}</p>}
+      </>}
       {fault?<p role="alert">无法读取本机服务，请重试。</p>:!loading&&notice&&
-        <p className="ct-plan-note" role="status">{messages[notice]??"请检查当前连接状态后重试。"}</p>}
+        <p className="ct-plan-note" role="status">{planNotice(notice)}</p>}
       {!loading&&!fault&&!unavailable&&!waiting&&<div className="ct-plan-actions">
         <button className={canCompose?"ct-save":""} disabled={!!pending} onClick={()=>void launch(canCompose?"work":"history")}>
           {canCompose?"ChatGPT 文本任务":"查看本机文本记录"}</button>
       </div>}
       <div className="ct-plan-actions">
-        {loading?null:fault||unavailable?
+        {loading||(!fault&&!unavailable&&auth==="authorized")?null:fault||unavailable?
           <button disabled={locked} onClick={()=>perform("status")}>重新检查</button>:
           waiting?<button disabled={locked} onClick={()=>perform("cancel")}>取消授权</button>:
           !linked?<button className="ct-signin" disabled={locked} onClick={()=>perform("connect")}>
-            {locked?"等待本机确认…":"Continue with ChatGPT"}</button>:<>
-            {auth==="authorized"?<button className="ct-save" disabled={locked} onClick={()=>perform("configure")}>
-              {pending==="configure"?"正在读取…":state?.configured?"查看或更换模型":"选择模型"}</button>:
-              <button className="ct-save" disabled={locked} onClick={()=>perform("reauthorize")}>
-                {auth==="identity_only"?"授权套餐用量":"重新授权"}</button>}
-            <button disabled={locked} onClick={()=>perform("usage")}>管理用量</button>
-          </>}
+            {locked?"等待本机确认…":"Continue with ChatGPT"}</button>:
+          <button className="ct-save" disabled={locked} onClick={()=>perform("reauthorize")}>
+            {auth==="identity_only"?"授权套餐用量":"重新授权"}</button>}
       </div>
       {linked&&!loading&&!fault&&!unavailable&&<div className="ct-plan-secondary">
+        <button disabled={locked} onClick={()=>perform("usage")}>管理用量</button>
         {auth==="authorized"&&<button disabled={locked} onClick={()=>perform("reauthorize")}>重新授权</button>}
         <button disabled={locked} onClick={()=>perform("connect")}>切换账号</button>
         <button disabled={locked} onClick={()=>perform("disconnect")}>断开连接</button>
       </div>}
     </section>
-    <aside><b>每次发送都需要确认</b>
-      <p>登录和续期凭据由 Windows 加密保存在本机。只向 OpenAI 发送单独确认的文本和固定指令。不读取 ChatGPT 历史，不自动调用模型。</p>
+    <aside><b>套餐和 API Key 独立计费</b>
+      <p>登录和续期凭据由 Windows 加密保存在本机。仅发送你确认的内容。多步执行需单独授权范围和轮数，不读取 ChatGPT 历史。</p>
     </aside>
   </dialog>
 }

@@ -46,7 +46,7 @@ const rail='<nav class="rail" aria-label="主导航">'+nav+
   '<button data-toggle="boards" class="navitem" aria-expanded="'+(active==="canvas")+'">'+svg("down")+'画布 <small>1</small></button>'+
   '<div id="boards"'+(active==="canvas"?'':' hidden')+'>'+link("canvas","体验会筹备","canvas")+'</div></div>'+
   '<a class="navitem" href="projects.html">'+svg("folder")+'产品文档</a>'+
-  '<div class="group"><a href="projects.html">最近对话</a><a href="projects.html#archive">'+svg("archive")+' 归档</a></div>'+
+  '<div class="group"><a href="projects.html#recent">最近对话</a><a href="projects.html#options" aria-label="对话列表选项">…</a></div>'+
   '<a class="navitem" href="conversation.html">'+svg("chat")+'资料清点</a>'+
   '<div class="grow"></div><div class="push"><a class="navitem grow" href="personal-space.html"'+(active==="personal-space"?' aria-current="page"':'')+'>'+
   '<span class="avatar">'+svg("user")+'</span><span>个人空间<small>仅在本机</small></span></a>'+link("settings","设置")+'</div></nav>'
@@ -130,7 +130,37 @@ document.addEventListener("keydown",e=>{
 
 // The catalogue only receives a stable screen name, never text entered on a page.
 if(parent!==window)parent.postMessage({screen:page},"*")
-if(page==="projects" && location.hash==="#archive")choose("projects","archive")
+if(page==="projects"){
+  const activeRows=one("#active-sessions"),archivedRows=one("#archived-sessions")
+  const actions=one("#row-actions"),toggle=one("#toggle-archive")
+  function options(){
+    if(location.hash==="#options")one("#list-actions").showPopover()
+    if(["#archive","#recent"].includes(location.hash))choose("projects",location.hash.slice(1))
+  }
+  options()
+  window.addEventListener("hashchange",options)
+  for(const row of all("#active-sessions a,#archived-sessions a")){
+    const show=e=>{
+      e.preventDefault()
+      const restoring=row.parentElement===archivedRows
+      toggle.textContent=restoring?"恢复对话":"归档对话"
+      toggle.onclick=()=>{
+        actions.hidePopover()
+        if(row.dataset.show)row.dataset.when=restoring?"recent":"archive"
+        const list=restoring?activeRows:archivedRows
+        list.append(row)
+      }
+      const rect=row.getBoundingClientRect()
+      actions.showPopover()
+      actions.style.margin="0"
+      actions.style.left=Math.max(8,Math.min(e.clientX||rect.left,innerWidth-actions.offsetWidth-8))+"px"
+      actions.style.top=Math.max(8,Math.min(e.clientY||rect.bottom,innerHeight-actions.offsetHeight-8))+"px"
+      toggle.focus()
+    }
+    row.oncontextmenu=show
+    row.onkeydown=e=>{if(e.key==="ContextMenu"||e.shiftKey&&e.key==="F10")show(e)}
+  }
+}
 if(page==="review"){
   const disclosure=one("#disclosure"), confirmButton=one("#simulate")
   function progress(){

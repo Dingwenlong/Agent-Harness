@@ -238,6 +238,27 @@ impl Store {
         archived: bool,
         before: Option<i64>,
     ) -> Result<Value> {
+        self.session_page(space, archived, before, false)
+    }
+
+    // Draft recovery and attachment targets also need sessions without turns.
+    // Only the project tree lists conversations, using the same turns as open_session.
+    pub fn project_conversations(
+        &self,
+        space: &str,
+        archived: bool,
+        before: Option<i64>,
+    ) -> Result<Value> {
+        self.session_page(Some(space), archived, before, true)
+    }
+
+    fn session_page(
+        &self,
+        space: Option<&str>,
+        archived: bool,
+        before: Option<i64>,
+        turns_only: bool,
+    ) -> Result<Value> {
         let db = self.db.unchecked_transaction().map_err(db_error)?;
         home(&db, &self.owner)?;
         if let Some(s) = space {
@@ -248,13 +269,15 @@ impl Store {
             .prepare(
                 "SELECT space_id,session_id,generation,title,summary,first_session,touched,
             json_extract(draft,'$.goal')<>'' OR json_array_length(draft,'$.sources')>0
-            FROM visible_sessions WHERE owner_id=?1 AND (?2 IS NULL OR space_id=?2) AND archived=?3
+            FROM visible_sessions h WHERE owner_id=?1 AND (?2 IS NULL OR space_id=?2) AND archived=?3
             AND (?4 IS NULL OR touched<?4) AND (?2 IS NOT NULL OR title<>'' OR archived=1)
+            AND (NOT ?6 OR EXISTS(SELECT 1 FROM session_turns t
+                WHERE t.owner_id=h.owner_id AND t.space_id=h.space_id AND t.session_id=h.session_id))
             ORDER BY touched DESC LIMIT ?5",
             )
             .map_err(db_error)?;
         let mut rows = q
-            .query(params![self.owner, space, archived, before, PAGE + 1])
+            .query(params![self.owner, space, archived, before, PAGE + 1, turns_only])
             .map_err(db_error)?;
         let mut entries = vec![];
         let mut cursor = None;

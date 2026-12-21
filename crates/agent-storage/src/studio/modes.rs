@@ -432,6 +432,7 @@ mod tests {
         install(&tx, 1).unwrap();
         chief::install(&tx).unwrap();
         super::super::documents::install(&tx).unwrap();
+        tx.execute_batch(super::super::SPACES_SQL).unwrap();
         tx.commit().unwrap();
         install(&c, 2).unwrap();
         super::super::documents::install(&c).unwrap();

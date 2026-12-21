@@ -1,0 +1,250 @@
+// Offline: real preload, main-process challenge handling, settings, composer
+// and embedded text view. Only the private plan transport and native clicks
+// are simulated. With an executable argument probe its isolated-profile gate.
+import assert from "node:assert/strict"
+import {copyFile,cp,mkdir,mkdtemp,readFile,rm,writeFile} from "node:fs/promises"
+import {createRequire} from "node:module"
+import {tmpdir} from "node:os"
+import {join,resolve} from "node:path"
+import {build} from "esbuild"
+import {_electron} from "playwright-core"
+
+function mockLease(app,receive){
+  const state=app.planFixture??={rev:7,reads:0,selected:undefined,calls:[],prompts:[],confirm:true}
+  const rows=Array.from({length:12},(_,i)=>({
+    display_name:i===0?"<b>Future</b>":i<3?"Same":"Model "+i,
+    slug:"model:"+i,ticket:(i+1).toString(16).padStart(32,"0"),private:"never-expose"
+  }))
+  let pending,catalog
+  const send=value=>setImmediate(()=>receive(value))
+  send({text:"personal_text_v1",capability:"plan_connect_v1",catalog:"plan_catalog_v1"})
+  return {release(){},write(msg){
+    if(msg.challenge&&pending){
+      const request_id=pending.request_id
+      pending=undefined
+      if(msg.choice!==1)return send({request_id,error:{code:"ERR_PLAN_CANCELLED"}})
+      state.reads++
+      catalog={models:rows,expires_at:Date.now()+(state.ttl??120000)}
+      return send({request_id,result:{}})
+    }
+    const {request_id,method,params}=msg
+    state.calls.push({method,params})
+    const reply=result=>send({request_id,result})
+    if(method==="profile.personal.open")return reply({})
+    if(method==="plan.status")return reply({auth_state:"authorized",config_revision:state.rev,account_label:"Fixture"})
+    if(method==="model.status")return reply({config_revision:state.rev,selected:state.selected,catalog,configured:!!state.selected,private:"never-expose"})
+    if(method==="provider.list")return reply({profiles:[{id:"OpenAI",model:"model:2"}]})
+    if(method==="text.status")return reply({config:state.rev,account:"Fixture",auth:"authorized",model:state.selected?.slug,run:null})
+    if(method==="text.history")return reply({items:[]})
+    if(method!=="model.configure"&&method!=="model.select")throw Error("unexpected method "+method)
+    if(params.expected_config_revision!==state.rev)throw Error("wrong revision")
+    if(method==="model.select"){
+      const model=catalog?.models.find(x=>x.ticket===params.ticket)
+      if(!model||catalog.expires_at<=Date.now())return send({request_id,error:{code:"ERR_POLICY_CHANGED"}})
+      state.selected={display_name:model.display_name,slug:model.slug}
+      model.ticket=(1000+(++state.rev)).toString(16).padStart(32,"0")
+      return reply({})
+    }
+    catalog=undefined
+    pending=msg
+    send({challenge:"a".repeat(32),kind:"catalog",details:{account:"Fixture"}})
+  }}
+}
+
+const root=await mkdtemp(join(tmpdir(),"centaurus-catalog-"))
+const profile=join(root,"profile"),dir=join(root,"apps","desktop")
+const packaged=process.argv[2]
+let app
+try{
+  if(!packaged){
+    const release=join(root,"target","release")
+    await mkdir(release,{recursive:true})
+    const bin=process.platform==="win32"?"agent-daemon.exe":"agent-daemon"
+    await copyFile(resolve("../../target/release",bin),join(release,bin))
+    await mkdir(dir,{recursive:true})
+    await cp("dist",join(dir,"dist"),{recursive:true})
+    await writeFile(join(dir,"package.json"),JSON.stringify({name:"plan-offline",version:"1.0.0",main:"dist/main.cjs"}))
+    await build({entryPoints:["electron/main.ts"],bundle:true,platform:"node",external:["electron"],
+      outfile:join(dir,"dist","main.cjs"),plugins:[{name:"offline-catalog",setup(build){
+        build.onLoad({filter:/[\\/]personal\.ts$/},async({path})=>{
+          const source=await readFile(path,"utf8")
+          const start=source.indexOf("async function packageBinary()")
+          const end=source.indexOf("function attach(")
+          assert(start>0&&end>start)
+          const body=source.slice(end).replace("daemon.lease(file,receive,close)","mockLease(app,receive)")
+          assert(body.includes("mockLease(app,receive)"))
+          return {contents:source.slice(0,start)+mockLease.toString()+
+            '\nasync function packageBinary(){if(app.isPackaged||!app.commandLine.hasSwitch("user-data-dir"))throw Error("not isolated");return "fixture"}\n'+body,loader:"ts"}
+        })
+      }}]})
+  }
+  app=await _electron.launch({executablePath:packaged?resolve(packaged):createRequire(import.meta.url)("electron"),
+    args:[...(packaged?[]:[dir]),"--user-data-dir="+profile,"--disable-gpu"],timeout:30000})
+  const page=await app.firstWindow()
+  page.setDefaultTimeout(12000)
+  const errors=[]
+  page.on("pageerror",e=>errors.push(e.message))
+  page.on("request",r=>{if(/^https?:/.test(r.url()))errors.push("unexpected network")})
+  await app.evaluate(({app,BrowserWindow,dialog,screen},p)=>{
+    if(app.getPath("userData")!==p)throw Error("wrong profile")
+    const win=BrowserWindow.getAllWindows()[0]
+    win.setPosition(Math.min(...screen.getAllDisplays().map(d=>d.bounds.x))-1800,20)
+    win.focus()
+    if(!app.isPackaged)dialog.showMessageBox=async(owner,options)=>{
+      if(owner!==win)throw Error("wrong owner")
+      app.planFixture.prompts.push(options.message)
+      return {response:app.planFixture.confirm?1:0}
+    }
+  },profile)
+  const button=name=>page.getByRole("button",{name,exact:true})
+  const settings=page.getByRole("dialog",{name:"ChatGPT 账号与模型"})
+  await button("设置").click()
+  await page.getByRole("tab",{name:"模型与授权"}).click()
+  await button("Token Plan 授权").click()
+  await settings.waitFor()
+  for(const args of [["select",7],["select",7,undefined,"model:2"],["select",7,"a".repeat(32),"a".repeat(32)],["configure",7,undefined,"a".repeat(32)]]){
+    assert.equal((await page.evaluate(a=>window.harness.personal(...a),args)).notice,"ERR_INVALID_REQUEST")
+  }
+  if(packaged){
+    await settings.getByText(/自定义数据目录/).waitFor()
+    assert.equal(await button("读取全部模型").count(),0)
+    assert.equal((await page.evaluate(()=>window.harness.personal("status"))).notice,"ERR_ISOLATED_PROFILE")
+  }else{
+    const trace=()=>app.evaluate(({app})=>app.planFixture)
+    const rows=settings.locator(".ct-catalog-list button")
+    await button("读取全部模型").waitFor()
+    assert.equal((await trace()).reads,0)
+    await app.evaluate(({app})=>{app.planFixture.confirm=false})
+    await button("读取全部模型").click()
+    await settings.getByText(/操作已取消/).waitFor()
+    assert.equal((await trace()).reads,0)
+    await app.evaluate(({app})=>{app.planFixture.confirm=true})
+    await button("读取全部模型").click()
+    await rows.last().waitFor()
+    assert.equal(await rows.count(),12)
+    assert.deepEqual(await rows.locator("small").allTextContents(),Array.from({length:12},(_,i)=>"model:"+i))
+    assert.equal(await rows.locator("b").count(),0)
+    assert.match(await rows.first().innerText(),/<b>Future<\/b>/)
+    const exposed=await page.evaluate(()=>window.harness.configuredModels())
+    assert(!JSON.stringify(exposed).includes("never-expose"))
+    const search=settings.getByRole("searchbox")
+    await search.fill("model:2")
+    assert.equal(await rows.count(),1)
+    await app.evaluate(({app})=>{app.planFixture.confirm=false})
+    await rows.first().click()
+    await settings.locator("dd").getByText("model:2",{exact:true}).waitFor()
+    assert.equal(await rows.first().getAttribute("aria-pressed"),"true")
+    assert.deepEqual((await trace()).prompts,["读取可用模型？","读取可用模型？"])
+    await app.evaluate(({app})=>{app.planFixture.confirm=true})
+    await button("关闭 ChatGPT 账号与模型").click()
+    await button("新对话").click()
+    const goal=page.getByLabel("任务目标",{exact:true})
+    const history=page.locator('.session-list[aria-label="项目对话"]')
+    const project=button("项目 · 个人项目")
+    const bindings=()=>page.evaluate(async()=>{
+      const api=window.harness.projects
+      return (await api.sessions((await api.list()).home,false)).entries
+    })
+    const initial=await bindings()
+    assert(initial.some(row=>row.first))
+    await project.click()
+    await history.getByText("暂无对话",{exact:true}).waitFor()
+    assert.equal(await history.getByRole("button").count(),0)
+    await assert.rejects(page.evaluate(()=>window.harness.projects.sessions(null,false,null,true)))
+    await button("选择模型").click()
+    const menu=page.locator(".model-choices")
+    await menu.getByText("API Key",{exact:true}).waitFor()
+    await menu.getByText("model:2",{exact:true}).click()
+    await button("选择模型").getByText("Same",{exact:true}).waitFor()
+    await button("新对话").click()
+    assert.deepEqual(await bindings(),initial,"model-only changes must not create empty sessions")
+    await goal.fill("仅保留在本机的测试草稿")
+    await button("最近对话").click()
+    const draft=button("打开会话 · 仅保留在本机的测试草稿")
+    await draft.getByText("草稿",{exact:true}).waitFor()
+    const commands=page.getByRole("menu",{name:"对话操作"})
+    const item=name=>page.getByRole("menuitem",{name,exact:true})
+    assert.equal(await page.getByRole("button",{name:/^归档会话 · /}).count(),0)
+    assert.equal(await button("归档").count(),0)
+    await draft.click({button:"right"})
+    await commands.waitFor()
+    assert.equal(await goal.inputValue(),"仅保留在本机的测试草稿")
+    assert(await commands.evaluate(el=>{
+      const r=el.getBoundingClientRect()
+      return r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight
+    }))
+    await page.keyboard.press("Escape")
+    await commands.waitFor({state:"hidden"})
+    assert(await draft.evaluate(el=>document.activeElement===el))
+    await draft.press("Shift+F10")
+    await commands.waitFor()
+    await page.keyboard.press("ArrowDown")
+    assert(await item("归档对话").evaluate(el=>document.activeElement===el))
+    await page.keyboard.press("Enter")
+    await draft.waitFor({state:"hidden"})
+    await button("对话列表选项").click()
+    await item("查看已归档对话").click()
+    const restore=button("恢复会话 · 仅保留在本机的测试草稿")
+    await restore.click({button:"right"})
+    await item("恢复对话").click()
+    await restore.waitFor({state:"hidden"})
+    await button("退出归档视图").click()
+    await draft.click()
+    await page.waitForFunction(()=>document.querySelector(".ct-composer textarea")?.value==="仅保留在本机的测试草稿")
+    await project.click()
+    await history.getByText("暂无对话",{exact:true}).waitFor()
+    assert.equal(await history.getByRole("button").count(),0)
+    // Saving a draft binds a new session. Obtain its own catalog before switching.
+    await button("选择模型").click()
+    await menu.getByText("API Key",{exact:true}).waitFor()
+    assert.equal((await trace()).reads,1)
+    await button("刷新模型列表").click()
+    await menu.getByText("model:11",{exact:true}).waitFor()
+    assert.equal(await menu.getByText("Token Plan",{exact:true}).count(),12)
+    assert.equal(await menu.getByText("API Key",{exact:true}).count(),1)
+    assert(await menu.evaluate(n=>n.getBoundingClientRect().bottom<=innerHeight&&n.getBoundingClientRect().top>=0))
+    await app.evaluate(({app})=>{app.planFixture.confirm=false})
+    for(const [id,name] of [[11,"Model 11"],[2,"Same"],[11,"Model 11"]]){
+      if(!await menu.isVisible())await button("选择模型").click()
+      await menu.getByText("model:"+id,{exact:true}).click()
+      await button("选择模型").getByText(name,{exact:true}).waitFor()
+      assert.equal(await page.locator(".toast").count(),0)
+    }
+    assert.equal(await goal.inputValue(),"仅保留在本机的测试草稿")
+    const state=await trace()
+    assert.equal(state.reads,2)
+    assert.deepEqual(state.prompts,Array(3).fill("读取可用模型？"))
+    assert.equal(state.calls.filter(c=>c.method==="model.select").length,4)
+    assert.equal(state.selected.slug,"model:11")
+    assert.deepEqual(Object.keys(state.calls.filter(c=>c.method==="model.select").at(-1).params).sort(),["expected_config_revision","ticket"])
+    assert(!JSON.stringify(state.calls).includes("测试草稿"))
+    await app.evaluate(({app})=>{app.planFixture.confirm=true;app.planFixture.ttl=700})
+    await button("选择模型").click()
+    await button("刷新模型列表").click()
+    await menu.getByText("model:7",{exact:true}).waitFor()
+    await button("读取全部套餐模型").waitFor()
+    assert.equal(await menu.getByText("Token Plan",{exact:true}).count(),1)
+    await button("选择模型").click()
+    await button("发送").click()
+    await history.getByRole("button",{name:"打开会话 · 仅保留在本机的测试草稿",exact:true}).click({button:"right"})
+    await item("归档对话").waitFor()
+    await project.click()
+    await commands.waitFor({state:"hidden"})
+    await button("打开 ChatGPT").click()
+    await app.evaluate(async({BrowserWindow})=>{
+      const win=BrowserWindow.getAllWindows()[0]
+      for(let i=0;i<240;i++){
+        const view=win.contentView.children[0]?.webContents
+        if(view&&await view.executeJavaScript('document.body?.innerText.includes("model:11")'))return
+        await new Promise(done=>setTimeout(done,50))
+      }
+      throw Error("saved model not shown on the embedded task surface")
+    })
+    assert(!(await trace()).calls.some(c=>/send|connect|credential/.test(c.method)))
+  }
+  assert.deepEqual(errors,[])
+  console.log(packaged?"Packaged plan isolation passed":"Catalog consent, dialog-free switching, project conversations, archive menus, drafts and text handoff passed")
+}finally{
+  if(app)await app.close()
+  await rm(root,{recursive:true,maxRetries:5})
+}

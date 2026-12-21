@@ -276,11 +276,13 @@ export type InboxState = {
   session:string;card:string;name:string;board:number;watch:"manual"|"watching"|"retrying"|"stopped"
   changed:boolean;revision:number;entries:InboxEntry[];deleted:string[];skipped:number
 }
-export type PersonalAction = "status" | "connect" | "reauthorize" | "cancel" | "configure" | "disconnect" | "usage"
-export type PersonalView = {
+export type PersonalAction = "status" | "connect" | "reauthorize" | "cancel" | "configure" | "select" | "disconnect" | "usage"
+export type PlanModel = { display_name: string; slug: string }
+export type PlanCatalog = { models: (PlanModel & { ticket: string })[]; expires_at: number }
+export type PlanModels = { config_revision: number; selected?: PlanModel; catalog?: PlanCatalog }
+export type PersonalView = PlanModels & {
   auth_state: "disconnected" | "authorizing" | "identity_only" | "authorized" | "reauth_required"
   quota_state: "unknown" | "available" | "limit_reached" | "unavailable"
-  config_revision: number
   account_label?: string
   configured: boolean
   notice?: string
@@ -289,6 +291,11 @@ export type PersonalView = {
 export type WorkAppearanceColors = {accent:string; fill:string; paper:string; ink:string}
 export type WorkAppearance = {theme:"light"|"dark"; size:"compact"|"standard"|"large"; colors?:WorkAppearanceColors}
 export type WorkSurface = "work" | "history" | "project" | "custom" | "reflect"
+export type CustomProviderId = "OpenAI" | "Claude" | "Gemini" | "DeepSeek"
+export type ConfiguredModels = {
+  plan?: PlanModels
+  custom: { id: CustomProviderId; model: string }[]
+}
 import type { PlanOffer, PlanResult, PlanSelection } from "./workPlan"
 export type WorkExit = {status:"setup"|"unavailable"} | {status:"closed"; asset?:number; offer?:PlanOffer; projectPlan?:string; reflection?:import("./reflection").Reflection}
 import type { LoopRequest, LoopRef, LoopView } from "./toolLoop"
@@ -298,12 +305,13 @@ export type Desktop = {
   projects: import("./projectTasks").ProjectAPI
   setCaptionTheme: (theme: WorkAppearance["theme"],size:WorkAppearance["size"],colors?:WorkAppearanceColors) => Promise<void>
   openWork: (surface:WorkSurface)=>Promise<WorkExit>
+  configuredModels: () => Promise<ConfiguredModels>
   loopStart:(request:LoopRequest)=>Promise<LoopView>
   loopStatus:(source:LoopRef)=>Promise<LoopView>
   loopStop:(source:LoopRef)=>Promise<LoopView>
   startRounds:(request:import("./rounds").RoundRequest)=>Promise<import("./rounds").RoundResult>
   runWorkPlan:(selection:PlanSelection)=>Promise<PlanResult>
-  personal: (action:PersonalAction, revision?:number, flow?:string)=>Promise<PersonalView>
+  personal: (action:PersonalAction, revision?:number, flow?:string, ticket?:string)=>Promise<PersonalView>
   previewBundle:(board:number,kind:"file"|"folder")=>Promise<ImportReview|null>
   saveBundle:(token:string)=>Promise<BundleRow[]|null>
   discardBundle:(token:string)=>Promise<void>

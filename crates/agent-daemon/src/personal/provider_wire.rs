@@ -35,6 +35,7 @@ pub(super) struct Reply {
 
 pub(super) fn endpoint(provider: &str) -> Option<&'static str> {
     match provider {
+        "OpenAI" => Some("https://api.openai.com/v1/chat/completions"),
         "Claude" => Some("https://api.anthropic.com/v1/messages"),
         "Gemini" => {
             Some("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")

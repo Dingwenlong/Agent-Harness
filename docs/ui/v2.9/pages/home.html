@@ -17,7 +17,7 @@
       <div class="row">
         <select class="borderless" aria-label="选择画布"><option>不关联画布</option><option>体验会筹备</option></select>
         <button data-open="attach" aria-label="添加资料"><span data-icon="plus"></span></button>
-        <span class="grow"></span><button data-open="models" id="choice" aria-label="选择模型">本机处理　⌄</button>
+        <span class="grow"></span><button data-open="models" id="choice" aria-label="选择模型">选择模型　⌄</button>
         <button class="primary send" disabled aria-label="发送"><span data-icon="up"></span></button>
       </div>
     </div>
@@ -32,7 +32,8 @@
       <p>以下为已配置的示例，不读取本机账号。</p>
       <div class="list">
         <button data-close data-route="本机处理" aria-pressed="true">本机处理<small>文件留在这台电脑，不联网</small></button>
-        <button data-close data-route="ChatGPT" aria-pressed="false">ChatGPT<small>ChatGPT 套餐 · 发前确认</small></button>
+        <a class="btn rule" href="chatgpt-account.html">读取全部套餐模型　›<small>授权后按当前账号列出，目录仅短期有效</small></a>
+        <button data-close data-route="ChatGPT" aria-pressed="false">示例 A · Token Plan<small>example-a · 发前确认</small></button>
         <button data-close data-route="Claude" aria-pressed="false">Claude<small>Claude API · 发前确认</small></button>
         <button data-close data-route="Gemini" aria-pressed="false">Gemini<small>Gemini API · 发前确认</small></button>
         <button data-close data-route="DeepSeek" aria-pressed="false">DeepSeek<small>DeepSeek API · 发前确认</small></button>

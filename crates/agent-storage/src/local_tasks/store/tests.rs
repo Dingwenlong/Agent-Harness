@@ -809,6 +809,62 @@ fn session_upgrade_checked_copy_and_reopen() {
 }
 
 #[test]
+fn project_conversations_filter_before_paging_and_keep_unsent_drafts_recoverable() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let d = draft();
+    let space = &d.space;
+    let empty = json!({"entries":[],"before":null});
+    assert_eq!(db.project_conversations(space, false, None).unwrap(), empty);
+    assert_eq!(db.project_conversations(OTHER, false, None), Err(DENIED));
+    db.create_space(OTHER, "其他项目").unwrap();
+    db.write_session(writing(space, &d.session, 1, "", Some(("首条", false))))
+        .unwrap();
+    for n in 1..=20 {
+        let id = format!("{n:032x}");
+        db.write_session(writing(space, &id, 0, "继续草稿", Some(("已发送", false))))
+            .unwrap();
+    }
+    // Newer empty bindings and drafts must not crowd out actual conversations.
+    for n in 21..=42 {
+        db.write_session(writing(space, &format!("{n:032x}"), 0, "仅草稿", None))
+            .unwrap();
+    }
+    db.write_session(writing(space, TASK, 0, "", None)).unwrap();
+    let first = db.project_conversations(space, false, None).unwrap();
+    let rows = first["entries"].as_array().unwrap();
+    assert_eq!(rows.len(), 20);
+    assert!(rows
+        .iter()
+        .all(|r| r["title"] == "已发送" && r["draft"] == true));
+    let last = db
+        .project_conversations(space, false, first["before"].as_i64())
+        .unwrap();
+    assert_eq!(last["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(last["entries"][0]["id"], d.session);
+    assert!(last["before"].is_null());
+    assert_eq!(db.project_conversations(OTHER, false, None).unwrap(), empty);
+    assert_eq!(
+        db.sessions(None, false, None).unwrap()["entries"][0]["title"],
+        "仅草稿"
+    );
+    db.archive(space, &d.session, 2, true).unwrap();
+    let id = format!("{:032x}", 42);
+    db.archive(space, &id, 1, true).unwrap();
+    let archived = db.project_conversations(space, true, None).unwrap();
+    assert_eq!(archived["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(archived["entries"][0]["id"], d.session);
+    db.archive(space, &id, 2, false).unwrap();
+    drop(db);
+    let db = Store::open(&path.0, OWNER, false).unwrap();
+    assert_eq!(
+        db.open_session(space, &id, None).unwrap()["draft"]["goal"],
+        "仅草稿"
+    );
+    assert!(db.project_conversations(space, false, None).unwrap()["before"].is_null());
+}
+
+#[test]
 fn conversations_restore_independent_drafts_and_versions() {
     let path = Temp::new();
     let mut db = Store::open(&path.0, OWNER, true).unwrap();
