@@ -74,6 +74,24 @@ async function test(attachmentFirst) {
       assert.equal(await page.evaluate(id => window.harness.exportFile(id), asset.id), true)
       assert.deepEqual(await readFile(exported), bytes)
     }
+    // Leaving Studio must not briefly remount the files page. Its outcome
+    // query would contend with releasing the previous project session.
+    const sessions = () => page.evaluate(space => window.harness.projects.sessions(space, false), home)
+    const previous = (await sessions()).entries.map(row => row.id)
+    assert.ok(previous.length)
+    await click("我的文件")
+    await page.locator(".ao-catalog").waitFor()
+    await click("知识笔记")
+    await page.getByRole("heading", { name: "知识笔记", exact: true }).waitFor()
+    await click(attachmentFirst ? "新对话" : "新对话 · 个人项目")
+    await page.locator("#left-navigation:not([inert])").waitFor()
+    assert.deepEqual(await page.getByRole("alert").allTextContents(), [])
+    assert.equal(await goal.inputValue(), "")
+    assert.equal(await page.locator(".ct-attachments").count(), 0)
+    assert.deepEqual((await sessions()).entries.map(row => row.id), previous)
+    await page.getByRole("button", { name: /^打开会话 · / }).first().click()
+    await page.getByText(request, { exact: true }).waitFor()
+    await page.locator(".ct-attachments").getByText(filename, { exact: true }).waitFor()
     assert.deepEqual(errors, [])
   } finally {
     await app.close()
@@ -90,7 +108,7 @@ try {
   }
   await test(true)
   await test(false)
-  console.log("Project knowledge intent, attachment ordering, cancellation and immutable original export passed")
+  console.log("Project knowledge import, original export, new chat navigation and session restoration passed")
 } finally {
   await rm(scratch, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 })
 }

@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react"
-import {ArrowLeft,ArrowUpRight,Bookmark,Check,ChevronRight,LockKeyhole,Pencil,Plus,Search,Trash2,UserRound} from "lucide-react"
+import {ArrowUpRight,Bookmark,Check,ChevronRight,LockKeyhole,Pencil,Plus,Search,Trash2,UserRound} from "lucide-react"
 import type {PersonalMemory} from "../projectTasks"
 import {Sheet} from "./centaurus"
 import "./personalSpace.css"
@@ -7,7 +7,6 @@ import "./personalSpace.css"
 type Note=PersonalMemory["items"][number]
 type Editor={kind:"add"|"edit"|"remove";item:Note}
 type Props={
-  back:()=>void
   onBusy:(value:boolean)=>void
   session?:{project:string;manage:()=>void;useNote:(text:string)=>void}
 }
@@ -17,7 +16,7 @@ const choices=[
 ] as const
 const readWrite=window.harness.projects.personalMemory
 
-export function PersonalSpace({back,onBusy,session}:Props){
+export function PersonalSpace({onBusy,session}:Props){
   const [profile,setProfile]=useState<PersonalMemory>()
   const [attempt,retry]=useState(0)
   const [editor,edit]=useState<Editor>()
@@ -73,7 +72,6 @@ export function PersonalSpace({back,onBusy,session}:Props){
       <div className="ps-identity">
         <span className="ps-avatar"><UserRound size={27}/></span>
         <div><h1>个人空间</h1><span className="ps-local"><LockKeyhole size={12}/>仅保存在这台电脑上</span></div>
-        <button className="ct-minor" onClick={back}><ArrowLeft size={15}/>{session?"返回当前会话":"返回新建任务"}</button>
       </div>
       {!editor&&failure}
       {!profile&&!error&&<p role="status">正在读取个人空间…</p>}

@@ -5,7 +5,6 @@
 .ps-avatar{width:56px;height:56px;display:grid;place-items:center;border-radius:50%;color:var(--primary);background:linear-gradient(135deg,var(--tint),color-mix(in srgb,var(--primary) 18%,var(--paper)))}
 .ps-identity h1{margin:0;max-width:none;font-size:24px;font-weight:650;line-height:1.4}
 .ps-local{gap:5px;margin-top:4px;color:var(--muted);font-size:var(--read-meta)}
-.ps-identity button{margin-left:auto;color:var(--secondary);font-size:var(--read-label)}
 .ps-heading,.ps-option{justify-content:space-between;gap:16px}
 .ps-body>section{margin-top:30px}
 .ps-heading h2{font-size:18px;line-height:1.5;display:flex;align-items:center;gap:9px;margin:0}
@@ -55,6 +54,5 @@
 }
 @container personal (max-width:430px){
   .ps-avatar,.ps-illustration{display:none}
-  .ps-identity{flex-wrap:wrap;gap:7px}
   .ps-option strong{width:100%}
 }

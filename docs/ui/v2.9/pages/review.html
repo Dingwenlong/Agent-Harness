@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>发送前核对 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="review" data-active="isolated">
+<main class="review">
+  <div class="page short stack">
+    <b class="text">发送前最后确认 · 固定样例</b><h1>这次要发给 OpenAI 的内容</h1>
+    <p>演示账号 · 示例模型 · ChatGPT 套餐</p>
+    <article tabindex="0" id="disclosure" aria-label="完整发送预览" class="card stack">
+      <h2>本次发送的内容</h2>
+      <pre class="sheet">写一则简短邀请，提醒大家周五下午参加产品体验会。</pre>
+      <h2>本会话已授权的补充提示</h2><pre>用一段话写清活动时间和报名方式。</pre>
+      <h2>附带的系统指令</h2><pre>依据本次输入回答。缺少具体时间或报名链接时，请明确标出待补充项。</pre>
+      <p>以上是本页样例的全部内容。不会附带聊天历史、画布、本地文件或其他工具。</p>
+    </article>
+    <small>仅用于核对排版。不会发送请求或消耗任何额度。</small>
+    <div class="row"><small class="grow" id="gate">请先读完全部内容</small><a class="btn outline" href="home.html">取消</a><button id="simulate" class="primary" disabled data-tip="已完成阅读演示，未发送任何内容">确认发送一次 · 演示</button></div>
+  </div>
+</main>
+</body>
+</html>

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>项目核对 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="reconcile" data-active="home">
+<main class="modal">
+  <article class="card stack">
+    <div class="split"><h1>项目核对</h1><a class="btn" href="home.html">返回</a></div>
+    <p>本机任务与旧版记录的核对账本。日常使用通常不需要手动操作。</p>
+    <div class="sheet split"><b>账本摘要 · 第 2 代</b><button class="outline" data-tip="本页不改变真实任务状态">暂停新提交</button></div>
+    <div role="group" class="segment"><button data-switch="ledger" data-value="current" aria-pressed="true">当前项目</button><button data-switch="ledger" data-value="old" aria-pressed="false">旧画布库</button></div>
+    <p data-show="ledger" data-when="current">暂无这类记录。</p>
+    <div hidden class="card stack" data-show="ledger" data-when="old"><b>邀请函简报 · v1</b><small>仅可查看 · 关联回执已存在</small><a class="text" href="legacy-task.html">查看原记录</a></div>
+    <small>只在本机关联来源和版本，不转移账号权限。</small>
+  </article>
+</main>
+</body>
+</html>

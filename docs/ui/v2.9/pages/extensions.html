@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>工具箱 · 扩展工具包 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="extensions" data-active="plugins">
+<main><div class="page stack">
+    <div class="tabs"><a href="plugins.html">内置小工具</a><a href="extensions.html" aria-current="page">扩展工具包</a></div>
+    <article class="stack"><div class="split"><h2>外部扩展包</h2><button data-open="bundle" class="outline">导入扩展包目录</button></div><p>只保存静态说明和素材，不会自动运行外部脚本。</p>
+      <div class="card stack"><div class="split"><h3>活动文案规范 · v1</h3><span class="tag">已停用</span></div><details><summary>开发者信息</summary><code>event-notes · 1.0.0</code></details></div></article>
+    <article class="stack rule"><div class="split"><h2>外部提示词包</h2><button data-open="prompt" class="outline">导入提示词文件</button></div><p>可从本机导入写好的提示词说明。</p>
+      <div class="sheet empty">暂无外部提示词包</div></article>
+    <dialog id="bundle" aria-label="导入预览"><h2>导入预览</h2><p>活动文案规范 v2 · 包含说明和一份静态样例，脚本不导入。仅预览。</p><div class="actions"><button data-close>关闭</button></div></dialog>
+    <dialog id="prompt" aria-label="提示词预览"><h2>提示词预览</h2><p>SKILL.md · 逐项检查时间、地点和署名。导入后仍需单独启用。</p><div class="actions"><button data-close>关闭</button></div></dialog>
+  </div></main>
+</body>
+</html>

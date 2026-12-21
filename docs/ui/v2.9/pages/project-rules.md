@@ -1,0 +1,29 @@
+# 项目规则
+
+[页面目录](../README.md) · [打开离线稿](project-rules.html) · [公共交互](../workspace-spec.md#33-桌面主窗口与导航)
+
+查看当前项目的交付限制、可用本机工具和模型联网开关。
+
+## 布局与入口
+
+从输入区的更多设置打开弹层。首行必须能识别项目及规则版本。常用要求在前，开发者验证用例默认折叠。
+
+## 主要操作
+
+1. 设置成果必须出现的文字。
+2. 分别控制资料检查、排版海报、逐份摘要工具，或禁止本项目联网调用模型。
+3. 核对修改后再保存，查看授权和规则版本。
+
+## 边界与异常
+
+项目规则限制现有权限，不授予新权限。版本已变化须重读，旧预览不能继续。禁止联网时不能自动换其他云服务。
+
+## 走查
+
+切换纯本机模式，核对并取消。回到编辑区时仍能核对当前项目，页面不能更改真实设置。
+
+桌面对照　[projectRules.tsx](../../../../apps/desktop/web/projectRules.tsx) · [projectDesk.tsx](../../../../apps/desktop/web/projectDesk.tsx)
+
+相关测试　[projectRouting.mjs](../../../../apps/desktop/test/projectRouting.mjs) · [projectPlanFlow.mjs](../../../../apps/desktop/test/projectPlanFlow.mjs)
+
+[新对话](home.md) · [工具箱](plugins.md) · [项目核对](reconcile.md)

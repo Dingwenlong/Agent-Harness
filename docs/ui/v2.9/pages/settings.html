@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>设置 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+  <script src="settings.js" defer></script>
+</head>
+<body data-page="settings" data-active="settings">
+<main>
+  <div class="page stack short">
+    <div class="split"><h1>设置</h1><a class="btn" href="home.html"><span data-icon="back"></span>返回</a></div>
+    <h2>外观</h2>
+    <div class="lines">
+      <div class="split"><b>颜色模式</b><div role="group" class="segment"><button data-switch="theme" data-value="auto" aria-pressed="true">跟随系统</button><button data-switch="theme" data-value="light" aria-pressed="false">浅色</button><button data-switch="theme" data-value="dark" aria-pressed="false">深色</button></div></div>
+      <div class="split"><b>主题</b><select id="palette" aria-label="主题"><option>Centaurus</option><option>Xcode</option><option>松林</option><option>暖砂</option></select></div>
+      <div class="split"><b>强调色</b><input type="color" aria-label="强调色" value="#245ad4" data-color="primary"></div>
+      <div class="split"><b>背景色</b><input type="color" aria-label="背景色" value="#ffffff" data-color="paper"></div>
+      <div class="split"><b>前景色</b><input type="color" aria-label="前景色" value="#191d27" data-color="ink"></div>
+      <div class="split"><b>字体</b><select aria-label="界面字体" data-font><option>系统默认</option><option>Microsoft YaHei UI</option><option>SimSun</option></select></div>
+      <div class="split"><b>阅读字号</b><div role="group" class="segment"><button data-switch="size" data-value="14" aria-pressed="true">紧凑</button><button data-switch="size" data-value="16" aria-pressed="false">标准</button><button data-switch="size" data-value="18" aria-pressed="false">大号</button></div></div>
+    </div>
+    <div class="sheet split"><h3>两件商品的总价为 6 元。</h3><code>return price * count</code></div>
+    <details><summary>高级</summary><div class="split">代码字体<select aria-label="代码字体" data-font><option>Consolas</option><option>Courier New</option></select></div></details>
+    <div><a class="btn outline" href="settings.html">重置外观</a></div>
+    <h2 id="models">模型选择</h2><div class="lines">
+      <div class="split"><b>ChatGPT</b><a class="btn outline" href="chatgpt-account.html">管理 ChatGPT</a></div>
+      <div class="split"><b>自定义模型</b><a class="btn outline" href="custom-models.html">管理自定义模型</a></div>
+    </div>
+  </div>
+</main>
+</body>
+</html>

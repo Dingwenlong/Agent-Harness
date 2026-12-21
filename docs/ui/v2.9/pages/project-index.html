@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>项目工作区 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="project-index" data-active="canvas">
+<main class="modal">
+  <article class="card stack">
+    <div class="split"><h1>项目工作区</h1><a class="btn" href="canvas.html">返回</a></div>
+    <h3>从项目目录查找相关源码</h3>
+    <div class="sheet"><b>只读目录，仅在内存建立索引</b><p>最多索引 600 份源码，共 8 MiB。切换画布或退出即断开。</p></div>
+    <button class="primary" data-toggle="sample">查看目录示例</button>
+    <div class="stack" id="sample" hidden><input type="search" data-filter="query" aria-label="输入修改目标或函数名" placeholder="输入修改目标或函数名" autocomplete="off">
+      <div data-match class="card"><b>src/registration.ts</b><pre>function canJoin(count: number) {
+  return count &lt; 60
+}</pre></div><p class="empty" data-empty hidden>没有符合条件的记录。请更换筛选条件或关键词。</p><small>带入前需核对完整快照。仅展示合成片段。</small>
+    </div>
+  </article>
+</main>
+</body>
+</html>

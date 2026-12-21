@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>常用模板 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="skills" data-active="conversation">
+<main>
+  <div class="page short stack">
+    <div class="split"><a class="btn" href="conversation.html"><span data-icon="back"></span>返回当前会话</a><small>个人项目 · 当前会话</small></div>
+    <h1>会话记忆与技能</h1><p>这里的调整只用于当前会话。个人默认值在左下角「个人空间」管理。</p>
+    <div class="segment"><a href="session-memory.html">会话记忆</a><a href="skills.html" aria-current="page">常用模板</a></div>
+    <div class="card stack"><h3>已保存的常用模板</h3><input type="search" data-filter="query" aria-label="按名称查找常用模板" placeholder="按名称查找常用模板" autocomplete="off">
+      <div class="row" data-match><span class="glyph" data-icon="tasks"></span><b class="grow">体验会筹备核对 · v2</b><button class="outline" data-swap="取消启用">启用</button></div>
+      <p class="empty" data-empty hidden>没有符合条件的记录。请更换筛选条件或关键词。</p><small>模板只保存在这台电脑里作为步骤参考，不会自动运行程序或上传云端。</small>
+    </div>
+    <div class="card stack"><h3>从已完成的任务保存模板</h3>
+      <select aria-label="已完成的任务"><option>整理产品体验会待办清单</option></select>
+      <label>模板名称<input aria-label="模板名称" autocomplete="off" placeholder="如，场地核对流程" value=""></label>
+      <div class="split"><small>同名保留旧版。保存后单独启用。</small><button data-open="check-skill" class="primary">存为常用模板</button></div>
+    </div>
+    <dialog id="check-skill" aria-label="核对常用模板"><h2>核对常用模板</h2><ol><li>按活动时间拆分准备事项。</li><li>逐条核对场地、设备与到场人员。</li><li>按优先级整理待办清单。</li></ol><p class="meta">离线草案 · 关闭脚本 · 未发布</p><div class="actions"><button data-close>关闭</button></div></dialog>
+  </div>
+</main>
+</body>
+</html>

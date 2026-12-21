@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>项目与对话导航 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="projects" data-active="projects">
+<main class="modal">
+  <article class="card stack">
+    <div class="split"><h1>选择项目</h1><a class="btn" href="home.html">返回</a></div>
+    <div class="list"><a class="btn" href="home.html">个人项目　✓</a><a class="btn" href="home.html">产品文档</a></div>
+    <button data-open="create" class="outline">＋ 新建项目</button>
+    <dialog id="create" aria-label="新建项目"><h2>新建项目</h2><input aria-label="项目名称" autocomplete="off" placeholder="输入项目名称" value=""><p>独立保存任务与输入版本。</p><button class="primary" data-tip="桌面端需要确认，本稿不写入项目">创建项目</button><div class="actions"><button data-close>关闭</button></div></dialog>
+    <div class="rule"><div role="group" class="segment"><button data-switch="projects" data-value="recent" aria-pressed="true">最近对话</button><button data-switch="projects" data-value="archive" aria-pressed="false">已归档</button></div></div>
+    <div data-show="projects" data-when="recent" class="list"><a class="btn" href="conversation.html">筹备产品体验会</a><a class="btn" href="conversation.html">资料清点</a></div>
+    <div data-show="projects" data-when="archive" hidden class="split"><span>上期回访</span><button class="outline" data-tip="仅展示恢复入口，原记录不变">恢复会话</button></div>
+  </article>
+</main>
+</body>
+</html>

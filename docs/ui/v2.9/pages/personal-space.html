@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>个人空间 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+  <script src="personal-space.js" defer></script>
+</head>
+<body data-page="personal-space" data-active="personal-space">
+<main>
+  <div class="page short profile">
+    <div class="row identity"><span class="avatar" data-icon="user"></span><div><h1>个人空间</h1><small><span data-icon="lock"></span> 仅保存在这台电脑上</small></div></div>
+    <section>
+      <div class="split"><h2>个人记忆　<small id="count"></small></h2><button class="primary" id="add"><span data-icon="plus"></span>添加记忆</button></div>
+      <div id="memory-empty" class="callout row" hidden><span class="glyph" data-icon="bookmark"></span><div><h3>有哪些事，希望 AI 记得？</h3><p>比如「我的读者是产品经理，技术术语请附上解释」。</p><p>记忆由你挑选，确认后才用于某个会话。</p></div></div>
+      <p id="scope">选一条带入「个人项目」当前会话，确认后才生效。</p>
+      <input id="note-filter" type="search" aria-label="搜索个人记忆" placeholder="搜索记忆" hidden>
+      <div id="notes" class="lines"></div>
+    </section>
+    <section><h2>回答偏好</h2><p>作为所有项目的本机默认值。会话中单独设置的选项优先。</p>
+      <div class="lines">
+        <div class="split"><b>回答详略</b><div role="group" class="segment"><button data-switch="length" data-value="auto" aria-pressed="true">自动</button><button data-switch="length" data-value="concise" aria-pressed="false">先给结论</button><button data-switch="length" data-value="detailed" aria-pressed="false">详细说明</button></div></div>
+        <div class="split"><b>呈现形式</b><div role="group" class="segment"><button data-switch="format" data-value="auto" aria-pressed="true">自动</button><button data-switch="format" data-value="list" aria-pressed="false">清单</button><button data-switch="format" data-value="report" aria-pressed="false">报告</button><button data-switch="format" data-value="code" aria-pressed="false">代码示例</button></div></div>
+      </div>
+    </section>
+    <section><a class="btn" href="session-memory.html">会话偏好与技能　›</a></section>
+  </div>
+  <dialog id="edit" aria-labelledby="editor-title">
+    <h2 id="editor-title">添加记忆</h2>
+    <textarea autocomplete="off" placeholder="写下希望 AI 记住的背景、习惯或工作要求" aria-label="记忆内容" rows="4"></textarea>
+    <p id="editor-tip" class="meta"></p>
+    <div class="actions"><button data-close>取消</button><button id="save" class="primary">保存记忆</button></div>
+  </dialog>
+</main>
+</body>
+</html>

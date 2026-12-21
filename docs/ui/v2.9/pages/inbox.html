@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>本地资料收件箱 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="inbox" data-active="canvas">
+<main>
+  <div class="page stack short">
+    <div class="split"><h1>本地资料收件箱</h1><button class="primary" data-tip="需要在桌面端选择并授权文件夹">连接本机文件夹</button></div>
+    <p>只列出所选目录第一层的文档，导入前逐份确认。</p>
+    <article class="card stack" data-show="connection" data-when="on">
+      <div class="row"><span class="glyph" data-icon="folder"></span><h2 class="grow">活动资料</h2><small>3 份可用文档</small></div>
+      <div class="row"><button class="outline" data-tip="已刷新本页样例">刷新列表</button><button data-swap="停止监听">开启监听</button><button data-switch="connection" data-value="off">断开连接</button></div>
+      <div class="lines"><label><input type="checkbox" checked>活动方案.docx</label><label><input type="checkbox" >预算明细.xlsx</label><label><input type="checkbox" >入场指引.pdf</label></div>
+      <div class="row"><small id="files" class="grow">已选 1 / 8</small><a class="btn primary" href="canvas.html">加入画布</a><a class="btn" href="home.html">发起任务</a><a class="btn" href="knowledge.html">摘录知识</a></div>
+    </article>
+    <div class="sheet" data-show="connection" data-when="off" hidden><h3>尚未连接文件夹</h3><p>支持 Word、Excel、PDF、TXT、Markdown 和 CSV。断开连接不会删除已保存的副本。</p></div>
+  </div>
+</main>
+</body>
+</html>

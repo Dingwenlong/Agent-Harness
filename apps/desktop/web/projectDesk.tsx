@@ -151,7 +151,7 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
 
 export function ProjectDesk({studio}:Props){
   const appearance=useAppearance()
-  const [entry,enter]=useState<StudioEntry>()
+  const [entry,setEntry]=useState<StudioEntry>()
   const [studioShell,setStudioShell]=useState<StudioShellState>()
   const studioBridge=useRef<StudioBridge>(null)
   const [data,setData]=useState<ProjectState>()
@@ -241,7 +241,14 @@ export function ProjectDesk({studio}:Props){
   const learningBound=thread.space===id&&!!thread.generation
   const preview=useLearningPreview(id,thread.id,learningBound&&page==="home"&&!entry&&!settings&&!learning)
   const modal=!!sheet||!!learning
+  function enter(next:StudioEntry|undefined){
+    setStudioShell(undefined)
+    setEntry(next)
+  }
   const go=(dest:typeof page)=>{
+    // Commit the destination and Studio unmount together. An intermediate
+    // remount of My Files would race its outcome read against session changes.
+    if(entry)enter(undefined)
     navigate(dest);configure(undefined);show(undefined);setMoreOpen(false);setCloudOpen(false);setProjectDialog(undefined);fail("");tell("")
     if(dest==="tasks"&&page!=="detail"){filterBy("全部");filterMode("all");byScope("all");setMoreFilters(false)}
   }
@@ -249,17 +256,15 @@ export function ProjectDesk({studio}:Props){
     await sessions.start(space)
     choose(space);selectCanvas(undefined);go("home")
   }
-  async function exitStudio(reload=true){
+  async function prepareStudioExit(reload=true){
     if(!entry)return
     const current=studioBridge.current
     if(!current)throw Error("工作空间尚未就绪，请稍后重试。")
     await current.disconnect()
-    setStudioShell(undefined)
-    enter(undefined)
     if(reload)await existing()
   }
   const resumeSession=(space:string,sessionId:string)=>run(async()=>{
-    await exitStudio()
+    await prepareStudioExit()
     await refresh()
     await sessions.open({space,id:sessionId})
     choose(space);selectCanvas(undefined);go("home")
@@ -400,7 +405,7 @@ export function ProjectDesk({studio}:Props){
     const added=state.spaces.find(p=>!data?.spaces.some(s=>s.id===p.id))
     setData(state)
     if(added){
-      await exitStudio()
+      await prepareStudioExit()
       await switchTo(added.id)
     }
   })
@@ -604,20 +609,17 @@ export function ProjectDesk({studio}:Props){
         await sessions.start(id)
         const next={...fresh(),sent:text,ids:ids??[]}
         await sessions.record(id,next,route(next,boardId,state).note,false)
-        await exitStudio(false)
+        await prepareStudioExit(false)
         selectCanvas(boardId)
         go("home")
         await refresh()
         await dispatch(next,id,boardId,state)
         return
       }
-      await exitStudio(false)
-      if(destination==="learning"){
-        await openLearningPage("memory")
-      }else{
-        go(destination)
-        if(destination==="home")await switchTo(id)
-      }
+      await prepareStudioExit(false)
+      if(destination==="home")await switchTo(id)
+      else if(destination==="learning")await openLearningPage("memory")
+      else go(destination)
       await refresh()
       await existing()
     })
@@ -639,10 +641,10 @@ export function ProjectDesk({studio}:Props){
   function openProject(hit:ProjectHit){
     close()
     if(hit.kind==="session"){void resumeSession(hit.ref.space,hit.ref.id);return}
-    if(hit.kind==="space"){void run(async()=>{await exitStudio();await switchTo(hit.space)});return}
-    if(hit.kind==="plan"){void run(async()=>{await exitStudio();await resume(hit.id)});return}
+    if(hit.kind==="space"){void run(async()=>{await prepareStudioExit();await switchTo(hit.space)});return}
+    if(hit.kind==="plan"){void run(async()=>{await prepareStudioExit();await resume(hit.id)});return}
     void run(async()=>{
-      await exitStudio()
+      await prepareStudioExit()
       const task=await api.detail(hit.ref)
       const index=hit.file?.source
       const name=index===undefined?task.filename:task.sources[index]?.name
@@ -770,7 +772,7 @@ export function ProjectDesk({studio}:Props){
           view={railView} detail={studioReady?studioShell!.detail:undefined}
           busy={entry?(!studioReady||studioShell!.busy||busy):busy}
           session={!entry&&!settings&&page==="home"?thread.id:undefined}
-          create={space=>void run(async()=>{await exitStudio();await switchTo(space)})}
+          create={space=>void run(async()=>{await prepareStudioExit();await switchTo(space)})}
           add={()=>{rename("");show("name")}} open={row=>void resumeSession(row.space,row.id)}
           archive={(row,archived)=>void run(async()=>{
             const active=await sessions.archive(row,archived)
@@ -781,7 +783,7 @@ export function ProjectDesk({studio}:Props){
           switchBoard={(b,space)=>{
             if(entry&&space===id){if(studioReady)studioBridge.current?.switchBoard(b);return}
             void run(async()=>{
-              if(entry)await exitStudio(false)
+              if(entry)await prepareStudioExit(false)
               if(space!==id){await sessions.start(space);choose(space);selectCanvas(undefined)}
               enter({page:"board",board:b,space})
             })
@@ -789,7 +791,7 @@ export function ProjectDesk({studio}:Props){
           createBoard={space=>{
             if(entry&&space===id){if(studioReady)studioBridge.current?.createBoard();return}
             void run(async()=>{
-              if(entry)await exitStudio(false)
+              if(entry)await prepareStudioExit(false)
               if(space!==id){await sessions.start(space);choose(space);selectCanvas(undefined)}
               enter({page:"board",create:true,space})
             })
@@ -803,7 +805,9 @@ export function ProjectDesk({studio}:Props){
           create={()=>{if(entry){if(studioReady)studioBridge.current?.createBoard()}else enter({page:"board",create:true,space:id})}}/>
       </nav>
       <RailSplitter/>
-      {entry?studio({space:id,...entry},leave,appearance,{state:data,open:openProject},setStudioShell,studioBridge,ensureSessionBound,canvasAllowed,busy):
+      {entry?<React.Fragment key={id}>
+        {studio({space:id,...entry},leave,appearance,{state:data,open:openProject},setStudioShell,studioBridge,ensureSessionBound,canvasAllowed,busy)}
+      </React.Fragment>:
       <main aria-label={pageTitle} className={settings?"show-settings":undefined}>
         {!sheet&&alert}
         {settings?<SettingsPage appearance={appearance} openTasks={openPersonal} back={()=>configure(undefined)} personal={settings==="personal"}
@@ -906,7 +910,7 @@ export function ProjectDesk({studio}:Props){
               {taskPage.visible.map(i=>i.element)}
               {!filtered.length&&<div className="project-empty"><ClipboardCheck size={20}/>还没有符合条件的任务，去「新对话」挑一张示例卡试试看</div>}
             </div></section>}
-            {page==="profile"&&<PersonalSpace onBusy={wait} back={()=>go("home")}
+            {page==="profile"&&<PersonalSpace onBusy={wait}
               session={learningBound?{project:projectName(id),manage:()=>void run(()=>openLearningPage("memory")),
                 useNote:text=>void run(async()=>{
                   const scope=await bindLearningScope("memory")

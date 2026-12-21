@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>ChatGPT 账号与模型 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="chatgpt-account" data-active="settings">
+<main class="modal">
+  <article class="card stack">
+    <div class="split"><h1>ChatGPT 账号与模型</h1><a class="btn" href="settings.html">返回</a></div>
+    <div role="group" class="segment"><button data-switch="auth" data-value="yes" aria-pressed="true">已授权样例</button><button data-switch="auth" data-value="no" aria-pressed="false">未连接样例</button></div>
+    <div class="stack" data-show="auth" data-when="yes">
+      <div class="split"><b>演示账号</b><span class="ok">已授权</span></div>
+      <div class="lines"><div class="split">计费来源<b>ChatGPT 套餐</b></div><div class="split">模型<b>已保存选择</b></div><div class="split">用量<b>以 ChatGPT 为准</b></div></div>
+      <div class="row"><a class="btn primary" href="chatgpt-text.html">ChatGPT 文本任务</a><button class="outline" data-tip="真实型号取决于账号目录">查看或更换模型</button><button class="" data-tip="离线稿不打开外部服务">管理用量</button></div>
+      <details><summary>账号操作</summary><button class="" data-tip="需在系统浏览器完成">重新授权</button><button class="" data-tip="仅供查看">切换账号</button><button class="" data-tip="仅供查看">断开连接</button></details>
+    </div>
+    <div class="stack" data-show="auth" data-when="no" hidden>
+      <p>连接账号后还需确认套餐使用权限。</p><button class="primary" data-tip="离线设计稿不发起登录">Continue with ChatGPT</button><a class="text" href="chatgpt-history.html">查看本机文本记录</a>
+    </div>
+    <small>每次发送都需要确认。登录不会自动读取历史。</small>
+  </article>
+</main>
+</body>
+</html>

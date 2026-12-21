@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>项目画布 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="canvas" data-active="canvas">
+<main class="board">
+  <div class="row tools"><strong>体验会筹备</strong><small class="grow">已保存</small><button data-open="note" class="outline">新建笔记</button><button class="primary" data-tip="桌面端会先选择要导入的文件">导入资料</button><button data-open="extras" class="outline">更多　⌄</button></div>
+  <div class="board-grid">
+    <div class="dots">
+      <button aria-pressed="false" class="tile" data-tile="活动主视觉"><span class="art">OPEN DAY<small>产品体验会</small></span><b>活动主视觉 · v1</b></button>
+      <button aria-pressed="true" class="tile" data-tile="体验会安排"><b>体验会安排</b><span>周五 14 点开放签到，15 点开始产品演示。</span><small>MD · v2</small></button>
+      <button aria-pressed="false" class="tile" data-tile="场地清单"><b>场地清单</b><span>□　签到台与指引牌<br>□　投影、麦克风与网络</span><small>TXT · v1</small></button>
+      <a href="inbox.html" class="tile"><span class="glyph" data-icon="folder"></span><b>活动资料</b><small>3 份可用文档 · 查看文件夹资料</small></a>
+    </div>
+    <aside class="stack"><h2>用资料提问</h2><small>个人项目</small><textarea rows="4" aria-label="画布任务目标" placeholder="说出你想基于这些资料做什么…"></textarea>
+      <b id="selection">已选资料 · 1</b><p id="picked">体验会安排</p>
+      <a class="btn primary" href="conversation.html">预览任务</a><div class="list"><button data-fill="生成资料覆盖报告">总结所选资料</button><button data-fill="对比两个版本">对比两个版本</button><a class="btn" href="tasks.html">查看任务</a></div>
+    </aside>
+  </div>
+  <dialog id="note" aria-label="新建笔记"><h2>新建笔记</h2><input aria-label="笔记标题" autocomplete="off" placeholder="笔记标题" value=""> <label>笔记正文<textarea rows="4" autocomplete="off"></textarea></label><button class="primary" data-tip="离线稿不保存到资料库">保存</button><div class="actions"><button data-close>关闭</button></div></dialog>
+  <dialog id="extras" aria-label="更多"><h2>更多</h2><div class="list"><button class="" data-tip="离线稿不更改画布名">重命名画布</button><a class="btn" href="inbox.html">连接本机文件夹</a><a class="btn" href="project-index.html">浏览项目源码目录</a></div><div class="actions"><button data-close>关闭</button></div></dialog>
+</main>
+</body>
+</html>

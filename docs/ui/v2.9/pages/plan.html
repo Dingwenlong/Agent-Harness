@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>已保存的计划 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="plan" data-active="tasks">
+<main><div class="page short stack">
+    <div class="split"><a class="btn" href="tasks.html"><span data-icon="back"></span>返回任务记录</a><small>个人项目 · 计划已保存</small></div>
+    <span class="text"><span data-icon="star"></span> ChatGPT 规划</span><h1>检查报名表单的必填项</h1>
+    <div class="bubble">核对报名表源码中的遗留事项和合并冲突。</div>
+    <div role="group" class="segment"><button data-switch="execution" data-value="one" aria-pressed="true">本机单步执行</button><button data-switch="execution" data-value="many" aria-pressed="false">多步自主执行</button></div>
+    <div class="sheet stack"><h2>检查源码</h2><p>选取 UTF-8 文本，每份不超过 128 KiB。</p><div><button class="outline" data-tip="演示不访问文件系统">选择文件</button></div></div>
+    <div data-show="execution" data-when="one"><p>本机执行，文件和成果不会发给 ChatGPT。</p><div class="actions"><button class="primary" data-tip="离线稿不执行任务">预览并执行</button></div></div>
+    <div data-show="execution" data-when="many" hidden><p>最多追加 6 次套餐请求，限时 10 分钟。原目标、类型、可选操作及步骤统计可能发送。文件和成果正文仅留在本机。停止后不能重跑此计划。</p><div class="actions"><button class="primary" data-tip="真实授权由桌面端单独核对">授权并开始</button></div></div>
+  </div></main>
+</body>
+</html>

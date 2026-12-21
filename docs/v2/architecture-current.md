@@ -1,6 +1,6 @@
 # Centaurus 当前架构
 
-**[v2.9 现行总稿](architecture-v2.9.md)**　[决策记录](architecture-decisions.md) · [实施与验收矩阵](implementation-matrix.md) · [交互细则](../ui/v2.9/workspace-spec.md) · [历史归档](../archive/README.md)
+**[v2.9 现行总稿](architecture-v2.9.md)**　[决策记录](architecture-decisions.md) · [实施与验收矩阵](implementation-matrix.md) · [分页设计](../ui/v2.9/README.md) · [交互细则](../ui/v2.9/workspace-spec.md) · [历史归档](../archive/README.md)
 
 项目组织工作，会话承载交互，任务驱动执行，画布按需引用，成果独立留存。首页和画布选区共用任务服务。可离线管理资料和使用内置工具，无需企业账号或模型包。
 

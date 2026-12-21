@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>会话记忆 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+  <script src="session-memory.js" defer></script>
+</head>
+<body data-page="session-memory" data-active="conversation">
+<main>
+  <div class="page short stack">
+    <div class="split"><a class="btn" href="conversation.html"><span data-icon="back"></span>返回当前会话</a><small>个人项目 · 当前会话</small></div>
+    <h1>会话记忆与技能</h1><p>这里的调整只用于当前会话。个人默认值在左下角「个人空间」管理。</p>
+    <div class="segment"><a href="session-memory.html" aria-current="page">会话记忆</a><a href="skills.html">常用模板</a></div>
+    <section class="card stack"><div class="split"><h3>正在生效的习惯</h3><small>仅在本机生效</small></div>
+      <p id="inherited">沿用个人偏好 · 先给结论、清单（仅本机）</p><p id="custom-note" hidden></p>
+    </section>
+    <section class="card stack">
+      <h3>快捷风格与补充要求</h3><small>每组最多选一项，再次点击可撤销。</small>
+      <div class="row"><small>详略</small><div role="group" class="pills"><button data-switch="length" data-value="concise" aria-pressed="true">先给结论</button><button data-switch="length" data-value="detailed" aria-pressed="false">详细说明</button></div></div>
+      <div class="row"><small>形式</small><div role="group" class="pills"><button data-switch="format" data-value="list" aria-pressed="true">清单</button><button data-switch="format" data-value="report" aria-pressed="false">报告</button><button data-switch="format" data-value="code" aria-pressed="false">代码示例</button></div></div>
+      <label class="rule">本机偏好<input aria-label="本机偏好" autocomplete="off" placeholder="比如，先用一句话给结论，再按步骤写清楚" value=""></label>
+      <div class="split"><small>最多 240 字，会替换上一条自定义要求。</small><button data-open="confirm-note" class="primary">保存本机偏好</button></div>
+    </section>
+    <details class="sheet"><summary>学习方式与 AI 复盘</summary><div class="split">
+      <select aria-label="学习模式"><option>混合学习</option><option>深度辩证</option></select><a class="btn outline" href="reflection.html">用 ChatGPT 复盘</a></div>
+      <p>对话摘要只留在本机。</p>
+    </details>
+    <dialog id="confirm-note"><h2>核对本机偏好</h2><p>保存会替换当前要求并撤销旧版云端提示。本稿只改变当前页面。</p>
+      <div class="actions"><button data-close>取消</button><button class="primary" id="accept-note">预览保存</button></div>
+    </dialog>
+  </div>
+</main>
+</body>
+</html>

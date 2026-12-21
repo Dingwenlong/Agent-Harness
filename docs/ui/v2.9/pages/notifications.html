@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>收件提醒 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="notifications" data-active="inbox">
+<main class="modal">
+  <article class="card stack">
+    <div class="split"><h1>收件提醒</h1><a class="btn" href="home.html">返回</a></div>
+    <div data-show="link" data-when="connected" class="sheet stack">
+      <div class="split"><h3>活动资料</h3><span class="ok">正在监听</span></div>
+      <p>3 份文件 · 有变化，请刷新列表核对。</p>
+      <button class="outline" data-switch="link" data-value="off">断开收件箱</button>
+    </div>
+    <p hidden data-show="link" data-when="off">在画布或收件箱连接本机文件夹，选择文档导入、发起任务或提炼知识。</p>
+    <div class="actions"><a class="btn primary" href="inbox.html">打开收件箱</a></div>
+  </article>
+</main>
+</body>
+</html>
