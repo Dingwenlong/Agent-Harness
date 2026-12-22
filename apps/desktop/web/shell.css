@@ -10,7 +10,8 @@
 .shell-location,.shell-tools,.shell-brand{display:flex;align-items:center;gap:8px;min-width:0}
 .shell-location{padding-left:16px;max-width:calc(50% - 176px);white-space:nowrap}
 .shell-brand{color:var(--ink);font:650 17px/1 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.45px;flex:none}
-.shell-beta{display:inline-flex;align-items:center;padding:0 6px;border:1px solid currentColor;border-radius:5px;color:var(--primary);font:600 11px/17px "Segoe UI",sans-serif;letter-spacing:0}
+.shell-beta{display:inline-flex;align-items:center;gap:5px;padding:0 6px;border:1px solid currentColor;border-radius:5px;color:var(--primary);font:600 11px/17px "Segoe UI",sans-serif;letter-spacing:0}
+.shell-beta .shell-version{font-weight:500}
 .shell-brand img{width:24px;height:24px;-webkit-user-drag:none}
 /* Leave the caption area clear even when Windows changes its width. */
 .shell-tools{margin-left:auto;margin-right:calc(10px + 100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw));gap:3px;flex:none}

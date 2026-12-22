@@ -23,7 +23,7 @@
 
 | 桌面入口 | 当前实现 | 复核重点 |
 |---|---|---|
-| [标题栏](../../apps/desktop/web/shell.tsx)与[左栏](../../apps/desktop/web/centaurus.tsx) | Centaurus 右侧为 [1px 描边的 Beta 标签](../../apps/desktop/web/shell.css)。标题栏提供工作区搜索与收件提醒。左栏固定「新对话」「任务记录」「资料库」「扩展中心」，下方为项目、最近对话、个人空间与设置 | [主窗口](../../apps/desktop/test/centaurus.mjs)与[搜索索引](../../apps/desktop/test/searchIndex.mjs)。Ctrl+K 只检索可见元数据。收件提醒不启动监听或导入 |
+| [标题栏](../../apps/desktop/web/shell.tsx)与[左栏](../../apps/desktop/web/centaurus.tsx) | Centaurus 右侧为 [1px 描边的 Beta 标签](../../apps/desktop/web/shell.css)，内含[构建时注入的版本号](../../apps/desktop/build.mjs)。标题栏提供工作区搜索与收件提醒。左栏固定「新对话」「任务记录」「资料库」「扩展中心」，下方为项目、最近对话、个人空间与设置 | [主窗口](../../apps/desktop/test/centaurus.mjs)与[搜索索引](../../apps/desktop/test/searchIndex.mjs)。Ctrl+K 只检索可见元数据。收件提醒不启动监听或导入 |
 | [项目会话](../../apps/desktop/web/projectSessions.tsx)与[任务记录](../../apps/desktop/web/projectDesk.tsx) | 展开项目查看会话，项目行可新建对话或配置规则。当前项目新对话保留在该项目。最近对话可含未发送草稿，右键归档和恢复。任务记录按状态、项目或画布、工作类型筛选 | [项目任务](../../apps/desktop/test/projectTasks.mjs)与[画布投影](../../apps/desktop/test/projections.mjs)。归档不取消任务。只有同项目选材可用于画布，历史无归属对象按默认项目处理 |
 | [模型选择](../../apps/desktop/web/conversation.tsx)与[模型与授权](../../apps/desktop/web/settings.tsx) | ChatGPT 套餐可关联多模型。OpenAI、Claude、Gemini、DeepSeek 各用独立 API Key，每家 1–32 个模型。相同 OpenAI 模型以 Token Plan 和 API Key 区分 | [目录](../../apps/desktop/test/planCatalog.mjs)、[厂商](../../apps/desktop/test/providers.mjs)、[凭据修订](../../crates/agent-daemon/src/personal/store/tests.rs)。思考深度仅存本机。选模不启动推理，云端正文与实际计费来源在隔离任务页另核对 |
 | [资料库](../../apps/desktop/web/ProjectOutcomes.tsx) | 「文件与成果」按项目预览、筛选、分页和核对版本。「知识笔记」按本项目或个人通用提炼、审核、修订和停用。原文与相关知识可双向定位 | [资料库](../../apps/desktop/test/resourceLibrary.mjs)、[知识](../../apps/desktop/test/knowledge.mjs)、[成果](../../apps/desktop/test/outcomes.mjs)。检查来源变更、撤回、跨项目可见性。共享知识不开放源文件 |

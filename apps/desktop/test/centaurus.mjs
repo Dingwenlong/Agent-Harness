@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import { tmpdir } from "node:os"
 
+const {version} = createRequire(import.meta.url)("../package.json")
 const parent = resolve(tmpdir())
 const scratch = await mkdtemp(join(parent, "centaurus-ui-"))
 const profile = join(scratch, "profile")
@@ -81,15 +82,20 @@ async function session(test) {
 async function checkBrand(page) {
   const badge = page.locator(".shell-brand > .shell-beta")
   assert.equal(await badge.isVisible(),true)
-  assert.equal(await badge.innerText(),"Beta")
+  const [release] = version.split(/[+-]/)
+  assert.equal(await badge.textContent(),"Beta v"+release)
+  assert.equal(await badge.locator(".shell-version").isVisible(),true)
   assert.equal(await badge.evaluate(el => {
     const style = getComputedStyle(el)
     const bounds = el.getBoundingClientRect()
+    const label = el.querySelector(".shell-version").getBoundingClientRect()
     const search = document.querySelector(".shell-find").getBoundingClientRect()
     return el.previousSibling?.textContent === "Centaurus" &&
       ["Top","Right","Bottom","Left"].every(edge =>
         style["border"+edge+"Width"] === "1px" && style["border"+edge+"Style"] === "solid") &&
-      bounds.right < search.left && bounds.left > 0
+      bounds.left > 0 && bounds.right < search.left &&
+      bounds.left < label.left && label.right < bounds.right &&
+      label.top >= bounds.top && label.bottom <= bounds.bottom
   }),true)
 }
 

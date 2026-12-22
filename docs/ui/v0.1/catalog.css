@@ -4,10 +4,12 @@ body{margin:0;height:100dvh;display:grid;grid-template-columns:244px minmax(0,1f
 nav{scroll-padding-top:154px;background:white;overflow:auto;padding:0 14px 30px;border-right:1px solid #dce2ec;scrollbar-width:thin}
 .head{position:sticky;top:0;background:white;padding:22px 6px 12px}
 .head>div,header,.options{display:flex;align-items:center;gap:10px}
+.head>div{flex-wrap:wrap;row-gap:0}
 .head img{width:27px;height:27px}
 .head strong{font-size:18px}
-.shell-beta{display:inline-flex;align-items:center;padding:0 6px;border:1px solid currentColor;border-radius:5px;color:var(--primary,#245ad4);font:600 11px/17px "Segoe UI",sans-serif;letter-spacing:0}
-.head label{display:block;margin-top:23px;font-size:14px;font-weight:600}
+.shell-beta{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;margin-left:37px;padding:0 6px;border:1px solid currentColor;border-radius:5px;color:var(--primary,#245ad4);font:600 11px/17px "Segoe UI",sans-serif;letter-spacing:0}
+.shell-version{font-weight:500}
+.head label{display:block;margin-top:11px;font-size:14px;font-weight:600}
 #count{color:#687590;font-size:12px;margin-left:5px}
 input,select{font:inherit;font-size:13px;line-height:1.4;border:1px solid #dce2ec;color:inherit;padding:8px 10px;border-radius:8px;background:white}
 input{width:100%;margin-top:10px}

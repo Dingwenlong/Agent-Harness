@@ -44,7 +44,11 @@ await build({
   target: "chrome136",
   loader: { ".svg": "dataurl" },
   outfile: "dist/app.js",
-  define: { "process.env.NODE_ENV": '"production"', __BUILD_LABEL__: JSON.stringify(label) },
+  define: {
+    "process.env.NODE_ENV": '"production"',
+    __APP_VERSION__: JSON.stringify(version.split(/[+-]/, 1)[0]),
+    __BUILD_LABEL__: JSON.stringify(label),
+  },
 })
 await build({
   entryPoints:["web/text.tsx"],bundle:true,minify:true,target:"chrome136",

@@ -14,14 +14,18 @@ const table = Array.from(readme.matchAll(/^\| \[([^\]]+)\]\(pages\/([^)]+)\.md\)
 const errors = []
 
 // 跨页共用的壳层与候选稿独立渲染，避免其中一处漏掉版本或徽标。
+const packageVersion = JSON.parse(read("../../../apps/desktop/package.json")).version
+const version = "v" + packageVersion.split(/[+-]/, 1)[0]
 for (const [source, style] of [["index.html","catalog.css"],["preview.js","desktop.css"],["workspace-panel.html","workspace-panel.html"]]) {
-  if (!/Centaurus(?:<\/strong>|<\/span>)?<span class="shell-beta">Beta<\/span>/.test(read(source))) errors.push(source + " 缺少 Centaurus 后的 Beta 标识")
+  const titleVersion = read(source).match(/Centaurus(?:<\/strong>|<\/span>)?<span class="shell-beta">Beta <span class="shell-version">([^<]+)<\/span><\/span>/)?.[1]
+  if (titleVersion !== version) errors.push(source + " 应在 Centaurus 后的 Beta 标签内显示 " + version)
   if (!/\.shell-beta\s*\{[^}]*border:\s*1px solid currentColor/.test(read(style))) errors.push(style + " 缺少 Beta 描边")
 }
 for (const [name, terms] of Object.entries({
-  "README.md": ["V0.1 Beta", "0.1.0-beta.1", "V0.2"],
+  "README.md": ["V0.1 Beta", packageVersion, "Beta " + version, "V0.2"],
+  "workspace-spec.md": ["Beta " + version],
   "index.html": ["V0.1 Beta"],
-  "pages/settings.html": ["外观", "模型与授权", "数据与核对", "V0.1 Beta"],
+  "pages/settings.html": ["外观", "模型与授权", "数据与核对", "V0.1 Beta", packageVersion],
   "pages/library.html": ["文件与成果", "知识笔记", "相关知识", "提炼知识"],
   "pages/knowledge.html": ["文件与成果", "知识笔记", "确认生效", "查看来源"],
   ...Object.fromEntries(["home", "conversation", "custom-models", "api-history"].map(id => ["pages/" + id + ".html", ["OpenAI", "Claude", "Gemini", "DeepSeek"]])),

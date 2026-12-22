@@ -90,7 +90,7 @@ flowchart LR
 
 ### 3.3 桌面主窗口与导航
 
-[标题栏](../../apps/desktop/web/shell.tsx)左上角依次显示图标、Centaurus 和带 1px 描边的 Beta 标签。标签仅标识版本。顶部提供「搜索工作区」（Ctrl+K）与收件提醒。左栏可调宽、隐藏和恢复。
+[标题栏](../../apps/desktop/web/shell.tsx)左上角依次显示图标、Centaurus 和带 1px 描边的 `Beta v0.1.0` 标签。Beta 和版本号共用边框。构建时从 `package.json` 读取主、次、修订版本号，设置页保留完整构建号。顶部提供「搜索工作区」（Ctrl+K）与收件提醒。左栏可调宽、隐藏和恢复。
 
 | 主窗口入口 | 当前操作与边界 |
 |---|---|

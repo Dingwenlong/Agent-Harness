@@ -33,7 +33,7 @@ const nav = [
 ].join("")
 const brand='<img src="../../centaurus.svg" alt="">'
 const topBar='<header class="bar">'+(isolated?'':'<button id="fold" aria-label="切换侧栏">'+svg("sidebar")+'</button>')+
-  '<a class="brand" href="../index.html" target="_top">'+brand+'<span>Centaurus</span><span class="shell-beta">Beta</span></a>'+
+  '<a class="brand" href="../index.html" target="_top">'+brand+'<span>Centaurus</span><span class="shell-beta">Beta <span class="shell-version">v0.1.0</span></span></a>'+
   (isolated?'':'<a class="btn find" href="search.html">'+svg("search")+'<span>搜索工作区</span><kbd>Ctrl K</kbd></a>')+
   '<span class="demo">离线设计</span><a class="btn" href="../index.html#'+page+'" target="_top">目录</a><a class="btn" href="'+page+'.md" target="_blank" rel="noopener">说明</a>'+
   '<button class="theme" aria-label="切换明暗">'+svg("moon")+'</button>'+

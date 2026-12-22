@@ -7,6 +7,8 @@ import {mountRail} from "./railLayout"
 import logo from "./centaurus.svg"
 import "./shell.css"
 
+declare const __APP_VERSION__: string
+
 const api = window.harness
 function Inbox({info,openFolder}:{info:InboxState[];openFolder:()=>void}) {
   const [open,toggle]=useState(false)
@@ -52,7 +54,10 @@ export function DesktopFrame({inbox,openFolder,find,blocked,children}:FrameProps
     <div className="shell-bar" role="banner">
       <div className="shell-location" inert={blocked}>
         <button className="shell-restore" data-left-restore="" aria-controls="left-navigation" aria-label="展开侧栏" title="展开侧栏" hidden><PanelLeftOpen/></button>
-        <span className="shell-brand"><img src={logo} alt=""/>Centaurus<span className="shell-beta">Beta</span></span>
+        <span className="shell-brand">
+          <img src={logo} alt=""/>Centaurus
+          <span className="shell-beta">Beta <span className="shell-version">v{__APP_VERSION__}</span></span>
+        </span>
       </div>
       {available && <button className="shell-find" aria-label="全局搜索" aria-keyshortcuts="Control+K Meta+K" disabled={blocked} onClick={find}>
         <Search/><span>搜索工作区</span><kbd>Ctrl K</kbd>
