@@ -47,7 +47,9 @@ fn claim(
         WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND state='running'
         AND json_extract(budget_json,'$.model_spent')+?4 <= json_extract(budget_json,'$.max_model_attempts')",
         params![owner,d.space,d.id,calls]).map_err(db_error)?!=1 {return Err("ERR_ATTEMPT_LIMIT")}
-    tx.commit().map_err(db_error)
+    tx.commit().map_err(db_error)?;
+    events::notify();
+    Ok(())
 }
 fn complete(
     db: &Connection,
@@ -62,6 +64,7 @@ fn complete(
     if tx.execute("UPDATE task_units SET state='completed',output_hash=?,evidence=? WHERE execution_id=? AND ordinal=? AND state='running'",
         params![hash,evidence,key,n]).map_err(db_error)?!=1{return Err(STALE)}
     tx.commit().map_err(db_error)?;
+    events::notify();
     Ok(hash)
 }
 

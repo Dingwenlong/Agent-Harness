@@ -17,7 +17,10 @@ import {consoleReader,supportsConsole} from "./agentConsole"
 import {quoteBlock,type AttachmentRequest,type Execution,type ExecutionTarget,type ImportedFiles,type Excerpt} from "../conversation"
 import {privateMarks} from "./privateMarks"
 
-type Send = <T>(cmd:unknown)=>Promise<T>
+import {watchPage,type Watermark} from "./consoleWatch"
+import type {Subscription} from "./daemonFrames"
+
+type Send = <T>(cmd:unknown,subscription?:Subscription)=>Promise<T>
 type Register = (channel:string,fn:(value:any)=>Promise<unknown>)=>void
 type Picked = {name:string;text:string;original?:{bytes:Buffer;mime:string;imported?:number}}
 const key = ()=>randomBytes(16).toString("hex")
@@ -97,7 +100,7 @@ async function identity(path:string){
 // A new app-local owner is bound once, separately from the personal model vault.
 // Neither an unbound database nor a lost active file may be adopted on a retry.
 type Attached = {space:string;session:string;id:string}
-async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enabled:boolean,conversation:boolean,tag:string)=>void):Promise<Send> {
+async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enabled:boolean,conversation:boolean,tag:string,events:boolean)=>void):Promise<Send> {
   const dir=join(app.getPath("userData"),"project-tasks")
   if(process.platform==="win32"){
     const prepared=await send<{ready:boolean}>({op:"profile.prepare"})
@@ -129,13 +132,18 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enab
     requireValid(ready&&exact(run,["space","session","id"])&&valid(run.space)&&valid(run.session)&&valid(run.id),"ERR_SCOPE_INVALID")
     resume(run)
   }
-  negotiated(supportsConsole(hello.capabilities),hello.capabilities?.includes("conversation_read_v1")===true,tag)
+  negotiated(supportsConsole(hello.capabilities),hello.capabilities?.includes("conversation_read_v1")===true,tag,hello.capabilities?.includes("agent_console_events_v1")===true)
   const verifyBinding=async()=>requireValid(await identity(db)===bound && (await readFile(active,"utf8"))===tag &&
       (await readFile(intent,"utf8"))===owner,"ERR_SCOPE_INVALID")
-  return async <T>(cmd:unknown)=>{
+  return async <T>(cmd:unknown,subscription?:Subscription)=>{
     await verifyBinding()
-    const response=await send<T>(cmd)
-    if(/^(console\.|session\.)/.test((cmd as {op:string}).op))await verifyBinding()
+    const response=await send<T>(cmd,subscription)
+    if(/^(console\.|session\.)/.test((cmd as {op:string}).op)){
+      try{await verifyBinding()}catch(error){
+        if(subscription)void send({op:"console.unsubscribe",subscription:(response as {subscription:string}).subscription}).catch(()=>{})
+        throw error
+      }
+    }
     return response
   }
 }
@@ -143,16 +151,41 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enab
 export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Send,studio?:Send,closed?:Promise<void>,
   importSelection?:(paths:string[],space?:string)=>Promise<ImportedFiles>){
   let init:Promise<Send>|undefined
-  let canObserve=false,disconnected=false
+  let canObserve=false,canWatch=false,disconnected=false
   let conversationTag=""
   let attached:{job:ProjectLoop;session:string}|undefined
   const ready=()=>init??=initialize(tasks,run=>{
     attached={session:run.session,job:ProjectLoop.attached(run.id,run.space,send)}
-  },(enabled,conversation,tag)=>{canObserve=enabled;conversationTag=conversation?tag:""})
-  const send=async<T>(cmd:unknown)=> (await ready())<T>(cmd)
-  const observer=consoleReader(send,detail)
+  },(enabled,conversation,tag,events)=>{canObserve=enabled;canWatch=enabled&&events;conversationTag=conversation?tag:""})
+  const send:Send=async<T>(cmd:unknown,subscription?:Subscription)=> (await ready())<T>(cmd,subscription)
+  const notify=(snapshot:string,reset:boolean)=>{
+    if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send("project-console-update",snapshot,reset)
+  }
+  const observer=consoleReader(send,detail,()=>canWatch&&!disconnected,notify)
+  // Inline runs and the console share the native reader. A session event only
+  // invalidates its own projection. Re-read the exact message and task binding.
+  const executions=new Map<string,{watch:ReturnType<typeof watchPage>;timer:ReturnType<typeof setTimeout>}>()
+  function releaseObservation(ref:string){
+    const entry=executions.get(ref)
+    if(!entry)return
+    executions.delete(ref);clearTimeout(entry.timer);entry.watch.close()
+  }
+  function stopObservations(){
+    for(const ref of executions.keys())releaseObservation(ref)
+  }
+  function observe(mark:Watermark){
+    const ref=key()
+    const watch=watchPage(send,mark,reset=>{
+      if(!executions.has(ref))return
+      releaseObservation(ref)
+      notify(ref,reset)
+    })
+    executions.set(ref,{watch,timer:setTimeout(()=>releaseObservation(ref),8000)})
+    return ref
+  }
   void closed?.then(()=>{
     disconnected=true
+    stopObservations()
     observer.close()
     if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send("project-console-disconnected")
   })
@@ -194,6 +227,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let active:SessionKey|undefined
   const currentScope=()=>active?{space:active.space,session:active.id}:undefined
   function release(){
+    stopObservations()
     active=undefined
     drafts.clear()
     for(const [id,file] of selected)if(!file.plan||file.plan.startsWith("session:"))selected.delete(id)
@@ -248,6 +282,14 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     await ready()
     return canObserve&&!disconnected
   })
+  bind("console-watch",false,async input=>{
+    requireValid(canWatch&&!disconnected&&valid(input),"ERR_SCOPE_INVALID")
+    const execution=executions.get(input)
+    if(!execution)return observer.watch(input)
+    clearTimeout(execution.timer)
+    try{return await execution.watch.start()}catch{releaseObservation(input);return false}
+  })
+  bind("console-release",false,async input=>{requireValid(valid(input));releaseObservation(input)})
   bind("console-close",false,async input=>{requireValid(input===undefined);observer.close()})
   for(const [name,read] of [
     ["snapshot",observer.snapshot],["detail",observer.detail],["open",observer.openTask],
@@ -342,10 +384,12 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     const scope=active
     requireValid(turn===null||same(space,session)&&Array.isArray(turn)&&turn.length===2&&
       turn.every(n=>Number.isSafeInteger(n)&&n>0),"ERR_SCOPE_INVALID")
-    const data=await send<Execution>({op:"session.execution",space,id,session,turn,records})
+    const watch=canWatch&&executions.size<4
+    const data=await send<Execution & {watch?:Watermark}>({op:"session.execution",space,id,session,turn,records,...watch?{watch:true}:{}})
     requireValid(!disconnected&&(turn===null||scope===active),"ERR_SCOPE_INVALID")
     const {stage,revision,attempt,outcome,withdrawn,invalidated,failure,dynamic}=data
-    return {stage,revision,attempt,outcome,withdrawn,invalidated,failure,dynamic,
+    const observation=data.watch&&watch&&executions.size<4?observe(data.watch):undefined
+    return {stage,revision,attempt,outcome,withdrawn,invalidated,failure,dynamic,observation,
       steps:data.steps.map(({ordinal,name,state,dependency,model,version,verifiedOutput})=>
         ({ordinal,name,state,dependency,model,version,verifiedOutput})),
       attempts:records?data.attempts.map(({attempt,version,state,approval,result})=>
@@ -870,7 +914,10 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     requireValid(exact(ref,["space","id","hash","revision","decision"])&&["accept","reject"].includes(ref.decision))
     const current=await detail(ref)
     requireValid(current.state==="completed"&&!current.paused&&current.revision===ref.revision&&current.hash===ref.hash&&current.outcome==="pending","ERR_APPROVAL_STALE")
-    const project=(await list()).spaces.find(s=>s.id===ref.space)
+    // Every page contains the complete authorized project directory. A
+    // decision on one task must not queue reads of every page of history.
+    const {spaces}=await send<Pick<ProjectState,"spaces">>({op:"space.page",after:null})
+    const project=spaces.find(s=>s.id===ref.space)
     requireValid(project,"ERR_SCOPE_INVALID")
     const accept=ref.decision==="accept",action=accept?"验收通过":"不采用"
     requireValid(!accept||!current.invalidated,"ERR_APPROVAL_STALE")

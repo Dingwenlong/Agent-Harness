@@ -11,7 +11,7 @@ fn main() {
         println!(
             "{}",
             serde_json::json!({
-                "version": env!("CARGO_PKG_VERSION"), "protocol": "task_space_v1", "schema": 6
+                "version": env!("CARGO_PKG_VERSION"), "protocol": "task_space_v1", "schema": 7
             })
         );
         return;

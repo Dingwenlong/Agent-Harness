@@ -849,17 +849,19 @@ export function ProjectDesk({studio}:Props){
   }
   const linked=(t:TaskRow)=>(t.boards??[]).flatMap(id=>boards.filter(b=>b.id===id).map(b=>b.name))
   const locationOf=(t:TaskRow)=>[projectName(t.space),...linked(t),...(t.detached?["原画布不可用"]:[])].join(" · ")
+  // Only the visible history page needs JSX and localized timestamps.
+  // Constructing every task row here also stalls unrelated console updates.
   const items=[
-    ...tasks.filter(t=>background?.id!==t.id||background.space!==t.space).map(t=>({boards:t.boards??[],detached:!!t.detached,scope:"p/"+t.space,status:taskStatus(t),mode:t.mode,created:t.created,element:
+    ...tasks.filter(t=>background?.id!==t.id||background.space!==t.space).map(t=>({boards:t.boards??[],detached:!!t.detached,scope:"p/"+t.space,status:taskStatus(t),mode:t.mode,created:t.created,element:()=>
       <button key={"p/"+t.space+"/"+t.id} className="ct-line project-row" onClick={()=>open(t)}>
         <span className="ct-glyph">{t.mode==="coding"?<CodeXml/>:<FileText/>}</span><span className="ct-cut">{titleOf(t)}</span>
         <small className="ct-cut" title={locationOf(t)}>{locationOf(t)}</small><span className="grow"/>
         <span className={"ct-status "+(t.invalidated?"invalidated":t.outcome)}>{taskStatus(t)}</span><time>{time(t.created)}</time></button>})),
-    ...saved.map(p=>({boards:[] as number[],detached:false,scope:"p/"+p.space,status:p.background?"后台任务":"待执行",mode:p.action==="patch"||p.action==="review"?"coding":"work",created:Infinity,element:
+    ...saved.map(p=>({boards:[] as number[],detached:false,scope:"p/"+p.space,status:p.background?"后台任务":"待执行",mode:p.action==="patch"||p.action==="review"?"coding":"work",created:Infinity,element:()=>
       <button key={"plan/"+p.id} className="ct-line project-row project-plan-row" onClick={()=>run(()=>resume(p.id))}>
         <span className="ct-glyph"><Sparkles/></span><span className="ct-cut">{p.title}</span>
         <small>{projectName(p.space)} · {localLabels[p.action]}</small><span className="grow"/>{p.background?"后台任务":"待执行"}<ChevronRight size={15}/></button>})),
-    ...rows.map(r=>({boards:[r.board],detached:false,scope:"p/"+data?.home,status:r.status,mode:r.mode,created:r.created,element:<Line key={"b/"+r.key} row={r} boards={boards} open={openRow}/>}))
+    ...rows.map(r=>({boards:[r.board],detached:false,scope:"p/"+data?.home,status:r.status,mode:r.mode,created:r.created,element:()=><Line key={"b/"+r.key} row={r} boards={boards} open={openRow}/>}))
   ]
   const statusChoices=[...new Set(["全部","待确认","已完成",...items.map(i=>i.status)])]
   const filtered=items.filter(t=>(filter==="全部"||filter===t.status)&&
@@ -1060,7 +1062,7 @@ export function ProjectDesk({studio}:Props){
                 {(scope!=="all"||modeFilter!=="all")&&<button type="button" className="link" onClick={()=>{byScope("all");filterMode("all")}}>清除筛选</button>}
               </div>}
               {taskPage.controls}
-              {taskPage.visible.map(i=>i.element)}
+              {taskPage.visible.map(i=>i.element())}
               {!filtered.length&&<div className="project-empty"><ClipboardCheck size={20}/>还没有符合条件的任务，去「新对话」直接说你想做什么吧</div>}
             </div></section>}
             {page==="profile"&&<PersonalSpace onBusy={wait}

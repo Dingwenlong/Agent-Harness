@@ -8,7 +8,7 @@ import { Data, NtExecutable, NtExecutableResource, Resource } from "resedit"
 
 const require = createRequire(import.meta.url)
 const { version } = require("./package.json")
-const match = /^(\d+)\.(\d+)\.(\d+)(?:-(?:alpha|beta|preview)\.(\d+))?$/.exec(version)
+const match = /^(\d+)\.(\d+)\.(\d+)(?:-(?:alpha|beta|preview)\.(\d+)(?:a|b)?)?$/.exec(version)
 if (!match) throw Error("Unsupported desktop version")
 const [,major,minor,patch,build] = match
 const winVersion = [major, minor, patch, build ?? 0].join(".")

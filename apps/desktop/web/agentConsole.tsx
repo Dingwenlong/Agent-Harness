@@ -19,7 +19,8 @@ const errors:Record<ConsoleError,string>={
   timeout:"读取超时，暂时无法确认进度。任务仍按原授权处理。",unavailable:"无法读取项目进度，请刷新或重新打开应用。",
 }
 const initial:ConsoleFilter={group:"all",mode:"all",query:""}
-const stamp=(value:number)=>new Date(value).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false})
+const clock=new Intl.DateTimeFormat("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false})
+const stamp=(value:number)=>clock.format(value)
 const label=(row:ConsoleRow)=>row.withdrawn?"验收已撤回":row.stage==="ended"?outcomes[row.outcome]:stages[row.stage]
 const status=(row:ConsoleRow)=>row.failure??(row.invalidated?messages.invalidated:row.withdrawn?"已撤回验收，成果不可复用。":messages[row.stage])
 function Step({step}:{step:ConsoleStep}){
@@ -91,6 +92,7 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
   const loading=pending!=="idle"
   const [error,fail]=useState<ConsoleError>()
   const [changed,notify]=useState(false)
+  const [stream,subscribed]=useState<string>()
   const [offline,disconnect]=useState(false)
   const blocked=offline||pending==="switch"
   const seq=useRef(0)
@@ -106,7 +108,7 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
     setFilter(initial);setQuery("")
     void api.close().catch(()=>{})
   }
-  async function load(next:ConsoleFilter,cursor:string|null=null,restart=false){
+  async function load(next:ConsoleFilter,cursor:string|null=null,restart=false,until=performance.now()+8000){
     if(disconnected.current)return
     // Only the host-issued cursor for this page can preserve its rows and
     // detail. A stale snapshot must be cleared before requesting page one.
@@ -117,7 +119,15 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
       const result=await api.snapshot({space:project.id,filter:next,cursor})
       if(request!==seq.current)return
       if("error" in result){
-        if(result.error==="changed"&&cursor)return void load(next,null,true)
+        // A worker can settle while a fresh snapshot is being assembled.
+        // Retry only the read, and only while this request still owns the view.
+        if(result.error==="changed"&&performance.now()<until){
+          reset()
+          const retry=seq.current
+          await new Promise(resolve=>setTimeout(resolve,80))
+          if(seq.current===retry)void load(next,null,true,until)
+          return
+        }
         clear(result.error);return
       }
       setPage(result.ok);wait("idle")
@@ -163,19 +173,48 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
       }else inspect(result.ok)
     }catch{if(request===seq.current)clear("unavailable")}
   }
+  const received=React.useEffectEvent((snapshot:string,resetPage:boolean)=>{
+    if(disconnected.current||page?.snapshot!==snapshot||pending==="switch")return
+    if(resetPage){
+      // Invalidate immediately. Give a burst of commits one short read window
+      // and suppress duplicate reset/ACK callbacks from the retired subscription.
+      reset();wait("page")
+      const request=seq.current
+      setTimeout(()=>{if(request===seq.current)void load(filter,null,true)},65)
+      return
+    }
+    if(pending==="page")return
+    // Re-read the selected row's evidence with its new short-lived reference.
+    inspect(undefined)
+    void load(filter,page.current)
+  })
+  const recheck=React.useEffectEvent(()=>{
+    if(position!==undefined&&!detail&&!loading&&page?.rows[position])void read(position)
+  })
+  useLayoutEffect(()=>{
+    if(!page?.live)return
+    let active=true
+    void api.watch(page.snapshot).then(ok=>{
+      if(!active)return
+      if(ok){subscribed(page.snapshot);recheck()}
+      else received(page.snapshot,true)
+    }).catch(()=>{if(active)clear("unavailable")})
+    return ()=>{active=false}
+  },[page])
   const focus=React.useEffectEvent(()=>{if(!loading)void refresh()})
   useLayoutEffect(()=>{
     disconnected.current=false
+    const updates=api.onUpdate(received)
     const off=api.onDisconnect(()=>{disconnected.current=true;clear("unavailable");disconnect(true)})
     window.addEventListener("focus",focus)
     void load(initial)
     return ()=>{
-      seq.current++;off();window.removeEventListener("focus",focus)
+      seq.current++;off();updates();window.removeEventListener("focus",focus)
       void api.close().catch(()=>{})
     }
   },[project.id])
   useEffect(()=>{
-    if(!page)return
+    if(!page||page.live)return
     const timer=setTimeout(()=>clear("changed"),120000)
     return ()=>clearTimeout(timer)
   },[page])
@@ -195,7 +234,7 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
             onChange={e=>void changeProject(e.target.value)}>
             {projects.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select>:project.name}
           <span className="grow"/>
-          <span role="status">{pending==="switch"?"正在切换项目…":pending==="page"?"刷新中…":page&&"上次核对 "+stamp(page.at)}{changed&&!loading?" · 记录已变化，已刷新首屏":""}</span>
+          <span role="status">{pending==="switch"?"正在切换项目…":pending==="page"?"刷新中…":page&&((stream===page.snapshot?"实时更新 · ":"")+"上次核对 "+stamp(page.at))}{changed&&!loading?" · 记录已变化，已刷新首屏":""}</span>
         </div>
         <div className="ac-tabs" role="group" aria-label="进度分组">
           {(Object.keys(groups) as ConsoleFilter["group"][]).map(k=>

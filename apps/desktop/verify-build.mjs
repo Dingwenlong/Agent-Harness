@@ -11,7 +11,7 @@ const script = fileURLToPath(import.meta.url)
 const desktop = dirname(script)
 const root = resolve(desktop, "../..")
 const {version} = createRequire(import.meta.url)("./package.json")
-const expected = Object.freeze({version, protocol:"task_space_v1", schema:6})
+const expected = Object.freeze({version, protocol:"task_space_v1", schema:7})
 const executable = process.platform==="win32" ? "agent-daemon.exe" : "agent-daemon"
 const launched = join(root, "target", "release", executable)
 const configured = resolve(root, process.env.CARGO_TARGET_DIR || "target", "release", executable)

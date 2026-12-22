@@ -66,6 +66,13 @@ const api: Desktop = {
       snapshot:input=>ipcRenderer.invoke("project-console-snapshot",input),
       detail:target=>ipcRenderer.invoke("project-console-detail",target),
       openTask:target=>ipcRenderer.invoke("project-console-open",target),
+      watch:snapshot=>ipcRenderer.invoke("project-console-watch",snapshot),
+      release:snapshot=>ipcRenderer.invoke("project-console-release",snapshot),
+      onUpdate:notify=>{
+        const listener=(_:unknown,snapshot:string,reset:boolean)=>notify(snapshot,reset)
+        ipcRenderer.on("project-console-update",listener)
+        return ()=>{ipcRenderer.off("project-console-update",listener)}
+      },
       close:()=>ipcRenderer.invoke("project-console-close"),
       onDisconnect:notify=>{
         const listener=()=>notify()

@@ -1,0 +1,84 @@
+import {counter,type Subscription} from "./daemonFrames"
+
+export type Send=<T>(input:unknown,subscription?:Subscription)=>Promise<T>
+export type Watermark={anchor:string;stream:string;epoch:string;head:string;deadline:number}
+export const stale=()=>Error("ERR_CONSOLE_STALE")
+
+// One owner, project, page and native connection. Never advance the applied
+// cursor to a re-read head until all intervening notifications have arrived.
+export function watchPage(send:Send,watermark:Watermark,update:(reset:boolean)=>void){
+  const {anchor,stream,epoch,deadline}=watermark
+  let head=watermark.head,seen=BigInt(head)
+  if(!counter(head)||!counter(epoch)||!Number.isSafeInteger(deadline)||
+    !/^[a-f0-9]{32}$/.test(stream)||!/^[a-f0-9-]{36}$/.test(anchor))throw stale()
+  let closed=false,subscription:string|undefined,starting:Promise<boolean>|undefined
+  let timer:ReturnType<typeof setTimeout>|undefined
+  let heartbeat:ReturnType<typeof setTimeout>|undefined
+  let queued:ReturnType<typeof setTimeout>|undefined
+  let resumed:(()=>void)|undefined
+  function release(id:string){
+    void send({op:"console.unsubscribe",subscription:id}).catch(()=>{})
+  }
+  function close(){
+    if(closed)return
+    closed=true
+    clearTimeout(timer);clearTimeout(heartbeat);clearTimeout(queued)
+    if(subscription)release(subscription)
+    resumed?.()
+  }
+  function reset(){
+    if(closed)return
+    close()
+    update(true)
+  }
+  function check(){
+    if(closed||Date.now()>=deadline)throw stale()
+  }
+  function poke(){
+    clearTimeout(heartbeat)
+    heartbeat=setTimeout(reset,15000)
+  }
+  function signal(){
+    if(!closed&&!queued&&seen>BigInt(head)){
+      queued=setTimeout(()=>{queued=undefined;if(!closed&&seen>BigInt(head))update(false)},16)
+    }
+  }
+  function start(){
+    check()
+    if(!starting){
+      timer=setTimeout(reset,Math.min(8000,Math.max(0,deadline-Date.now())))
+      starting=send<{subscription:string}>({op:"console.subscribe",anchor,after:head},{
+        epoch,stream,after:head,receive(kind,seq){
+          if(closed)return
+          if(kind==="reset")return reset()
+          poke()
+          if(seq){seen=BigInt(seq);resumed?.();signal()}
+        },
+      }).then(ack=>{
+        if(closed){release(ack.subscription);return false}
+        subscription=ack.subscription
+        clearTimeout(timer)
+        timer=setTimeout(reset,Math.max(0,deadline-Date.now()))
+        poke()
+        return true
+      }).catch(()=>{reset();return false})
+    }
+    signal()
+    return starting
+  }
+  async function changes<T>(){
+    check()
+    const after=head
+    const result=await send<T & {head:string}>({op:"console.changes",anchor,after})
+    if(!counter(result.head)||BigInt(result.head)<BigInt(after))throw stale()
+    while(!closed&&seen<BigInt(result.head)){
+      await new Promise<void>(resolve=>{resumed=resolve})
+      resumed=undefined
+    }
+    check()
+    if(after!==head)throw stale()
+    head=result.head
+    return result
+  }
+  return {anchor,check,start,close,changes,dirty:()=>!closed&&seen>BigInt(head)}
+}

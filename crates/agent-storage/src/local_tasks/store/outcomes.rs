@@ -48,26 +48,33 @@ fn snapshot(db: &Connection, owner: &str, space: &str, id: &str, version: i64) -
     if !valid_id(space) || !hex(id, 64) || version < 1 {
         return Err(INVALID);
     }
-    let raw:String=db.query_row(
+    // No status summary is needed to verify an artifact. Apply the same
+    // session and task visibility guards without joining the recovery log.
+    static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let sql=SQL.get_or_init(||format!(
         "SELECT json_object('task',d.task_id,'hash',d.sha256,'scope',d.scope_json,'ref',d.resource_ref,
             'attempt',coalesce(a.attempt,d.version),'revision',a.task_revision,'slot',coalesce(a.slot,'main'),
-            'seal',a.candidate_digest,'current',p.acceptance_revision,'outcome',t.outcome,
-            'decision',t.evaluation_revision,'evidence',t.evidence_json,'session',p.session_id,
+            'seal',a.candidate_digest,'current',t.acceptance_revision,'outcome',t.outcome,
+            'decision',t.evaluation_revision,'evidence',t.evidence_json,'session',t.session_id,
             'result',t.result_ref,'run',r.execution_id,'input',r.input_ref,'criterion',r.criterion,
             'request',r.request_hash,'primary',j.result_ref,'journalHash',j.result_hash,
             'evaluation',t.evaluation_json,'headSeal',json_extract(t.grant_json,'$.candidate_digest'))
-         FROM deliverables d JOIN project_status p USING(owner_id,space_id,task_id)
-         JOIN tasks t USING(owner_id,space_id,task_id,session_id)
+         FROM deliverables d JOIN tasks t USING(owner_id,space_id,task_id)
+         JOIN visible_sessions s USING(owner_id,space_id,session_id)
          LEFT JOIN artifact_outputs a ON a.owner_id=d.owner_id AND a.space_id=d.space_id
              AND a.deliverable_id=d.deliverable_id AND a.version=d.version AND a.task_id=d.task_id
-         LEFT JOIN task_runs r ON r.owner_id=p.owner_id AND r.space_id=p.space_id AND r.task_id=p.task_id
-             AND r.session_id=p.session_id AND r.attempt=coalesce(a.attempt,d.version)
+         LEFT JOIN task_runs r ON r.owner_id=t.owner_id AND r.space_id=t.space_id AND r.task_id=t.task_id
+             AND r.session_id=t.session_id AND r.attempt=coalesce(a.attempt,d.version)
          LEFT JOIN tool_journal j ON j.execution_id=r.execution_id AND j.owner_id=r.owner_id
              AND j.space_id=r.space_id AND j.session_id=r.session_id AND j.task_id=r.task_id
              AND j.scope_json=d.scope_json AND j.privacy_mode='local_only' AND j.state='completed'
          WHERE d.owner_id=? AND d.space_id=? AND d.deliverable_id=? AND d.version=?
-           AND d.privacy_mode='local_only' AND d.state='ready'",
-        params![owner,space,id,version],|r|r.get(0)).optional().map_err(db_error)?.ok_or(DENIED)?;
+           AND d.privacy_mode='local_only' AND d.state='ready' AND ({})",lifecycle::status_query().1));
+    let raw: String = db
+        .query_row(sql, params![owner, space, id, version], |r| r.get(0))
+        .optional()
+        .map_err(db_error)?
+        .ok_or(DENIED)?;
     let row = parse(&raw)?;
     let task = field(&row, "task")?;
     let attempt = number(&row, "attempt")?;

@@ -56,6 +56,24 @@ fn seed(profile: &Profile) -> (Store, String, Vec<(String, i64, String)>) {
             thread::sleep(Duration::from_millis(2));
         }
     }
+    // Also keep two visible, unclaimed roots with live approval deadlines.
+    for n in 0..2 {
+        let session = format!("{:032x}", n + 30000);
+        let goal = "核对库存；复核清单";
+        let generation = db
+            .write_session(
+                serde_json::from_value(json!({"space":space,"id":session,
+            "generation":0,"goal":"","model":"auto","kind":"","sources":[],
+            "message":{"goal":goal,"response":"保存目标","edit":false}}))
+                .unwrap(),
+            )
+            .unwrap();
+        let draft=serde_json::from_value(json!({"space":space,"session":session,"id":format!("{:032x}",n+31000),
+            "revision":1,"generation":generation,"goal":goal,"mode":"work","action":"checklist","sources":[]})).unwrap();
+        let preview = db.preview(&draft).unwrap();
+        db.submit(&draft, preview["digest"].as_str().unwrap())
+            .unwrap();
+    }
     (db, space, ready)
 }
 
@@ -65,18 +83,22 @@ fn sample(app: &mut Desktop, request: &Value, studio: usize) -> (u128, Value) {
         .collect();
     let start = Instant::now();
     let id = app.send("tasks", request.clone());
-    for other in queued {
+    let mut replies = queued.into_iter();
+    let mut sample = None;
+    for _ in 0..=studio {
         let frame = app.receive();
-        assert_eq!(frame["id"], other);
-        assert!(frame["payload"]["ok"]["boards"].is_array());
+        if frame["id"] == id {
+            sample = Some((start.elapsed().as_micros(), frame["payload"]["ok"].clone()));
+        } else {
+            assert_eq!(frame["id"], replies.next().unwrap());
+            assert!(frame["payload"]["ok"]["boards"].is_array());
+        }
     }
-    let frame = app.receive();
-    let elapsed = start.elapsed().as_micros();
-    assert_eq!(frame["id"], id);
-    let page = &frame["payload"]["ok"];
+    let (elapsed, page) = sample.unwrap();
     assert_eq!(page["rows"].as_array().unwrap().len(), 50);
     let count = |k: &str| page["counts"][k].as_u64().unwrap();
-    assert_eq!(count("all"), 1000);
+    assert_eq!(count("all"), 1002);
+    assert_eq!(count("active"), 2);
     assert_eq!(count("ended") + count("acceptance"), 1000);
     (elapsed, page.clone())
 }
@@ -102,7 +124,7 @@ fn console_latency() {
         app.task(json!({"op":OPEN,"owner":OWNER,"create":false}))["ok"]["capability"],
         OPEN
     );
-    let request = json!({"op":"console.snapshot","space":space,"filter":{"mode":"all","group":"all","query":""}});
+    let request = json!({"op":"console.snapshot","watch":true,"space":space,"filter":{"mode":"all","group":"all","query":""}});
     for _ in 0..5 {
         sample(&mut app, &request, 0);
     }
@@ -113,6 +135,18 @@ fn console_latency() {
     };
     report("warm", measure(&mut app, 0));
     let old = sample(&mut app, &request, 0).1;
+    let detail = json!({"op":"console.detail","space":space,"filter":request["filter"],"anchor":old["watch"]["anchor"],
+        "id":old["rows"][2]["id"],"cursor":{"snapshot":old["snapshot"],"offset":0}});
+    report(
+        "keyed-detail",
+        (0..40)
+            .map(|_| {
+                let start = Instant::now();
+                assert!(app.task(detail.clone())["ok"]["steps"].is_array());
+                start.elapsed().as_micros()
+            })
+            .collect(),
+    );
     let cursor = json!({"snapshot":old["snapshot"],"offset":50});
     let mut next = request.clone();
     next["cursor"] = cursor;
@@ -125,12 +159,14 @@ fn console_latency() {
     );
     let (start, go) = mpsc::channel();
     let (done, completed) = mpsc::channel();
+    let mut pending = tasks.into_iter();
     let worker = thread::spawn(move || {
-        for (id, revision, hash) in tasks.into_iter().take(40) {
+        for (id, revision, hash) in pending.by_ref().take(40) {
             go.recv().unwrap();
             writer.review(&space, &id, revision, &hash, true).unwrap();
             done.send(()).unwrap();
         }
+        (writer, space, pending)
     });
     let mut times = Vec::new();
     for n in 0..40 {
@@ -141,7 +177,7 @@ fn console_latency() {
         completed.recv().unwrap();
         times.push(time);
     }
-    worker.join().unwrap();
+    let (mut writer, space, pending) = worker.join().unwrap();
     report("review", times);
     assert_eq!(app.task(next)["error"], "ERR_CONSOLE_STALE");
     assert_eq!(sample(&mut app, &request, 0).1["counts"]["ended"], 40);
@@ -155,5 +191,29 @@ fn console_latency() {
         assert!(reply["payload"]["ok"].is_object(), "{reply}");
     }
     report("behind-8-studio-reads", measure(&mut app, 8));
+    let mut notify = vec![];
+    let mut refreshed = vec![];
+    for (id, revision, hash) in pending.take(20) {
+        let page = sample(&mut app, &request, 0).1;
+        let watch = &page["watch"];
+        let ack = app
+            .task(json!({"op":"console.subscribe","anchor":watch["anchor"],"after":watch["head"]}));
+        let subscription = &ack["ok"]["subscription"];
+        assert!(subscription.is_string());
+        writer.review(&space, &id, revision, &hash, true).unwrap();
+        let start = Instant::now();
+        let event = app.receive();
+        assert_eq!(event["id"], *subscription);
+        assert_eq!(event["payload"]["kind"], "reset");
+        notify.push(start.elapsed().as_micros());
+        let next = sample(&mut app, &request, 0).1;
+        refreshed.push(start.elapsed().as_micros());
+        assert_eq!(
+            next["counts"]["ended"].as_u64().unwrap(),
+            40 + notify.len() as u64
+        );
+    }
+    report("external-review-notification", notify);
+    report("external-review-through-snapshot", refreshed);
     app.close();
 }

@@ -5,10 +5,12 @@ use agent_proto::local_tasks::{INSPECT, POSTER, SKILL};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod live;
+pub use live::Anchor;
 const PAGE: usize = 50;
 const CHANGED: &str = "ERR_CONSOLE_STALE";
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Filter {
     group: String,
@@ -307,6 +309,68 @@ fn usage(db: &Connection, owner: &str, space: &str, id: &str) -> Result<(Value, 
         .map_err(db_error).and_then(|(raw,d,p)|Ok((record::parse(&raw)?,d,p)))
 }
 
+fn label(row: &Value, id: &str, owner: &str, space: &str) -> Result<String> {
+    let mut label = short_title(row["goal"].as_str().unwrap_or_default());
+    if label.is_empty() {
+        let code = digest(&(owner, space, id));
+        label = format!(
+            "{} · {}",
+            title(row["action"].as_str().ok_or(DENIED)?),
+            &code[..8]
+        );
+    }
+
+    Ok(label)
+}
+
+fn summary(r: &rusqlite::Row<'_>, row: &Value, label: &str) -> Result<Value> {
+    let id = &row["id"];
+    let (group, stage) = phase(row);
+    let latest = if let Some(ordinal) = r.get::<_, Option<i64>>(6).map_err(db_error)? {
+        let name: String = r.get(7).map_err(db_error)?;
+        json!({"ordinal":ordinal,"name":step_name(&name,row["planTask"]==1),"state":r.get::<_,String>(8).map_err(db_error)?})
+    } else {
+        Value::Null
+    };
+    Ok(
+        json!({"id":id,"title":label,"created":row["created"],"mode":row["mode"],
+                "revision":row["revision"],"attempt":row["attempt"],"state":row["state"],"outcome":row["outcome"],
+                "stage":stage,"group":group,"invalidated":row["invalidated"]==true,"withdrawn":row["withdrawn"]==true,
+                "failure":failure(&row["reason"]),"latest":latest,"done":r.get::<_,i64>(4).map_err(db_error)?,
+                "total":r.get::<_,Option<i64>>(5).map_err(db_error)?}),
+    )
+}
+
+fn details(db: &Connection, owner: &str, space: &str, id: &str, row: &Value) -> Result<Value> {
+    let units = steps(db, owner, space, &row)?;
+    let (mut usage, decision, policy) = usage(db, owner, space, id)?;
+    let mut evidence = Vec::new();
+    if row["state"] == "completed" && row["hash"] != "" {
+        let attempt = row["attempt"].as_i64().ok_or(DENIED)?;
+        let items = outcomes::for_task(db, owner, space, id, attempt)?;
+        for item in items.as_array().ok_or(DENIED)? {
+            let hash = item["hash"]
+                .as_str()
+                .filter(|h| agent_proto::local_tasks::hex(h, 64))
+                .ok_or(DENIED)?;
+            let kind = if item["kind"] == "message" {
+                "文字回复"
+            } else if item["filename"] == "changes-report.md" {
+                "变更报告"
+            } else {
+                title(row["action"].as_str().ok_or(DENIED)?)
+            };
+            evidence.push(json!({"kind":kind,"version":item["version"],"attempt":item["attempt"],
+                        "digest":hash,"usable":item["usable"]==true,"complete":item["complete"]==true}));
+        }
+    }
+    if row["planTask"] == 1 && !units.is_empty() {
+        usage["requests"] = json!(units.iter().filter(|s| s["model"] == true).count());
+        usage["actions"] = json!(units.iter().filter(|s| s["model"] == false).count());
+    }
+    Ok(json!({"steps":units,"usage":usage,"evidence":evidence,"decision":decision,"policy":policy}))
+}
+
 impl Store {
     pub fn console_snapshot(
         &self,
@@ -314,7 +378,7 @@ impl Store {
         filter: Filter,
         cursor: Option<Cursor>,
     ) -> Result<Value> {
-        self.console_read(space, filter, cursor, None)
+        self.console_read(space, filter, cursor, None, None)
     }
 
     pub fn console_detail(
@@ -327,7 +391,7 @@ impl Store {
         if !valid_id(id) {
             return Err(DENIED);
         }
-        self.console_read(space, filter, Some(cursor), Some(id))
+        self.console_read(space, filter, Some(cursor), Some(id), None)
     }
 
     fn console_read(
@@ -336,6 +400,7 @@ impl Store {
         filter: Filter,
         cursor: Option<Cursor>,
         detail: Option<&str>,
+        watch: Option<&mut Option<events::Watch>>,
     ) -> Result<Value> {
         let offset = cursor.as_ref().map_or(0, |c| c.offset);
         if !matches!(
@@ -352,6 +417,8 @@ impl Store {
             return Err(INVALID);
         }
         let owner = &self.owner;
+        let mut live = self.workers.lifetimes(space);
+        live.extend(self.active.as_ref().and_then(|r| r.lifetime(space)));
         let active = self.workers.live_keys();
         let db = self.db.unchecked_transaction().map_err(db_error)?;
         home(&db, owner)?;
@@ -401,15 +468,7 @@ impl Store {
             if filter.mode != "all" && row["mode"] != filter.mode {
                 continue;
             }
-            let mut label = short_title(row["goal"].as_str().unwrap_or_default());
-            if label.is_empty() {
-                let code = digest(&(owner, space, id));
-                label = format!(
-                    "{} · {}",
-                    title(row["action"].as_str().ok_or(DENIED)?),
-                    &code[..8]
-                );
-            }
+            let label = label(&row, id, owner, space)?;
             if !query.is_empty() && !label.to_lowercase().contains(&query) {
                 continue;
             }
@@ -431,59 +490,33 @@ impl Store {
             if pos < offset || page.len() == PAGE {
                 continue;
             }
-            let latest = if let Some(ordinal) = r.get::<_, Option<i64>>(6).map_err(db_error)? {
-                let name: String = r.get(7).map_err(db_error)?;
-                json!({"ordinal":ordinal,"name":step_name(&name,row["planTask"]==1),"state":r.get::<_,String>(8).map_err(db_error)?})
-            } else {
-                Value::Null
-            };
-            page.push(json!({"id":id,"title":label,"created":row["created"],"mode":row["mode"],
-                "revision":row["revision"],"attempt":row["attempt"],"state":row["state"],"outcome":row["outcome"],
-                "stage":stage,"group":group,"invalidated":row["invalidated"]==true,"withdrawn":row["withdrawn"]==true,
-                "failure":failure(&row["reason"]),"latest":latest,"done":r.get::<_,i64>(4).map_err(db_error)?,
-                "total":r.get::<_,Option<i64>>(5).map_err(db_error)?}));
+            page.push(summary(r, &row, &label)?);
             if detail == Some(id) {
                 selected = Some(row)
             }
         }
         drop(roots);
         drop(stmt);
-        let snapshot = format!("{:x}", seal.finalize());
+        let mut snapshot = format!("{:x}", seal.finalize());
+        if let Some(out) = watch {
+            if let Some(mark) = events::Head::read(&db, owner, space)? {
+                let ids = page
+                    .iter()
+                    .map(|row| row["id"].as_str().unwrap().to_owned())
+                    .collect();
+                let w = events::Watch::new(self, space, mark, at, ids, live, None)?;
+                w.check(&db)?;
+                snapshot = w.seal(&filter);
+                *out = Some(w);
+            }
+        }
         if cursor.as_ref().is_some_and(|c| c.snapshot != snapshot) || offset > 0 && page.is_empty()
         {
             return Err(CHANGED);
         }
         if let Some(id) = detail {
             let row = selected.ok_or(DENIED)?;
-            let units = steps(&db, owner, space, &row)?;
-            let (mut usage, decision, policy) = usage(&db, owner, space, id)?;
-            let mut evidence = Vec::new();
-            if row["state"] == "completed" && row["hash"] != "" {
-                let attempt = row["attempt"].as_i64().ok_or(DENIED)?;
-                let items = outcomes::for_task(&db, owner, space, id, attempt)?;
-                for item in items.as_array().ok_or(DENIED)? {
-                    let hash = item["hash"]
-                        .as_str()
-                        .filter(|h| agent_proto::local_tasks::hex(h, 64))
-                        .ok_or(DENIED)?;
-                    let kind = if item["kind"] == "message" {
-                        "文字回复"
-                    } else if item["filename"] == "changes-report.md" {
-                        "变更报告"
-                    } else {
-                        title(row["action"].as_str().ok_or(DENIED)?)
-                    };
-                    evidence.push(json!({"kind":kind,"version":item["version"],"attempt":item["attempt"],
-                        "digest":hash,"usable":item["usable"]==true,"complete":item["complete"]==true}));
-                }
-            }
-            if row["planTask"] == 1 && !units.is_empty() {
-                usage["requests"] = json!(units.iter().filter(|s| s["model"] == true).count());
-                usage["actions"] = json!(units.iter().filter(|s| s["model"] == false).count());
-            }
-            return Ok(
-                json!({"steps":units,"usage":usage,"evidence":evidence,"decision":decision,"policy":policy}),
-            );
+            return details(&db, owner, space, id, &row);
         }
         let count = counts[&filter.group].as_u64().ok_or(DENIED)? as usize;
         Ok(

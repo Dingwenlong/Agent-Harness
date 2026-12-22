@@ -549,6 +549,7 @@ try{
     const consolePage=page.locator(".agent-console")
     const active=consolePage.locator(".ac-row").filter({hasText:interrupted.goal})
     await active.getByText("等待模型回执",{exact:true}).waitFor()
+    await consolePage.getByText(/实时更新/).waitFor()
     await active.click()
     await consolePage.getByText("2 / 6",{exact:true}).waitFor()
     assert.equal(await consolePage.locator(".ac-detail li").count(),3)

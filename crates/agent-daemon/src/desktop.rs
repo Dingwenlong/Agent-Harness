@@ -44,6 +44,7 @@ fn parse(line: &[u8]) -> Result<Frame> {
     }
     Ok(f)
 }
+mod events;
 #[cfg(windows)]
 mod handoff;
 
@@ -277,27 +278,14 @@ fn connection(
     let bound = Arc::new(std::sync::atomic::AtomicBool::new(!rebind));
     #[cfg(windows)]
     let authorized = bound.clone();
-    let ordinary = thread::spawn(move || {
+    // Do not let a Studio operation stall task reads or fill the personal lane.
+    let (studio_tx, studio_rx) = mpsc::sync_channel::<Frame>(32);
+    let studio_sink = output.clone();
+    let ready = bound.clone();
+    let library = thread::spawn(move || {
         let mut studio = None;
-        for f in rx {
-            let payload = if f.lane == "tasks" {
-                let response = if rebind {
-                    core.rebind(f.payload.get()).inspect(|hello| {
-                        if hello["capability"] == "task_space_v1" {
-                            rebind = false;
-                            bound.store(true, std::sync::atomic::Ordering::Release);
-                        }
-                    })
-                } else {
-                    core.handle(f.payload.get(), paired)
-                };
-                match response {
-                    Ok(v) => json!({"ok":v}),
-                    Err(code) => json!({"error":code}),
-                }
-            } else if rebind {
-                // A valid package and owner binding are separate checks.
-                // Never open the content library for an unbound session.
+        for f in studio_rx {
+            let payload = if !ready.load(std::sync::atomic::Ordering::Acquire) {
                 json!({"error":"ERR_SCOPE_INVALID"})
             } else {
                 if studio.is_none() {
@@ -308,10 +296,50 @@ fn connection(
                     None => json!({"error":"ERR_STORAGE_UNAVAILABLE"}),
                 }
             };
-            if sink.reply(&f.lane, &f.id, payload).is_err() {
+            if studio_sink.reply(&f.lane, &f.id, payload).is_err() {
                 break;
             }
         }
+    });
+    let ordinary = thread::spawn(move || {
+        let mut bridge = events::Bridge::default();
+        #[derive(Deserialize)]
+        struct Head<'a> {
+            op: &'a str,
+        }
+        for f in rx {
+            let body = f.payload.get();
+            let mut response = if rebind {
+                core.rebind(body).inspect(|hello| {
+                    if hello["capability"] == "task_space_v1" {
+                        rebind = false;
+                        bound.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                })
+            } else if serde_json::from_str::<Head>(body)
+                .is_ok_and(|head| head.op.starts_with("console.") || head.op == "session.execution")
+            {
+                bridge.request(&core, body, &sink)
+            } else {
+                core.handle(body, paired)
+            };
+            if let Ok(v) = &mut response {
+                if v["capability"] == "task_space_v1" {
+                    if let Some(caps) = v["capabilities"].as_array_mut() {
+                        caps.push(json!("agent_console_events_v1"));
+                    }
+                }
+            }
+            let payload = match response {
+                Ok(v) => json!({"ok":v}),
+                Err(code) => json!({"error":code}),
+            };
+            if sink.reply(&f.lane, &f.id, payload).is_err() || bridge.acknowledged(&sink).is_err() {
+                break;
+            }
+        }
+        // Dropping the bridge revokes all pages and joins the old WAL reader
+        // before the resident loop is allowed to accept a new document.
     });
     let mut stdin = io::BufReader::new(input);
     let result = loop {
@@ -342,14 +370,32 @@ fn connection(
             {
                 break Err(CLOSED);
             }
-        } else if send.send(f).is_err() {
-            break Err(CLOSED);
+        } else {
+            let lane = if f.lane == "studio" {
+                &studio_tx
+            } else {
+                &send
+            };
+            match lane.try_send(f) {
+                Ok(()) => (),
+                Err(mpsc::TrySendError::Full(f)) => {
+                    if output
+                        .reply(&f.lane, &f.id, json!({"error":"ERR_SERVICE_BUSY"}))
+                        .is_err()
+                    {
+                        break Err(CLOSED);
+                    }
+                }
+                Err(mpsc::TrySendError::Disconnected(_)) => break Err(CLOSED),
+            }
         }
     };
     #[cfg(windows)]
     private.disconnect();
     drop(send);
+    drop(studio_tx);
     output.close();
+    library.join().map_err(|_| CLOSED)?;
     ordinary.join().map_err(|_| CLOSED)?;
     result
 }

@@ -23,6 +23,8 @@ struct Job {
     execution: String,
     stop: Arc<AtomicBool>,
     thread: JoinHandle<Result<()>>,
+    space: String,
+    live: Arc<AtomicBool>,
 }
 
 impl Drop for Pool {
@@ -74,10 +76,14 @@ impl Pool {
         let key = execution.clone();
         #[cfg(test)]
         let ready = self.ready.take();
+        let space = d.space.clone();
+        let lifetime = events::Lifetime::default();
+        let live = lifetime.flag();
         let thread =
             thread::Builder::new()
                 .name("project-task".into())
                 .spawn(move || {
+                    let _live = lifetime;
                     #[cfg(test)]
                     if let Some(start) = ready {
                         start
@@ -97,6 +103,8 @@ impl Pool {
             execution,
             stop,
             thread,
+            space,
+            live,
         });
         Ok(())
     }
@@ -115,10 +123,17 @@ impl Pool {
     // Capture worker ownership before a read snapshot. A worker can commit
     // after SQLite pins the snapshot but before the row is decoded. In that
     // interval a fresh is_finished() would mislabel a live dispatch as unknown.
+    pub(super) fn lifetimes(&self, space: &str) -> Vec<Arc<AtomicBool>> {
+        self.jobs
+            .iter()
+            .filter(|j| j.space == space && j.live.load(Ordering::Acquire))
+            .map(|j| j.live.clone())
+            .collect()
+    }
     pub(super) fn live_keys(&self) -> Vec<String> {
         self.jobs
             .iter()
-            .filter(|job| !job.thread.is_finished())
+            .filter(|job| job.live.load(Ordering::Acquire))
             .map(|job| job.execution.clone())
             .collect()
     }

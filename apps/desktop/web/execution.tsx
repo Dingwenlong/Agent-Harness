@@ -61,10 +61,12 @@ export function TaskExecution({task,session,turn,history=false,pinned=false}:{ta
   const position=turn?.position,version=turn?.version
   useEffect(()=>{
     if(!opened)return
-    let current=true,request=0,offline=false
+    let current=true,request=0,offline=false,observation:string|undefined
     let poll:ReturnType<typeof setTimeout>,limit:ReturnType<typeof setTimeout>
     function reset(){
       ++request;clearTimeout(poll);clearTimeout(limit)
+      if(observation)void api.console.release(observation).catch(()=>{})
+      observation=undefined
     }
     function lost(){
       reset()
@@ -77,17 +79,29 @@ export function TaskExecution({task,session,turn,history=false,pinned=false}:{ta
       limit=setTimeout(lost,8000)
       try{
         const result=await api.execution({space,id,session,turn:position&&version?[position,version]:null,records:expanded})
-        if(reading!==request)return
+        if(reading!==request){
+          if(result.observation)void api.console.release(result.observation).catch(()=>{})
+          return
+        }
         clearTimeout(limit)
+        observation=result.observation
         if(result.revision<revision){lost();return}
         update({...result,records:expanded});fail(false)
-        if(["running","queued","receipt"].includes(result.stage))poll=setTimeout(read,850)
+        if(observation){
+          const ready=await api.console.watch(observation)
+          if(reading===request&&!ready)poll=setTimeout(read,100)
+        }else if(["running","queued","receipt"].includes(result.stage))poll=setTimeout(read,850)
       }catch{if(reading===request)lost()}
     }
+    const updates=api.console.onUpdate((ref,invalid)=>{
+      if(ref!==observation)return
+      if(invalid)update(undefined)
+      void read()
+    })
     const off=api.console.onDisconnect(()=>{offline=true;lost()})
     window.addEventListener("focus",read)
     void read()
-    return ()=>{current=false;reset();off();window.removeEventListener("focus",read)}
+    return ()=>{current=false;reset();updates();off();window.removeEventListener("focus",read)}
   },[id,space,session,position,version,revision,expanded,opened,retry])
   if(!opened)return <button className="ct-minor" onClick={()=>open(true)}><ListChecks size={15}/>查看执行过程</button>
   if(failed)return <button className="ct-minor" onClick={()=>refresh(v=>v+1)}>进度待核对 · 重新读取</button>

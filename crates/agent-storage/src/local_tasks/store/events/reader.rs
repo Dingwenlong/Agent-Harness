@@ -1,0 +1,237 @@
+use super::*;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use std::time::Instant;
+
+const STALE: &str = "ERR_CONSOLE_STALE";
+
+pub(in crate::local_tasks::store) struct Lifetime(Arc<AtomicBool>);
+impl Default for Lifetime {
+    fn default() -> Self {
+        Self(Arc::new(AtomicBool::new(true)))
+    }
+}
+impl Lifetime {
+    pub(in crate::local_tasks::store) fn flag(&self) -> Arc<AtomicBool> {
+        self.0.clone()
+    }
+}
+impl Drop for Lifetime {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+        notify();
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Head {
+    pub stream: String,
+    pub epoch: i64,
+    pub head: i64,
+    pub floor: i64,
+}
+
+impl Head {
+    pub(in crate::local_tasks::store) fn read(
+        db: &Connection,
+        owner: &str,
+        space: &str,
+    ) -> Result<Option<Self>> {
+        transition::authorize(db, owner, space)?;
+        db.query_row(
+            "SELECT stream,auth_epoch,head,trimmed_through FROM console_heads h
+           WHERE owner_id=?1 AND space_id=?2 AND NOT EXISTS (
+           SELECT 1 FROM projection_selections WHERE owner_id=?1 AND space_id=?2)",
+            [owner, space],
+            |r| {
+                Ok(Self {
+                    stream: r.get(0)?,
+                    epoch: r.get(1)?,
+                    head: r.get(2)?,
+                    floor: r.get(3)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(db_error)
+    }
+}
+
+#[derive(Clone)]
+pub struct Watch {
+    pub mark: Head,
+    pub deadline: i64,
+    boundary: i64,
+    pub(in crate::local_tasks::store) owner: String,
+    pub(in crate::local_tasks::store) space: String,
+    pub(in crate::local_tasks::store) ids: Vec<String>,
+    issued: i64,
+    expires: Instant,
+    live: Vec<Arc<AtomicBool>>,
+}
+
+pub struct Change {
+    pub seq: i64,
+    pub class: String,
+    pub(in crate::local_tasks::store) id: String,
+}
+
+impl Watch {
+    pub(in crate::local_tasks::store) fn new(
+        store: &Store,
+        space: &str,
+        mark: Head,
+        at: i64,
+        ids: Vec<String>,
+        live: Vec<Arc<AtomicBool>>,
+        task: Option<&str>,
+    ) -> Result<Self> {
+        let boundary: i64 = store
+            .db
+            .query_row(
+                "SELECT coalesce(min(a.expires_at_ms),9223372036854775807)
+            FROM tasks t JOIN task_runs r USING(owner_id,space_id,task_id)
+            JOIN approvals a USING(execution_id) WHERE t.owner_id=?1 AND t.space_id=?2
+            AND t.state='queued' AND t.acceptance_revision=r.attempt AND a.expires_at_ms>?3
+            AND (?4 IS NULL OR t.task_id=?4)",
+                params![store.owner, space, at, task],
+                |r| r.get(0),
+            )
+            .map_err(db_error)?;
+        let deadline = boundary.min(at + 120000);
+        Ok(Self {
+            owner: store.owner.clone(),
+            space: space.into(),
+            mark,
+            deadline,
+            boundary,
+            issued: at,
+            ids,
+            live,
+            expires: Instant::now() + Duration::from_secs(120),
+        })
+    }
+
+    pub(in crate::local_tasks::store) fn seal(&self, filter: &console::Filter) -> String {
+        digest(&(
+            &self.owner,
+            &self.space,
+            &self.mark.stream,
+            self.mark.epoch,
+            self.mark.head,
+            self.boundary,
+            self.live.len(),
+            filter,
+        ))
+    }
+
+    pub fn expired(&self) -> bool {
+        Instant::now() >= self.expires
+    }
+
+    pub(in crate::local_tasks::store) fn check(&self, db: &Connection) -> Result<Head> {
+        let now: i64 = db
+            .query_row(
+                "SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(db_error)?;
+        if self.expired()
+            || now < self.issued
+            || now >= self.deadline
+            || self.live.iter().any(|l| !l.load(Ordering::Acquire))
+        {
+            return Err(STALE);
+        }
+        let next = Head::read(db, &self.owner, &self.space)?.ok_or(STALE)?;
+        if self.mark.stream != next.stream
+            || self.mark.epoch != next.epoch
+            || self.mark.head > next.head
+            || self.mark.head < next.floor
+        {
+            return Err(STALE);
+        }
+        Ok(next)
+    }
+
+    // No information about a hidden or off-page root is sent on the wire.
+    pub(in crate::local_tasks::store) fn changes(
+        &self,
+        db: &Connection,
+        after: i64,
+    ) -> Result<(Head, Vec<Change>)> {
+        let mark = self.check(db)?;
+        if after < self.mark.head || after > mark.head || mark.head - after > 128 {
+            return Err(STALE);
+        }
+        let mut changes = Vec::new();
+        if after < mark.head {
+            let mut stmt = db
+                .prepare_cached(
+                    "SELECT seq,class,task_id FROM console_changes
+              WHERE owner_id=?1 AND space_id=?2 AND seq>?3 AND seq<=?4 ORDER BY seq",
+                )
+                .map_err(db_error)?;
+            let mut rows = stmt
+                .query(params![self.owner, self.space, after, mark.head])
+                .map_err(db_error)?;
+            while let Some(r) = rows.next().map_err(db_error)? {
+                let seq: i64 = r.get(0).map_err(db_error)?;
+                let class: String = r.get(1).map_err(db_error)?;
+                let id = r
+                    .get::<_, Option<String>>(2)
+                    .map_err(db_error)?
+                    .ok_or(STALE)?;
+                if seq != after + changes.len() as i64 + 1
+                    || class == "reset"
+                    || !self.ids.contains(&id)
+                {
+                    return Err(STALE);
+                }
+                changes.push(Change { seq, class, id });
+            }
+            if after + changes.len() as i64 != mark.head {
+                return Err(STALE);
+            }
+        }
+        Ok((mark, changes))
+    }
+}
+
+// This reader owns no execution capabilities, service mutex or pipe sink.
+pub struct Reader(Connection);
+impl Reader {
+    pub fn open(path: &Path) -> Result<Self> {
+        let db = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(db_error)?;
+        db.busy_timeout(Duration::from_millis(100))
+            .map_err(db_error)?;
+        db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")
+            .map_err(db_error)?;
+        let ok: bool = db
+            .query_row(
+                "SELECT (SELECT user_version FROM pragma_user_version)=7
+          AND (SELECT application_id FROM pragma_application_id)=0x4354534b
+          AND (SELECT journal_mode FROM pragma_journal_mode)='wal'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(db_error)?;
+        if !ok {
+            return Err(DENIED);
+        }
+        Ok(Self(db))
+    }
+    pub fn poll(&self, watch: &Watch, after: i64) -> Result<Vec<Change>> {
+        let tx = self.0.unchecked_transaction().map_err(db_error)?;
+        watch.changes(&tx, after).map(|(_, changes)| changes)
+    }
+}

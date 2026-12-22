@@ -111,7 +111,7 @@ fn original_digest(h: &Home<'_>, config: u64, c: &Claim<'_>, permit: Option<&str
 fn version(db: &Connection) -> Result<i64> {
     db.query_row("SELECT user_version FROM pragma_user_version
         WHERE (user_version IN (4,5) AND (SELECT application_id FROM pragma_application_id)=1129599041)
-            OR (user_version=6 AND (SELECT application_id FROM pragma_application_id)=0x4354534b)",
+            OR (user_version IN (6,7) AND (SELECT application_id FROM pragma_application_id)=0x4354534b)",
         [], |r| r.get(0)).map_err(storage)
 }
 
@@ -374,6 +374,7 @@ pub(super) fn dispatch_checked(
     h.event(&tx,c.id,"personal.claimed",json!({"attempt_id":c.id,"config_revision":s.config,"purpose":"space_reasoning","usage_pending":true,
         "provider":provider,"billing_source":billing_source}))?;
     tx.commit().map_err(storage)?;
+    agent_storage::local_tasks::store::events::notify();
     Ok(Some(ticket))
 }
 
@@ -507,6 +508,7 @@ pub(super) fn finish_bound(
         },
     )?;
     tx.commit().map_err(storage)?;
+    agent_storage::local_tasks::store::events::notify();
     Ok(completed)
 }
 
@@ -534,7 +536,9 @@ pub(super) fn recover(db: &mut Connection, s: &Scope) -> Result<()> {
             },
         )?;
     }
-    tx.commit().map_err(storage)
+    tx.commit().map_err(storage)?;
+    agent_storage::local_tasks::store::events::notify();
+    Ok(())
 }
 
 fn settle(
@@ -573,7 +577,7 @@ fn settle(
         end.answer = None;
     }
     let mut usage = end.usage;
-    if budget.get("project_permit").is_some() && version(tx)? == 6 {
+    if budget.get("project_permit").is_some() && matches!(version(tx)?, 6 | 7) {
         if let Some(total) =
             agent_storage::local_tasks::store::calls::close(tx, h.owner, &h.space, id)?
         {
@@ -836,7 +840,9 @@ pub(super) fn review(db: &mut Connection, s: &Scope, id: &str, accept: bool) -> 
         "personal.reviewed",
         json!({"attempt_id":id,"outcome":decision}),
     )?;
-    tx.commit().map_err(storage)
+    tx.commit().map_err(storage)?;
+    agent_storage::local_tasks::store::events::notify();
+    Ok(())
 }
 
 #[cfg(test)]

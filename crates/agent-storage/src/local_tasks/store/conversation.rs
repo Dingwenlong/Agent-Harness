@@ -106,7 +106,22 @@ impl Store {
         message: Option<(i64, i64)>,
         records: bool,
     ) -> Result<Value> {
+        self.execution_read(space, session, id, message, records, false)
+            .map(|(row, _)| row)
+    }
+
+    pub fn execution_read(
+        &self,
+        space: &str,
+        session: &str,
+        id: &str,
+        message: Option<(i64, i64)>,
+        records: bool,
+        watch: bool,
+    ) -> Result<(Value, Option<events::Watch>)> {
         let owner = &self.owner;
+        let mut live = self.workers.lifetimes(space);
+        live.extend(self.active.as_ref().and_then(|r| r.lifetime(space)));
         let active = self.workers.live_keys();
         let db = self.db.unchecked_transaction().map_err(db_error)?;
         transition::authorize(&db, owner, space)?;
@@ -139,11 +154,33 @@ impl Store {
                     "result":r.get::<_,bool>(4).map_err(db_error)?}));
             }
         }
-        Ok(
-            json!({"stage":console::phase(&row).1,"revision":row["revision"],
+        let stage = console::phase(&row).1;
+        let mut subscription = None;
+        if watch
+            && matches!(
+                stage,
+                "queued" | "running" | "receipt" | "paused" | "editing"
+            )
+        {
+            if let Some(mark) = events::Head::read(&db, owner, space)? {
+                let at = db
+                    .query_row(
+                        "SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .map_err(db_error)?;
+                let w = events::Watch::new(self, space, mark, at, vec![id.into()], live, Some(id))?;
+                w.check(&db)?;
+                subscription = Some(w)
+            }
+        }
+        Ok((
+            json!({"stage":stage,"revision":row["revision"],
             "attempt":row["attempt"],"outcome":row["outcome"],"withdrawn":row["withdrawn"]==true,
             "invalidated":row["invalidated"]==true,"failure":console::failure(&row["reason"]),
             "steps":steps,"attempts":attempts,"dynamic":row["planTask"]==1}),
-        )
+            subscription,
+        ))
     }
 }

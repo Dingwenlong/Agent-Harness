@@ -150,11 +150,12 @@ fn check(db: &Connection, owner: &str) -> Result<()> {
     }
     install(&reference)?;
     install_turns(&reference)?;
+    events::install(&reference)?;
     if definition(db).map_err(db_error)? != definition(&reference).map_err(db_error)?
         || !db
             .query_row(
                 "SELECT (SELECT application_id FROM pragma_application_id)=0x4354534b
-          AND (SELECT user_version FROM pragma_user_version)=6
+          AND (SELECT user_version FROM pragma_user_version)=7
           AND (SELECT journal_mode FROM pragma_journal_mode)='wal'
           AND (SELECT foreign_keys FROM pragma_foreign_keys)=1
           AND (SELECT synchronous FROM pragma_synchronous)=2
@@ -169,7 +170,8 @@ fn check(db: &Connection, owner: &str) -> Result<()> {
     {
         return Err(DENIED);
     }
-    check_owners(db, owner, 6)?;
+    check_owners(db, owner, 7)?;
+    events::check(db, owner)?;
     home(db, owner)?;
     sessions::check_bindings(db, owner)
 }

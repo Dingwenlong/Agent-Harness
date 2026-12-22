@@ -205,7 +205,18 @@ fn selection_matches_live_versions_and_cannot_be_retargeted() {
     let mut replaced = chosen["items"].clone();
     replaced[0]["identity"] = chosen["items"][1]["identity"].clone();
     assert_eq!(select(&mut db, &d, replaced, false), Err(STALE));
+    let anchor = db
+        .console_watch(&d.space, console::all(), None)
+        .unwrap()
+        .1
+        .unwrap();
     let proof = select(&mut db, &d, chosen["items"].clone(), false).unwrap();
+    assert!(anchor.watch.check(&db.db).is_err());
+    assert!(db
+        .console_watch(&d.space, console::all(), None)
+        .unwrap()
+        .1
+        .is_none());
     assert_eq!(
         proof,
         select(&mut db, &d, chosen["items"].clone(), false).unwrap()
@@ -1022,7 +1033,12 @@ fn scoped_project_boards_isolated_from_home_and_each_other() {
                 board: board_id,
                 revision: 1,
                 scene: Scene {
-                    nodes: vec![Node { id: 1, x: 0., y: 0., group: None }],
+                    nodes: vec![Node {
+                        id: 1,
+                        x: 0.,
+                        y: 0.,
+                        group: None
+                    }],
                     ..Scene::default()
                 },
             },
@@ -1036,7 +1052,12 @@ fn scoped_project_boards_isolated_from_home_and_each_other() {
                 board: board_id,
                 revision: 1,
                 scene: Scene {
-                    nodes: vec![Node { id: asset_id, x: 0., y: 0., group: None }],
+                    nodes: vec![Node {
+                        id: asset_id,
+                        x: 0.,
+                        y: 0.,
+                        group: None,
+                    }],
                     ..Scene::default()
                 },
             },

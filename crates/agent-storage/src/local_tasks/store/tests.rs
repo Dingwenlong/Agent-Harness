@@ -740,7 +740,7 @@ fn mixed_line_endings_upgrade_without_rewriting_legacy_tables() {
                 db.db
                     .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                6
+                7
             );
             let stored: String = db
                 .db
@@ -799,7 +799,7 @@ fn session_upgrade_checked_copy_and_reopen() {
         assert_eq!(db.detail(&d.space, TASK).unwrap()["goal"], d.goal);
     }
     assert_eq!(version(&original), 1);
-    assert_eq!(version(&copy), 6);
+    assert_eq!(version(&copy), 7);
     Connection::open(&original.0)
         .unwrap()
         .execute_batch("CREATE TABLE unrelated(x);")
@@ -1776,5 +1776,6 @@ fn lifecycle_child_rollup_without_file() {
 
 mod console_tests;
 mod conversation_tests;
+mod event_tests;
 mod knowledge;
 mod scoped_plans;

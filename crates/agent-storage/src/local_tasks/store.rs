@@ -7,8 +7,9 @@ use std::path::Path;
 pub mod calls;
 pub mod cloud;
 pub mod console;
-pub mod conversation;
 pub mod context;
+pub mod conversation;
+pub mod events;
 pub mod learn;
 mod lifecycle;
 pub mod memory;
@@ -223,7 +224,7 @@ impl Store {
         let version: i64 = tx
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(db_error)?;
-        if matches!(version, 2..=6) {
+        if matches!(version, 2..=7) {
             reference.execute_batch(SESSIONS).map_err(db_error)?;
         } else if version != 1 {
             return Err(DENIED);
@@ -239,6 +240,9 @@ impl Store {
         }
         if version >= 6 {
             cloud::install_turns(&reference)?;
+        }
+        if version == 7 {
+            events::install(&reference)?;
         }
         if definition(&tx).map_err(db_error)? != definition(&reference).map_err(db_error)? {
             return Err(DENIED);
@@ -333,6 +337,14 @@ impl Store {
                 return Err(DENIED);
             }
         }
+        if version < 7 {
+            events::install(&tx)?;
+            events::install(&reference)?;
+            if definition(&tx).map_err(db_error)? != definition(&reference).map_err(db_error)? {
+                return Err(DENIED);
+            }
+        }
+        events::check(&tx, owner)?;
         tx.commit().map_err(db_error)?;
         learn::recover(&mut db, owner)?;
         Ok(Self {

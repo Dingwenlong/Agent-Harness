@@ -23,6 +23,7 @@ export type ConsoleRow=Pick<TaskRow,"mode"|"created"|"state"|"outcome"|"revision
   latest:Pick<ConsoleStep,"name"|"state"|"ordinal">|null;done:number;total:number|null
 }
 export type ConsolePage={
+  live?:boolean
   snapshot:string;at:number;counts:Record<ConsoleFilter["group"],number>;rows:ConsoleRow[]
   offset:number;current:string;next:string|null;previous:string|null
 }
@@ -38,6 +39,9 @@ export type ConsoleAPI={
   snapshot:(input:ConsoleQuery)=>Promise<ConsoleResult<ConsolePage>>
   detail:(target:ConsoleTarget)=>Promise<ConsoleResult<ConsoleDetail>>
   openTask:(target:ConsoleTarget)=>Promise<ConsoleResult<TaskDetail>>
+  watch:(snapshot:string)=>Promise<boolean>
+  release:(snapshot:string)=>Promise<void>
+  onUpdate:(notify:(snapshot:string,reset:boolean)=>void)=>()=>void
   close:()=>Promise<void>
   onDisconnect:(notify:()=>void)=>()=>void
 }

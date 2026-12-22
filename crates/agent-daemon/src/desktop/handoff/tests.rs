@@ -141,6 +141,34 @@ fn controller(root: &Path, mode: &str) {
     let active = &bound["ok"]["active"];
     let (space, id) = (&active["space"], &active["id"]);
     assert!(space.is_string() && id.is_string());
+    assert!(bound["ok"]["capabilities"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("agent_console_events_v1")));
+    let filter = json!({"group":"all","mode":"all","query":""});
+    let snapshot = command(
+        &mut stream,
+        json!({"op":"console.snapshot","watch":true,"space":space,"filter":filter}),
+    );
+    let w = &snapshot["ok"]["watch"];
+    let subscribed = command(
+        &mut stream,
+        json!({"op":"console.subscribe","anchor":w["anchor"],"after":w["head"]}),
+    );
+    assert!(subscribed["ok"]["subscription"].is_string(), "{subscribed}");
+    let inspect = command(
+        &mut stream,
+        json!({"op":"console.detail","anchor":w["anchor"],"space":space,"id":id,
+        "filter":filter,"cursor":{"snapshot":snapshot["ok"]["snapshot"],"offset":0}}),
+    );
+    assert!(inspect["ok"]["steps"].is_array(), "{inspect}");
+    assert_eq!(
+        command(
+            &mut stream,
+            json!({"op":"console.unsubscribe","subscription":subscribed["ok"]["subscription"]})
+        )["ok"],
+        true
+    );
     let progress = json!({"op":"agent.progress","space":space,"id":id});
     assert_eq!(
         command(&mut stream, progress.clone())["ok"]["stage"],

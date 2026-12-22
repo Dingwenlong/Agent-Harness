@@ -2,11 +2,11 @@ import {app} from "electron"
 import {spawn} from "node:child_process"
 import {randomUUID} from "node:crypto"
 import {join} from "node:path"
-import {createInterface} from "node:readline"
+import {readFrames,subscriptions,type Subscription} from "./daemonFrames"
 import {createConnection,type Socket} from "node:net"
 
 type Lane="tasks"|"studio"
-type Request={lane:Lane;resolve:(value:any)=>void;reject:(error:Error)=>void}
+type Request={lane:Lane;subscription?:Subscription;resolve:(value:any)=>void;reject:(error:Error)=>void}
 type Listener={id:string;receive:(message:any)=>void;close:()=>void}
 const MiB=1024*1024
 const unavailable=()=>Error("本机服务已断开，请重新打开应用并核对任务记录。")
@@ -28,6 +28,7 @@ export function startDaemon(){
   const initial:string[]=[]
   let bytes=0
   const timeout=resident?setTimeout(shutdown,25_000):undefined
+  const events=subscriptions()
   const requests=new Map<string,Request>()
   let personal:Listener|undefined
   let stopped=false
@@ -45,6 +46,7 @@ export function startDaemon(){
     listener?.close()
     for(const r of requests.values())r.reject(unavailable())
     requests.clear()
+    events.clear()
     child.stdin.end()
     pipe?.end()
     if(resident){child.stdout.destroy();pipe?.unref()}
@@ -74,7 +76,9 @@ export function startDaemon(){
   function route(line:string){
     if(stopped)return
     try{
-      const {id,lane,payload}=JSON.parse(line)
+      const frame=JSON.parse(line)
+      const {id,lane,payload}=frame
+      if(lane==="events")return events.route(frame,Buffer.byteLength(line))
       if(lane==="personal"){
         // Late challenges and replies must never enter a new document lease.
         if(personal&&personal.id===id)personal.receive(payload)
@@ -83,7 +87,11 @@ export function startDaemon(){
       const request=requests.get(id)
       if(!request||request.lane!==lane||!payload||typeof payload!=="object")return shutdown()
       if(typeof payload.error==="string")request.reject(Error(payload.error))
-      else if(Object.hasOwn(payload,"ok"))request.resolve(payload.ok)
+      else if(Object.hasOwn(payload,"ok")){
+        // One data chunk can contain both the ACK and the first event.
+        if(request.subscription)events.install(payload.ok,request.subscription)
+        request.resolve(payload.ok)
+      }
       else return shutdown()
       requests.delete(id)
     }catch{shutdown()}
@@ -93,9 +101,8 @@ export function startDaemon(){
   child.on("close",childEnded)
   child.stdin.on("error",childEnded)
   child.stdout.on("error",childEnded)
-  const lines=createInterface({input:child.stdout})
-  lines.on("close",childEnded)
-  lines.on("line",line=>{
+  child.stdout.on("end",childEnded)
+  readFrames(child.stdout,line=>{
     if(stopped||pipe)return
     if(ready)return route(line)
     try{
@@ -105,25 +112,26 @@ export function startDaemon(){
       pipe=createConnection("\\\\.\\pipe\\centaurus-desktop-"+connect)
       pipe.on("error",shutdown)
       pipe.on("close",shutdown)
-      const input=createInterface({input:pipe})
-      input.on("close",shutdown)
-      input.on("line",body=>{
+      pipe.on("end",shutdown)
+      readFrames(pipe,body=>{
         if(ready)return route(body)
         // The proof is delivered through the child's inherited stdout. No
         // application bytes go to the named pipe until its server proves it.
         if(body!==JSON.stringify({proof}))return shutdown()
         release()
-      })
+      },shutdown)
     }catch{shutdown()}
-  })
+  },shutdown)
   app.once("will-quit",shutdown)
   function bind(lane:Lane){
-    return function send<T>(command:unknown):Promise<T>{
+    return function send<T>(command:unknown,subscription?:Subscription):Promise<T>{
+      const commandHead=command as {op?:string;subscription?:string}
+      if(lane==="tasks"&&commandHead?.op==="console.unsubscribe"&&commandHead.subscription)events.remove(commandHead.subscription)
       if(stopped||requests.size>=256)return Promise.reject(unavailable())
       const id=randomUUID()
       return new Promise<T>((resolve,reject)=>{
         write(lane,id,command,(lane==="studio"?12:8)*MiB)
-        requests.set(id,{lane,resolve,reject})
+        requests.set(id,{lane,resolve,reject,subscription})
       })
     }
   }

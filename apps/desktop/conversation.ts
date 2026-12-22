@@ -3,7 +3,7 @@ import type {TaskRef,SessionKey} from "./projectTasks"
 
 export type ExecutionTarget=TaskRef & {session:string;turn:[number,number]|null;records:boolean}
 export type Execution=Pick<ConsoleRow,"stage"|"revision"|"outcome"|"failure"|"invalidated"|"withdrawn">&{
-  attempt:number|null;dynamic:boolean;steps:ConsoleStep[]
+  observation?:string;attempt:number|null;dynamic:boolean;steps:ConsoleStep[]
   attempts:{attempt:number;version:number;state:string;approval:string;result:boolean}[]
 }
 export type ExecutionPreview=TaskRef & {session:string;generation:number;steps:string[];submitted:boolean}

@@ -5,7 +5,7 @@ import {createBuildInfo,verifyPair} from "../verify-build.mjs"
 
 // Offline fixtures only. Never launch a daemon, a model, or Electron.
 const {version} = createRequire(import.meta.url)("../package.json")
-const expected = {version,protocol:"task_space_v1",schema:6}
+const expected = {version,protocol:"task_space_v1",schema:7}
 const hash = "d".repeat(64)
 const current = {...expected,daemonSha256:hash}
 const front = await createBuildInfo(new URL("./missing-"+randomUUID(),import.meta.url))
@@ -18,15 +18,15 @@ function rejected(fn) {
 let probes = 0
 const read = () => {probes++;return expected}
 for (const bad of [null,{},front,{...current,daemonSha256:"c".repeat(64)},
-  {...current,version:"0.0.0"},{...current,schema:5},{...current,schema:"6"},{...current,protocol:"old"}])
+  {...current,version:"0.0.0"},{...current,schema:6},{...current,schema:"7"},{...current,protocol:"old"}])
   rejected(() => verifyPair(bad,hash,read))
 rejected(() => verifyPair(front,null,read))
 rejected(() => verifyPair({...current,daemonSha256:"invalid"},"invalid",read))
 assert.equal(probes,0,"never run a binary that does not match this desktop")
-for (const bad of [null,{}, {...expected,schema:5},{...expected,version:"0.0.0"},{...expected,protocol:"old"}])
+for (const bad of [null,{}, {...expected,schema:6},{...expected,version:"0.0.0"},{...expected,protocol:"old"}])
   rejected(() => verifyPair(current,hash,()=>bad))
 // A self-consistent pair from an old release must fail too.
-rejected(() => verifyPair({...current,schema:5},hash,()=>({...expected,schema:5})))
+rejected(() => verifyPair({...current,schema:6},hash,()=>({...expected,schema:6})))
 verifyPair(current,hash,read)
 assert.equal(probes,1)
 console.log("Desktop build identity, CTSK schema and daemon pairing passed")

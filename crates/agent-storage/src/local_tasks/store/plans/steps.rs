@@ -18,6 +18,7 @@ struct Fact {
 }
 
 pub(in crate::local_tasks::store) struct Run {
+    lifetime: events::Lifetime,
     plan: Plan,
     draft: Draft,
     binding: String,
@@ -28,6 +29,12 @@ pub(in crate::local_tasks::store) struct Run {
 }
 
 impl Run {
+    pub(in crate::local_tasks::store) fn lifetime(
+        &self,
+        space: &str,
+    ) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        (self.draft.space == space).then(|| self.lifetime.flag())
+    }
     pub(in crate::local_tasks::store) fn owns(&self, space: &str, id: &str) -> bool {
         self.draft.space == space && self.draft.id == id
     }
@@ -376,6 +383,7 @@ impl Store {
         tx.commit().map_err(db_error)?;
 
         let run = Run {
+            lifetime: events::Lifetime::default(),
             plan,
             representatives: (0..draft.sources.len()).collect(),
             draft,

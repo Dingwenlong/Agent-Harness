@@ -2,13 +2,15 @@ import {randomBytes} from "node:crypto"
 import type {ConsoleDetail,ConsoleError,ConsoleFilter,ConsolePage,ConsoleQuery,ConsoleResult,ConsoleRow,ConsoleTarget} from "../agentConsole"
 import type {TaskDetail,TaskRef} from "../projectTasks"
 
-type Send=<T>(request:unknown)=>Promise<T>
+import {watchPage,type Send,type Watermark} from "./consoleWatch"
 type NativePage=Pick<ConsolePage,"counts"|"offset"|"at"|"snapshot">&{
+  watch?:Watermark
   rows:(Omit<ConsoleRow,"ref">&{id:string})[];more:boolean
 }
 type Binding={
   space:string;filter:ConsoleFilter;snapshot:string;seal:string;offset:number;expires:number
   tasks:Map<string,string>;pages:Map<string,number>
+  live?:ReturnType<typeof watchPage>;native:NativePage
 }
 const key=()=>randomBytes(16).toString("hex")
 const valid=(s:unknown)=>typeof s==="string"&&/^[a-f0-9]{32}$/.test(s)
@@ -35,12 +37,20 @@ export function supportsConsole(capabilities:unknown){
 
 // One instance per bound window and daemon. Keep only the current page of
 // short-lived references. Native keys and cursors stay in the main process.
-export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDetail>){
+export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDetail>,
+    enabled=()=>false,notify:(snapshot:string,reset:boolean)=>void=()=>{}){
   let page:Binding|undefined
   let generation=0
-  function close(){generation++;page=undefined}
+  function close(){generation++;page?.live?.close();page=undefined}
+  async function watch(snapshot:string){
+    if(!page?.live||page.snapshot!==snapshot)return false
+    const binding=page
+    try{return await page.live.start()&&page===binding}
+    catch{if(page===binding){close();notify(snapshot,true)}return false}
+  }
   function current(){
     check(page&&performance.now()<page.expires,"ERR_CONSOLE_STALE")
+    page.live?.check()
     return page
   }
   async function read<T>(fn:(assertCurrent:()=>void)=>Promise<T>):Promise<ConsoleResult<T>>{
@@ -76,13 +86,29 @@ export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDeta
         after={snapshot:prev.seal,offset}
         if(offset===prev.offset)samePage=Array.from(prev.tasks.values())
       }
-      page=undefined
-      const data=await send<NativePage>({op:"console.snapshot",space,filter,cursor:after})
+      const previous=page
+      let data:NativePage
+      const incremental=samePage&&previous?.live?.dirty()?previous:undefined
+      if(incremental){
+        const patch=await incremental.live!.changes<Pick<NativePage,"rows"|"at"|"snapshot">>()
+        assertCurrent()
+        const rows=[...incremental.native.rows]
+        for(const row of patch.rows){
+          const index=rows.findIndex(r=>r.id===row.id)
+          check(index>=0&&rows[index].group===row.group,"ERR_CONSOLE_STALE")
+          rows[index]=row
+        }
+        data={...incremental.native,rows,at:patch.at,snapshot:patch.snapshot}
+      }else{
+        page?.live?.close()
+        page=undefined
+        data=await send<NativePage>({op:"console.snapshot",space,filter,cursor:after,...enabled()?{watch:true}:{}})
+      }
       assertCurrent()
       check(/^[a-f0-9]{64}$/.test(data.snapshot)&&data.rows.length<=50&&data.offset===(after?.offset??0))
       // Retain selection by position only on the very same authorized page.
       // Rotate the references even then, so an old token never gains extra time.
-      if(after)check(data.snapshot===after.snapshot,"ERR_CONSOLE_STALE")
+      if(after&&!incremental)check(data.snapshot===after.snapshot,"ERR_CONSOLE_STALE")
       if(samePage)check(samePage.length===data.rows.length&&
         samePage.every((id,i)=>id===data.rows[i].id),"ERR_CONSOLE_STALE")
       const tasks=new Map<string,string>(),pages=new Map<string,number>()
@@ -99,8 +125,17 @@ export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDeta
       const {offset,at}=data
       const counts=fields(data.counts,"all","attention","active","ended","acceptance")
       const snapshot=key()
-      page={space,filter,snapshot,seal:data.snapshot,offset,expires:performance.now()+120000,tasks,pages}
-      return {snapshot,at,counts,offset,rows,current:link(offset),
+      let live=incremental?.live
+      if(!live&&data.watch&&enabled()){
+        live=watchPage(send,data.watch,reset=>{
+          if(!page||page.live!==live)return
+          const token=page.snapshot
+          if(reset)close()
+          notify(token,reset)
+        })
+      }
+      page={space,filter,snapshot,seal:data.snapshot,offset,expires:incremental?.expires??performance.now()+120000,tasks,pages,live,native:data}
+      return {snapshot,at,counts,offset,rows,current:link(offset),live:!!live,
         next:data.more?link(offset+50):null,previous:offset?link(offset-50):null}
     })
   }
@@ -110,7 +145,7 @@ export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDeta
     const id=binding.tasks.get(input.ref)
     check(id&&binding.snapshot===input.snapshot)
     const {space,filter,offset,seal}=binding
-    return {id,space,filter,cursor:{snapshot:seal,offset}}
+    return {id,space,filter,cursor:{snapshot:seal,offset},...binding.live?{anchor:binding.live.anchor}:{}}
   }
   function detail(input:ConsoleTarget){
     return read<ConsoleDetail>(async assertCurrent=>{
@@ -138,5 +173,5 @@ export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDeta
       return task
     })
   }
-  return {snapshot,detail,openTask,close}
+  return {snapshot,detail,openTask,watch,close}
 }

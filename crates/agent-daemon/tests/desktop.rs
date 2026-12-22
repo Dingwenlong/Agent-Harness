@@ -129,7 +129,7 @@ impl Desktop {
     fn bind(&mut self, create: bool) -> Value {
         assert_eq!(
             self.task(json!({"op":OPEN,"owner":OWNER,"create":create})),
-            json!({"ok":{"capability":OPEN,"capabilities":["agent_console_read_v1","conversation_read_v1"]}})
+            json!({"ok":{"capability":OPEN,"capabilities":["agent_console_read_v1","conversation_read_v1","agent_console_events_v1"]}})
         );
         let list = self.task(json!({"op":"space.list"}));
         assert_eq!(list["ok"]["home"].as_str().unwrap().len(), 32);
@@ -223,6 +223,150 @@ fn pipelined_lanes_correlate_responses_and_reject_unpaired_personal() {
     assert!(!profile.0.join("studio.sqlite3").exists());
     assert_eq!(app.task(json!({"op":"space.list"}))["ok"], initial);
     app.close();
+}
+
+#[test]
+fn studio_backpressure_cannot_trap_a_console_read_or_replay_a_rejected_write() {
+    let profile = Profile::new();
+    let mut app = Desktop::start(&profile);
+    let space = app.bind(true)["home"].clone();
+    app.send(
+        "studio",
+        json!({"op":"note","name":"initial.md","text":"first"}),
+    );
+    assert!(app.receive()["payload"]["ok"].is_object());
+    let lock = Connection::open_with_flags(
+        profile.0.join("content/content.sqlite3"),
+        OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )
+    .unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let blocked = app.send(
+        "studio",
+        json!({"op":"note","name":"blocked.md","text":"second"}),
+    );
+    for _ in 0..32 {
+        app.send("studio", json!({"op":"state"}));
+    }
+    let rejected = app.send(
+        "studio",
+        json!({"op":"note","name":"rejected.md","text":"third"}),
+    );
+    let read = app.send(
+        "tasks",
+        json!({"op":"console.snapshot","space":space,
+        "filter":{"group":"all","mode":"all","query":""},"watch":true}),
+    );
+    let mut busy = 0;
+    let mut refused = false;
+    loop {
+        let reply = app.receive();
+        if reply["id"] == read {
+            assert_eq!(reply["payload"]["ok"]["counts"]["all"], 0);
+            break;
+        }
+        assert_ne!(reply["id"], blocked);
+        assert_eq!(reply["payload"]["error"], "ERR_SERVICE_BUSY");
+        refused |= reply["id"] == rejected;
+        busy += 1;
+    }
+    assert!(refused);
+    lock.execute_batch("ROLLBACK").unwrap();
+    let mut committed = false;
+    for _ in busy..34 {
+        let reply = app.receive();
+        if reply["id"] == blocked {
+            assert!(reply["payload"]["ok"].is_object());
+            committed = true;
+        }
+    }
+    assert!(committed);
+    let count: i64 = lock
+        .query_row(
+            "SELECT count(*) FROM assets WHERE name='rejected.md'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+    drop(lock);
+    app.close();
+}
+
+#[test]
+fn console_replays_the_gap_after_ack_and_rejects_old_anchors() {
+    let profile = Profile::new();
+    let mut app = Desktop::start(&profile);
+    let space = app.bind(true)["home"].clone();
+    let plan = app.task(json!({"op":"plan.save","plan":{
+        "origin":"d".repeat(64),"goal":"核对项目清单",
+        "answer":r#"[["checklist","发布准备",["核对包名","核对测试记录"]]]"#
+    }}));
+    let id = &plan["ok"]["id"];
+    app.task(json!({"op":"loop.source","space":space,"id":id}));
+    app.task(json!({"op":"loop.start","space":space,"id":id,"sources":[]}));
+    let filter = json!({"group":"all","mode":"all","query":""});
+    let snap = json!({"op":"console.snapshot","space":space,"filter":filter,"watch":true});
+    let page = app.task(snap.clone())["ok"].clone();
+    let w = &page["watch"];
+    let subscribe = json!({"op":"console.subscribe","anchor":w["anchor"],"after":w["head"]});
+    let detail = |seal: &Value| {
+        json!({"op":"console.detail","space":space,"filter":filter,"id":id,
+        "cursor":{"snapshot":seal,"offset":0},"anchor":w["anchor"]})
+    };
+    assert!(app.task(detail(&page["snapshot"]))["ok"]["steps"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        app.task(json!({"op":"loop.mark","stage":"request","id":id,"space":space,"step":1}))["ok"],
+        true
+    );
+    let ack = app.task(subscribe.clone());
+    let token = &ack["ok"]["subscription"];
+    assert!(token.is_string(), "{ack}");
+    let mut seq = w["head"].as_str().unwrap().parse::<i64>().unwrap();
+    // The reservation and the journal row commit in the same transaction.
+    for _ in 0..2 {
+        let event = app.receive();
+        seq += 1;
+        assert_eq!(
+            event,
+            json!({"lane":"events","id":token,"payload":{"v":1,"stream":w["stream"],
+            "epoch":w["epoch"],"kind":"changed","class":"progress","seq":seq.to_string()}})
+        );
+    }
+    assert_eq!(
+        app.task(detail(&page["snapshot"]))["error"],
+        "ERR_CONSOLE_STALE"
+    );
+    let change = json!({"op":"console.changes","anchor":w["anchor"],"after":w["head"]});
+    let updated = app.task(change.clone())["ok"].clone();
+    assert_eq!(updated["rows"][0]["stage"], "receipt");
+    assert_eq!(updated["rows"], app.task(snap.clone())["ok"]["rows"]);
+    assert_eq!(updated["head"], seq.to_string());
+    assert_eq!(
+        app.task(detail(&updated["snapshot"]))["ok"]["usage"]["requests"],
+        1
+    );
+    assert_eq!(app.task(change)["error"], "ERR_CONSOLE_STALE");
+    for _ in 0..2 {
+        assert_eq!(
+            app.task(json!({"op":"console.unsubscribe","subscription":token}))["ok"],
+            true
+        );
+    }
+    assert_eq!(app.task(subscribe.clone())["error"], "ERR_CONSOLE_STALE");
+    let last = app.task(snap.clone())["ok"]["watch"].clone();
+    let old = json!({"op":"console.subscribe","anchor":last["anchor"],"after":last["head"]});
+    assert!(app.task(old.clone())["ok"].is_object());
+    app.close();
+    let mut reopened = Desktop::start(&profile);
+    reopened.bind(false);
+    assert_eq!(reopened.task(old)["error"], "ERR_CONSOLE_STALE");
+    assert_eq!(reopened.task(snap)["ok"]["rows"][0]["stage"], "reconcile");
+    assert_eq!(profile.journal(id.as_str().unwrap()).len(), 1);
+    reopened.close();
 }
 
 #[test]

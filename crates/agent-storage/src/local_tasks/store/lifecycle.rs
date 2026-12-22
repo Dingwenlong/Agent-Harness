@@ -4,6 +4,17 @@ use crate::local_tasks::Output;
 use record::parse;
 const LIMIT: i64 = 4;
 
+// Reuse the immutable CTSK 3 view's visibility predicate in point reads.
+// The persisted view materializes unresolved effects for every project.
+pub(super) fn status_query() -> (&'static str, &'static str) {
+    let view = LIFECYCLE
+        .split_once("CREATE VIEW project_status AS")
+        .unwrap()
+        .1;
+    let query = view.split_once(';').unwrap().0;
+    (query, query.split_once("WHERE ").unwrap().1)
+}
+
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Control {

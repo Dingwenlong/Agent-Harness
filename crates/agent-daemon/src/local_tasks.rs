@@ -353,6 +353,9 @@ impl Service {
     pub(crate) fn new(path: PathBuf) -> Self {
         Self { path, db: None }
     }
+    pub(crate) fn store(&self) -> Result<&Store> {
+        self.db.as_ref().ok_or("ERR_SCOPE_INVALID")
+    }
     pub(crate) fn binding(&self) -> Option<String> {
         self.db.as_ref().map(|s| s.owner().to_owned())
     }
@@ -361,7 +364,11 @@ impl Service {
             return Err(INVALID);
         }
         let command = serde_json::from_slice(input).map_err(|_| INVALID)?;
-        request(&mut self.db, &self.path, command)
+        let result = request(&mut self.db, &self.path, command);
+        if result.is_ok() {
+            store::events::notify();
+        }
+        result
     }
 }
 
