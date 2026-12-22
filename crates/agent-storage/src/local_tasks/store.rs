@@ -244,8 +244,12 @@ impl Store {
         if version == 7 {
             events::install(&reference)?;
         }
+        let mut approval_patch = None;
         if definition(&tx).map_err(db_error)? != definition(&reference).map_err(db_error)? {
-            return Err(DENIED);
+            if version != 7 {
+                return Err(DENIED);
+            }
+            approval_patch = Some(events::approval_patch(&tx, &reference)?);
         }
         let valid: bool = tx
             .query_row(
@@ -345,6 +349,12 @@ impl Store {
             }
         }
         events::check(&tx, owner)?;
+        if let Some(sql) = approval_patch {
+            tx.execute_batch(&sql).map_err(db_error)?;
+            if definition(&tx).map_err(db_error)? != definition(&reference).map_err(db_error)? {
+                return Err(DENIED);
+            }
+        }
         tx.commit().map_err(db_error)?;
         learn::recover(&mut db, owner)?;
         Ok(Self {

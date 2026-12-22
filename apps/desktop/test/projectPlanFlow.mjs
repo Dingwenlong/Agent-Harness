@@ -161,7 +161,7 @@ async function prepare() {
         const source=await readFile(path,"utf8")
         const entry="const daemon=startDaemon()"
         assert(source.includes(entry))
-        return {loader:"ts",contents:source.replace(entry,entry+';const tasks=daemon.tasks;daemon.tasks=(cmd)=>cmd.op.startsWith("agent.")&&app.control?app.control(cmd):tasks(cmd)')}
+        return {loader:"ts",contents:source.replace(entry,entry+';const tasks=daemon.tasks;daemon.tasks=(cmd,sub)=>cmd.op.startsWith("agent.")&&app.control?app.control(cmd):tasks(cmd,sub)')}
       })
       build.onLoad({filter:/[\\/]personal\.ts$/},async({path})=>{
         const source=await readFile(path,"utf8")
@@ -534,24 +534,30 @@ try{
     assert.deepEqual((await trace()).calls,[])
     assert.deepEqual((await trace()).prompts,[])
   })
-  await session(interrupted,async ctx=>{
+  await session({...interrupted,holdAt:1},async ctx=>{
     const {page,click,allow,trace,list}=ctx
     stopped=await openLoop(ctx,interrupted)
     const original=await list()
     await allow("允许本次执行")
     await click("授权并开始")
-    // Hold the second response until stop. The first local step must survive.
-    await until(async()=>(await trace()).feedback.length===2,"second decision")
-    const state=await progress(page,stopped)
-    assert.equal(state.stage,"planning")
-    assert.deepEqual(state.facts,[{action:"inspect",count:2,extra:1}])
+    // Hold at the first receipt until the real subscription and detail are installed.
+    await until(async()=>(await trace()).feedback.length===1,"first decision")
     await click("查看 Agent 控制台")
     const consolePage=page.locator(".agent-console")
     const active=consolePage.locator(".ac-row").filter({hasText:interrupted.goal})
     await active.getByText("等待模型回执",{exact:true}).waitFor()
     await consolePage.getByText(/实时更新/).waitFor()
     await active.click()
+    await consolePage.getByText("1 / 6",{exact:true}).waitFor()
+    const oldStep=await consolePage.locator(".ac-detail li").first().elementHandle()
+    await ctx.app.evaluate(({app})=>{app.scenario.holdAt=2})
+    await until(async()=>(await trace()).feedback.length===2,"second decision")
+    const state=await progress(page,stopped)
+    assert.equal(state.stage,"planning")
+    assert.deepEqual(state.facts,[{action:"inspect",count:2,extra:1}])
     await consolePage.getByText("2 / 6",{exact:true}).waitFor()
+    assert(await oldStep.evaluate(el=>el.isConnected),"incremental re-read unmounted the evidence")
+    await oldStep.dispose()
     assert.equal(await consolePage.locator(".ac-detail li").count(),3)
     assert(!((await consolePage.innerText()).includes(contents)))
     await click("关闭执行详情")

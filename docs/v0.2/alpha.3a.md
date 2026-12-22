@@ -4,12 +4,26 @@
 
 **交付范围为 C1b，待复核。** 主窗口继续使用原任务库。当前项目没有画布选择时，控制台可自动更新，任务详情按键核权，活动会话的执行清单共用事件源。已有后台许可的 Windows 进程可以交接观察权。控制台只提供查看与打开原任务，未增加批准、暂停、恢复或派发命令。
 
+## 冻结前 P1 复验
+
+本次 Windows x64 复验包为 `target/Centaurus-v0.2.0-alpha.3a-p1-win-x64.zip`。程序版本仍为 `0.2.0-alpha.3a`，任务库仍为 CTSK 7。
+
+- **工作线程和活动计划。** 每次增量读取都按项目逐个核对存活标记的对象身份。出现新执行者时，旧锚点返回 `ERR_CONSOLE_STALE`，由新快照接管。即使分组和计数未变、线程退出前没有写入回执，观察者也能发现退出，重新读取后显示「待核对」。
+- **审批期限。** 插入、删除审批或修改 `expires_at_ms` 均发出 `reset`，重取快照并重算最早期限。只变更审批状态时仍发出 `attention`。
+- **会话和控制台。** 会话收到失效通知后原位核对，保留清单折叠和执行记录展开状态。重读失败、失权或断线时清空。实时控制台在正常 120 秒期限前 10 秒，用原页游标重新核权并轮换引用。原页未变时保留页码和详情，已打开的标题和证据在新详情返回后一起替换。更早的审批期限、真实重置和心跳丢失仍立即使旧观察失效。
+
+**与首版的兼容范围。** 仅当整个库结构与 `4ac2bd4` 的预览版 CTSK 7 逐字匹配且主体和完整性校验通过，才在同一事务内替换两条旧审批触发器并复核结构。用首版 daemon 创建的隔离库实测，升级前后任务摘要、审计条数、快照指纹和事件水位一致。旧程序无法重新打开修订后的库，请使用独立复验目录。
+
+定向回归中，Rust release 的 `agent-storage`、`agent-daemon` 共 343 项通过，3 项按原配置忽略。桌面构建、两项构建核验及 `consoleEvents`、`daemon`、`agentConsole`、`conversation`、[多步计划](../../apps/desktop/test/projectPlanFlow.mjs) 5 个脚本通过。多步计划推进时，已有的详情步骤节点持续挂载。
+
+解压包内 125 个文件已逐一核对 SHA-256。在解压后的程序上运行[控制台回归](../../apps/desktop/test/agentConsole.mjs)并传入 `--check-renewal`，实测 110.049 秒完成一次自动续订。第二页、选中任务和原证据节点均保留，未提示「记录已变化」。[会话回归](../../apps/desktop/test/conversation.mjs)另核对了失效重读和失权清空。
+
 ## 复验入口与升级边界
 
 桌面和 daemon 均为 `0.2.0-alpha.3a`，协议为 `task_space_v1`，任务库为 CTSK 7。Windows x64 个人预览包未签名。解压后在包含 `Centaurus.exe` 的目录打开 PowerShell，首次复验建议使用独立资料目录。
 
 ```powershell
-.\Centaurus.exe --user-data-dir="$env:LOCALAPPDATA\Centaurus-Alpha3a-Review"
+.\Centaurus.exe --user-data-dir="$env:LOCALAPPDATA\Centaurus-Alpha3a-P1-Review"
 ```
 
 1. 在主窗口「新对话」发起本机清单或打开正在运行的计划。在「Agent 控制台」核对项目名和「实时更新」标记。打开详情看步骤，再从「打开原任务」回到原记录核对成果。
@@ -33,6 +47,8 @@
 **C2 留给 Alpha.3b。** CTSK 8 才引入 `dispatch_gates` 和 `dispatch_receipts`。按[双修订契约](agent-console-contract.md#4-操作契约)在一个事务校验任务和开关修订，仅推进 `gate_revision`，并通过变更序列和指纹失效。原计划的完成、验收、撤回修订语义不变。
 
 ## 验证范围
+
+以下工作区全量结果与性能样本来自 Alpha.3a 首版。P1 的定向复验结果见文首。
 
 - Rust release 工作区 444 项通过，3 项按默认配置跳过。另独立运行其中的千条压测。覆盖[升级、回滚、缺口、裁剪、批准自然到期和执行者退出](../../crates/agent-storage/src/local_tasks/store/tests/event_tests.rs)、[Studio 降级](../../crates/agent-storage/src/local_tasks/store/projections/tests.rs)、[真实管道、快照与订阅之间的提交、Studio 写锁和队列饱和](../../crates/agent-daemon/tests/desktop.rs)。
 - [Windows 驻留交接](../../crates/agent-daemon/src/desktop/handoff/tests.rs)使用真实本机管道和离线计划执行夹具。重新绑定后读取原计划、订阅、按键查看详情、取消订阅，并核对原任务结算。另测跨连接旧锚点拒绝。没有请求真实模型。
@@ -175,6 +191,15 @@ sample,open-to-layout,review-intent-to-layout
 </details>
 
 ## 可复现命令
+
+从仓库根目录对已解压的 P1 包重复真实续订和会话测试。控制台测试会等待约 110 秒。
+
+```powershell
+Set-Location apps/desktop
+$review = "../../target/desktop-v0.2.0-alpha.3a-p1/Centaurus.exe"
+node test/agentConsole.mjs $review --check-renewal
+node test/conversation.mjs $review
+```
 
 在仓库根目录使用匹配的 Windows Rust、Node 与已安装的桌面依赖。千条压测和桌面回归均创建临时资料。最后两行按默认的新打包目录运行，打包前须确保同名目录尚不存在。
 

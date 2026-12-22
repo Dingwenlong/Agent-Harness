@@ -90,7 +90,7 @@ async function boundary(){
 await boundary()
 const root=await mkdtemp(join(tmpdir(),"centaurus-console-"))
 const profile=join(root,"profile")
-const packed=process.argv[2]
+const packed=process.argv.slice(2).find(arg=>arg!=="--check-renewal")
 let app
 try{
   app=await _electron.launch({executablePath:packed?resolve(packed):createRequire(import.meta.url)("electron"),
@@ -238,6 +238,29 @@ try{
   await refreshInPlace(true)
   assert.match(await consolePage.locator(".ac-pages").innerText(),/51–51 \/ 51/)
   assert.match(await consolePage.locator(".ac-detail h2").innerText(),/三月/)
+  if(process.argv.includes("--check-renewal")){
+    // One real lease cycle. No artificial clock, focus event or manual
+    // refresh. Keep the actual evidence node, not just its parent panel.
+    await consolePage.getByText(/实时更新/).waitFor()
+    const retained=await consolePage.evaluateHandle(el=>({
+      rows:el.querySelector(".ac-rows"),proof:el.querySelector(".ac-proof code"),
+      status:el.querySelector(".ac-context [role=status]").textContent,start:performance.now(),
+    }))
+    await page.waitForFunction(s=>{
+      const current=document.querySelector(".ac-context [role=status]")?.textContent
+      return performance.now()-s.start>105000&&current?.includes("实时更新")&&current!==s.status
+    },retained,{timeout:135000})
+    const duration=await retained.evaluate(s=>{
+      if(!s.rows.isConnected||!s.proof.isConnected)return -1
+      return performance.now()-s.start
+    })
+    assert(duration>105000&&duration<120000,"renew before the old references expire")
+    await retained.dispose()
+    assert.match(await consolePage.locator(".ac-pages").innerText(),/51–51 \/ 51/)
+    assert.match(await consolePage.locator(".ac-detail h2").innerText(),/三月/)
+    assert(!((await consolePage.innerText()).includes("记录已变化")))
+    console.log("Same-page lease renewed with evidence intact in",Math.round(duration),"ms")
+  }
   // An actual revision change must invalidate the old binding and detail.
   const april=before.tasks.find(t=>t.goal.includes("四月"))
   await page.evaluate(async({space,id})=>{

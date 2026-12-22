@@ -87,7 +87,7 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
   const [query,setQuery]=useState("")
   const [position,select]=useState<number>()
   const selected=position===undefined?undefined:page?.rows[position]
-  const [detail,inspect]=useState<ConsoleDetail>()
+  const [inspection,inspect]=useState<{row:ConsoleRow;detail:ConsoleDetail}>()
   const [pending,wait]=useState<"page"|"detail"|"switch"|"idle">("page")
   const loading=pending!=="idle"
   const [error,fail]=useState<ConsoleError>()
@@ -157,7 +157,7 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
     if(!page||disconnected.current||loading)return
     const request=++seq.current
     const target={snapshot:page.snapshot,ref:page.rows[index].ref}
-    if(!navigate){select(index);inspect(undefined)}
+    if(!navigate&&index!==position){select(index);inspect(undefined)}
     wait("detail")
     try{
       const result=navigate?await api.openTask(target):await api.detail(target)
@@ -170,7 +170,7 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
       if("session" in result.ok){
         if(result.ok.space!==project.id){clear("denied");return}
         open?.(result.ok)
-      }else inspect(result.ok)
+      }else inspect({row:page.rows[index],detail:result.ok})
     }catch{if(request===seq.current)clear("unavailable")}
   }
   const received=React.useEffectEvent((snapshot:string,resetPage:boolean)=>{
@@ -184,12 +184,13 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
       return
     }
     if(pending==="page")return
-    // Re-read the selected row's evidence with its new short-lived reference.
-    inspect(undefined)
+    // Keep the last verified header and evidence together until the
+    // replacement detail is ready. A real reset still clears both above.
     void load(filter,page.current)
   })
   const recheck=React.useEffectEvent(()=>{
-    if(position!==undefined&&!detail&&!loading&&page?.rows[position])void read(position)
+    if(position!==undefined&&!loading&&page?.rows[position]&&
+       inspection?.row.ref!==page.rows[position].ref)void read(position)
   })
   useLayoutEffect(()=>{
     if(!page?.live)return
@@ -277,7 +278,7 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
         <button disabled={!page.next||loading} onClick={()=>void load(filter,page.next)}>下一页<ChevronRight size={15}/></button>
       </div>}
     </div>
-    {selected&&position!==undefined&&<Inspection key={position} row={selected} detail={detail} loading={loading} back={back}
+    {selected&&position!==undefined&&<Inspection key={position} row={inspection?.row??selected} detail={inspection?.detail} loading={loading} back={back}
       open={open?()=>void read(position,true):undefined}/>}
   </section>
 }

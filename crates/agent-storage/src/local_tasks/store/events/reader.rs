@@ -78,6 +78,17 @@ pub struct Change {
     pub(in crate::local_tasks::store) id: String,
 }
 
+impl Store {
+    pub(in crate::local_tasks::store) fn console_lifetimes(
+        &self,
+        space: &str,
+    ) -> Vec<Arc<AtomicBool>> {
+        let mut live = self.workers.lifetimes(space);
+        live.extend(self.active.as_ref().and_then(|run| run.lifetime(space)));
+        live
+    }
+}
+
 impl Watch {
     pub(in crate::local_tasks::store) fn new(
         store: &Store,
@@ -112,6 +123,16 @@ impl Watch {
             live,
             expires: Instant::now() + Duration::from_secs(120),
         })
+    }
+
+    // Exits invalidate the flags already held by this watch. A worker or
+    // plan acquired since the snapshot needs a new watch, even if its row
+    // stayed in the same group and the total number of owners is unchanged.
+    pub(in crate::local_tasks::store) fn tracks(&self, store: &Store) -> bool {
+        store
+            .console_lifetimes(&self.space)
+            .into_iter()
+            .all(|flag| self.live.iter().any(|prior| Arc::ptr_eq(prior, &flag)))
     }
 
     pub(in crate::local_tasks::store) fn seal(&self, filter: &console::Filter) -> String {

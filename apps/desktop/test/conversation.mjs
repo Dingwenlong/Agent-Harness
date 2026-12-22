@@ -262,9 +262,21 @@ try{
     await app.evaluate(({ipcMain,app},value)=>{
       ipcMain.removeHandler("project-execution")
       const gate=new Promise(resolve=>{app.releaseRecords=resolve})
+      const reread=new Promise(resolve=>{app.releaseReread=resolve})
+      let started
+      app.rereading=new Promise(resolve=>{started=resolve})
+      ipcMain.removeHandler("project-console-watch")
+      ipcMain.handle("project-console-watch",()=>true)
+      let reads=0
       ipcMain.handle("project-execution",async(_,request)=>{
-        if(request.records)await gate
-        return {...value,attempts:request.records?value.attempts:[]}
+        if(request.records){
+          const attempt=++reads
+          if(attempt===1)await gate
+          if(attempt===2){started(true);await reread}
+          if(attempt>2)throw Error("ERR_SCOPE_INVALID")
+          return {...value,stage:attempt===1?"running":"receipt",observation:"a".repeat(32)}
+        }
+        return {...value,attempts:[]}
       })
     },records)
     await click("执行记录")
@@ -273,6 +285,27 @@ try{
     assert.equal(await log.innerText(),"正在读取执行记录…")
     await app.evaluate(({app})=>app.releaseRecords())
     await log.getByText(/已使用授权/).waitFor()
+    const title=page.locator(".turn-page .exec-title")
+    const folded=await title.elementHandle()
+    assert.equal(await title.getAttribute("aria-expanded"),"false")
+    const invalidate=()=>app.evaluate(({BrowserWindow})=>
+      BrowserWindow.getAllWindows()[0].webContents.send("project-console-update","a".repeat(32),true))
+    await invalidate()
+    assert(await app.evaluate(({app})=>Promise.race([
+      app.rereading,new Promise(resolve=>setTimeout(()=>resolve(false),3000)),
+    ])),"expected a bound reread")
+    assert(await folded.evaluate(el=>el.isConnected),"checklist unmounted during reread")
+    assert.match(await log.innerText(),/已使用授权/)
+    await app.evaluate(({app})=>app.releaseReread())
+    await page.locator(".turn-page .exec-strip").getByText(/等待模型回执/).waitFor()
+    assert(await folded.evaluate(el=>el.isConnected))
+    await folded.dispose()
+    assert.equal(await title.getAttribute("aria-expanded"),"false")
+    await log.getByText(/已使用授权/).waitFor()
+    await invalidate()
+    await page.getByText("进度待核对 · 重新读取").waitFor()
+    assert.equal(await title.count(),0)
+    assert.equal(await log.count(),0)
   })
   await session(async({page,app,click,composer,allow,list,select})=>{
     await click("打开会话 · 整理清单；检查计划")

@@ -120,8 +120,7 @@ impl Store {
         watch: bool,
     ) -> Result<(Value, Option<events::Watch>)> {
         let owner = &self.owner;
-        let mut live = self.workers.lifetimes(space);
-        live.extend(self.active.as_ref().and_then(|r| r.lifetime(space)));
+        let live = self.console_lifetimes(space);
         let active = self.workers.live_keys();
         let db = self.db.unchecked_transaction().map_err(db_error)?;
         transition::authorize(&db, owner, space)?;

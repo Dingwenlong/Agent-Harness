@@ -93,10 +93,10 @@ export function TaskExecution({task,session,turn,history=false,pinned=false}:{ta
         }else if(["running","queued","receipt"].includes(result.stage))poll=setTimeout(read,850)
       }catch{if(reading===request)lost()}
     }
-    const updates=api.console.onUpdate((ref,invalid)=>{
-      if(ref!==observation)return
-      if(invalid)update(undefined)
-      void read()
+    const updates=api.console.onUpdate(ref=>{
+      // Keep local checklist state until the bound read succeeds or lost()
+      // clears it. An invalidation can come from another task in this project.
+      if(ref===observation)void read()
     })
     const off=api.console.onDisconnect(()=>{offline=true;lost()})
     window.addEventListener("focus",read)

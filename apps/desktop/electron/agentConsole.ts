@@ -132,7 +132,7 @@ export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDeta
           const token=page.snapshot
           if(reset)close()
           notify(token,reset)
-        })
+        },data.at)
       }
       page={space,filter,snapshot,seal:data.snapshot,offset,expires:incremental?.expires??performance.now()+120000,tasks,pages,live,native:data}
       return {snapshot,at,counts,offset,rows,current:link(offset),live:!!live,

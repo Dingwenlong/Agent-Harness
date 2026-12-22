@@ -23,10 +23,38 @@ pub fn wait(previous: u64, timeout: Duration) -> u64 {
         .0
 }
 
-// The identifiers come exclusively from this fixed, versioned list. No triggers
-// on either destination table: recursion is enabled on every writer.
 pub(super) fn install(db: &Connection) -> Result<()> {
     let mut ddl = include_str!("events.sql").to_owned();
+    ddl.push_str(&triggers(TriggerSet::All));
+    db.execute_batch(&ddl).map_err(db_error)?;
+    db.execute_batch("PRAGMA user_version=7;").map_err(db_error)
+}
+
+// The original Alpha.3a preview also used schema 7. Recognize only its
+// exact schema, by rebuilding both old edges on the in-memory reference.
+// Never execute SQL obtained from the profile.
+pub(super) fn approval_patch(db: &Connection, reference: &Connection) -> Result<String> {
+    reference
+        .execute_batch(&triggers(TriggerSet::PreviewEdges))
+        .map_err(db_error)?;
+    if definition(db).map_err(db_error)? != definition(reference).map_err(db_error)? {
+        return Err(DENIED);
+    }
+    let sql = triggers(TriggerSet::CurrentEdges);
+    reference.execute_batch(&sql).map_err(db_error)?;
+    Ok(sql)
+}
+
+enum TriggerSet {
+    All,
+    PreviewEdges,
+    CurrentEdges,
+}
+
+// The identifiers come exclusively from this fixed, versioned list. No triggers
+// on either destination table: recursion is enabled on every writer.
+fn triggers(set: TriggerSet) -> String {
+    let mut ddl = String::new();
     for table in [
         "tasks",
         "task_runs",
@@ -51,6 +79,12 @@ pub(super) fn install(db: &Connection) -> Result<()> {
         "feedback_events",
     ] {
         for op in ["INSERT", "UPDATE", "DELETE"] {
+            if !matches!(set, TriggerSet::All) {
+                if table != "approvals" || op == "UPDATE" {
+                    continue;
+                }
+                ddl.push_str(&format!("DROP TRIGGER console_approvals_{op};"));
+            }
             if op == "INSERT" && matches!(table, "spaces" | "submission_gates" | "task_writers") {
                 continue;
             }
@@ -103,7 +137,12 @@ pub(super) fn install(db: &Connection) -> Result<()> {
                     class = if table == "approvals" && op == "UPDATE" {
                         "CASE WHEN NEW.expires_at_ms<>OLD.expires_at_ms THEN 'reset' ELSE 'attention' END"
                     } else if table == "approvals" {
-                        "'attention'"
+                        // Deleting or replacing a permit changes the earliest
+                        // deadline even when no task revision changes.
+                        match set {
+                            TriggerSet::PreviewEdges => "'attention'",
+                            _ => "'reset'",
+                        }
                     } else {
                         "'progress'"
                     };
@@ -134,8 +173,13 @@ BEGIN
 END;"));
         }
     }
-    db.execute_batch(&ddl).map_err(db_error)?;
-    db.execute_batch("PRAGMA user_version=7;").map_err(db_error)
+    ddl
+}
+
+#[cfg(test)]
+pub(super) fn preview_edges(db: &Connection) {
+    db.execute_batch(&triggers(TriggerSet::PreviewEdges))
+        .unwrap();
 }
 
 pub(super) fn check(db: &Connection, owner: &str) -> Result<()> {

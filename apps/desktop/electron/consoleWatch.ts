@@ -6,7 +6,7 @@ export const stale=()=>Error("ERR_CONSOLE_STALE")
 
 // One owner, project, page and native connection. Never advance the applied
 // cursor to a re-read head until all intervening notifications have arrived.
-export function watchPage(send:Send,watermark:Watermark,update:(reset:boolean)=>void){
+export function watchPage(send:Send,watermark:Watermark,update:(reset:boolean)=>void,snapshotAt?:number){
   const {anchor,stream,epoch,deadline}=watermark
   let head=watermark.head,seen=BigInt(head)
   if(!counter(head)||!counter(epoch)||!Number.isSafeInteger(deadline)||
@@ -14,6 +14,8 @@ export function watchPage(send:Send,watermark:Watermark,update:(reset:boolean)=>
   let closed=false,subscription:string|undefined,starting:Promise<boolean>|undefined
   let timer:ReturnType<typeof setTimeout>|undefined
   let heartbeat:ReturnType<typeof setTimeout>|undefined
+  let renewal:ReturnType<typeof setTimeout>|undefined
+  let renewing=false
   let queued:ReturnType<typeof setTimeout>|undefined
   let resumed:(()=>void)|undefined
   function release(id:string){
@@ -22,7 +24,7 @@ export function watchPage(send:Send,watermark:Watermark,update:(reset:boolean)=>
   function close(){
     if(closed)return
     closed=true
-    clearTimeout(timer);clearTimeout(heartbeat);clearTimeout(queued)
+    clearTimeout(timer);clearTimeout(heartbeat);clearTimeout(queued);clearTimeout(renewal)
     if(subscription)release(subscription)
     resumed?.()
   }
@@ -38,9 +40,10 @@ export function watchPage(send:Send,watermark:Watermark,update:(reset:boolean)=>
     clearTimeout(heartbeat)
     heartbeat=setTimeout(reset,15000)
   }
+  const pending=()=>!closed&&(renewing||seen>BigInt(head))
   function signal(){
-    if(!closed&&!queued&&seen>BigInt(head)){
-      queued=setTimeout(()=>{queued=undefined;if(!closed&&seen>BigInt(head))update(false)},16)
+    if(!queued&&pending()){
+      queued=setTimeout(()=>{queued=undefined;if(pending())update(false)},16)
     }
   }
   function start(){
@@ -58,7 +61,19 @@ export function watchPage(send:Send,watermark:Watermark,update:(reset:boolean)=>
         if(closed){release(ack.subscription);return false}
         subscription=ack.subscription
         clearTimeout(timer)
-        timer=setTimeout(reset,Math.max(0,deadline-Date.now()))
+        const remaining=Math.max(0,deadline-Date.now())
+        timer=setTimeout(reset,remaining)
+        // A console page may renew its *same* cursor while the old grant
+        // still covers the 8 s read. An earlier approval deadline, a missed
+        // heartbeat or a daemon reset always invalidates the page outright.
+        if(snapshotAt!==undefined&&deadline===snapshotAt+120000&&remaining>10000){
+          renewal=setTimeout(()=>{
+            if(closed)return
+            if(deadline-Date.now()<=8000)return reset()
+            renewing=true
+            signal()
+          },remaining-10000)
+        }
         poke()
         return true
       }).catch(()=>{reset();return false})
@@ -80,5 +95,5 @@ export function watchPage(send:Send,watermark:Watermark,update:(reset:boolean)=>
     head=result.head
     return result
   }
-  return {anchor,check,start,close,changes,dirty:()=>!closed&&seen>BigInt(head)}
+  return {anchor,check,start,close,changes,dirty:()=>!closed&&!renewing&&seen>BigInt(head)}
 }

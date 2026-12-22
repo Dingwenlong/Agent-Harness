@@ -176,7 +176,7 @@ impl Store {
 
     pub fn console_changes(&self, anchor: &mut Anchor, after: i64) -> Result<Value> {
         let w = &anchor.watch;
-        if after != w.mark.head || self.owner != w.owner {
+        if after != w.mark.head || self.owner != w.owner || !w.tracks(self) {
             return Err(CHANGED);
         }
         let active = self.workers.live_keys();

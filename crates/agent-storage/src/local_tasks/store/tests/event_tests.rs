@@ -116,6 +116,74 @@ fn unit_changes_cross_wal_only_on_commit_and_keyed_results_match_the_full_read()
 }
 
 #[test]
+fn a_new_worker_requires_a_fresh_watch_even_while_the_group_stays_active() {
+    let path = Temp::new();
+    let mut store = Store::open(&path.0, OWNER, true).unwrap();
+    let (d, queued) = enqueue(&mut store, 1);
+    let (page, old) = store.console_watch(&d.space, all(), None).unwrap();
+    let mut old = old.unwrap();
+    let head = old.watch.mark.head;
+    assert_eq!(page["rows"][0]["stage"], "queued");
+    let (start, ready) = std::sync::mpsc::channel();
+    store.workers.ready = Some(ready);
+    store
+        .control_async(control(&queued, "advance", 508))
+        .unwrap();
+    let reader = Reader::open(&path.0).unwrap();
+    assert!(!reader.poll(&old.watch, head).unwrap().is_empty());
+    assert_eq!(
+        store.console_changes(&mut old, head),
+        Err("ERR_CONSOLE_STALE")
+    );
+    assert_eq!(old.watch.mark.head, head);
+    let (running, fresh) = store.console_watch(&d.space, all(), None).unwrap();
+    let mut fresh = fresh.unwrap();
+    let live_head = fresh.watch.mark.head;
+    assert_eq!(page["counts"], running["counts"]);
+    assert_eq!(running["rows"][0]["stage"], "running");
+    assert_eq!(
+        store.console_changes(&mut fresh, live_head).unwrap()["rows"],
+        json!([])
+    );
+    // Abandon the worker before it can write a receipt. Only the captured
+    // lifetime can invalidate this snapshot, since the WAL head won't move.
+    drop(start);
+    assert_eq!(store.workers.join(), Err(STALE));
+    assert_eq!(mark(&store.db, &d.space), fresh.watch.mark);
+    assert_eq!(
+        reader.poll(&fresh.watch, live_head).err(),
+        Some("ERR_CONSOLE_STALE")
+    );
+    assert_eq!(
+        store.console_watch(&d.space, all(), None).unwrap().0["rows"][0]["stage"],
+        "reconcile"
+    );
+}
+
+#[test]
+fn an_untracked_plan_invalidates_an_otherwise_current_page() {
+    let path = Temp::new();
+    let mut store = Store::open(&path.0, OWNER, true).unwrap();
+    let home = project_id(OWNER);
+    let saved = store.save_plan(copy(CHECKLIST)).unwrap();
+    let id = saved["id"].as_str().unwrap();
+    store.loop_source(&home, id).unwrap();
+    store.loop_start(&home, id, vec![]).unwrap();
+    // Isolate the in-memory ownership transition from the initial INSERT.
+    let plan = store.active.take().unwrap();
+    let mut old = store.console_watch(&home, all(), None).unwrap().1.unwrap();
+    let head = old.watch.mark.head;
+    store.active = Some(plan);
+    assert_eq!(
+        store.console_changes(&mut old, head),
+        Err("ERR_CONSOLE_STALE")
+    );
+    let mut fresh = store.console_watch(&home, all(), None).unwrap().1.unwrap();
+    assert_eq!(fresh.watch.mark.head, head);
+    assert!(store.console_changes(&mut fresh, head).is_ok());
+}
+
+#[test]
 fn a_live_worker_is_observed_only_until_its_owning_lease_exits() {
     let path = Temp::new();
     let mut store = Store::open(&path.0, OWNER, true).unwrap();
@@ -157,10 +225,53 @@ fn a_live_worker_is_observed_only_until_its_owning_lease_exits() {
 }
 
 #[test]
+fn only_the_exact_preview_approval_pair_can_be_upgraded_in_place() {
+    let path = Temp::new();
+    let mut store = Store::open(&path.0, OWNER, true).unwrap();
+    let (d, _) = enqueue(&mut store, 1);
+    let head = mark(&store.db, &d.space);
+    let current = definition(&store.db).unwrap();
+    events::preview_edges(&store.db);
+    let preview = definition(&store.db).unwrap();
+    assert_ne!(current, preview);
+    drop(store);
+    assert!(Store::open(&path.0, OTHER, false).is_err());
+    assert_eq!(
+        definition(&Connection::open(&path.0).unwrap()).unwrap(),
+        preview
+    );
+    let upgraded = Store::open(&path.0, OWNER, false).unwrap();
+    assert_eq!(definition(&upgraded.db).unwrap(), current);
+    assert_eq!(mark(&upgraded.db, &d.space), head);
+    assert_eq!(
+        upgraded.console_watch(&d.space, all(), None).unwrap().0["counts"]["active"],
+        1
+    );
+    events::preview_edges(&upgraded.db);
+    upgraded
+        .db
+        .execute_batch("DROP TRIGGER console_approvals_INSERT")
+        .unwrap();
+    let malformed = definition(&upgraded.db).unwrap();
+    drop(upgraded);
+    assert!(Store::open(&path.0, OWNER, false).is_err());
+    assert_eq!(
+        definition(&Connection::open(&path.0).unwrap()).unwrap(),
+        malformed
+    );
+}
+
+#[test]
 fn approval_deadline_invalidates_the_page_without_a_write_or_an_event() {
     let path = Temp::new();
     let mut store = Store::open(&path.0, OWNER, true).unwrap();
     let (d, _) = enqueue(&mut store, 1);
+    let mut old = store
+        .console_watch(&d.space, all(), None)
+        .unwrap()
+        .1
+        .unwrap();
+    let base = old.watch.mark.clone();
     let tx = store.db.transaction().unwrap();
     tx.execute_batch("CREATE TEMP TABLE fixture AS SELECT * FROM approvals WHERE state='approved';
         DELETE FROM approvals WHERE state='approved';
@@ -171,6 +282,22 @@ fn approval_deadline_invalidates_the_page_without_a_write_or_an_event() {
         UPDATE approvals SET state='approved', decided_at_ms=2 WHERE state='pending';
         DROP TABLE fixture;").unwrap();
     tx.commit().unwrap();
+    let after = mark(&store.db, &d.space);
+    assert_eq!(after.epoch, base.epoch + 2);
+    let classes: String = store
+        .db
+        .query_row(
+            "SELECT group_concat(class,',' ORDER BY seq) FROM console_changes
+        WHERE owner_id=? AND space_id=? AND seq>?",
+            params![OWNER, d.space, base.head],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(classes, "reset,reset,attention");
+    assert_eq!(
+        store.console_changes(&mut old, base.head),
+        Err("ERR_CONSOLE_STALE")
+    );
     let (page, a) = store.console_watch(&d.space, all(), None).unwrap();
     let anchor = a.unwrap();
     let w = &anchor.watch;

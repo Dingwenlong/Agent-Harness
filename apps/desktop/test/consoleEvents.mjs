@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import {build} from "esbuild"
 import {PassThrough} from "node:stream"
 import {randomUUID} from "node:crypto"
+import {mock} from "node:test"
 
 async function load(entry){
   const result=await build({entryPoints:["electron/"+entry+".ts"],bundle:true,write:false,format:"esm",platform:"node"})
@@ -79,4 +80,64 @@ emit("changed",String(BigInt(after)+3n))
 lease.close()
 assert.deepEqual(signals,[false,true])
 assert.deepEqual(commands,["console.subscribe","console.changes","console.unsubscribe"])
-console.log("Bounded split frames, synchronous registration, sequence checks, resets and unsubscription passed")
+// Advance the 120 s clock without sleeping. Keep heartbeats healthy, then
+// race renewal against a queued change. Only the full snapshot can renew.
+const {consoleReader}=await load("agentConsole")
+mock.timers.enable({apis:["Date","setTimeout"],now:1000000})
+try{
+  let sub,ttl=120000
+  const requests=[],notices=[]
+  const reader=consoleReader(async (request,listener)=>{
+    requests.push(request)
+    if(request.op==="console.unsubscribe")return true
+    if(request.op==="console.subscribe"){
+      sub=listener
+      return {...ack,subscription:randomUUID()}
+    }
+    assert.equal(request.op,"console.snapshot")
+    return {snapshot:"e".repeat(64),at:Date.now(),rows:[{id:"d".repeat(32),group:"active"}],
+      counts:{all:51},offset:request.cursor?.offset??0,more:!request.cursor,
+      watch:{anchor:randomUUID(),head:after,stream,epoch,deadline:Date.now()+ttl}}
+  },async()=>assert.fail(),()=>true,(token,reset)=>notices.push([token,reset]))
+  const loadPage=async cursor=>{
+    const {ok}=await reader.snapshot({space:"c".repeat(32),filter:{group:"all",mode:"all",query:""},cursor})
+    assert(await reader.watch(ok.snapshot))
+    return ok
+  }
+  const first=await loadPage(null)
+  const second=await loadPage(first.next)
+  for(let i=0;i<10;i++){
+    mock.timers.tick(10000)
+    sub.receive("heartbeat")
+  }
+  mock.timers.tick(9999)
+  assert.deepEqual(notices,[])
+  sub.receive("changed",String(BigInt(after)+1n))
+  mock.timers.tick(20)
+  assert.deepEqual(notices,[[second.snapshot,false]])
+  const old=sub
+  const fresh=await loadPage(second.current)
+  assert.equal(fresh.offset,50)
+  assert.notEqual(fresh.snapshot,second.snapshot)
+  assert.notEqual(fresh.rows[0].ref,second.rows[0].ref)
+  assert.equal(requests.filter(r=>r.op==="console.snapshot").length,3)
+  old.receive("reset")
+  assert.equal(notices.length,1)
+  sub.receive("reset")
+  assert.deepEqual(notices.at(-1),[fresh.snapshot,true])
+  assert.deepEqual(await reader.detail({snapshot:fresh.snapshot,ref:fresh.rows[0].ref}),{error:"changed"})
+
+  // An earlier authorization deadline and a failed heartbeat are hard resets.
+  ttl=12000
+  const limited=await loadPage(null)
+  mock.timers.tick(ttl)
+  assert.deepEqual(notices.at(-1),[limited.snapshot,true])
+  ttl=120000
+  const stalled=await loadPage(null)
+  mock.timers.tick(15000)
+  assert.deepEqual(notices.at(-1),[stalled.snapshot,true])
+  reader.close()
+  mock.timers.tick(120000)
+  assert.equal(notices.length,4)
+}finally{mock.timers.reset()}
+console.log("Bounded frames, sequence checks, same-page renewal, authorization expiry and resets passed")
