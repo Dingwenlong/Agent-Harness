@@ -42,12 +42,31 @@ struct Offline {
     started: mpsc::Sender<()>,
     round: usize,
     hold_receipt: bool,
+    controlled: bool,
+}
+
+fn decision(active: &Value, mut gate: Value, hold: bool) -> Value {
+    assert_eq!(gate["action"], if hold { "hold" } else { "release" });
+    gate.as_object_mut().unwrap().remove("action");
+    gate["space_id"] = active["space"].clone();
+    gate["task_id"] = active["id"].clone();
+    gate["operation_id"] = json!(&unique().unwrap()[..32]);
+    json!({"op":if hold {"dispatch.hold"}else{"dispatch.release"},"input":gate})
 }
 impl Host for Offline {
     fn live(&self) -> bool {
         true
     }
-    fn local(&mut self, op: Value) -> Result<Value> {
+    fn before_send(&mut self) -> Result<()> {
+        if self.controlled {
+            self.core.call(json!({"op":"loop.mark","space":self.active["space"],"id":self.active["id"],"stage":"sending"}))?;
+        }
+        Ok(())
+    }
+    fn local(&mut self, mut op: Value) -> Result<Value> {
+        if self.controlled && op["op"] == "loop.start" {
+            op["controlled"] = json!(true);
+        }
         let source = op["op"] == "loop.source";
         let settled = op["op"] == "loop.mark" && op["stage"] == "completed" && op["step"] == 1;
         let mut result = self.core.call(op)?;
@@ -72,8 +91,14 @@ impl Host for Offline {
             "text.loop_step" => {
                 self.round += 1;
                 if self.round == 1 {
-                    let hold = json!({"op":"agent.hold","space":self.active["space"],"id":self.active["id"],"paused":true});
-                    assert_eq!(self.core.control.command(&hold.to_string())?, true);
+                    if self.controlled {
+                        let view=self.core.call(json!({"op":"dispatch.inspect","space":self.active["space"],"id":self.active["id"]}))?;
+                        let hold = decision(&self.active, view["dispatch"].clone(), true);
+                        assert_eq!(self.core.call(hold)?["decided"], 2);
+                    } else {
+                        let hold = json!({"op":"agent.hold","space":self.active["space"],"id":self.active["id"],"paused":true});
+                        assert_eq!(self.core.control.command(&hold.to_string())?, true);
+                    }
                     if self.hold_receipt {
                         self.started.send(()).unwrap();
                     }
@@ -103,7 +128,7 @@ fn send(stream: &mut BufReader<File>, lane: &str, cmd: Value) -> Value {
     frame["payload"].clone()
 }
 fn controller(root: &Path, mode: &str) {
-    let stop = mode != "resume";
+    let stop = !matches!(mode, "resume" | "dispatch");
     let mut hello = Vec::new();
     assert!(introduce(root, std::process::id(), &mut hello)
         .unwrap()
@@ -170,10 +195,27 @@ fn controller(root: &Path, mode: &str) {
         true
     );
     let progress = json!({"op":"agent.progress","space":space,"id":id});
-    assert_eq!(
-        command(&mut stream, progress.clone())["ok"]["stage"],
-        "paused"
-    );
+    if mode.starts_with("dispatch") {
+        assert!(bound["ok"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("agent_dispatch_gate_v1")));
+        let stage = if stop { "pausing" } else { "paused" };
+        assert_eq!(snapshot["ok"]["rows"][0]["stage"], stage);
+        assert_eq!(inspect["ok"]["dispatch"]["action"], "release");
+        assert_eq!(
+            command(
+                &mut stream,
+                json!({"op":"agent.hold","space":space,"id":id,"paused":false})
+            )["error"],
+            "ERR_POLICY_DENIED"
+        );
+    } else {
+        assert_eq!(
+            command(&mut stream, progress.clone())["ok"]["stage"],
+            "paused"
+        );
+    }
     assert!(command(
         &mut stream,
         json!({"op":"loop.start","space":space,"id":id,"sources":[]})
@@ -186,13 +228,19 @@ fn controller(root: &Path, mode: &str) {
         )["ok"],
         false
     );
-    let action = if stop {
-        json!({"op":"agent.stop","space":space,"id":id})
+    if mode == "dispatch" {
+        let release = decision(active, inspect["ok"]["dispatch"].clone(), false);
+        assert_eq!(command(&mut stream, release.clone())["ok"]["decided"], 3);
+        assert_eq!(command(&mut stream, release)["ok"]["decided"], 3);
     } else {
-        json!({"op":"agent.hold","space":space,"id":id,"paused":false})
-    };
-    assert_eq!(command(&mut stream, action.clone())["ok"], true);
-    assert_eq!(command(&mut stream, action)["ok"], false);
+        let action = if stop {
+            json!({"op":"agent.stop","space":space,"id":id})
+        } else {
+            json!({"op":"agent.hold","space":space,"id":id,"paused":false})
+        };
+        assert_eq!(command(&mut stream, action.clone())["ok"], true);
+        assert_eq!(command(&mut stream, action)["ok"], false);
+    }
     let until = Instant::now() + LIMIT;
     while !command(&mut stream, progress.clone())["ok"].is_null() {
         assert!(Instant::now() < until);
@@ -208,7 +256,7 @@ fn controller(root: &Path, mode: &str) {
         // The plan's receipt records the user's cancellation separately.
         assert_eq!(
             task["state"],
-            if mode == "pending" {
+            if mode.ends_with("pending") {
                 "needs_review"
             } else {
                 "cancelled"
@@ -240,8 +288,14 @@ fn authorized_loop_survives_eof_and_reattaches_without_replaying() {
         controller(root, &std::env::var("CENT_TEST_STOP").unwrap());
         return;
     }
-    for mode in ["resume", "pending", "settled"] {
-        let stop = mode != "resume";
+    for mode in [
+        "resume",
+        "pending",
+        "settled",
+        "dispatch",
+        "dispatch-pending",
+    ] {
+        let stop = !matches!(mode, "resume" | "dispatch");
         let profile = Profile::new();
         let root = &profile.0;
         let _lock = exclusive(root).unwrap();
@@ -264,7 +318,8 @@ fn authorized_loop_survives_eof_and_reattaches_without_replaying() {
             started,
             detached,
             round: 0,
-            hold_receipt: mode == "pending",
+            hold_receipt: mode.ends_with("pending"),
+            controlled: mode.starts_with("dispatch"),
         };
         let worker = thread::spawn(move || {
             let control = offline.core.control.clone();

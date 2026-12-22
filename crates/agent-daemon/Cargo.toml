@@ -1,6 +1,6 @@
 [package]
 name = "agent-daemon"
-version = "0.2.0-alpha.3a"
+version = "0.2.0-alpha.3b"
 edition.workspace = true
 publish.workspace = true
 

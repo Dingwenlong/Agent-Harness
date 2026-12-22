@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+const HELD: &str = "ERR_DISPATCH_HELD";
 const INVALID: &str = "ERR_LOOP_INVALID";
 const MODEL: &str = "ERR_LOOP_MODEL";
 const STOPPED: &str = "ERR_LOOP_STOPPED";
@@ -30,6 +31,9 @@ pub trait Host {
     fn rpc(&mut self, method: &str, params: Value) -> Result<Value>;
     fn local(&mut self, command: Value) -> Result<Value>;
     fn live(&self) -> bool;
+    fn before_send(&mut self) -> Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -86,6 +90,7 @@ impl Request {
     fn finish(&self, host: &mut impl Host) -> Result<Value> {
         let task = match self.local(host, json!({"op":"loop.step","action":"finish"})) {
             Ok(mut reply) => reply.get_mut("task").ok_or(INVALID)?.take(),
+            Err(HELD) => return Err(HELD),
             // Only a read may reconcile an uncertain commit. Never repeat a
             // finish, or issue a stop that could overwrite its receipt.
             Err(original) => self
@@ -442,11 +447,32 @@ impl Run<'_> {
             allow(host.live() && !self.ctrl.stopped()?),
         ])
     }
+    // Only this pre-claim denial guarantees nothing was sent or consumed.
+    // Preserve the same menu, approval, guard and decision across a hold.
+    fn dispatch<H: Host, T>(
+        &self,
+        host: &mut H,
+        mut claim: impl FnMut(&mut H) -> Result<T>,
+    ) -> Result<T> {
+        loop {
+            self.check(host)?;
+            match claim(host) {
+                Err(HELD) => thread::sleep(Duration::from_millis(100)),
+                result => return result,
+            }
+        }
+    }
+
     fn decide(&self, host: &mut impl Host, menu: &Menu, guard: &mut StepGuard) -> Result<Decision> {
         let step = guard.begin(self.rules(host)?)? as usize;
-        self.request.mark(host, "request", Some(step))?;
+        self.dispatch(host, |h| self.request.mark(h, "request", Some(step)))?;
         // A hold, revocation or timeout can arrive after the reservation.
         if let Err(e) = self.gate(host, "planning", Some(menu), None) {
+            let _ = self.request.mark(host, "failed", Some(step));
+            return Err(e);
+        }
+        if let Err(e) = self.dispatch(host, |h| h.before_send()) {
+            // This reservation has provably not crossed the transport.
             let _ = self.request.mark(host, "failed", Some(step));
             return Err(e);
         }
@@ -521,9 +547,19 @@ impl Run<'_> {
                     if menu.facts.last().map(|f| f.action) != Some(Action::Verify) {
                         return Err(INVALID);
                     }
-                    self.gate(host, "saving", Some(&menu), None)?;
-                    self.saving = true;
-                    return req.finish(host);
+                    loop {
+                        self.gate(host, "saving", Some(&menu), None)?;
+                        let result = req.finish(host);
+                        if !matches!(result, Err(HELD)) {
+                            // A possible commit cannot be cancelled or repeated.
+                            self.saving = true;
+                            return result;
+                        }
+                        // A hold won before the write began. Stop is still safe
+                        // until the next attempt enters the saving section.
+                        self.gate(host, "executing", Some(&menu), None)?;
+                        thread::sleep(Duration::from_millis(100));
+                    }
                 }
                 _ => {
                     self.gate(host, "executing", Some(&menu), Some(action))?;
@@ -531,7 +567,9 @@ impl Run<'_> {
                         Some(index) => json!(format!("measure:{index}")),
                         None => json!(action),
                     };
-                    let next = req.local(host, json!({"op":"loop.step","action":command}))?;
+                    let next = self.dispatch(host, |h| {
+                        req.local(h, json!({"op":"loop.step","action":command}))
+                    })?;
                     menu = Menu::project(next, &menu.facts, Some(decision), &req.sources)?;
                 }
             }
@@ -672,6 +710,25 @@ mod tests {
             }
             self.ctrl.command(&command.to_string()).unwrap()
         }
+        fn controlled(&self) -> bool {
+            matches!(self.mode, "controlled" | "stop before save")
+        }
+        fn toggle(&self, hold: bool) {
+            let space = self.request["space"].as_str().unwrap();
+            let id = self.request["id"].as_str().unwrap();
+            let mut c = self.db.dispatch_inspect(space, id).unwrap()["dispatch"].clone();
+            assert_eq!(c["action"], if hold { "hold" } else { "release" });
+            c.as_object_mut().unwrap().remove("action");
+            c["space_id"] = json!(space);
+            c["task_id"] = json!(id);
+            c["operation_id"] = json!(format!(
+                "{:032x}",
+                c["expected_gate_revision"].as_u64().unwrap()
+            ));
+            self.db
+                .dispatch(hold, serde_json::from_value(c).unwrap(), false)
+                .unwrap();
+        }
         fn detail(&self) -> Value {
             self.db
                 .detail(
@@ -685,12 +742,35 @@ mod tests {
         fn live(&self) -> bool {
             true
         }
+        fn before_send(&mut self) -> Result<()> {
+            if !self.controlled() {
+                return Ok(());
+            }
+            let space = self.request["space"].as_str().unwrap();
+            let id = self.request["id"].as_str().unwrap();
+            let first = !self.local.iter().any(|s| s == "sending");
+            self.local.push("sending".into());
+            if first {
+                self.toggle(true);
+                let result = self.db.mark_loop(space, id, "sending", None);
+                assert_eq!(result, Err(HELD));
+                self.toggle(false);
+                return Err(HELD);
+            }
+            self.db.mark_loop(space, id, "sending", None).map(|_| ())
+        }
         fn local(&mut self, op: Value) -> Result<Value> {
             let space = self.request["space"].as_str().unwrap();
             let id = self.request["id"].as_str().unwrap();
             assert_eq!(op["space"], space);
             if op["op"] == "plan.permission" {
                 assert_eq!(op["session"], self.request["session"]);
+                if self.mode == "stop before save"
+                    && self.local.last().is_some_and(|s| s == "finish")
+                    && self.command("agent.progress", None)["stage"] == "executing"
+                {
+                    assert_eq!(self.command("agent.stop", None), true);
+                }
                 if self.mode == "revoke" && self.local.last().is_some_and(|s| s == "request") {
                     return Ok(json!("f".repeat(64)));
                 }
@@ -703,8 +783,23 @@ mod tests {
                 .as_str()
                 .or(op["stage"].as_str())
                 .unwrap_or(op["op"].as_str().unwrap());
+            // Close exactly once at each pre-claim boundary. Let the actual
+            // store reject the attempt, then re-open before the kernel retries.
+            let controlled = self.controlled();
+            let block = controlled
+                && matches!(action, "request" | "inspect" | "finish")
+                && !self.local.iter().any(|s| s == action);
+            if self.mode == "stop before save" && action == "finish" {
+                assert!(block);
+            }
+            if block {
+                self.toggle(true);
+            }
             self.local.push(action.to_owned());
-            match op["op"].as_str().unwrap() {
+            if action == "finish" {
+                assert_eq!(self.command("agent.stop", None), false);
+            }
+            let result = (|| match op["op"].as_str().unwrap() {
                 "loop.source" => {
                     let mut source = self.db.loop_source(space, id)?;
                     source["session"] = self.request["session"].clone();
@@ -713,17 +808,15 @@ mod tests {
                     }
                     Ok(source)
                 }
-                "loop.start" => self.db.loop_start(
+                "loop.start" => self.db.start_loop(
                     space,
                     id,
                     serde_json::from_value(op["sources"].clone()).unwrap(),
+                    controlled,
                 ),
                 "loop.mark" => self.db.mark_loop(space, id, action, op["step"].as_i64()),
                 "task.detail" => self.db.detail(space, id),
                 "loop.step" => {
-                    if action == "finish" {
-                        assert_eq!(self.command("agent.stop", None), false);
-                    }
                     let mut next = self
                         .db
                         .loop_step(space, id, action, op["reason"].as_str())?;
@@ -750,7 +843,14 @@ mod tests {
                     Ok(next)
                 }
                 _ => panic!("unexpected local operation"),
+            })();
+            if block {
+                assert_eq!(result, Err(HELD));
+                if self.mode != "stop before save" || action != "finish" {
+                    self.toggle(false);
+                }
             }
+            result
         }
         fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
             self.rpc.push(method.to_owned());
@@ -773,7 +873,14 @@ mod tests {
                     }
                 }
                 "text.loop_step" => {
-                    assert_eq!(self.local.last().unwrap(), "request");
+                    assert_eq!(
+                        self.local.last().unwrap(),
+                        if self.controlled() {
+                            "sending"
+                        } else {
+                            "request"
+                        }
+                    );
                     assert_eq!(params["facts"].as_array().unwrap().len(), self.turns);
                     self.turns += 1;
                     assert_eq!(self.command("agent.progress", None)["stage"], "planning");
@@ -845,6 +952,28 @@ mod tests {
         assert_eq!(f.run(), Err(INVALID));
         assert_eq!(f.turns, 4);
         assert!(!f.local.iter().any(|action| action == "verify"));
+    }
+
+    #[test]
+    fn dispatch_waits_do_not_repeat_a_decision_or_block_stop_before_delivery() {
+        for mode in ["controlled", "stop before save"] {
+            let mut f = Fixture::new(mode);
+            let result = f.run().unwrap();
+            assert_eq!(f.turns, 6);
+            assert_eq!(f.rpc.iter().filter(|s| *s == "text.loop_open").count(), 1);
+            assert_eq!(f.local.iter().filter(|s| *s == "completed").count(), 6);
+            for (stage, n) in [("request", 7), ("sending", 7), ("inspect", 2)] {
+                assert_eq!(f.local.iter().filter(|s| *s == stage).count(), n);
+            }
+            if mode == "controlled" {
+                assert_eq!(f.local.iter().filter(|s| *s == "finish").count(), 2);
+                assert_eq!(result, f.detail());
+                assert_eq!(result["outcome"], "pending");
+            } else {
+                assert!(result.is_null());
+                assert_eq!(f.detail()["state"], "cancelled");
+            }
+        }
     }
 
     #[test]

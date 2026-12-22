@@ -15,7 +15,7 @@ fn claim(
     n: usize,
     input: &str,
 ) -> Result<()> {
-    let tx = workers::gate(db, key, stop)?;
+    let tx = workers::claim(db, key, stop)?;
     transition::enabled(&tx, owner, &d.space)?;
     record::authorize(&tx, owner, d, None)?;
     outcomes::validate(&tx, owner, d)?;

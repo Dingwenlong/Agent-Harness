@@ -3,6 +3,7 @@ import {Activity,ArrowLeft,ArrowUpRight,CheckCircle2,ChevronLeft,ChevronRight,Ci
 import type {ConsoleDetail,ConsoleError,ConsoleFilter,ConsolePage,ConsoleRow,ConsoleStep} from "../agentConsole"
 import {outcomes,stages,stateText} from "../agentConsole"
 import type {Project,TaskDetail} from "../projectTasks"
+import {DispatchButton} from "./dispatch"
 import "./agentConsole.css"
 
 const api=window.harness.projects.console
@@ -10,7 +11,7 @@ const groups={all:"全部",active:"进行中",attention:"需关注",acceptance:"
 const messages:Record<ConsoleRow["stage"],string>={
   receipt:"模型请求已发出，等待原请求的回执。",running:"已记录执行开始，刷新可核对后续步骤。",queued:"任务已入队，尚未开始执行。",
   approval:"原授权已过期或需要重新确认。请在原任务核对授权范围。",editing:"目标正在编辑，下一步暂缓执行。",
-  paused:"多步计划暂停期间，原授权时限仍在计算。",reconcile:"执行方或动作回执暂时无法确认。请核对原任务，避免重复提交。",
+  pausing:"已停止派发新步骤，正在等待本次执行回执。",paused:"已暂停派发，原授权时限仍在计算。",reconcile:"执行方或动作回执暂时无法确认。请核对原任务，避免重复提交。",
   failed:"执行未完成。请查看失败步骤和剩余尝试次数。",blocked:"任务已受阻，请打开原任务核对原因。",
   invalidated:"上游成果已撤回或引用失效，暂时无法沿用。",acceptance:"成果已生成，请在原任务中核对并决定是否收下。",ended:"任务已结束。",
 }
@@ -35,8 +36,9 @@ function Step({step}:{step:ConsoleStep}){
   </li>
 }
 
-function Inspection({row,detail,back,open,loading}:{
-  row:ConsoleRow;detail?:ConsoleDetail;back:()=>void;open?:()=>void;loading:boolean
+function Inspection({row,detail,back,open,loading,recheck,confirming}:{
+  confirming:React.RefObject<boolean>
+  row:ConsoleRow;detail?:ConsoleDetail;recheck:()=>void;back:()=>void;open?:()=>void;loading:boolean
 }){
   const usage=detail?.usage
   const close=useRef<HTMLButtonElement>(null)
@@ -50,6 +52,7 @@ function Inspection({row,detail,back,open,loading}:{
     <div className="ac-note" data-group={row.group}>
       <b>{label(row)}</b>
       <p>{status(row)}</p>
+      {detail?.dispatch&&<DispatchButton key={detail.dispatch.token} action={detail.dispatch} disabled={loading} confirming={confirming} recheck={recheck}/>}
     </div>
     {detail&&usage?<React.Fragment>
       <h3>执行过程</h3>
@@ -97,6 +100,7 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
   const blocked=offline||pending==="switch"
   const seq=useRef(0)
   const disconnected=useRef(false)
+  const confirming=useRef(false)
   const origin=useRef<HTMLButtonElement|null>(null)
   const reset=()=>{
     seq.current++
@@ -193,7 +197,7 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
        inspection?.row.ref!==page.rows[position].ref)void read(position)
   })
   useLayoutEffect(()=>{
-    if(!page?.live)return
+    if(!page?.live){if(page)recheck();return}
     let active=true
     void api.watch(page.snapshot).then(ok=>{
       if(!active)return
@@ -202,7 +206,7 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
     }).catch(()=>{if(active)clear("unavailable")})
     return ()=>{active=false}
   },[page])
-  const focus=React.useEffectEvent(()=>{if(!loading)void refresh()})
+  const focus=React.useEffectEvent(()=>{if(!loading&&!confirming.current)void refresh()})
   useLayoutEffect(()=>{
     disconnected.current=false
     const updates=api.onUpdate(received)
@@ -226,7 +230,7 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
       <div className="ac-head">
         <div className="ac-tools">
           {close&&<button className="outline" onClick={close}><ArrowLeft size={15}/>返回执行</button>}
-          <h1>Agent 控制台</h1><span className="ac-readonly">只读</span><span className="grow"/>
+          <h1>Agent 控制台</h1><span className="grow"/>
           <button className="outline" disabled={loading||offline} onClick={()=>void refresh()}><RefreshCw size={15}/>刷新</button>
         </div>
         <div className="ac-tools ac-context">
@@ -278,7 +282,10 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
         <button disabled={!page.next||loading} onClick={()=>void load(filter,page.next)}>下一页<ChevronRight size={15}/></button>
       </div>}
     </div>
-    {selected&&position!==undefined&&<Inspection key={position} row={inspection?.row??selected} detail={inspection?.detail} loading={loading} back={back}
+    {selected&&position!==undefined&&<Inspection key={position} confirming={confirming} row={inspection?.row??selected} detail={inspection?.detail} loading={loading} back={back} recheck={()=>{
+        if(!page?.live)void refresh()
+        else if(page?.rows[position])void read(position)
+      }}
       open={open?()=>void read(position,true):undefined}/>}
   </section>
 }

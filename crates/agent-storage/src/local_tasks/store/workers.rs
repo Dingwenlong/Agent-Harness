@@ -55,6 +55,7 @@ impl Pool {
             PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF;",
             )
             .map_err(db_error)?;
+        dispatch::writer(&worker)?;
         #[cfg(test)]
         if let Some(setup) = self.setup.take() {
             setup(&worker)
@@ -168,7 +169,27 @@ impl Pool {
     }
 }
 
-// Pause at the next unit or output boundary, never sleep with a write lock.
+// Only *new* units wait on a dispatch hold. Keep the original edit/cancel
+// boundary for both claims and settlement. Drop the transaction before waiting.
+pub(super) fn claim<'a>(
+    db: &'a Connection,
+    key: &str,
+    stop: &AtomicBool,
+) -> Result<rusqlite::Transaction<'a>> {
+    let mut stamp = 0;
+    loop {
+        let tx = gate(db, key, stop)?;
+        match dispatch::ready(&tx, key) {
+            Ok(()) => return Ok(tx),
+            Err(dispatch::HELD) => {
+                drop(tx);
+                stamp = events::wait(stamp, Duration::from_millis(250));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 // A cancelled or superseded worker cannot publish even a late model reply.
 pub(super) fn gate<'a>(
     db: &'a Connection,

@@ -36,8 +36,10 @@ SELECT p.summary,
        coalesce(l.done,m.done,0),l.total,coalesce(l.latest,m.step),
        coalesce(u.unit,m.tool_name),coalesce(u.state,m.state),
        json_array(t.evaluation_revision,r.execution_id,p.submit_hash,c.seal,x.proof,
-          l.done,l.total,l.latest,u.state,m.done,m.latest,m.state)
+          l.done,l.total,l.latest,u.state,m.done,m.latest,m.state,g.gate_revision),
+       g.held AS dispatch_held, EXISTS(SELECT 1 FROM task_units b WHERE b.execution_id=g.run_id AND b.state='running') AS dispatch_busy
 FROM project_status p JOIN tasks t USING(owner_id,space_id,task_id)
+LEFT JOIN dispatch_gates g ON g.owner_id=p.owner_id AND g.space_id=p.space_id AND g.task_id=p.task_id
 LEFT JOIN task_runs r ON r.owner_id=p.owner_id AND r.space_id=p.space_id AND r.task_id=p.task_id
     AND r.attempt=p.acceptance_revision
 LEFT JOIN projection_selections x ON x.owner_id=p.owner_id AND x.task_id=p.task_id

@@ -86,6 +86,7 @@ fn local(db: &mut Store, n: usize, accept: bool) -> String {
             action: "advance".into(),
             goal: None,
             hold: None,
+            gate_guard: None,
             candidate: None,
         })
         .unwrap();

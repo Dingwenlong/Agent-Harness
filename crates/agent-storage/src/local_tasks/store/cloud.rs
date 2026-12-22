@@ -151,11 +151,12 @@ fn check(db: &Connection, owner: &str) -> Result<()> {
     install(&reference)?;
     install_turns(&reference)?;
     events::install(&reference)?;
+    dispatch::install(&reference)?;
     if definition(db).map_err(db_error)? != definition(&reference).map_err(db_error)?
         || !db
             .query_row(
                 "SELECT (SELECT application_id FROM pragma_application_id)=0x4354534b
-          AND (SELECT user_version FROM pragma_user_version)=7
+          AND (SELECT user_version FROM pragma_user_version)=8
           AND (SELECT journal_mode FROM pragma_journal_mode)='wal'
           AND (SELECT foreign_keys FROM pragma_foreign_keys)=1
           AND (SELECT synchronous FROM pragma_synchronous)=2
@@ -170,7 +171,8 @@ fn check(db: &Connection, owner: &str) -> Result<()> {
     {
         return Err(DENIED);
     }
-    check_owners(db, owner, 7)?;
+    check_owners(db, owner, 8)?;
+    dispatch::check(db, owner)?;
     events::check(db, owner)?;
     home(db, owner)?;
     sessions::check_bindings(db, owner)
@@ -189,6 +191,7 @@ pub fn connection(path: &Path, owner: &str) -> Result<Connection> {
         PRAGMA recursive_triggers=ON; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY;",
     )
     .map_err(db_error)?;
+    dispatch::writer(&db)?;
     let tx = db.unchecked_transaction().map_err(db_error)?;
     check(&tx, owner)?;
     tx.commit().map_err(db_error)?;

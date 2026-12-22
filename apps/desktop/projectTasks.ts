@@ -74,7 +74,8 @@ export const projectTools = {
 export type ProjectTool = keyof typeof projectTools
 export type ToolFact = {action:ProjectTool; count:number; extra:number; index?:number}
 export type LoopProgress = {
-  stage:"authorizing"|"planning"|"executing"|"paused"|"saving"|"stopping"
+  dispatch?:import("./agentConsole").DispatchAction;controlled?:boolean
+  stage:"authorizing"|"planning"|"executing"|"pausing"|"paused"|"saving"|"stopping"
   facts:ToolFact[]; tool?:ProjectTool
 }
 export type ProjectState = {home:string; spaces:Project[]; tasks:TaskRow[]; plans:PlanRow[]}
@@ -100,6 +101,7 @@ export type PersonalMemory = {
 export type PersonalMemoryInput = {action:"read"} | ({action:"save"} & PersonalMemory)
 export type ProjectAPI = OutcomeAPI & import("./conversation").ConversationAPI & {
   console:import("./agentConsole").ConsoleAPI
+  dispatch:(token:string)=>Promise<boolean>
   personalMemory:(input:PersonalMemoryInput)=>Promise<PersonalMemory>
   learning:(request:{space:string;session:string;kind:"turn"|"memory"|"learn";input:object})=>Promise<any>
   profile:(request:ProfileRequest)=>Promise<Profile|null>

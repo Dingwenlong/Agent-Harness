@@ -102,6 +102,7 @@ fn advance(db: &mut Store, row: &Value) -> Result<Value> {
         action: "advance".into(),
         goal: None,
         hold: None,
+        gate_guard: None,
         candidate: None,
     })
 }

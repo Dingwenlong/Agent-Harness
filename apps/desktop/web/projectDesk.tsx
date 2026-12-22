@@ -61,6 +61,7 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
   source?:number;reuse:(target:ReuseTarget)=>Promise<void>
   task:TaskDetail;project:string;back:()=>void;review:(accept:boolean)=>void;save:()=>void;revise:(text:string,separate?:boolean)=>Promise<void>
 }){
+  const [stage,setStage]=useState<import("../conversation").Execution["stage"]>()
   const selected=useRef<HTMLDetailsElement>(null)
   const markdownable=task.mode==="work"&&(!task.filename||/\.md$/i.test(task.filename))
   const version=[task.space,task.id,task.revision,task.hash].join("/")
@@ -95,7 +96,7 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
         <time>{time(task.created)}</time>
       </div>
       <div className="project-state">
-        <TaskExecution key={task.space+task.id} task={task} session={task.session}/>
+        <TaskExecution key={task.space+task.id} onStage={setStage} task={task} session={task.session}/>
       </div>
       <div className={task.state==="completed"&&task.hash?"delivery-sheet":undefined}>
         {task.state==="completed"&&task.hash&&<div className="ct-result">
@@ -134,7 +135,7 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
         <button className="ct-minor" onClick={()=>learn("memory")}>告诉 AI 怎么改进</button>
         <button className="outline" onClick={()=>learn("learn")}>存为常用模板</button>
       </div>}
-      <TaskActions key={task.id} task={task} changed={changed} run={run} resume={resume}/>
+      <TaskActions key={task.id} stage={stage} task={task} changed={changed} run={run} resume={resume}/>
     </article>
     {proofOpen&&<aside className="ct-proof">
       <h2>验收依据</h2>

@@ -148,6 +148,29 @@ impl Tasks {
             op: String,
         }
         let Head { op } = serde_json::from_str(body).map_err(|_| "ERR_INVALID_REQUEST")?;
+        if matches!(
+            op.as_str(),
+            "agent.hold" | "dispatch.hold" | "dispatch.release"
+        ) && self
+            .inner
+            .lock()
+            .map_err(|_| CLOSED)?
+            .store()?
+            .controlled_plan()
+        {
+            if op == "agent.hold" {
+                return Err("ERR_POLICY_DENIED");
+            }
+            let body: Value = serde_json::from_str(body).map_err(|_| "ERR_INVALID_REQUEST")?;
+            let progress = self.control.command(
+                &json!({"op":"agent.progress","space":body["input"]["space_id"],
+                "id":body["input"]["task_id"]})
+                .to_string(),
+            )?;
+            if progress["stage"] == "stopping" {
+                return Err("ERR_APPROVAL_STALE");
+            }
+        }
         if op.starts_with("agent.") {
             return self.control.command(body);
         }
@@ -327,6 +350,7 @@ fn connection(
                 if v["capability"] == "task_space_v1" {
                     if let Some(caps) = v["capabilities"].as_array_mut() {
                         caps.push(json!("agent_console_events_v1"));
+                        caps.push(json!("agent_dispatch_gate_v1"));
                     }
                 }
             }

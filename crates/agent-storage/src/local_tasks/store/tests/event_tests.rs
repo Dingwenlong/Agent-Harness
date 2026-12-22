@@ -9,7 +9,7 @@ fn mark(db: &Connection, space: &str) -> Head {
 }
 
 #[test]
-fn v6_upgrade_is_atomic_exact_and_does_not_install_dispatch_controls() {
+fn v6_upgrade_is_atomic_and_only_v8_installs_dispatch_controls() {
     let path = Temp::new();
     let mut db = Connection::open(&path.0).unwrap();
     db.execute_batch("PRAGMA foreign_keys=ON;PRAGMA recursive_triggers=ON;")
@@ -23,6 +23,10 @@ fn v6_upgrade_is_atomic_exact_and_does_not_install_dispatch_controls() {
     let before = definition(&db).unwrap();
     let tx = db.transaction().unwrap();
     events::install(&tx).unwrap();
+    assert!(!definition(&tx)
+        .unwrap()
+        .iter()
+        .any(|(k, _)| k == "dispatch_gates" || k == "dispatch_receipts"));
     tx.rollback().unwrap();
     assert_eq!(before, definition(&db).unwrap());
     assert_eq!(
@@ -36,7 +40,7 @@ fn v6_upgrade_is_atomic_exact_and_does_not_install_dispatch_controls() {
     let new = Store::open(&fresh.0, OWNER, true).unwrap();
     let schema = definition(&upgraded.db).unwrap();
     assert_eq!(schema, definition(&new.db).unwrap());
-    assert!(!schema
+    assert!(schema
         .iter()
         .any(|(k, _)| matches!(k.as_str(), "dispatch_gates" | "dispatch_receipts")));
     assert_eq!(mark(&upgraded.db, &project_id(OWNER)).head, 0);
@@ -77,6 +81,7 @@ fn unit_changes_cross_wal_only_on_commit_and_keyed_results_match_the_full_read()
             "PRAGMA foreign_keys=ON;PRAGMA recursive_triggers=ON;PRAGMA trusted_schema=OFF;",
         )
         .unwrap();
+    dispatch::writer(&writer).unwrap();
     let other = mark(&writer, OTHER);
     let write = "UPDATE task_units SET state='running',used=max_calls WHERE ordinal=1";
     let tx = writer.transaction().unwrap();
@@ -227,12 +232,12 @@ fn a_live_worker_is_observed_only_until_its_owning_lease_exits() {
 #[test]
 fn only_the_exact_preview_approval_pair_can_be_upgraded_in_place() {
     let path = Temp::new();
-    let mut store = Store::open(&path.0, OWNER, true).unwrap();
-    let (d, _) = enqueue(&mut store, 1);
-    let head = mark(&store.db, &d.space);
-    let current = definition(&store.db).unwrap();
-    events::preview_edges(&store.db);
-    let preview = definition(&store.db).unwrap();
+    let store = dispatch_tests::seven(&path);
+    let space = project_id(OWNER);
+    let head = mark(&store, &space);
+    let current = definition(&store).unwrap();
+    events::preview_edges(&store);
+    let preview = definition(&store).unwrap();
     assert_ne!(current, preview);
     drop(store);
     assert!(Store::open(&path.0, OTHER, false).is_err());
@@ -241,11 +246,15 @@ fn only_the_exact_preview_approval_pair_can_be_upgraded_in_place() {
         preview
     );
     let upgraded = Store::open(&path.0, OWNER, false).unwrap();
-    assert_eq!(definition(&upgraded.db).unwrap(), current);
-    assert_eq!(mark(&upgraded.db, &d.space), head);
+    let fresh = Temp::new();
     assert_eq!(
-        upgraded.console_watch(&d.space, all(), None).unwrap().0["counts"]["active"],
-        1
+        definition(&upgraded.db).unwrap(),
+        definition(&Store::open(&fresh.0, OWNER, true).unwrap().db).unwrap()
+    );
+    assert_eq!(mark(&upgraded.db, &space), head);
+    assert_eq!(
+        upgraded.console_watch(&space, all(), None).unwrap().0["counts"]["active"],
+        0
     );
     events::preview_edges(&upgraded.db);
     upgraded

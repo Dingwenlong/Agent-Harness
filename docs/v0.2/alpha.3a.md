@@ -2,7 +2,7 @@
 
 [实施顺序](README.md) · [技术评审](alpha.3.md) · [控制台契约](agent-console-contract.md) · [验收表](acceptance.md) · [上版记录](alpha.2.md)
 
-**交付范围为 C1b，待复核。** 主窗口继续使用原任务库。当前项目没有画布选择时，控制台可自动更新，任务详情按键核权，活动会话的执行清单共用事件源。已有后台许可的 Windows 进程可以交接观察权。控制台只提供查看与打开原任务，未增加批准、暂停、恢复或派发命令。
+**C1b 已复验通过，CTSK 7 冻结于 `7f011f1`。** 主窗口继续使用原任务库。当前项目没有画布选择时，控制台可自动更新，任务详情按键核权，活动会话的执行清单共用事件源。已有后台许可的 Windows 进程可以交接观察权。控制台只提供查看与打开原任务，未增加批准、暂停、恢复或派发命令。
 
 ## 冻结前 P1 复验
 
@@ -44,7 +44,7 @@
 | [主进程](../../apps/desktop/electron/daemon.ts)与[拆帧器](../../apps/desktop/electron/daemonFrames.ts) | 显式协商 `agent_console_read_v1` 和 `agent_console_events_v1`。标准输出与交接管道使用有界 Buffer。事件帧上限 1 KiB，普通回复上限 32 MiB。确认与首事件同批到达时同步登记。用十进制字符串与 BigInt 检查顺序。事件帧不带用户正文、任务键、路径或计数 |
 | [页面](../../apps/desktop/web/agentConsole.tsx)与[会话](../../apps/desktop/web/execution.tsx) | 先安装快照或绑定执行记录，再按本窗口不透明引用订阅。主进程等连续通知到齐后才应用增量。心跳失联 15 秒清除旧观察。读请求 8 秒超时不关闭共享管道。旧端或含画布选择的项目维持 C1a 快照和原会话读取方式。已登记的旧连接数据不会转投新窗口 |
 
-**C2 留给 Alpha.3b。** CTSK 8 才引入 `dispatch_gates` 和 `dispatch_receipts`。按[双修订契约](agent-console-contract.md#4-操作契约)在一个事务校验任务和开关修订，仅推进 `gate_revision`，并通过变更序列和指纹失效。原计划的完成、验收、撤回修订语义不变。
+**派发控制单独在 [Alpha.3b](alpha.3b.md) 实施。** CTSK 8 才引入 `dispatch_gates` 和 `dispatch_receipts`。按[双修订契约](agent-console-contract.md#4-操作契约)在一个事务校验任务和开关修订，仅推进 `gate_revision`，并通过变更序列和指纹失效。原计划的完成、验收、撤回修订语义不变。
 
 ## 验证范围
 

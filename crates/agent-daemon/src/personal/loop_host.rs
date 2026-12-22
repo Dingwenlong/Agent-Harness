@@ -22,7 +22,7 @@ impl Host for Session<'_, '_> {
     fn live(&self) -> bool {
         self.approved.is_some() || self.ui.live.load(Ordering::Acquire)
     }
-    fn local(&mut self, op: Value) -> Result<Value> {
+    fn local(&mut self, mut op: Value) -> Result<Value> {
         let (space, sid) = self.store.selected()?;
         if op["space"] != space {
             return Err(STALE);
@@ -37,7 +37,16 @@ impl Host for Session<'_, '_> {
             result["session"] = json!(stored);
             return Ok(result);
         }
+        if op["op"] == "loop.start" {
+            op["controlled"] = json!(true)
+        }
         self.tasks.call(op)
+    }
+    fn before_send(&mut self) -> Result<()> {
+        self.tasks
+            .call(json!({"op":"loop.mark","space":self.identity["space"],
+            "id":self.identity["id"],"stage":"sending"}))
+            .map(|_| ())
     }
     fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
         if !matches!(

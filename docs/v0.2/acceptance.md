@@ -4,7 +4,7 @@
 
 [实施顺序与验收边界](README.md) · [控制台交互原型](../ui/v0.2/agent-console.html) · [浅色预览](../ui/v0.2/console.png) · [深色用量视图](../ui/v0.2/console-dark.png) · [架构总稿](architecture-v0.2.md) · [控制契约](agent-console-contract.md) · [小工具契约](mini-tools-contract.md)
 
-**桌面定向验收见 [alpha.1 单项目控制台](alpha.1.md)、[alpha.2 会话与任务详情](alpha.2.md) 和 [alpha.3a 只读增量与重连](alpha.3a.md)。** 下文的五分钟走查仅用于 C0 原型。
+**桌面定向验收见 [alpha.1 单项目控制台](alpha.1.md)、[alpha.2 会话与任务详情](alpha.2.md)、[alpha.3a 只读增量与重连](alpha.3a.md) 和 [alpha.3b 暂停与继续执行](alpha.3b.md)。** 下文的五分钟走查仅用于 C0 原型。
 
 用 Edge 或 Chrome 直接打开 HTML，无需启动服务。脚本、图标和样例都在同一个文件里。页面不连接本机核心或厂商，不读取账号、项目、密钥、源文件和历史，不调用真实模型与工具。模拟时间、额度和检查结果不能充当验收证据。页面刷新恢复初始演示。
 

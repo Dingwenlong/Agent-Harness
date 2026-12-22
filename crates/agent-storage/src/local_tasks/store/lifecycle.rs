@@ -26,6 +26,8 @@ pub struct Control {
     pub(super) goal: Option<String>,
     pub(super) hold: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) gate_guard: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) candidate: Option<crate::local_tasks::Source>,
 }
 fn one(n: rusqlite::Result<usize>) -> Result<()> {
@@ -368,6 +370,7 @@ pub(super) fn queue(
     one(db.execute("INSERT INTO task_runs(owner_id,space_id,task_id,session_id,position,version,attempt,execution_id,
         input_ref,request_hash,criterion,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
         params![owner,d.space,d.id,d.session,position,version,attempt,execution,input,hash,prompt,reason]))?;
+    dispatch::register(db, owner, d, &execution, "local")?;
     context::freeze(executors, db, owner, d, &execution)
 }
 
@@ -444,6 +447,7 @@ pub(super) fn begin(
     outcomes::validate(db, owner, d)?;
     transition::enabled(db, owner, &d.space)?;
     context::pinned(executors, db, owner, d, execution)?;
+    dispatch::ready(db, execution)?;
     let at = now(db)?;
     one(db.execute("UPDATE approvals SET state='consumed',consumed_at_ms=? WHERE execution_id=? AND state='approved' AND expires_at_ms>?",
         params![at,execution,at]))?;
@@ -675,6 +679,14 @@ impl Store {
                     WHERE owner_id=? AND space_id=? AND task_id=? AND state IN ('queued','running','blocked','failed','waiting_approval')",key))?;
             }
             "advance" if hold.is_none() && row["state"] == "queued" => {
+                dispatch::check_start(
+                    &tx,
+                    owner,
+                    &c.space,
+                    &c.id,
+                    &execution,
+                    c.gate_guard.as_deref(),
+                )?;
                 worker = Some(self.workers.reserve(&tx)?);
                 begin(self.executors, &tx, owner, &d, &execution, attempt)?;
             }

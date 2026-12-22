@@ -53,6 +53,7 @@ const api: Desktop = {
       pending=undefined
       return ipcRenderer.invoke("project-attach",{paths,scope})
     },
+    dispatch:token=>ipcRenderer.invoke("project-dispatch",token),
     execution:target=>ipcRenderer.invoke("project-execution",target),
     onPlan:notify=>{
       const listener=(_:unknown,preview:import("../conversation").ExecutionPreview)=>notify(preview)

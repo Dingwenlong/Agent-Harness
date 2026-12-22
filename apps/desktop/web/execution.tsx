@@ -1,14 +1,15 @@
-import React,{useEffect,useState} from "react"
+import React,{useEffect,useRef,useState} from "react"
 import {CheckCircle2,ChevronDown,ChevronRight,Circle,CircleAlert,Clock3,ListChecks,ScrollText} from "lucide-react"
 import type {Execution,ExecutionPreview} from "../conversation"
 import type {SessionTurn,TaskRow} from "../projectTasks"
 import {outcomes,stages,stateText} from "../agentConsole"
+import {DispatchButton} from "./dispatch"
 import "./execution.css"
 
 type Item={name:string;state:string;note?:string}
 type Props={steps:Item[];status:string;active?:boolean;dynamic?:boolean;detail?:boolean;finished?:boolean
-  expanded:boolean;toggle?:()=>void;children?:React.ReactNode}
-export function ExecutionPanel({steps,status,active,dynamic,detail,finished,expanded,toggle,children}:Props){
+  controls?:React.ReactNode;expanded:boolean;toggle?:()=>void;children?:React.ReactNode}
+export function ExecutionPanel({steps,status,active,dynamic,detail,finished,expanded,toggle,children,controls}:Props){
   const [collapsed,fold]=useState<boolean>()
   const folded=collapsed??(detail&&finished)
   const done=steps.filter(s=>s.state==="completed").length
@@ -23,6 +24,7 @@ export function ExecutionPanel({steps,status,active,dynamic,detail,finished,expa
       {detail&&finished?<CheckCircle2 size={16}/>:<i aria-hidden="true"/>}{status}
     </span>
     {detail&&checklist}
+    {controls}
     {toggle&&<button type="button" onClick={toggle} aria-expanded={expanded}>
       <ScrollText size={14}/>执行记录{expanded?<ChevronDown size={14}/>:<ChevronRight size={14}/>}
     </button>}
@@ -51,12 +53,14 @@ export function ProposedExecution({plan}:{plan:ExecutionPreview}){
 
 const approval:Record<string,string>={approved:"已授权",consumed:"已使用授权",denied:"未授权",invalidated:"授权已失效",expired:"授权已过期",pending:"待授权"}
 const api=window.harness.projects
-export function TaskExecution({task,session,turn,history=false,pinned=false}:{task:TaskRow;session:string;turn?:SessionTurn;history?:boolean;pinned?:boolean}){
+export function TaskExecution({task,session,turn,history=false,pinned=false,onStage}:{onStage?:(stage?:Execution["stage"])=>void;task:TaskRow;session:string;turn?:SessionTurn;history?:boolean;pinned?:boolean}){
   const [opened,open]=useState(!history)
   const [expanded,expand]=useState(false)
   const [view,update]=useState<Execution & {records:boolean}>()
   const [failed,fail]=useState(false)
   const [retry,refresh]=useState(0)
+  const confirming=useRef(false)
+  useEffect(()=>{onStage?.(view?.stage)},[view?.stage,onStage])
   const {id,space,revision}=task
   const position=turn?.position,version=turn?.version
   useEffect(()=>{
@@ -90,7 +94,7 @@ export function TaskExecution({task,session,turn,history=false,pinned=false}:{ta
         if(observation){
           const ready=await api.console.watch(observation)
           if(reading===request&&!ready)poll=setTimeout(read,100)
-        }else if(["running","queued","receipt"].includes(result.stage))poll=setTimeout(read,850)
+        }else if(["running","queued","receipt","pausing","paused"].includes(result.stage))poll=setTimeout(read,850)
       }catch{if(reading===request)lost()}
     }
     const updates=api.console.onUpdate(ref=>{
@@ -99,9 +103,10 @@ export function TaskExecution({task,session,turn,history=false,pinned=false}:{ta
       if(ref===observation)void read()
     })
     const off=api.console.onDisconnect(()=>{offline=true;lost()})
-    window.addEventListener("focus",read)
+    const focus=()=>{if(!confirming.current)void read()}
+    window.addEventListener("focus",focus)
     void read()
-    return ()=>{current=false;reset();updates();off();window.removeEventListener("focus",read)}
+    return ()=>{current=false;reset();updates();off();window.removeEventListener("focus",focus)}
   },[id,space,session,position,version,revision,expanded,opened,retry])
   if(!opened)return <button className="ct-minor" onClick={()=>open(true)}><ListChecks size={15}/>查看执行过程</button>
   if(failed)return <button className="ct-minor" onClick={()=>refresh(v=>v+1)}>进度待核对 · 重新读取</button>
@@ -116,6 +121,7 @@ export function TaskExecution({task,session,turn,history=false,pinned=false}:{ta
   const steps=view.steps.map(s=>({...s,note:s.state==="running"&&!active?status:
     s.state==="queued"&&view.stage==="approval"?"待授权":undefined}))
   return <ExecutionPanel steps={view.dynamic?steps.filter(s=>!s.model):steps} detail={!turn} finished={finished}
+    controls={view.dispatch&&<DispatchButton confirming={confirming} key={view.dispatch.token} action={view.dispatch} recheck={()=>refresh(n=>n+1)}/>}
     status={label} active={active} dynamic={view.dynamic}
     expanded={expanded} toggle={()=>{
       if(!expanded)update(previous=>previous&&{...previous,records:false})

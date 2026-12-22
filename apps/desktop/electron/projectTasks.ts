@@ -13,6 +13,7 @@ import {bounded,identity as fileIdentity,safeName} from "./staticFiles"
 import {projectExtensions,routeNotes} from "./projectExtensions"
 import type {OutcomeBinding,OutcomeDetail,ReuseInput} from "../outcomes"
 import type {PersonalMemory,Routing} from "../projectTasks"
+import {dispatchController,type NativeGate} from "./dispatch"
 import {consoleReader,supportsConsole} from "./agentConsole"
 import {quoteBlock,type AttachmentRequest,type Execution,type ExecutionTarget,type ImportedFiles,type Excerpt} from "../conversation"
 import {privateMarks} from "./privateMarks"
@@ -29,6 +30,8 @@ const valid = (s:unknown)=>typeof s==="string" && /^[0-9a-f]{32}$/.test(s)
 const exact = (o:any,names:string[])=>o && typeof o==="object" && !Array.isArray(o) &&
   Object.keys(o).length===names.length && names.every(n=>Object.hasOwn(o,n))
 const errors:Record<string,string> = {
+  ERR_DISPATCH_HELD:"任务已暂停，请先核对派发状态。",
+  ERR_DISPATCH_UNKNOWN:"操作结果待核对，请刷新任务进度。",
   ERR_POSTER_TITLE:"请用「海报」加 1 至 12 字的标题。",
   ERR_POSTER_SOURCES:"海报仅支持文本快照，副标题含分隔符最多 35 字。",
   ERR_EXECUTOR_UNAVAILABLE:"当前项目缺少相应的技能或插件。模型任务请使用 ChatGPT 独立入口，资料不会自动发送。",
@@ -100,7 +103,7 @@ async function identity(path:string){
 // A new app-local owner is bound once, separately from the personal model vault.
 // Neither an unbound database nor a lost active file may be adopted on a retry.
 type Attached = {space:string;session:string;id:string}
-async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enabled:boolean,conversation:boolean,tag:string,events:boolean)=>void):Promise<Send> {
+async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enabled:boolean,conversation:boolean,tag:string,events:boolean,gates:boolean)=>void):Promise<Send> {
   const dir=join(app.getPath("userData"),"project-tasks")
   if(process.platform==="win32"){
     const prepared=await send<{ready:boolean}>({op:"profile.prepare"})
@@ -132,13 +135,13 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enab
     requireValid(ready&&exact(run,["space","session","id"])&&valid(run.space)&&valid(run.session)&&valid(run.id),"ERR_SCOPE_INVALID")
     resume(run)
   }
-  negotiated(supportsConsole(hello.capabilities),hello.capabilities?.includes("conversation_read_v1")===true,tag,hello.capabilities?.includes("agent_console_events_v1")===true)
+  negotiated(supportsConsole(hello.capabilities),hello.capabilities?.includes("conversation_read_v1")===true,tag,hello.capabilities?.includes("agent_console_events_v1")===true,hello.capabilities?.includes("agent_dispatch_gate_v1")===true)
   const verifyBinding=async()=>requireValid(await identity(db)===bound && (await readFile(active,"utf8"))===tag &&
       (await readFile(intent,"utf8"))===owner,"ERR_SCOPE_INVALID")
   return async <T>(cmd:unknown,subscription?:Subscription)=>{
     await verifyBinding()
     const response=await send<T>(cmd,subscription)
-    if(/^(console\.|session\.)/.test((cmd as {op:string}).op)){
+    if(/^(console\.|session\.|dispatch\.)/.test((cmd as {op:string}).op)){
       try{await verifyBinding()}catch(error){
         if(subscription)void send({op:"console.unsubscribe",subscription:(response as {subscription:string}).subscription}).catch(()=>{})
         throw error
@@ -151,17 +154,19 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enab
 export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Send,studio?:Send,closed?:Promise<void>,
   importSelection?:(paths:string[],space?:string)=>Promise<ImportedFiles>){
   let init:Promise<Send>|undefined
-  let canObserve=false,canWatch=false,disconnected=false
+  let canObserve=false,canWatch=false,canDispatch=false,disconnected=false
   let conversationTag=""
   let attached:{job:ProjectLoop;session:string}|undefined
   const ready=()=>init??=initialize(tasks,run=>{
     attached={session:run.session,job:ProjectLoop.attached(run.id,run.space,send)}
-  },(enabled,conversation,tag,events)=>{canObserve=enabled;canWatch=enabled&&events;conversationTag=conversation?tag:""})
+  },(enabled,conversation,tag,events,gates)=>{canObserve=enabled;canDispatch=gates;canWatch=enabled&&events;conversationTag=conversation?tag:""})
   const send:Send=async<T>(cmd:unknown,subscription?:Subscription)=> (await ready())<T>(cmd,subscription)
   const notify=(snapshot:string,reset:boolean)=>{
     if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send("project-console-update",snapshot,reset)
   }
-  const observer=consoleReader(send,detail,()=>canWatch&&!disconnected,notify)
+  const gates=dispatchController(send,()=>canDispatch&&!disconnected,
+    (title,message,body,action)=>confirm(epoch,title,message,body,action))
+  const observer=consoleReader(send,detail,()=>canWatch&&!disconnected,notify,gates.issue)
   // Inline runs and the console share the native reader. A session event only
   // invalidates its own projection. Re-read the exact message and task binding.
   const executions=new Map<string,{watch:ReturnType<typeof watchPage>;timer:ReturnType<typeof setTimeout>}>()
@@ -185,6 +190,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   }
   void closed?.then(()=>{
     disconnected=true
+    gates.clear()
     stopObservations()
     observer.close()
     if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send("project-console-disconnected")
@@ -227,6 +233,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let active:SessionKey|undefined
   const currentScope=()=>active?{space:active.space,session:active.id}:undefined
   function release(){
+    gates.clear()
     stopObservations()
     active=undefined
     drafts.clear()
@@ -277,6 +284,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     return task
   }
   bind("list",false,async input=>{requireValid(input===undefined);return list()})
+  bind("dispatch",false,token=>gates.act(token))
   bind("console-available",false,async input=>{
     requireValid(input===undefined)
     await ready()
@@ -385,11 +393,12 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     requireValid(turn===null||same(space,session)&&Array.isArray(turn)&&turn.length===2&&
       turn.every(n=>Number.isSafeInteger(n)&&n>0),"ERR_SCOPE_INVALID")
     const watch=canWatch&&executions.size<4
-    const data=await send<Execution & {watch?:Watermark}>({op:"session.execution",space,id,session,turn,records,...watch?{watch:true}:{}})
+    const data=await send<Omit<Execution,"dispatch"> & {watch?:Watermark;dispatch?:NativeGate}>({op:"session.execution",space,id,session,turn,records,...watch?{watch:true}:{}})
     requireValid(!disconnected&&(turn===null||scope===active),"ERR_SCOPE_INVALID")
     const {stage,revision,attempt,outcome,withdrawn,invalidated,failure,dynamic}=data
     const observation=data.watch&&watch&&executions.size<4?observe(data.watch):undefined
-    return {stage,revision,attempt,outcome,withdrawn,invalidated,failure,dynamic,observation,
+    const dispatch=gates.issue(data.dispatch,space,id,()=>scope===active&&(!observation||executions.has(observation)))
+    return {stage,revision,attempt,outcome,withdrawn,invalidated,failure,dynamic,observation,dispatch,
       steps:data.steps.map(({ordinal,name,state,dependency,model,version,verifiedOutput})=>
         ({ordinal,name,state,dependency,model,version,verifiedOutput})),
       attempts:records?data.attempts.map(({attempt,version,state,approval,result})=>
@@ -685,10 +694,23 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       attached.job.id===ref.id&&attached.job.space===ref.space)return attached.job
     return loop?.id===ref.id&&loop.space===ref.space?loop:undefined
   }
-  bind("loop-status",false,async ref=>activeLoop(ref)?.progress()??null)
+  type PlanGate={stage:string;controlled:boolean;dispatch?:NativeGate}
+  const planGate=(ref:TaskRef)=>send<PlanGate>({op:"dispatch.inspect",space:ref.space,id:ref.id})
+  bind("loop-status",false,async ref=>{
+    const job=activeLoop(ref)
+    const status=await job?.progress()
+    if(!job||!status||!canDispatch||["authorizing","stopping"].includes(status.stage))return status??null
+    const view=await planGate(ref)
+    if(!view.controlled)return status
+    const dispatch=gates.issue(view.dispatch,ref.space,ref.id,()=>activeLoop(ref)===job&&!job.stopped())
+    const stage=view.stage==="paused"||view.stage==="pausing"?view.stage:status.stage
+    return {...status,stage,dispatch,controlled:true}
+  })
   bind("loop-hold",false,async input=>{
     requireValid(exact(input,["ref","paused"])&&typeof input.paused==="boolean")
-    return activeLoop(input.ref)?.hold(input.paused)??false
+    const job=activeLoop(input.ref)
+    if(!job||canDispatch&&(await planGate(input.ref)).controlled)return false
+    return job.hold(input.paused)
   })
   bind("loop-stop",false,async ref=>activeLoop(ref)?.stop()??false)
   bind("loop-run",true,async(value,v)=>{
@@ -759,13 +781,13 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   })
   // Only the main process issues operation keys and approves local work. A
   // missing reply is reconciled by reading the original key, never re-running.
-  async function control(input:Omit<TaskControl,"action">&{action:TaskControl["action"]|"recover"},v:number,candidate?:{name:string;text:string}){
+  async function control(input:Omit<TaskControl,"action">&{action:TaskControl["action"]|"recover"},v:number,candidate?:{name:string;text:string},gate_guard?:string){
     const {space,id,revision,action,goal}=input
     const ref={space,id}
     const token=key(),binding=space+"/"+id
     const hold=holds.get(binding)
     requireValid(live(v),"ERR_APPROVAL_STALE")
-    const request={...ref,revision,action,op_key:token,goal,hold:action==="link"?undefined:hold,candidate}
+    const request={...ref,revision,action,op_key:token,goal,gate_guard,hold:action==="link"?undefined:hold,candidate}
     let task:TaskDetail
     try{task=await send<TaskDetail>({op:"task.control",input:request})}
     catch(error){
@@ -787,7 +809,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     try{started=await control({...ref,revision:task.revision,action:"advance"},v)}
     catch(e){
       // Admission failed before debit. Keep the committed task visible.
-      if(e instanceof Error&&e.message==="ERR_WORKERS_BUSY")return detail(ref)
+      if(e instanceof Error&&["ERR_WORKERS_BUSY","ERR_DISPATCH_HELD"].includes(e.message))return detail(ref)
       throw e
     }
     if(started.state!=="running")return started
@@ -801,6 +823,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     requireValid(exact(input,["space","id","revision","action",...(hasGoal?["goal"]:[])])&&
       ["pause","resume","stop","advance","renew","amend","link","correct"].includes(input.action)&&Number.isSafeInteger(input.revision))
     const {space,id,action,goal}=input
+    let guard:string|undefined
     const task=await detail({space,id})
     requireValid(task.revision===input.revision&&task.state!=="needs_review","ERR_APPROVAL_STALE")
     if(action==="correct"){
@@ -818,6 +841,11 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       requireValid(valid(goal),"ERR_SCOPE_INVALID")
       if(!await confirm(v,"引用任务",task.goal,"仅在所选同项目会话中添加引用，保留原任务和原验收。","添加引用"))return null
     }else if(action==="amend"||action==="advance"||action==="renew"){
+      if(action==="advance"&&canDispatch){
+        const view=await planGate({space,id})
+        requireValid(view.dispatch?.action==="hold"&&view.dispatch.expected_revision===task.revision,"ERR_APPROVAL_STALE")
+        guard=view.dispatch.guard
+      }
       if(action==="renew")requireValid(task.state==="waiting_approval"&&!task.paused,"ERR_APPROVAL_STALE")
       if(action==="amend")requireValid(typeof goal==="string"&&!!goal.trim()&&[...goal].length<=500)
       requireValid(task.managed===1&&task.outcome==="pending","ERR_APPROVAL_STALE")
@@ -830,7 +858,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       if(!await confirm(v,"解除暂停",task.goal,"仅解除上次编辑留下的暂停，不会自动重发。","解除暂停"))return null
       return control({...input,action:"recover"},v)
     }
-    const result=await control(input,v)
+    const result=await control(input,v,undefined,guard)
     return action==="amend"||action==="renew"?dispatch(result,v):result
   })
   bind("run",true,async(value,v)=>{

@@ -9,6 +9,7 @@ pub mod cloud;
 pub mod console;
 pub mod context;
 pub mod conversation;
+pub mod dispatch;
 pub mod events;
 pub mod learn;
 mod lifecycle;
@@ -71,7 +72,7 @@ fn event(
     kind: &str,
     data: Value,
 ) -> Result<()> {
-    let id = if kind == "plan.saved" {
+    let id = if matches!(kind, "plan.saved" | "dispatch.hold" | "dispatch.release") {
         digest(&(owner, space, kind, &data))
     } else {
         digest(&(owner, space, task, kind))
@@ -206,6 +207,7 @@ impl Store {
              PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF;",
         )
         .map_err(db_error)?;
+        dispatch::writer(&db)?;
         let empty: bool = db.query_row(
             "SELECT (SELECT application_id FROM pragma_application_id)=0
              AND (SELECT user_version FROM pragma_user_version)=0 AND NOT EXISTS(SELECT 1 FROM sqlite_schema)",
@@ -224,7 +226,7 @@ impl Store {
         let version: i64 = tx
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(db_error)?;
-        if matches!(version, 2..=7) {
+        if matches!(version, 2..=8) {
             reference.execute_batch(SESSIONS).map_err(db_error)?;
         } else if version != 1 {
             return Err(DENIED);
@@ -241,8 +243,11 @@ impl Store {
         if version >= 6 {
             cloud::install_turns(&reference)?;
         }
-        if version == 7 {
+        if version >= 7 {
             events::install(&reference)?;
+        }
+        if version == 8 {
+            dispatch::install(&reference)?;
         }
         let mut approval_patch = None;
         if definition(&tx).map_err(db_error)? != definition(&reference).map_err(db_error)? {
@@ -355,6 +360,14 @@ impl Store {
                 return Err(DENIED);
             }
         }
+        if version < 8 {
+            dispatch::install(&tx)?;
+            dispatch::install(&reference)?;
+            if definition(&tx).map_err(db_error)? != definition(&reference).map_err(db_error)? {
+                return Err(DENIED);
+            }
+        }
+        dispatch::check(&tx, owner)?;
         tx.commit().map_err(db_error)?;
         learn::recover(&mut db, owner)?;
         Ok(Self {

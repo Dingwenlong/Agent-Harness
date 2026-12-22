@@ -35,3 +35,7 @@
 @media (prefers-reduced-motion:no-preference){.exec-strip [data-live=true] i{animation:exec-pulse 1.5s ease-in-out infinite}}
 @keyframes exec-pulse{50%{opacity:.35}}
 @media(max-height:700px){.turn-page .exec-list,.turn-page .exec-log{max-height:10vh}}
+.exec-strip:has(.dispatch-action){flex-wrap:wrap}
+.exec-strip .dispatch-action,.ac-detail .dispatch-action{display:inline-flex;align-items:center;gap:5px;color:var(--primary);background:transparent;white-space:nowrap}
+.ac-detail .dispatch-action{padding:5px 0;font-size:var(--read-label)}
+.dispatch-action:disabled{opacity:.55}

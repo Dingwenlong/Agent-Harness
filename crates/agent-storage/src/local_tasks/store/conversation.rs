@@ -153,12 +153,13 @@ impl Store {
                     "result":r.get::<_,bool>(4).map_err(db_error)?}));
             }
         }
+        dispatch::annotate(&db, owner, space, id, &mut row)?;
         let stage = console::phase(&row).1;
         let mut subscription = None;
         if watch
             && matches!(
                 stage,
-                "queued" | "running" | "receipt" | "paused" | "editing"
+                "queued" | "running" | "receipt" | "pausing" | "paused" | "editing"
             )
         {
             if let Some(mark) = events::Head::read(&db, owner, space)? {
@@ -175,7 +176,7 @@ impl Store {
             }
         }
         Ok((
-            json!({"stage":stage,"revision":row["revision"],
+            json!({"stage":stage,"dispatch":self.dispatch_view(&db,space,id,&row)?,"revision":row["revision"],
             "attempt":row["attempt"],"outcome":row["outcome"],"withdrawn":row["withdrawn"]==true,
             "invalidated":row["invalidated"]==true,"failure":console::failure(&row["reason"]),
             "steps":steps,"attempts":attempts,"dynamic":row["planTask"]==1}),

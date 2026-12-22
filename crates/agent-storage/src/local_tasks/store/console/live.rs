@@ -74,6 +74,10 @@ fn scoped_queries_use_the_task_tree_and_journal_indexes() {
     for ddl in [BASE, REVIEW, LOCAL, SESSIONS, LIFECYCLE, UNIFIED] {
         db.execute_batch(ddl).unwrap();
     }
+    cloud::install(&db).unwrap();
+    cloud::install_turns(&db).unwrap();
+    events::install(&db).unwrap();
+    dispatch::install(&db).unwrap();
     for query in [detail_sql(), keyed_sql()] {
         let plan = db
             .prepare(&format!("EXPLAIN QUERY PLAN {query}"))
@@ -169,7 +173,7 @@ impl Store {
             id,
             &active,
         )?;
-        let result = details(&db, &self.owner, &w.space, id, &row)?;
+        let result = details(self, &db, &self.owner, &w.space, id, &row)?;
         w.check(&db)?;
         Ok(result)
     }
@@ -195,7 +199,8 @@ impl Store {
             let index = w.ids.iter().position(|k| k == id).ok_or(CHANGED)?;
             let mut cursor = stmt.query([&self.owner, &w.space, id]).map_err(db_error)?;
             let r = cursor.next().map_err(db_error)?.ok_or(CHANGED)?;
-            let row = self.keyed_root(&db, r, w, id, &active)?;
+            let mut row = self.keyed_root(&db, r, w, id, &active)?;
+            dispatch_phase(r, &mut row)?;
             if phase(&row).0 != anchor.groups[index] {
                 return Err(CHANGED);
             }

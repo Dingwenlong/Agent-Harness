@@ -300,6 +300,7 @@ fn t25_v3_queued_requires_fresh_approval_and_an_actual_route() {
         action: "amend".into(),
         goal: Some(d.goal.clone()),
         hold: None,
+        gate_guard: None,
         candidate: None,
     };
     let revised = db.control(change).unwrap();
@@ -314,6 +315,7 @@ fn t25_v3_queued_requires_fresh_approval_and_an_actual_route() {
         action: "advance".into(),
         goal: None,
         hold: None,
+        gate_guard: None,
         candidate: None,
     };
     let stop = json!({"action":"gate","space":d.space,"generation":1,"enabled":false});

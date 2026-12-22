@@ -19,6 +19,8 @@ struct Fact {
 
 pub(in crate::local_tasks::store) struct Run {
     lifetime: events::Lifetime,
+    dispatch: Option<String>,
+    started: std::time::Instant,
     plan: Plan,
     draft: Draft,
     binding: String,
@@ -37,6 +39,28 @@ impl Run {
     }
     pub(in crate::local_tasks::store) fn owns(&self, space: &str, id: &str) -> bool {
         self.draft.space == space && self.draft.id == id
+    }
+
+    pub(in crate::local_tasks::store) fn dispatch_check(
+        &self,
+        db: &Connection,
+        owner: &str,
+        id: &str,
+        release: bool,
+    ) -> Result<()> {
+        if self.dispatch.as_deref() != Some(id)
+            || plans::production(db, owner, &self.draft, &self.binding)?.as_deref() != Some(id)
+        {
+            return Err(STALE);
+        }
+        record::authorize(db, owner, &self.draft, Some(&self.plan.reference))?;
+        if release {
+            authorized(db, owner, &self.draft)?;
+            if self.started.elapsed().as_secs() >= 600 || self.facts.len() >= 6 {
+                return Err(STALE);
+            }
+        }
+        Ok(())
     }
 
     // A display hint only. Never settle the journal or relax the dispatch gate.
@@ -326,6 +350,9 @@ impl Run {
 }
 
 impl Store {
+    pub fn controlled_plan(&self) -> bool {
+        self.active.as_ref().is_some_and(|r| r.dispatch.is_some())
+    }
     pub fn loop_source(&mut self, space: &str, id: &str) -> Result<Value> {
         if self.active.is_some() {
             return Err(BLOCKED);
@@ -344,6 +371,16 @@ impl Store {
     }
 
     pub fn loop_start(&mut self, space: &str, id: &str, sources: Vec<Source>) -> Result<Value> {
+        self.start_loop(space, id, sources, false)
+    }
+
+    pub fn start_loop(
+        &mut self,
+        space: &str,
+        id: &str,
+        sources: Vec<Source>,
+        controlled: bool,
+    ) -> Result<Value> {
         if self.active.is_some() {
             return Err(BLOCKED);
         }
@@ -380,9 +417,15 @@ impl Store {
             json!({"task_id":id,"max_steps":6,"binding":binding,"policy":draft.policy,
                 "run":run_id(owner,&draft,&binding,"loop.started")}),
         )?;
+        let dispatch = controlled.then(|| run_id(owner, &draft, &binding, "loop.started"));
+        if let Some(key) = &dispatch {
+            dispatch::register(&tx, owner, &draft, key, "loop")?
+        }
         tx.commit().map_err(db_error)?;
 
         let run = Run {
+            dispatch,
+            started: std::time::Instant::now(),
             lifetime: events::Lifetime::default(),
             plan,
             representatives: (0..draft.sources.len()).collect(),
@@ -414,6 +457,22 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
+        if let Some(key) = &run.dispatch {
+            match stage {
+                "pause" | "resume" => return Err(DENIED),
+                "request" | "sending" => {
+                    dispatch::ready(&tx, key)?;
+                    if stage == "sending" {
+                        if !run.waiting_for_receipt(&tx, owner) {
+                            return Err(STALE);
+                        }
+                        run.dispatch_check(&tx, owner, key, true)?;
+                        return Ok(json!(true));
+                    }
+                }
+                _ => {}
+            }
+        }
         if matches!(stage, "pause" | "resume") {
             if stage == "resume" {
                 authorized(&tx, owner, &run.draft)?;
@@ -477,6 +536,9 @@ impl Store {
         // A second writer cannot pause or revoke the plan between checking its
         // permissions and publishing this step. Stop remains available on hold.
         if action != "stop" {
+            if let Some(key) = &active.dispatch {
+                dispatch::ready(&tx, key)?;
+            }
             authorized(&tx, owner, &active.draft)?;
             record::authorize(&tx, owner, &active.draft, Some(&active.plan.reference))?;
             let blocked: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks t

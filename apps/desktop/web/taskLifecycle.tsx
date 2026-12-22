@@ -73,7 +73,8 @@ export function Attempts({task,open}:{task:TaskDetail;open:(row:TaskRow)=>void})
   </>
 }
 
-export function TaskActions({task,changed,resume,run}:{
+export function TaskActions({task,changed,resume,run,stage}:{
+  stage?:import("../conversation").Execution["stage"]
   task:TaskDetail;changed:Changed;resume:()=>void;run:(f:()=>Promise<void>)=>Promise<void>
 }){
   const [list,setList]=useState<SessionPage>()
@@ -94,6 +95,7 @@ export function TaskActions({task,changed,resume,run}:{
   return <div className="task-controls">
     {unknown?<p>上次执行的结果尚未核实。请核对执行步骤，刷新只读取记录，不会重新派发。</p>:
       task.paused?<p>编辑已暂停后续工作。解除暂停不会自动重发。</p>:
+      stage==="paused"||stage==="pausing"?<p>暂停期间原授权时限仍在计算。</p>:
       task.state==="running"?<p>正在执行。编辑目标会暂停后续步骤与交付。</p>:
       exhausted&&task.outcome==="pending"?<p>本次任务已达到执行上限。请核对最后一次结果和未通过的验收条件。</p>:
       task.state==="blocked"?<p>原计划已停止，无法重放。请核对已完成的步骤。</p>:
@@ -103,7 +105,7 @@ export function TaskActions({task,changed,resume,run}:{
       {!done&&<button className="ct-minor" onClick={()=>run(async()=>changed(await api.detail({space:task.space,id:task.id})))}>
         <RefreshCw size={14}/>刷新进度</button>}
       {!!task.managed&&!unknown&&!stopped&&(!task.paused?<>
-        {task.state==="queued"&&<button className="outline" onClick={()=>act("advance")}>继续执行</button>}
+        {task.state==="queued"&&stage==="queued"&&<button className="outline" onClick={()=>act("advance")}>启动任务</button>}
         {task.state==="failed"&&!exhausted&&task.canCorrect&&
           <button className="outline" onClick={()=>act("correct")}>选择修正版并复验</button>}
         {awaiting&&!exhausted&&<button className="outline" onClick={()=>act("renew")}>重新授权</button>}

@@ -41,11 +41,17 @@ function Running({plan,replace,settled,observe}:{plan:PlanRow;replace:(text:stri
   const {id,space}=plan
   const [editing,setEditing]=useState(false)
   const [holding,setHolding]=useState(false)
-  const canHold=!error&&!holding&&(state.stage==="planning"||state.stage==="executing"||state.stage==="paused")
+  const paused=state.stage==="paused"||state.stage==="pausing"
+  const canHold=!error&&!holding&&(!state.controlled||!!state.dispatch)&&(state.stage==="planning"||state.stage==="executing"||paused)
   async function hold(paused:boolean){
     setHolding(true)
     try{
-      if(!await api.holdLoop({id,space},paused))throw Error("暂时无法切换暂停状态，请核对当前进度。")
+      if(state.controlled){
+        if(!state.dispatch||state.dispatch.action!==(paused?"hold":"release")||!await api.dispatch(state.dispatch.token))
+          throw Error("暂停状态未更改。")
+        const next=await api.loopStatus({space,id})
+        if(next)set(next)
+      }else if(!await api.holdLoop({id,space},paused))throw Error("暂时无法切换暂停状态，请核对当前进度。")
     }finally{setHolding(false)}
   }
   const finished=useRef(settled)
@@ -66,16 +72,18 @@ function Running({plan,replace,settled,observe}:{plan:PlanRow;replace:(text:stri
   const message={
     authorizing:"等待本次授权", planning:"ChatGPT 正在选择下一步",
     executing:state.tool?projectTools[state.tool]:"执行本机工具",
-    paused:editing?"已暂停，等待修改":"已暂停",saving:"正在保存待验收成果",stopping:"正在停止执行",
+    pausing:"暂停中，等待本次请求回执",paused:editing?"已暂停，等待修改":"已暂停",saving:"正在保存待验收成果",stopping:"正在停止执行",
   }[state.stage]
   return <section className="ct-start"><article className="project-plan">
     <p className="row project-plan-origin"><Sparkles size={16}/>ChatGPT · 多步自主执行</p>
-    <GoalBubble text={plan.goal} busy={!!plan.background||!canHold||state.stage==="paused"}
+    <GoalBubble text={plan.goal} busy={!!plan.background||!canHold||paused}
       pause={async paused=>{
-        await hold(paused)
+        // Cancelling an edit may restore the legacy edit lease. It cannot
+        // release a persistent dispatch hold on unmount or navigation.
+        if(paused||!state.controlled)await hold(paused)
         setEditing(paused)
       }} apply={replace}/>
-    {editing&&<p className="ct-note">提交修改会停止旧计划。新目标需要在 ChatGPT 任务页重新规划和授权，已发送的请求仍可能消耗额度。</p>}
+    {editing&&<p className="ct-note">提交修改会停止旧计划。新目标需要在 ChatGPT 任务页重新规划和授权，已发送的请求仍可能消耗额度。{state.controlled&&"取消编辑后仍保持暂停，可手动继续。"}</p>}
     {error?<p role="alert">进度待核对，请查看任务记录。</p>:<ExecutionPanel dynamic
       steps={[...state.facts.map(f=>({name:projectTools[f.action],state:"completed"})),
         ...state.stage==="executing"&&state.tool?[{name:projectTools[state.tool],state:"running"}]:[]]}
@@ -87,9 +95,9 @@ function Running({plan,replace,settled,observe}:{plan:PlanRow;replace:(text:stri
     <div className="row project-plan-footer">
       <span>限时 10 分钟 · 停止后不会重跑，已发出的请求可能消耗额度</span><span className="grow"/>
       {observe&&!editing&&<button className="ct-minor" onClick={observe}>查看 Agent 控制台</button>}
-      {!editing&&<button className="outline" disabled={!canHold}
-        onClick={()=>void hold(state.stage!=="paused").catch(()=>fail(true))}>
-        {state.stage==="paused"?"继续执行":"暂停执行"}</button>}
+      {!editing&&(!state.controlled||state.dispatch)&&<button className="outline" disabled={!canHold}
+        onClick={()=>void hold(!paused).catch(()=>fail(true))}>
+        {holding?"核对中…":paused?"继续执行":"暂停执行"}</button>}
       <button className="outline" disabled={editing||state.stage==="saving"||state.stage==="stopping"}
         onClick={()=>void api.stopLoop({id,space}).then(ok=>{if(!ok)fail(true)}).catch(()=>fail(true))}><Square size={14}/>停止执行</button>
     </div>

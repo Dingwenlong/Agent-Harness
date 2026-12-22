@@ -53,6 +53,12 @@ pub(super) fn phase(row: &Value) -> (&'static str, &'static str) {
     if row["invalidated"] == true {
         return ("attention", "invalidated");
     }
+    if row["dispatchStage"] == "pausing" {
+        return ("attention", "pausing");
+    }
+    if row["dispatchStage"] == "paused" {
+        return ("attention", "paused");
+    }
     if row["paused"] == 1 {
         return (
             "attention",
@@ -309,7 +315,7 @@ fn usage(db: &Connection, owner: &str, space: &str, id: &str) -> Result<(Value, 
         .map_err(db_error).and_then(|(raw,d,p)|Ok((record::parse(&raw)?,d,p)))
 }
 
-fn label(row: &Value, id: &str, owner: &str, space: &str) -> Result<String> {
+pub(super) fn label(row: &Value, id: &str, owner: &str, space: &str) -> Result<String> {
     let mut label = short_title(row["goal"].as_str().unwrap_or_default());
     if label.is_empty() {
         let code = digest(&(owner, space, id));
@@ -323,6 +329,22 @@ fn label(row: &Value, id: &str, owner: &str, space: &str) -> Result<String> {
     Ok(label)
 }
 
+fn dispatch_phase(r: &rusqlite::Row<'_>, row: &mut Value) -> Result<()> {
+    if matches!(row["state"].as_str(), Some("running" | "queued"))
+        && r.get::<_, Option<bool>>("dispatch_held")
+            .map_err(db_error)?
+            == Some(true)
+    {
+        row["dispatchStage"] = json!(if row["awaitingReceipt"] == true
+            || r.get::<_, bool>("dispatch_busy").map_err(db_error)?
+        {
+            "pausing"
+        } else {
+            "paused"
+        });
+    }
+    Ok(())
+}
 fn summary(r: &rusqlite::Row<'_>, row: &Value, label: &str) -> Result<Value> {
     let id = &row["id"];
     let (group, stage) = phase(row);
@@ -341,7 +363,14 @@ fn summary(r: &rusqlite::Row<'_>, row: &Value, label: &str) -> Result<Value> {
     )
 }
 
-fn details(db: &Connection, owner: &str, space: &str, id: &str, row: &Value) -> Result<Value> {
+fn details(
+    store: &Store,
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    id: &str,
+    row: &Value,
+) -> Result<Value> {
     let units = steps(db, owner, space, &row)?;
     let (mut usage, decision, policy) = usage(db, owner, space, id)?;
     let mut evidence = Vec::new();
@@ -368,7 +397,9 @@ fn details(db: &Connection, owner: &str, space: &str, id: &str, row: &Value) -> 
         usage["requests"] = json!(units.iter().filter(|s| s["model"] == true).count());
         usage["actions"] = json!(units.iter().filter(|s| s["model"] == false).count());
     }
-    Ok(json!({"steps":units,"usage":usage,"evidence":evidence,"decision":decision,"policy":policy}))
+    Ok(
+        json!({"steps":units,"usage":usage,"evidence":evidence,"dispatch":store.dispatch_view(db,space,id,row)?,"decision":decision,"policy":policy}),
+    )
 }
 
 impl Store {
@@ -450,6 +481,7 @@ impl Store {
                 Err(UNAVAILABLE) => return Err(UNAVAILABLE),
                 Err(_) => continue,
             }
+            dispatch_phase(r, &mut row)?;
             let id = row["id"].as_str().ok_or(DENIED)?;
             if row["planTask"] == 1 {
                 if plans.is_none() {
@@ -515,7 +547,7 @@ impl Store {
         }
         if let Some(id) = detail {
             let row = selected.ok_or(DENIED)?;
-            return details(&db, owner, space, id, &row);
+            return details(self, &db, owner, space, id, &row);
         }
         let count = counts[&filter.group].as_u64().ok_or(DENIED)? as usize;
         Ok(

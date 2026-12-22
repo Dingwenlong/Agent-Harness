@@ -5,7 +5,7 @@ import {createBuildInfo,verifyPair} from "../verify-build.mjs"
 
 // Offline fixtures only. Never launch a daemon, a model, or Electron.
 const {version} = createRequire(import.meta.url)("../package.json")
-const expected = {version,protocol:"task_space_v1",schema:7}
+const expected = {version,protocol:"task_space_v1",schema:8}
 const hash = "d".repeat(64)
 const current = {...expected,daemonSha256:hash}
 const front = await createBuildInfo(new URL("./missing-"+randomUUID(),import.meta.url))
@@ -18,7 +18,7 @@ function rejected(fn) {
 let probes = 0
 const read = () => {probes++;return expected}
 for (const bad of [null,{},front,{...current,daemonSha256:"c".repeat(64)},
-  {...current,version:"0.0.0"},{...current,schema:6},{...current,schema:"7"},{...current,protocol:"old"}])
+  {...current,version:"0.0.0"},{...current,schema:7},{...current,schema:"8"},{...current,protocol:"old"}])
   rejected(() => verifyPair(bad,hash,read))
 rejected(() => verifyPair(front,null,read))
 rejected(() => verifyPair({...current,daemonSha256:"invalid"},"invalid",read))

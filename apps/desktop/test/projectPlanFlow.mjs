@@ -85,7 +85,7 @@ function attach(win,file,valid,textOwner,confirmLoop,daemon) {
         const choice=await confirmLoop({account:state.account,model:state.model,goal:scenario.goal,
           action:"report",maxCalls:6,seconds:600})
         if(!choice)throw "ERR_PLAN_CANCELLED"
-        let current=await task("loop.start",{sources:p.sources})
+        let current=await task("loop.start",{sources:p.sources,controlled:!!scenario.controlled})
         let stopped=false,paused=false
         app.control=async request=>{
           if(request.id!==p.id||request.space!==p.space)return request.op==="agent.progress"?null:false
@@ -102,6 +102,7 @@ function attach(win,file,valid,textOwner,confirmLoop,daemon) {
           for(const [i,action] of scenario.steps.entries()){
             const step=i+1
             await task("loop.mark",{step,stage:"request"})
+            if(scenario.controlled)await task("loop.mark",{stage:"sending"})
             trace.feedback.push(structuredClone(current))
             while((paused||scenario.holdAt===step)&&!stopped&&live())await new Promise(r=>setTimeout(r,30))
             if(stopped||!live()){
@@ -111,6 +112,8 @@ function attach(win,file,valid,textOwner,confirmLoop,daemon) {
             }
             if(!current.allowed.includes(action))throw "ERR_INVALID_REQUEST"
             await task("loop.mark",{step,stage:"completed"})
+            while(scenario.controlled&&!stopped&&(await task("dispatch.inspect")).stage==="paused")await new Promise(r=>setTimeout(r,30))
+            if(stopped){await task("loop.step",{action:"stop"});return null}
             current=await task("loop.step",{action})
             if(action==="finish")return current.task
           }
@@ -240,8 +243,17 @@ async function plan({app,page,home,click,trace,list,allow},scenario,checkCancel=
   await home.fill(localDraft)
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
   await page.waitForFunction(()=>document.hasFocus())
-  await click("选择模型")
-  await page.locator(".model-list .model-row").filter({hasText:"Fixture"}).click()
+  const model=page.locator(".model-list .model-row").filter({hasText:"Fixture"})
+  const trigger=page.getByRole("button",{name:"选择模型",exact:true})
+  await trigger.click()
+  // Initial draft restoration can focus the composer and dismiss this menu.
+  // Only reopen a dismissed picker. Never repeat a send or approval.
+  await until(async()=>{
+    if(await model.isVisible())return true
+    if(await trigger.getAttribute("aria-expanded")==="false")await trigger.click()
+    return false
+  },"offline model picker")
+  await model.click()
   await click("发送")
   await click("ChatGPT 规划")
   await until(()=>app.evaluate(({BrowserWindow})=>{
@@ -533,6 +545,37 @@ try{
     await page.locator(".project-detail .project-outcome.accepted").waitFor()
     assert.deepEqual((await trace()).calls,[])
     assert.deepEqual((await trace()).prompts,[])
+  })
+  const gated={...multiple,goal:"分步核对两份报告并整理进展。",controlled:true,holdAt:1}
+  await session(gated,async ctx=>{
+    const {page,click,trace,app,allow}=ctx
+    const ref=await openLoop(ctx,gated)
+    await allow("允许本次执行")
+    await click("授权并开始")
+    await until(async()=>(await trace()).feedback.length===1,"controlled model ticket")
+    const authorized=await progress(page,ref)
+    assert.equal(authorized.controlled,true)
+    assert.deepEqual(Object.keys(authorized.dispatch).sort(),["action","token"])
+    assert.equal(await page.evaluate(r=>window.harness.projects.holdLoop(r,true),ref),false)
+    await allow("暂停执行")
+    await click("暂停执行")
+    await page.locator(".project-loop-current").filter({hasText:"暂停中"}).waitFor()
+    await app.evaluate(({app})=>{app.scenario.holdAt=2})
+    await page.locator(".project-loop-current").filter({hasText:"已暂停"}).waitFor()
+    assert.equal((await trace()).feedback.length,1)
+    await click("查看 Agent 控制台")
+    const row=page.locator(".ac-row").filter({hasText:gated.goal})
+    await row.click()
+    await allow("继续执行")
+    await click("继续执行")
+    await until(async()=>(await trace()).feedback.length===2,"original decision resumed once")
+    await row.getByText("等待模型回执",{exact:true}).waitFor()
+    await click("返回执行")
+    assert.deepEqual((await progress(page,ref)).facts.map(f=>f.action),["inspect"])
+    await app.evaluate(({app})=>{app.scenario.holdAt=0})
+    await page.locator(".project-detail .project-outcome.pending").waitFor()
+    assert.equal((await trace()).feedback.length,6)
+    assert.equal(loopRuns(await trace()).length,1)
   })
   await session({...interrupted,holdAt:1},async ctx=>{
     const {page,click,allow,trace,list}=ctx

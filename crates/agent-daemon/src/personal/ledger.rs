@@ -111,7 +111,7 @@ fn original_digest(h: &Home<'_>, config: u64, c: &Claim<'_>, permit: Option<&str
 fn version(db: &Connection) -> Result<i64> {
     db.query_row("SELECT user_version FROM pragma_user_version
         WHERE (user_version IN (4,5) AND (SELECT application_id FROM pragma_application_id)=1129599041)
-            OR (user_version IN (6,7) AND (SELECT application_id FROM pragma_application_id)=0x4354534b)",
+            OR (user_version IN (6,7,8) AND (SELECT application_id FROM pragma_application_id)=0x4354534b)",
         [], |r| r.get(0)).map_err(storage)
 }
 
@@ -577,7 +577,7 @@ fn settle(
         end.answer = None;
     }
     let mut usage = end.usage;
-    if budget.get("project_permit").is_some() && matches!(version(tx)?, 6 | 7) {
+    if budget.get("project_permit").is_some() && matches!(version(tx)?, 6 | 7 | 8) {
         if let Some(total) =
             agent_storage::local_tasks::store::calls::close(tx, h.owner, &h.space, id)?
         {

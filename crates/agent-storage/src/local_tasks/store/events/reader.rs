@@ -239,7 +239,7 @@ impl Reader {
             .map_err(db_error)?;
         let ok: bool = db
             .query_row(
-                "SELECT (SELECT user_version FROM pragma_user_version)=7
+                "SELECT (SELECT user_version FROM pragma_user_version)=8
           AND (SELECT application_id FROM pragma_application_id)=0x4354534b
           AND (SELECT journal_mode FROM pragma_journal_mode)='wal'",
                 [],

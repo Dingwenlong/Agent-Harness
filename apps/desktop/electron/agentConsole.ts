@@ -1,5 +1,6 @@
 import {randomBytes} from "node:crypto"
 import type {ConsoleDetail,ConsoleError,ConsoleFilter,ConsolePage,ConsoleQuery,ConsoleResult,ConsoleRow,ConsoleTarget} from "../agentConsole"
+import type {NativeGate,dispatchController} from "./dispatch"
 import type {TaskDetail,TaskRef} from "../projectTasks"
 
 import {watchPage,type Send,type Watermark} from "./consoleWatch"
@@ -38,7 +39,7 @@ export function supportsConsole(capabilities:unknown){
 // One instance per bound window and daemon. Keep only the current page of
 // short-lived references. Native keys and cursors stay in the main process.
 export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDetail>,
-    enabled=()=>false,notify:(snapshot:string,reset:boolean)=>void=()=>{}){
+    enabled=()=>false,notify:(snapshot:string,reset:boolean)=>void=()=>{},issue?:ReturnType<typeof dispatchController>["issue"]){
   let page:Binding|undefined
   let generation=0
   function close(){generation++;page?.live?.close();page=undefined}
@@ -149,10 +150,12 @@ export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDeta
   }
   function detail(input:ConsoleTarget){
     return read<ConsoleDetail>(async assertCurrent=>{
-      const value=await send<ConsoleDetail>({op:"console.detail",...resolve(input)})
+      const target=resolve(input)
+      const value=await send<Omit<ConsoleDetail,"dispatch">&{dispatch?:NativeGate}>({op:"console.detail",...target})
       assertCurrent()
       current()
       return {
+        dispatch:issue?.(value.dispatch,target.space,target.id,()=>page?.snapshot===input.snapshot&&performance.now()<page.expires),
         decision:value.decision,policy:value.policy,
         usage:fields(value.usage,"attempts","limit","reserved","modelLimit","requests","actions"),
         steps:value.steps.map(s=>fields(s,"ordinal","name","state","dependency","model","version","verifiedOutput")),

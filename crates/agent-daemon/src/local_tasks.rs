@@ -24,6 +24,17 @@ enum Request {
     Prepare {},
     #[serde(rename = "task_space_v1")]
     Open { owner: String, create: bool },
+    #[serde(rename = "dispatch.inspect")]
+    DispatchInspect { space: String, id: String },
+    #[serde(rename = "dispatch.hold")]
+    DispatchHold { input: store::dispatch::Command },
+    #[serde(rename = "dispatch.release")]
+    DispatchRelease { input: store::dispatch::Command },
+    #[serde(rename = "dispatch.receipt")]
+    DispatchReceipt {
+        hold: bool,
+        input: store::dispatch::Command,
+    },
     #[serde(rename = "space.list")]
     List {},
     #[serde(rename = "console.snapshot")]
@@ -146,6 +157,8 @@ enum Request {
     LoopSource { id: String, space: String },
     #[serde(rename = "loop.start")]
     LoopStart {
+        #[serde(default)]
+        controlled: bool,
         id: String,
         space: String,
         sources: Vec<Source>,
@@ -310,9 +323,18 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
             db.submit_plan(&space, &id, sources, &digest)
         }
         LoopSource { id, space } if hex(&id, 32) && hex(&space, 32) => db.loop_source(&space, &id),
-        LoopStart { id, space, sources } if hex(&id, 32) && hex(&space, 32) => {
-            db.loop_start(&space, &id, sources)
+        DispatchInspect { space, id } if hex(&space, 32) && hex(&id, 32) => {
+            db.dispatch_inspect(&space, &id)
         }
+        DispatchHold { input } => db.dispatch(true, input, false),
+        DispatchRelease { input } => db.dispatch(false, input, false),
+        DispatchReceipt { hold, input } => db.dispatch(hold, input, true),
+        LoopStart {
+            id,
+            space,
+            sources,
+            controlled,
+        } if hex(&id, 32) && hex(&space, 32) => db.start_loop(&space, &id, sources, controlled),
         LoopMark {
             space,
             id,
