@@ -1,0 +1,73 @@
+/* 任务中心沿用主窗口的主题与侧栏。 */
+.tc{width:100%;max-width:946px;margin:15px auto 32px}
+.tc-title,.tc-filter,.tc-tabs,.tc-title label,.tc-back{display:flex;align-items:center}
+.tc-title{gap:12px;flex-wrap:wrap}
+.tc-title h1{margin-right:4px}
+.tc-title select,.tc-title label{color:var(--secondary);font-size:13px;border:1px solid var(--edge);border-radius:8px;height:34px;background:var(--paper)}
+.tc-title select{padding:0 8px}
+.tc-title #tc-scope{border-color:transparent;background:var(--sheet)}
+.tc-title label{margin-left:auto;width:215px;gap:7px;padding:0 10px;color:var(--muted)}
+.tc .tc-title label>input[type=search]{padding:0;margin:0;border:none;background:transparent;outline:none}
+.tc-title label:focus-within{outline:2px solid var(--primary)}
+.tc-filter{justify-content:space-between;margin-top:19px;border-bottom:1px solid var(--line)}
+#tc-count{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#tc-clear{font-size:13px}
+.tc-tabs{gap:26px;flex-wrap:wrap}
+.tc-tabs button{padding:10px 1px 12px;border-radius:0;border-bottom:2px solid transparent}
+.tc-tabs button span{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.tc-tabs button:hover{background:transparent;color:var(--primary)}
+.tc-tabs button[aria-pressed=true]{color:var(--primary);border-color:currentColor;font-weight:600}
+.tc-tabs [aria-pressed=true] span{color:inherit}
+.tc-results h2{margin:24px 0 6px;font-size:13px;color:var(--muted);font-weight:500}
+.tc-line{display:grid;align-items:center;grid-template-columns:34px minmax(0,1fr) 84px 92px 16px;gap:13px;padding:14px 8px;color:var(--ink)}
+.tc-line+.tc-line{border-top:1px solid var(--line)}
+.tc-line:hover,.tc-line:focus-visible{background:var(--sheet);text-decoration:none}
+.tc-line:hover b,.tc-line:focus-visible b{color:var(--primary)}
+.tc-icon{display:grid;place-items:center;color:var(--primary);background:var(--tint);border-radius:10px;width:34px;height:34px}
+.tc-info{min-width:0}
+.tc-info>*{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tc-info b{font-size:15px;font-weight:550}
+.tc-info small{font-size:13px;margin-top:4px}
+.tc-state{display:inline-flex;align-items:center;gap:7px;font-size:13px;justify-self:start;color:var(--muted)}
+.tc-state::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.tc-state.attention{color:var(--amber)}
+.tc-state.review{color:var(--violet)}
+.tc-state.active,.tc-extra{color:var(--primary)}
+.tc-state.passed{color:var(--positive)}
+.tc-extra,.tc-line>svg{justify-self:end;font-size:13px}
+.tc-line>svg{color:var(--muted);width:15px}
+.ended+.tc-extra{color:var(--muted);font-variant-numeric:tabular-nums}
+.tc-empty{text-align:center;color:var(--muted);padding:80px 0}
+.tc-detail{max-width:752px;margin:auto}
+.tc-back{width:fit-content;color:var(--muted);gap:6px;margin-bottom:28px}
+.tc-back svg{transform:rotate(180deg)}
+.tc-meta{margin-top:7px;color:var(--muted);font-size:13px}
+.tc-detail h2{margin-top:28px;padding-top:24px;border-top:1px solid var(--line)}
+.tc-detail details{margin-block:18px;padding:10px 16px;background:var(--sheet);border-radius:10px;border:0}
+.tc-detail details ol,.tc-detail details p{padding-bottom:8px}
+.tc-detail summary{font-weight:550}
+.tc-detail .row+small{display:block;margin-top:10px}
+@media(max-width:1000px){
+  .tc{margin-top:8px}
+  .tc-title label{width:174px}
+  .tc-line{grid-template-columns:32px minmax(0,1fr) 74px 84px 15px;gap:9px}
+  .tc-tabs{gap:17px}
+}
+@media(max-width:670px){
+  .tc-title{gap:10px}
+  .tc-title h1{font-size:22px}
+  .tc-title label{order:3;width:calc(100% - 130px);margin:0;flex-grow:1}
+  .tc-title #tc-mode{order:4}
+  .tc-filter{margin-top:12px;flex-wrap:wrap}
+  #tc-clear{margin-left:auto}
+  .tc-tabs{gap:0;justify-content:space-between;width:100%}
+  .tc-tabs button{gap:3px;font-size:13px}
+  .tc-tabs button span{font-size:11px}
+  .tc-results h2{margin-top:18px}
+  .tc-icon,.tc-line>svg{display:none}
+  .tc-line{grid-template-columns:minmax(0,1fr) auto;padding:12px 0;gap:4px 10px}
+  .tc-info{grid-row:span 2}
+  .tc-info b{font-size:14px}
+  .tc-info small,.tc-extra,.tc-state{font-size:12px}
+  .tc-state{justify-self:end}
+}
