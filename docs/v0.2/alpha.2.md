@@ -71,4 +71,4 @@ node package-win.mjs ../../target/desktop-v0.2.0-alpha.2-p1 ../../target/release
 node test/conversation.mjs ../../target/desktop-v0.2.0-alpha.2-p1/Centaurus.exe
 ```
 
-进入 alpha.3 前仍需单独评审持久事件水位、派发开关迁库和管道推送帧。进入 alpha.4 前统一插件、Skill、迷你应用与小工具的用户可见词表。
+修订包对应的 `46c43c9` 已复验通过。[alpha.3 技术评审](alpha.3.md)单独记录持久事件水位、派发开关迁库和管道推送帧。进入 alpha.4 前统一插件、Skill、迷你应用与小工具的用户可见词表。
