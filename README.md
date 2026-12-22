@@ -4,18 +4,20 @@
 
 Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工具整理资料、检查代码，也可以让 ChatGPT 根据每一步的结果继续规划。**任务按项目（Space）组织，无需创建画布，最终成果由你验收。**
 
-**Windows x64 · v2.9.0-preview.20**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
+**Windows x64 · V0.1 Beta（0.1.0-beta.1）**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
+
+本次重新编号，原 v2.9 对应 **[V0.1 Beta](docs/v0.1/README.md)**，原 v3.0 的规划归入 [V0.2](docs/v0.2/README.md)。旧预览的版本号与验收记录保留，协议和资料库格式不随产品改名。
 
 ## 选择一种工作方式
 
 | 想做什么 | 从哪里开始 | 需要什么 |
 | --- | --- | --- |
 | [在本机完成任务](#在本机整理清单) | 在首页描述整理清单、生成资料覆盖报告、检查源码或对比版本的目标，按需添加文件 | 无需账号、模型或画布 |
-| [从文件提炼知识](docs/v2/v2.9/folders-and-knowledge.md) | 直接到「知识笔记」选择文件，或在画布上连接文件夹，选中资料后点「摘录知识」 | 原文分段和表格摘录在本机完成。核对原文并确认后，相关任务可引用 |
-| [让 ChatGPT 逐步规划](#用-chatgpt-规划资料报告) | 个人项目不选画布，从会话打开「ChatGPT 规划」，采纳并保存计划后，选择本机单步或多步自主执行 | Windows 个人试用包、ChatGPT 套餐授权和已选模型 |
-| [用 Claude、Gemini 或 DeepSeek](#使用-claudegemini-或-deepseek) | 在「设置 → 管理自定义模型」配置，核对发送内容和工具回传 | 当前项目与会话许可、对应厂商的 API Key 和额度 |
+| [从文件提炼知识](docs/v0.1/contracts/folders-and-knowledge.md) | 从「资料库 → 文件与成果」导入文件并点「提炼知识」，或在画布上连接文件夹，选中资料后点「摘录知识」 | 原文分段和表格摘录在本机完成。核对原文并确认后，相关任务可引用 |
+| [让 ChatGPT 逐步规划](#用-chatgpt-规划资料报告) | 个人项目不选画布，从会话打开「ChatGPT 规划」，采纳并保存计划后，选择本机单步或多步自主执行 | Windows 个人 Beta 版、ChatGPT 套餐授权和已选模型 |
+| [使用 API Key](#使用-api-key) | 在「设置 → 模型与授权」配置 OpenAI、Claude、Gemini 或 DeepSeek，核对发送内容和工具回传 | 当前项目与会话许可、对应厂商的 API Key 和额度 |
 | [记住偏好或复用方法](#让会话记住偏好或提炼技能) | 左下角「个人空间」管理记忆和偏好，会话内用「会话偏好」或 `/learn` | 仅从已验收的记录提炼技能 |
-| [用项目技能和工具](docs/v2/v2.9/task-space.md) | 在「项目规则」启用资料检查、摘要或海报。选定输入后可从首页或画布发起，交付后统一验收 | 各项目分别授权。内置工具无需登录 |
+| [用项目技能和工具](docs/v0.1/contracts/task-space.md) | 在「项目规则」启用资料检查、摘要或海报。选定输入后可从首页或画布发起，交付后统一验收 | 各项目分别授权。内置工具无需登录 |
 
 **升级前请备份完整的个人数据目录。** 当前源码使用 CTSK 6，旧程序无法直接打开升级后的任务库。首次连接时会核对旧模型账本和内容来源，保留历史与待结算动作。旧版自定义模型密钥需要在 Windows 安全输入窗口重新录入。[查看迁移和恢复边界](docs/v2/phase-1/storage.md)
 
@@ -23,9 +25,11 @@ Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工�
 
 ### 从文件提炼知识
 
-在「知识笔记」选择项目或「个人通用」，点「选择文件」导入 TXT、Markdown、Word、Excel、CSV 或文字版 PDF。点「自动挑重点」后，应用会在本机摘录段落或表格行，保留出处并保存到「待你确认」。展开原文，修改或忽略不准确的条目，勾选其余条目批量确认。
+在「资料库」选择项目，点「导入文件」添加 TXT、Markdown、Word、Excel、CSV 或文字版 PDF。导入仅保存原件。在「文件与成果」预览最新文本并点「提炼知识」，应用在本机摘录段落或表格行，切换到「知识笔记」供你核对出处、修改和确认。
 
-也可在「新对话」添加文件并输入「帮我把这份文件整理成知识，存入项目知识库」。经常使用同一目录时，在画布点「更多 → 连接本机文件夹」，双击卡片选择资料。监听只提醒变化，读取文件仍需逐份确认。[查看版本更新、知识引用和文件限制](docs/v2/v2.9/folders-and-knowledge.md)
+批量处理可从「知识笔记」选择最多 16 份入库资料。默认只在本项目生效，明确选择「个人通用」并确认后才可跨项目引用。[资料库设计](docs/ui/v0.1/resource-library.md)
+
+也可在「新对话」添加文件并输入「帮我把这份文件整理成知识，存入项目知识库」。经常使用同一目录时，在画布点「更多 → 连接本机文件夹」，双击卡片选择资料。监听只提醒变化，读取文件仍需逐份确认。[查看版本更新、知识引用和文件限制](docs/v0.1/contracts/folders-and-knowledge.md)
 
 ### 搜索工作区
 
@@ -33,7 +37,7 @@ Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工�
 
 ### 在本机整理清单
 
-已有 Windows 试用包时，保留完整目录并打开 `Centaurus.exe`。如果刚克隆仓库，请先[从源码启动](#从源码启动)。 以下按统一首页说明。旧预览包的分步入口见文末对应版本记录。
+已有 Windows Beta 包时，保留完整目录并打开 `Centaurus.exe`。如果刚克隆仓库，请先[从源码启动](#从源码启动)。 以下按统一首页说明。旧预览包的分步入口见文末对应版本记录。
 
 1. 在「新对话」中不关联画布，也不选云端模型。将以下四行一起粘贴到输入框。
 
@@ -51,23 +55,23 @@ Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工�
 
 在「任务记录」按项目或关联画布筛选。一个任务可以同时出现在多张画布的筛选结果里，在全部任务中只算一次。从详情返回会保留筛选条件。任务执行完成后，请核对证据，一次决定覆盖本次交付的整组成果。
 
-从「我的文件」（统一管理当前项目的任务成果、笔记与导入资料，支持筛选「全部 / 成果 / 文档 / 图片 / 收藏 / 全部版本」及一键加入项目画布）复用已验收版本。上游撤回后，失效版本仍按当前读取权限保留历史，不能用于新任务。重新打开相关草稿时，请确认移除失效引用、核对其余输入，再选择有效版本。
+从「资料库 → 文件与成果」（统一管理当前项目的任务成果、笔记与导入资料，支持筛选「全部 / 成果 / 文档 / 图片 / 收藏 / 全部版本」及一键加入项目画布）复用已验收版本。上游撤回后，失效版本仍按当前读取权限保留历史，不能用于新任务。重新打开相关草稿时，请确认移除失效引用、核对其余输入，再选择有效版本。
 
 ### 在主窗口使用 ChatGPT
 
-在「设置 → 管理 ChatGPT」授权并选好模型后，点「ChatGPT 文本任务」。文本任务、规划和历史记录都在 Centaurus 主窗口内打开。未连接账号或未选模型时，可点「查看本机文本记录」。打开任务页不会发送请求，也不会带入工作区草稿和附件。
+在「设置 → 模型与授权 → OpenAI → Token Plan 授权」连接账号并关联可用模型后，点「ChatGPT 文本任务」。文本任务、规划和历史记录都在 Centaurus 主窗口内打开。未连接账号或未选模型时，可点「查看本机文本记录」。打开任务页不会发送请求，也不会带入工作区草稿和附件。
 
 点「返回工作台」可回到设置，保存的回答或计划可在对应页面继续处理。发送前仍会单独弹出核对框，确认本次发送的内容。
 
 需要多模型协作时，在新开的文本任务中选择「协作任务」。GPT-6.3-Astra 规划和逐项验收，GPT-6.2-Sol 执行和返工。两种模型都需在当前账号目录中可用。每次请求单独预览并确认，最多 4 轮、9 次请求。可在附加要求中手填 TypeScript 示例和函数用例，应用会把它们纳入发送预览并在本机核验候选。打开历史记录不会续跑。
 
-### 使用 Claude、Gemini 或 DeepSeek
+### 使用 API Key
 
-打开 Windows 个人预览包，在「设置 → 管理自定义模型」选择厂商，填写该账号可用的模型 ID，点击「配置 API Key」。只在单独的 Windows 原生窗口输入密钥。每家可保存一组，更新模型时可留空沿用原密钥。Rust 守护进程使用 Windows DPAPI 保护密钥，保存配置不会测试密钥或发起推理。
+打开 Windows 个人 Beta 版，在「设置 → 模型与授权」选择 OpenAI、Claude、Gemini 或 DeepSeek，点「配置 API Key」。每家可关联 1–32 个模型 ID。OpenAI 的 API Key 与 ChatGPT 套餐分别授权、分别计费，切换模型不触发推理。只在单独的 Windows 原生窗口输入密钥。每家可保存一组，更新模型时可留空沿用原密钥。Rust 守护进程使用 Windows DPAPI 保护密钥，保存配置不会测试密钥或发起推理。
 
 在「模型任务」输入目标，例如「请用计算工具求出 128 × 36，再减去 800」。展开「本次工具」，设置计算、统计、分组和工具发现的权限。默认逐步确认，可改为本次允许或关闭全部工具。点「核对并发送」，按当前项目和会话授权。每家 API 账户分别计费，单次任务最多 6 轮请求。结果不明时先核对厂商账单，应用不会自动重发。
 
-如需查看资料，勾选文件片段、目录或本机知识，再从系统窗口选择。文件仅支持本机 UTF-8 文本，单份上限 4 KiB。目录只列第一层，最多 32 项。文件片段与目录名每次回传都需确认，获准内容可能在同一任务后续请求中复用。知识匹配结果仅在本机展示。[查看范围和限制](docs/v2/v2.9/personal-models.md)
+如需查看资料，勾选文件片段、目录或本机知识，再从系统窗口选择。文件仅支持本机 UTF-8 文本，单份上限 4 KiB。目录只列第一层，最多 32 项。文件片段与目录名每次回传都需确认，获准内容可能在同一任务后续请求中复用。知识匹配结果仅在本机展示。[查看范围和限制](docs/v0.1/contracts/personal-models.md)
 
 ### 让会话记住偏好或提炼技能
 
@@ -95,13 +99,13 @@ Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工�
 2. 选择「多步自主执行」，再选两份文件名不同、正文相同的测试文本，点「授权并开始」。
 3. 查看模型是否根据重复份数选择合并，检查最终报告能否追溯到两份原件。[查看早期操作示例和停止规则](docs/archive/v2/v2.9/chatgpt-loop-preview.md)
 
-Windows 个人试用包退出时，可为已授权的多步计划选择「继续任务并退出」或「停止任务并退出」。前者由 Rust 守护进程在原时限内继续运行。重新打开同一版本，到「任务记录」查看进度、暂停、停止或验收。普通文本、协作任务和 API Key 调用不会随之获得后台权限。
+Windows 个人 Beta 版退出时，可为已授权的多步计划选择「继续任务并退出」或「停止任务并退出」。前者由 Rust 守护进程在原时限内继续运行。重新打开同一版本，到「任务记录」查看进度、暂停、停止或验收。普通文本、协作任务和 API Key 调用不会随之获得后台权限。
 
 ## 数据与权限
 
-- **本机任务**使用选定的文件快照。首页文档附件按提取后的文本计算，每份最多 128 KiB。更大的文档可以直接在「知识笔记」导入。任务预览会列出匹配的有效知识，验收时可核对引用版本。静态检查不运行代码，生成补丁不改动原件。明确要求验证且配置用例后，在隔离环境中核验选定的 JS 或 TS 函数。
+- **本机任务**使用选定的文件快照。首页文档附件按提取后的文本计算，每份最多 128 KiB。更大的文档可以直接在「资料库」导入。任务预览会列出匹配的有效知识，验收时可核对引用版本。静态检查不运行代码，生成补丁不改动原件。明确要求验证且配置用例后，在隔离环境中核验选定的 JS 或 TS 函数。
 - **ChatGPT 规划**需要确认发送目标。保存后的计划默认在本机单步执行。另行授权多步执行后，每轮会发送原目标、任务类型、固定说明、可选动作和步骤统计。应用不会自动附带文件名、路径、文件或成果正文。
-- **多步授权**最多追加 6 次套餐请求，限时 10 分钟。执行中可以停止，已发出的请求可能消耗额度。开始后中断的计划不能重跑。真实账号的多轮表现和用量仍待验证。
+- **多步授权**最多追加 6 次套餐请求，限时 10 分钟。执行中可以停止，已发出的请求可能消耗额度。开始后中断的计划不能重跑。实际消耗以当前账号的用量记录为准。
 - **尚未开放**的功能包括 Docker 工程执行、原目录写回和第三方可执行插件安装。[查看本机验证与剩余验收](docs/v2/phase-2/local-verification.md)
 
 ## 开发与验证
@@ -122,7 +126,9 @@ npm start
 
 `npm start` 和 `npm test` 会校验桌面构建与实际启动的守护进程。若版本、协议、CTSK 版本或文件摘要不一致，请在仓库根目录依次执行 `cargo build --release --locked -p agent-daemon` 和 `npm --prefix apps/desktop run build`。
 
-`npm start` 可体验本机任务。联网模型需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v29-text-p20/Centaurus.exe`。打包目录须尚不存在。此包未签名。
+`npm start` 可体验本机任务。联网模型需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v0.1.0-beta.1/Centaurus.exe`。打包目录须尚不存在。此包未签名。
+
+Windows 个人版沿用原有的 `%LOCALAPPDATA%\Centaurus 2.9 Preview` 数据目录，保留已有项目、对话和授权。开发版及显式隔离的测试目录保持独立。
 
 内置查重、摘要、原文摘录和代码核验可独立使用。旧版的本机模型写作、自动代码修订和模型复核已停用，原有资料及任务不会自动转交给联网模型。
 
@@ -158,16 +164,17 @@ python -B docs/v2/phase-1/check_provider_auth.py
 
 ## 文档导航
 
-[v2.9 现行总稿](docs/v2/architecture-v2.9.md)与[架构决策](docs/v2/architecture-decisions.md)规定任务和模型边界。工程执行仍遵循 [v2.8 封存决议](docs/v2/phase-2/BASELINE.md)。核对已实现能力请看[当前架构](docs/v2/architecture-current.md)与[实施矩阵](docs/v2/implementation-matrix.md#当前运行时)。[交互规格](docs/ui/v2.9/workspace-spec.md)和[历史版本](docs/archive/README.md)单独维护。
+[V0.1 Beta 现行总稿](docs/v0.1/architecture-v0.1.md)与[架构决策](docs/v0.1/architecture-decisions.md)规定任务和模型边界。工程执行仍遵循 [v2.8 封存决议](docs/v2/phase-2/BASELINE.md)。核对已实现能力请看[当前架构](docs/v0.1/architecture-current.md)与[实施矩阵](docs/v0.1/implementation-matrix.md#当前运行时)。[交互规格](docs/ui/v0.1/workspace-spec.md)和[历史版本](docs/archive/README.md)单独维护。
 
 | 主题 | 阅读入口 |
 | --- | --- |
-| 项目、会话、任务、画布与成果 | [核心对象与任务契约](docs/v2/v2.9/task-space.md) · [统一任务验收场景](docs/v2/v2.9/acceptance.md#项目与任务) · [个人模型](docs/v2/v2.9/personal-models.md) |
+| 项目、会话、任务、画布与成果 | [核心对象与任务契约](docs/v0.1/contracts/task-space.md) · [统一任务验收场景](docs/v0.1/contracts/acceptance.md#项目与任务) · [个人模型](docs/v0.1/contracts/personal-models.md) |
 | 执行与验收 | [角色分工](docs/v2/phase-1/task.md) · [执行与恢复](docs/v2/phase-1/execution.md) · [任务模式](docs/v2/phase-1/task-modes.md) · [经验治理](docs/v2/phase-1/learning.md) |
 | 账号与模型 | [工作区身份](docs/v2/phase-1/identity.md) · [模型授权与计费](docs/v2/phase-1/provider-auth.md) · [路由规则](docs/v2/phase-1/gateway.md) |
 | 接口与存储 | [Phase 1 契约](docs/v2/phase-1/README.md) · [Port 与 DTO](docs/v2/phase-1/ports.md) · [Rust 签名](docs/v2/phase-1/contracts.rs) · [事务契约](docs/v2/phase-1/storage.md) · [SQLite DDL](docs/v2/phase-1/schema.sql) |
 | 工程隔离 | [v2.8 蓝图](docs/archive/v2/architecture-v2.8.md) · [执行契约](docs/v2/phase-2/project-execution.md) · [安全评审](docs/v2/phase-2/security-review.md) · [验收 E01–E33](docs/v2/phase-2/acceptance.md) · [封存决议](docs/v2/phase-2/BASELINE.md) |
-| 界面设计 | [分页设计说明](docs/ui/v2.9/README.md) · [离线交互目录](docs/ui/v2.9/index.html) · [个人空间](docs/ui/v2.9/pages/personal-space.md) · [图标与初稿](docs/ui/README.md) |
+| 下一版设计 | [V0.2 范围与实施计划](docs/v0.2/README.md) · [控制台和扩展架构](docs/v0.2/architecture-v0.2.md) |
+| 界面设计 | [分页设计说明](docs/ui/v0.1/README.md) · [离线交互目录](docs/ui/v0.1/index.html) · [个人空间](docs/ui/v0.1/pages/personal-space.md) · [图标与初稿](docs/ui/README.md) |
 
 <details>
 <summary>报告已交付，为什么还没通过验收？</summary>
@@ -188,11 +195,11 @@ python -B docs/v2/phase-1/check_provider_auth.py
 
 | 版本 | 主要变化 |
 | --- | --- |
-| [v2.9.0-preview.20](docs/v2/v2.9/unification-review.md) | 修复旧版 Windows 项目库因 SQL 换行符差异无法打开的问题 |
-| [v2.9.0-preview.19](docs/v2/v2.9/unification-review.md) | 按项目和画布筛选、失效引用提醒、整组验收、任务与成果分页 |
-| [v2.9.0-preview.18](docs/v2/v2.9/unification-review.md) | 四家模型接入、ChatGPT 协作任务、移除本机模型包和导入入口 |
-| [v2.9.0-preview.17](docs/v2/v2.9/unification-review.md) | 分次选取源码、兼容性验证、任务级后台执行与暂停、独立续签授权 |
-| [v2.9.0-preview.16](docs/v2/v2.9/folders-and-knowledge.md) | 画布文件夹卡片、本机文档解析、AI 批量提炼、知识审核和项目任务引用 |
+| [v2.9.0-preview.20](docs/v0.1/contracts/unification-review.md) | 修复旧版 Windows 项目库因 SQL 换行符差异无法打开的问题 |
+| [v2.9.0-preview.19](docs/v0.1/contracts/unification-review.md) | 按项目和画布筛选、失效引用提醒、整组验收、任务与成果分页 |
+| [v2.9.0-preview.18](docs/v0.1/contracts/unification-review.md) | 四家模型接入、ChatGPT 协作任务、移除本机模型包和导入入口 |
+| [v2.9.0-preview.17](docs/v0.1/contracts/unification-review.md) | 分次选取源码、兼容性验证、任务级后台执行与暂停、独立续签授权 |
+| [v2.9.0-preview.16](docs/v0.1/contracts/folders-and-knowledge.md) | 画布文件夹卡片、本机文档解析、AI 批量提炼、知识审核和项目任务引用 |
 | v2.9.0-preview.15 | 项目规划遵守模型限制，按会话隔离画布草稿，撤权后隐藏派生标题。设置页显示版本、协议、项目库版本和后端指纹 |
 | [v2.9.0-preview.14](#在主窗口使用-chatgpt) | 将设置页的 ChatGPT 文本任务和本机记录统一到主窗口，保留独立发送确认 |
 | [v2.9.0-preview.13](docs/archive/v2/v2.9/workspace-search-preview.md) | 在顶部按名称或路径查找任务、资料、输入快照、成果和已授权文件 |

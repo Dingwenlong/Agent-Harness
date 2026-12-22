@@ -1,6 +1,6 @@
 # Centaurus v2.8 工程执行 G0 离线验证
 
-2026-12-17 · [当前架构](../architecture-current.md) · [实施矩阵](../implementation-matrix.md) · [验收原文](acceptance.md) · [工程执行契约](project-execution.md)
+2026-12-17 · [当前架构](../../v0.1/architecture-current.md) · [实施矩阵](../../v0.1/implementation-matrix.md) · [验收原文](acceptance.md) · [工程执行契约](project-execution.md)
 
 **结论**　完成 E01、E02、E03、E15、E19、E24 的 G0 契约实现及离线自测。六项还需在各自的 G1 或 G2 环境复验。G1 继续暂缓。现有桌面预览包和用户数据库保持原样，真实工程执行、原目录写回、工具安装和发布仍关闭。
 
@@ -28,7 +28,7 @@
 1. [权限与协商](../../../crates/agent-kernel/src/project/mod.rs)只读取受信侧事实。[冻结计划](../../../crates/agent-kernel/src/project/plan.rs)绑定任务、输入树、候选、插件、用例和动作。示例一轮需要 751 秒，含依赖准备 150 秒、两次构建各 210 秒、四次用例各 45 秒和本地差异复算 1 秒。每次引擎动作的预留包含清理时间。单例自己的超时仍独立生效。
 2. [执行状态机](../../../crates/agent-kernel/src/project/run.rs)将审批挑战绑定当前连接、计划和请求，最长 120 秒，仅本轮许可本身无需引擎。T3 持久认领后才允许准备资源，T4 核对实际资源且再次检查权限和时间后才能执行。[回执校验](../../../crates/agent-proto/src/project_receipt.rs)和[双侧比较](../../../crates/agent-proto/src/project_evidence.rs)仅产出验证事实，不能代替最终验收。
 3. [003 迁移](../../../crates/agent-storage/migrations/003-project.sql)仅在显式建立并验证过标记、身份和结构的隔离副本上运行。沿用核心 `tool_journal` 和 `approvals`，增加计划、步骤、事件三张表。[恢复逻辑](../../../crates/agent-storage/src/project/recovery.rs)只允许核对原执行和意图，结果未知时保留预算，禁止重新派发。降级准备只封锁新动作，保留 v3 事实。默认 Store 和桌面库均未启用 v3。
-4. G0 的审批窗口、文件代理、引擎、采集凭证和任务卡片由受信侧夹具提供。桌面没有工程提交、代签、写回或安装入口。后续需先按 [AD27](../architecture-decisions.md) 与[安全评审](security-review.md)确认实验条件，再进入 G1。任何阶段均不得据此推断下一阶段已放行。
+4. G0 的审批窗口、文件代理、引擎、采集凭证和任务卡片由受信侧夹具提供。桌面没有工程提交、代签、写回或安装入口。后续需先按 [AD27](../../v0.1/architecture-decisions.md) 与[安全评审](security-review.md)确认实验条件，再进入 G1。任何阶段均不得据此推断下一阶段已放行。
 
 ## 复验命令与结果
 

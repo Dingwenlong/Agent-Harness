@@ -32,6 +32,7 @@ try{
       const auth=fixture.auth
       return {
         auth_state:auth==="ready"||auth==="unconfigured"?"authorized":auth,
+        selected:auth==="ready"?{slug:"fixture",display_name:"本机测试模型"}:undefined,
         configured:auth==="ready",quota_state:"unknown",config_revision:++fixture.revision,
         flow:auth==="authorizing"?"pending":undefined
       }
@@ -53,13 +54,14 @@ try{
   const panel=page.getByRole("dialog",{name:"ChatGPT 账号与模型"})
   const start=async()=>{
     await click("设置")
-    await click("管理 ChatGPT")
+    await page.getByRole("tab",{name:"模型与授权"}).click()
+    await click("Token Plan 授权")
     await panel.waitFor()
   }
   const back=async()=>{
     await click("关闭 ChatGPT 账号与模型")
     await panel.waitFor({state:"hidden"})
-    await click("返回")
+    await page.keyboard.press("Escape")
   }
   const work="ChatGPT 文本任务",history="查看本机文本记录"
   const launch=async(label,auth,exit={status:"closed"})=>{
@@ -73,7 +75,7 @@ try{
   await launch(work,"disconnected")
   await panel.getByText("未连接",{exact:true}).waitFor()
   await launch(history,"ready")
-  await panel.getByText("已保存选择",{exact:true}).waitFor()
+  await panel.locator("dl").getByText("本机测试模型",{exact:true}).waitFor()
   await back()
   assert.equal(await goal.inputValue(),"留在个人项目中的草稿")
   assert.deepEqual((await readdir(profile)).filter(name=>name==="content"||name.startsWith("studio.sqlite3")),[])
@@ -83,7 +85,7 @@ try{
   await title.fill("留在画布的标题")
   await start()
   await launch(work,"unconfigured",{status:"setup"})
-  await panel.getByText("尚未选择",{exact:true}).waitFor()
+  await panel.getByText("尚未关联",{exact:true}).waitFor()
   await launch(history,"authorizing")
   await panel.getByText("等待授权",{exact:true}).waitFor()
   for(const label of [work,history])assert.equal(await button(label).count(),0)
@@ -102,7 +104,7 @@ try{
   const asset=await page.evaluate(async()=> (await window.harness.importFiles()).ids[0])
   await start()
   await launch(work,"ready",{status:"closed",asset})
-  await page.locator(".viewer pre").filter({hasText:answer}).waitFor()
+  await page.getByLabel("资料正文").filter({hasText:answer}).waitFor()
   assert.equal(await panel.count(),0)
   const calls=await app.evaluate(({app})=>app.personalFixture.opened)
   assert.deepEqual(calls,[["work"],["history"],["work"],["history"],["work"]])

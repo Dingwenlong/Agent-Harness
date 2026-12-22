@@ -4,10 +4,10 @@
 
 v2.3 的[进程内审查循环](review-runtime.md)以独立的 `task_review` 用途提交模型意见。下文 `task.review` 仍专指可信用户的主观裁决。离线命令未开放 RPC，内核函数不能作为跳过身份校验、挑战或工具审批的客户端入口。
 
-**preview.20 桌面运行边界**
+**V0.1 Beta 桌面运行边界**
 
-- Windows 桌面版通过[私有 stdio](../../../crates/agent-daemon/src/desktop.rs)连接一个持锁的 `agent-daemon desktop`，按 `tasks / personal / studio` 分派。主进程核验配套程序、传递意图和展示受信确认。OAuth 临时回环监听仅接收登录回调。下文命名管道、通用 HTTP RPC 和 SSE 为目标协议。
-- Rust 推进 ChatGPT 项目计划和协作轮次，前者仅在 Windows 试用包明确授权后可在 Electron 退出后继续，后者逐次确认。独立 API Key 渠道经 [`tool_calling`](../../../crates/agent-kernel/src/tool_calling.rs) 校验函数与参数，`PolicyGuard` 拒绝优先，按本次策略或单次审批执行，每次调用独立记入 `tool_journal`，`api_rounds` 记录模型轮次。中断后不重放。[计算、统计、分组与工具发现](../v2.9/personal-models.md)可按任务允许。文件片段、目录和本机知识逐次审批，仅使用已选快照。知识匹配禁止回传。未开放任意路径、任意脚本或通用 PTC。
+- [桌面进程](../../../crates/agent-daemon/src/desktop.rs)在开发环境通过私有 stdio、在 Windows 个人包通过本机命名管道连接一个持锁的 `agent-daemon desktop`，按 `tasks / personal / studio` 分派。主进程核验配套程序、传递意图和展示受信确认。OAuth 临时回环监听仅接收登录回调。下文通用 HTTP RPC 和 SSE 为目标协议。
+- Rust 推进 ChatGPT 项目计划和协作轮次，前者仅在 Windows 试用包明确授权后可在 Electron 退出后继续，后者逐次确认。独立 API Key 渠道经 [`tool_calling`](../../../crates/agent-kernel/src/tool_calling.rs) 校验函数与参数，`PolicyGuard` 拒绝优先，按本次策略或单次审批执行，每次调用独立记入 `tool_journal`，`api_rounds` 记录模型轮次。中断后不重放。[计算、统计、分组与工具发现](../../v0.1/contracts/personal-models.md)可按任务允许。文件片段、目录和本机知识逐次审批，仅使用已选快照。知识匹配禁止回传。未开放任意路径、任意脚本或通用 PTC。
 
 ## 1. 从模型输出到可执行计划
 
@@ -67,7 +67,7 @@ Rust 异步桥在等待前复制请求到有界的宿主缓冲区，不跨等待
 
 ## 3. 执行、审批与恢复
 
-**v2.9 运行控制。** [Turn、Run 与 Step](../v2.9/task-space.md#交互与执行记录) 提供追踪关系，不取代原请求、PTC 父子调用或工具账本的唯一键。所有新入口共用同一任务服务。规划、执行、审查和返工均受根预算与各自用途许可限制。回填失败只重投视图操作。旧任务按[迁移绑定](storage.md)在核验过的目标库结算，保留原始身份，不能从另一入口重放。
+**V0.1 Beta 运行控制。** [Turn、Run 与 Step](../../v0.1/contracts/task-space.md#交互与执行记录) 提供追踪关系，不取代原请求、PTC 父子调用或工具账本的唯一键。所有新入口共用同一任务服务。规划、执行、审查和返工均受根预算与各自用途许可限制。回填失败只重投视图操作。旧任务按[迁移绑定](storage.md)在核验过的目标库结算，保留原始身份，不能从另一入口重放。
 
 **编辑暂停。** 在展示可编辑状态前，核心按任务、修订与执行代次登记暂停并阻止相关新派发。等待期间不持数据库事务。已发请求继续核账，恢复时先读暂停记录和终态。取消编辑仅释放本次编辑所持的暂停，不解除其他阻断或触发 `task.resume`。提交遵循下文 `task.amend.inspect / task.amend`，不得将既有渠道的停止操作解释为可恢复暂停。此处定义语义，不注册新 RPC。
 
@@ -127,7 +127,7 @@ Rust 异步桥在等待前复制请求到有界的宿主缓冲区，不跨等待
 
 #### 4.1.2 模型选择、套餐与密钥
 
-目标协议允许个人工作区选择 ChatGPT 套餐（`openai / chatgpt_oauth / chatgpt_plan`）、API 项目（`api_key / api_project`）、本机模型或稍后设置。当前桌面版不分发本机模型包。企业区按组织允许的路由单独显示。所有操作经原生受信入口确认。仅查询状态无需确认。以下 RPC 不接受 URL、Cookie、授权码、密钥、凭据引用或令牌。涉及凭据和套餐的操作只对当前个人工作区开放。
+目标协议允许个人工作区选择 ChatGPT 套餐（`openai / chatgpt_oauth / chatgpt_plan`）、API 项目（`api_key / api_project`）、本机模型或稍后设置。当前桌面版不分发本机模型包。企业区按组织允许的路由单独显示。下表为 Phase 1 目标协议。V0.1 Beta 选模和读取目录无需推理确认，实际接口见下文。以下 RPC 不接受 URL、Cookie、授权码、密钥、凭据引用或令牌。涉及凭据和套餐的操作只对当前个人工作区开放。
 
 | 方法 | `params` | 结果与约束 |
 |---|---|---|
@@ -144,7 +144,9 @@ Rust 异步桥在等待前复制请求到有界的宿主缓冲区，不跨等待
 
 身份成功但未取得模型授权时只显示 `identity_only`。套餐连接本身不选择新的付费来源，不自动启动模型请求。`plan.reauthorize` 若返回不同主体或注册，拒绝该结果，原绑定和权限保持不变。换账号必须另行发起 `plan.connect`，在原生界面确认后原子替换并重新授权。回调仅可换码一次，换码返回后还须在同一次条件提交中验证当前 `flow_id`、实例、owner、会话、配置修订、有效期、未取消及原生确认。被取消或替代的流程不得写回。套餐断开优先使本地授权失效，本机断开后 `plan.status` 显示 `disconnected`。远端撤销结果单独显示。若远端超时或无法确认，回执为 `local_disconnected=true, remote_revocation_confirmed=false`，界面显示「本机已断开，远端撤销未确认」，禁止继续使用或自动恢复本地授权。正常短期续期仅在[身份契约](identity.md)规定的同账户、注册、有效权限及路由未变时更新 vault 内 `credential_generation`。
 
-**API Key**。preview.20 的 Claude、Gemini、DeepSeek 各用独立项目凭据，Windows 侧以 DPAPI 保护。该版 `credential.prompt` 的参数为 `{operation,endpoint_id,model,expected_config_revision}`，`save` 用于新增或更换，`remove` 用于移除。旧 Electron 密钥文件不自动导入。OpenAI Key 与自选兼容端点仍属目标范围。只有 daemon 可信原生输入框可以接收 Key，直接存入该工作区的 `CredentialStore`。禁止经 Electron 主进程、渲染器、preload、RPC、CLI 参数、环境变量、日志、诊断快照、profile 索引或业务表传递明文。提交前重验工作区、会话代次、目标、认证方式及配置修订。失败或取消时销毁输入和暂存材料，保留先前有效配置。
+**V0.1 Beta 套餐模型。** [个人通道](../../../crates/agent-daemon/src/personal/mod.rs)通过 `model.configure` 读取可见目录，`model.select`、`model.toggle`、`model.set_models` 按目录票据选择、切换关联或批量设置。已关联模型用 `model.activate` 切换默认值，`model.remove` 解除关联。配置变化按修订核对，选模不发送正文。
+
+**V0.1 Beta API Key。** OpenAI、Claude、Gemini、DeepSeek 各用独立凭据，Windows 侧以 DPAPI 保护。[实际接口](../../../apps/desktop/electron/customModels.ts) `credential.prompt` 的参数为 `{operation,endpoint_id,model,expected_config_revision,models?}`，`save` 用于新增或更换，`remove` 用于移除。`provider.models` 更新同一 Key 关联的 1–32 个模型 ID。旧 Electron 密钥文件不自动导入，自选兼容端点未开放。只有 daemon 可信原生输入框可以接收 Key，直接存入该工作区的 `CredentialStore`。禁止经 Electron 主进程、渲染器、preload、RPC、CLI 参数、环境变量、日志、诊断快照、profile 索引或业务表传递明文。提交前重验工作区、会话代次、目标、认证方式及配置修订。失败或取消时销毁输入和暂存材料，保留先前有效配置。
 
 **发送授权**。原生界面展示实际目标、模型及用量来源，明确 ChatGPT 套餐可能按账户设置使用 ChatGPT credits，API 项目独立计量。按完整来源空间集合、用途、账户或项目、目标和选定路由逐项授权。后台摘要、复盘、推演、纠错和技能提炼均须单独的用途授权。不得把设置 Key、连接套餐、模型能力或额度信号当作外发许可。`local_only` 只允许合规本机推理。企业 Gateway 只接受当前企业授权，登录有效且企业允许时也可使用受控本机模型。个人工作区不装配企业发送器，不创建企业审计待发项。
 

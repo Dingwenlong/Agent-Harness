@@ -80,9 +80,6 @@
 .project-learn-bar strong{display:block;color:var(--ink)}
 .project-learn-bar small{display:block;margin-top:3px;color:var(--muted);font-size:var(--read-meta)}
 .library-switch-bar{gap:12px}
-.library-tabs{display:inline-flex;align-items:center;padding:3px;border-radius:9px;background:var(--sheet);border:1px solid var(--stroke);gap:2px}
-.library-tabs button{padding:5px 12px;border-radius:7px;font-size:var(--read-label);color:var(--secondary)}
-.library-tabs button.active{background:var(--paper);color:var(--primary);font-weight:600;box-shadow:0 1px 3px #0a142818}
 
 .ct-task-card{display:flex;align-items:center;gap:12px;width:min(100%,480px);padding:12px 14px;margin:0;border:1px solid var(--edge);border-radius:14px;background:var(--paper);color:var(--ink);font-size:var(--read-label);text-align:left;box-shadow:0 1px 4px #0a14280a;transition:border-color .14s,background .14s,box-shadow .14s}
 .ct-task-card:hover{background:var(--sheet);border-color:var(--primary);box-shadow:0 4px 14px #0a142812}

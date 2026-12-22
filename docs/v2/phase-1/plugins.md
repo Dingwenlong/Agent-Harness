@@ -2,6 +2,8 @@
 
 [九项决策](../../archive/v2/architecture-v2.7.md#13-插件架构的九项决策) · [职责边界](../../archive/v2/architecture-v2.7.md#414-核心与插件的职责) · [运行方式](../../archive/v2/architecture-v2.7.md#415-能力发现与按需运行) · [P01–P20](../../archive/v2/architecture-v2.7.md#811-插件建设顺序与验收) · [性能验证](../../archive/v2/architecture-v2.7.md#812-轻量发行与性能验证)
 
+**V0.1 Beta 桌面范围。** [扩展中心](../../../apps/desktop/web/plugins.tsx)有「插件」「Skill」「迷你应用」三个页签。[静态导入](../../../apps/desktop/web/portable.tsx)只保留说明和素材。外部 Skill 启停只影响当前画布。迷你应用展示内置资料检查与排版海报，可启停、查找和查看能力说明。[项目设置](../../../apps/desktop/web/projectRules.tsx)另行管理内置工具，会话提炼的技能按[学习契约](learning.md)审核与发布。导入包不安装外部代码，旧本机模型包已停用。
+
 **分批实现。** [v2.7.0 桌面预览](../../archive/v2/phase-1/plugin-preview.md)已接通内置资料检查、按需工具发现、授权校验、来源记录与进度查询。[v2.7.1 桌面预览](../../archive/v2/phase-1/plugin-preview-271.md)接入第二个静态包、受限 Wasm 计算、启停状态迁移和本机模型包管理。[v2.7.2](../../archive/v2/phase-1/plugin-preview-272.md)支持个人技能库、静态包导入和本机文件夹监听。下文描述完整目标。外部代码安装、独立后台服务和通用 RPC 仍处于设计阶段。沿用[工作模式](task-modes.md)、[任务知识](task-knowledge.md)、[执行](execution.md)与[任务验收](task.md)的现有边界。
 
 ## 1. 信任与授权
@@ -115,9 +117,9 @@ asset-inspector/
 
 ### 个人技能库
 
-**v2.9 新任务。** [AD30](../architecture-decisions.md#ad30-统一任务架构) 将技能版本启用范围定为项目。按 `(owner_id, space_id, package)` 解析唯一启用版本与授权修订，预览、执行与返工均复核摘要、用途和当前许可。无画布时可用，同一项目切换画布不改变能力，跨项目需重新启用。拒绝把旧画布的许可集合自动并入项目。静态技能引用、插件启用、工具调用、目录授权及外发各自核验。
+**V0.1 Beta 新任务的目标约束。** [AD30](../../v0.1/architecture-decisions.md#ad30-统一任务架构) 将技能版本启用范围定为项目。按 `(owner_id, space_id, package)` 解析唯一启用版本与授权修订，预览、执行与返工均复核摘要、用途和当前许可。无画布时可用，同一项目切换画布不改变能力，跨项目需重新启用。拒绝把旧画布的许可集合自动并入项目。静态技能引用、插件启用、工具调用、目录授权及外发各自核验。
 
-**旧 Studio 兼容规则。** 以下字段与行为只用于原有画布路径，按[实施清单](../v2.9/unification-plan.md)逐类接入。
+**旧 Studio 兼容规则。** 以下字段与行为只用于原有画布路径，按[实施清单](../../v0.1/contracts/unification-plan.md)逐类接入。
 
 - 个人工作区内，`portable_bundles` 按 `(slug, version)` 唯一保存。相同摘要重复导入保持原设置，内容冲突拒绝覆盖。列表仅包含版本、摘要、计数和本画布启用状态。手动打开可查阅完整内容。
 - `portable_grants` 按 `(board, package)` 记录引用许可和修订号。同一画布的同一标识最多启用一个版本。没有授权记录等价于修订 1、停用。切换版本时用同一事务停用旧版并增加修订号。撤销后保留记录，旧修订不能复用。

@@ -17,7 +17,7 @@
 
 ## 2. 任务从哪里取得配置
 
-**v2.9 新任务按 [AD30](../architecture-decisions.md#ad30-统一任务架构) 解析。** 首页不要求手选模式、任务类型或执行器。先识别普通交流，再按明确约束、目标、输入与所需动作解析工作方式。仅在不冲突时参考项目默认与领域模板，歧义影响交付、授权或费用时在会话澄清。解析结果由受信端校验并提交 `task_mode`。画布、模型品牌、目录关联均不能单独决定模式。旧 Studio 的手选及画布默认只用于原路径。
+**V0.1 Beta 新任务按 [AD30](../../v0.1/architecture-decisions.md#ad30-统一任务架构) 解析。** 首页不要求手选模式、任务类型或执行器。先识别普通交流，再按明确约束、目标、输入与所需动作解析工作方式。仅在不冲突时参考项目默认与领域模板，歧义影响交付、授权或费用时在会话澄清。解析结果由受信端校验并提交 `task_mode`。画布、模型品牌、目录关联均不能单独决定模式。旧 Studio 的手选及画布默认只用于原路径。
 
 | 对象 | 最小字段 | 约束 |
 |---|---|---|
@@ -25,7 +25,7 @@
 | `ModeProfile` | `task_mode, revision, prompt_ref, context_rule, tool_set_ref, environment_rule, acceptance_template, recall_rule, layout_ref` | 受信内置配置。引用均指向固定版本。验收模板只产生草案，实际条件以冻结的 `TaskAcceptance` 为准 |
 | `ModeBinding` | `task_mode, space_revision, profile_revision, profile_digest` | daemon 写入，完整 `TaskKey` 对应一份不可变绑定。摘要覆盖配置及其已解析引用版本。历史配置可校验，权限须按当前策略复核 |
 | `TaskInputs` | `task_key, acceptance_revision, binding, source_refs, knowledge_refs, baseline_ref?, dependencies[]` | 按验收修订保存。区分提交时已知的直接输入和待上游产出的依赖。涉及项目时固定获准快照，知识引用保留顺序与强约束 |
-| `BoundInput` | `consumer_key, acceptance_revision, input_id, producer_key, producer_acceptance_revision, evaluation_revision, asset_ref, content_hash, evidence_refs, scope` | 只由 Kernel 解析。引用成果时按[成果版本契约](../v2.9/task-space.md#成果版本与验收)将指定版本映射为可核验的输入，保留生产者与原始摘要。接收任务、验收修订与输入位置组合唯一，实际执行前全部必需项就绪 |
+| `BoundInput` | `consumer_key, acceptance_revision, input_id, producer_key, producer_acceptance_revision, evaluation_revision, asset_ref, content_hash, evidence_refs, scope` | 只由 Kernel 解析。引用成果时按[成果版本契约](../../v0.1/contracts/task-space.md#成果版本与验收)将指定版本映射为可核验的输入，保留生产者与原始摘要。接收任务、验收修订与输入位置组合唯一，实际执行前全部必需项就绪 |
 
 模式配置不携带 API Key、进程路径、脚本正文或目标目录授权。配置摘要使用 `SHA-256(JCS(已解析配置))`，引用内容用不可变版本与摘要表示。若当前客户端只调整显示布局，不改变执行配置，已提交任务仍保留旧绑定。
 

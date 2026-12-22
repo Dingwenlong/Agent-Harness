@@ -9,7 +9,7 @@ export type PlanCopy = {origin:string; goal:string; answer:string}
 export type ProjectBridge = {
   bindLoop:(channel:LoopChannel)=>void
   scope:()=>Promise<ProjectScope|undefined>
-  target:()=>Promise<{space:string;name:string;session?:string}>
+  target:()=>Promise<{space:string;home:string;name:string;session?:string}>
   planningPermit:()=>Promise<string>
   save:(home:string,plan:PlanCopy,live:()=>boolean)=>Promise<PlanRow>
 }

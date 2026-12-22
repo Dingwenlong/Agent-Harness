@@ -298,7 +298,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
                 return scope
               },
               studio:async<T>(cmd:unknown)=>{
-                if(!await hasContent())throw new SelectionError("当前项目没有知识库。请先确认知识或取消勾选本机知识检索。")
+                if(!await hasContent())throw new SelectionError("当前项目没有可用的知识笔记。请先确认知识或取消勾选本机知识检索。")
                 return studio<T>(cmd)
               },
               pick:async kind=>{
@@ -393,18 +393,23 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
         const bound=channel
         const live=()=>generation===doc&&bound.live()&&text.owner()===owner
         const {id}=p as {id:string}
-        const asset=await copyWorkAnswer(id,()=>bound.rpc("text.history"),live,
+        const target=await projects.target()
+        if(!live()||!sameScope(await projects.scope())||leaseScope&&target.space!==leaseScope.space)throw "ERR_POLICY_CHANGED"
+        const asset=await copyWorkAnswer(id,async()=>{
+          if(!live()||!sameScope(await projects.scope()))throw "ERR_POLICY_CHANGED"
+          return bound.rpc("text.history")
+        },live,
           async d=>{
             if(!live()||!owner.isFocused())return false
             const {response}=await dialog.showMessageBox(owner,{
-              type:"question",title:"Centaurus · 保存到资料空间",
-              message:d.planned?"仅将旧计划保存为本机资料？":"将已采纳的回答复制到本机资料空间？",
-              detail:d.name+"  ·  "+d.chars+" 字\n\n"+d.excerpt+
+              type:"question",title:"Centaurus · 保存到资料库",
+              message:d.planned?"仅将旧计划保存为本机资料？":"将已采纳的回答复制到本机资料库？",
+              detail:target.name+" · "+d.name+"  ·  "+d.chars+" 字\n\n"+d.excerpt+
                 "\n\n仅复制回答正文，不含问题、账号和用量。副本可在本机搜索、引用和导出。断开账号后仍保留。不会联网或执行回答中的指令。\n\nSHA-256  "+d.hash,
               buttons:["取消","保存副本"],defaultId:0,cancelId:0,noLink:true
             })
             return response===1&&live()
-          },studio)
+          },studio,undefined,target.space===target.home?undefined:target.space)
         if(asset===undefined)return {cancelled:true}
         lastAsset=asset
         return {saved:true}

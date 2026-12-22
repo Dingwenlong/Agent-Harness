@@ -80,7 +80,8 @@ try {
     assert.equal(await directoryPicks(), 0)
     await p.keyboard.press("Escape")
 
-    await click("项目目录")
+    await click("更多")
+    await click("浏览项目源码目录")
     await click("选择项目目录")
     const browser = p.getByRole("dialog", { name: "项目工作区" })
     await browser.locator('button[data-hit="src/subtotal.ts"]').waitFor()

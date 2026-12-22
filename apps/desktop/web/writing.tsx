@@ -336,7 +336,7 @@ export function RunDetails({ run: r, files = [] }: { run: ChiefRun; files?: Asse
         </div>
       )}
       {!r.coding && r.state === "delivered" && !r.placed && (
-        <p>画布布局已变化或空间不足，文稿已存入资料空间，可手动加入画布。</p>
+        <p>画布布局已变化或空间不足，文稿已存入资料库，可手动加入画布。</p>
       )}
       {r.state === "interrupted" && <p>上次运行意外中断，系统没有自动重发请求。</p>}
       {!!r.task.cases?.length && !p.history?.length && !isActive(r) && (

@@ -1,6 +1,6 @@
 # Centaurus v2.8 工程执行专项 · 本机验证
 
-2026-12-18 · [当前架构](../architecture-current.md) · [AD29](../architecture-decisions.md) · [实施矩阵](../implementation-matrix.md) · [封存清单](BASELINE.md)
+2026-12-18 · [当前架构](../../v0.1/architecture-current.md) · [AD29](../../v0.1/architecture-decisions.md) · [实施矩阵](../../v0.1/implementation-matrix.md) · [封存清单](BASELINE.md)
 
 **本机范围已完成。** G0 已复验。G1 等待专用实验环境，G2 真实工程执行和 G3 原目录写回保持关闭。本轮没有接入引擎、安装项目依赖、修改用户库或替换分发包。守护进程仍对 `project.capabilities` 返回空能力列表和 `ERR_SANDBOX_UNAVAILABLE`，没有新增工程执行或写回命令。
 

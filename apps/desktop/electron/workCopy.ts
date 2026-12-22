@@ -16,7 +16,7 @@ const hash=(text:string)=>createHash("sha256").update(text).digest("hex")
 export async function copyWorkAnswer(
   id:string, history:()=>Promise<{items:Receipt[]}>, live:()=>boolean,
   confirm:(details:Details)=>Promise<boolean>, studio:WorkspaceSend,
-  verified?:(asset:number,hash:string,plan:WorkPlan|undefined)=>void
+  verified?:(asset:number,hash:string,plan:WorkPlan|undefined)=>void, space?:string
 ):Promise<number|undefined>{
   const read=async()=>{
     if(!live()||!/^[a-f0-9]{32}$/.test(id))throw stale
@@ -41,14 +41,14 @@ export async function copyWorkAnswer(
 
   // Serialized by the foreground session. A previous import can have
   // committed even if the old window disappeared before receiving the id.
-  const valid=(a:Snapshot["assets"][number])=>a.name===name&&a.version===1&&
+  const valid=(a:Snapshot["assets"][number])=>(a.space??undefined)===space&&a.name===name&&a.version===1&&
     a.origin==="import"&&a.mime==="text/plain"&&a.hash===digest&&Number.isSafeInteger(a.id)&&a.id>0
   const prior=(await studio<Snapshot>({op:"state"})).assets.find(valid)
   if(!live())throw stale
   const data=Buffer.from(answer).toString("base64")
   let asset=prior
   if(!asset){
-    const next=await studio<Snapshot>({op:"import",name,mime:"text/plain",data})
+    const next=await studio<Snapshot>({op:"import",name,mime:"text/plain",data,...(space?{space}:{})})
     asset=next.assets.find(a=>a.id===next.result&&valid(a))
   }
   if(!asset||!live())throw failed

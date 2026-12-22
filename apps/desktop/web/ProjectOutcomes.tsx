@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowUpRight, CheckCircle2, ChevronDown, Download, FileText, Files, Image as ImageIcon,
-  MessageSquareText, PanelsTopLeft, PencilLine, Plus, RefreshCw, Search, Star, Upload,
+  BookOpen, MessageSquareText, PanelsTopLeft, PencilLine, Plus, RefreshCw, Search, Sparkles, Star, Upload,
 } from "lucide-react"
 import type { OutcomeDetail, OutcomeEntry, OutcomeKey, ReuseTarget } from "../outcomes"
-import type { TaskDetail, TaskRef } from "../projectTasks"
+import { knowledgeSources, type LibraryAtom } from "../library"
+import { KnowledgeHub, knowledgeStatus, useKnowledge } from "./knowledgeHub"
+import type { Project, TaskDetail, TaskRef } from "../projectTasks"
 import type { Asset, Snapshot } from "../shared"
 import { clean, format, isImage, Picture, size } from "./board"
 import { Sheet } from "./centaurus"
@@ -112,11 +114,35 @@ function Preview({ item, open, reuse, changed, latest, compact = false }: {
   </div>
 }
 
+function SourceText({ body, citation }: { body:string; citation?:LibraryAtom }) {
+  const mark = useRef<HTMLElement>(null)
+  const quote = citation?.quote.replaceAll("\r\n","\n")
+  const text = quote ? body.replaceAll("\r\n","\n") : body
+  const at = quote ? text.indexOf(quote) : -1
+  const unique = quote && at >= 0 && text.indexOf(quote, at + 1) < 0
+  useEffect(() => {
+    const line = mark.current
+    const box = line?.parentElement
+    if (line && box) box.scrollTop += line.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3
+  }, [citation, body])
+  return <>
+    {citation && <small className="ao-source">{citation.location}{!unique && " · 请按原文位置核对"}</small>}
+    <pre aria-label="资料正文" tabIndex={0}>{unique && quote
+      ? <>{text.slice(0,at)}<mark ref={mark}>{quote}</mark>{text.slice(at + quote.length)}</>
+      : body}</pre>
+  </>
+}
+
 function AssetPreview({
-  asset, versions, onPickVersion, onFavorite, onPlace, onExport, onNewVersion, onEditNote, busy,
+  asset, versions, related, citation, extract, prepareBrief, showKnowledge, onPickVersion, onFavorite, onPlace, onExport, onNewVersion, onEditNote, busy,
 }: {
   asset: Asset
   versions: Asset[]
+  related: LibraryAtom[]
+  citation?: LibraryAtom
+  prepareBrief?: () => void
+  extract?: () => void
+  showKnowledge: (item: LibraryAtom) => void
   onPickVersion: (id: number) => void
   onFavorite: (a: Asset) => void
   onPlace: (a: Asset) => void
@@ -129,6 +155,7 @@ function AssetPreview({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const isLatest = versions[0]?.id === asset.id
+  const [showRelated, toggleRelated] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -170,10 +197,24 @@ function AssetPreview({
         <PanelsTopLeft size={14} />加入画布
       </button>
     </div>
-    <div className="ao-preview">
+    {textAsset(asset) && <div className="row ao-wrap ao-reading">
+      <button type="button" aria-pressed={!showRelated} onClick={() => toggleRelated(false)}>文件预览</button>
+      <button type="button" aria-pressed={showRelated} onClick={() => toggleRelated(true)}>相关知识<span>{related.length}</span></button>
+      <span className="grow"/>
+      {extract && <button type="button" className="primary" disabled={busy || loading || !!error}
+        title="仅在本机处理，确认后本项目可引用" onClick={extract}><Sparkles size={15}/>提炼知识</button>}
+    </div>}
+    {showRelated ? <div className="ao-related">
+      {!related.length && <p className="k-desc">这一版还没有关联知识。{extract?"点击「提炼知识」在本机整理。":""}</p>}
+      {related.map(k => <button key={k.id} onClick={() => showKnowledge(k)}>
+        <BookOpen size={16}/><span className="grow"><b>{k.name}</b>
+          <small>{k.scope === "personal" ? "个人通用" : "本项目"} · {k.location}</small></span>
+        <small>{knowledgeStatus(k)}</small><ArrowUpRight size={14}/>
+      </button>)}
+    </div> : <div className="ao-preview">
       {isImage(asset) ? <div className="ao-image-frame"><Picture asset={asset} /></div> :
         textAsset(asset) ? (loading ? <p role="status">正在读取正文…</p> : error ? <p role="alert">{error}</p> :
-          <pre aria-label="资料正文" tabIndex={0}>{body}</pre>) :
+          <SourceText body={body} citation={citation}/>) :
           <div className="ao-binary-note">
             <FileText size={20} />
             <p>该文件为 {format(asset)} 格式，可点击右上角「导出」保存到本地查看，或「加入画布」参与整理。</p>
@@ -183,12 +224,16 @@ function AssetPreview({
           <PencilLine size={14} />编辑为新版本
         </button>
       </div>}
+      {prepareBrief && <div className="row ao-wrap ao-reuse">
+        <button type="button" className="outline" disabled={busy || loading || !!error} onClick={prepareBrief}>准备本机简报</button>
+        <small>加入画布并预填目标，执行前请核对。</small>
+      </div>}
       {isLatest && asset.origin === "import" && <div className="row ao-wrap ao-reuse">
         <button type="button" className="outline" disabled={busy} onClick={() => onNewVersion(asset)}>
           <Upload size={14} />导入新版本
         </button>
       </div>}
-    </div>
+    </div>}
   </div>
 }
 
@@ -242,6 +287,10 @@ function Bundle({ task, changed, reuse }: TaskProps) {
   </div>
 }
 
+export type LibraryTarget =
+  | {tab:"files";asset?:number;saved?:boolean}
+  | {tab:"knowledge";note?:number;ids?:number[];personal?:boolean}
+
 type Props = {
   space: string
   home: string
@@ -249,9 +298,15 @@ type Props = {
   snapshot?: Snapshot
   onSnapshot?: (s: Snapshot) => void
   ensureStudio?: () => Promise<Snapshot>
-  openBoard?: (boardId: number) => void
+  openBoard?: (boardId: number, briefAsset?: number) => void
   activeBoard?: number
-  initialAssetId?: number
+  projects: Project[]
+  switchProject: (space:string,tab:LibraryTarget["tab"]) => void
+  target: LibraryTarget
+  knowledge: LibraryAtom[]
+  knowledgeError: boolean
+  refreshKnowledge: () => void
+  legacy: (board:number) => void
   open: (ref: TaskRef) => void
   reuse: Reuse
   changed?: Change
@@ -267,8 +322,15 @@ export function ProjectOutcomes(props: Props) {
 }
 
 function Library({
-  space, home, project, snapshot, onSnapshot, ensureStudio, openBoard, activeBoard, initialAssetId, open, reuse, changed,
+  space, home, project, snapshot, onSnapshot, ensureStudio, openBoard, activeBoard, open, reuse, changed,
+  projects, switchProject, target, knowledge, knowledgeError, refreshKnowledge, legacy,
 }: Props) {
+  const [tab, changeTab] = useState(target.tab)
+  function setTab(next:LibraryTarget["tab"]) {
+    if (next !== tab) tell("")
+    changeTab(next)
+  }
+  const initialAssetId = target.tab === "files" ? target.asset : undefined
   const [entries, setEntries] = useState<OutcomeEntry[]>()
   const [problem, warn] = useState("")
   const [notice, tell] = useState("")
@@ -276,14 +338,12 @@ function Library({
   const [query, search] = useState("")
   const [assetHits, setAssetHits] = useState<number[] | null>(null)
   const [filter, filterBy] = useState<Filter>("全部")
+  const [citation, setCitation] = useState<LibraryAtom>()
+  const [jump, setJump] = useState(initialAssetId)
   const [selected, select] = useState(initialAssetId ? "asset:" + initialAssetId : "")
   const [busy, setBusy] = useState(false)
   const [noteModal, setNoteModal] = useState<{ previous?: number; name: string; text: string }>()
   const spaceTag = space && space !== home ? space : undefined
-
-  useEffect(() => {
-    if (initialAssetId) select("asset:" + initialAssetId)
-  }, [initialAssetId])
 
   useEffect(() => {
     if (!notice) return
@@ -313,12 +373,36 @@ function Library({
     return () => { live = false; clearTimeout(t) }
   }, [query, snapshot?.assets.length])
 
-  const reload = async () => { refresh(n => n + 1); await changed?.() }
+  const reload = async () => {
+    refresh(n => n + 1)
+    if (await desktop.hasStudio()) await ensureStudio?.()
+    await changed?.()
+  }
 
   const scopedAssets = useMemo(
     () => (snapshot?.assets ?? []).filter(a => (a.space ?? home) === space),
     [snapshot?.assets, space, home],
   )
+
+  function openFile(id: number, note?:LibraryAtom) {
+    setJump(id)
+    setCitation(note)
+    setTab("files")
+    filterBy("全部")
+    search("")
+    select("asset:" + id)
+  }
+  const sources = useMemo(() => snapshot ? knowledgeSources(snapshot,space,home) : [], [snapshot,space,home])
+  const legacyBoard = snapshot?.boards.find(b => (b.space ?? home) === space && snapshot.atoms.some(a => a.board === b.id))
+  const notes = useKnowledge({
+    project, space, assets:scopedAssets, sources, knowledge, changed:refreshKnowledge,
+    initial:target.tab === "knowledge" ? target : undefined,
+    open:(a,note) => openFile(a.id,note),
+    legacy:legacyBoard ? () => legacy(legacyBoard.id) : undefined,
+  })
+  const locked = busy || notes.busy || !!notes.editor || !!noteModal
+  const pending = notes.items.filter(a => knowledgeStatus(a) === "待确认").length
+  const isKnowledge = tab === "knowledge"
 
   const assetSeriesMap = useMemo(() => {
     const map = new Map<number, Asset[]>()
@@ -375,7 +459,18 @@ function Library({
     return out
   }, [entries, scopedAssets, assetSeriesMap, filter, query, assetHits])
 
-  const catalog = useListPage(items, space + ":" + filter + ":" + query, 16)
+  const catalog = useListPage(items, space + ":" + filter + ":" + query, 16, () => {
+    select("")
+    setCitation(undefined)
+  })
+  useEffect(() => {
+    if (!jump || !entries) return
+    const row = items.findIndex(i => i.kind === "asset" && i.versions.some(v => v.id === jump))
+    if (row >= 0) {
+      catalog.reveal(row)
+      setJump(undefined)
+    }
+  }, [jump, entries, items])
 
   const activeItem = useMemo(() => {
     if (selected.startsWith("out:")) {
@@ -385,7 +480,8 @@ function Library({
     }
     if (selected.startsWith("asset:")) {
       const id = Number(selected.slice(6))
-      const hit = items.find(i => i.kind === "asset" && (i.id === id || i.versions.some(v => v.id === id)))
+      const hit = items.find(i => i.kind === "asset" && i.id === id)
+        ?? items.find(i => i.kind === "asset" && i.versions.some(v => v.id === id))
       if (hit) return hit
     }
     return catalog.visible[0]
@@ -411,7 +507,15 @@ function Library({
     const res = await desktop.importFiles(previous, previous ? undefined : spaceTag)
     if (!res) return
     onSnapshot?.(res.snapshot)
-    if (res.ids[0]) select("asset:" + res.ids[0])
+    if (isKnowledge) {
+      const valid = knowledgeSources(res.snapshot,space,home)
+      const picked = res.ids.filter(id => valid.some(a => a.id === id))
+      notes.queue(picked)
+      if (picked.length !== res.ids.length) {
+        tell("已导入 " + res.ids.length + " 份资料，其中 " + picked.length + " 份可提炼。其他文件可在「文件与成果」查看。")
+        return
+      }
+    } else if (res.ids[0]) openFile(res.ids[0])
     tell(previous ? "已保存新版本，画布原引用保持不变。" : `已导入 ${res.ids.length} 份资料到「${project}」。`)
   })
 
@@ -426,8 +530,8 @@ function Library({
     })
     onSnapshot?.(next)
     setNoteModal(undefined)
-    if (next.result) select("asset:" + next.result)
-    tell(noteModal.previous ? "已保存笔记新版本。" : "笔记已保存到我的文件。")
+    if (next.result) openFile(next.result)
+    tell(noteModal.previous ? "已保存笔记新版本。" : "笔记已保存到资料库。")
   })
 
   const toggleFavorite = (a: Asset) => void safely(async () => {
@@ -439,7 +543,7 @@ function Library({
     if (await desktop.exportFile(a.id)) tell("已导出新文件。")
   })
 
-  const placeOnBoard = (a: Asset) => void safely(async () => {
+  const placeOnBoard = (a: Asset, brief = false) => void safely(async () => {
     let snap = snapshot ?? (ensureStudio ? await ensureStudio() : await desktop.command({ op: "state" }))
     let targetBoard = snap.boards.find(b => b.id === activeBoard && (b.space ?? home) === space)
       ?? snap.boards.find(b => (b.space ?? home) === space)
@@ -458,38 +562,63 @@ function Library({
       snap = await desktop.command({ op: "save", board: targetBoard.id, revision: targetBoard.revision, scene: nextScene })
       onSnapshot?.(snap)
     }
-    openBoard?.(targetBoard.id)
+    openBoard?.(targetBoard.id, brief ? a.id : undefined)
   })
 
   const filters: Filter[] = ["全部", "成果", "文档", "图片", "收藏", "全部版本"]
 
   return <div className="ao-library">
     <div className="row ao-wrap ao-header">
-      <h1>我的文件</h1><span className="ct-cut ao-project">{project}</span><span className="grow" />
-      <button type="button" className="ct-minor" disabled={busy} onClick={() => void reload()}><RefreshCw size={14} />刷新</button>
-      <button type="button" className="outline" disabled={busy} onClick={() => setNoteModal({ name: "", text: "" })}>
+      <h1>资料库</h1>
+      <select className="ao-project" aria-label="资料所属项目" value={space} disabled={locked}
+        onChange={e => switchProject(e.target.value, tab)}>
+        {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
+      <span className="grow" />
+      <button type="button" className="ct-minor" disabled={locked} onClick={() => void safely(reload)}><RefreshCw size={14} />刷新</button>
+      <button type="button" className="outline" disabled={locked} onClick={() => setNoteModal({ name: "", text: "" })}>
         <Plus size={14} />新建笔记
       </button>
-      <button type="button" className="primary" disabled={busy} onClick={() => importFiles()}>
-        <Upload size={14} />导入资料
+      <button type="button" className="primary" disabled={locked} onClick={() => importFiles()}>
+        <Upload size={14} />导入文件
       </button>
     </div>
-
-    <div className="row ao-wrap ao-toolbar">
-      <div className="ao-filters" role="group" aria-label="资料筛选">
-        {filters.map(f => <button key={f} type="button" className={filter === f ? "active" : ""} onClick={() => filterBy(f)}>{f}</button>)}
+    <div className="row ao-wrap ao-navigation">
+      <div className="row ao-tabs" role="tablist" aria-label="资料库视图" onKeyDown={e => {
+        if (locked || !["ArrowLeft","ArrowRight","Home","End"].includes(e.key)) return
+        e.preventDefault()
+        const next = e.key === "Home" ? 0 : e.key === "End" ? 1 : isKnowledge ? 0 : 1
+        const button = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]
+        button.focus()
+        button.click()
+      }}>
+        <button id="files-tab" role="tab" disabled={locked} tabIndex={isKnowledge ? -1 : 0} aria-selected={!isKnowledge}
+          aria-controls="library-panel" onClick={() => setTab("files")}>文件与成果</button>
+        <button id="notes-tab" role="tab" disabled={locked} tabIndex={isKnowledge ? 0 : -1} aria-selected={isKnowledge}
+          aria-label="知识笔记" aria-controls="library-panel" onClick={() => setTab("knowledge")}>
+          知识笔记{!!pending && <span title={pending + " 条待确认"}>{pending}</span>}
+        </button>
       </div>
       <label className="ao-search"><Search size={15} />
-        <input placeholder="搜索文件名、任务或正文" aria-label="搜索成果或任务" value={query} onChange={e => search(e.target.value)} />
+        <input type="search" placeholder={isKnowledge ? "搜索知识或来源" : "搜索文件名、任务或正文"}
+          aria-label="搜索资料" value={isKnowledge ? notes.query : query}
+          onChange={e => isKnowledge ? notes.search(e.target.value) : search(e.target.value)} />
       </label>
     </div>
-
+    <div id="library-panel" role="tabpanel" aria-labelledby={isKnowledge ? "notes-tab" : "files-tab"}>
+    {!isKnowledge && <div className="row ao-wrap ao-toolbar">
+      <div className="ao-filters" role="group" aria-label="资料筛选">
+        {filters.map(f => <button key={f} type="button" aria-pressed={filter === f} className={filter === f ? "active" : ""} onClick={() => filterBy(f)}>{f}</button>)}
+      </div>
+    </div>}
     {notice && <p className="ao-notice" role="status">{notice}</p>}
-    {problem ? <p role="alert">{problem}</p> : entries === undefined ? <p role="status">正在读取资料与成果…</p> :
+    {problem && <p role="alert">{problem}</p>}
+    {knowledgeError && <p role="alert">知识读取失败，请刷新后重试。</p>}
+    {isKnowledge ? (!knowledgeError && <KnowledgeHub model={notes}/>) : problem && entries === undefined ? null : entries === undefined ? <p role="status">正在读取资料与成果…</p> :
       !items.length ? <div className="ao-empty">
         <Files size={26} />
         <h2>{query.trim() || filter !== "全部" ? "没有匹配的资料或成果" : "这里还是空的"}</h2>
-        <p>{query.trim() || filter !== "全部" ? "换个筛选条件或关键词试试。" : "完成任务后成果会自动归档到这里，也可以直接点击右上角「导入资料」或「新建笔记」。"}</p>
+        <p>{query.trim() || filter !== "全部" ? "换个筛选条件或关键词试试。" : "完成任务后成果会自动归档到这里，也可以直接点击右上角「导入文件」或「新建笔记」。"}</p>
       </div> :
       <div className="ao-layout">
         <div className="ao-catalog">
@@ -511,7 +640,7 @@ function Library({
               const Icon = isImage(a) ? ImageIcon : FileText
               const isSelected = activeItem?.kind === "asset" && activeItem.id === entry.id
               return <button key={entry.key} aria-pressed={isSelected}
-                onClick={() => select("asset:" + a.id)}>
+                onClick={() => { setCitation(undefined); select("asset:" + a.id) }}>
                 <span className="row"><Icon size={16} /><b className="ct-cut">{clean(a)}</b><small>v{a.version}</small></span>
                 <span className="row ao-asset-sub">
                   <span>{a.origin === "note" ? "笔记" : a.origin === "sample" ? "示例" : format(a)} · {size(a.size)}</span>
@@ -536,9 +665,22 @@ function Library({
         {activeItem?.kind === "asset" && activeAssetVersion && <AssetPreview
           key={activeAssetVersion.id}
           asset={activeAssetVersion}
+          citation={citation?.source === activeAssetVersion.id ? citation : undefined}
           versions={activeItem.versions}
-          onPickVersion={id => select("asset:" + id)}
+          related={knowledge.filter(k => k.source === activeAssetVersion.id)}
+          extract={sources.some(a => a.id === activeAssetVersion.id) ? () => {
+            setTab("knowledge")
+            notes.extract([activeAssetVersion.id],space)
+          } : undefined}
+          showKnowledge={k => {
+            notes.switchScope(k.scope === "personal",k.id)
+            setTab("knowledge")
+          }}
+          onPickVersion={id => { setCitation(undefined); select("asset:" + id) }}
           onFavorite={toggleFavorite}
+          prepareBrief={target.tab === "files" && target.saved && target.asset === activeAssetVersion.id &&
+            activeAssetVersion.origin === "import" && activeAssetVersion.mime === "text/plain"
+            ? () => placeOnBoard(activeAssetVersion, true) : undefined}
           onPlace={placeOnBoard}
           onExport={exportAsset}
           onNewVersion={a => importFiles(a.id)}
@@ -546,6 +688,7 @@ function Library({
           busy={busy}
         />}
       </div>}
+    </div>
 
     {noteModal && <Sheet title={noteModal.previous ? "保存为新版本" : "新建笔记"} close={() => { if (!busy) setNoteModal(undefined) }}>
       <form onSubmit={e => { e.preventDefault(); saveNote() }}>
@@ -554,7 +697,7 @@ function Library({
         <textarea className="field ao-note-editor" placeholder="输入笔记内容，支持 Markdown" aria-label="笔记内容"
           value={noteModal.text} onChange={e => setNoteModal({ ...noteModal, text: e.target.value })} />
         <div className="row spread">
-          <small>保存到「{project}」我的文件</small>
+          <small>保存到「{project}」资料库</small>
           <div className="row">
             <button type="button" className="outline" disabled={busy} onClick={() => setNoteModal(undefined)}>取消</button>
             <button className="primary" disabled={busy || !noteModal.name.trim() || !noteModal.text.trim()}>

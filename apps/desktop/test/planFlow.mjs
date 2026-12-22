@@ -121,7 +121,7 @@ try {
     }
     assert.fail("missing isolated action: "+name)
   }
-  await press("保存到资料空间")
+  await press("保存到资料库")
   await press("返回工作台")
   const dialog=page.getByRole("dialog",{name:"核对工作计划"})
   await dialog.waitFor()
@@ -153,7 +153,7 @@ try {
   await click("新建任务")
   assert.equal(await page.getByLabel("任务目标").inputValue(),"仅在工作台的草稿")
   const {prompts,calls}=await app.evaluate(({app})=>({prompts:app.prompts,calls:app.testCalls}))
-  assert.deepEqual(prompts.map(d=>d.title),["Centaurus · 保存到资料空间","Centaurus · 授权本机工具","Centaurus · 授权本机工具","任务验收"])
+  assert.deepEqual(prompts.map(d=>d.title),["Centaurus · 保存到资料库","Centaurus · 授权本机工具","Centaurus · 授权本机工具","任务验收"])
   assert(prompts[1].detail.includes("创意方向")&&prompts[1].detail.includes("SHA-256"))
   assert(!JSON.stringify(prompts).includes("仅在工作台的草稿"))
   assert(calls.every(method=>["text.status","text.history"].includes(method)))

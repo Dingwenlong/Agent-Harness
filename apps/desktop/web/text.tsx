@@ -334,7 +334,7 @@ function TextWork(){
         setCriteria(emptyCriteria);setChecks(new Map());setSaved(new Set());setSaveNote("")
       }
       if(!invalid&&action==="save")setSaveNote(reflecting?"未能带回复盘建议，请核对当前会话。":projectRequest?
-        "未能确认保存结果，请返回当前项目查看计划。":"未能确认保存结果，请返回工作台检查资料空间。")
+        "未能确认保存结果，请返回当前项目查看计划。":"未能确认保存结果，请返回工作台检查资料库。")
       else note(describe(e))
     }finally{
       gate.current=false
@@ -496,7 +496,7 @@ function TextWork(){
         entry?<footer><div className="decision">
           <b>{title(entry)}</b>
           {canSave&&(reflecting?<small role="status">{saveNote||"带回后需在记忆与技能中逐项确认。"}</small>:projectRequest?<small role="status">{saveNote||(alreadySaved?"计划已保存，请返回当前项目。":"保存后转到当前项目。执行工具仍需单独确认。")}</small>:
-            alreadySaved?<small role="status">{plan?"返回工作台后，选择资料并逐次确认工具调用。":"返回工作台后，可从资料空间提炼知识、制作简报。"}</small>:
+            alreadySaved?<small role="status">{plan?"返回工作台后，选择资料并逐次确认工具调用。":"返回工作台后，可从资料库提炼知识、制作简报。"}</small>:
             <small role="status">{saveNote||(plan?"先保存计划，再返回工作台确认执行。":"可将回答另存为本机文本资料，不含问题和验收条件。")}</small>)}
         </div>
           {entry.status==="completed"&&entry.outcome==="pending"?<div>
@@ -507,7 +507,7 @@ function TextWork(){
             <button disabled={!!busy} onClick={()=>open()}>开始新任务</button>
             {canSave&&<button className="primary" disabled={!!busy||alreadySaved} onClick={()=>sync("save")}>
               {busy==="save"?"正在核对…":reflecting?"带回建议":projectRequest?(alreadySaved?"已保存到当前项目":"保存到当前项目"):
-                alreadySaved?"已保存到我的文件":"保存到我的文件"}
+                alreadySaved?"已保存到资料库":"保存到资料库"}
             </button>}
           </div>}</footer>:
         <div className="privacy">回答保存在本机个人库。每次独立发送，不自动续问或切换到付费 API。</div>}

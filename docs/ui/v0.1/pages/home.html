@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>新对话 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="home" data-active="home">
+<main class="home">
+  <div class="launch">
+    <h1>今天想完成什么？</h1>
+    <div class="composer">
+      <textarea rows="3" id="goal" aria-label="任务目标" autocomplete="off"></textarea>
+      <div class="row">
+        <button data-open="attach" aria-label="添加资料"><span data-icon="plus"></span></button>
+        <span class="grow"></span><button data-open="models" id="choice" aria-label="选择模型">选择模型　⌄</button>
+        <button class="primary send" disabled aria-label="发送"><span data-icon="up"></span></button>
+      </div>
+    </div>
+    <div class="row composer-foot">
+      <select aria-label="切换当前项目"><option>个人项目</option><option>产品文档</option></select>
+      <select aria-label="选择画布"><option>不关联画布</option><option>体验会筹备</option></select>
+      <span class="grow"></span><button data-open="quick"><span data-icon="star"></span>会话偏好</button>
+    </div>
+    <dialog id="quick" aria-label="会话偏好与技能"><h2>会话偏好与技能</h2><p>沿用个人偏好 · 先给结论、清单（仅本机）</p><div class="lines"><a class="btn" href="session-memory.html">管理本会话　›</a><a class="btn" href="skills.html">选择常用模板　›</a></div><div class="actions"><button data-close>关闭</button></div></dialog>
+    <dialog id="attach" aria-label="本次输入"><h2>本次输入</h2><p>加入本次要核对的版本，原件保持不变。</p><div class="lines"><label><input type="checkbox"> 体验会安排.md · v2</label><label><input type="checkbox"> 场地说明.txt · v1</label></div><small>仅显示样例，不读取本机文件。</small><div class="actions"><button data-close>关闭</button></div></dialog>
+    <dialog id="models" aria-label="选择模型">
+      <div class="split"><h2>模型 · 5</h2><button aria-label="刷新模型列表" data-tip="已刷新示例模型">刷新</button></div>
+      <div class="list">
+        <button data-close data-route="ChatGPT" aria-pressed="false">示例 A · Token Plan<small>example-a</small></button>
+        <button data-close data-route="OpenAI" aria-pressed="false">OpenAI · API Key<small>openai-example</small></button>
+        <button data-close data-route="Claude" aria-pressed="false">Claude<small>claude-example</small></button>
+        <button data-close data-route="Gemini" aria-pressed="false">Gemini<small>gemini-example</small></button>
+        <button data-close data-route="DeepSeek" aria-pressed="false">DeepSeek<small>deepseek-example</small></button>
+        <label>思考深度<select id="effort"><option>低</option><option selected>中</option><option>高</option><option>极高</option></select></label>
+        <small>仅为本机偏好，接口按模型默认深度运行。</small>
+        <a href="settings.html#models" class="btn rule">管理模型　›<small>配置或切换云端模型</small></a>
+      </div>
+      <div class="actions"><button data-close>关闭</button></div>
+    </dialog>
+  </div>
+</main>
+</body>
+</html>

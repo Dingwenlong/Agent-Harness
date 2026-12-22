@@ -28,7 +28,7 @@ try{
   assert.equal(await app.evaluate(({app,dialog,BrowserWindow},paths)=>{
     BrowserWindow.getAllWindows()[0].setPosition(-2600,0)
     dialog.showOpenDialog=async()=>({filePaths:paths,canceled:false})
-    dialog.showMessageBox=async (_win,opts)=>({response:["确认执行","保存规则","创建项目"].includes(opts.buttons[1])?1:0})
+    dialog.showMessageBox=async (_win,opts)=>({response:["确认执行","保存规则"].includes(opts.buttons[1])?1:0})
     return app.getPath("userData")
   },files),profile)
   const button=name=>page.getByRole("button",{name,exact:true})
@@ -52,10 +52,12 @@ try{
   assert.equal(other.settings.inspector,false)
   assert.deepEqual(other.settings.cases,[])
   const execute=async (text,local=false,split=false)=>{
-    await button("新建任务").click()
+    await button("新对话").click()
     if(local){
       await button("选择模型").click()
-      await button("本机工具").click()
+      await page.getByText("暂未配置可用模型",{exact:true}).waitFor()
+      assert.equal(await page.locator(".model-list .model-row").count(),0)
+      await button("选择模型").click()
     }
     await goal.fill(text)
     if(split)await app.evaluate(({dialog},paths)=>{
@@ -112,10 +114,12 @@ try{
   assert.deepEqual(equivalent.sources.map(f=>f.hash),ok.sources.map(f=>f.hash))
   const inspected=await execute("资料查重",true)
   assert.equal(inspected.routing.executor,"inspect")
+  assert.equal(inspected.routing.maxModelCalls,0)
   assert.match(inspected.routing.packageHash,/^[a-f0-9]{64}$/)
   assert.ok(!inspected.output.includes("function price"))
   const summary=await execute("逐份摘要",true)
   assert.equal(summary.routing.executor,"skill")
+  assert.equal(summary.routing.maxModelCalls,0)
   assert.ok(summary.output.includes("function price"))
   await config({required:"此条未满足"})
   const gap=await execute("资料覆盖报告")

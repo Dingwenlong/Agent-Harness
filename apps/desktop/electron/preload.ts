@@ -3,15 +3,14 @@ import type { Desktop } from "../shared"
 const api: Desktop = {
   library: {
     list: scope => ipcRenderer.invoke("library-list", scope),
-    upload: () => ipcRenderer.invoke("library-upload"),
-    extract: (scope,ids) => ipcRenderer.invoke("library-extract",{scope,ids}),
+    extract: (scope,ids,space) => ipcRenderer.invoke("library-extract",{scope,ids,space}),
     cancel: () => ipcRenderer.invoke("library-cancel"),
     progress: notify => {
       const listener = (_: unknown, message:string) => notify(message)
       ipcRenderer.on("library-progress", listener)
       return () => { ipcRenderer.off("library-progress",listener) }
     },
-    save: (scope,draft,edit) => ipcRenderer.invoke("library-save",{scope,draft,edit}),
+    save: (scope,draft,edit,space) => ipcRenderer.invoke("library-save",{scope,draft,edit,space}),
     review: (scope,ids,decision) => ipcRenderer.invoke("library-review",{scope,ids,decision}),
   },
   hasStudio: () => ipcRenderer.invoke("has-studio"),

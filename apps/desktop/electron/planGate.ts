@@ -127,7 +127,7 @@ export function createPlanGate(studio:WorkspaceSend, confirm:Confirm, focused:()
       check(same(v.inputs,p.inputs)&&hash(v.hash)&&hash(v.digest))
       return {command:{op:"mode_submit" as const,draft,digest:v.digest},hash:v.hash,
         message:"在本机生成一份资料报告？",
-        detail:summary+"\n\n每份正文摘录前 320 个字符，附上所选知识。写入资料空间和待验收任务，不联网。\nSHA-256  "+v.hash}
+        detail:summary+"\n\n每份正文摘录前 320 个字符，附上所选知识。写入资料库和待验收任务，不联网。\nSHA-256  "+v.hash}
     }
     check(plan.action==="inspect"&&!atoms.length)
     const hits=await studio<ToolHit[]>({op:"tool_search",board:p.board,task_mode:"work",query:inspector})
@@ -140,7 +140,7 @@ export function createPlanGate(studio:WorkspaceSend, confirm:Confirm, focused:()
       !same([...detail.permissions].sort(),["artifact.create","asset.metadata.selected"]))fail("disabled")
     return {command:{op:"inspect_selection" as const,binding,...base},hash:null,
       message:"允许资料检查插件核对所选资料？",
-      detail:summary+"\n\n仅使用版本、大小和摘要等元数据查重。写入资料空间和待验收任务，画布有空间时加入产物。不联网。\n"+
+      detail:summary+"\n\n仅使用版本、大小和摘要等元数据查重。写入资料库和待验收任务，画布有空间时加入产物。不联网。\n"+
         inspector+"  ·  包摘要 "+binding.package.slice(0,16)}
   }
 

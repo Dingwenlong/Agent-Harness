@@ -103,7 +103,7 @@ async function knowledge(host:Host,space:string){
   return fresh
 }
 async function chooseKnowledge(host:Host,name:string,items:LibraryAtom[],current:()=>Promise<boolean>){
-  requireChoice(items.length,"当前项目没有已生效且来源有效的知识。请先在知识库确认，或取消勾选本机知识检索。")
+  requireChoice(items.length,"当前项目没有已生效且来源有效的知识。请先在资料库的「知识笔记」中确认，或取消勾选本机知识检索。")
   const selected=new Set<LibraryAtom>()
   for(let offset=0;;){
     const page=items.slice(offset,offset+4)

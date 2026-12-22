@@ -1,6 +1,6 @@
 # Centaurus 2.9.0-preview.1 · ChatGPT 个人试用
 
-[授权契约](../../../../v2/v2.9/p0-ab/chatgpt.md) · [个人区](../../../../v2/v2.9/p0-ab/storage.md) · [故障恢复](../../../../v2/v2.9/p0-ab/vault.md) · [分阶段验收](../../../../v2/v2.9/acceptance.md)
+[授权契约](../../../../v0.1/contracts/p0-ab/chatgpt.md) · [个人区](../../../../v0.1/contracts/p0-ab/storage.md) · [故障恢复](../../../../v0.1/contracts/p0-ab/vault.md) · [分阶段验收](../../../../v0.1/contracts/acceptance.md)
 
 本文仅描述 preview.1。当前构建与个人库兼容性见 [preview.2 套餐文本任务](../p0-c/preview.md)。
 

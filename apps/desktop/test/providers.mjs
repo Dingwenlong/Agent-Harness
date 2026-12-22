@@ -10,9 +10,9 @@ import {setTimeout as delay} from "node:timers/promises"
 import {build} from "esbuild"
 import {_electron} from "playwright-core"
 
-const ids=["Claude","Gemini","DeepSeek"]
-const urls=["https://api.anthropic.com/v1/messages","https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","https://api.deepseek.com/chat/completions"]
-const profiles=ids.map((id,i)=>({id,url:urls[i],revision:0,model:""}))
+const ids=["OpenAI","Claude","Gemini","DeepSeek"]
+const urls=["https://api.openai.com/v1/chat/completions","https://api.anthropic.com/v1/messages","https://generativelanguage.googleapis.com/v1beta/openai/chat/completions","https://api.deepseek.com/chat/completions"]
+const profiles=ids.map((id,i)=>({id,url:urls[i],revision:0,model:"",models:[]}))
 const channel=`
 async function packageBinary(){
   if(app.isPackaged||!app.commandLine.hasSwitch("user-data-dir"))throw Error("not isolated")
@@ -43,6 +43,7 @@ function attach(win,file,valid,textOwner){
       if(method==="credential.prompt"){
         if(app.cancel)return {cancelled:true}
         config.model=p.operation==="save"?p.model:""
+        config.models=config.model?[config.model]:[]
         config.revision++
         return {saved:true,private:"not for renderer"}
       }
@@ -106,9 +107,11 @@ try{
   const button=name=>page.getByRole("button",{name,exact:true})
   await page.waitForFunction(()=>document.hasFocus())
   await button("设置").click()
-  await button("管理 ChatGPT").waitFor()
+  await page.getByRole("tab",{name:"模型与授权",exact:true}).click()
+  await button("Token Plan 授权").waitFor()
+  assert.equal(await button("配置 API Key").count(),ids.length)
   assert(!/导入模型包|本机模型|个人模型/.test(await page.locator("body").innerText()))
-  await button("管理自定义模型").click()
+  await page.locator(".setting-model").filter({hasText:"OpenAI"}).getByRole("button",{name:"配置 API Key",exact:true}).click()
   assert.equal(await page.evaluate(()=>typeof window.personalText),"undefined")
   const view=(fn,...args)=>app.evaluate(({app},script)=>
     app.windowForTest.contentView.children[0]?.webContents.executeJavaScript(script),
@@ -169,12 +172,13 @@ try{
     return rpc(op,p)
   }
   const trace=()=>app.evaluate(({app})=>app.trace)
-  await wait(()=>document.querySelectorAll("nav section button:enabled").length===3)
+  await wait(count=>document.querySelectorAll("nav section button:enabled").length===count,ids.length)
   assert.deepEqual(await rpc("custom_list"),{profiles})
   assert.deepEqual(await rpc("custom_history"),{items:[]})
   assert.equal(await view(()=>document.querySelectorAll("input").length),1)
   assert.equal(await view(()=>!!document.querySelector('input[type="password"]')),false)
-  assert.ok(await view(()=>document.body.innerText.includes("旧版密钥不会自动导入")))
+  assert.ok(await view(()=>document.body.innerText.includes("密钥仅加密保存在这台电脑")))
+  assert.ok(await view(()=>document.body.innerText.includes("在 Windows 安全窗口输入 API Key")))
   await focus()
   const before=await trace()
   const save={provider:"Claude",model:"sample",expected_config_revision:0}
@@ -224,7 +228,7 @@ try{
     assert.deepEqual(await toolState(),defaults)
     assert.deepEqual((await trace()).calls.at(-2),{method:"credential.prompt",
       p:{operation:"save",endpoint_id:provider,model,expected_config_revision:0}})
-    assert.deepEqual((await rpc("custom_list")).profiles[idx],{id:provider,model,url:urls[idx],revision:1})
+    assert.deepEqual((await rpc("custom_list")).profiles[idx],{id:provider,model,models:[model],url:urls[idx],revision:1})
     assert.deepEqual(await foregroundRpc("custom_save",{...args,expected_config_revision:0}),{error:"ERR_POLICY_CHANGED"})
     assert.deepEqual((await trace()).calls.at(-1),{method:"credential.prompt",
       p:{operation:"save",endpoint_id:provider,model,expected_config_revision:0}})
@@ -244,7 +248,7 @@ try{
       assert.equal(await view(()=>document.querySelector("textarea").value),text)
       assert.deepEqual(await toolState(),defaults)
     }
-    const policy=["ask","allow","deny"][idx]
+    const policy=["ask","allow","deny","ask"][idx]
     for(const accepted of [false,true]){
       const viaView=accepted||idx!==0
       if(viaView){
@@ -266,6 +270,8 @@ try{
       preview.setDefaultTimeout(8000)
       await preview.waitForFunction(()=>document.getElementById("text")?.textContent)
       assert.equal(await preview.locator("#text").textContent(),text)
+      assert.equal(await preview.locator("#account").textContent(),provider)
+      assert.equal(await preview.locator("#billing").textContent(),"API Key · 厂商独立计费")
       assert.equal(await preview.locator("#instructions").textContent(),urls[idx])
       assert.match(await preview.locator("#meter").innerText(),policy==="deny"?/仅发送一次/:/最多 6 轮/)
       assert.match(await preview.locator("#scope").innerText(),
@@ -277,7 +283,7 @@ try{
       await preview.locator("#disclosure").evaluate(el=>el.scrollTop=el.scrollHeight)
       await preview.locator(accepted?"#yes":"#no").click()
       if(accepted){
-        await wait(()=>document.querySelector("footer .decision b")?.textContent==="待验收")
+        await wait(()=>document.querySelector("footer .decision b")?.textContent==="待确认")
         assert.deepEqual(await view(()=>[...document.querySelectorAll(".result pre")].map(el=>el.textContent)),[text,"answer "+model])
         assert.match(await view(()=>document.querySelector(".usage").textContent),/10 .*12 .*22 Token/)
       }else if(viaView){
@@ -325,7 +331,7 @@ try{
   await wait(()=>document.querySelector(".result .question")?.textContent==="input 0")
   assert.equal(await view(()=>document.querySelector("footer .decision b").textContent),"已采纳")
   assert.equal(await view(()=>document.querySelectorAll("footer .primary,textarea").length),0)
-  assert.equal((await trace()).sent.length,3)
+  assert.equal((await trace()).sent.length,ids.length)
   assert.equal(await app.evaluate(({app})=>app.requests),0)
   assert(!(await readdir(profile)).some(name=>/^custom-.*\.bin/.test(name)))
 
@@ -420,7 +426,7 @@ try{
     assert.equal(await recheck(),false)
     throw "ERR_PLAN_CANCELLED"
   },()=>true,async()=>token),e=>e==="ERR_POLICY_CHANGED")
-  console.log("Three providers passed isolated metadata, revisions, disclosure, cancellation, policy recheck, removal, history and human review")
+  console.log("Four providers passed isolated metadata, revisions, disclosure, cancellation, policy recheck, removal, history and human review")
 }finally{
   await app?.close()
   await rm(root,{recursive:true,force:true,maxRetries:5})

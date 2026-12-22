@@ -1,27 +1,29 @@
 # Centaurus 桌面界面设计
 
-**[v2.9 分页设计](v2.9/README.md)** · [离线交互目录](v2.9/index.html) · [个人空间](v2.9/pages/personal-space.md) · [工作区界面规格](v2.9/workspace-spec.md) · [应用图标](#centaurus-应用图标)
+**[V0.1 Beta 分页设计](v0.1/README.md)** · [离线交互目录](v0.1/index.html) · [个人空间](v0.1/pages/personal-space.md) · [工作区界面规格](v0.1/workspace-spec.md) · [应用图标](#centaurus-应用图标)
 
-## 桌面主窗口与 v2.9 离线稿
+[V0.2 设计与离线原型](../v0.2/README.md)单独维护，不代表本版可用功能。
+
+## 桌面主窗口与 V0.1 Beta 离线稿
 
 本机打开 `v2.9/index.html`，从「个人空间」开始，按页面名称搜索或沿界面跳转。每页有独立的 Markdown 说明与同名 HTML 交互稿。页面只操作虚构样例，刷新即复原。GitHub 上可直接阅读设计说明，预览交互时请保留目录结构。
 
 | 从哪里开始 | 设计说明 |
 |---|---|
-| 左下角管理本人数据 | [个人空间](v2.9/pages/personal-space.md)管理跨项目默认值和个人记忆。[会话记忆](v2.9/pages/session-memory.md)和[常用模板](v2.9/pages/skills.md)在会话内管理。[设置](v2.9/pages/settings.md)单独管理外观、账号与模型 |
-| 提交目标到收下结果 | [新对话](v2.9/pages/home.md) → [任务对话](v2.9/pages/conversation.md) → [任务详情](v2.9/pages/task-detail.md)，也可从[任务记录](v2.9/pages/tasks.md)重新打开 |
-| 整理和使用资料 | [我的文件](v2.9/pages/library.md) · [知识笔记](v2.9/pages/knowledge.md) · [项目画布](v2.9/pages/canvas.md) · [本地资料收件箱](v2.9/pages/inbox.md) · [工具箱](v2.9/pages/plugins.md) |
-| 在项目间切换 | [项目与对话](v2.9/pages/projects.md) · [工作区搜索](v2.9/pages/search.md) · [收件提醒](v2.9/pages/notifications.md) |
+| 左下角管理本人数据 | [个人空间](v0.1/pages/personal-space.md)管理跨项目默认值和个人记忆。[会话记忆](v0.1/pages/session-memory.md)和[常用模板](v0.1/pages/skills.md)在会话内管理。[设置](v0.1/pages/settings.md)单独管理外观、账号与模型 |
+| 提交目标到收下结果 | [新对话](v0.1/pages/home.md) → [任务对话](v0.1/pages/conversation.md) → [任务详情](v0.1/pages/task-detail.md)，也可从[任务记录](v0.1/pages/tasks.md)重新打开 |
+| 整理和使用资料 | [资料库](v0.1/resource-library.md) · [文件与成果](v0.1/pages/library.md) · [知识笔记](v0.1/pages/knowledge.md) · [项目画布](v0.1/pages/canvas.md) · [本地资料收件箱](v0.1/pages/inbox.md) · [扩展中心](v0.1/pages/plugins.md) |
+| 在项目间切换 | [项目与对话](v0.1/pages/projects.md) · [工作区搜索](v0.1/pages/search.md) · [收件提醒](v0.1/pages/notifications.md) |
 
-共用布局、快捷键和焦点行为见[主窗口与导航](v2.9/workspace-spec.md#33-桌面主窗口与导航)。[多标签工作面板](v2.9/workspace-panel.html)单独演示候选右栏，实际开放范围见[实施与验收矩阵](../v2/implementation-matrix.md)。
+共用布局、快捷键和焦点行为见[主窗口与导航](v0.1/workspace-spec.md#33-桌面主窗口与导航)。[多标签工作面板](v0.1/workspace-panel.html)单独演示候选右栏，实际开放范围见[实施与验收矩阵](../v0.1/implementation-matrix.md)。
 
 ## 阅读字号
 
-在桌面或[设置交互稿](v2.9/pages/settings.html)的「设置 → 外观」中，切换「紧凑」「标准」「大号」可即时预览。默认选择「标准」，重新选中即可恢复推荐值。三档正文分别为 14、16、18 px，输入框最小 16 px。字号变化不缩放画布坐标。桌面应用沿用已有的本机偏好，v2.9 离线稿的更改只在本页生效。已归档的初稿截图保留当时的样式。
+在桌面或[设置交互稿](v0.1/pages/settings.html)的「设置 → 外观」中，切换「紧凑」「标准」「大号」可即时预览。默认选择「标准」，重新选中即可恢复推荐值。三档正文分别为 14、16、18 px，输入框最小 16 px。字号变化不缩放画布坐标。桌面应用沿用已有的本机偏好，V0.1 Beta 离线稿的更改只在本页生效。已归档的初稿截图保留当时的样式。
 
 ## 初稿与历史预览
 
-以下为早期 Work / Coding 原型，保留当时的导航、示例与截图。当前页面请使用上方 v2.9 目录。
+以下为早期 Work / Coding 原型，保留当时的导航、示例与截图。当前页面请使用上方 V0.1 Beta 目录。
 
 [打开独立交互稿](centaurus.html) · [桌面首页](screens/home.png) · [Work](screens/work.png) · [Coding](screens/coding.png) · [窄屏首页](screens/mobile.png) · [菜单](screens/menu.png) · [单次授权](screens/approval.png)
 
@@ -45,7 +47,7 @@
 
 ## 初稿界面规则
 
-- **初稿菜单。** `centaurus.html` 和本页归档截图保留最初的纯文字布局。当前桌面和 v2.9 离线稿采用上方的图文导航。
+- **初稿菜单。** `centaurus.html` 和本页归档截图保留最初的纯文字布局。当前桌面和 V0.1 Beta 离线稿采用上方的图文导航。
 - **一个输入区。** Work 用资料与交付要求，Coding 用源码与验证目标。输入斜线可选择技能。模型、权限和项目随任务展示。用户更换项目时先确认是否移除旧来源。Alt N 返回输入，Shift Enter 换行。
 - **一个任务页。** 最上方保留原目标，中段给出进度与产物，决定紧邻对应版本。可由步骤进入来源、差异或用例。画布、知识维护和模型安装留作独立后续设计，不占新建任务首屏。
 - **区分完成与许可。** 分别呈现执行事实、验收依据、用户决定及是否写回。正式产品需由可信窗口重新取得冻结详情。界面不自行签发授权或产生测试证明。
@@ -62,7 +64,7 @@
 
 | 文件 | 用途 |
 |---|---|
-| [centaurus.svg](centaurus.svg) | 可缩放的矢量母版。早期单文件交互稿内置相同路径，v2.9 分页稿引用此文件 |
+| [centaurus.svg](centaurus.svg) | 可缩放的矢量母版。早期单文件交互稿内置相同路径，V0.1 Beta 分页稿引用此文件 |
 | [centaurus.png](centaurus.png) | 矢量母版导出的 512 × 512 透明图 |
 | [centaurus.ico](centaurus.ico) | Windows 图标，内含 16、20、24、32、40、48、64、96、128、256 px |
 | [界面尺寸预览](screens/icon-sizes.png) | 同一枚图标在亮色与深色底上的小尺寸检查 |

@@ -56,11 +56,11 @@ async function session(run){
         try{
           db.exec("PRAGMA busy_timeout=2000; BEGIN IMMEDIATE")
           await input.fill(draft)
-          await click("资料空间")
+          await click("资料库")
           await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
         }finally{db.close()}
-      }else await click("资料空间")
-      await page.getByRole("heading",{name:"我的成果",exact:true}).waitFor()
+      }else await click("资料库")
+      await page.getByRole("heading",{name:"资料库",exact:true}).waitFor()
       await current.getByLabel("成果正文").waitFor()
     }
     const send=async()=>{
@@ -70,7 +70,7 @@ async function session(run){
     }
     const accept=async()=>{
       await allow("验收通过")
-      await click("验收通过")
+      await click("满意，收下结果")
       await page.locator(".project-detail .project-outcome.accepted").waitFor()
     }
     await input.waitFor()
@@ -106,8 +106,9 @@ try{
     await current.getByText("来源与验收依据").click()
     await current.getByText(/已登记为本机候选证据/).waitFor()
     await allow("确认引用")
-    await click("用于新任务")
-    await page.waitForFunction(()=>document.querySelector('[aria-label="任务目标"]')?.value==="核对资料并生成覆盖报告")
+    await click("用于新对话")
+    await page.locator(".ct-attachments").getByText("changes-report.md",{exact:true}).waitFor()
+    assert.equal(await input.inputValue(),"")
     await library("核对资料并生成覆盖报告草稿")
     await page.locator(".ao-catalog").getByRole("button",{name:/changes-report\.md/}).click()
     await allow("确认引用")
@@ -125,7 +126,7 @@ try{
     await page.locator(".ao-catalog").getByRole("button",{name:/report\.md/}).click()
     const selector=current.getByLabel("成果版本")
     assert.equal(await selector.locator("option").count(),2)
-    await selector.selectOption({label:"v1 · 已验收"})
+    await selector.selectOption({label:"v1 · 已完成"})
     await current.getByText(/补丁 SHA-256/).waitFor()
     assert.equal(await current.getByLabel("成果正文").innerText(),first)
     await click("撤回验收")
@@ -133,19 +134,19 @@ try{
     // is pending. Do not grant the next prompt until cancellation has settled.
     await current.locator('.ao-preview[aria-busy="false"]').waitFor()
     assert.equal((await history()).filter(call=>call.action==="撤回验收").length,1)
-    await current.getByRole("button",{name:"用于新任务"}).waitFor()
+    await current.getByRole("button",{name:"用于新对话"}).waitFor()
     assert.equal((await list()).tasks.filter(t=>t.outcome==="accepted").length,2)
     await allow("撤回验收")
     await click("撤回验收")
     await current.getByText(/此次验收已撤回/).waitFor()
     assert.equal(await current.getByLabel("成果正文").innerText(),first)
-    await selector.selectOption({label:"v2 · 引用失效（原已验收）"})
+    await selector.selectOption({label:"v2 · 引用失效（原已完成）"})
     await current.getByText(/上游成果已失效/).waitFor()
     await current.getByText("来源与验收依据").click()
     await current.getByText(/该版本当前不参与学习/).waitFor()
-    assert.equal(await current.getByRole("button",{name:"用于新任务"}).count(),0)
+    assert.equal(await current.getByRole("button",{name:"用于新对话"}).count(),0)
     assert.equal((await list()).tasks.filter(t=>t.outcome==="inconclusive").length,1)
-    await click("任务中心")
+    await click("任务记录")
     await page.locator(".project-row .ct-status").filter({hasText:"已撤回"}).waitFor()
     await page.locator(".project-row .ct-status").filter({hasText:"引用失效"}).waitFor()
     await click("打开会话 · 核对资料并生成覆盖报告草稿")
@@ -155,12 +156,23 @@ try{
     await input.waitFor()
     assert.equal(await input.inputValue(),"核对资料并生成覆盖报告草稿")
     assert.equal(await page.locator(".ct-attachments button").count(),0)
-    await click("新建任务")
-    await input.fill("核对库存；发送邀请")
-    await click("更多设置")
-    await page.getByLabel("仅交付消息").check()
-    await click("更多设置")
-    await send()
+    await click("新对话")
+    // The new composer no longer exposes the legacy message-only switch.
+    // Create that delivery through the project API, then review it in the UI.
+    await input.waitFor()
+    await allow("确认执行")
+    await page.evaluate(async()=>{
+      const api=window.harness.projects
+      const {home:space}=await api.list()
+      const session=crypto.randomUUID().replaceAll("-","")
+      const goal="核对库存；发送邀请"
+      const generation=await api.saveSession({space,id:session,generation:0,model:"auto",goal:"",kind:"",
+        sources:[],message:{goal,response:"整理清单",edit:false}})
+      await api.run(await api.draft(),{space,session,generation,goal,sources:[],action:"checklist",delivery:"message"})
+    })
+    await click("任务记录")
+    await page.locator(".project-row").filter({hasText:"核对库存"}).click()
+    await page.locator(".project-detail .project-outcome.pending").waitFor()
     assert.equal(await page.getByRole("button",{name:"导出副本"}).count(),0)
     await accept()
     await library()

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>项目与对话导航 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="projects" data-active="projects">
+<main >
+  <article class="page stack short">
+    <div class="split"><h1>项目与对话导航</h1><a class="btn" href="home.html">返回</a></div>
+    <div class="split"><h2>项目</h2><button data-toggle="create" aria-label="添加项目">＋</button></div>
+    <div id="create" class="row" hidden>
+      <input aria-label="项目名称" maxlength="64" placeholder="项目名称，回车创建" autocomplete="off">
+      <button id="add-project">创建项目</button><button data-toggle="create">取消</button>
+    </div>
+    <div id="project-list" class="lines">
+      <div class="split"><b>个人项目</b><a href="project-rules.html">项目设置</a><a href="home.html">新对话</a></div>
+      <div class="split">产品文档<a href="canvas.html">启用画布</a></div>
+    </div>
+    <div class="rule split"><div role="group" class="segment"><button data-switch="projects" data-value="sent" aria-pressed="true">项目对话</button><button data-switch="projects" data-value="recent" aria-pressed="false">最近对话</button></div>
+      <button aria-label="对话列表选项" popovertarget="list-actions">…</button>
+    </div>
+    <div id="list-actions" popover class="card"><button data-switch="projects" data-value="archive" popovertarget="list-actions" popovertargetaction="hide">查看已归档对话</button></div>
+    <div data-show="projects" data-when="sent recent" id="active-sessions" class="list">
+      <a class="btn" data-show="projects" data-when="recent" hidden href="home.html">整理下周议程<small>草稿</small></a>
+      <a class="btn" href="conversation.html">筹备产品体验会</a><a class="btn" href="conversation.html">资料清点</a>
+    </div>
+    <div data-show="projects" data-when="archive" hidden class="list" id="archived-sessions">
+      <button data-switch="projects" data-value="recent">退出归档视图</button>
+      <a class="btn" href="conversation.html">上期回访</a>
+    </div>
+    <div id="row-actions" popover class="card"><button id="toggle-archive">归档对话</button></div>
+    <small>右键对话或按 Shift + F10 查看操作。示例仅在本页生效。</small>
+  </article>
+</main>
+</body>
+</html>

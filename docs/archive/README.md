@@ -1,6 +1,6 @@
 # Centaurus 历史归档
 
-当前设计只维护一份 [v2.9 架构总稿](../v2/architecture-v2.9.md)。现有能力查[实施矩阵](../v2/implementation-matrix.md#当前运行时)，规则取代关系查[决策记录](../v2/architecture-decisions.md)。这里的启动命令、模型包和数据库路径仅用于追溯相应版本，不能直接用于当前个人数据。
+当前设计只维护一份 [V0.1 Beta 架构总稿](../v0.1/architecture-v0.1.md)。现有能力查[实施矩阵](../v0.1/implementation-matrix.md#当前运行时)，规则取代关系查[决策记录](../v0.1/architecture-decisions.md)。这里的启动命令、模型包和数据库路径仅用于追溯相应版本，不能直接用于当前个人数据。
 
 ## 历史蓝图
 

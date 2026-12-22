@@ -40,11 +40,11 @@ const errors:Record<string,string> = {
   ERR_RESULT_LIMIT:"结果过大，请缩小本次输入。",
   ERR_EXPORT_EXISTS:"未能写入副本。请使用其他新文件名，并检查目录写入权限。",
   ERR_SOURCE_STALE:"文件快照不可用，请移除附件后在当前项目重新选择。",
-  ERR_DOCUMENT_FORMAT:"请选用未加密、可读取文字的 Word、Excel、PDF、CSV 或文本文件。也可在知识库直接上传并查看解析结果。",
-  ERR_DOCUMENT_SIZE:"任务附件提取后最多 128 KiB。请到知识库直接上传较大的文档。",
-  ERR_DOCUMENT_NAME:"请缩短文件名，只用中英文、数字、空格和 ._()-+，或到知识库直接上传文档。",
+  ERR_DOCUMENT_FORMAT:"请选用未加密、可读取文字的 Word、Excel、PDF、CSV 或文本文件。也可在资料库直接导入并查看解析结果。",
+  ERR_DOCUMENT_SIZE:"任务附件提取后最多 128 KiB。请到资料库直接导入较大的文档。",
+  ERR_DOCUMENT_NAME:"请缩短文件名，只用中英文、数字、空格和 ._()-+，或到资料库直接导入文档。",
   ERR_DOCUMENT_ORIGINAL:"需要本次选择的文档原件。请移除旧附件，重新添加文本、Word、Excel、CSV 或 PDF。",
-  ERR_DOCUMENT_IMPORT:"未能保存全部原件，已成功导入的文件可在资料空间查看。请核对后重试。",
+  ERR_DOCUMENT_IMPORT:"未能保存全部原件，已成功导入的文件可在资料库查看。请核对后重试。",
   ERR_SCOPE_INVALID:"无法核对本机项目或会话，已停止操作。请检查原资料库。",
   ERR_INVALID_REQUEST:"输入不符合要求，请检查后重试。",
   ERR_IDEMPOTENCY_CONFLICT:"这次提交已有记录，请先到任务中心核对。",
@@ -460,7 +460,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     requireValid(same(space,session),"ERR_SCOPE_INVALID")
     const files=selectedSources(sources,space,"report",sessionScope(session))
     requireValid(files.length>0&&new Set(files).size===files.length)
-    const project=(await list()).spaces.find(p=>p.id===space)
+    const {home,spaces}=await list()
+    const project=spaces.find(p=>p.id===space)
     requireValid(project,"ERR_SCOPE_INVALID")
     const documents=files.map(({name,text,original,binding})=>{
       requireValid(original&&!binding,"ERR_DOCUMENT_ORIGINAL")
@@ -468,14 +469,14 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     })
     const summary=documents.map(({name,original})=>
       name+" · "+createHash("sha256").update(original.bytes).digest("hex").slice(0,12))
-    if(!await confirm(v,"提炼知识",project.name+" · 保存文档到本机资料空间",
-      [...summary,"保留所选原件及解析文本。到知识库后再开始本机提炼，确认前不会生效。不会发送给 ChatGPT。"].join("\n"),
-      "保存并前往知识库"))return null
+    if(!await confirm(v,"提炼知识",project.name+" · 保存文档到本机资料库",
+      [...summary,"保留所选原件及解析文本。到资料库后再开始本机提炼，确认前不会生效。不会发送给 ChatGPT。"].join("\n"),
+      "保存并前往资料库"))return null
     const ids:number[]=[]
     for(const {name,text,original} of documents){
       requireValid(live(v)&&same(space,session),"ERR_APPROVAL_STALE")
       if(!original.imported){
-        const saved=await saveParsedDocument(studio,name,original.bytes,{text,mime:original.mime})
+        const saved=await saveParsedDocument(studio,name,original.bytes,{text,mime:original.mime},undefined,undefined,space===home?undefined:space)
           .catch(()=>{throw Error("ERR_DOCUMENT_IMPORT")})
         requireValid(saved.result,"ERR_DOCUMENT_IMPORT")
         original.imported=saved.result
@@ -788,7 +789,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       const space=active?.space??state.home
       const selected=state.spaces.find(p=>p.id===space)
       requireValid(selected,"ERR_SCOPE_INVALID")
-      return {space,name:selected.name,session:active?.id}
+      return {space,home:state.home,name:selected.name,session:active?.id}
     },
     save:async(home,plan,active)=>{
       requireValid(!busy&&active(),"ERR_APPROVAL_STALE")

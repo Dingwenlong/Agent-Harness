@@ -6,18 +6,15 @@ import {
   Layers3,
   FolderOpen,
   FolderPlus,
-  Plus,
   PencilLine,
   X,
-  Star,
-  Search,
   Check,
   Download,
   FileText,
   Sparkles,
   Trash2,
 } from "lucide-react"
-import { Canvas, CardFace, Picture, isImage, format, size, fitScene, clean } from "./board"
+import { Canvas, Picture, isImage, format, size, fitScene, clean } from "./board"
 import type {
   Command,
   Scene,
@@ -25,7 +22,6 @@ import type {
   Asset,
   Snapshot,
   IndexInfo,
-  WorkExit,
 } from "../shared"
 import { RunDetails, isActive, stage } from "./writing"
 import "./style.css"
@@ -35,8 +31,8 @@ import { ProjectDesk, type StudioBridge, type StudioEntry, type StudioShellState
 import { PluginCenter } from "./plugins"
 import { FolderPane, useInbox, type FolderImport } from "./portable"
 import { folderPositions } from "./folderCards"
-import { KnowledgeHub } from "./knowledgeHub"
-import type { LibraryAtom } from "../library"
+import type { Leave } from "./projectDesk"
+import { visibleKnowledge, type LibraryAtom } from "../library"
 import { mergeProgress } from "./progress"
 import { ProjectIndex } from "./projectIndex"
 import {
@@ -100,7 +96,7 @@ function CanvasTask({selected,busy,clear,swap,initial,submit,projectName}:{
 
 function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating}:{
   projects:ProjectNavigation
-  entry:StudioEntry;leave:(page:"home"|"tasks"|"library"|"learning"|"profile",goal?:string,board?:number,ids?:number[])=>void;appearance:ReturnType<typeof useAppearance>
+  entry:StudioEntry;leave:Leave;appearance:ReturnType<typeof useAppearance>
   onShell:(shell:StudioShellState)=>void
   bridge:React.RefObject<StudioBridge|null>
   preparePersonal:()=>Promise<void>
@@ -110,15 +106,9 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
   const [data, update] = useState<Snapshot>()
   const [view, setView] = useState<Page>(entry.page)
   const [knowledgeTarget, focusKnowledge] = useState<{ id:number }>()
-  const [legacyKnowledge,setLegacyKnowledge] = useState(!!entry.atomId)
-  const [targetId,setTargetId]=useState(entry.libraryId)
-  const [extractIds,chooseSources] = useState(entry.knowledgeIds??[])
-  const [scope,setScope] = useState(entry.space || projects.state?.home || "personal")
-  const [library,setLibrary] = useState<LibraryAtom[]>([])
-  const [refresh,refreshLibrary] = useState(0)
+  const [knowledgeRows,setLibrary] = useState<LibraryAtom[]>([])
   const [settings, setSettings] = useState<"main" | "personal">()
   const currentPage = settings ? "settings" : view
-  const [savedCopy, setSavedCopy] = useState<number>()
   const [initialGoal,setInitialGoal]=useState("")
   const [searching, setSearching] = useState(false)
   const [detailKey, setDetailKey] = useState(entry.detail??"")
@@ -126,7 +116,6 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
   const [selected, select] = useState<number[]>([])
   const [preview, show] = useState<Asset>()
   const [body, setBody] = useState("")
-  const [filter, filterBy] = useState("全部")
   const [editor, setEditor] = useState<Editor>()
   const [project, setProject] = useState<IndexInfo>()
   const indexSessionRef = useRef<string | undefined>(undefined)
@@ -153,8 +142,6 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
       setFocusTask(false)
     }
   },[focusTask,view,busy])
-  const [query, search] = useState("")
-  const [hits, setHits] = useState<number[]>([])
   const [undoStack, setUndo] = useState<Scene[]>([])
   const [redoStack, setRedo] = useState<Scene[]>([])
   const [dialog, edit] = useState<"new" | "rename" | "note" | "version">()
@@ -167,19 +154,20 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
     return res
   }
   const msg = useCallback((e: unknown) => notify(errText(e)), [])
-  function revealSaved(snapshot:Snapshot,result:Extract<WorkExit,{status:"closed"}>){
-    const asset=snapshot.assets.find(a=>a.id===result.asset&&a.origin==="import"&&a.mime==="text/plain")
-    if(!asset){notify("请到资料空间核对已保存的副本。");return}
-    setSavedCopy(asset.id)
-    show(asset)
-  }
   const loadInitial = useCallback(() => {
     setLoadFailed(false)
     commit({ op: "state" }).then(snapshot=>{
       if(entry.create)openDialog("new")
       if(entry.atomId)focusKnowledge({id:entry.atomId})
-      if(entry.assetId)show(snapshot.assets.find(a=>a.id===entry.assetId))
-      if(entry.saved?.asset!==undefined)revealSaved(snapshot,entry.saved)
+      if(entry.briefAsset){
+        const asset=snapshot.assets.find(a=>a.id===entry.briefAsset)
+        const target=snapshot.boards.find(b=>b.id===entry.board)
+        if(asset?.origin==="import"&&target?.scene.nodes.some(n=>n.id===asset.id)&&
+          (target.space??homeSpace)===(asset.space??homeSpace)){
+          select([asset.id])
+          setInitialGoal("生成资料覆盖报告")
+        }else notify("画布或副本已变化，请重新选择资料。")
+      }
     }).catch(e => { setLoadFailed(true); msg(e) })
   }, [])
   useEffect(() => { loadInitial() }, [loadInitial])
@@ -203,30 +191,13 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
       valid = false
     }
   }, [preview])
-  useEffect(() => {
-    if (!query.trim()) return
-    let valid = true
-    const t = setTimeout(
-      () =>
-        api
-          .find(query.trim())
-          .then((r) => {
-            if (valid) setHits(r)
-          })
-          .catch(msg),
-      125,
-    )
-    return () => {
-      valid = false
-      clearTimeout(t)
-    }
-  }, [query, data?.assets.length])
   const state = data
   const homeSpace = projects.state?.home ?? ""
   const activeSpace = entry.space || homeSpace
   const ownerOf = (b?: { space?: string | null }) => b?.space ?? homeSpace
   const board = data?.boards.find((b) => b.id === active) ?? data?.boards.find((b) => ownerOf(b) === activeSpace) ?? data?.boards[0]
   const boardOwner = board ? ownerOf(board) : activeSpace
+  const library = useMemo(() => visibleKnowledge(knowledgeRows, data, boardOwner, homeSpace), [knowledgeRows,data,boardOwner,homeSpace])
   const boardSpaceTag = boardOwner && boardOwner !== homeSpace ? boardOwner : undefined
   const createSpaceTag = entry.space && entry.space !== homeSpace ? entry.space : boardSpaceTag
   const boardProjectName = projects.state?.spaces.find((s) => s.id === boardOwner)?.name ?? "个人项目"
@@ -244,14 +215,15 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
   }, [boardMore])
   const inbox = useInbox(board?.id)
   useEffect(()=>{
-    if(!data) return
+    if(!data||!boardOwner) return
     let current=true
-    const scopes=Array.from(new Set(["personal",scope]))
+    setLibrary([])
+    const scopes=["personal",boardOwner]
     Promise.all(scopes.map(s=>api.library.list(s))).then(items=>{
       if(current) setLibrary(items.flat())
     }).catch(msg)
     return ()=>{current=false}
-  },[scope,refresh,data?.assets.length])
+  },[boardOwner,data?.assets.length])
   useEffect(()=>{
     if(!revealInbox)return
     if(inbox.some(s=>s.session===revealInbox.session&&s.revision===revealInbox.revision&&!s.changed)){
@@ -312,7 +284,7 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
             : done.job
               ? done.placed
                 ? "文稿已回填画布，等待你验收"
-                : "文稿已保存到资料空间，等待你验收"
+                : "文稿已保存到资料库，等待你验收"
               : stage(done),
         )
       }
@@ -550,7 +522,6 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
     }
     setSettings(undefined)
     focusKnowledge(undefined)
-    setTargetId(undefined)
     setView(v)
     show(undefined)
   }
@@ -598,9 +569,7 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
     go("board")
   }
   function extract(ids:number[]){
-    chooseSources(ids)
-    setLegacyKnowledge(false)
-    go("knowledge")
+    leave("library",undefined,undefined,undefined,{tab:"knowledge",ids})
   }
   const affected=(id:number)=>[...atoms,...library].filter(a=>a.source===id&&
     (a.state==="active"||a.state==="candidate")).length
@@ -660,16 +629,6 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
   function openTasks() {
     go("tasks")
   }
-  const visible = (filter === "全部版本" || filter === "收藏" ? assets : latest).filter(
-    (a) =>
-      (filter === "全部" ||
-        filter === "全部版本" ||
-        (filter === "收藏" && a.favorite) ||
-        (filter === "成果" && a.origin === "output") ||
-        (filter === "图片" && isImage(a)) ||
-        (filter === "文档" && !isImage(a))) &&
-      (!query.trim() || hits.includes(a.id)),
-  )
   const viewTask = modeTasks.find((t) => t.output === preview?.id)
   const viewJob = jobs.find((j) => j.output === preview?.id)
   const blocked = (j: Job) =>
@@ -693,24 +652,23 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
   }
   async function openPersonal(mode:"work"|"history"|"custom"){
     let savedPlan:string|undefined
+    let savedAsset:number|undefined
     await safely(async()=>{
       await preparePersonal()
       const result=await api.openWork(mode)
-      if(mode==="custom"&&result.status!=="closed"){notify("请在 Windows 个人试用包中打开自定义模型。");return}
+      if(mode==="custom"&&result.status!=="closed"){notify("请在 Windows 个人 Beta 版中打开自定义模型。");return}
       if(result.status==="setup")return
       if(result.status!=="closed"){notify("暂时无法打开 ChatGPT 任务，请重试。");return}
       if(result.projectPlan){
         if(working){notify("计划已保存，本机任务结束后可在任务中心查看。");return}
         savedPlan=result.projectPlan
       }else if(result.asset!==undefined){
-        const fresh=await commit({op:"state"})
-        search("");filterBy("全部")
-        go("library")
-        revealSaved(fresh,result)
+        savedAsset=result.asset
       }
     })
     // Navigation owns the disconnect and must run after the child lock releases.
     if(savedPlan)projects.open({kind:"plan",id:savedPlan})
+    else if(savedAsset!==undefined)leave("library",undefined,undefined,undefined,{tab:"files",asset:savedAsset,saved:true})
   }
   function openHit(hit:SearchHit) {
     if (busy) return
@@ -736,19 +694,16 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
       return changeBoard(hit.id)
     if (hit.type==="asset") {
       const asset = latest.find(a=>a.id===hit.id)
-      if (asset) { go("library"); show(asset); return }
+      if (asset) { leave("library",undefined,undefined,undefined,{tab:"files",asset:asset.id}); return }
     }
     if (hit.type==="library") {
-      extract([])
-      setScope(hit.scope)
-      setTargetId(hit.id)
+      leave("library",undefined,undefined,undefined,{tab:"knowledge",personal:hit.scope==="personal",note:hit.id})
       return
     }
     if (hit.type==="atom") {
       const atom = data?.atoms.find(a=>a.id===hit.id)
       if (atom && boards.some(b=>b.id===atom.board)) {
         changeBoard(atom.board,"knowledge")
-        setLegacyKnowledge(true)
         focusKnowledge({id:atom.id})
         return
       }
@@ -763,15 +718,9 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
           projects={projects.state?.spaces} currentSpace={activeSpace} transition={api.projects.transition}
           busy={busy} back={()=>setSettings(undefined)}
         />}
-        {(view==="board" || view==="library") && <header className="page-actions">
-          {view==="board" && <>
-            <strong className="board-title ct-cut">{board.name}</strong>
-            <span className="saved">{busy?"保存中…":"已保存"}</span>
-          </>}
-          {view==="library" && <div className="library-tabs" role="tablist" aria-label="我的文件视图">
-            <button type="button" role="tab" aria-selected="false" onClick={()=>leave("library")}>全部文件与成果</button>
-            <button type="button" role="tab" aria-selected="true" className="active">画布资料</button>
-          </div>}
+        {view==="board" && <header className="page-actions">
+          <strong className="board-title ct-cut">{board.name}</strong>
+          <span className="saved">{busy?"保存中…":"已保存"}</span>
           <div className="grow"/>
           <button className="outline" onClick={()=>openDialog("note")}>新建笔记</button>
           <button className="primary" onClick={()=>importFiles()} disabled={busy}>导入资料</button>
@@ -839,14 +788,8 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
                 swap={()=>select(ids=>[...ids].reverse())} clear={()=>select([])}/>
             </>
           )}
-          {view==="knowledge"&&!legacyKnowledge&&<KnowledgeHub
-            scope={scope} changeScope={setScope} projects={projects.state?.spaces??[]} target={targetId}
-            state={state} sources={sources} key={scope} ids={extractIds} choose={chooseSources}
-            update={update} open={show} changed={()=>refreshLibrary(n=>n+1)}
-            settings={()=>setSettings("main")} legacy={atoms.length?()=>setLegacyKnowledge(true):undefined}
-          />}
-          {view === "knowledge" && legacyKnowledge && <section>
-            <div className="knowledge-return"><button className="link" onClick={()=>extract([])}>返回项目知识库</button></div>
+          {view === "knowledge" && <section>
+            <div className="knowledge-return"><button className="link" onClick={()=>extract([])}>返回知识笔记</button></div>
             <Knowledge target={knowledgeTarget}
               board={board}
               state={state}
@@ -867,70 +810,6 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
               }}
             />
           </section>}
-          {view === "library" && (
-            <section>
-              <div className="row spread library-head">
-                <div className="filters">
-                  {["全部", "文档", "图片", "成果", "收藏", "全部版本"].map((f) => (
-                    <button
-                      key={f}
-                      className={filter === f ? "active" : ""}
-                      onClick={() => filterBy(f)}
-                    >
-                      {f}
-                    </button>
-                  ))}
-                </div>
-                <label className="search">
-                  <Search size={16} />
-                  <input
-                    placeholder="搜索文件名和正文"
-                    value={query}
-                    onChange={(e) => search(e.target.value)}
-                  />
-                </label>
-              </div>
-              <div className="asset-grid">
-                {visible.map((a) => (
-                  <article key={a.id} className="resource">
-                    <button className="open" onClick={() => show(a)}>
-                      <CardFace asset={a} />
-                    </button>
-                    <div className="row spread meta">
-                      <span>
-                        {a.origin === "output"
-                          ? "任务成果"
-                          : a.origin === "sample"
-                            ? "示例"
-                            : format(a)}{" "}
-                        · {size(a.size)}
-                      </span>
-                      <button
-                        className={"icon" + (a.favorite ? " fav" : "")}
-                        title={a.favorite ? "取消收藏" : "收藏"}
-                        onClick={() =>
-                          safely(() => commit({ op: "favorite", id: a.id, value: !a.favorite }))
-                        }
-                      >
-                        <Star size={16} />
-                      </button>
-                      <button className="link" onClick={() => safely(() => place([a.id]))}>
-                        <Plus size={14} />
-                        加入画布
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-              {!visible.length && (
-                <div className="empty">
-                  <FolderOpen />
-                  <h2>没有匹配的资料</h2>
-                  <p>更换筛选条件或导入本机资料。</p>
-                </div>
-              )}
-            </section>
-          )}
           {view === "inbox" && (
             <section className="apps plugin-center">
               <FolderPane key={board.id} board={board.id} inbox={inbox} onImport={handleFolderImport} affected={affected}/>
@@ -997,7 +876,6 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
                   disabled={busy}
                   onClick={() => {
                     go("knowledge")
-                    setLegacyKnowledge(true)
                     setEditor({ source: preview.id })
                   }}
                 >
@@ -1022,7 +900,6 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
                 </>
               )}
             </div>
-            {savedCopy===preview.id&&<p className="ct-copy-next">原始副本可保留在资料空间，执行前请重新选择来源。</p>}
             <div className="viewer">
               {isImage(preview) ? (
                 <Picture asset={preview} />
@@ -1084,10 +961,6 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
                 {board.scene.nodes.some((n) => n.id === preview.id) ? "定位到画布" : "加入当前画布"}
               </button>
               <div className="grow" />
-              {savedCopy===preview.id&&<button className="primary" disabled={busy} onClick={()=>safely(async()=>{
-                await place([preview.id])
-                setInitialGoal("生成资料覆盖报告")
-              })}>准备本机简报</button>}
               {viewTask && <ModeDecisions task={viewTask} busy={busy} decide={decideMode} />}
               {viewJob&&invalidRounds.has(viewJob.id)&&<small>来源验收已失效，仅供查阅。</small>}
               {viewJob?.state === "pending" && !invalidRounds.has(viewJob.id) && (

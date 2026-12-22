@@ -186,7 +186,7 @@ export function FolderFiles({folder: s, onImport, affected}: Pick<Props, "onImpo
         </label>
         <small>{Math.ceil(file.size / 1024)} KiB</small>
         <button disabled={busy || s.changed} className="outline"
-          onClick={() => copy("library", [file])}>导入资料空间</button>
+          onClick={() => copy("library", [file])}>导入资料库</button>
       </div>
     })}
   </section>

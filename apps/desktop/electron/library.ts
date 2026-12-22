@@ -1,14 +1,12 @@
 import { app, dialog, type BrowserWindow } from "electron"
 import { randomBytes } from "node:crypto"
 import { lstat } from "node:fs/promises"
-import { basename, join } from "node:path"
+import { join } from "node:path"
 import type { Handle, Send } from "./portable"
 import type { ProjectState } from "../projectTasks"
 import type { Snapshot } from "../shared"
 import type { LibraryAtom, LibraryDraft, Stage, Extraction, Decision } from "../library"
-import { invalidRoundJobs } from "../rounds"
-import { documentExtensions, documentLimit, importDocument } from "./documents"
-import { bounded } from "./staticFiles"
+import { knowledgeSources } from "../library"
 
 const list = (send:Send,scope:string) => send<LibraryAtom[]>({op:"library_list",scope})
 const clean = (text:string) => text.normalize("NFKC").toLowerCase().trim()
@@ -75,45 +73,25 @@ export function registerLibrary(win:BrowserWindow,handle:Handle,send:Send,projec
     await scopeName(scope)
     return list(send,scope)
   })
-  handle("library-upload",async()=>{
-    const choice=await dialog.showOpenDialog(win,{title:"选择要提炼的文件 · 保存到本机资料空间",
-      properties:["openFile","multiSelections"],filters:[{name:"文本、Word、Excel、CSV 或 PDF",extensions:documentExtensions}]})
-    if(choice.canceled||!choice.filePaths.length) return null
-    if(choice.filePaths.length>16) throw Error("每次最多选择 16 份文件。")
-    const ids:number[]=[], errors:string[]=[]
-    let snapshot:Snapshot|undefined
-    for(const file of choice.filePaths){
-      const name=basename(file)
-      try {
-        const data=await bounded(file,documentLimit(name)).catch(()=>{
-          throw Error("请选择普通文件。文本和 CSV 最大 1 MiB，Office 和 PDF 最大 7 MiB。")
-        })
-        snapshot=await importDocument(send,name,data)
-        ids.push(snapshot.result!)
-      } catch(e) { errors.push(name+" · "+errorText(e)) }
-    }
-    if(!snapshot) throw Error(errors.join("\n"))
-    return {snapshot,ids,errors}
-  })
-  handle("library-extract",async({scope,ids}:{scope:string;ids:number[]})=>{
+  async function allowedSources(scope:string,space:string=scope) {
+    const {home,spaces}=await projects()
+    if(!spaces.some(p=>p.id===space)||(scope!==space&&scope!=="personal"))
+      throw Error("请核对文件所属项目和知识适用范围。")
+    const state=await send<Snapshot>({op:"state"})
+    return knowledgeSources(state,space,home)
+  }
+  handle("library-extract",async({scope,ids,space}:{scope:string;ids:number[];space?:string})=>{
     if(running) throw Error("已有文件正在提炼。")
     idsValid(ids,16)
     running=true
     cancel=false
     const result:Extraction={added:[],blocked:[],duplicates:[],skipped:0,errors:[],cancelled:false}
     try {
-      await scopeName(scope)
-      const state=await send<Snapshot>({op:"state"})
-      const invalid=invalidRoundJobs(state)
+      const allowed=await allowedSources(scope,space)
+      if(!ids.every(id=>allowed.some(a=>a.id===id)))throw Error("请重新选择本项目中有效的最新文本版本。")
       for(const [i,source] of ids.entries()) {
         if(cancel) break
-        const a=state.assets.find(asset=>asset.id===source)
-        if(!a || (!a.mime.startsWith("text/")&&a.mime!=="application/json") ||
-          state.assets.some(b=>b.series===a.series&&b.version>a.version) ||
-          (a.origin==="output"&&!state.jobs.some(j=>j.output===source&&j.state==="accepted"&&!invalid.has(j.id)))) {
-          result.errors.push((a?.name??"资料")+" · 请重新选择有效的最新版本。")
-          continue
-        }
+        const a=allowed.find(asset=>asset.id===source)!
         try {
           const {data}=await send<{data:string}>({op:"read",id:source})
           const text=Buffer.from(data,"base64").toString("utf8").replaceAll("\r\n","\n")
@@ -142,8 +120,8 @@ export function registerLibrary(win:BrowserWindow,handle:Handle,send:Send,projec
       return result
     } finally {running=false}
   })
-  handle("library-save",async({scope,draft,edit})=>{
-    await scopeName(scope)
+  handle("library-save",async({scope,draft,edit,space})=>{
+    if(!(await allowedSources(scope,space)).some(a=>a.id===draft?.source))throw Error("请核对本项目中的原文版本。")
     return send({op:"library_propose",scope,generator:"manual",drafts:[draft],edit})
   })
   handle("library-review",async({scope,ids,decision}:{scope:string;ids:number[];decision:Decision})=>{

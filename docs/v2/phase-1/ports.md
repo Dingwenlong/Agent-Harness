@@ -2,7 +2,7 @@
 
 [contracts.rs](contracts.rs) 通过 Cargo 目标 `phase1_contracts` 编译。身份、路由和推理用途取自 [agent-proto](../../../crates/agent-proto/src/lib.rs)，审查与预算类型取自 [review.rs](../../../crates/agent-proto/src/review.rs)。其余签名按下表描述各 crate 的目标归属。UI 只消费授权投影，不得导出进程内授权、查询结果、审计或存储记录。
 
-**preview.20 实际归属**　任务 DTO 在 `agent-proto::local_tasks`，纯本机工具在 `agent-local-tools`。`agent-storage::local_tasks::store` 持有任务事务、会话记忆与技能发布。`agent-kernel` 通过 `orchestration` 推进项目计划，通过 `tool_calling` 校验有参工具调用。daemon 处理受信交互、凭据和厂商协议，通过 [`ModelPort::send(self, Dispatch)`](../../../crates/agent-kernel/src/model.rs) 消费单次发送许可。下表的通用异步接口是目标契约。
+**V0.1 Beta 实际归属**　任务 DTO 在 `agent-proto::local_tasks`，纯本机工具在 `agent-local-tools`。`agent-storage::local_tasks::store` 持有任务事务、会话记忆与技能发布。`agent-kernel` 通过 `orchestration` 推进项目计划，通过 `tool_calling` 校验有参工具调用。daemon 处理受信交互、凭据和厂商协议，通过 [`ModelPort::send(self, Dispatch)`](../../../crates/agent-kernel/src/model.rs) 消费单次发送许可。下表的通用异步接口是目标契约。
 
 ## 1. 边界与共同约束
 

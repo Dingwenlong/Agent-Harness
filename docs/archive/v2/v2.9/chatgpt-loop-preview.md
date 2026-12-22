@@ -1,6 +1,6 @@
 # Centaurus v2.9.0-preview.12 · ChatGPT 多步自主执行
 
-[个人模型与项目接续](../../../v2/v2.9/personal-models.md#41-项目与本机计划接续) · [单步入口](chatgpt-project-preview.md) · [T13 验收场景](../../../v2/v2.9/acceptance.md#项目与任务)
+[个人模型与项目接续](../../../v0.1/contracts/personal-models.md#41-项目与本机计划接续) · [单步入口](chatgpt-project-preview.md) · [T13 验收场景](../../../v0.1/contracts/acceptance.md#项目与任务)
 
 ## 如何试用
 

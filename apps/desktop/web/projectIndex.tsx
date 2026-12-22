@@ -166,7 +166,7 @@ export function ProjectIndex({
   const status = busy ? "请等当前任务结束后再带入。"
     : changed ? "目标已变化，查找后将重新建议文件和用途。"
     : !edits ? "请至少选一份源码用于修改。"
-    : "确认带入后，所选文件的完整快照将保存在本机资料空间。"
+    : "确认带入后，所选文件的完整快照将保存在本机资料库。"
   return (
     <div className="overlay">
       <div className={"modal index-modal" + (info ? " connected" : "")}
@@ -282,7 +282,7 @@ export function ProjectIndex({
             <p>输入修改目标，查看匹配片段、函数和引用关系。核对后可带入最多 4 份源码，生成补丁供你审查。</p>
             <div>
               <b className="row"><ShieldCheck />只读目录，仅在内存建立索引</b>
-              <p>授权仅限当前画布和本次应用。切换画布或退出即断开。确认带入后，所选文件的完整快照会保存在本机资料空间。</p>
+              <p>授权仅限当前画布和本次应用。切换画布或退出即断开。确认带入后，所选文件的完整快照会保存在本机资料库。</p>
               <p>最多索引 600 份源码、共 8 MiB。建议选择具体的源码目录。</p>
             </div>
             <div className="row spread">

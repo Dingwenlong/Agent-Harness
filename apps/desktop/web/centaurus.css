@@ -91,7 +91,6 @@ body,.shell {background:var(--paper)}
 .ct-tools .ct-chat{background:var(--tint);color:var(--primary);font-weight:600;gap:3px}
 .tasks .ct-task-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 .ct-work-wait{display:grid;place-items:center;position:absolute;inset:0;background:var(--paper);font-size:14px;color:var(--muted)}
-.ct-copy-next{font-size:13px;color:var(--secondary);margin:4px 0;line-height:1.6}
 .ct-tools .ct-send{width:35px;height:35px;background:var(--accent);color:white;border-radius:50%;margin-left:6px}
 .ct-tools .ct-send:disabled{background:var(--hover);color:var(--muted);opacity:1}
 .ct-tools .ct-cut{max-width:150px}
@@ -159,7 +158,7 @@ body,.shell {background:var(--paper)}
   .ct-quick{margin-top:16px}
   .ct-resume{margin-top:32px}
 }
-:root[data-theme="dark"] :is(.outline,.field,select:where(:not(.appearance *)),input:where(:not(.appearance *)),textarea,.modal,.viewer,.job,.resource,.chief,.canvas-tools,.tile,.filters button,.app-card,.knowledge,.k-card) {
+:root[data-theme="dark"] :is(.outline,.field,select:where(:not(.appearance *)),input:where(:not(.appearance *)),textarea,.modal,.viewer,.job,.chief,.canvas-tools,.tile,.filters button,.app-card,.knowledge,.k-card) {
   background-color:var(--paper);
   border-color:var(--edge);
   color:var(--ink);
@@ -217,7 +216,7 @@ body,.shell {background:var(--paper)}
 .ct-thread .ai-progress .now{color:var(--primary)}
 
 :root[data-palette] :is(.canvas-shell,.workspace>.apps,.workspace>.k-page){background-color:var(--sheet)}
-:root[data-palette] :where(.outline,.field,.modal,.viewer,.job,.resource,.chief,.canvas-tools,.tile,.app-card,.k-card,.plugin-browser,.extension-card,.apps article){background-color:var(--paper);border-color:var(--edge);color:var(--ink)}
+:root[data-palette] :where(.outline,.field,.modal,.viewer,.job,.chief,.canvas-tools,.tile,.app-card,.k-card,.plugin-browser,.extension-card,.apps article){background-color:var(--paper);border-color:var(--edge);color:var(--ink)}
 :root[data-palette] .outline:hover{background-color:var(--hover)}
 :root[data-palette] :is(button.primary,.ai-launch){background-color:var(--accent);color:white}
 :root[data-palette] .primary:enabled:hover{filter:brightness(.92)}

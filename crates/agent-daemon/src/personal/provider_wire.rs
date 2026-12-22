@@ -54,7 +54,7 @@ fn client() -> Checked<Client> {
         .referer(false)
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(120))
-        .user_agent("Centaurus/2.9")
+        .user_agent(concat!("Centaurus/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|_| HTTP)
 }

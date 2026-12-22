@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>知识笔记 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="knowledge" data-active="library">
+<main>
+  <div class="page stack wide">
+    <div class="split"><div class="row"><h1>资料库</h1><select aria-label="资料所属项目"><option>个人项目</option></select></div>
+      <div class="row"><a class="btn" href="knowledge.html">刷新</a><a class="btn outline" href="library.html#note">新建笔记</a><button class="primary" data-tip="演示不读取磁盘">导入文件</button></div></div>
+    <div class="split"><div class="tabs"><a class="btn" href="library.html">文件与成果</a><a class="btn" href="knowledge.html" aria-current="page">知识笔记 <span id="pending-count">1</span></a></div>
+      <input type="search" data-filter="query" aria-label="搜索资料" placeholder="搜索知识或来源" autocomplete="off"></div>
+
+    <div class="split">
+      <div class="pills" role="group" aria-label="知识筛选"><button data-switch="state" data-value="" data-filter="state" aria-pressed="true">全部</button><button data-switch="state" data-value="pending" data-filter="state" aria-pressed="false">待确认</button><button data-switch="state" data-value="approved" data-filter="state" aria-pressed="false">使用中</button><button data-switch="state" data-value="stale" data-filter="state" aria-pressed="false">待复核</button><button data-switch="state" data-value="past" data-filter="state" aria-pressed="false">历史</button></div>
+      <div class="row"><select aria-label="知识适用范围" id="scope-choice"><option>本项目</option><option>个人通用</option></select><button data-toggle="sources" aria-expanded="false" class="outline">选择文件提炼</button><button data-tip="桌面端先选来源，再写知识候选">手动添加</button></div>
+    </div>
+    <div class="sheet" id="sources" hidden>
+      <label><input type="checkbox" id="source-file">体验会安排.md · v2</label>
+      <button class="primary" id="begin" disabled>开始提炼</button>
+    </div>
+    <div class="row" id="batch">
+      <label><input type="checkbox" id="select-all">全选待确认</label>
+      <span class="grow"></span><button id="ignore-selection" hidden>忽略所选</button><button id="approve-selection" class="primary" hidden>确认所选（1）</button>
+    </div>
+    <div class="split-view">
+      <div class="list">
+        <button data-match id="atom" data-switch="file" data-value="start" aria-pressed="true" data-state="pending">签到开放时间 <small>体验会安排.md · <span>待确认</span></small></button>
+        <button data-match data-switch="file" data-value="place" aria-pressed="false" data-state="stale">原定签到时间 <small>体验会安排.md · 待复核</small></button>
+      </div>
+      <article class="card stack" data-show="file" data-when="start">
+        <div class="split"><h2>签到开放时间</h2><span id="badge" class="wait">待确认</span></div>
+        <p>体验会周五 14 点开放签到。</p><small>原文依据 · 体验会安排.md · v2 · 第 1 段</small>
+        <blockquote>周五 14 点开放签到，15 点开始产品演示。</blockquote>
+        <div class="split"><a class="text" href="library.html#doc">查看来源</a><div class="actions"><button id="skip">忽略</button><button class="primary" id="approve">确认生效</button></div></div>
+      </article>
+      <article class="card stack" data-show="file" data-when="place" hidden><div class="split"><h2>原定签到时间</h2><span class="wait">待复核</span></div><p>来源已更新，暂停引用旧版。</p><blockquote>周五下午开放签到。</blockquote><div class="split"><a href="library.html#old">查看来源</a><button class="outline" id="extract">用新版更新</button></div></article>
+    </div>
+    <p class="empty" data-empty hidden>没有符合条件的记录。请更换筛选条件或关键词。</p>
+    <div class="split"><small>仅在本机处理，确认后才可引用。</small><a class="text" href="legacy-knowledge.html">旧画布知识</a></div>
+  </div>
+</main>
+</body>
+</html>

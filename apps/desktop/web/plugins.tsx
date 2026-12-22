@@ -128,7 +128,7 @@ export function PluginCenter({
         {tab === 2 && (
         <>
           <h2>迷你应用</h2>
-          <p>开箱即用的本机迷你应用，可随时开启或关闭。关闭后，以前生成的文件仍保留在「我的文件」。</p>
+          <p>开箱即用的本机迷你应用，可随时开启或关闭。关闭后，以前生成的文件仍保留在「资料库」。</p>
           {registry.items.map(({ card, enabled }) => (
             <article key={card.id}>
               <div className="app-icon">

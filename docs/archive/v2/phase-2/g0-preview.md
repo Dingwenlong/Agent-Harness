@@ -1,6 +1,6 @@
 # Centaurus v2.8.0-preview.1
 
-2026-12-17 · Windows 桌面开发预览　[当前架构](../../../v2/architecture-current.md) · [决策 AD27](../../../v2/architecture-decisions.md) · [实施矩阵](../../../v2/implementation-matrix.md) · [封存设计](../../../v2/phase-2/BASELINE.md)
+2026-12-17 · Windows 桌面开发预览　[当前架构](../../../v0.1/architecture-current.md) · [决策 AD27](../../../v0.1/architecture-decisions.md) · [实施矩阵](../../../v0.1/implementation-matrix.md) · [封存设计](../../../v2/phase-2/BASELINE.md)
 
 ## 试用桌面版
 

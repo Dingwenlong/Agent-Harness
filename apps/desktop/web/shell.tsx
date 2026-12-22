@@ -29,7 +29,7 @@ function Inbox({info,openFolder}:{info:InboxState[];openFolder:()=>void}) {
           {folder.changed && " · 有变化，请刷新列表核对"}
         </p>)}
         {error&&<p role="alert">未能断开，请重试。</p>}
-      </> : <p>在画布或收件箱连接本机文件夹，选择文档导入资料空间、发起任务或提炼知识。</p>}
+      </> : <p>在画布或收件箱连接本机文件夹，选择文档导入资料库、发起任务或提炼知识。</p>}
       <div className="row">
         <button className="primary" disabled={busy} onClick={()=>{toggle(false);openFolder()}}>打开收件箱</button>
         {info.length > 0 && <button className="outline" disabled={busy} onClick={disconnect}>
@@ -52,7 +52,7 @@ export function DesktopFrame({inbox,openFolder,find,blocked,children}:FrameProps
     <div className="shell-bar" role="banner">
       <div className="shell-location" inert={blocked}>
         <button className="shell-restore" data-left-restore="" aria-controls="left-navigation" aria-label="展开侧栏" title="展开侧栏" hidden><PanelLeftOpen/></button>
-        <span className="shell-brand"><img src={logo} alt=""/>Centaurus</span>
+        <span className="shell-brand"><img src={logo} alt=""/>Centaurus<span className="shell-beta">Beta</span></span>
       </div>
       {available && <button className="shell-find" aria-label="全局搜索" aria-keyshortcuts="Control+K Meta+K" disabled={blocked} onClick={find}>
         <Search/><span>搜索工作区</span><kbd>Ctrl K</kbd>

@@ -1,4 +1,5 @@
 import { ipcRenderer } from "electron"
+import { providerIds } from "../provider"
 
 const option=(name:string)=>process.argv.slice().reverse().find(v=>v.startsWith("--centaurus-"+name+"="))?.split("=")[1]
 function safeAccentFill(hex?:string){
@@ -23,7 +24,7 @@ window.addEventListener("DOMContentLoaded",()=>{
     if(!["account","model","text","instructions"].every(k=>typeof d[k]==="string"&&d[k].length)
         || d.seconds!==120 || d.maxBytes!==65536)return cancel()
     if(d.vendor){
-      if(!["Gemini","Claude","DeepSeek"].includes(d.vendor)||d.vendor!==d.account)return cancel()
+      if(!providerIds.includes(d.vendor)||d.vendor!==d.account)return cancel()
       get("heading").textContent="这次要发给 "+d.vendor+" 的内容"
       get("billing").textContent="API Key · 厂商独立计费"
       get("label").textContent="服务地址"

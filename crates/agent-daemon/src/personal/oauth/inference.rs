@@ -147,7 +147,7 @@ async fn exchange(
         .retry(reqwest::retry::never())
         .referer(false)
         .connect_timeout(Duration::from_secs(10))
-        .user_agent("Centaurus/2.9")
+        .user_agent(concat!("Centaurus/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|_| TEMP)?;
     let req = request(&client, grant, model, input, instructions, cancel)?;

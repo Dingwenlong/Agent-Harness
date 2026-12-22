@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>自定义模型 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="custom-models" data-active="isolated">
+<main class="models">
+  <aside class="list">
+    <a class="btn" href="settings.html#models"><span data-icon="back"></span>返回设置</a>
+    <small>自定义模型</small>
+    <button data-switch="vendor" data-value="OpenAI" aria-pressed="false">OpenAI<small>演示配置</small></button>
+    <button data-switch="vendor" data-value="Claude" aria-pressed="true">Claude<small>演示配置</small></button>
+    <button data-switch="vendor" data-value="Gemini" aria-pressed="false">Gemini<small>演示配置</small></button>
+    <button data-switch="vendor" data-value="DeepSeek" aria-pressed="false">DeepSeek<small>演示配置</small></button>
+    <small>当前会话 · 最近 8 条</small>
+    <a class="text" href="api-history.html">报名简报 · 待确认</a>
+    <small>使用各厂商的 API 账户单独计费</small>
+  </aside>
+  <article><div class="page short stack">
+    <div class="split"><h1 id="vendor">Claude</h1><span class="tag">演示配置</span></div>
+    <section class="card stack">
+      <p>同一把 API Key 最多关联 32 个模型。以下仅为离线示例。</p>
+      <div id="model-list" class="row" role="group" aria-label="已关联模型"></div>
+      <label>模型 ID<input aria-label="模型 ID" autocomplete="off" placeholder="填入账号支持的模型名称" value=""></label><button class="outline" id="add-model">添加模型</button><small>密钥只在独立的 Windows 安全窗口输入。本页不接收密钥。</small>
+      <div><button class="outline" data-tip="离线稿不会打开凭据窗口">更新 API Key</button><button data-tip="离线稿不修改配置">移除配置</button></div>
+    </section>
+    <section class="card stack"><h2>模型任务</h2><small id="active-model"></small><textarea maxlength="16384" rows="4" aria-label="自定义模型输入" placeholder="填写虚构样例"></textarea>
+      <details><summary>本次辅助工具</summary>
+        <div class="stack"><label>计算、统计、分组和工具发现　<select id="policy"><option>逐次确认</option><option>本次允许</option><option>关闭全部工具</option></select></label>
+        <label><input type="checkbox"> 文件片段</label><label><input type="checkbox"> 所选目录中的文件名</label><label><input type="checkbox"> 本机知识检索</label>
+        <small>文件片段和目录名称逐次核对。知识匹配只在本机查看。</small></div>
+      </details>
+      <div class="split"><small id="billing">由 Claude API 计费</small><a class="btn primary" href="review.html">核对并发送</a></div>
+    </section>
+  </div></article>
+</main>
+</body>
+</html>

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>自定义 API 模型记录 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="api-history" data-active="isolated">
+<main class="models">
+  <aside class="list">
+    <a class="btn" href="settings.html#models"><span data-icon="back"></span>返回设置</a>
+    <small>自定义模型</small>
+    <button data-switch="vendor" data-value="OpenAI" aria-pressed="false">OpenAI<small>演示配置</small></button>
+    <button data-switch="vendor" data-value="Claude" aria-pressed="true">Claude<small>演示配置</small></button>
+    <button data-switch="vendor" data-value="Gemini" aria-pressed="false">Gemini<small>演示配置</small></button>
+    <button data-switch="vendor" data-value="DeepSeek" aria-pressed="false">DeepSeek<small>演示配置</small></button>
+    <small>当前会话 · 最近 8 条</small>
+    <a class="text" href="api-history.html">报名简报 · 待确认</a>
+    <small>使用各厂商的 API 账户单独计费</small>
+  </aside>
+  <article><div class="page short stack">
+    <div class="split"><h1>文本任务 · Claude</h1><span class="wait">待确认</span></div><h3>本次输入</h3><p>用一句话概括报名流程。</p>
+    <h3>回答</h3><p class="sheet">填入参与人数并提交，收到确认信后凭二维码入场。</p>
+    <small>本地样例 · 无真实 Token 用量</small>
+    <div class="actions"><button class="outline" data-tip="本页不改变记录">不采纳</button><button class="primary" data-tip="桌面端仅在本机会话保存决定">采纳回答</button></div>
+    <a class="text" href="custom-models.html">返回输入</a>
+  </div></article>
+</main>
+</body>
+</html>

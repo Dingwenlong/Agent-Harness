@@ -1,6 +1,6 @@
 # Centaurus v2.9.0-preview.10 · ChatGPT 无画布项目规划
 
-[个人模型与项目接续](../../../v2/v2.9/personal-models.md#41-项目与本机计划接续) · [本机任务](project-tasks-preview.md) · [T12 验收场景](../../../v2/v2.9/acceptance.md#项目与任务)
+[个人模型与项目接续](../../../v0.1/contracts/personal-models.md#41-项目与本机计划接续) · [本机任务](project-tasks-preview.md) · [T12 验收场景](../../../v0.1/contracts/acceptance.md#项目与任务)
 
 ## 第一次试用
 

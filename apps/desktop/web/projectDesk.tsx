@@ -1,13 +1,14 @@
 import React, {useEffect,useRef,useState} from "react"
 import {ArrowLeft,Check,CheckCircle2,ChevronDown,ChevronRight,ClipboardCheck,CodeXml,Download,FileText,Folder,Sparkles,ArrowUpDown} from "lucide-react"
 import {localLabels,taskStatus,type ProjectState,type TaskDetail,type TaskRow,type LocalAction,type Executor} from "../projectTasks"
-import type {Board,ConfiguredModels,CustomProviderId,InboxState,Snapshot,WorkExit,WorkSurface} from "../shared"
+import type {Board,ConfiguredModels,CustomProviderId,InboxState,Snapshot,WorkSurface} from "../shared"
 import {DesktopFrame,RailSplitter} from "./shell"
 import {WorkspaceSearch,type ProjectNavigation,type ProjectHit,type SearchHit} from "./workspaceEntries"
 import {Mark,Sheet,Rail,Line,taskRows,type Page,type Row} from "./centaurus"
 import {Composer,GoalBubble,fresh,inferGoal,type CustomSelection,type RequestDraft} from "./conversation"
 import {clean} from "./board"
-import {ProjectOutcomes,TaskOutcomes} from "./ProjectOutcomes"
+import {visibleKnowledge} from "../library"
+import {ProjectOutcomes,TaskOutcomes,type LibraryTarget} from "./ProjectOutcomes"
 import {ProjectRules,UnitResults} from "./projectRules"
 import {DiscoveryBanner,LearningEntry,LearningPage,LearningSheet,canLearn,useLearningPreview,type LearningScope} from "./projectLearning"
 import {planNotice} from "./personal"
@@ -23,7 +24,7 @@ import {useListPage} from "./ListPage"
 import {MarkdownView} from "./markdown"
 import "./projectDesk.css"
 
-export type StudioEntry={page:Page;create?:boolean;board?:number;detail?:string;indexGoal?:string;assetId?:number;atomId?:number;space?:string;knowledgeIds?:number[];libraryId?:number;saved?:Extract<WorkExit,{status:"closed"}>}
+export type StudioEntry={page:Page;create?:boolean;board?:number;detail?:string;indexGoal?:string;briefAsset?:number;atomId?:number;space?:string}
 export type StudioShellState={
   ready:boolean;view:Page;board?:Board;boards:Board[];rows:Row[];detail?:string
   inbox:InboxState[];busy:boolean;modalOpen:boolean;settings:boolean;pending:number;candidates:number
@@ -34,7 +35,7 @@ export type StudioBridge={
   go:(page:Page)=>void;switchBoard:(id:number)=>void;createBoard:()=>void;deleteBoard:(id:number)=>void
   openRow:(key:string)=>void;openSearch:()=>void;openInbox:()=>void;disconnect:()=>Promise<void>
 }
-type Leave=(page:"home"|"tasks"|"library"|"learning"|"profile",goal?:string,board?:number,ids?:number[])=>void
+export type Leave=(page:"home"|"tasks"|"library"|"learning"|"profile",goal?:string,board?:number,ids?:number[],target?:LibraryTarget)=>void
 type Props={studio:(entry:StudioEntry,leave:Leave,appearance:ReturnType<typeof useAppearance>,projects:ProjectNavigation,
   onShell:(shell:StudioShellState)=>void,bridge:React.RefObject<StudioBridge|null>,
   preparePersonal:()=>Promise<void>,canvasAllowed:boolean,navigating:boolean)=>React.ReactNode}
@@ -47,7 +48,7 @@ const titleOf=(r:TaskRow)=>r.goal.replace(/\s+/g," ")
 function knowledgeGoal(text:string) {
   const goal=text.replace(/\s/g,"")
   return !/(?:不要|别|不用|无需|禁止|不想).{0,8}(?:存|提|整|入|加|抽|梳)/.test(goal)&&
-    /(?:提炼|提取|抽取|梳理|整理|拆分|拆成|归纳|总结|生成|沉淀).{0,40}知识(?:点|原子|卡片)?(?!库)|(?:加入|添加|导入|存入|收录|放入|放到|保存|写入|沉淀|归入|存到).{0,15}知识库|知识(?:点|原子)?(?:提炼|提取|入库)/.test(goal)
+    /(?:提炼|提取|抽取|梳理|整理|拆分|拆成|归纳|总结|生成|沉淀).{0,40}知识(?:点|原子|卡片)?(?!库)|(?:加入|添加|导入|存入|收录|放入|放到|保存|写入|沉淀|归入|存到).{0,15}知识(?:库|笔记)|知识(?:点|原子)?(?:提炼|提取|入库)/.test(goal)
 }
 
 function Delivery({task,project,back,review,save,revise,source,changed,run,resume,open,reuse,learn}:{
@@ -172,7 +173,9 @@ export function ProjectDesk({studio}:Props){
   const [personal,setPersonal]=useState(false)
   const [moreFilters,setMoreFilters]=useState(false)
   const [rulesProjectId,setRulesProjectId]=useState<string>()
-  const [libraryAssetId,setLibraryAssetId]=useState<number>()
+  const [libraryTarget,setLibraryTarget]=useState<LibraryTarget & {visit:number;fromBoard?:number}>({tab:"files",visit:0})
+  const [libraryRevision,reloadLibrary]=useState(0)
+  const [libraryError,setLibraryError]=useState(false)
   const lock=useRef(false)
   const sessions=useProjectSessions(fail)
   const thread=sessions.thread
@@ -181,11 +184,14 @@ export function ProjectDesk({studio}:Props){
   const [library,setLibrary]=useState<import("../library").LibraryAtom[]>([])
   useEffect(()=>{
     let current=true
+    setLibraryError(false)
+    setLibrary([])
     if(id&&snapshot&&!entry)Promise.all([desktop.library.list(id),desktop.library.list("personal")])
-      .then(rows=>{if(current)setLibrary(rows.flat())}).catch(()=>{if(current)setLibrary([])})
+      .then(rows=>{if(current)setLibrary(rows.flat())})
+      .catch(()=>{if(current)setLibraryError(true)})
     return ()=>{current=false}
-  },[snapshot,id,entry])
-  const availableKnowledge=library.filter(a=>a.scope===id||a.scope==="personal")
+  },[snapshot,id,entry,libraryRevision])
+  const availableKnowledge=React.useMemo(()=>visibleKnowledge(library,snapshot,id,data?.home??""),[library,snapshot,id,data?.home])
   const project=data?.spaces.find(s=>s.id===id)
   const tasks=data?.tasks??[]
   const plans=data?.plans??[]
@@ -227,7 +233,7 @@ export function ProjectDesk({studio}:Props){
   }
   const go=(dest:typeof page)=>{
     // Commit the destination and Studio unmount together. An intermediate
-    // remount of My Files would race its outcome read against session changes.
+    // remount of the library would race its outcome read against session changes.
     if(entry)enter(undefined)
     navigate(dest);configure(undefined);show(undefined);setRulesProjectId(undefined);fail("");tell("")
     if(dest==="tasks"&&page!=="detail"){filterBy("全部");filterMode("all");byScope("all");setMoreFilters(false)}
@@ -261,6 +267,19 @@ export function ProjectDesk({studio}:Props){
     try{await sessions.flush();await fn()}catch(e){fail(String(e).split("Error: ").at(-1)||"操作失败")}
     finally{lock.current=false;wait(false)}
   }
+  function openLibrary(target:LibraryTarget={tab:"files"},fromBoard?:number){
+    setLibraryTarget(prev=>({...target,fromBoard,visit:prev.visit+1}))
+    go("library")
+  }
+  const switchLibraryProject=(space:string,tab:LibraryTarget["tab"])=>run(async()=>{
+    if(!data?.spaces.some(p=>p.id===space))throw Error("项目已变化，请重新选择。")
+    await existing()
+    await sessions.start(space)
+    choose(space)
+    selectCanvas(undefined)
+    setCustomChoice(undefined)
+    openLibrary({tab})
+  })
   async function refresh(){setData(await api.list());sessions.refresh()}
   async function loadBoard(){
     const state=await desktop.command({op:"state"})
@@ -401,14 +420,13 @@ export function ProjectDesk({studio}:Props){
     setPersonal(true)
     try{
       const result=await desktop.openWork(surface)
-      if(surface==="custom"&&result.status!=="closed")fail("请在 Windows 个人试用包中打开自定义模型。")
+      if(surface==="custom"&&result.status!=="closed")fail("请在 Windows 个人 Beta 版中打开自定义模型。")
       else if(result.status==="setup")fail("需要先在设置中连接 ChatGPT 并确认套餐模型。草稿已保留。")
       else if(result.status!=="closed")fail("无法打开 ChatGPT 任务，请回到当前窗口后重试。")
       else if(result.projectPlan)await resume(result.projectPlan)
       else if(result.asset!==undefined){
         await loadBoard()
-        setLibraryAssetId(result.asset)
-        go("library")
+        openLibrary({tab:"files",asset:result.asset,saved:true})
       }
     }finally{setPersonal(false);if(!settings)void refreshModels()}
   })
@@ -435,7 +453,7 @@ export function ProjectDesk({studio}:Props){
     if(busy)return
     if(p==="home")start()
     else if(p==="tasks"){go("tasks");void run(async()=>{await refresh();await existing()})}
-    else if(p==="library")void run(async()=>{setLibraryAssetId(undefined);await existing();go("library")})
+    else if(p==="library")void run(async()=>{await existing();openLibrary()})
     else if(p==="profile")void run(async()=>go("profile"))
     else if(p==="learning")void run(()=>openLearningPage("memory"))
     else if(p==="settings")configure("main")
@@ -466,7 +484,7 @@ export function ProjectDesk({studio}:Props){
     const nodes=[...current.scene.nodes]
     for(const id of result.ids)if(!nodes.some(n=>n.id===id))
       nodes.push({id,x:Math.max(0,...nodes.map(n=>n.x+355)),y:0})
-    if(nodes.length>250)throw Error("画布已满，资料已存入资料空间。")
+    if(nodes.length>250)throw Error("画布已满，资料已存入资料库。")
     const state=await desktop.command({op:"save",board:board.id,revision:board.revision,scene:{...board.scene,nodes}})
     setSnapshot(state)
     change({...draft,ids:[...new Set([...draft.ids,...result.ids])]})
@@ -484,7 +502,7 @@ export function ProjectDesk({studio}:Props){
       if(boardId!=null&&((selected&&boardOwner(selected)!==id)||d.ids.some(k=>!selected?.scene.nodes.some(n=>n.id===k)||!asset(k))))
         return {note:"画布资料不可用，请重新选择。"}
       if(d.sources.length&&d.sourceKind!=="report")return {note:"请移除其他用途的附件，重新添加要提炼的文档。"}
-      return {knowledge:true,note:"前往当前项目的知识库，核对来源后开始本机提炼。你确认的知识才会生效，附件不会发送给 ChatGPT。"}
+      return {knowledge:true,note:"前往当前项目的资料库，核对来源后开始本机提炼。你确认的知识才会生效，附件不会发送给 ChatGPT。"}
     }
     if(customChoice){
       const label=customChoice.id+" · "+customChoice.model
@@ -532,7 +550,8 @@ export function ProjectDesk({studio}:Props){
       if(current.space!==space||!current.generation)throw Error("请重新打开当前会话。")
       const ids=boardId!=null?next.ids:await api.knowledgeSources(space,current.id,next.sources)
       if(!ids){tell("已取消导入，附件仍保留在会话中。");return}
-      enter({page:"knowledge",space,knowledgeIds:ids,board:boardId})
+      await loadBoard()
+      openLibrary({tab:"knowledge",ids})
       return
     }
     if(!intent)return
@@ -623,7 +642,7 @@ export function ProjectDesk({studio}:Props){
     go("home")
     await dispatch(next,detail.space)
   })
-  const leave:Leave=(destination,text,boardId,ids)=>{
+  const leave:Leave=(destination,text,boardId,ids,target)=>{
     void run(async()=>{
       if(text&&boardId){
         const state=await loadBoard()
@@ -644,6 +663,16 @@ export function ProjectDesk({studio}:Props){
       await prepareStudioExit(false)
       if(destination==="home")await switchTo(id)
       else if(destination==="learning")await openLearningPage("memory")
+      else if(destination==="library"){
+        const from=studioShell?.board
+        const owner=from?boardOwner(from):id
+        if(owner!==id){
+          if(!data?.spaces.some(p=>p.id===owner))throw Error("请核对画布所属项目。")
+          await sessions.start(owner)
+          choose(owner);selectCanvas(undefined);setCustomChoice(undefined)
+        }
+        openLibrary(target,from?.id)
+      }
       else go(destination)
       await refresh()
       await existing()
@@ -692,7 +721,7 @@ export function ProjectDesk({studio}:Props){
   const pending=projectPending+(entry&&studioShell?.ready?studioShell.pending:rows.filter(t=>t.pending).length)
   const spaces=data?.spaces??[]
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
-  const pageTitle=settings?"设置":page==="profile"?"个人空间":page==="library"?"我的文件":page==="learning"?"会话记忆与技能":page==="home"?(draft.sent?"任务对话":"新对话"):page==="tasks"?"任务记录":page==="plan"?"已保存的计划":"任务详情"
+  const pageTitle=settings?"设置":page==="profile"?"个人空间":page==="library"?"资料库":page==="learning"?"会话记忆与技能":page==="home"?(draft.sent?"任务对话":"新对话"):page==="tasks"?"任务记录":page==="plan"?"已保存的计划":"任务详情"
   const action=route(draft,canvas)
   const composer=draft.invalidated?<div className="ct-ref-warning" role="alert">
     <b>草稿中的成果引用已失效</b>
@@ -735,8 +764,19 @@ export function ProjectDesk({studio}:Props){
       enter({page:"board",board:hit.id,space:owner})
     }
     else if(hit.type==="atom")enter({page:"knowledge",board:snapshot?.atoms.find(a=>a.id===hit.id)?.board,atomId:hit.id})
-    else if(hit.type==="library")enter({page:"knowledge",space:hit.scope,libraryId:hit.id})
-    else if(hit.type==="asset"){setLibraryAssetId(hit.id);go("library")}
+    else if(hit.type==="library")openLibrary({tab:"knowledge",personal:hit.scope==="personal",note:hit.id})
+    else if(hit.type==="asset"){
+      const asset=snapshot?.assets.find(a=>a.id===hit.id)
+      if(!asset)return
+      const owner=asset.space??homeId
+      if(owner===id)openLibrary({tab:"files",asset:hit.id})
+      else void run(async()=>{
+        if(!data?.spaces.some(p=>p.id===owner))throw Error("请核对文件所属项目。")
+        await sessions.start(owner)
+        choose(owner);selectCanvas(undefined);setCustomChoice(undefined)
+        openLibrary({tab:"files",asset:hit.id})
+      })
+    }
   }
   const linked=(t:TaskRow)=>(t.boards??[]).flatMap(id=>boards.filter(b=>b.id===id).map(b=>b.name))
   const locationOf=(t:TaskRow)=>[projectName(t.space),...linked(t),...(t.detached?["原画布不可用"]:[])].join(" · ")
@@ -786,7 +826,7 @@ export function ProjectDesk({studio}:Props){
   }
   const frameBlocked=entry?(!studioReady||studioShell!.modalOpen||studioShell!.busy||busy||modal):(busy||modal)
   const railView:Page=entry?(studioShell?.view??entry.page):(settings?"settings":page==="profile"||page==="library"||page==="learning"?page:page==="home"?(draft.sent?"detail":"home"):"tasks")
-  const railCandidates=studioReady?studioShell!.candidates:((snapshot?.atoms.filter(a=>a.state==="candidate").length??0)+availableKnowledge.filter(a=>a.state==="candidate"&&a.fresh).length)
+  const railCandidates=studioReady?studioShell!.candidates:((snapshot?.atoms.filter(a=>a.state==="candidate"&&snapshot.boards.some(b=>b.id===a.board&&(b.space??data?.home)===id)).length??0)+availableKnowledge.filter(a=>a.state==="candidate"&&a.fresh).length)
   return <DesktopFrame
     inbox={studioReady?studioShell!.inbox:[]}
     find={()=>{if(entry){if(studioReady)studioBridge.current?.openSearch()}else find()}}
@@ -879,7 +919,7 @@ export function ProjectDesk({studio}:Props){
                       </>}
                       {!last?.task&&!last?.restricted&&!draft.invalidated&&action.intent&&!busy&&<button className="outline" onClick={()=>run(()=>dispatch(draft))}>继续执行</button>}
                       {!last?.task&&!last?.restricted&&!draft.invalidated&&action.knowledge&&!busy&&<button className="outline" onClick={files.length?()=>run(()=>dispatch(draft)):add}>
-                        {files.length?"前往知识库提炼":"添加提炼资料"}</button>}
+                        {files.length?"前往资料库提炼":"添加提炼资料"}</button>}
                       {draft.sources.length===2&&draft.sourceKind==="patch"&&<button onClick={()=>change({...draft,ticket:undefined,sources:[...draft.sources].reverse()})}><ArrowUpDown size={14}/>交换顺序</button>}
                       {problem&&draft.model==="chatgpt"&&<button onClick={()=>configure("personal")}>连接或配置模型</button>}
                     </div>
@@ -888,10 +928,13 @@ export function ProjectDesk({studio}:Props){
               </div>
               <div className="turn-dock">{composer}</div>
             </section>)}
-            {page==="library"&&<ProjectOutcomes space={id} home={homeId} project={project.name}
+            {page==="library"&&<ProjectOutcomes key={libraryTarget.visit} space={id} home={homeId} project={project.name}
               snapshot={snapshot} onSnapshot={setSnapshot} ensureStudio={loadBoard}
-              activeBoard={board?.id??projectBoards[0]?.id} initialAssetId={libraryAssetId}
-              openBoard={bId=>enter({page:"board",board:bId,space:id})}
+              activeBoard={libraryTarget.fromBoard??board?.id??projectBoards[0]?.id} target={libraryTarget}
+              projects={spaces} switchProject={switchLibraryProject}
+              knowledge={availableKnowledge} knowledgeError={libraryError} refreshKnowledge={()=>reloadLibrary(n=>n+1)}
+              legacy={b=>enter({page:"knowledge",space:id,board:b})}
+              openBoard={(bId,briefAsset)=>enter({page:"board",board:bId,space:id,briefAsset})}
               open={ref=>void run(async()=>delivered(await api.detail(ref)))} reuse={reuse} changed={refresh}/>}
             {page==="tasks"&&<section className="ct-start"><div className="project-tasks unified-center">
               <h1>任务记录</h1>

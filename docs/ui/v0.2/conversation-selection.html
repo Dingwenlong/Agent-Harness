@@ -1,0 +1,843 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-bmzqBV3/AB/Vxp640nzxYoVTFTpbNHXBI/ikGgguw3I='; connect-src 'none'; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Centaurus V0.2 · 会话执行与选区交互</title>
+<style>
+*{box-sizing:border-box}
+:root{
+  color-scheme:light;--paper:#fff;--ink:#1b2029;--sub:#606978;--line:#e1e5eb;--soft:#f5f6f8;
+  --hover:#eceff5;--accent:#175ad4;--tint:#eaf2ff;--select:#cde3ff;--ok:#167553;
+  --shadow:0 4px 18px #0c203013,0 1px 4px #0c203009;--width:440px
+}
+:root.dark{
+  color-scheme:dark;--paper:#181a1f;--ink:#eef0f5;--sub:#aab4c2;--line:#353942;--soft:#242830;
+  --hover:#303540;--accent:#9bbfff;--tint:#253856;--select:#314f79;--ok:#7ad9ab;--shadow:0 5px 20px #0004
+}
+body{margin:0;font:15px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif;background:var(--paper);color:var(--ink);height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+[hidden]{display:none!important}
+::selection,::highlight(origin){background:var(--select);color:var(--ink)}
+button,textarea{font:inherit;color:inherit}
+button{display:inline-flex;justify-content:center;align-items:center;gap:6px;padding:6px 9px;white-space:nowrap;font-size:14px;background:none;border:0;cursor:pointer;border-radius:8px;user-select:none}
+button:enabled:hover{background:var(--hover)}
+button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button:disabled{cursor:default;opacity:.42}
+svg{flex:none;width:17px;height:17px}
+.ico{stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;fill:none}
+header,.bar,.line,.foot,.who,.tools,.quote,.entry{display:flex;align-items:center;gap:8px;min-width:0}
+header{height:52px;flex:none;padding:0 18px;border-bottom:1px solid var(--line);user-select:none}
+header strong{font-size:16px;letter-spacing:-.35px}
+.logo{width:24px;height:24px}
+.sub,small{font-size:13px;color:var(--sub)}
+.grow{flex:1}
+.pill{border-radius:12px;background:var(--soft);padding:1px 8px;font-size:12px;color:var(--sub)}
+.pill.active,button.on{background:var(--tint);color:var(--accent)}
+#layout{display:flex;flex:1;min-height:0}
+main,aside,.column{display:flex;flex-direction:column;min-width:0;min-height:0;flex:1}
+aside{flex:0 0 var(--width);max-width:calc(100% - 520px);border-left:1px solid var(--line)}
+#divider{width:7px;cursor:col-resize;margin:0 -3px 0 -4px;z-index:2;touch-action:none}
+#divider:hover,#divider:focus-visible{background:linear-gradient(90deg,transparent 2px,var(--accent) 2px 4px,transparent 4px)}
+.bar{height:50px;padding:0 16px;border-bottom:1px solid var(--line);justify-content:space-between;flex:none}
+main>.bar{border:0;padding-inline:22px}
+.bar h1,.bar h2{font-size:15px;margin:0;font-weight:600}
+h2{font-size:16px;margin:0}
+.scroll{overflow:auto;min-height:0;flex:1;overscroll-behavior:contain;scrollbar-gutter:stable both-edges}
+.wrap{width:min(760px,calc(100% - 40px));margin:auto}
+#history .wrap{padding:16px 0 40px}
+#history{scroll-padding:54px 0 14px}
+.demo-actions{display:flex;align-items:center;gap:6px;min-width:0;color:var(--sub)}
+.demo-actions select{font:inherit;font-size:13px;padding:5px 6px;border-radius:8px;border:1px solid var(--line);background:var(--paper);color:var(--sub);cursor:pointer}
+.planBox{border:1px solid var(--line);border-radius:14px;padding:8px 14px 10px;margin-top:-6px}
+#planToggle{display:flex;width:100%;justify-content:flex-start;padding:5px 0 7px;gap:9px;font-weight:500;text-align:left}
+#planToggle:hover,#runToggle:hover{background:var(--paper);color:var(--accent)}
+#planToggle small{font-weight:400}
+#checklist{list-style:none;margin:0;padding:0}
+#checklist li{display:flex;align-items:baseline;gap:11px;min-height:31px;padding:3px 0;color:var(--sub);line-height:1.65}
+#checklist .doing,#checklist .hold{color:var(--ink)}
+.status-dot{display:inline-flex;width:16px;flex:none;align-self:center;justify-content:center;color:var(--sub)}
+.status-dot.doing{color:var(--accent)}
+.status-dot.hold{color:var(--ink)}
+.status-dot.doing svg{animation:turn 1.6s steps(8) infinite}
+@keyframes turn{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.status-dot.doing svg{animation:none}}
+.caret{display:inline-flex;flex:none;align-self:center;color:var(--sub)}
+.caret svg{width:15px;height:15px}
+[aria-expanded=true]>.caret,details[open]>summary>.caret{transform:rotate(90deg)}
+#runToggle{display:flex;width:100%;padding:10px 3px;min-height:46px;gap:8px;position:sticky;top:0;bottom:0;z-index:2;background:var(--paper);color:var(--sub);border-radius:0;font-size:14px;text-align:left}
+#runToggle:focus-visible{outline-offset:-2px}
+#runToggle .stepTitle{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis}
+#runToggle .stepTitle strong{font-weight:500;color:var(--ink);margin-right:7px}
+#runToggle time{font-variant-numeric:tabular-nums;font-size:13px;flex:none}
+#runToggle[aria-expanded=true]{border-bottom:1px solid var(--line)}
+#runToggle .collapseLabel{font-size:13px}
+#records{padding:4px 0 9px 3px;border-bottom:1px solid var(--line);margin-bottom:12px}
+#records .event,#records summary{display:flex;align-items:center;gap:9px;min-height:33px;font-size:14px;color:var(--sub);overflow-wrap:anywhere;padding:4px 6px 4px 1px}
+#records summary{cursor:pointer;list-style:none;width:fit-content;max-width:100%;border-radius:6px}
+#records summary::-webkit-details-marker{display:none}
+#records summary:hover{color:var(--ink);background:var(--soft)}
+#records summary:focus-visible{outline:2px solid var(--accent)}
+#records p{font-size:14px;line-height:1.8;margin:2px 0 9px 9px;padding:1px 16px;border-left:2px solid var(--line);overflow-wrap:anywhere}
+#records .event svg,#records summary svg{width:15px;height:15px}
+#records .change{font-family:Consolas,monospace;font-size:13px;color:var(--ok)}
+#records .removed{color:#ba4455}
+.dark #records .removed{color:#ff9ca6}
+#records .running{color:var(--accent)}
+#records .running>summary{color:var(--accent)}
+#records .running>summary>svg{animation:turn 1.6s steps(8) infinite}
+#execution{user-select:none}
+#execution+#runToggle+div+article{margin-top:14px}
+#brief{display:none}
+@media(max-width:1000px){
+  body.panel #brief{display:flex;justify-content:flex-start;min-height:38px;border-radius:0;border-bottom:1px solid var(--line);padding-inline:16px;color:var(--sub)}
+}
+@media(max-width:730px){
+  .demo-actions{gap:1px}
+  .demo-actions button{padding-inline:5px}
+  .demo-actions button span,.collapseLabel{display:none}
+  .demo-actions select{max-width:105px}
+  .bar h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #checklist li{font-size:14px}
+  .planBox{padding:7px 11px}
+  #runToggle{font-size:13px}
+}
+@media(prefers-reduced-motion:reduce){#records .running>summary>svg{animation:none}}
+article{margin:0 0 28px;overflow-wrap:anywhere}
+article:last-child{margin-bottom:0}
+.who{font-size:14px;font-weight:600;margin-bottom:10px;user-select:none}
+.who svg{width:20px;height:20px}
+.body{font-size:16px;line-height:1.88;white-space:pre-wrap}
+.me{width:fit-content;max-width:86%;margin-left:auto;padding:11px 17px;border-radius:18px;background:var(--soft)}
+.me .body{line-height:1.7}
+code{background:var(--soft);font:14px Consolas,monospace;padding:2px 5px;border-radius:5px}
+#toolbar{position:fixed;z-index:6;border:1px solid var(--line);border-radius:13px;box-shadow:0 4px 18px #0002;background:var(--paper);padding:4px;display:flex;gap:2px;user-select:none;max-width:calc(100vw - 14px)}
+#toolbar button{padding:4px 10px;gap:7px}
+#toolbar button:hover{background:var(--tint);color:var(--accent)}
+#toolbar kbd{font:12px "Segoe UI",sans-serif;color:var(--sub)}
+#toolbar svg{width:16px;height:16px}
+nav i,header i{align-self:center;height:15px;width:1px;background:var(--line)}
+.pad{flex:none;padding:12px 0 14px}
+.composer{border:1px solid var(--line);border-radius:19px;box-shadow:var(--shadow);padding:12px 14px 10px;background:var(--paper)}
+.composer:focus-within{border-color:var(--accent)}
+textarea{width:100%;border:0;outline:0;display:block;resize:none;background:transparent;min-height:58px;font-size:16px;line-height:1.55;padding:2px}
+textarea::placeholder{color:var(--sub)}
+.foot{justify-content:space-between}
+.send{width:33px;height:33px;border-radius:50%;background:var(--ink);color:var(--paper)}
+.send:enabled:hover{background:var(--accent);color:var(--paper)}
+.send svg{width:19px;height:19px}
+.refs{max-height:122px;overflow:auto}
+.quote{color:var(--accent);background:var(--tint);border-radius:8px;margin:0 0 8px;padding:2px;gap:2px}
+.quote button{color:inherit;padding:4px 7px}
+.quote button:first-child{flex:1;min-width:0;justify-content:flex-start}
+.refText{min-width:0;flex:1;display:grid;gap:1px}
+.refText small{font-size:12px}
+.ellipsis{text-overflow:ellipsis;overflow:hidden;white-space:nowrap;text-align:left}
+.sentRefs{margin-bottom:7px}
+.sentRefs button{padding:0 0 0 9px;color:var(--accent);white-space:pre-wrap;text-align:left;width:100%;justify-content:flex-start;border-left:2px solid currentColor;border-radius:0}
+.notice{font-size:12px;text-align:center;color:var(--sub);padding-top:10px}
+#tabs{overflow:auto;flex:1;display:flex;gap:4px;scrollbar-width:thin}
+#tabs button{font-weight:400;color:var(--sub);border-radius:9px;max-width:180px;flex:none}
+#tabs button.on{background:var(--soft);color:var(--ink)}
+#questions{padding:18px 6px}
+#questions .body{font-size:15px;line-height:1.7}
+#questions article{margin-bottom:18px}
+.empty{min-height:100%;display:grid;place-content:center;color:var(--sub);font-size:14px;text-align:center;padding:15px;gap:7px}
+.empty svg{width:30px;height:30px;margin:0 auto 7px}
+.empty strong{color:var(--ink);font-size:16px}
+aside .pad{padding:10px 14px 15px}
+#list{padding:0 8px}
+.entry{align-items:flex-start;border-bottom:1px solid var(--line);padding:17px 0;gap:10px}
+.entry input{width:17px;height:17px;flex:none;margin:5px 0 0;accent-color:var(--ok);cursor:pointer}
+.entry .origin{display:block;color:var(--sub);font-size:13px;padding:0 3px;margin:0 0 7px;overflow-wrap:anywhere}
+.entry .link{display:block;text-align:left;border-radius:5px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.7;padding:0 3px}
+.entry.done .link{color:var(--sub);text-decoration:line-through}
+.entry.done small{color:var(--ok)}
+.entry .tools{margin-top:7px;flex-wrap:wrap;gap:4px}
+.entry .tools button{font-size:13px;padding:3px 6px;color:var(--accent)}
+.entry .tools button.add{background:var(--tint)}
+.entry .tools button.add:hover{background:var(--hover)}
+.private{padding:11px 16px;color:var(--sub);font-size:13px;background:var(--soft)}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:8px 14px;border-radius:10px;z-index:9;font-size:14px;pointer-events:none}
+#toast:empty{display:none}
+@media(max-width:1000px){
+  #divider{display:none}
+  aside{max-width:none;flex:1;border:0}
+  body.panel main{display:none}
+}
+@media(max-width:680px){
+  header{padding:0 9px;gap:3px}
+  header strong,header i,#toolbar kbd,.desktop{display:none}
+  header button,#toolbar button{padding:5px 6px;font-size:13px;gap:4px}
+  header button svg{width:15px}
+  main>.bar{padding:0 12px}
+  .wrap{width:calc(100% - 20px)}
+  .me{max-width:94%}
+  .body{font-size:15px}
+}
+@media(max-width:380px){#toolbar svg,header .logo,.notice{display:none}}
+</style>
+</head>
+<body id="run">
+<header>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" aria-hidden="true" class="logo">
+
+  <defs>
+  <linearGradient id="core" x1=".1" y1=".85" x2=".66" y2=".16">
+    <stop stop-color="#001681"/><stop offset=".3" stop-color="#0638cc"/><stop offset=".6" stop-color="#075af4"/><stop offset="1" stop-color="#0016a2"/>
+  </linearGradient>
+  <linearGradient id="arc" x1=".09" y1=".22" x2=".84" y2=".62">
+    <stop stop-color="#69dff9"/><stop offset=".26" stop-color="#009aff"/><stop offset=".61" stop-color="#035cfe"/><stop offset="1" stop-color="#0612c1"/>
+  </linearGradient>
+  <linearGradient id="turn" x1=".14" y1=".76" x2=".86" y2=".43">
+    <stop stop-color="#2007c8"/><stop offset=".27" stop-color="#0037f4"/><stop offset=".65" stop-color="#0485ff"/><stop offset="1" stop-color="#60f5fc"/>
+  </linearGradient>
+  <linearGradient id="spark" x1=".6" y1=".25" x2=".35" y2=".88">
+    <stop stop-color="#06e5ff"/><stop offset=".43" stop-color="#0095fe"/><stop offset="1" stop-color="#0022e3"/>
+  </linearGradient>
+  <symbol id="centaurus" viewBox="0 0 80 80">
+    <path fill="url(#core)" d="M8 53C6.1 40 17 30 34 23.9C19 32 16 54 37 62C26 61 14 58 8 53Z"/>
+    <path fill="url(#arc)" d="M8 53C3 39 8 26 19 15C33 1 53 1 65 14C67 16 70 19.5 69.7 20.8Q69.3 22.2 64.6 24.8Q63.5 25.5 62.5 24.7C55 18.8 44 17.5 33.5 24.4C17 33 7 44 8 53Z"/>
+    <path fill="url(#turn)" d="M8.4 48.8C19 62 53 72 74.8 46.5C70.2 64.6 54.7 77.8 36 74.7C20 72 5.9 59.8 8.4 48.8Z"/>
+    <path fill="#b4ebff" opacity=".29" d="M8.4 48.8C19 62 53 72 74.8 46.5C53 72.7 18.6 62.4 8.4 49.3Z"/>
+    <path fill="url(#spark)" d="M52.7 27.2L55.6 36.7L65.4 39.7L55.6 42.7L52.7 52.2L49.7 42.7L40 39.7L49.7 36.7Z"/>
+  </symbol>
+  </defs>
+  <use href="#centaurus"/>
+</svg>
+<strong>Centaurus</strong><span class="pill">离线演示</span>
+<span class="grow"></span>
+<button id="sideToggle" aria-expanded="false"><span data-icon="side"></span>侧边提问</button>
+<button id="markToggle" aria-expanded="false"><span data-icon="list"></span>标记清单<span class="pill" id="count">0</span></button>
+<i></i><button id="theme" aria-label="切换颜色模式"><span data-icon="theme"></span></button>
+</header>
+<button id="brief" title="返回主会话查看执行记录"><span class="ellipsis"></span><span class="grow"></span><span data-icon="next"></span></button>
+<div id="layout">
+  <main>
+    <div class="bar"><h1 data-project="极光商城">订单接口兼容性</h1>
+      <div class="demo-actions">
+        <button id="replay" class="sub" aria-label="从头回放执行过程" title="从头回放执行过程"><i data-icon="replay"></i><span>重播</span></button>
+        <select id="scene" aria-label="执行演示阶段" title="切换演示阶段"></select>
+        <button class="sub" id="example" aria-label="选中示例" title="选中上文示例"><i data-icon="select"></i><span>选中示例</span></button>
+      </div>
+    </div>
+    <div id="history" class="scroll" aria-label="主会话" tabindex="0">
+      <div class="wrap" id="messages">
+        <article class="me" data-time="10:21"><div class="body" data-source="request">帮我给订单接口加上参数校验，旧接口要兼容。改完后补测试，再写一份给产品经理的变更说明。</div></article>
+        <section id="execution" class="planBox" aria-label="任务执行清单" hidden>
+          <button id="planToggle" aria-controls="checklist" aria-expanded="true">
+            <span data-icon="list"></span>执行清单<small class="grow" id="completed"></small><span class="caret"><i data-icon="next"></i></span>
+          </button>
+          <ol id="checklist"></ol>
+        </section>
+        <button id="runToggle" aria-expanded="false" aria-controls="records">
+          <span id="runIcon"></span><span class="stepTitle" aria-live="polite" aria-atomic="true"></span>
+          <time></time><span class="collapseLabel">执行记录</span><span class="caret"><i data-icon="next"></i></span>
+        </button>
+        <div id="records" role="region" aria-label="执行记录" hidden></div>
+        <article data-time="10:22">
+          <div class="who"><svg><use href="#centaurus"/></svg>Centaurus</div>
+          <div class="body" data-source="plan">我对照了两个版本的接口，建议将校验规则分开处理。
+
+<b>新接口</b>　<code>POST /v2/orders</code> 要求填写渠道。缺少参数时，返回明确的校验错误。
+<b>旧接口</b>　保留 <code>channel</code> 可选的规则。即使参数留空，也应当能正常创建订单。
+
+测试需要分别覆盖「不传参数」和「传入空字符串」两种情况。</div>
+        </article>
+        <article class="me" data-time="10:23"><div class="body" data-source="followup">变更说明里也写清楚老客户要不要改接入方式。</div></article>
+        <article data-time="10:24">
+          <div class="who"><svg><use href="#centaurus"/></svg>Centaurus</div>
+          <div class="body" data-source="summary">我会单独列出老客户的升级建议，并附上新旧接口的测试结果。未验证的行为会标为待确认。</div>
+        </article>
+      </div>
+    </div>
+    <div class="pad wrap">
+      <div id="primary"></div>
+      <div class="notice">选中上文即可引用、侧问或标记。演示仅保留在本页，刷新后清空。</div>
+    </div>
+  </main>
+  <div id="divider" role="separator" aria-label="调整右栏宽度" aria-orientation="vertical" tabindex="0" hidden></div>
+  <aside hidden aria-label="工作面板">
+    <section class="column" id="sidePanel" hidden>
+      <div class="bar">
+        <div id="tabs" aria-label="侧边会话"></div>
+        <button id="newSide" aria-label="新增侧边提问"><span data-icon="plus"></span></button>
+        <button data-close aria-label="收起侧栏"><span data-icon="collapse"></span></button>
+      </div>
+      <div id="questions" class="scroll" aria-label="侧边消息"></div>
+      <div id="secondary" class="pad"></div>
+    </section>
+    <section class="column" id="markPanel" hidden>
+      <div class="bar"><h2>标记清单</h2><span id="stats" class="sub"></span>
+        <button data-close aria-label="收起侧栏"><span data-icon="collapse"></span></button>
+      </div>
+      <div class="line private"><span data-icon="lock"></span>清单仅自己可见。添加到输入框后，由你决定是否发送。</div>
+      <div id="list" class="scroll"></div>
+    </section>
+  </aside>
+</div>
+<nav id="toolbar" hidden aria-label="选中文字的操作">
+  <button data-do="quote" aria-keyshortcuts="Control+l"><span data-icon="quote"></span>引用<kbd>Ctrl+L</kbd></button><i></i>
+  <button data-do="side" aria-keyshortcuts="Control+e"><span data-icon="side"></span>侧边提问<kbd>Ctrl+E</kbd></button><i></i>
+  <button data-do="mark"><span data-icon="mark"></span>加入标记清单</button>
+</nav>
+<div id="toast" role="status"></div>
+<script>
+"use strict"
+const $ = selector => document.querySelector(selector)
+const create = (name, cls, content) => {
+  const el = document.createElement(name)
+  if (cls) el.className = cls
+  if (content !== undefined) el.textContent = content
+  return el
+}
+const paths = {
+  replay:"M4 10a8 8 0 1 1 1 7 M4 4v6h6",
+  next:"m9 5 7 7-7 7",
+  circle:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0",
+  done:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 12l3 3 5-6",
+  hold:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M9 9v6 M15 9v6",
+  doing:"M12 3v2m6-1-1 2m4 6h-2m-1 6-1-1M12 21v-2m-7-1 2-2m-4-4h2m1-6 1 1",
+  idea:"M9 18h6 M10 21h4 M9 15c0-2-4-3-4-7a7 7 0 0 1 14 0c0 4-4 5-4 7Z",
+  file:"M5 3h9l5 5v13H5z M14 3v5h5 M8 12h8 M8 16h6",
+  verify:"M4 4h16v16H4z M8 12l3 3 5-6",
+  quote:"M3 6h7v7l-4 5H3l3-5H3z M14 6h7v7l-4 5h-3l3-5h-3z",
+  list:"M3 6l2 2 4-4 M3 13l2 2 4-4 M12 6h9 M12 13h9 M12 20h9 M4 20h2",
+  side:"M4 4h16v12H9l-5 4Z M8 8h8 M8 12h4",
+  mark:"M6 4q0-1 1-1h10q1 0 1 1v17l-6-4-6 4z",
+  lock:"M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3",
+  select:"M8 4H4v4 M16 4h4v4 M4 16v4h4 M20 16v4h-4 M8 10h8 M8 14h5",
+  send:"M12 20V4 M5 11l7-7 7 7",
+  theme:"M20 13a8.5 8.5 0 1 1-9-9 8 8 0 0 0 9 9Z",
+  plus:"M12 5v14 M5 12h14", x:"M6 6l12 12 M6 18 18 6",
+  collapse:"M4 4h16v16H4z M14 4v16 M8 9l3 3-3 3"
+}
+function icon(name){
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg")
+  const p=document.createElementNS(svg.namespaceURI,"path")
+  svg.setAttribute("viewBox","0 0 24 24")
+  svg.setAttribute("class","ico")
+  svg.setAttribute("aria-hidden","true")
+  p.setAttribute("d",paths[name])
+  svg.append(p)
+  return svg
+}
+for(const slot of document.querySelectorAll("[data-icon]")) slot.replaceWith(icon(slot.dataset.icon))
+function btn(text,action,name){
+  const b=create("button","",text)
+  if(name)b.prepend(icon(name))
+  b.onclick=action
+  return b
+}
+let toastTimer
+function toast(msg){
+  $("#toast").textContent=msg
+  clearTimeout(toastTimer)
+  toastTimer=setTimeout(()=>$("#toast").textContent="",1900)
+}
+const sourceNodes=new Map([...document.querySelectorAll("[data-source]")].map(n=>[n.dataset.source,n]))
+function originLabel(key){
+  const message=sourceNodes.get(key).closest("article")
+  const title=$("h1")
+  const author=message.classList.contains("me")?"我":"Centaurus"
+  return title.dataset.project+" / "+title.textContent+" · "+author+" · "+message.dataset.time
+}
+const main={refs:[],text:""}
+const threads=[], marks=[]
+const current=()=>threads[active]
+const same=(a,b)=>a.key===b.key && a.start===b.start && a.end===b.end
+let active=0, mode="", pick=null, selecting=false, lightTimer
+const bar=$("#toolbar")
+function hideBar(){
+  pick=null
+  bar.hidden=true
+}
+function readSelection(){
+  if(selecting||bar.contains(document.activeElement))return
+  const s=getSelection()
+  if(!s.rangeCount||s.isCollapsed)return hideBar()
+  const r=s.getRangeAt(0)
+  const node=[...sourceNodes.values()].find(n=>n.contains(r.startContainer)&&n.contains(r.endContainer))
+  if(!node)return hideBar()
+  const before=document.createRange()
+  before.selectNodeContents(node)
+  before.setEnd(r.startContainer,r.startOffset)
+  const raw=r.toString()
+  const text=raw.trim()
+  if(!text)return hideBar()
+  const start=before.toString().length+raw.indexOf(text)
+  pick={key:node.dataset.source,start,end:start+text.length,text}
+  const box=r.getBoundingClientRect()
+  const bottom=$("#history").getBoundingClientRect().bottom
+  const historyTop=$("#history").getBoundingClientRect().top
+  const top=node.dataset.source==="request"?historyTop:Math.max(historyTop,$("#runToggle").getBoundingClientRect().bottom)
+  if(box.bottom<top||box.top>bottom||box.width===0)return hideBar()
+  bar.hidden=false
+  const w=bar.offsetWidth,h=bar.offsetHeight
+  bar.style.left=Math.max(7,Math.min(innerWidth-w-7,box.left+(box.width-w)/2))+"px"
+  const y=box.bottom+h+5<bottom?box.bottom+3:box.top-h-3
+  bar.style.top=Math.max(6,Math.min(innerHeight-h-6,y))+"px"
+}
+function clearSelection(){
+  hideBar()
+  getSelection().removeAllRanges()
+}
+function range(ref){
+  const node=sourceNodes.get(ref.key)
+  const iter=document.createTreeWalker(node,NodeFilter.SHOW_TEXT)
+  const r=new Range()
+  let pos=0,t
+  while((t=iter.nextNode())){
+    const next=pos+t.length
+    if(ref.start>=pos&&ref.start<next) r.setStart(t,ref.start-pos)
+    if(ref.end>pos&&ref.end<=next){r.setEnd(t,ref.end-pos);return r}
+    pos=next
+  }
+}
+function locate(ref){
+  clearSelection()
+  if(innerWidth<=1000)setPanel("")
+  if(sourceNodes.get(ref.key)?.closest("article")?.hidden){
+    stopReplay()
+    showScene(4)
+  }
+  const r=range(ref)
+  if(!r||r.toString()!==ref.text)return toast("原文已变化，请重新选择")
+  const history=$("#history")
+  const box=r.getBoundingClientRect()
+  history.scrollTop+=box.top-history.getBoundingClientRect().top-history.clientHeight/3
+  if(window.Highlight&&CSS.highlights){
+    CSS.highlights.set("origin",new Highlight(r))
+    clearTimeout(lightTimer)
+    lightTimer=setTimeout(()=>CSS.highlights.delete("origin"),2000)
+  }else getSelection().addRange(r)
+}
+function selectExample(){
+  stopReplay()
+  if(sceneIndex<4)showScene(4)
+  if(innerWidth<=1000)setPanel("")
+  setRecords(false)
+  const key="plan",node=sourceNodes.get(key)
+  const text="保留 channel 可选的规则。即使参数留空，也应当能正常创建订单。"
+  const start=node.textContent.indexOf(text)
+  const r=range({key,start,end:start+text.length})
+  node.scrollIntoView({block:"center"})
+  const s=getSelection()
+  s.removeAllRanges()
+  s.addRange(r)
+  readSelection()
+}
+$("#example").onclick=selectExample
+document.addEventListener("pointerdown",e=>{
+  if(bar.contains(e.target))return
+  hideBar()
+  if(CSS.highlights)CSS.highlights.delete("origin")
+  selecting=!!e.target.closest("[data-source]")
+})
+document.addEventListener("pointerup",()=>{
+  if(!selecting)return
+  selecting=false
+  requestAnimationFrame(readSelection)
+})
+document.addEventListener("pointercancel",()=>{selecting=false;hideBar()})
+document.addEventListener("selectionchange",readSelection)
+$("#history").addEventListener("scroll",()=>{if(pick)readSelection()})
+bar.addEventListener("mousedown",e=>e.preventDefault())
+function useSelection(kind){
+  if(!pick)return
+  const ref=pick
+  clearSelection()
+  if(kind==="quote")quote([ref])
+  if(kind==="side")newThread(ref)
+  if(kind==="mark"){
+    const exists=marks.find(m=>same(m,ref))
+    if(!exists)marks.unshift({key:ref.key,start:ref.start,end:ref.end,done:false})
+    renderMarks()
+    toast(exists?"已在标记清单中":"已加入标记清单")
+  }
+}
+bar.onclick=e=>{
+  const b=e.target.closest("[data-do]")
+  if(b)useSelection(b.dataset.do)
+}
+document.addEventListener("keydown",e=>{
+  if(e.isComposing||e.repeat)return
+  if(e.key==="Escape"){
+    if(pick){clearSelection();$("#history").focus({preventScroll:true})}
+    else if(mode)setPanel("")
+    return
+  }
+  if(!pick||e.target.matches("textarea,input"))return
+  if(e.altKey&&e.key==="F10"){e.preventDefault();bar.querySelector("button").focus();return}
+  const key=e.key.toLowerCase()
+  if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&(key==="l"||key==="e")){
+    e.preventDefault()
+    useSelection(key==="l"?"quote":"side")
+  }
+})
+function jumpButton(ref){
+  const b=btn("",()=>locate(ref),"quote")
+  const label=create("span","refText")
+  label.append(create("small","ellipsis",originLabel(ref.key)),create("span","ellipsis excerpt",ref.text))
+  b.append(label)
+  b.title="定位原文 · "+originLabel(ref.key)+"\n"+ref.text
+  return b
+}
+function composer(host,side){
+  const box=create("div","composer"),refs=create("div","refs"),input=create("textarea")
+  const send=btn("",submit,"send")
+  send.className="send"
+  send.setAttribute("aria-label",side?"发送侧边提问":"发送主会话消息")
+  input.placeholder=side?"对选中的内容提问…":"继续对话…"
+  input.setAttribute("aria-label",side?"侧边问题":"主会话输入")
+  input.rows=2
+  const foot=create("div","foot")
+  foot.append(create("small","",side?"仅在此侧边会话中演示":"主会话"),send)
+  box.append(refs,input,foot)
+  host.append(box)
+  const state=()=>side?current():main
+  function draw(){
+    const d=state()
+    input.value=d.text
+    refs.replaceChildren()
+    d.refs.forEach((ref,i)=>{
+      const row=create("div","quote")
+      const remove=btn("",()=>{d.refs.splice(i,1);draw();input.focus()},"x")
+      remove.setAttribute("aria-label","移除引用 "+(i+1))
+      row.append(jumpButton(ref),remove)
+      refs.append(row)
+    })
+    refs.scrollTop=refs.scrollHeight
+    send.disabled=!d.text.trim()
+  }
+  function submit(){
+    const d=state()
+    if(!d.text.trim())return
+    const message={text:d.text.trim(),refs:d.refs.slice()}
+    d.text=""
+    d.refs=[]
+    if(side){
+      d.messages.push(message)
+      const topic=message.refs[0]?.text||d.messages[0].refs[0]?.text||""
+      const text=/旧接口|留空|channel/.test(topic)?
+        "建议把“不传字段”和“字段为空字符串”分开验证，再确认两种情况下旧接口都能创建订单。":
+        "建议先写出预期行为，再为这条要求补一个能复现边界情况的用例。"
+      d.messages.push({example:true,text})
+      drawThread()
+    }else{
+      const item=bubble(message)
+      item.dataset.time=new Date().toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false})
+      const source=item.querySelector(".body")
+      source.dataset.source="message-"+sourceNodes.size
+      sourceNodes.set(source.dataset.source,source)
+      $("#messages").append(item)
+      draw()
+      $("#history").scrollTop=$("#history").scrollHeight
+    }
+    input.focus()
+  }
+  input.oninput=()=>{state().text=input.value;send.disabled=!input.value.trim()}
+  input.onkeydown=e=>{
+    if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();submit()}
+  }
+  return {draw,input}
+}
+function bubble(message){
+  const a=create("article",message.example?"":"me")
+  if(message.example)a.append(create("div","who sub","示例回答 · 未调用模型"))
+  if(message.refs?.length){
+    const items=create("div","sentRefs")
+    for(const ref of message.refs)items.append(btn(ref.text,()=>locate(ref)))
+    a.append(items)
+  }
+  a.append(create("div","body",message.text))
+  return a
+}
+const primary=composer($("#primary"),false)
+const secondary=composer($("#secondary"),true)
+primary.draw()
+function quote(refs){
+  if(innerWidth<=1000)setPanel("")
+  for(const ref of refs)if(!main.refs.some(m=>same(m,ref)))main.refs.push(ref)
+  primary.draw()
+  primary.input.focus({preventScroll:true})
+}
+function newThread(ref){
+  threads.push({refs:ref?[ref]:[],text:"",messages:[]})
+  active=threads.length-1
+  setPanel("side")
+  secondary.input.focus()
+}
+function empty(host,symbol,name,note){
+  const div=create("div","empty")
+  div.append(icon(symbol),create("strong","",name),create("span","",note))
+  host.append(div)
+}
+function drawThread(){
+  const tabs=$("#tabs"),log=$("#questions")
+  tabs.replaceChildren()
+  threads.forEach((t,i)=>{
+    const b=btn("",()=>{active=i;drawThread();secondary.input.focus()},"side")
+    b.append(create("span","ellipsis","侧问 "+(i+1)))
+    b.classList.toggle("on",i===active)
+    b.setAttribute("aria-pressed",String(i===active))
+    tabs.append(b)
+  })
+  tabs.children[active].scrollIntoView({inline:"nearest",block:"nearest"})
+  log.replaceChildren()
+  if(!current().messages.length)empty(log,"side","侧边提问","独立讨论，不打断主会话")
+  for(const m of current().messages)log.append(bubble(m))
+  secondary.draw()
+  log.scrollTop=log.scrollHeight
+}
+function renderMarks(){
+  const list=$("#list")
+  const n=marks.filter(m=>!m.done).length
+  $("#count").textContent=n
+  $("#count").classList.toggle("active",!!n)
+  $("#stats").textContent=n+" 项待核对"
+  list.replaceChildren()
+  if(mode!=="mark")return
+  if(!marks.length)empty(list,"mark","暂无标记","在主会话中选中文字，再点「加入标记清单」。")
+  for(const m of marks){
+    const row=create("div","entry"+(m.done?" done":""))
+    const check=create("input")
+    check.type="checkbox"
+    check.checked=m.done
+    check.setAttribute("aria-label",m.done?"重新打开标记":"标为已核对")
+    check.onchange=()=>{
+      const top=list.scrollTop
+      m.done=check.checked
+      renderMarks()
+      list.children[marks.indexOf(m)].querySelector("input").focus({preventScroll:true})
+      list.scrollTop=top
+    }
+    const content=create("div","grow")
+    const {key,start,end}=m
+    const ref={key,start,end,text:sourceNodes.get(key).textContent.slice(start,end)}
+    const jump=()=>locate(ref)
+    const link=btn(ref.text,jump)
+    link.className="link"
+    link.title="定位原文"
+    const tools=create("div","tools")
+    const remove=btn("移除",()=>{
+      marks.splice(marks.indexOf(m),1)
+      renderMarks()
+      toast("已移除标记，原消息保留")
+    })
+    const add=btn("添加到输入框",()=>quote([ref]))
+    add.className="add"
+    tools.append(create("small","grow",m.done?"已核对":"待核对"),add,btn("定位原文",jump),remove)
+    content.append(create("span","origin",originLabel(key)),link,tools)
+    row.append(check,content)
+    list.append(row)
+  }
+}
+function setPanel(next){
+  clearSelection()
+  mode=next
+  document.body.classList.toggle("panel",!!mode)
+  $("aside").hidden=$("#divider").hidden=!mode
+  for(const k of ["side","mark"]){
+    $("#"+k+"Panel").hidden=mode!==k
+    $("#"+k+"Toggle").classList.toggle("on",mode===k)
+    $("#"+k+"Toggle").setAttribute("aria-expanded",String(mode===k))
+  }
+  if(mode==="side")drawThread()
+  renderMarks()
+}
+$("#newSide").onclick=()=>newThread()
+$("#sideToggle").onclick=()=>threads.length?setPanel(mode==="side"?"":"side"):newThread()
+$("#markToggle").onclick=()=>setPanel(mode==="mark"?"":"mark")
+document.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>setPanel(""))
+document.body.parentElement.classList.toggle("dark",matchMedia("(prefers-color-scheme:dark)").matches)
+$("#theme").onclick=()=>document.documentElement.classList.toggle("dark")
+const divider=$("#divider")
+let width=440,drag=null
+function resize(w){
+  const max=Math.max(360,Math.min(860,innerWidth-520))
+  width=Math.round(Math.max(360,Math.min(max,w)))
+  document.documentElement.style.setProperty("--width",width+"px")
+  divider.setAttribute("aria-valuenow",width)
+  divider.setAttribute("aria-valuemin",360)
+  divider.setAttribute("aria-valuemax",max)
+  if(pick)readSelection()
+}
+divider.onpointerdown=e=>{
+  drag={x:e.clientX,width}
+  divider.setPointerCapture(e.pointerId)
+  e.preventDefault()
+}
+divider.onpointermove=e=>{if(drag)resize(drag.width+drag.x-e.clientX)}
+divider.onlostpointercapture=()=>{drag=null}
+divider.ondblclick=()=>resize(440)
+divider.onkeydown=e=>{
+  if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
+    e.preventDefault()
+    resize(width+(e.key==="ArrowLeft"?16:-16))
+  }
+}
+window.addEventListener("resize",()=>resize(width))
+resize(width)
+renderMarks()
+
+// Fixed, offline snapshots. No live clock, shell commands or model requests.
+const plan=[
+  "核对新旧订单接口的参数约束",
+  "调整新版校验，保留旧版的可选参数",
+  "补充缺省值与空字符串用例",
+  "运行新旧接口的回归测试",
+  "整理给产品经理的变更说明"
+]
+const scenes=[
+  // Selector label, visible status, operation, recorded elapsed time, completed count, active index.
+  ["开始思考","Thinking","正在梳理需求","4 秒",0,-1],
+  ["计划就绪","计划就绪","已列出 5 个步骤","7 秒",0,-1],
+  ["核对规则","执行中","核对参数约束","11 秒",0,0],
+  ["调整校验","执行中","调整校验规则","24 秒",1,1],
+  ["补充用例","Thinking","正在核对留空的边界条件","44 秒",2,2],
+  ["等待授权","待授权","等待确认测试范围","1 分 02 秒",3,3],
+  ["运行测试","执行中","运行 4 个回归用例","1 分 15 秒",3,3],
+  ["兼容性返工","返工中","修复旧版空字符串校验","1 分 26 秒",1,1],
+  ["整理说明","执行中","整理变更说明","1 分 53 秒",4,4],
+  ["等待验收","已执行完毕","等待用户验收","2 分 08 秒",5,-1],
+  ["回执未明","待核对","测试结果尚未确认","",3,3]
+]
+// The last scene is an alternative ending after dispatch, before any test receipt.
+const events=[
+  [0,"doing","Thinking · 正在梳理需求","正在生成执行清单。尚未读取文件或调用工具。",1],
+  [1,"idea","Thought · 7 秒","本次涉及两个版本的接口。执行清单将新接口校验、旧接口兼容和交付说明分开核对。"],
+  [1,"list","已列出 5 个执行步骤"],
+  [2,"file","查看接口说明 · orders.md 第 18–46 行","示例摘录：旧版允许省略渠道，新版需要提供有效渠道。"],
+  [3,"done","已核对新旧版本的参数要求"],
+  [3,"file","编辑校验规则 · orders.ts",null,0,[14,3]],
+  [4,"doing","Thinking · 正在核对留空的边界条件","已核对新旧接口说明，正在整理兼容性用例。测试尚未开始。",5],
+  [5,"idea","Thought · 8 秒","缺少字段和传入空字符串对应两种请求。兼容性测试分别覆盖这两种输入。"],
+  [5,"file","补充用例 · orders.test.ts",null,0,[26,0]],
+  [5,"hold","已申请运行 4 个用例","范围仅限本次示例的候选副本与用例清单。授权不包括写回原文件。"],
+  [6,"verify","收到单次授权，开始回归测试","回放使用已记录的示例决定。打开记录不会执行命令或授予权限。"],
+  [7,"verify","首轮测试 · 3 项通过，1 项失败","旧接口收到空字符串时返回了参数错误。新接口缺少渠道、有效渠道及旧接口省略渠道均符合预期。"],
+  [7,"idea","Thought · 6 秒","失败集中在旧版对空字符串的处理。该项退回修正，改动后的候选需要重新跑完全部用例。"],
+  [8,"file","修订兼容逻辑 · orders.ts",null,0,[4,2]],
+  [8,"verify","换版后重新授权并复验 · 4 项通过","旧版省略渠道和传入空字符串均可创建订单。新版拒绝缺少渠道的请求，有效渠道请求通过。"],
+  [9,"done","已生成变更说明与测试记录","两项成果已进入待验收状态。示例没有写回源码，也没有发布变更。"]
+]
+const runToggle=$("#runToggle"), records=$("#records"), sceneMenu=$("#scene")
+const runTitle=$("#runToggle .stepTitle")
+const replyNodes=[...$("#messages").querySelectorAll("article")].slice(1)
+let sceneIndex=4,replayTimer
+for(const [i,s] of scenes.entries())sceneMenu.add(new Option(s[0],String(i)))
+function statusIcon(kind){
+  const dot=create("span","status-dot "+kind)
+  dot.append(icon(kind))
+  return dot
+}
+function eventRow([from,type,label,summary,until,change]){
+  const item=create(summary?"details":"div",type==="doing"?"running":summary?"":"event")
+  const row=summary?create("summary"):item
+  row.append(icon(type),create("span","",label))
+  if(change){
+    row.append(create("span","change","+"+change[0]))
+    if(change[1])row.append(create("span","change removed","−"+change[1]))
+  }
+  if(summary){
+    const caret=create("span","caret")
+    caret.append(icon("next"))
+    row.append(caret)
+    const info=create("p")
+    if(type==="idea")info.append(create("strong","","思考摘要　"))
+    if(type==="doing")info.append(create("strong","","当前进度　"))
+    info.append(document.createTextNode(summary))
+    item.append(row,info)
+  }
+  item.hidden=true
+  records.append(item)
+  return {item,from,until}
+}
+const logRows=events.map(eventRow)
+const unknown=create("div","event","未收到测试结果，等待核对原回执。不会自动重试。")
+records.append(unknown)
+function showScene(index){
+  sceneMenu.value=String(index)
+  sceneIndex=index
+  const [,state,title,time,count,activeStep]=scenes[index]
+  const held=index===5||index===10
+  const kind=held?"hold":index===9?"done":index===1?"list":"doing"
+  $("#execution").hidden=index===0
+  $("#completed").textContent=count+" / "+plan.length+" 已完成"
+  $("#checklist").replaceChildren(...plan.map((name,i)=>{
+    const status=i<count?"done":i===activeStep?kind:"circle"
+    const row=create("li",status)
+    const word=i<count?"已完成":i===activeStep?state:"待执行"
+    row.setAttribute("aria-label",word+" · "+name)
+    if(i===activeStep)row.setAttribute("aria-current","step")
+    row.append(statusIcon(status),create("span","",name))
+    return row
+  }))
+  $("#runIcon").replaceChildren(statusIcon(kind))
+  runTitle.replaceChildren(create("strong","",state),document.createTextNode(title))
+  $("#brief .ellipsis").textContent=state+" · "+title
+  $("#runToggle time").textContent=time?"已用 "+time:""
+  runToggle.title=state+" · "+title
+  const point=index===10?6:index
+  for(const {item,from,until} of logRows){
+    item.hidden=point<from||!!(until&&point>=until)
+    if(item.hidden&&item.tagName==="DETAILS")item.open=false
+  }
+  unknown.hidden=index!==10
+  replyNodes.forEach(n=>n.hidden=index<4)
+}
+function setRecords(open){
+  records.hidden=!open
+  runToggle.setAttribute("aria-expanded",String(open))
+  $("#runToggle .collapseLabel").textContent=open?"收起记录":"执行记录"
+}
+function showRecords(){
+  setRecords(true)
+  const space=$("#history").getBoundingClientRect()
+  const first=records.getBoundingClientRect().top
+  const target=Math.min(150,space.height/2,records.offsetHeight)
+  if(first<space.top+runToggle.offsetHeight||first+target>space.bottom){
+    $("#history").scrollTop+=first-space.top-runToggle.offsetHeight
+  }
+}
+runToggle.onclick=()=>records.hidden?showRecords():setRecords(false)
+$("#brief").onclick=()=>{setPanel("");showRecords()}
+$("#planToggle").onclick=()=>{
+  $("#checklist").hidden=!$("#checklist").hidden
+  $("#planToggle").setAttribute("aria-expanded",String(!$("#checklist").hidden))
+}
+function stopReplay(){
+  clearTimeout(replayTimer)
+  replayTimer=undefined
+  $("#replay span").textContent="重播"
+  $("#replay").setAttribute("aria-label","从头回放执行过程")
+  $("#replay").title="从头回放执行过程"
+}
+function startScene(i){
+  stopReplay()
+  clearSelection()
+  $("#checklist").hidden=false
+  $("#planToggle").setAttribute("aria-expanded","true")
+  showScene(i)
+  $("#history").scrollTop=0
+}
+sceneMenu.onchange=()=>startScene(Number(sceneMenu.value))
+$("#replay").onclick=()=>{
+  if(replayTimer!==undefined){stopReplay();return}
+  startScene(0)
+  $("#replay span").textContent="暂停回放"
+  $("#replay").setAttribute("aria-label","暂停回放")
+  $("#replay").title="暂停回放"
+  const tick=()=>{
+    showScene(sceneIndex+1)
+    if(sceneIndex===9)stopReplay()
+    else replayTimer=setTimeout(tick,2200)
+  }
+  replayTimer=setTimeout(tick,2200)
+}
+showScene(sceneIndex)
+if(location.hash!=="#run")requestAnimationFrame(selectExample)
+</script>
+</body>
+</html>

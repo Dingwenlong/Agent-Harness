@@ -1,6 +1,6 @@
 # Windows 本机任务预览 · v2.9.0-preview.8
 
-[项目与任务契约](../../../v2/v2.9/task-space.md) · [候选验收场景](../../../v2/v2.9/acceptance.md#项目与任务) · [实施矩阵](../../../v2/implementation-matrix.md)
+[项目与任务契约](../../../v0.1/contracts/task-space.md) · [候选验收场景](../../../v0.1/contracts/acceptance.md#项目与任务) · [实施矩阵](../../../v0.1/implementation-matrix.md)
 
 ## 试一次完整验收
 

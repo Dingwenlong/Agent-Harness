@@ -1,5 +1,5 @@
 # Phase 1 精确契约设计
-**[v2.9 现行总稿](../architecture-v2.9.md)**　当前实现范围先看 [AD31](../architecture-decisions.md#ad31-统一运行时与学习边界) 和[实施矩阵](../implementation-matrix.md#当前运行时)。下列版本记录保留当时范围。现行凭据、编排、任务库与本机学习分别见[端口](ports.md)、[执行](execution.md)、[存储](storage.md)和[学习](learning.md)。旧版 DDL 和模型包不用于当前桌面启动。
+**[V0.1 Beta 现行总稿](../../v0.1/architecture-v0.1.md)**　当前实现范围先看 [AD31](../../v0.1/architecture-decisions.md#ad31-统一运行时与学习边界) 和[实施矩阵](../../v0.1/implementation-matrix.md#当前运行时)。下列版本记录保留当时范围。现行凭据、编排、任务库与本机学习分别见[端口](ports.md)、[执行](execution.md)、[存储](storage.md)和[学习](learning.md)。旧版 DDL 和模型包不用于当前桌面启动。
 **[Phase 2 设计已封存](../phase-2/BASELINE.md)**　[v2.8 工程执行与隔离验证](../../archive/v2/architecture-v2.8.md)沿用 Phase 1 的权限、工具账本与验收规则。参见[执行契约](../phase-2/project-execution.md)、[安全评审](../phase-2/security-review.md)和[验收 E01–E33](../phase-2/acceptance.md)。本次未改变 Phase 1 运行协议。
 
 **v2.7 设计增量**　[轻量运行时与插件化能力架构](../../archive/v2/architecture-v2.7.md)按需加载扩展，保留统一权限、状态与验收。[插件契约草案](plugins.md)说明清单、能力发现、资源控制、迁移及生态兼容。参见 [P01–P20](../../archive/v2/architecture-v2.7.md#811-插件建设顺序与验收)与[性能验证](../../archive/v2/architecture-v2.7.md#812-轻量发行与性能验证)。[v2.7.0 桌面预览](../../archive/v2/phase-1/plugin-preview.md)已实现首个静态插件、本地管道命令、来源记录与增量进度。[v2.7.1](../../archive/v2/phase-1/plugin-preview-271.md)新增受限 Wasm 海报排版、启停状态迁移、模型包校验与进程回收。[v2.7.2](../../archive/v2/phase-1/plugin-preview-272.md)新增个人技能库、按画布授权的版本选择及本机文件夹连接。完整插件生命周期仍为设计目标。

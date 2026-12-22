@@ -1,10 +1,10 @@
 # Centaurus 2.9.0-preview.7 · 工具反馈与本机多轮写作
 
-2026-12-18 · Windows x64 个人试用 · [上一版授权与选模](../p0-ab/preview.md) · [个人模型设计](../../../../v2/v2.9/personal-models.md) · [验收条件](../../../../v2/v2.9/acceptance.md)
+2026-12-18 · Windows x64 个人试用 · [上一版授权与选模](../p0-ab/preview.md) · [个人模型设计](../../../../v0.1/contracts/personal-models.md) · [验收条件](../../../../v0.1/contracts/acceptance.md)
 
 **这一版可以逐次确认，用自己的 ChatGPT 套餐发送一个 Work 文本任务。** preview.4 已用一个已授权账号验证单次推理、完整回答、Token 统计和窗口重开后的历史回读。实际套餐扣量和金额仍以账号侧记录为准。本地试用包未签名，仅供本人控制的设备使用。分发或托管前另行核对[接入范围](https://developers.openai.com/siwc/token-sharing-open-source)和[服务条款](https://openai.com/policies/sign-in-with-chatgpt-terms/)。
 
-**画布适用范围**　这一版发起个人文本和规划请求无需先选画布。计划保存后，本机工具仍从当前画布选材。直接从项目资料执行的流程见 [v2.9 候选契约](../../../../v2/v2.9/personal-models.md#41-项目与本机计划接续)，以下步骤按当前试用包说明。
+**画布适用范围**　这一版发起个人文本和规划请求无需先选画布。计划保存后，本机工具仍从当前画布选材。直接从项目资料执行的流程见 [v2.9 候选契约](../../../../v0.1/contracts/personal-models.md#41-项目与本机计划接续)，以下步骤按当前试用包说明。
 
 ## 直接试用本机迭代
 

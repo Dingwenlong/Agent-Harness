@@ -35,11 +35,11 @@ if (
   process.env.LOCALAPPDATA &&
   !app.commandLine.hasSwitch("user-data-dir")
 ) {
-  // Keep previous previews usable. They cannot read the upgraded chief ledger.
+  // Stable profile identifiers. Renumbering the app must not create a blank
+  // workspace or reopen the incompatible 2.7.2 packaged ledger.
   const dir = join(
     process.env.LOCALAPPDATA,
-    app.isPackaged && app.getVersion().startsWith("2.9.") ? "Centaurus 2.9 Preview" :
-      app.isPackaged ? "Agent Harness 2.7.2 Preview" : "Agent Harness Dev 2.7.2",
+    app.isPackaged ? "Centaurus 2.9 Preview" : "Agent Harness Dev 2.7.2",
   )
   mkdirSync(dir, { recursive: true })
   app.setPath("userData", dir)
@@ -317,7 +317,7 @@ async function open() {
     if (space !== undefined && (typeof space !== "string" || !/^[0-9a-f]{32}$/.test(space)))
       throw Error("项目参数无效。")
     const pick = await dialog.showOpenDialog(win, {
-      title: previous ? "选择同格式的新版本" : "导入到本机资料空间",
+      title: previous ? "选择同格式的新版本" : "导入到本机资料库",
       properties: previous ? ["openFile"] : ["openFile", "multiSelections"],
       filters: [{ name: "文档、源码或图片", extensions: [...new Set([...Object.keys(types), ...sourceTypes, ...documentExtensions])] }],
     })
@@ -355,7 +355,7 @@ async function open() {
       }
     } catch (e) {
       if (ids.length)
-        throw Error("已导入前 " + ids.length + " 份到资料空间，其余未导入。请检查文件格式和大小。")
+        throw Error("已导入前 " + ids.length + " 份到资料库，其余未导入。请检查文件格式和大小。")
       throw e
     }
     return { ids, snapshot }

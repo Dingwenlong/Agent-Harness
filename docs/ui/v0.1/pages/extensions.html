@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>扩展中心 · 插件与 Skill · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="extensions" data-active="plugins">
+<main><div class="page stack">
+    <div class="tabs" aria-label="扩展分类"><button data-switch="extensions" data-value="plugins" aria-pressed="true">插件</button><button data-switch="extensions" data-value="skill" aria-pressed="false">Skill</button><a href="plugins.html">迷你应用</a></div>
+    <article class="stack" data-show="extensions" data-when="plugins"><div class="split"><h2>插件</h2><button data-open="bundle" class="outline">导入插件目录</button></div><p>只保存静态说明和素材，不会自动运行外部脚本。</p>
+      <div class="card stack"><div class="split"><h3>活动文案规范 · v1</h3><span class="tag">已停用</span></div><details><summary>开发者信息</summary><code>event-notes · 1.0.0</code></details></div></article>
+    <article class="stack" data-show="extensions" data-when="skill" hidden><div class="split"><h2>Skill</h2><button data-open="prompt" class="outline">导入 Skill</button></div><p>外部导入或插件附带的 Skill 与会话常用模板分开管理。启停只影响当前画布。</p>
+      <div class="sheet empty">暂无Skill</div></article>
+    <dialog id="bundle" aria-label="导入预览"><h2>导入预览</h2><p>活动文案规范 v2 · 包含说明和一份静态样例，脚本不导入。仅预览。</p><div class="actions"><button data-close>取消预览</button><button data-close data-tip="仅演示确认，不导入文件">确认导入</button></div></dialog>
+    <dialog id="prompt" aria-label="导入预览"><h2>导入预览</h2><p>SKILL.md · 逐项检查时间、地点和署名。导入后仍需单独启用。</p><div class="actions"><button data-close>取消预览</button><button data-close data-tip="仅演示确认，不导入文件">确认导入</button></div></dialog>
+  </div></main>
+</body>
+</html>

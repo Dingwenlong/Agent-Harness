@@ -1,5 +1,7 @@
 # Phase 1 · 模型路由、计费授权与响应流
 
+**V0.1 Beta 适用范围。** 桌面使用[套餐 Responses](../../../crates/agent-daemon/src/personal/oauth/inference.rs)与[四家固定 API 端点](../../../crates/agent-daemon/src/personal/provider_wire.rs)。现行认证、计费与工具范围见[个人模型](../../v0.1/contracts/personal-models.md)。下文为通用协议与离线基线，企业 Gateway、本机模型包和自选服务地址均未开放。
+
 本文细化[架构 v2.2](../../archive/v2/architecture-v2.2.md)与[工作区身份](identity.md)中的推理和审计边界。[Rust 类型](contracts.rs)定义内部对象，[服务商授权与适配](provider-auth.md)定义 OAuth、模型目录和厂商线协议。本文确定一个请求在何种授权下可以发送、如何归一响应及何时能执行工具。企业底座正式协议独立确认。
 
 ## 1. 身份、后端与七种准入组合

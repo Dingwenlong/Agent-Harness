@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>扩展中心 · 迷你应用 · Centaurus 离线设计</title>
+  <link rel="stylesheet" href="../desktop.css">
+  <script src="../preview.js" defer></script>
+</head>
+<body data-page="plugins" data-active="plugins">
+<main><div class="page stack">
+    <div class="tabs" aria-label="扩展分类"><a href="extensions.html">插件</a><a href="extensions.html#skill">Skill</a><a href="plugins.html" aria-current="page">迷你应用</a></div>
+    <section><h2>迷你应用</h2><p>可随时开启或关闭。以前生成的文件仍保留在「资料库」。</p></section>
+    <article class="card row"><span class="glyph" data-icon="search"></span><div class="grow"><h3>资料检查　<span class="ok">已启用</span></h3><p>统计版本、大小和重复内容，生成检查报告。</p><small>本机安全运行 · v1.0.0</small></div><button class="outline" data-tool="0">停用</button><a class="btn primary" href="canvas.html">在画布中使用</a></article>
+    <article class="card row"><span class="glyph" data-icon="canvas"></span><div class="grow"><h3>排版海报　<span class="ok">已启用</span></h3><p>从标题与封面排出一张 800 × 500 的 SVG 海报。</p><small>本机安全运行 · v1.0.0</small></div><button class="outline" data-tool="1">停用</button><a class="btn primary" href="canvas.html">制作海报</a></article>
+    <section class="stack"><div class="split"><h3>查找可用能力</h3><div role="group" class="pills"><button data-switch="kind" data-value="work" data-filter="kind" aria-pressed="true">文档与整理</button><button data-switch="kind" data-value="code" data-filter="kind" aria-pressed="false">代码检查</button></div></div>
+      <input type="search" data-filter="query" aria-label="输入用途，例如「查重」" placeholder="输入用途，例如「查重」" autocomplete="off">
+      <div class="lines"><details data-match data-kind="work"><summary>资料检查 · 查重</summary><p>读取所选版本的元数据，创建报告。不会联网。</p></details>
+      <details data-match data-kind="work"><summary>排版海报</summary><p>根据标题与选定封面创建图形。</p></details></div><p class="empty" data-empty hidden>没有符合条件的记录。请更换筛选条件或关键词。</p>
+    </section>
+  </div></main>
+</body>
+</html>

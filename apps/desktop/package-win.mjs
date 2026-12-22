@@ -8,11 +8,11 @@ import { Data, NtExecutable, NtExecutableResource, Resource } from "resedit"
 
 const require = createRequire(import.meta.url)
 const { version } = require("./package.json")
-const match = /^(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?$/.exec(version)
+const match = /^(\d+)\.(\d+)\.(\d+)(?:-(?:beta|preview)\.(\d+))?$/.exec(version)
 if (!match) throw Error("Unsupported desktop version")
-const [,major,minor,patch,preview] = match
-const winVersion = [major, minor, patch, preview ?? 0].join(".")
-const folder = "desktop-v" + major + minor + "-text-" + (preview ? "p" + preview : "r" + patch)
+const [,major,minor,patch,build] = match
+const winVersion = [major, minor, patch, build ?? 0].join(".")
+const folder = "desktop-v" + version
 const dest = resolve(process.argv[2] === "--personal-output" ? "../../target/" + folder : process.argv[2] || "../../target/desktop")
 const binary = resolve(process.argv[3] || "../../target/release/agent-daemon.exe")
 if (process.platform !== "win32") throw Error("Windows build required")

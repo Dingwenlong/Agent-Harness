@@ -42,7 +42,7 @@ import { projectInput as fixtureInput } from "../projectPlan"
 import {reflectionInput} from "../reflection"
 async function packageBinary(){
   if(app.isPackaged||!app.commandLine.hasSwitch("user-data-dir"))throw Error("not isolated")
-  app.trace.opened++
+  if(!app.trace)throw Error("fixture not ready")
   return "offline"
 }
 function attach(win,file,valid,textOwner,confirmLoop,daemon) {
@@ -50,12 +50,29 @@ function attach(win,file,valid,textOwner,confirmLoop,daemon) {
   const live=()=>active&&valid()
   const state={config:2,account:"ChatGPT 0001",model:"example",auth:"authorized",quota:"unknown",run:null}
   const {scenario,trace}=app
-  const expected=scenario.reflection?reflectionInput(scenario.goal):fixtureInput(scenario.goal)
+  const expected=scenario&&(scenario.reflection?reflectionInput(scenario.goal):fixtureInput(scenario.goal))
   const items=[]
-  let context
-  return {open:async scope=>{context=scope;trace.scopes.push(scope)},close:()=>{if(active)trace.closed++; active=false},live,
-    act:async()=>({auth_state:"authorized",configured:true,config_revision:2}),
+  // Composer reads the catalog on entry and on return. Track a work lease
+  // separately, from its first non-catalog request until the channel closes.
+  let context,working=false
+  const work=()=>{
+    if(!working){working=true;trace.scopes.push(context);trace.opened++}
+    if(!scenario||!context)throw "ERR_SCOPE_INVALID"
+  }
+  return {open:async scope=>{context=scope},close:()=>{if(active&&working)trace.closed++;active=false},live,
+    act:async action=>{
+      work()
+      if(action!=="status")throw "ERR_INVALID_REQUEST"
+      return {auth_state:"authorized",configured:true,config_revision:2}
+    },
     rpc:async(method,p={},permit)=>{
+      if(["plan.status","model.status","provider.list"].includes(method)){
+        trace.metadata.push({method,p:structuredClone(p)})
+        if(method==="plan.status")return {auth_state:state.auth,config_revision:state.config}
+        if(method==="model.status")return {configured:true,config_revision:state.config,selected:{display_name:"Fixture",slug:state.model}}
+        return {profiles:[]}
+      }
+      work()
       trace.calls.push({method,p:structuredClone(p)})
       if(method==="text.loop_run"){
         if(!scenario.steps||!live()||p.session!==context?.session||p.space!==context?.space)
@@ -180,7 +197,7 @@ async function session(scenario,test){
     await app.evaluate(({app,dialog,BrowserWindow},args)=>{
       const win=BrowserWindow.getAllWindows()[0]
       app.scenario=args.scenario
-      app.trace={scopes:[],grants:[],feedback:[],stopped:[],sent:[],calls:[],prompts:[],picks:0,opened:0,closed:0}
+      app.trace={metadata:[],scopes:[],grants:[],feedback:[],stopped:[],sent:[],calls:[],prompts:[],picks:0,opened:0,closed:0}
       dialog.showOpenDialog=async owner=>{
         if(owner!==win)throw Error("invalid picker")
         app.trace.picks++
@@ -211,6 +228,7 @@ async function session(scenario,test){
     await home.waitFor()
     await test({app,page,home,click,allow,trace,list})
     assert.deepEqual(errors,[])
+    for(const call of (await trace()).metadata)assert.deepEqual(call.p,{})
   }finally{
     for(const w of app.windows().reverse())if(!w.isClosed())await w.close().catch(()=>{})
     await app.close()
@@ -223,7 +241,7 @@ async function plan({app,page,home,click,trace,list,allow},scenario,checkCancel=
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
   await page.waitForFunction(()=>document.hasFocus())
   await click("选择模型")
-  await click("ChatGPT")
+  await page.locator(".model-list .model-row").filter({hasText:"Fixture"}).click()
   await click("发送")
   await click("ChatGPT 规划")
   await until(()=>app.evaluate(({BrowserWindow})=>{
@@ -293,14 +311,17 @@ async function plan({app,page,home,click,trace,list,allow},scenario,checkCancel=
   await allow("保存计划")
   await press("保存到当前项目")
   await page.locator(".project-plan").waitFor()
-  const {calls,sent,prompts}=await trace()
+  const {calls,sent,prompts,metadata}=await trace()
   const [{id}]=sent
   assert.deepEqual(sent,[{id,text:disclosed,expected_config_revision:2}])
+  const catalog=["plan.status","model.status","provider.list"].map(method=>({method,p:{}}))
+  assert.ok(metadata.length>=catalog.length)
+  for(let i=0;i<metadata.length;i+=catalog.length)assert.deepEqual(metadata.slice(i,i+catalog.length),catalog)
   const operations=calls.filter(c=>!["text.status","text.history","text.send"].includes(c.method))
   assert.deepEqual(operations,[{method:"text.review",p:{id,accept:true}},
     {method:"text.project_copy",p:{id}},{method:"text.project_copy",p:{id}}])
   assert.equal(calls.filter(c=>c.method==="text.send").length,checkCancel?2:1)
-  assert.deepEqual(prompts.map(p=>p.buttons[1]),scenario.space?["创建项目","保存计划"]:["保存计划"])
+  assert.deepEqual(prompts.map(p=>p.buttons[1]),["保存计划"])
   assert(prompts.at(-1).detail.includes(sha(scenario.answer)))
   const state=await list()
   const saved=state.plans.find(p=>p.goal===scenario.goal)
@@ -316,7 +337,7 @@ async function deliver({app,page,allow,click,list,trace},ref,expected,decision,l
   await allow(loop?"允许本次执行":"仅执行这一次")
   await click(loop?"授权并开始":"预览并执行")
   const result=page.locator(".project-detail")
-  const pending=result.getByText("待验收",{exact:true}).first()
+  const pending=result.getByText("待确认",{exact:true}).first()
   await pending.waitFor()
   const before=await list()
   const task=before.tasks.find(t=>t.id===ref.id)
@@ -331,9 +352,9 @@ async function deliver({app,page,allow,click,list,trace},ref,expected,decision,l
   assert(detail.output.includes(expected))
   if(!loop)assert.equal(detail.sources.length,saved.action==="report"?1:0)
   await allow(decision)
-  await click(decision)
   const accepted=decision==="验收通过"
-  await result.getByText(accepted?"已验收":"未采用",{exact:true}).first().waitFor()
+  await click(accepted?"满意，收下结果":"不满意")
+  await result.getByText(accepted?"已完成":"未采用",{exact:true}).first().waitFor()
   const receipt=await list()
   const prompts=(await trace()).prompts
   const replay=await page.evaluate(ref=>window.harness.projects.runPlan(ref,[]),ref)
@@ -427,7 +448,7 @@ try{
   })
   await session(null,async ctx=>{
     const {click,page,trace,list}=ctx
-    await click("任务中心")
+    await click("任务记录")
     await page.locator("button.project-plan-row").filter({hasText:"进展报告"}).click()
     await click("选择文件")
     await deliver(ctx,ref,contents,"验收通过")
@@ -587,7 +608,6 @@ try{
     const {click,page,allow,list}=ctx
     await click("添加项目")
     await page.getByLabel("项目名称",{exact:true}).fill("独立规划")
-    await allow("创建项目")
     await click("创建项目")
     await page.getByLabel("项目名称",{exact:true}).waitFor({state:"hidden"})
     const created=await list()
@@ -621,8 +641,8 @@ try{
     await click("发送")
     await page.locator(".project-detail .project-outcome.pending").waitFor()
     await allow("验收通过")
-    await click("验收通过")
-    await click("提炼技能")
+    await click("满意，收下结果")
+    await click("存为常用模板")
     const sheet=page.getByRole("dialog",{name:"记忆与技能"})
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
     await page.waitForFunction(()=>document.hasFocus())
@@ -673,7 +693,7 @@ try{
     await sheet.getByRole("button",{name:"查看技能核对项"}).click()
     await sheet.getByLabel("统一单位和统计口径").check()
     await allow("确认发布")
-    await sheet.getByRole("button",{name:"提炼技能",exact:true}).click()
+    await sheet.getByRole("button",{name:"保存为模板",exact:true}).click()
     await sheet.getByText(/技能已发布/).waitFor()
     const summary=(await trace()).prompts.at(-1).detail
     assert(summary.includes("统计口径")&&!summary.includes("为关键结论")&&!summary.includes("核对本机资料")&&!summary.includes("先核对金额"))

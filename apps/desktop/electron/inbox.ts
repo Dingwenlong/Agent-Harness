@@ -303,7 +303,7 @@ export function registerInbox(win: BrowserWindow, handle: Handle, send: Send) {
     try {
       const answer = await dialog.showMessageBox(win, {
         type: "question",
-        message: entry.previous ? "核对并更新资料版本？" : "将文件复制到本机资料空间？",
+        message: entry.previous ? "核对并更新资料版本？" : "将文件复制到本机资料库？",
         // Show the full source in the trusted native prompt so two folders
         // with the same display name are still unambiguous at consent time.
         detail: child(s.path, item.name) +
