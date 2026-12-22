@@ -175,6 +175,7 @@ python -B docs/v2/phase-1/check_provider_auth.py
 | 接口与存储 | [Phase 1 契约](docs/v2/phase-1/README.md) · [Port 与 DTO](docs/v2/phase-1/ports.md) · [Rust 签名](docs/v2/phase-1/contracts.rs) · [事务契约](docs/v2/phase-1/storage.md) · [SQLite DDL](docs/v2/phase-1/schema.sql) |
 | 工程隔离 | [v2.8 蓝图](docs/archive/v2/architecture-v2.8.md) · [执行契约](docs/v2/phase-2/project-execution.md) · [安全评审](docs/v2/phase-2/security-review.md) · [验收 E01–E33](docs/v2/phase-2/acceptance.md) · [封存决议](docs/v2/phase-2/BASELINE.md) |
 | V0.2 开发版 | [范围与实施计划](docs/v0.2/README.md) · [控制台和扩展架构](docs/v0.2/architecture-v0.2.md) · [单项目只读控制台与验收](docs/v0.2/alpha.1.md) |
+| V0.2.1 Bot 设计 | [长期委托与实施计划](docs/v0.2.1/README.md) · [AD34–AD36](docs/v0.2.1/architecture-v0.2.1.md) · [我的 Bot 离线原型](docs/ui/v0.2.1/README.md) · [验收场景](docs/v0.2.1/acceptance.md) |
 | 界面设计 | [分页设计说明](docs/ui/v0.1/README.md) · [离线交互目录](docs/ui/v0.1/index.html) · [个人空间](docs/ui/v0.1/pages/personal-space.md) · [图标与初稿](docs/ui/README.md) |
 
 <details>

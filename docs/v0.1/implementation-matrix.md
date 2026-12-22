@@ -2,6 +2,8 @@
 
 **V0.1 Beta 统一运行时**　[现行总稿](architecture-v0.1.md) · [当前架构](architecture-current.md) · [决策记录](architecture-decisions.md) · [v2.8 封存决议](../v2/phase-2/BASELINE.md)
 
+**后续设计**　[V0.2.1 的 Bot 验收场景](../v0.2.1/acceptance.md)单独追踪，暂不计入本矩阵的实测能力。离线原型只用于交互走查。
+
 新任务遵循 [AD30](architecture-decisions.md#ad30-统一任务架构) 和 [AD31](architecture-decisions.md#ad31-统一运行时与学习边界)。[G0 六项离线契约](../v2/phase-2/g0-verification.md)和[本机验证](../v2/phase-2/local-verification.md)保留原范围。G1 暂缓，工程执行和原目录写回关闭。旧预览的运行方式见[历史归档](../archive/README.md)。
 
 [共用约束](#共用约束与后续能力) · [基础能力与模型](#1-基础能力与模型) · [工作空间和双模式](#2-工作空间和双模式) · [知识与插件](#3-知识与插件) · [工程执行与写回](#4-工程执行与写回) · [统一任务六阶段](#并行设计与验收边界) · [更新方式](#5-如何更新一项能力)

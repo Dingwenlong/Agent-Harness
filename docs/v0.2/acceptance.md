@@ -1,4 +1,6 @@
-# Centaurus 3.0 · Agent 控制台、会话与小工具验收
+# Centaurus V0.2 · Agent 控制台、会话与小工具验收
+
+长期职责、例行任务和 Bot Designer 使用[V0.2.1 独立验收表](../v0.2.1/acceptance.md)。本版的角色协作验收不能替代后续的项目绑定与撤权测试。
 
 [实施顺序与验收边界](README.md) · [控制台交互原型](../ui/v0.2/agent-console.html) · [浅色预览](../ui/v0.2/console.png) · [深色用量视图](../ui/v0.2/console-dark.png) · [架构总稿](architecture-v0.2.md) · [控制契约](agent-console-contract.md) · [小工具契约](mini-tools-contract.md)
 
