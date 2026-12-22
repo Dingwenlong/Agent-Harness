@@ -1527,6 +1527,10 @@ fn expired_approvals_renew_without_creating_attempts_or_turns() {
         tx.commit().unwrap();
         let expired = db.detail(&d.space, &d.id).unwrap();
         assert_eq!(expired["state"], "waiting_approval");
+        assert_eq!(
+            db.console_snapshot(&d.space, console::all(), None).unwrap()["rows"][0]["stage"],
+            "approval"
+        );
         row = db.control(control(&expired, "renew", 600 + n)).unwrap();
         assert_eq!(
             db.control(control(&expired, "renew", 600 + n)).unwrap(),
@@ -1563,6 +1567,10 @@ fn lifecycle_racing_keys_pauses_and_unknown_results() {
     assert!(peer.submit(&swapped, &seal).is_err());
     let held = db.control(control(&queued, "pause", 1)).unwrap();
     assert_eq!(peer.control(control(&queued, "advance", 2)), Err(STALE));
+    assert_eq!(
+        db.console_snapshot(&d.space, console::all(), None).unwrap()["rows"][0]["stage"],
+        "editing"
+    );
     assert_eq!(peer.control(control(&queued, "stop", 1)), Err(CONFLICT));
     let (_, other) = enqueue(&mut peer, 2);
     let stopped = peer.control(control(&other, "stop", 30)).unwrap();
@@ -1638,6 +1646,10 @@ fn lifecycle_model_hold_and_crash_preserve_call() {
     let task = db.detail(&home, id).unwrap();
     assert_eq!(task["state"], "needs_review");
     assert_eq!(task["paused"], 1);
+    assert_eq!(
+        db.console_snapshot(&home, console::all(), None).unwrap()["rows"][0]["stage"],
+        "reconcile"
+    );
     assert_eq!(task["steps"].as_array().unwrap().len(), 1);
     assert!(db.loop_source(&home, id).is_err());
     assert!(db.mark_loop(&home, id, "completed", Some(1)).is_err());
@@ -1762,5 +1774,6 @@ fn lifecycle_child_rollup_without_file() {
     assert_eq!(db.files().unwrap(), json!([]));
 }
 
+mod console_tests;
 mod knowledge;
 mod scoped_plans;

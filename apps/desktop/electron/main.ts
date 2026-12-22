@@ -155,7 +155,7 @@ async function open() {
       syncWorkAppearance(appearance)
     })
   }
-  const projects=registerProjectTasks(win, handle, daemon.tasks, send)
+  const projects=registerProjectTasks(win, handle, daemon.tasks, send, daemon.closed)
   if(app.isPackaged && process.platform==="win32"){
     // Only the already-confirmed project loop can outlive this process. The
     // ordinary document lease is revoked on both exits, including background.

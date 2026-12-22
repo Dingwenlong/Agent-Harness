@@ -31,9 +31,12 @@ export function startDaemon(){
   const requests=new Map<string,Request>()
   let personal:Listener|undefined
   let stopped=false
+  let disconnected!:()=>void
+  const closed=new Promise<void>(resolve=>{disconnected=resolve})
   function shutdown(){
     if(stopped)return
     stopped=true
+    disconnected()
     negotiated(false)
     clearTimeout(timeout)
     initial.length=0
@@ -142,6 +145,6 @@ export function startDaemon(){
       },
     }
   }
-  return {tasks:bind("tasks"),studio:bind("studio"),lease,reattached}
+  return {tasks:bind("tasks"),studio:bind("studio"),lease,reattached,closed}
 }
 export type DesktopDaemon=ReturnType<typeof startDaemon>

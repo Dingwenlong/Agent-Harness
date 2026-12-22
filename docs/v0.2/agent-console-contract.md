@@ -2,7 +2,7 @@
 
 [实施顺序与验收边界](README.md) · [架构总稿](architecture-v0.2.md) · [小工具契约](mini-tools-contract.md) · [演示与验收](acceptance.md) · [原执行协议](../v2/phase-1/execution.md) · [任务验收](../v2/phase-1/task.md)
 
-本文定义 V0.2 的候选逻辑结构。代码块用于评审，不代表已注册的 IPC、Rust 类型或数据库字段。现行接口不增加隐式参数和默认许可。
+本文定义 V0.2 的候选逻辑结构。已实现的 C1a 只读范围与实测见 [alpha.1](alpha.1.md)，能力名为 `agent_console_read_v1`。下文代码块用于评审，不代表已注册的 IPC、Rust 类型或数据库字段。现行接口不增加隐式参数和默认许可。
 
 ## 1　归属与读模型
 

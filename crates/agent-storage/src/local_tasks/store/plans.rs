@@ -214,6 +214,18 @@ pub(super) fn list(db: &Connection, owner: &str, space: &str) -> Result<Vec<Valu
         .collect())
 }
 
+pub(super) fn run_references(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+) -> Result<std::collections::HashSet<(String, String, String)>> {
+    Ok(load(db, owner, space, None)?
+        .into_iter()
+        .filter(|p| p.submitted.is_some())
+        .map(|p| (p.id, p.session, p.reference))
+        .collect())
+}
+
 pub(super) fn matches(
     db: &Connection,
     owner: &str,

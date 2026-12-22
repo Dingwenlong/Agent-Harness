@@ -15,6 +15,18 @@ const api: Desktop = {
   },
   hasStudio: () => ipcRenderer.invoke("has-studio"),
   projects: {
+    console:{
+      available:()=>ipcRenderer.invoke("project-console-available"),
+      snapshot:input=>ipcRenderer.invoke("project-console-snapshot",input),
+      detail:target=>ipcRenderer.invoke("project-console-detail",target),
+      openTask:target=>ipcRenderer.invoke("project-console-open",target),
+      close:()=>ipcRenderer.invoke("project-console-close"),
+      onDisconnect:notify=>{
+        const listener=()=>notify()
+        ipcRenderer.on("project-console-disconnected",listener)
+        return ()=>{ipcRenderer.off("project-console-disconnected",listener)}
+      },
+    },
     personalMemory:input=>ipcRenderer.invoke("project-personal-memory",input),
     learning:input=>ipcRenderer.invoke("project-learning",input),
     profile: input=>ipcRenderer.invoke("project-profile",input),

@@ -278,7 +278,33 @@ fn t21_withdrawal_between_delivery_and_review_prevents_new_contributions() {
     let next = queue(&mut db, reuse(28, &report, "revise"));
     let next = advance(&mut db, &next).unwrap();
     let mut other = path.open();
+    let space = project_id(OWNER);
+    let page = db.console_snapshot(&space, console::all(), None).unwrap();
+    let id = field(&next, "id").unwrap();
+    let evidence = db
+        .console_detail(
+            &space,
+            console::all(),
+            console::first(&page),
+            field(&task, "id").unwrap(),
+        )
+        .unwrap();
+    assert_eq!(evidence["evidence"].as_array().unwrap().len(), 2);
+    assert!(!evidence.to_string().contains("fn old"));
     command(&mut other, &task["artifacts"][0], "withdraw").unwrap();
+    assert_eq!(
+        db.console_detail(&space, console::all(), console::first(&page), id),
+        Err("ERR_CONSOLE_STALE")
+    );
+    let current = db.console_snapshot(&space, console::all(), None).unwrap();
+    let child = current["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id)
+        .unwrap();
+    assert_eq!(child["revision"], next["revision"]);
+    assert_eq!(child["stage"], "invalidated");
     assert_eq!(review(&mut db, &next, true), Err(DENIED));
     assert_eq!(count(&db, "active_artifact_evidence"), 0);
     assert_eq!(

@@ -404,7 +404,14 @@ fn three_views_share_one_decision_and_do_not_recreate_removed_references() {
     }
     assert_eq!(before, db.transition(status.clone()).unwrap());
     // Both connections use one revision. Only one side can record the decision.
+    let page = db.console_snapshot(&space(), console::all(), None).unwrap();
+    assert_eq!(page["counts"]["all"], 1);
+    assert_eq!(page["rows"][0]["id"], d.id);
     let approved = review(&mut peer, &task, true).unwrap();
+    assert_eq!(
+        db.console_detail(&space(), console::all(), console::first(&page), &d.id),
+        Err("ERR_CONSOLE_STALE")
+    );
     assert_eq!(review(&mut db, &task, false), Err(STALE));
     let accepted = db.transition(status.clone()).unwrap();
     for board in 1..=3 {
@@ -731,7 +738,21 @@ fn accepted_handoff_in_both_directions_tracks_live_permission_of_each_version() 
     );
     // Revoking the original source hides direct and indirect references. The
     // unrelated first producer remains readable. No descendant is dispatched.
+    let before = db.console_snapshot(&space(), console::all(), None).unwrap();
+    assert_eq!(before["counts"]["all"], 4);
     studio.execute("DELETE FROM assets WHERE id=1", []).unwrap();
+    assert_eq!(
+        db.console_detail(
+            &space(),
+            console::all(),
+            console::first(&before),
+            &direct.id
+        ),
+        Err("ERR_CONSOLE_STALE")
+    );
+    let after = db.console_snapshot(&space(), console::all(), None).unwrap();
+    assert_eq!(after["counts"]["all"], 1);
+    assert_eq!(after["rows"][0]["id"], home.id);
     drop(db);
     let mut db = profile.open();
     assert!(db.detail(&space(), &canvas.id).is_err());

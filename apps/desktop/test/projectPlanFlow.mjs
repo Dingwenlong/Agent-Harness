@@ -518,6 +518,18 @@ try{
     const state=await progress(page,stopped)
     assert.equal(state.stage,"planning")
     assert.deepEqual(state.facts,[{action:"inspect",count:2,extra:1}])
+    await click("查看 Agent 控制台")
+    const consolePage=page.locator(".agent-console")
+    const active=consolePage.locator(".ac-row").filter({hasText:interrupted.goal})
+    await active.getByText("等待模型回执",{exact:true}).waitFor()
+    await active.click()
+    await consolePage.getByText("2 / 6",{exact:true}).waitFor()
+    assert.equal(await consolePage.locator(".ac-detail li").count(),3)
+    assert(!((await consolePage.innerText()).includes(contents)))
+    await click("关闭执行详情")
+    await click("返回执行")
+    assert.deepEqual(await progress(page,stopped),state)
+    assert.equal((await trace()).feedback.length,2)
     // The initial run has the same explicit controls as a reattached job.
     // An edit must never take ownership of a manual pause.
     await click("暂停执行")

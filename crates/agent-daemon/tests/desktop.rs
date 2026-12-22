@@ -15,6 +15,9 @@ use std::{
 const OWNER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OPEN: &str = "task_space_v1";
 
+#[path = "desktop/console_load.rs"]
+mod console_load;
+
 struct Profile(PathBuf);
 
 impl Profile {
@@ -126,7 +129,7 @@ impl Desktop {
     fn bind(&mut self, create: bool) -> Value {
         assert_eq!(
             self.task(json!({"op":OPEN,"owner":OWNER,"create":create})),
-            json!({"ok":{"capability":OPEN}})
+            json!({"ok":{"capability":OPEN,"capabilities":["agent_console_read_v1"]}})
         );
         let list = self.task(json!({"op":"space.list"}));
         assert_eq!(list["ok"]["home"].as_str().unwrap().len(), 32);
@@ -151,6 +154,14 @@ fn exclusive_profile_and_owner_binding_survive_spaces_and_restart() {
     let profile = Profile::new();
     let mut first = Desktop::start(&profile);
     let initial = first.bind(true);
+    for request in [
+        json!({"op":"console.snapshot","space":initial["home"],"owner":OWNER,"filter":{"mode":"all","group":"all","query":""}}),
+        json!({"op":"console.snapshot","space":initial["home"],"filter":{"mode":"all","group":"all","query":"","authorize":true}}),
+        json!({"op":"console.snapshot","space":initial["home"],"filter":{"mode":"all","group":"hidden","query":""}}),
+        json!({"op":"console.detail","space":initial["home"],"id":OWNER,"action":"advance"}),
+    ] {
+        assert_eq!(first.task(request), json!({"error":"ERR_INVALID_REQUEST"}));
+    }
     assert!(!profile.0.join("content").exists());
     assert!(!profile.0.join("studio.sqlite3").exists());
     let second = profile.command().stdin(Stdio::null()).output().unwrap();
@@ -238,6 +249,21 @@ fn crash_mid_request_never_replays_or_completes_the_unsettled_call() {
     );
     assert_eq!(app.task(mark("request", 2))["ok"], true);
     let before = profile.journal(id);
+    let filter = json!({"group":"all","mode":"all","query":""});
+    let snapshot = json!({"op":"console.snapshot","space":space,"filter":filter});
+    let page = app.task(snapshot.clone())["ok"].clone();
+    assert_eq!(page["rows"][0]["stage"], "receipt", "{page}");
+    assert_eq!(
+        app.task(json!({"op":"space.list"}))["ok"]["tasks"][0]["state"],
+        "running"
+    );
+    let read = json!({"op":"console.detail","space":space,"filter":filter,"id":id,
+        "cursor":{"snapshot":page["snapshot"],"offset":0}});
+    let status = app.task(read.clone());
+    assert_eq!(status["ok"]["usage"]["requests"], 2, "{status}");
+    assert_eq!(status["ok"]["usage"]["actions"], 1);
+    assert_eq!(status["ok"]["steps"][2]["state"], "dispatched");
+    assert_eq!(profile.journal(id), before);
     assert_eq!(before.len(), 2);
     assert_eq!((before[0].0, before[0].2.as_str()), (1, "completed"));
     assert_eq!((before[1].0, before[1].2.as_str()), (2, "dispatched"));
@@ -247,6 +273,11 @@ fn crash_mid_request_never_replays_or_completes_the_unsettled_call() {
 
     let mut restarted = Desktop::start(&profile);
     let list = restarted.bind(false);
+    assert_eq!(
+        restarted.task(snapshot)["ok"]["rows"][0]["stage"],
+        "reconcile"
+    );
+    assert_eq!(restarted.task(read)["error"], "ERR_CONSOLE_STALE");
     assert_eq!(list["tasks"].as_array().unwrap().len(), 1);
     assert_eq!(list["tasks"][0]["id"], id);
     assert_eq!(list["plans"][0]["blocked"], true);

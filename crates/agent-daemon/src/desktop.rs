@@ -123,7 +123,9 @@ impl Tasks {
                 owner,
                 create: false,
             } if self.owner()? == owner => {
-                Ok(json!({"capability":"task_space_v1","active":self.background()}))
+                let mut hello = local_tasks::capabilities();
+                hello["active"] = json!(self.background());
+                Ok(hello)
             }
             _ => Err("ERR_SCOPE_INVALID"),
         }

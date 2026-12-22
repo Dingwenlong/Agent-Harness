@@ -1,0 +1,134 @@
+import {randomBytes} from "node:crypto"
+import type {ConsoleDetail,ConsoleError,ConsoleFilter,ConsolePage,ConsoleQuery,ConsoleResult,ConsoleRow,ConsoleTarget} from "../agentConsole"
+import type {TaskDetail,TaskRef} from "../projectTasks"
+
+type Send=<T>(request:unknown)=>Promise<T>
+type NativePage=Pick<ConsolePage,"counts"|"offset"|"at"|"snapshot">&{
+  rows:(Omit<ConsoleRow,"ref">&{id:string})[];more:boolean
+}
+type Binding={
+  space:string;filter:ConsoleFilter;snapshot:string;seal:string;offset:number;expires:number
+  tasks:Map<string,string>;pages:Map<string,number>
+}
+const key=()=>randomBytes(16).toString("hex")
+const valid=(s:unknown)=>typeof s==="string"&&/^[a-f0-9]{32}$/.test(s)
+const exact=(obj:unknown,fields:string[])=>!!obj&&typeof obj==="object"&&!Array.isArray(obj)&&
+  Object.keys(obj).length===fields.length&&fields.every(f=>Object.hasOwn(obj,f))
+function check(condition:unknown,code="ERR_SCOPE_INVALID"):asserts condition {
+  if(!condition)throw Error(code)
+}
+// An added daemon field must never silently expand the renderer's projection.
+function fields<T extends object,K extends keyof T>(value:T,...names:K[]):Pick<T,K>{
+  return Object.fromEntries(names.filter(k=>Object.hasOwn(value,k)).map(k=>[k,value[k]])) as Pick<T,K>
+}
+function validate(input:ConsoleQuery){
+  check(exact(input,["space","filter","cursor"])&&valid(input.space)&&(input.cursor===null||valid(input.cursor)))
+  const f=input.filter
+  check(exact(f,["mode","group","query"])&&["all","work","coding"].includes(f.mode)&&
+    ["all","active","attention","acceptance","ended"].includes(f.group)&&typeof f.query==="string"&&
+    [...f.query].length<=48&&!/[\p{Cc}\p{Cf}]/u.test(f.query))
+}
+
+export function supportsConsole(capabilities:unknown){
+  return Array.isArray(capabilities)&&capabilities.includes("agent_console_read_v1")
+}
+
+// One instance per bound window and daemon. Keep only the current page of
+// short-lived references. Native keys and cursors stay in the main process.
+export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDetail>){
+  let page:Binding|undefined
+  let generation=0
+  function close(){generation++;page=undefined}
+  function current(){
+    check(page&&performance.now()<page.expires,"ERR_CONSOLE_STALE")
+    return page
+  }
+  async function read<T>(fn:(assertCurrent:()=>void)=>Promise<T>):Promise<ConsoleResult<T>>{
+    const request=++generation
+    let timer:ReturnType<typeof setTimeout>|undefined
+    const assertCurrent=()=>check(request===generation,"ERR_CONSOLE_STALE")
+    try{
+      // Timing out observation never closes the shared pipe or repeats the operation.
+      const ok=await Promise.race([fn(assertCurrent),new Promise<never>((_,reject)=>{
+        timer=setTimeout(()=>reject(Error("ERR_CONSOLE_TIMEOUT")),8000)
+      })])
+      assertCurrent()
+      return {ok}
+    }catch(e){
+      if(request===generation)close()
+      const code=e instanceof Error?e.message:""
+      const error:ConsoleError=code==="ERR_CONSOLE_STALE"?"changed":code==="ERR_CONSOLE_TIMEOUT"?"timeout":
+        code==="ERR_SCOPE_INVALID"||code==="ERR_INVALID_REQUEST"?"denied":"unavailable"
+      return {error}
+    }finally{clearTimeout(timer)}
+  }
+  function snapshot(input:ConsoleQuery){
+    return read<ConsolePage>(async assertCurrent=>{
+      validate(input)
+      const {space,filter,cursor}=input
+      let after=null
+      if(cursor!==null){
+        const prev=current()
+        const offset=prev.pages.get(cursor)
+        check(prev.space===space&&prev.filter.group===filter.group&&prev.filter.mode===filter.mode&&
+          prev.filter.query===filter.query&&offset!==undefined)
+        after={snapshot:prev.seal,offset}
+      }
+      page=undefined
+      const data=await send<NativePage>({op:"console.snapshot",space,filter,cursor:after})
+      assertCurrent()
+      check(/^[a-f0-9]{64}$/.test(data.snapshot)&&data.rows.length<=50&&data.offset===(after?.offset??0))
+      const tasks=new Map<string,string>(),pages=new Map<string,number>()
+      const rows=data.rows.map(row=>{
+        const {id,latest}=row
+        check(valid(id))
+        const ref=key()
+        tasks.set(ref,id)
+        return {...fields(row,"title","created","mode","revision","attempt","state","outcome",
+          "stage","group","invalidated","withdrawn","failure","done","total"),
+          latest:latest?fields(latest,"name","state","ordinal"):null,ref}
+      })
+      const link=(offset:number)=>{const cursor=key();pages.set(cursor,offset);return cursor}
+      const {offset,at}=data
+      const counts=fields(data.counts,"all","attention","active","ended","acceptance")
+      const snapshot=key()
+      page={space,filter,snapshot,seal:data.snapshot,offset,expires:performance.now()+120000,tasks,pages}
+      return {snapshot,at,counts,offset,rows,next:data.more?link(offset+50):null,previous:offset?link(offset-50):null}
+    })
+  }
+  function resolve(input:ConsoleTarget){
+    check(exact(input,["snapshot","ref"])&&valid(input.snapshot)&&valid(input.ref))
+    const binding=current()
+    const id=binding.tasks.get(input.ref)
+    check(id&&binding.snapshot===input.snapshot)
+    const {space,filter,offset,seal}=binding
+    return {id,space,filter,cursor:{snapshot:seal,offset}}
+  }
+  function detail(input:ConsoleTarget){
+    return read<ConsoleDetail>(async assertCurrent=>{
+      const value=await send<ConsoleDetail>({op:"console.detail",...resolve(input)})
+      assertCurrent()
+      current()
+      return {
+        decision:value.decision,policy:value.policy,
+        usage:fields(value.usage,"attempts","limit","reserved","modelLimit","requests","actions"),
+        steps:value.steps.map(s=>fields(s,"ordinal","name","state","dependency","model","version","verifiedOutput")),
+        evidence:value.evidence.map(e=>fields(e,"kind","version","attempt","digest","usable","complete")),
+      }
+    })
+  }
+  // Navigation uses the existing task reader. Revalidate the complete snapshot
+  // before handing the original detail to the task-records view.
+  function openTask(input:ConsoleTarget){
+    return read(async assertCurrent=>{
+      const target=resolve(input)
+      const task=await original({space:target.space,id:target.id})
+      assertCurrent()
+      await send({op:"console.detail",...target})
+      assertCurrent()
+      current()
+      return task
+    })
+  }
+  return {snapshot,detail,openTask,close}
+}

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react"
 import {
   ChevronRight,
-  SquarePen, ListChecks, FolderOpen, Blocks,
+  SquarePen, ListChecks, FolderOpen, Blocks, Activity,
   PanelsTopLeft, UserRound, Settings,
   CodeXml, FileText, Plus, X,
 } from "lucide-react"
@@ -16,7 +16,7 @@ import mark from "./centaurus.svg"
 import "./centaurus.css"
 
 export const labels = {
-  home: "新对话", tasks: "任务记录", library: "资料库",
+  home: "新对话", tasks: "任务记录", console: "Agent 控制台", library: "资料库",
   knowledge: "知识笔记", learning: "会话记忆与技能", board: "无限画布", apps: "扩展中心", inbox: "本地资料收件箱",
   detail: "任务详情", settings: "设置", profile: "个人空间",
 }
@@ -80,21 +80,26 @@ type RailProps = Navigation & {
   view: Page; board?: Board; detail?: string; busy: boolean
   pending: number; candidates: number; create: () => void
   sessions?: React.ReactNode
+  observe?:()=>void
   switchBoard: (id: number) => void
 }
-export function Rail({ rows, boards, view, board, pending, detail, busy, candidates, go, open, create, switchBoard, sessions }: RailProps) {
+export function Rail({ rows, boards, view, board, pending, detail, busy, candidates, go, open, create, switchBoard, sessions, observe }: RailProps) {
   return <>
     <div className="menu">
       <button onClick={() => go("home")} className={view === "home" ? "active" : ""} aria-label="新对话" aria-keyshortcuts="Alt+N" title="开始新对话 (Alt + N)">
         <SquarePen/>新对话
       </button>
       {(["tasks", "library", "apps"] as const).map(k => (
-        <button key={k} aria-label={labels[k]} title={{tasks:"查看任务记录与进度",library:"文件、成果与知识笔记",apps:"插件、Skill 与迷你应用"}[k]} className={view===k||(view==="knowledge"&&k==="library")?"active":""} onClick={() => go(k)}>
+        <React.Fragment key={k}>
+        <button aria-label={labels[k]} title={{tasks:"查看历史与验收成果",library:"文件、成果与知识笔记",apps:"插件、Skill 与迷你应用"}[k]} className={view===k||(view==="knowledge"&&k==="library")?"active":""} onClick={() => go(k)}>
           {React.createElement({tasks:ListChecks, library:FolderOpen, apps:Blocks}[k])}
           {labels[k]}
           {k === "library" && !!candidates && <em>{candidates}</em>}
           {k === "tasks" && !!pending && <em>{pending}</em>}
         </button>
+        {k==="tasks"&&observe&&<button aria-label={labels.console} title="查看当前项目的进度和阻塞原因"
+          className={view==="console"?"active":""} onClick={observe}><Activity/>{labels.console}</button>}
+        </React.Fragment>
       ))}
     </div>
     <div className="boards">

@@ -18,6 +18,7 @@ import {isActive} from "./writing"
 import {SettingsPage} from "./settings"
 import {useAppearance} from "./appearancePanel"
 import {PlanEvidence,ProjectPlanView} from "./projectPlanView"
+import {AgentConsole} from "./agentConsole"
 import {History,SessionRail,TaskResultCard,useProjectSessions} from "./projectSessions"
 import {Attempts,TaskActions,TaskGoal} from "./taskLifecycle"
 import {useListPage} from "./ListPage"
@@ -155,7 +156,13 @@ export function ProjectDesk({studio}:Props){
   const [snapshot,setSnapshot]=useState<Snapshot>()
   const [active,choose]=useState("")
   const [canvas,selectCanvas]=useState<number>()
-  const [page,navigate]=useState<"home"|"tasks"|"detail"|"plan"|"library"|"learning"|"profile">("home")
+  const [page,navigate]=useState<"home"|"tasks"|"console"|"detail"|"plan"|"library"|"learning"|"profile">("home")
+  const [canObserve,setCanObserve]=useState(false)
+  useEffect(()=>{
+    let live=true
+    void api.console?.available().then(allowed=>{if(live)setCanObserve(allowed)}).catch(()=>{})
+    return ()=>{live=false}
+  },[])
   const [planId,viewPlan]=useState("")
   const [settings,configure]=useState<"main"|"personal"|"models">()
   const [models,setModels]=useState<ConfiguredModels>({custom:[]})
@@ -294,7 +301,7 @@ export function ProjectDesk({studio}:Props){
   const running=tasks.some(t=>t.managed&&t.state==="running"&&!t.paused)
   const watch=page==="detail"&&detail?.managed&&detail.state==="running"&&!detail.paused?detail:undefined
   useEffect(()=>{
-    if(entry||busy||(!watch&&!running))return
+    if(entry||page==="console"||busy||(!watch&&!running))return
     let current=true
     let timer:ReturnType<typeof setTimeout>
     async function poll(){
@@ -320,7 +327,7 @@ export function ProjectDesk({studio}:Props){
     }
     timer=setTimeout(poll,300)
     return ()=>{current=false;clearTimeout(timer)}
-  },[entry,busy,running,watch?.space,watch?.id,watch?.revision])
+  },[entry,page,busy,running,watch?.space,watch?.id,watch?.revision])
   function refreshModels(){
     // Opening the menu only reads local status. A catalog request is explicit.
     if(modelRead.current)return modelRead.current
@@ -721,7 +728,7 @@ export function ProjectDesk({studio}:Props){
   const pending=projectPending+(entry&&studioShell?.ready?studioShell.pending:rows.filter(t=>t.pending).length)
   const spaces=data?.spaces??[]
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
-  const pageTitle=settings?"设置":page==="profile"?"个人空间":page==="library"?"资料库":page==="learning"?"会话记忆与技能":page==="home"?(draft.sent?"任务对话":"新对话"):page==="tasks"?"任务记录":page==="plan"?"已保存的计划":"任务详情"
+  const pageTitle=settings?"设置":page==="console"?"Agent 控制台":page==="profile"?"个人空间":page==="library"?"资料库":page==="learning"?"会话记忆与技能":page==="home"?(draft.sent?"任务对话":"新对话"):page==="tasks"?"任务记录":page==="plan"?"已保存的计划":"任务详情"
   const action=route(draft,canvas)
   const composer=draft.invalidated?<div className="ct-ref-warning" role="alert">
     <b>草稿中的成果引用已失效</b>
@@ -825,7 +832,7 @@ export function ProjectDesk({studio}:Props){
     })
   }
   const frameBlocked=entry?(!studioReady||studioShell!.modalOpen||studioShell!.busy||busy||modal):(busy||modal)
-  const railView:Page=entry?(studioShell?.view??entry.page):(settings?"settings":page==="profile"||page==="library"||page==="learning"?page:page==="home"?(draft.sent?"detail":"home"):"tasks")
+  const railView:Page=entry?(studioShell?.view??entry.page):(settings?"settings":page==="profile"||page==="library"||page==="learning"||page==="console"?page:page==="home"?(draft.sent?"detail":"home"):"tasks")
   const railCandidates=studioReady?studioShell!.candidates:((snapshot?.atoms.filter(a=>a.state==="candidate"&&snapshot.boards.some(b=>b.id===a.board&&(b.space??data?.home)===id)).length??0)+availableKnowledge.filter(a=>a.state==="candidate"&&a.fresh).length)
   return <DesktopFrame
     inbox={studioReady?studioShell!.inbox:[]}
@@ -867,6 +874,10 @@ export function ProjectDesk({studio}:Props){
           }}
           canDeleteBoard={canDeleteBoard}
           deleteBoard={handleDeleteBoard}/>}
+          observe={canObserve&&project?()=>void run(async()=>{
+            await prepareStudioExit(false)
+            inspect(undefined);focusSource(undefined);go("console")
+          }):undefined}
           view={railView} rows={studioReady?studioShell!.rows:rows} boards={studioReady?studioShell!.boards:boards}
           board={studioReady?studioShell!.board:board} detail={studioReady?studioShell!.detail:undefined}
           busy={entry?(!studioReady||studioShell!.busy||busy):busy} pending={pending} candidates={railCandidates}
@@ -936,6 +947,13 @@ export function ProjectDesk({studio}:Props){
               legacy={b=>enter({page:"knowledge",space:id,board:b})}
               openBoard={(bId,briefAsset)=>enter({page:"board",board:bId,space:id,briefAsset})}
               open={ref=>void run(async()=>delivered(await api.detail(ref)))} reuse={reuse} changed={refresh}/>}
+            {page==="console"&&canObserve&&<AgentConsole key={id} project={project} projects={spaces}
+              switchProject={space=>void run(async()=>{
+                if(!spaces.some(p=>p.id===space))throw Error("项目已变化，请重新选择。")
+                await sessions.start(space)
+                choose(space);selectCanvas(undefined);setCustomChoice(undefined)
+              })}
+              open={task=>{delivered(task);void refresh().catch(()=>fail("任务记录暂时无法更新。"))}}/>}
             {page==="tasks"&&<section className="ct-start"><div className="project-tasks unified-center">
               <h1>任务记录</h1>
               <div className="filters">
@@ -974,6 +992,7 @@ export function ProjectDesk({studio}:Props){
             {page==="learning"&&learningPage?.session===thread.id&&learningPage.space===id&&<LearningPage key={learningPage.space+":"+learningPage.session+":"+learningPage.tab}
               scope={learningPage} back={()=>go("home")} onBusy={wait}/>}
             {page==="plan"&&currentPlan&&<ProjectPlanView key={currentPlan.id} plan={currentPlan} project={projectName(currentPlan.space)} busy={busy}
+              observe={canObserve?close=><AgentConsole project={project} projects={[project]} close={close}/>:undefined}
               back={()=>go("tasks")} run={run} refresh={refresh} delivered={delivered}
               revise={text=>void revisePlan(text).catch(()=>fail("修改未保存，请重新打开会话。"))}/>}
             {page==="detail"&&detail&&<Delivery key={detail.space+"/"+detail.id} task={detail} source={sourceIndex} project={projectName(detail.space)} review={review} save={save}

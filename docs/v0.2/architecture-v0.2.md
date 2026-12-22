@@ -1,6 +1,6 @@
 # Centaurus V0.2 · Agent 控制台、协同执行与小工具
 
-**设计范围。** [AD32 小工具与技能可移植性](#ad32-小工具与技能可移植性)和 [AD33 插件、技能与小工具目录](#ad33-插件技能与小工具目录)的产品决策已确定。控制台、具体接口、实施顺序和资源限额仍待评审。现行版本以 [V0.1 Beta 总稿](../v0.1/architecture-v0.1.md)为准，本稿不扩大运行权限。控制台原型使用虚构任务，所有操作只影响本页内存。
+**设计范围。** [alpha.1](alpha.1.md) 在 [V0.1 Beta](../v0.1/architecture-v0.1.md) 的 CTSK 6 运行时上接入单项目只读控制台。会话执行清单与常驻状态行是 alpha.2 第一项。增量事件和控制操作按[六批计划](README.md)另行评审。[AD32 小工具与技能可移植性](#ad32-小工具与技能可移植性)和 [AD33 插件、技能与小工具目录](#ad33-插件技能与小工具目录)的产品决策已确定。下方原型使用虚构任务，所有操作只影响原型页面内存。
 
 [实施顺序与验收边界](README.md) · [控制台原型](../ui/v0.2/agent-console.html) · [执行过程原型](../ui/v0.2/conversation-selection.html#run) · [会话选区原型](../ui/v0.2/conversation-selection.html) · [控制台契约](agent-console-contract.md) · [小工具契约](mini-tools-contract.md) · [演示与验收](acceptance.md) · [现行决策](../v0.1/architecture-decisions.md)
 

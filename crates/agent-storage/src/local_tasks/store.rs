@@ -6,6 +6,7 @@ use std::path::Path;
 
 pub mod calls;
 pub mod cloud;
+pub mod console;
 pub mod context;
 pub mod learn;
 mod lifecycle;
@@ -346,17 +347,45 @@ impl Store {
     // A connection without the live one-shot grant can inspect a plan, never resume it.
     fn project_progress(&self, row: &mut Value, active: &[String]) {
         workers::Pool::project_at(&self.db, &self.owner, row, active);
-        if row["planTask"] == 1
-            && row["state"] == "running"
-            && !self.active.as_ref().is_some_and(|run| {
-                run.owns(
-                    row["space"].as_str().unwrap_or(""),
-                    row["id"].as_str().unwrap_or(""),
-                )
-            })
-        {
-            row["state"] = json!("needs_review");
+        if row["planTask"] != 1 {
+            return;
         }
+        let run = self.active.as_ref().filter(|run| {
+            run.owns(
+                row["space"].as_str().unwrap_or(""),
+                row["id"].as_str().unwrap_or(""),
+            )
+        });
+        match row["state"].as_str() {
+            Some("running") if run.is_none() => row["state"] = json!("needs_review"),
+            Some("needs_review")
+                if run.is_some_and(|r| r.waiting_for_receipt(&self.db, &self.owner)) =>
+            {
+                row["state"] = json!("running");
+                row["awaitingReceipt"] = json!(true);
+            }
+            _ => {}
+        }
+    }
+
+    // Task records and the console must apply the same inherited access and
+    // in-memory execution checks before counting or issuing a cursor.
+    fn project_root(
+        &self,
+        db: &Connection,
+        row: &mut Value,
+        active: &[String],
+        check_sources: bool,
+    ) -> Result<()> {
+        // The console query proves the absence of both kinds of inherited
+        // references in the same transaction. A retraction always needs a check.
+        if check_sources || row["outcome"] == "inconclusive" {
+            let space = row["space"].as_str().ok_or(DENIED)?.to_owned();
+            let task = row["id"].as_str().ok_or(DENIED)?.to_owned();
+            outcomes::annotate(db, &self.owner, &space, &task, row)?;
+        }
+        self.project_progress(row, active);
+        Ok(())
     }
 
     pub fn learning(
@@ -421,7 +450,7 @@ impl Store {
         let mut next = Value::Null;
         {
             // Seek by the complete key. Only a visible row can advance the public cursor.
-            let mut stmt=db.prepare("SELECT summary,space_id,task_id FROM project_status
+            let mut stmt=db.prepare("SELECT summary FROM project_status
                 WHERE owner_id=?1 AND parent_task_id IS NULL AND
                 (?2 IS NULL OR created_at_ms<?2 OR (created_at_ms=?2 AND (task_id,space_id)>(?3,?4)))
                 ORDER BY created_at_ms DESC,task_id,space_id").map_err(db_error)?;
@@ -434,14 +463,12 @@ impl Store {
                 ])
                 .map_err(db_error)?;
             while let Some(raw) = matches.next().map_err(db_error)? {
-                let space: String = raw.get(1).map_err(db_error)?;
-                let task: String = raw.get(2).map_err(db_error)?;
                 let mut row: Value =
                     serde_json::from_str(&raw.get::<_, String>(0).map_err(db_error)?)
                         .map_err(|_| DENIED)?;
                 // Visibility includes inherited source rights. Lost approval alone
                 // leaves a legible history, but prevents acceptance and reuse.
-                if outcomes::annotate(&db, &self.owner, &space, &task, &mut row).is_err() {
+                if self.project_root(&db, &mut row, &active, true).is_err() {
                     continue;
                 }
                 if paged && tasks.len() == 32 {
@@ -449,7 +476,6 @@ impl Store {
                     next = json!([last["created"], last["id"], last["space"]]);
                     break;
                 }
-                self.project_progress(&mut row, &active);
                 tasks.push(row)
             }
         }

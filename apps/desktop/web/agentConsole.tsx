@@ -1,0 +1,233 @@
+import React,{useEffect,useLayoutEffect,useRef,useState} from "react"
+import {Activity,ArrowLeft,ArrowUpRight,CheckCircle2,ChevronLeft,ChevronRight,Circle,CircleAlert,Clock3,CodeXml,FileText,Folder,RefreshCw,Search,X} from "lucide-react"
+import type {ConsoleDetail,ConsoleError,ConsoleFilter,ConsolePage,ConsoleRow,ConsoleStep} from "../agentConsole"
+import type {Project,TaskDetail} from "../projectTasks"
+import "./agentConsole.css"
+
+const api=window.harness.projects.console
+const groups={all:"全部",active:"进行中",attention:"需关注",acceptance:"待验收",ended:"已结束"}
+const stages={
+  receipt:"等待模型回执",running:"执行中",queued:"排队中",approval:"待授权",editing:"编辑中",paused:"计划已暂停",
+  reconcile:"待核对",blocked:"受阻",failed:"执行失败",invalidated:"引用失效",acceptance:"待验收",ended:"已结束",
+}
+const outcomes={accepted:"已通过",rejected:"未采用",cancelled:"已取消",pending:"未裁决",partial:"部分通过",inconclusive:"结论未定"}
+const messages:Record<ConsoleRow["stage"],string>={
+  receipt:"模型请求已发出，等待原请求的回执。",running:"已记录执行开始，刷新可核对后续步骤。",queued:"任务已入队，尚未开始执行。",
+  approval:"原授权已过期或需要重新确认。请在原任务核对授权范围。",editing:"目标正在编辑，下一步暂缓执行。",
+  paused:"多步计划暂停期间，原授权时限仍在计算。",reconcile:"执行方或动作回执暂时无法确认。请核对原任务，避免重复提交。",
+  failed:"执行未完成。请查看失败步骤和剩余尝试次数。",blocked:"任务已受阻，请打开原任务核对原因。",
+  invalidated:"上游成果已撤回或引用失效，暂时无法沿用。",acceptance:"成果已生成，请在原任务中核对并决定是否收下。",ended:"任务已结束。",
+}
+const errors:Record<ConsoleError,string>={
+  changed:"快照已过期，请刷新当前项目。",denied:"无法确认项目或来源权限，已清空本次记录。",
+  timeout:"读取超时，暂时无法确认进度。任务仍按原授权处理。",unavailable:"无法读取项目进度，请刷新或重新打开应用。",
+}
+const initial:ConsoleFilter={group:"all",mode:"all",query:""}
+const stamp=(value:number)=>new Date(value).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false})
+const label=(row:ConsoleRow)=>row.withdrawn?"验收已撤回":row.stage==="ended"?outcomes[row.outcome]:stages[row.stage]
+const stateText=(state:string)=>({
+  queued:"待执行",running:"执行中",completed:"已完成",failed:"失败",blocked:"受阻",cancelled:"已取消",dispatched:"已发出",
+} as Record<string,string>)[state]??"待核对"
+const status=(row:ConsoleRow)=>row.failure??(row.invalidated?messages.invalidated:row.withdrawn?"已撤回验收，成果不可复用。":messages[row.stage])
+function Step({step}:{step:ConsoleStep}){
+  const Icon=step.state==="completed"?CheckCircle2:step.state==="failed"?CircleAlert:step.state==="queued"?Circle:Clock3
+  return <li data-state={step.state}>
+    <Icon size={17}/>
+    <div><b>{step.name}</b>
+      <span>第 {step.ordinal} 步{step.dependency?" · 依赖第 "+step.dependency+" 步":""}
+        {step.version==="1.0.0"?" · v"+step.version:""}{step.verifiedOutput?" · 有输出摘要":""}</span>
+    </div>
+    <span>{stateText(step.state)}</span>
+  </li>
+}
+
+function Inspection({row,detail,back,open,loading}:{
+  row:ConsoleRow;detail?:ConsoleDetail;back:()=>void;open?:()=>void;loading:boolean
+}){
+  const usage=detail?.usage
+  const close=useRef<HTMLButtonElement>(null)
+  useEffect(()=>{close.current?.focus({preventScroll:true})},[])
+  return <aside className="ac-detail" aria-label="执行详情" onKeyDown={e=>{if(e.key==="Escape")back()}}>
+    <div className="ac-tools"><b>执行详情</b><span className="grow"/>
+      <button ref={close} className="ct-minor" aria-label="关闭执行详情" onClick={back}><X size={16}/></button>
+    </div>
+    <h2>{row.title}</h2>
+    <div className="ac-meta">任务修订 {row.revision} · 第 {row.attempt} 版 · 责任角色未提供</div>
+    <div className="ac-note" data-group={row.group}>
+      <b>{label(row)}</b>
+      <p>{status(row)}</p>
+    </div>
+    {detail&&usage?<React.Fragment>
+      <h3>执行过程</h3>
+      {detail.steps.length?<ol>{detail.steps.map((step,i)=><Step key={i} step={step}/>)}</ol>:<p>未提供独立步骤记录。</p>}
+      <h3>交付与证据</h3>
+      {detail.evidence.length?detail.evidence.map((item,i)=><div className="ac-proof" key={i}>
+        <FileText size={16}/><div><b>{item.kind} · v{item.version}</b>
+          <span>第 {item.attempt} 版任务 · {item.complete?"已核对来源":"历史依据不全"}{item.usable?" · 可复用":""}</span>
+          <code title={"SHA-256 "+item.digest}>SHA-256 {item.digest.slice(0,16)}…</code></div>
+      </div>):<p>暂未记录可核对的交付版本。</p>}
+      <dl><dt>验收结论</dt><dd>{row.withdrawn?"已撤回":outcomes[row.outcome]}</dd>
+        {detail.decision>0&&<><dt>评价修订</dt><dd>{detail.decision}</dd></>}
+        {detail.policy!=null&&<><dt>执行规则修订</dt><dd>{detail.policy}</dd></>}
+      </dl>
+      <h3>调用与用量</h3>
+      <dl>
+        {usage.attempts!=null&&<><dt>任务尝试</dt><dd>{usage.attempts} / {usage.limit??"未知"}</dd></>}
+        {usage.reserved!=null&&<><dt>本机模型额度占用</dt><dd>{usage.reserved} / {usage.modelLimit??"未知"}</dd></>}
+        {usage.requests!=null&&<><dt>套餐追加请求</dt><dd>{usage.requests} / {usage.modelLimit||"未知"}</dd>
+          <dt>计划动作记录</dt><dd>{usage.actions}</dd></>}
+        <dt>Token、费用与余额</dt><dd>未知</dd>
+      </dl>
+      {open?<button className="primary" onClick={open} disabled={loading}>打开原任务<ArrowUpRight size={15}/></button>:
+        <p>返回执行页后可查看当前计划。</p>}
+    </React.Fragment>:<p role="status">正在核对执行记录…</p>}
+  </aside>
+}
+
+export function AgentConsole({project,projects,switchProject,open,close}:{
+  project:Project;projects:Project[];switchProject?:(space:string)=>void;open?:(task:TaskDetail)=>void;close?:()=>void
+}){
+  const [page,setPage]=useState<ConsolePage>()
+  const [filter,setFilter]=useState<ConsoleFilter>(initial)
+  const [query,setQuery]=useState("")
+  const [selected,select]=useState<ConsoleRow>()
+  const [detail,inspect]=useState<ConsoleDetail>()
+  const [loading,wait]=useState(true)
+  const [error,fail]=useState<ConsoleError>()
+  const [changed,notify]=useState(false)
+  const [offline,disconnect]=useState(false)
+  const seq=useRef(0)
+  const disconnected=useRef(false)
+  const origin=useRef<HTMLButtonElement|null>(null)
+  const activeFilter=useRef(initial)
+  const reset=()=>{
+    seq.current++
+    select(undefined);inspect(undefined);setPage(undefined)
+    origin.current=null
+  }
+  function clear(reason:ConsoleError){
+    reset();fail(reason);wait(false);notify(false)
+    if(reason==="denied"||reason==="unavailable"){
+      setFilter(initial);activeFilter.current=initial;setQuery("")
+    }
+    void api.close().catch(()=>{})
+  }
+  async function refresh(next=activeFilter.current,cursor:string|null=null,restart=false){
+    if(disconnected.current)return
+    reset()
+    activeFilter.current=next
+    setFilter(next);wait(true);fail(undefined);notify(restart)
+    const request=++seq.current
+    try{
+      const result=await api.snapshot({space:project.id,filter:next,cursor})
+      if(request!==seq.current)return
+      if("error" in result){
+        if(result.error==="changed"&&cursor)return void refresh(next,null,true)
+        clear(result.error);return
+      }
+      setPage(result.ok);wait(false)
+    }catch{if(request===seq.current)clear("unavailable")}
+  }
+  function back(){
+    seq.current++;select(undefined);inspect(undefined);wait(false)
+    origin.current?.focus({preventScroll:true})
+  }
+  async function read(row:ConsoleRow,navigate=false){
+    if(!page||disconnected.current)return
+    const request=++seq.current
+    const target={snapshot:page.snapshot,ref:row.ref}
+    if(!navigate){select(row);inspect(undefined)}
+    wait(true)
+    try{
+      const result=navigate?await api.openTask(target):await api.detail(target)
+      if(request!==seq.current)return
+      if("error" in result){
+        if(result.error==="changed")return void refresh(activeFilter.current,null,true)
+        clear(result.error);return
+      }
+      wait(false)
+      if("session" in result.ok){
+        if(result.ok.space!==project.id){clear("denied");return}
+        open?.(result.ok)
+      }else inspect(result.ok)
+    }catch{if(request===seq.current)clear("unavailable")}
+  }
+  useLayoutEffect(()=>{
+    disconnected.current=false
+    const off=api.onDisconnect(()=>{disconnected.current=true;clear("unavailable");disconnect(true)})
+    const focus=()=>void refresh()
+    window.addEventListener("focus",focus)
+    void refresh()
+    return ()=>{
+      seq.current++;off();window.removeEventListener("focus",focus)
+      void api.close().catch(()=>{})
+    }
+  },[project.id])
+  useEffect(()=>{
+    if(!page)return
+    const timer=setTimeout(()=>clear("changed"),120000)
+    return ()=>clearTimeout(timer)
+  },[page])
+  const update=(patch:Partial<ConsoleFilter>)=>void refresh({...filter,...patch,query:query.trim()})
+  const empty=!!filter.query||filter.group!=="all"||filter.mode!=="all"
+  return <section className="agent-console" aria-label="当前项目任务进度" data-selected={!!selected} aria-busy={loading}>
+    <div className="ac-list">
+      <div className="ac-head">
+        <div className="ac-tools">
+          {close&&<button className="outline" onClick={close}><ArrowLeft size={15}/>返回执行</button>}
+          <h1>Agent 控制台</h1><span className="ac-readonly">只读</span><span className="grow"/>
+          <button className="outline" disabled={loading||offline} onClick={()=>void refresh()}><RefreshCw size={15}/>刷新</button>
+        </div>
+        <div className="ac-tools ac-context">
+          <Folder size={15}/>
+          {switchProject?<select aria-label="控制台项目" value={project.id} onChange={e=>{
+            reset();setQuery("");wait(true);void api.close().catch(()=>{});switchProject(e.target.value)
+          }}>{projects.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select>:project.name}
+          <span className="grow"/>
+          <span role="status">{loading?"刷新中…":page&&"上次核对 "+stamp(page.at)}{changed&&!loading?" · 记录已变化，已刷新首屏":""}</span>
+        </div>
+        <div className="ac-tabs" role="group" aria-label="进度分组">
+          {(Object.keys(groups) as ConsoleFilter["group"][]).map(k=>
+            <button key={k} aria-pressed={filter.group===k} disabled={offline} onClick={()=>update({group:k})}>
+              {groups[k]}{page&&<span>{page.counts[k]}</span>}
+            </button>)}
+        </div>
+        <form className="ac-tools" onSubmit={e=>{e.preventDefault();update({})}}>
+          <label className="ac-search"><Search size={16}/><input type="search" aria-label="搜索任务标题" placeholder="搜索本项目任务标题" maxLength={48}
+            disabled={offline} value={query} onChange={e=>{setQuery(e.target.value);if(!e.target.value&&filter.query)void refresh({...filter,query:""})}}/>
+            <button type="submit" disabled={offline}>搜索</button></label>
+          <select aria-label="控制台任务模式" value={filter.mode} disabled={offline} onChange={e=>update({mode:e.target.value as ConsoleFilter["mode"]})}>
+            <option value="all">全部模式</option><option value="work">文档与整理</option><option value="coding">代码检查</option>
+          </select>
+        </form>
+      </div>
+      {error?<div className="ac-empty" role="alert"><CircleAlert/>{offline?"本机服务已断开，已清空进度。请重新打开应用。":errors[error]}</div>:
+      page&&<div className="ac-rows" key={page.snapshot}>
+        {!page.rows.length?<div className="ac-empty"><Activity/><b>{empty?"没有匹配的任务":"当前项目还没有任务"}</b>
+          {empty?<button className="link" onClick={()=>{setQuery("");void refresh(initial)}}>清除筛选</button>:<span>从「新对话」发起任务后，在这里查看进度。</span>}</div>:
+        <><div className="ac-sort">按创建时间倒序</div>
+          {page.rows.map(row=>{
+            const Icon=row.mode==="coding"?CodeXml:FileText
+            return <button className="ac-row" key={row.ref} aria-pressed={row.ref===selected?.ref}
+              onClick={e=>{origin.current=e.currentTarget;void read(row)}} disabled={loading&&!selected}>
+              <span className="ac-icon"><Icon size={18}/></span>
+              <span className="ac-name"><b className="ct-cut">{row.title}</b>
+                <span className="ct-cut">{row.failure??(row.latest?row.latest.name+(row.latest.state==="completed"&&row.total!=null?"":" · "+stateText(row.latest.state)):messages[row.stage])}
+                  {row.total!=null&&" · 已完成 "+row.done+"/"+row.total+" 步"}</span>
+              </span>
+              <span className="ac-end"><span className="ac-label" data-group={row.group} data-stage={row.stage}>{label(row)}</span>
+                <time>{stamp(row.created)}</time></span>
+              <ChevronRight size={15}/>
+            </button>
+          })}</>}
+      </div>}
+      {page&&(page.previous||page.next)&&<div className="ac-pages">
+        <button disabled={!page.previous||loading} onClick={()=>void refresh(filter,page.previous)}><ChevronLeft size={15}/>上一页</button>
+        {page.offset+1}–{page.offset+page.rows.length} / {page.counts[filter.group]}
+        <button disabled={!page.next||loading} onClick={()=>void refresh(filter,page.next)}>下一页<ChevronRight size={15}/></button>
+      </div>}
+    </div>
+    {selected&&<Inspection key={selected.ref} row={selected} detail={detail} loading={loading} back={back}
+      open={open?()=>void read(selected,true):undefined}/>}
+  </section>
+}

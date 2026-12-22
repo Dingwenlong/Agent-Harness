@@ -43,6 +43,7 @@ export type LocalInput = {
   canvas?:BoardSelection;executor?:Executor;delivery?:"message"
 }
 export type TaskRow = TaskRef & {
+  awaitingReceipt?:boolean
   goal:string; mode:"work"|"coding"; action:LocalAction; created:number; revision:number
   state:"queued"|"running"|"waiting_approval"|"blocked"|"needs_review"|"completed"|"failed"|"cancelled"
   outcome:"pending"|"accepted"|"rejected"|"partial"|"inconclusive"|"cancelled"; hash:string
@@ -56,6 +57,7 @@ export function taskStatus(t:TaskRow){
   if(t.invalidated&&t.state==="completed"&&(t.outcome==="pending"||t.outcome==="accepted"))return "引用失效"
   if(t.state==="needs_review")return "待核对"
   if(t.paused)return "已暂停"
+  if(t.awaitingReceipt)return "等待模型回执"
   if(t.state==="completed")return {pending:"待确认",accepted:"已完成",rejected:"未采用",partial:"部分通过",
     inconclusive:"待核对",cancelled:"已取消"}[t.outcome]
   return {queued:"排队中",running:"执行中",waiting_approval:"待授权",blocked:"受阻",failed:"执行失败",cancelled:"已取消"}[t.state]
@@ -97,6 +99,7 @@ export type PersonalMemory = {
 }
 export type PersonalMemoryInput = {action:"read"} | ({action:"save"} & PersonalMemory)
 export type ProjectAPI = OutcomeAPI & {
+  console:import("./agentConsole").ConsoleAPI
   personalMemory:(input:PersonalMemoryInput)=>Promise<PersonalMemory>
   learning:(request:{space:string;session:string;kind:"turn"|"memory"|"learn";input:object})=>Promise<any>
   profile:(request:ProfileRequest)=>Promise<Profile|null>

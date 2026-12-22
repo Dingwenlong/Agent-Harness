@@ -56,7 +56,7 @@ export function DesktopFrame({inbox,openFolder,find,blocked,children}:FrameProps
         <button className="shell-restore" data-left-restore="" aria-controls="left-navigation" aria-label="展开侧栏" title="展开侧栏" hidden><PanelLeftOpen/></button>
         <span className="shell-brand">
           <img src={logo} alt=""/>Centaurus
-          <span className="shell-beta">Beta <span className="shell-version">v{__APP_VERSION__}</span></span>
+          <span className="shell-beta">Alpha <span className="shell-version">v{__APP_VERSION__}</span></span>
         </span>
       </div>
       {available && <button className="shell-find" aria-label="全局搜索" aria-keyshortcuts="Control+K Meta+K" disabled={blocked} onClick={find}>

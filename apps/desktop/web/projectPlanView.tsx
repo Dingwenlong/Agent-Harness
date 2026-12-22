@@ -32,7 +32,7 @@ function statistics(f:ToolFact,checklist:boolean){
   }
 }
 
-function Running({plan,replace,settled}:{plan:PlanRow;replace:(text:string)=>Promise<void>;settled?:()=>Promise<void>}){
+function Running({plan,replace,settled,observe}:{plan:PlanRow;replace:(text:string)=>Promise<void>;settled?:()=>Promise<void>;observe?:()=>void}){
   const api=window.harness.projects
   const [state,set]=useState<LoopProgress>({stage:"authorizing",facts:[]})
   const [error,fail]=useState(false)
@@ -86,6 +86,7 @@ function Running({plan,replace,settled}:{plan:PlanRow;replace:(text:string)=>Pro
     </div>
     <div className="row project-plan-footer">
       <span>限时 10 分钟 · 停止后不会重跑，已发出的请求可能消耗额度</span><span className="grow"/>
+      {observe&&!editing&&<button className="ct-minor" onClick={observe}>查看 Agent 控制台</button>}
       {!editing&&<button className="outline" disabled={!canHold}
         onClick={()=>void hold(state.stage!=="paused").catch(()=>fail(true))}>
         {state.stage==="paused"?"继续执行":"暂停执行"}</button>}
@@ -95,7 +96,8 @@ function Running({plan,replace,settled}:{plan:PlanRow;replace:(text:string)=>Pro
   </article></section>
 }
 
-export function ProjectPlanView({plan,project,back,run,refresh,delivered,busy,revise}:{
+export function ProjectPlanView({plan,project,back,run,refresh,delivered,busy,revise,observe}:{
+  observe?:(close:()=>void)=>React.ReactNode
   plan:PlanRow;project:string;back:()=>void;run:(fn:()=>Promise<void>)=>Promise<void>;busy:boolean
   revise:(text:string)=>void;refresh:()=>Promise<void>;delivered:(task:TaskDetail)=>void
 }){
@@ -106,6 +108,7 @@ export function ProjectPlanView({plan,project,back,run,refresh,delivered,busy,re
   const [cancelled,setCancelled]=useState(false)
   const [multi,setMulti]=useState(false)
   const [running,setRunning]=useState(false)
+  const [observing,showConsole]=useState(false)
   const replacement=useRef<string|undefined>(undefined)
   const replace=async(text:string)=>{
     replacement.current=text
@@ -144,10 +147,11 @@ export function ProjectPlanView({plan,project,back,run,refresh,delivered,busy,re
       }
       delivered(task)
     }finally{
-      try{await refresh()}finally{setRunning(false)}
+      try{await refresh()}finally{setRunning(false);showConsole(false)}
     }
   })
-  if(running)return <Running plan={plan} replace={replace}/>
+  if(running&&observing&&observe)return observe(()=>showConsole(false))
+  if(running)return <Running plan={plan} replace={replace} observe={observe?()=>showConsole(true):undefined}/>
   if(plan.background)return <Running plan={plan} replace={replace} settled={async()=>{
     const saved=(await api.list()).plans.find(p=>p.id===ref.id&&p.space===ref.space&&p.session===plan.session)
     if(saved?.background)throw Error("正在核对后台任务")

@@ -11,7 +11,7 @@ mod tests;
 
 const STOPPED: &str = "ERR_SUBMISSIONS_DISABLED";
 
-fn authorize(db: &Connection, owner: &str, space: &str) -> Result<()> {
+pub(super) fn authorize(db: &Connection, owner: &str, space: &str) -> Result<()> {
     if !valid_id(space) || !db.query_row(
         "SELECT EXISTS(SELECT 1 FROM visible_sessions WHERE owner_id=? AND space_id=? AND first_session=1)",
         [owner,space], |r| r.get::<_,bool>(0),

@@ -60,7 +60,8 @@ async function session(test) {
     assert.equal(await menu.locator('[aria-label="任务记录"]').count(),1)
     await page.getByRole("heading",{name:"今天想完成什么？"}).waitFor()
     assert.equal(await page.title(),"Centaurus")
-    assert.equal(await menu.locator("button > svg").count(),4)
+    assert.equal(await menu.locator("button > svg").count(),5)
+    assert.equal(await menu.locator('[aria-label="Agent 控制台"]').count(),1)
     assert.equal(await menu.locator('[aria-label="资料库"]').count(),1)
     assert.equal(await menu.locator('[aria-label="我的文件"],[aria-label="知识笔记"]').count(),0)
     assert.equal(await menu.locator('[aria-label="记忆与技能"]').count(),0)
@@ -83,7 +84,7 @@ async function checkBrand(page) {
   const badge = page.locator(".shell-brand > .shell-beta")
   assert.equal(await badge.isVisible(),true)
   const [release] = version.split(/[+-]/)
-  assert.equal(await badge.textContent(),"Beta v"+release)
+  assert.equal(await badge.textContent(),"Alpha v"+release)
   assert.equal(await badge.locator(".shell-version").isVisible(),true)
   assert.equal(await badge.evaluate(el => {
     const style = getComputedStyle(el)

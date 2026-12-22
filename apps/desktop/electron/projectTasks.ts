@@ -13,6 +13,7 @@ import {bounded} from "./staticFiles"
 import {projectExtensions,routeNotes} from "./projectExtensions"
 import type {OutcomeBinding,OutcomeDetail,ReuseInput} from "../outcomes"
 import type {PersonalMemory,Routing} from "../projectTasks"
+import {consoleReader,supportsConsole} from "./agentConsole"
 
 type Send = <T>(cmd:unknown)=>Promise<T>
 type Register = (channel:string,fn:(value:any)=>Promise<unknown>)=>void
@@ -89,7 +90,7 @@ async function identity(path:string){
 // A new app-local owner is bound once, separately from the personal model vault.
 // Neither an unbound database nor a lost active file may be adopted on a retry.
 type Attached = {space:string;session:string;id:string}
-async function initialize(send:Send,resume:(run:Attached)=>void):Promise<Send> {
+async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enabled:boolean)=>void):Promise<Send> {
   const dir=join(app.getPath("userData"),"project-tasks")
   if(process.platform==="win32"){
     const prepared=await send<{ready:boolean}>({op:"profile.prepare"})
@@ -109,7 +110,7 @@ async function initialize(send:Send,resume:(run:Attached)=>void):Promise<Send> {
   const owner=await readFile(intent,"utf8")
   requireValid(valid(owner),"ERR_SCOPE_INVALID")
   if(ready)requireValid(file && (await readFile(active,"utf8"))===sha(owner+":"+file),"ERR_SCOPE_INVALID")
-  const hello=await send<{capability:string;active?:Attached|null}>({op:"task_space_v1",owner,create:!ready})
+  const hello=await send<{capability:string;capabilities?:string[];active?:Attached|null}>({op:"task_space_v1",owner,create:!ready})
   requireValid(hello.capability==="task_space_v1","ERR_SCOPE_INVALID")
   const bound=await identity(db)
   requireValid(bound && (!file||file===bound),"ERR_SCOPE_INVALID")
@@ -121,20 +122,31 @@ async function initialize(send:Send,resume:(run:Attached)=>void):Promise<Send> {
     requireValid(ready&&exact(run,["space","session","id"])&&valid(run.space)&&valid(run.session)&&valid(run.id),"ERR_SCOPE_INVALID")
     resume(run)
   }
-  return async <T>(cmd:unknown)=>{
-    requireValid(await identity(db)===bound && (await readFile(active,"utf8"))===tag &&
+  negotiated(supportsConsole(hello.capabilities))
+  const verifyBinding=async()=>requireValid(await identity(db)===bound && (await readFile(active,"utf8"))===tag &&
       (await readFile(intent,"utf8"))===owner,"ERR_SCOPE_INVALID")
-    return send<T>(cmd)
+  return async <T>(cmd:unknown)=>{
+    await verifyBinding()
+    const response=await send<T>(cmd)
+    if((cmd as {op:string}).op.startsWith("console."))await verifyBinding()
+    return response
   }
 }
 
-export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Send,studio?:Send){
+export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Send,studio?:Send,closed?:Promise<void>){
   let init:Promise<Send>|undefined
+  let canObserve=false,disconnected=false
   let attached:{job:ProjectLoop;session:string}|undefined
   const ready=()=>init??=initialize(tasks,run=>{
     attached={session:run.session,job:ProjectLoop.attached(run.id,run.space,send)}
-  })
+  },enabled=>{canObserve=enabled})
   const send=async<T>(cmd:unknown)=> (await ready())<T>(cmd)
+  const observer=consoleReader(send,detail)
+  void closed?.then(()=>{
+    disconnected=true
+    observer.close()
+    if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send("project-console-disconnected")
+  })
   // Only main follows backend cursors. Keep the combined search index and
   // status counts complete without putting an unbounded page on the pipe.
   async function list():Promise<ProjectState>{
@@ -180,7 +192,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let leaving=false
   const currentLoop=()=>loop??attached?.job
   const stopPending=()=>{if(!leaving)void currentLoop()?.stop().catch(()=>{})}
-  const reset=()=>{epoch++;stopPending();release();selected.clear();holds.clear()}
+  const reset=()=>{epoch++;observer.close();stopPending();release();selected.clear();holds.clear()}
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
   win.once("closed",reset)
@@ -221,6 +233,20 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     return task
   }
   bind("list",false,async input=>{requireValid(input===undefined);return list()})
+  bind("console-available",false,async input=>{
+    requireValid(input===undefined)
+    await ready()
+    return canObserve&&!disconnected
+  })
+  bind("console-close",false,async input=>{requireValid(input===undefined);observer.close()})
+  for(const [name,read] of [
+    ["snapshot",observer.snapshot],["detail",observer.detail],["open",observer.openTask],
+  ] as const){
+    bind("console-"+name,false,async input=>{
+      requireValid(canObserve&&!disconnected,"ERR_SCOPE_INVALID")
+      return read(input)
+    })
+  }
   bind("files",false,async input=>{requireValid(input===undefined);return send({op:"task.files"})})
   bind("create",true,async(name,v)=>{
     requireValid(live(v)&&typeof name==="string"&&name.trim()&&[...name].length<=64&&!/[\p{Cc}\p{Cf}]/u.test(name))

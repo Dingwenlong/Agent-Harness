@@ -12,6 +12,10 @@ use agent_storage::local_tasks::store::{self, Store};
 
 const INVALID: &str = "ERR_INVALID_REQUEST";
 
+pub(crate) fn capabilities() -> Value {
+    json!({"capability":"task_space_v1","capabilities":["agent_console_read_v1"]})
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
 enum Request {
@@ -22,6 +26,19 @@ enum Request {
     Open { owner: String, create: bool },
     #[serde(rename = "space.list")]
     List {},
+    #[serde(rename = "console.snapshot")]
+    ConsoleSnapshot {
+        space: String,
+        filter: store::console::Filter,
+        cursor: Option<store::console::Cursor>,
+    },
+    #[serde(rename = "console.detail")]
+    ConsoleDetail {
+        space: String,
+        filter: store::console::Filter,
+        cursor: store::console::Cursor,
+        id: String,
+    },
     #[serde(rename = "space.page")]
     TaskPage {
         after: Option<(i64, String, String)>,
@@ -173,13 +190,24 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
             create,
             agent_kernel::local_tasks::executors(crate::chief::project_cases),
         )?);
-        return Ok(json!({"capability":"task_space_v1"}));
+        return Ok(capabilities());
     }
     let db = db.as_mut().ok_or("ERR_SCOPE_INVALID")?;
     match r {
         #[cfg(windows)]
         Prepare {} => Err(INVALID),
         List {} => db.list(),
+        ConsoleSnapshot {
+            space,
+            filter,
+            cursor,
+        } => db.console_snapshot(&space, filter, cursor),
+        ConsoleDetail {
+            space,
+            filter,
+            cursor,
+            id,
+        } => db.console_detail(&space, filter, cursor, &id),
         TaskPage { after } => db.list_page(after, true),
         Sessions {
             space,
