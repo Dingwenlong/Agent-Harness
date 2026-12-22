@@ -62,7 +62,8 @@ C1a 在 alpha.1 交付，C1b 排在 alpha.3。C1a 首批不做跨项目聚合、
 ### 输入框快捷操作
 
 - [x] [共用输入框](../../apps/desktop/web/conversation.tsx)已接入 Ctrl+V 和拖放文件。保留文本粘贴及「＋」入口，复用[附件分流](../../apps/desktop/web/projectDesk.tsx)和[主进程文件校验](../../apps/desktop/electron/projectTasks.ts)。
-- [ ] 在 Windows 资源管理器中实测系统剪贴板和拖放组合。自动化覆盖范围见[本批验证](alpha.2.md#验证范围)。
+- [x] 在 Windows 资源管理器中复制单文件和多文件，切回主窗口按 Ctrl+V，核对附件数量和顺序。见[本批验证](alpha.2.md#验证范围)。
+- [ ] 补测从资源管理器拖入再拖出、窗口失焦及画布组合操作。
 
 ### 会话选区实施顺序
 

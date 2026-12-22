@@ -239,9 +239,6 @@ export function ProjectDesk({studio}:Props){
       if(task)return {turn,task}
     }
   },[id,tasks,thread.space,thread.turns,last,lastTask])
-  useEffect(()=>{
-    if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight
-  },[draftKey,draft.sent,last?.position,page])
   const change=(next:RequestDraft)=>{
     if(draft.invalidated&&next.invalidated){fail("请先核对已失效的成果引用。");return}
     fail("")
@@ -668,16 +665,19 @@ export function ProjectDesk({studio}:Props){
     setLearning(scope)
   }
   const selection=useConversationSelection({space:id,session:thread.id,project:project?.name??"",turns:thread.turns,
-    enabled:!!last&&!!draft.sent&&page==="home"&&!entry&&!settings,busy:busy||modal,fail,tell,
-    jump:ref=>run(async()=>{
+    enabled:!!last&&!!draft.sent&&page==="home"&&!entry&&!settings,busy:busy||modal,run,fail,tell,
+    jump:async ref=>{
       if(ref.session!==thread.id){
         await sessions.open({space:id,id:ref.session})
         selectCanvas(undefined);setCustomChoice(undefined)
       }
       while((sessions.latest().before??0)>ref.position)await sessions.older()
-      const turn=sessions.latest().turns.find(t=>t.position===ref.position)
-      if(!turn||turn.restricted||turn.version!==ref.version)throw Error("选段版本已变化，请重新选择。")
-    })})
+    }})
+  useEffect(()=>{
+    // Only a new turn or navigation should follow the tail. Finishing a
+    // pending source jump must not trigger a second scroll.
+    if(!selection.locating&&scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight
+  },[draftKey,draft.sent,last?.position,page])
   const send=(text:string,replace=false,separate=false)=>run(async()=>{
     // Local slash commands never enter the goal, model routing or task history.
     if(!replace&&/^\/learn(?:\s|$)/i.test(text.trim()))return openLearning("learn",undefined,text.trim().slice(6).trim())
@@ -791,6 +791,7 @@ export function ProjectDesk({studio}:Props){
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
   const pageTitle=settings?"设置":page==="console"?"Agent 控制台":page==="profile"?"个人空间":page==="library"?"资料库":page==="learning"?"会话记忆与技能":page==="home"?(draft.sent?"任务对话":"新对话"):page==="tasks"?"任务记录":page==="plan"?"已保存的计划":"任务详情"
   const action=route(draft,canvas)
+  const guidance=canvas==null&&action.intent?"目标已保存，继续执行前会再次确认。":action.note
   const composer=draft.invalidated?<div className="ct-ref-warning" role="alert">
     <b>草稿中的成果引用已失效</b>
     <p>失效版本已停止引用。请确认移除后再选择有效版本。目标和其余有效附件会保留。</p>
@@ -913,6 +914,7 @@ export function ProjectDesk({studio}:Props){
           add={create} configureProject={setRulesProjectId} open={row=>void resumeSession(row.space,row.id)}
           archive={(row,archived)=>void run(async()=>{
             const active=await sessions.archive(row,archived)
+            if(archived)selection.archived(row)
             if(active){selectCanvas(undefined);setLearningPage(undefined);if(!entry&&(page==="home"||page==="learning"))go("home")}
             tell(archived?"会话已归档，关联任务保留在任务中心。":"会话已恢复。")
           })}
@@ -983,7 +985,9 @@ export function ProjectDesk({studio}:Props){
                     <div className="row ct-sender"><Mark/><b>Centaurus</b></div>
                     <div className="chat-reply-body">
                       {last?.task?<TaskResultCard hasProgress={!!lastTask&&!last.restricted} task={lastTask} onOpen={()=>void run(async()=>delivered(await api.detail({space:id,id:last.task!})))}/>:
-                        <p className="chat-reply-note">{last?.restricted?last.response:canvas==null&&action.intent&&!busy?"目标已保存，继续执行前会再次确认。":action.note}</p>}
+                        <p className="chat-reply-note">{last?.response}</p>}
+                      {last&&!last.task&&!last.restricted&&!busy&&guidance!==last.response&&
+                        <small className="chat-reply-guidance">{guidance}</small>}
                       <div className="row">
                         {!last?.task&&!last?.restricted&&!draft.invalidated&&action.customRemote&&
                           <button className="outline" onClick={()=>openPersonal("custom")}>打开 {action.customRemote}</button>}

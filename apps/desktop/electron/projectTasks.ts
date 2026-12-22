@@ -8,7 +8,7 @@ import {parseProjectPlan} from "../projectPlan"
 import type {ProjectBridge} from "./projectCopy"
 import { recall } from "./library"
 import {ProjectLoop, prepareLoopExit, type LoopChannel} from "./projectLoop"
-import {documentLimit,isDocument,parseDocument,saveParsedDocument} from "./documents"
+import {documentLimit,FileImportError,isDocument,parseDocument,saveParsedDocument} from "./documents"
 import {bounded,identity as fileIdentity,safeName} from "./staticFiles"
 import {projectExtensions,routeNotes} from "./projectExtensions"
 import type {OutcomeBinding,OutcomeDetail,ReuseInput} from "../outcomes"
@@ -218,6 +218,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
         requireValid(live(v),"ERR_APPROVAL_STALE")
         return value
       }catch(e){
+        if(channel==="attach"&&e instanceof FileImportError)throw Error(e.message)
         const code=e instanceof Error?e.message:""
         throw Error(Object.hasOwn(errors,code)?errors[code]:"未能核实操作结果，请重开应用查看任务中心。")
       }finally{if(exclusive)busy=false;if(controlKey)controlling.delete(controlKey)}
@@ -573,14 +574,14 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     const board=await readBoard()
     const checkFiles=async()=>Promise.all(paths.map(path=>fileIdentity(path,false).catch(()=>{throw Error("ERR_ATTACH_FILE")})))
     const versions=await checkFiles()
-    requireValid(versions.every(f=>f.size>0&&f.size<=8*1024*1024),"ERR_ATTACH_FILE")
+    if(versions.some(f=>f.size===0||f.size>8*1024*1024))
+      throw new FileImportError("画布附件须为非空文件。文本和源码最多 1 MiB，Office 和 PDF 最多 7 MiB，图片最多 8 MiB。")
     if(!await confirm(v,"导入资料","添加到画布 · "+board.name,
       paths.map(p=>basename(p)).join("\n")+"\n\n将副本保存在当前项目的本机资料库，加入画布并选入草稿。原件保持不变。","确认导入"))return null
     await verifyDraft()
     await readBoard()
     requireValid((await checkFiles()).every((f,i)=>f.stamp===versions[i].stamp)&&live(v),"ERR_ATTACH_FILE")
     const result=await importSelection(paths,space===project.home?undefined:space)
-      .catch(()=>{throw Error("ERR_ATTACH_BOARD")})
     await verifyDraft()
     return result
   })

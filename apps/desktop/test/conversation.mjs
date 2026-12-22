@@ -6,11 +6,13 @@ import {createRequire} from "node:module"
 import {tmpdir} from "node:os"
 import {join,resolve} from "node:path"
 import {runInNewContext} from "node:vm"
+import {DatabaseSync} from "node:sqlite"
 import {_electron} from "playwright-core"
 
 const root=await mkdtemp(join(tmpdir(),"centaurus-turn-"))
 const profile=join(root,"profile")
 const files=[join(root,"first.txt"),join(root,"second.txt")]
+const indexPath=join(profile,"project-tasks","conversation-private.sqlite3")
 const packed=process.argv[2]
 const first="旧规则🙂 旧规则"
 // Dispatch directly to the bundled isolated-world handler with a clipboard
@@ -41,7 +43,7 @@ async function clipboardFixture(){
   input.disabled=true
   assert(!paste(files))
   input.disabled=false
-  assert(paste(files))
+  assert(paste(["",files[0],"",files[1],""]))
   assert.equal(offers.length,1)
   const [offer]=offers
   assert.deepEqual(Object.keys(offer).sort(),["count","token"])
@@ -177,7 +179,7 @@ try{
     await marks.first().getByText("重新打开").waitFor()
     if(process.env.CONVERSATION_SHOTS)await page.screenshot({path:join(process.env.CONVERSATION_SHOTS,"marks.png")})
     assert.match(await marks.first().locator("small").innerText(),/\d{2}:\d{2}/)
-    assert(!(await readFile(join(profile,"project-tasks","conversation-private.sqlite3"))).includes(Buffer.from("旧规则")))
+    assert(!(await readFile(indexPath)).includes(Buffer.from("旧规则")))
     await marks.last().getByText("定位").click()
     await page.waitForFunction(()=>CSS.highlights.has("conversation-source"))
     assert.equal(await page.evaluate(()=>[...CSS.highlights.get("conversation-source")][0].startOffset),6)
@@ -252,8 +254,27 @@ try{
     assert.equal(await page.locator(".exec-list").count(),0)
     assert.equal(await composer.inputValue(),"另一份草稿")
     await page.waitForFunction(async()=> (await window.harness.projects.sessions(null,false)).entries.some(t=>t.draft&&t.title.includes("检查计划")))
+    // Delay the records read after a summary has rendered. Until then neither
+    // a partial log nor a false empty state should replace the loading status.
+    const records=await page.evaluate(({space,id})=>window.harness.projects.execution({
+      space,id,session:document.querySelector(".turn-page").dataset.session,turn:[1,1],records:true
+    }),before.tasks[0])
+    await app.evaluate(({ipcMain,app},value)=>{
+      ipcMain.removeHandler("project-execution")
+      const gate=new Promise(resolve=>{app.releaseRecords=resolve})
+      ipcMain.handle("project-execution",async(_,request)=>{
+        if(request.records)await gate
+        return {...value,attempts:request.records?value.attempts:[]}
+      })
+    },records)
+    await click("执行记录")
+    const log=page.locator(".turn-page .exec-log")
+    await log.getByText("正在读取执行记录…").waitFor()
+    assert.equal(await log.innerText(),"正在读取执行记录…")
+    await app.evaluate(({app})=>app.releaseRecords())
+    await log.getByText(/已使用授权/).waitFor()
   })
-  await session(async({page,app,click,composer,allow,list})=>{
+  await session(async({page,app,click,composer,allow,list,select})=>{
     await click("打开会话 · 整理清单；检查计划")
     await click("个人标记清单")
     await click("本项目")
@@ -284,6 +305,7 @@ try{
     const old=await page.evaluate(async()=>{
       const api=window.harness.projects,space=(await api.list()).home,id=document.querySelector(".turn-page").dataset.session
       const [item]=await api.excerpts({space,id,action:"resolve",ranges:[{session:id,position:1,version:1,role:"user",start:0,end:2}]})
+      await api.marks({space,id,action:"add",ref:item.ref})
       return {space,id,ref:item.ref}
     })
     await page.locator(".goal-message").hover()
@@ -293,6 +315,120 @@ try{
     await page.locator(".goal-body").filter({hasText:"更正"}).waitFor()
     assert.deepEqual(await page.evaluate(({space,id,ref})=>window.harness.projects.excerpts({space,id,action:"resolve",ranges:[ref]}),old),[null])
     await assert.rejects(page.evaluate(item=>window.harness.projects.marks({...item,action:"add"}),old))
+    await assert.rejects(page.evaluate(item=>window.harness.projects.marks({...item,action:"check",checked:true,revision:1}),old))
+    const remove=item=>page.evaluate(input=>window.harness.projects.marks({...input,action:"remove"}),item)
+    await assert.rejects(remove({...old,id:"0".repeat(32),revision:1}))
+    await assert.rejects(remove({...old,revision:2}))
+    const writer=new DatabaseSync(indexPath)
+    try{
+      const count=()=>writer.prepare("SELECT count(*) AS n FROM marks WHERE digest=?").get(old.ref.digest).n
+      assert.equal(count(),1)
+      writer.exec("BEGIN IMMEDIATE")
+      const release=setTimeout(()=>writer.exec("ROLLBACK"),150)
+      try{await remove({...old,revision:1})}finally{clearTimeout(release)}
+      assert.equal(count(),0)
+    }finally{writer.close()}
+    await assert.rejects(remove({...old,revision:1}))
+    // Neither restoring an archived session nor a disconnect should bring
+    // back a private question or cached excerpt from that window.
+    async function draftSide(){
+      await select(0,2)
+      await page.keyboard.press("Control+l")
+      await page.locator(".excerpt-card").getByText("后续",{exact:true}).waitFor()
+      await select(0,2)
+      await page.keyboard.press("Control+e")
+      await page.getByLabel("侧问草稿").fill("仅在当前窗口显示")
+    }
+    async function cleared(){
+      await page.locator(".selection-panel").waitFor({state:"hidden"})
+      assert.equal(await page.locator(".excerpt-card").count(),0)
+      assert.equal(await page.getByRole("button",{name:"侧问 1",exact:true}).count(),0)
+    }
+    await draftSide()
+    const current=page.getByRole("button",{name:"打开会话 · 后续安排更正",exact:true})
+    await current.click({button:"right"})
+    await page.getByRole("menuitem",{name:"归档对话"}).click()
+    await current.waitFor({state:"hidden"})
+    await cleared()
+    await click("对话列表选项")
+    await page.getByRole("menuitem",{name:"查看已归档对话"}).click()
+    await click("恢复会话 · 后续安排更正")
+    await click("退出归档视图")
+    await current.click()
+    await page.locator(".turn-page .goal-body").waitFor()
+    await cleared()
+    await draftSide()
+    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.send("project-console-disconnected"))
+    await cleared()
+  })
+  await session(async({page,app,click,composer,select,list})=>{
+    // Turn 3 is outside the last page of 20. The first commit after opening
+    // this conversation cannot contain the marked passage.
+    const source=await page.evaluate(async space=>{
+      const api=window.harness.projects,id=crypto.randomUUID().replaceAll("-","")
+      let generation=0
+      for(let i=1;i<=24;i++){
+        generation=await api.saveSession({space,id,generation,model:"auto",kind:"",goal:"",sources:[],
+          message:{edit:false,goal:"来源消息 "+i,response:"原句🙂\n跨页定位内容 "+i}})
+      }
+      const [entry]=await api.excerpts({space,id,action:"resolve",ranges:[
+        {session:id,position:3,version:1,role:"assistant",start:5,end:11}]})
+      await api.marks({space,id,action:"add",ref:entry.ref})
+      const page=await api.openSession({space,id})
+      await api.releaseSession()
+      return {id,before:page.before}
+    },(await list()).home)
+    assert(source.before>3)
+    await composer.fill("整理清单；取消预览")
+    await click("发送")
+    await page.getByRole("button",{name:"继续执行",exact:true}).waitFor()
+    const reply=page.locator(".chat-current-turn .chat-reply-note")
+    const persisted=await page.evaluate(async()=>{
+      const api=window.harness.projects,id=document.querySelector(".turn-page").dataset.session
+      return (await api.openSession({space:(await api.list()).home,id})).turns.at(-1).response
+    })
+    assert.equal(await reply.textContent(),persisted)
+    await page.locator(".chat-reply-guidance").waitFor()
+    await composer.fill("等待后续核对")
+    await app.evaluate(({ipcMain})=>{
+      const selected={display_name:"离线样本",slug:"offline-example"}
+      ipcMain.removeHandler("personal-models")
+      ipcMain.handle("personal-models",()=>({custom:[],plan:{config_revision:1,selected,models:[selected]}}))
+    })
+    await click("选择模型")
+    await page.locator(".model-row").filter({hasText:"离线样本"}).click()
+    await page.locator(".chat-reply-guidance").filter({hasText:"ChatGPT"}).waitFor()
+    await select(0,4,".chat-reply-note")
+    await page.keyboard.press("Control+l")
+    await page.locator(".excerpt-card").getByText(persisted.slice(0,4),{exact:true}).waitFor()
+    await select(0,4,".chat-reply-note")
+    await click("加入标记清单")
+    await page.locator(".open-marks b").waitFor()
+    assert.equal(await reply.textContent(),persisted)
+    await click("个人标记清单")
+    await page.locator(".personal-mark blockquote").getByText(persisted.slice(0,4),{exact:true}).waitFor()
+    await click("本项目")
+    const mark=page.locator(".personal-mark").filter({hasText:"跨页定位内容"})
+    await mark.getByText("定位",{exact:true}).click()
+    await page.waitForFunction(id=>document.querySelector(".turn-page")?.dataset.session===id&&
+      CSS.highlights.has("conversation-source"),source.id)
+    await page.evaluate(async()=>{
+      await new Promise(requestAnimationFrame)
+      await new Promise(requestAnimationFrame)
+    })
+    const located=await page.evaluate(()=>{
+      const [range]=CSS.highlights.get("conversation-source")
+      const scroll=document.querySelector(".turn-scroll"),bounds=scroll.getBoundingClientRect()
+      const rect=range.getBoundingClientRect()
+      return {text:range.toString(),position:range.startContainer.parentElement.closest("[data-position]").dataset.position,
+        visible:rect.top>=bounds.top&&rect.bottom<=bounds.bottom,awayFromTail:scroll.scrollHeight-scroll.scrollTop>2*scroll.clientHeight}
+    })
+    assert.deepEqual(located,{text:"跨页定位内容",position:"3",visible:true,awayFromTail:true})
+    assert.equal(await page.locator(".selection-panel").count(),0)
+    await click("打开会话 · 整理清单；取消预览")
+    await page.locator(".excerpt-card").getByText(persisted.slice(0,4),{exact:true}).waitFor()
+    assert.equal(await composer.inputValue(),"等待后续核对")
+    assert.equal(await page.evaluate(()=>CSS.highlights.has("conversation-source")),false)
   })
   await session(async({page,click,composer,allow,drag,app})=>{
     await composer.fill("资料报告")
@@ -315,7 +451,22 @@ try{
     const prompts=await app.evaluate(({app})=>app.prompts)
     assert.equal(prompts.length,2)
     assert(prompts.every(p=>p.message.includes(result.boards[0].name)&&p.detail.includes("first.txt")&&!p.detail.includes(root)))
+    for(const [name,data,reason] of [
+      ["large.txt",Buffer.alloc(1024*1024+1,65),"最大 1 MiB"],
+      ["broken.pdf","invalid","无法解析文件"],
+      ["binary.txt",Buffer.from([0xff]),"UTF-8"],
+      ["image.unknown","invalid","文件格式不受支持"],
+    ]){
+      const path=join(root,name)
+      await writeFile(path,data)
+      await drag([path])
+      const alert=page.getByRole("alert").filter({hasText:reason})
+      await alert.waitFor()
+      assert(!(await alert.innerText()).includes(root))
+      assert.equal((await state()).assets.length,result.assets.length)
+      assert.equal(await page.locator(".ct-attachments button").count(),2)
+    }
   })
   assert.equal(await readFile(files[0],"utf8"),"本机样本 0")
-  console.log("Conversation execution, native drop, private marks, restart, excerpt checks and isolated side drafts passed")
+  console.log("Execution records, native drop, private marks, cross-page location, stable replies and draft cleanup passed")
 }finally{await rm(root,{recursive:true,force:true,maxRetries:5})}

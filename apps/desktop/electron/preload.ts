@@ -14,8 +14,8 @@ function capture(event:ClipboardEvent|DragEvent){
   if(event.type==="drop")event.preventDefault()
   if(!receive||!area||area.disabled||area.readOnly||area.closest("[inert]")||
      event.type==="paste"&&(document.activeElement!==area||event.target!==area))return
-  const paths=Array.from(data.files,file=>webUtils.getPathForFile(file))
-  if(!paths.some(Boolean))return
+  const paths=Array.from(data.files,file=>webUtils.getPathForFile(file)).filter(Boolean)
+  if(!paths.length)return
   event.preventDefault()
   event.stopPropagation()
   const token=crypto.randomUUID()

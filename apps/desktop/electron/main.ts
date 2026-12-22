@@ -8,7 +8,7 @@ import type { Command, Snapshot, WorkAppearance } from "../shared"
 import { registerPortable } from "./portable"
 import { registerInbox } from "./inbox"
 import { bounded } from "./staticFiles"
-import { documentExtensions, documentLimit, importDocument, isDocument, isImageOnlyPdfError, readOriginal } from "./documents"
+import { documentExtensions, documentLimit, FileImportError, importDocument, isDocument, isImageOnlyPdfError, readOriginal } from "./documents"
 import { hasContent, registerLibrary } from "./library"
 import { registerPersonal } from "./personal"
 import { reservedPlanKey } from "./planGate"
@@ -333,7 +333,7 @@ async function open() {
         const name = basename(file)
         if (isDocument(name)) {
           const data = await bounded(file, documentLimit(name)).catch(() => {
-            throw Error("请选择本机普通文件。文本、CSV 最大 1 MiB，Office、PDF 最大 7 MiB。")
+            throw new FileImportError("请选择本机普通文件。文本、CSV 最大 1 MiB，Office、PDF 最大 7 MiB。")
           })
           try {
             snapshot = await importDocument(send, name, data, previous, undefined, space)
@@ -348,17 +348,19 @@ async function open() {
         const info = await lstat(file)
         const extension = extname(file).slice(1).toLowerCase()
         const mime = sourceTypes.has(extension) ? "text/plain" : Object.hasOwn(types, extension) ? types[extension] : undefined
-        if (!mime || !info.isFile() || info.size > 8 * 1024 * 1024)
-          throw Error("请选择不超过 8 MB 的普通文件。")
+        if (!mime) throw new FileImportError("文件格式不受支持，请选择文档、源码或图片。")
+        if (!info.isFile() || info.size > 8 * 1024 * 1024)
+          throw new FileImportError("请选择不超过 8 MiB 的普通文件。")
         if ((mime.startsWith("text/") || mime === "application/json") && info.size > 1024 * 1024)
-          throw Error("源码和文本文件不能超过 1 MB。")
+          throw new FileImportError("源码和文本文件不能超过 1 MiB。")
         const data = (await bounded(file,8*1024*1024)).toString("base64")
         snapshot = await send<Snapshot>({ op: "import", name: basename(file), mime, data, previous, ...(space ? { space } : {}) })
         ids.push(snapshot.result!)
       }
     } catch (e) {
       if (ids.length)
-        throw Error("已导入前 " + ids.length + " 份到资料库，其余未导入。请检查文件格式和大小。")
+        throw new FileImportError("已导入前 " + ids.length + " 份到资料库，其余未导入。"+
+          (e instanceof FileImportError ? e.message : "请检查文件格式和大小。"))
       throw e
     }
     return { ids, snapshot }

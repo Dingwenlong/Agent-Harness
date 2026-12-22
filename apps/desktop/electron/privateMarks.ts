@@ -41,7 +41,8 @@ export function privateMarks(dir:string,send:Send){
     }
     const db=new DatabaseSync(path)
     try{
-      db.exec(`PRAGMA trusted_schema=OFF;
+      db.exec(`PRAGMA busy_timeout=2000;
+        PRAGMA trusted_schema=OFF;
         CREATE TABLE IF NOT EXISTS marks(
           tag TEXT,space TEXT,session TEXT,position INTEGER,version INTEGER,role TEXT,
           start INTEGER,end INTEGER,digest TEXT,checked INTEGER DEFAULT 0,revision INTEGER DEFAULT 1,
@@ -86,7 +87,9 @@ export function privateMarks(dir:string,send:Send){
       check(["add","check","remove"].includes(action)&&exact(input,[...fields,"ref",
         ...action==="add"?[]:["revision"],...action==="check"?["checked"]:[]]))
       const ref=range(input.ref,true) as Anchor
-      check((await resolve(scope,[ref]))[0]&&current(),"ERR_EXCERPT_STALE")
+      // A stale source can still be removed from this owner's private index.
+      const [item]=await resolve(scope,action==="remove"?[]:[ref])
+      check(current()&&(action==="remove"||item),"ERR_EXCERPT_STALE")
       local(db=>{
         if(action==="add"){
           check(ref.session===id)

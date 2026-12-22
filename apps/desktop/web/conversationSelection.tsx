@@ -1,12 +1,13 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from "react"
 import {Bookmark,Check,LocateFixed,MessageCircleQuestion,Quote,Trash2,X} from "lucide-react"
 import type {Anchor,Excerpt,PrivateMark,TextRange} from "../conversation"
-import type {SessionTurn} from "../projectTasks"
+import type {SessionKey,SessionTurn} from "../projectTasks"
 import "./conversationSelection.css"
 
 type Choice={ref:TextRange;text:string;x:number;y:number}
 type Draft={quotes:Anchor[];sides:{ref:Anchor;question:string}[]}
 type Props={space:string;session:string;project:string;turns:SessionTurn[];enabled:boolean;busy:boolean
+  run:(work:()=>Promise<void>)=>Promise<void>
   jump:(ref:Anchor)=>Promise<void>;fail:(s:string)=>void;tell:(s:string)=>void}
 const api=window.harness.projects
 const bodySelector=".goal-message .goal-body,.chat-reply-note"
@@ -60,7 +61,7 @@ const label=(entry:Excerpt)=>[entry.title||"未命名会话",entry.ref.role==="u
   entry.time?new Date(entry.time).toLocaleString("zh-CN",{hour12:false}):"第 "+entry.ref.position+" 轮"].join(" · ")
 const focusComposer=()=>requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>(".turn-page .ct-composer textarea")?.focus({preventScroll:true}))
 
-export function useConversationSelection({space,session,project,turns,enabled,busy,jump,fail,tell}:Props){
+export function useConversationSelection({space,session,project,turns,enabled,busy,run,jump,fail,tell}:Props){
   const key=space+"/"+session
   const drafts=useRef(new Map<string,Draft>())
   const draft=drafts.current.get(key)??{quotes:[],sides:[]}
@@ -69,6 +70,7 @@ export function useConversationSelection({space,session,project,turns,enabled,bu
   const [projectWide,all]=useState(false)
   const [panel,show]=useState<"marks"|number>()
   const [choice,choose]=useState<Choice>()
+  const [locating,queue]=useState<Excerpt>()
   const [loaded,load]=useState<{key:string;entries:Excerpt[];marks:PrivateMark[]}>()
   const live=useRef("")
   const generation=useRef(0)
@@ -80,20 +82,54 @@ export function useConversationSelection({space,session,project,turns,enabled,bu
   const pending=marks.filter(item=>!item.checked).length
   const side=typeof panel==="number"?draft.sides[panel]:undefined
   function save(next:Draft){
+    if(live.current!==key)return
     drafts.current.set(key,next)
     refresh(n=>n+1)
   }
+  function clearSelection(){
+    generation.current++
+    load(undefined);choose(undefined);show(undefined);all(false);queue(undefined)
+    CSS.highlights.delete("conversation-source")
+    refresh(n=>n+1)
+  }
+  function archived(source:SessionKey){
+    drafts.current.delete(source.space+"/"+source.id)
+    // A project-wide mark can also have been quoted into a different session.
+    for(const [owner,value] of drafts.current){
+      if(!owner.startsWith(source.space+"/"))continue
+      const quotes=value.quotes.filter(ref=>ref.session!==source.id)
+      const sides=value.sides.filter(s=>s.ref.session!==source.id)
+      if(quotes.length||sides.length)drafts.current.set(owner,{quotes,sides})
+      else drafts.current.delete(owner)
+    }
+    if(source.space===space)clearSelection()
+  }
+  useEffect(()=>api.console.onDisconnect(()=>{
+    live.current=""
+    drafts.current.clear()
+    clearSelection()
+  }),[])
   useLayoutEffect(()=>{
     live.current=enabled?key:""
     load(undefined);choose(undefined);show(undefined);all(false)
     return ()=>{live.current="";generation.current++;CSS.highlights.delete("conversation-source")}
   },[enabled,key])
+  // Opening the session and prepending older pages can commit separately.
+  // Wait for the navigation lock to release and the final DOM to be in place.
+  useLayoutEffect(()=>{
+    if(!locating||busy)return
+    queue(undefined)
+    const {ref}=locating
+    if(!enabled||session!==ref.session)return
+    const turn=turns.find(t=>t.position===ref.position)
+    if(!turn||turn.restricted||turn.version!==ref.version||!highlight(locating))
+      fail("无法定位当前版本，请重新打开来源会话。")
+  },[locating,busy,enabled,session,turns])
   useEffect(()=>{
     if(!enabled)return
-    let offline=false
     const clear=()=>{generation.current++;load(undefined);choose(undefined)}
     async function read(){
-      if(offline||live.current!==key)return
+      if(live.current!==key)return
       const request=++generation.current
       try{
         const refs=[...draft.quotes,...draft.sides.map(s=>s.ref)]
@@ -106,11 +142,10 @@ export function useConversationSelection({space,session,project,turns,enabled,bu
         if(generation.current===request)load({key,entries,marks})
       }catch{if(generation.current===request)clear()}
     }
-    const off=api.console.onDisconnect(()=>{offline=true;clear()})
     void read()
     window.addEventListener("focus",read)
     const timer=setInterval(()=>{if(document.hasFocus()&&(draft.quotes.length||draft.sides.length||panel!==undefined))void read()},6000)
-    return ()=>{generation.current++;off();window.removeEventListener("focus",read);clearInterval(timer)}
+    return ()=>{generation.current++;window.removeEventListener("focus",read);clearInterval(timer)}
   },[enabled,key,revision,projectWide,last?.position,last?.version,last?.task,panel])
   useLayoutEffect(()=>{
     if(side)document.querySelector<HTMLTextAreaElement>(".side-question textarea")?.focus({preventScroll:true})
@@ -177,13 +212,14 @@ export function useConversationSelection({space,session,project,turns,enabled,bu
       window.removeEventListener("resize",close)
     }
   },[key,turns,enabled,busy,revision])
-  async function locate(ref:Anchor){
-    try{
-      const item=await resolve(ref)
+  function locate(ref:Anchor){
+    return run(async()=>{
+      const item=await resolve(ref).catch(()=>undefined)
+      if(!item)return report()
       show(undefined)
-      await jump(ref)
-      requestAnimationFrame(()=>{if(!highlight(item))fail("无法定位当前版本，请重新打开来源会话。")})
-    }catch{report()}
+      queue(item)
+      try{await jump(ref)}catch(error){queue(undefined);throw error}
+    })
   }
   async function mutate(item:PrivateMark,remove=false){
     try{
@@ -204,6 +240,7 @@ export function useConversationSelection({space,session,project,turns,enabled,bu
     </div>
   }
   return {
+    locating:!!locating,archived,
     refs:draft.quotes,
     sent:()=>save({...draft,quotes:[]}),
     toolbar:<>

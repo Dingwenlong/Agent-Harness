@@ -54,7 +54,7 @@ const api=window.harness.projects
 export function TaskExecution({task,session,turn,history=false,pinned=false}:{task:TaskRow;session:string;turn?:SessionTurn;history?:boolean;pinned?:boolean}){
   const [opened,open]=useState(!history)
   const [expanded,expand]=useState(false)
-  const [view,update]=useState<Execution>()
+  const [view,update]=useState<Execution & {records:boolean}>()
   const [failed,fail]=useState(false)
   const [retry,refresh]=useState(0)
   const {id,space,revision}=task
@@ -80,7 +80,7 @@ export function TaskExecution({task,session,turn,history=false,pinned=false}:{ta
         if(reading!==request)return
         clearTimeout(limit)
         if(result.revision<revision){lost();return}
-        update(result);fail(false)
+        update({...result,records:expanded});fail(false)
         if(["running","queued","receipt"].includes(result.stage))poll=setTimeout(read,850)
       }catch{if(reading===request)lost()}
     }
@@ -103,15 +103,20 @@ export function TaskExecution({task,session,turn,history=false,pinned=false}:{ta
     s.state==="queued"&&view.stage==="approval"?"待授权":undefined}))
   return <ExecutionPanel steps={view.dynamic?steps.filter(s=>!s.model):steps} detail={!turn} finished={finished}
     status={label} active={active} dynamic={view.dynamic}
-    expanded={expanded} toggle={()=>expand(v=>!v)}>
-    {view.attempts.map(a=><p key={a.attempt}>
-      <b>第 {a.attempt} 次执行</b><span>消息 v{a.version} · {approval[a.approval]??"授权待核对"}</span>
-      <span>{a.state==="completed"&&a.result?"已记录结果":stateText(a.state)}</span>
-    </p>)}
-    {steps.map((s,i)=><p key={"step"+i}>
-      <b>步骤 {s.ordinal}</b><span>{s.name}{s.dependency!=null?" · 依赖步骤 "+s.dependency:""}</span>
-      <span>{s.verifiedOutput?"已记录输出摘要":s.note??stateText(s.state)}</span>
-    </p>)}
-    {!steps.length&&!view.attempts.length&&<p>暂无独立执行回执。</p>}
+    expanded={expanded} toggle={()=>{
+      if(!expanded)update(previous=>previous&&{...previous,records:false})
+      expand(v=>!v)
+    }}>
+    {!view.records?<p role="status">正在读取执行记录…</p>:<>
+      {view.attempts.map(a=><p key={a.attempt}>
+        <b>第 {a.attempt} 次执行</b><span>消息 v{a.version} · {approval[a.approval]??"授权待核对"}</span>
+        <span>{a.state==="completed"&&a.result?"已记录结果":stateText(a.state)}</span>
+      </p>)}
+      {steps.map((s,i)=><p key={"step"+i}>
+        <b>步骤 {s.ordinal}</b><span>{s.name}{s.dependency!=null?" · 依赖步骤 "+s.dependency:""}</span>
+        <span>{s.verifiedOutput?"已记录输出摘要":s.note??stateText(s.state)}</span>
+      </p>)}
+      {!steps.length&&!view.attempts.length&&<p>暂无独立执行回执。</p>}
+    </>}
   </ExecutionPanel>
 }

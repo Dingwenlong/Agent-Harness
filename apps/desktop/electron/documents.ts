@@ -10,6 +10,8 @@ const formats = {
   doc: "text/plain", docx: "text/plain", xls: "text/csv", xlsx: "text/csv", pdf: "text/plain",
 }
 const MiB = 1024 * 1024
+// Only fixed, user-facing validation messages may cross the project IPC boundary.
+export class FileImportError extends Error {}
 export const pdfWithoutText = "PDF 没有可提取的文字，请先进行 OCR 识别。"
 export const isImageOnlyPdfError = (error: unknown) => error instanceof Error && error.message === pdfWithoutText
 const extension = (name: string) => extname(name).slice(1).toLowerCase()
@@ -28,9 +30,9 @@ export function decodeDocumentText(bytes: Uint8Array) {
   try {
     text = new TextDecoder(encoding, { fatal: true }).decode(bytes)
   } catch {
-    throw Error("无法解码，请将文件另存为 UTF-8 或带字节序标记的 UTF-16。")
+    throw new FileImportError("无法解码，请将文件另存为 UTF-8 或带字节序标记的 UTF-16。")
   }
-  if (text.includes("\0")) throw Error("文件含二进制内容，请选择纯文本。")
+  if (text.includes("\0")) throw new FileImportError("文件含二进制内容，请选择纯文本。")
   return text
 }
 
@@ -41,7 +43,7 @@ let activeParsers = 0
 // The parser receives only a byte copy and a known extension. Do not hand
 // filenames, folder permissions, callbacks or renderer-provided URLs to it.
 function extract(ext: string, bytes: Buffer): Promise<string> {
-  if (activeParsers >= 2) return Promise.reject(Error("已有两份文档正在解析，请稍后重试。"))
+  if (activeParsers >= 2) return Promise.reject(new FileImportError("已有两份文档正在解析，请稍后重试。"))
   activeParsers++
   return new Promise<string>((resolve, reject) => {
     const data = Uint8Array.from(bytes)
@@ -60,8 +62,8 @@ function extract(ext: string, bytes: Buffer): Promise<string> {
       // Release the slot only after the old worker has fully exited.
       void worker.terminate().then(() => {
         if (text !== undefined) resolve(text)
-        else reject(Error(message || "无法解析文件。请确认格式正确、文件未损坏或加密。"))
-      }, () => reject(Error("未能结束文档解析，请稍后重试。")))
+        else reject(new FileImportError(message || "无法解析文件。请确认格式正确、文件未损坏或加密。"))
+      }, () => reject(new FileImportError("未能结束文档解析，请稍后重试。")))
     }
     const timer = setTimeout(() => finish("解析超时，请拆分文件后重试。"), 20000)
     worker.once("error", () => finish())
@@ -71,15 +73,15 @@ function extract(ext: string, bytes: Buffer): Promise<string> {
 }
 
 export async function parseDocument(name: string, bytes: Buffer) {
-  if (!safeName(name) || !isDocument(name)) throw Error("文件名或文档格式不受支持。")
+  if (!safeName(name) || !isDocument(name)) throw new FileImportError("文件名或文档格式不受支持。")
   if (!bytes.length || bytes.length > documentLimit(name))
-    throw Error("文件为空或超过限制。文本和 CSV 最多 1 MiB，Office 和 PDF 最多 7 MiB。")
+    throw new FileImportError("文件为空或超过限制。文本和 CSV 最多 1 MiB，Office 和 PDF 最多 7 MiB。")
   const ext = extension(name) as keyof typeof formats
   const text = ["txt", "md", "markdown"].includes(ext)
     ? decodeDocumentText(bytes)
     : await extract(ext, bytes)
-  if (!text.trim() || text.includes("\0")) throw Error("未找到可提炼的文字。")
-  if (Buffer.byteLength(text) > MiB) throw Error("提取出的文本超过 1 MiB，请拆分文件后重试。")
+  if (!text.trim() || text.includes("\0")) throw new FileImportError("未找到可提炼的文字。")
+  if (Buffer.byteLength(text) > MiB) throw new FileImportError("提取出的文本超过 1 MiB，请拆分文件后重试。")
   return { text, mime: formats[ext] }
 }
 
