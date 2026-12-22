@@ -2,13 +2,13 @@
 
 [架构](architecture-v0.2.md) · [控制台契约](agent-console-contract.md) · [小工具契约](mini-tools-contract.md) · [扩展目录契约](extension-directory-contract.md) · [验收表](acceptance.md) · [V0.1 Beta 实施记录](../v0.1/contracts/unification-review.md)
 
-**当前进入 [V0.2.0-alpha.3 技术评审](alpha.3.md)。** [alpha.1 单项目只读控制台](alpha.1.md)与 [alpha.2 主窗口会话体验](alpha.2.md)已复验通过。可运行基线为 `46c43c9`，任务库仍为 CTSK 6。建议先在隔离库验证只读增量与后台重连，再按迁库、回退和在途结算结果逐项开放派发控制。
+**当前开发 [V0.2.0-alpha.3a 只读增量与重连](alpha.3.md)。** [alpha.1 单项目只读控制台](alpha.1.md)与 [alpha.2 主窗口会话体验](alpha.2.md)已复验通过。可运行基线为 `46c43c9`，任务库仍为 CTSK 6。建议先在隔离库验证只读增量与后台重连，再按迁库、回退和在途结算结果逐项开放派发控制。
 
 | 批次 | 交付范围 | 优先级 |
 | --- | --- | --- |
 | alpha.1 | C1a 单项目只读控制台，仅在控制台展示任务状态、步骤和证据索引 | P0 |
 | alpha.2 | 首先接入会话内执行清单和常驻状态行，再做文件粘贴、拖放、引用与私人标记 | P0 |
-| [alpha.3](alpha.3.md) | C1b 增量与重连，C2 受控暂停和恢复。持久事件水位、派发开关迁库及回退、桌面管道推送帧分别验证 | P0 |
+| [alpha.3](alpha.3.md) | Alpha.3a 使用 CTSK 7 实现 C1b 增量与重连，Alpha.3b 使用 CTSK 8 实现 C2 受控暂停和恢复。持久事件水位、派发开关迁库及回退、桌面管道推送帧分别验证 | P0 |
 | alpha.4 | 统一扩展目录与项目授权。进入本批前先统一用户可见词表，区分已落地的插件、Skill、迷你应用和新增的小工具（Mini Tools） | P1 |
 | alpha.5 | 小工具的画布交互、技能导入导出 | P1 |
 | alpha.6 | 多角色协作、独立复核、经验纠错与进化 | P1 |
