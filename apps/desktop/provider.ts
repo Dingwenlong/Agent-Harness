@@ -2,7 +2,7 @@
 // prompt. Validate before crossing the renderer IPC boundary and again in main.
 export const providerIds=["OpenAI","Claude","Gemini","DeepSeek"] as const
 type Provider=typeof providerIds[number]
-export type ProviderProfile={id:Provider;model:string;url:string;revision:number}
+export type ProviderProfile={id:Provider;model:string;models:string[];url:string;revision:number}
 export type ToolOptions={policy:"ask"|"allow"|"deny";files:boolean;directory:boolean;knowledge:boolean}
 export const defaultTools:Readonly<ToolOptions>=Object.freeze({policy:"ask",files:false,directory:false,knowledge:false})
 function validTools(t:unknown):t is ToolOptions{
@@ -20,18 +20,29 @@ export type ProviderTask={
 export const validTaskId=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{32}$/.test(value)
 export const validModel=(value:unknown):value is string=>
   typeof value==="string"&&/^[a-zA-Z0-9][\w.:/-]{0,127}$/.test(value)
+export const validModels=(value:unknown):value is string[]=>
+  Array.isArray(value)&&value.length>=1&&value.length<=32&&value.every(validModel)&&new Set(value).size===value.length
 
 export function providerRequest(method:string,p:any){
   if(!p||typeof p!=="object"||Array.isArray(p))return false
   const keys=Object.keys(p)
   if(method==="custom_list"||method==="custom_history")return keys.length===0
   if(method==="custom_review")return keys.sort().join(",")==="accept,id"&&validTaskId(p.id)&&typeof p.accept==="boolean"
+  if(method==="custom_models"){
+    return keys.sort().join(",")==="expected_config_revision,models,provider"&&
+      providerIds.includes(p.provider)&&validModels(p.models)&&
+      Number.isSafeInteger(p.expected_config_revision)&&p.expected_config_revision>0
+  }
   if(!providerIds.includes(p.provider)||!validModel(p.model)||
      !Number.isSafeInteger(p.expected_config_revision)||p.expected_config_revision<0)return false
   const send=method==="custom_send"
   if(!send&&method!=="custom_save"&&method!=="custom_remove")return false
   if(method!=="custom_save"&&!p.expected_config_revision)return false
   const required=["provider","model","expected_config_revision"]
+  if(method==="custom_save"&&"models" in p){
+    if(!validModels(p.models)||!p.models.includes(p.model))return false
+    required.push("models")
+  }
   if(send){
     required.push("text")
     if("tools" in p){

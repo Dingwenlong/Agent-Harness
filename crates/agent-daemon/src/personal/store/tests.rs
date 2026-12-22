@@ -35,6 +35,27 @@ fn independent_key_slots_survive_plan_logout_and_reject_stale_changes() {
     assert!(s
         .set_key("Gemini", "model/2", 1, Some("a bad key"))
         .is_err());
+    let multi = vec!["gpt-5.4".to_string(), "gpt-5.4-mini".to_string()];
+    s.set_key_models("OpenAI", &multi, 0, Some(MARKER)).unwrap();
+    assert_eq!(s.api_models("OpenAI"), Ok((1, multi.clone())));
+    assert_eq!(s.api_key("OpenAI", "gpt-5.4", 1).unwrap().as_str(), MARKER);
+    assert_eq!(
+        s.api_key("OpenAI", "gpt-5.4-mini", 1).unwrap().as_str(),
+        MARKER
+    );
+    assert!(s.api_key("OpenAI", "other", 1).is_err());
+    let extended = vec![
+        "gpt-5.4".to_string(),
+        "gpt-5.4-mini".to_string(),
+        "o4-mini".to_string(),
+    ];
+    s.update_key_models("OpenAI", &extended, 1).unwrap();
+    assert_eq!(s.api_models("OpenAI"), Ok((2, extended.clone())));
+    drop(s);
+    profile.no_plaintext();
+    let s = profile.open();
+    assert_eq!(s.api_models("OpenAI"), Ok((2, extended)));
+    assert_eq!(s.api_key("OpenAI", "o4-mini", 2).unwrap().as_str(), MARKER);
 }
 
 struct Profile(PathBuf);
@@ -174,6 +195,135 @@ fn plan_catalog_binds_every_choice_to_the_lease_and_exact_registration() {
         json!({"configured":false,"config_revision":5})
     );
     assert!(picker.is_none());
+}
+
+#[test]
+fn plan_multi_model_toggle_batch_activate_and_remove_persist_across_reopen() {
+    use super::super::{
+        catalog::{activate, remove, status, Catalog},
+        deadline, parse,
+    };
+    use serde_json::json;
+
+    let p = Profile::new();
+    let mut s = p.bound();
+    let rows: Vec<_> = (0..4)
+        .map(|i| Model {
+            display_name: format!("GPT Model {i}"),
+            slug: format!("gpt-model-{i}"),
+        })
+        .collect();
+    let mut picker = Some(
+        Catalog::new(
+            &s,
+            rows.clone(),
+            now().unwrap(),
+            deadline(),
+            s.grant().unwrap().expires_at_ms,
+        )
+        .unwrap(),
+    );
+    let req = |method: &str, params| {
+        parse(
+            &serde_json::to_vec(&json!({
+                "method": method, "request_id": "r", "params": params
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let v0 = status(&s, &mut picker).unwrap();
+    // Toggle two models on
+    picker
+        .as_mut()
+        .unwrap()
+        .toggle(
+            &mut s,
+            &req(
+                "model.toggle",
+                json!({"expected_config_revision": v0["config_revision"], "ticket": v0["catalog"]["models"][0]["ticket"]}),
+            ),
+        )
+        .unwrap();
+    let v1 = status(&s, &mut picker).unwrap();
+    assert_eq!(v1["selected"]["slug"], "gpt-model-0");
+    assert_eq!(v1["models"].as_array().unwrap().len(), 1);
+    picker
+        .as_mut()
+        .unwrap()
+        .toggle(
+            &mut s,
+            &req(
+                "model.toggle",
+                json!({"expected_config_revision": v1["config_revision"], "ticket": v1["catalog"]["models"][2]["ticket"]}),
+            ),
+        )
+        .unwrap();
+    let v2 = status(&s, &mut picker).unwrap();
+    assert_eq!(v2["selected"]["slug"], "gpt-model-0");
+    assert_eq!(v2["models"].as_array().unwrap().len(), 2);
+    // Activate saved model without catalog ticket
+    activate(
+        &mut s,
+        &mut picker,
+        &req(
+            "model.activate",
+            json!({"expected_config_revision": v2["config_revision"], "slug": "gpt-model-2"}),
+        ),
+    )
+    .unwrap();
+    assert_eq!(s.text_model().unwrap().slug, "gpt-model-2");
+    // Unassociated slug is rejected
+    let rev = s.index.config;
+    assert_eq!(
+        activate(
+            &mut s,
+            &mut picker,
+            &req(
+                "model.activate",
+                json!({"expected_config_revision": rev, "slug": "gpt-model-1"}),
+            ),
+        ),
+        Err(STALE)
+    );
+    // Batch associate 3 models
+    let v3 = status(&s, &mut picker).unwrap();
+    let tickets: Vec<_> = [1, 2, 3]
+        .into_iter()
+        .map(|i| v3["catalog"]["models"][i]["ticket"].clone())
+        .collect();
+    picker
+        .as_mut()
+        .unwrap()
+        .set_models(
+            &mut s,
+            &req(
+                "model.set_models",
+                json!({"expected_config_revision": v3["config_revision"], "tickets": tickets}),
+            ),
+        )
+        .unwrap();
+    assert_eq!(s.enabled_models().len(), 3);
+    assert_eq!(s.text_model().unwrap().slug, "gpt-model-2");
+    // Remove active model promotes first remaining
+    let rev = s.index.config;
+    remove(
+        &mut s,
+        &mut picker,
+        &req(
+            "model.remove",
+            json!({"expected_config_revision": rev, "slug": "gpt-model-2"}),
+        ),
+    )
+    .unwrap();
+    assert_eq!(s.enabled_models().len(), 2);
+    assert_eq!(s.text_model().unwrap().slug, "gpt-model-1");
+    // Reopen from disk preserves all enabled models
+    drop(s);
+    let s = p.open();
+    let slugs: Vec<_> = s.enabled_models().into_iter().map(|c| c.slug.as_str()).collect();
+    assert_eq!(slugs, vec!["gpt-model-1", "gpt-model-3"]);
+    assert_eq!(s.text_model().unwrap().slug, "gpt-model-1");
 }
 
 impl Drop for Profile {

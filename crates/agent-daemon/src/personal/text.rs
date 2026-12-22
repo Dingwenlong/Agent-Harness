@@ -35,6 +35,12 @@ struct Review {
     id: String,
     accept: bool,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SwitchModel {
+    expected_config_revision: u64,
+    slug: String,
+}
 
 fn valid_id(id: &str) -> bool {
     id.len() == 32
@@ -241,10 +247,17 @@ impl Runtime {
         } else {
             Value::Null
         };
+        let models: Vec<_> = s
+            .enabled_models()
+            .into_iter()
+            .map(|m| json!({"display_name":m.name,"slug":m.slug}))
+            .collect();
         Ok(json!({
             "config":s.index.config,
             "account":account.map(|r|&r.alias),
             "model":model.map(|m|&m.slug),
+            "model_name":model.map(|m|&m.name),
+            "models":models,
             "quota":account.map(|r|r.quota.as_str()).unwrap_or("unknown"),
             "auth":s.index.active.as_ref().map(|a|a.state()).unwrap_or("disconnected"),
             "next":self.team.as_ref().filter(|_|self.run.is_none()).map(|t|json!({"id":t.root,"step":t.step})),
@@ -661,6 +674,19 @@ impl Runtime {
                     return Err(BUSY);
                 }
                 self.start(s, ui, Some(r))?;
+            }
+            "text.switch_model" => {
+                if self.active() {
+                    return Err(BUSY);
+                }
+                let SwitchModel {
+                    expected_config_revision,
+                    slug,
+                } = r.params()?;
+                if expected_config_revision != s.index.config {
+                    return Err(STALE);
+                }
+                s.activate_saved(&slug)?;
             }
             "text.review" => {
                 if self.active() {

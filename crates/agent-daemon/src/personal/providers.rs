@@ -27,6 +27,15 @@ struct Configure {
     endpoint_id: String,
     operation: String,
     model: String,
+    #[serde(default)]
+    models: Vec<String>,
+    expected_config_revision: u64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateModels {
+    endpoint_id: String,
+    models: Vec<String>,
     expected_config_revision: u64,
 }
 #[derive(Deserialize)]
@@ -120,8 +129,9 @@ impl ModelPort for ApiProject<'_> {
 fn list(s: &Store) -> Result<Value> {
     let mut profiles = Vec::new();
     for provider in SERVICES {
-        let (revision, model) = s.api_status(provider)?;
-        profiles.push(json!({"id":provider,"model":model,"revision":revision,"url":provider_wire::endpoint(provider).ok_or(BAD)?}));
+        let (revision, models) = s.api_models(provider)?;
+        let model = models.first().map(String::as_str).unwrap_or("");
+        profiles.push(json!({"id":provider,"model":model,"models":models,"revision":revision,"url":provider_wire::endpoint(provider).ok_or(BAD)?}));
     }
     Ok(json!({"profiles":profiles}))
 }
@@ -129,8 +139,18 @@ fn list(s: &Store) -> Result<Value> {
 fn configure(s: &mut Store, ui: &Native, p: Configure) -> Result<Value> {
     let provider = &p.endpoint_id;
     let url = provider_wire::endpoint(provider).ok_or(BAD)?;
-    let (revision, current) = s.api_status(provider)?;
-    if p.expected_config_revision != revision || !valid_model(&p.model) {
+    let (revision, current_models) = s.api_models(provider)?;
+    let current = current_models.first().map(String::as_str).unwrap_or("");
+    let target_models = if p.models.is_empty() {
+        vec![p.model.clone()]
+    } else {
+        p.models.clone()
+    };
+    if p.expected_config_revision != revision
+        || !valid_model(&p.model)
+        || !target_models.iter().any(|m| m == &p.model)
+        || !super::store::valid_models(&target_models)
+    {
         return Err(STALE);
     }
     let until = deadline();
@@ -163,12 +183,22 @@ fn configure(s: &mut Store, ui: &Native, p: Configure) -> Result<Value> {
     if Instant::now() >= until {
         return Err(TIMEOUT);
     }
-    s.set_key(
+    s.set_key_models(
         provider,
-        &p.model,
+        &target_models,
         revision,
         key.as_ref().map(|v| v.as_str()),
     )?;
+    Ok(json!({"saved":true}))
+}
+
+fn update_models(s: &mut Store, ui: &Native, p: UpdateModels) -> Result<Value> {
+    let _ = provider_wire::endpoint(&p.endpoint_id).ok_or(BAD)?;
+    if !super::store::valid_models(&p.models) {
+        return Err(BAD);
+    }
+    ui.peer.verify_send()?;
+    s.update_key_models(&p.endpoint_id, &p.models, p.expected_config_revision)?;
     Ok(json!({"saved":true}))
 }
 
@@ -179,8 +209,10 @@ fn validate(s: &Store, p: &Send) -> Result<()> {
         p.permit.len()!=64 || !p.permit.bytes().all(|b|b.is_ascii_hexdigit()&&!b.is_ascii_uppercase()){
         return Err(BAD);
     }
+    let (rev, models) = s.api_models(&p.provider)?;
     if !valid_model(&p.model)
-        || s.api_status(&p.provider)? != (p.expected_config_revision, p.model.as_str())
+        || rev != p.expected_config_revision
+        || !models.iter().any(|m| m == &p.model)
     {
         return Err(STALE);
     }
@@ -340,6 +372,7 @@ pub(super) fn handle(s: &mut Store, ui: &mut Native, r: &Request) -> Result<Valu
             list(s)
         }
         "credential.prompt" => configure(s, ui, r.params()?),
+        "provider.models" => update_models(s, ui, r.params()?),
         "provider.send" => send(s, ui, r.params()?, &r.request_id),
         "provider.history" => {
             r.empty()?;

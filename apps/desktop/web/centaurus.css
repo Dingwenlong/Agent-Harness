@@ -204,7 +204,7 @@ body,.shell {background:var(--paper)}
 :root{--read-body:16px;--read-label:14px;--read-meta:13px;--read-input:16px}
 :root[data-reading="compact"]{--read-body:14px;--read-label:13px;--read-meta:12px}
 :root[data-reading="large"]{--read-body:18px;--read-label:16px;--read-meta:15px;--read-input:18px}
-.shell .ct-branch button,.shell .ct-board>button,.ct-line .ct-cut:not(small),
+.shell .ct-branch button,.shell .ct-board button,.ct-line .ct-cut:not(small),
 .ct-thread :is(.ct-proof,.ai-progress,.ai-details summary,.ct-note),.ct-target{font-size:var(--read-label)}
 .shell :is(.ct-thread,.ct-line,.ct-sheet,.ct-board,footer) small,.shell .ct-line time,
 .shell .ct-status,.ct-proof :is(h3,.ai-details,.mode-details p),.ct-proof .mode-evidence,

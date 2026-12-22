@@ -231,6 +231,7 @@ async function open() {
         "mode_decide",
         "board",
         "rename",
+        "delete_board",
         "save",
         "note",
         "favorite",
@@ -243,6 +244,11 @@ async function open() {
       ].includes(cmd.op)
     )
       throw Error("操作无效")
+    if (cmd.op === "delete_board") {
+      if (!Number.isSafeInteger(cmd.board) || cmd.board <= 0 || !Number.isSafeInteger(cmd.revision) || cmd.revision <= 0)
+        throw Error("画布参数无效")
+      return send(cmd)
+    }
     if (cmd.op === "mode_decide") {
       const state = await send<Snapshot>({ op: "state" })
       const task = state.mode_tasks.find((t) => t.id === cmd.id && t.revision === cmd.revision)

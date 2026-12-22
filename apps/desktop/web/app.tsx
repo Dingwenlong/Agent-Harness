@@ -15,6 +15,7 @@ import {
   Download,
   FileText,
   Sparkles,
+  Trash2,
 } from "lucide-react"
 import { Canvas, CardFace, Picture, isImage, format, size, fitScene, clean } from "./board"
 import type {
@@ -230,6 +231,7 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
   const createSpaceTag = entry.space && entry.space !== homeSpace ? entry.space : boardSpaceTag
   const boardProjectName = projects.state?.spaces.find((s) => s.id === boardOwner)?.name ?? "个人项目"
   const locking = useRef(false)
+  const [canvasEmpty, setCanvasEmpty] = useState(true)
   const [boardMore, setBoardMore] = useState(false)
   const boardMoreRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -410,12 +412,67 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
     const boardAtoms = state.atoms.filter((a) => a.board === board.id)
     return [...boardAtoms, ...library].filter((a) => a.state === "candidate" && a.fresh).length
   }, [state, board?.id, library])
+  const canDeleteTarget = useCallback((target?: { id: number; scene: Scene }) => {
+    if (!state || !target || state.boards.length <= 1 || target.scene.nodes.length > 0) return false
+    if (rows.some((r) => r.board === target.id)) return false
+    if (inbox.some((s) => s.board === target.id)) return false
+    if (state.atoms.some((a) => a.board === target.id)) return false
+    if (projects.state?.tasks.some((t) => t.boards?.includes(target.id))) return false
+    if (board && target.id === board.id && view === "board" && !canvasEmpty) return false
+    return true
+  }, [state, rows, inbox, projects.state?.tasks, board, view, canvasEmpty])
+  const canDeleteCurrentBoard = Boolean(board && canDeleteTarget(board))
+  const removableBoards = useMemo(
+    () => (state ? state.boards.filter((b) => canDeleteTarget(b)).map((b) => b.id) : []),
+    [state, canDeleteTarget],
+  )
+  async function deleteBoard(targetId?: number) {
+    const target = state?.boards.find((b) => b.id === (targetId ?? board?.id))
+    if (!state || !target) return
+    if (state.boards.length <= 1) {
+      notify("至少需要保留一张画布")
+      return
+    }
+    if (!canDeleteTarget(target)) {
+      notify("画布内仍有资料或关联记录，清空后可移除")
+      return
+    }
+    let shouldLeave = false
+    const ok = await safely(async () => {
+      if (project && project.board === target.id) {
+        setShowProject(false)
+        setProject(undefined)
+        indexSessionRef.current = undefined
+        await api.indexClose(project.session).catch(() => {})
+      }
+      if (inbox.some((s) => s.board === target.id)) {
+        await api.inboxDisconnect(target.id).catch(() => {})
+      }
+      const res = await commit({ op: "delete_board", board: target.id, revision: target.revision })
+      if (board && target.id === board.id) {
+        const sameProject = res.boards.filter((b) => ownerOf(b) === ownerOf(target))
+        if (sameProject.length > 0) {
+          localStorage.setItem("board", String(sameProject[0].id))
+          setActive(sameProject[0].id)
+          setInitialGoal("")
+          select([])
+          setUndo([])
+          setRedo([])
+        } else {
+          shouldLeave = true
+        }
+      }
+      notify("已移除空画布「" + target.name + "」")
+    })
+    if (ok && shouldLeave) leave("home")
+  }
   const modalOpen = searching || showProject || !!editor || !!dialog || !!preview
   // Publish actions only from a committed render, in sync with the shell state.
   useImperativeHandle(bridge, () => ({
     go,
     switchBoard: changeBoard,
     createBoard: () => openDialog("new"),
+    deleteBoard: (id: number) => void deleteBoard(id),
     openRow,
     openSearch: () => setSearching(true),
     openInbox: () => go("inbox"),
@@ -435,8 +492,10 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
       settings: Boolean(settings),
       pending,
       candidates,
+      canDeleteCurrentBoard,
+      removableBoards,
     })
-  }, [onShell, state, board, currentPage, rows, detailKey, inbox, busy, modalOpen, settings, pending, candidates])
+  }, [onShell, state, board, currentPage, rows, detailKey, inbox, busy, modalOpen, settings, pending, candidates, canDeleteCurrentBoard, removableBoards])
   if (!state || !board) {
     return (
       <main aria-label={labels[currentPage]}><div className="start">
@@ -730,6 +789,12 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
               <button type="button" onClick={()=>{setBoardMore(false);setShowProject(true)}}>
                 <FolderOpen size={15}/><span>浏览项目源码目录</span>
               </button>
+              <hr className="board-more-sep"/>
+              <button type="button" className="danger" disabled={!canDeleteCurrentBoard}
+                title={canDeleteCurrentBoard?"移除当前空画布":boards.length<=1?"至少保留一张画布":"清空画布内的资料和关联记录后可移除"}
+                onClick={()=>{setBoardMore(false);void deleteBoard(board.id)}}>
+                <Trash2 size={15}/><span>移除空画布</span>
+              </button>
             </div>}
           </div>}
         </header>}
@@ -761,6 +826,9 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
                 remove={remove}
                 importFile={() => importFiles()}
                 note={() => openDialog("note")}
+                canDeleteBoard={canDeleteCurrentBoard}
+                deleteBoard={() => void deleteBoard(board.id)}
+                onEmptyChange={setCanvasEmpty}
               />
               <CanvasTask key={"task:"+board.id} selected={selectedAssets} busy={busy} initial={initialGoal}
                 projectName={boardProjectName}

@@ -119,15 +119,16 @@ try{
   // A saved answer can be re-selected, but prior knowledge and approvals
   // must never be attached to a project draft automatically.
   assert.doesNotMatch(await page.locator(".chief-body").innerText(),/简报必须核对日期|会议规则/)
-  await click("任务中心")
-  await click("ChatGPT 任务记录")
-  await click("新建任务")
+  await click("任务记录")
+  await page.locator(".unified-center").waitFor()
+  assert.equal(await button("云端模型记录").count(),0)
+  await click("新对话")
   await click("选择画布")
   await page.locator(".choice-menu button").last().click()
   // New sessions cannot inherit drafts or selected files from an earlier session.
   assert.equal(await page.getByLabel("任务目标").inputValue(),"")
   assert.equal(await page.locator(".ct-attachments").getByText(/创意方向/).count(),0)
-  assert.deepEqual(await app.evaluate(({app})=>app.opened),[["work"],["history"]])
+  assert.deepEqual(await app.evaluate(({app})=>app.opened),[["work"]])
   const result=await page.evaluate(()=>window.harness.command({op:"state"}))
   assert.deepEqual(result.jobs,[])
   assert.deepEqual(result.mode_tasks,[])

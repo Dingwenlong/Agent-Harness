@@ -4,7 +4,7 @@ import type { PluginRegistry, TaskMode, ToolDetails, ToolHit } from "../shared"
 import "./plugins.css"
 import { PortablePane } from "./portable"
 
-const tabs = ["内置小工具", "扩展工具包"] as const
+const tabs = ["插件", "Skill", "迷你应用"] as const
 type Props = {
   registry: PluginRegistry
   board: number
@@ -78,7 +78,7 @@ export function PluginCenter({
   const [results, setResults] = useState<ToolHit[]>()
   const [error, setError] = useState(false)
   useEffect(() => {
-    if (tab !== 0) return
+    if (tab !== 2) return
     let current = true
     setResults(undefined)
     setError(false)
@@ -102,13 +102,13 @@ export function PluginCenter({
   }, [board, boardRevision, query, mode, registry.revision, tab])
   return (
     <section className="apps plugin-center">
-      <div className="extension-nav" role="tablist" aria-label="插件分类">
+      <div className="extension-nav" role="tablist" aria-label="扩展分类">
         {tabs.map((label, index) => (
           <button key={label} id={"extension-tab-" + index} role="tab"
             aria-controls={"extension-panel-" + index} aria-selected={tab === index}
             tabIndex={tab === index ? 0 : -1} onClick={() => setTab(index)}
             onKeyDown={(event) => {
-              const next = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 }[event.key]
+              const next = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key]
               if (next === undefined) return
               event.preventDefault()
               setTab(next)
@@ -119,10 +119,16 @@ export function PluginCenter({
         ))}
       </div>
       <div role="tabpanel" id="extension-panel-0" aria-labelledby="extension-tab-0" hidden={tab !== 0}>
-        {tab === 0 && (
+        {tab === 0 && <PortablePane board={board} boardName={boardName} section="plugins" />}
+      </div>
+      <div role="tabpanel" id="extension-panel-1" aria-labelledby="extension-tab-1" hidden={tab !== 1}>
+        {tab === 1 && <PortablePane board={board} boardName={boardName} section="skills" />}
+      </div>
+      <div role="tabpanel" id="extension-panel-2" aria-labelledby="extension-tab-2" hidden={tab !== 2}>
+        {tab === 2 && (
         <>
-          <h2>内置小工具</h2>
-          <p>开箱即用的本机小工具，可随时开启或关闭。关闭后，以前生成的文件仍保留在「我的文件」。</p>
+          <h2>迷你应用</h2>
+          <p>开箱即用的本机迷你应用，可随时开启或关闭。关闭后，以前生成的文件仍保留在「我的文件」。</p>
           {registry.items.map(({ card, enabled }) => (
             <article key={card.id}>
               <div className="app-icon">
@@ -161,9 +167,9 @@ export function PluginCenter({
             </article>
           ))}
           <div className="tool-filter">
-            <h3>查找可用工具</h3>
+            <h3>查找可用能力</h3>
             <div className="grow" />
-            <div role="group" aria-label="工具适用模式">
+            <div role="group" aria-label="迷你应用适用模式">
               {(["work", "coding"] as const).map((value) => (
                 <button key={value} aria-pressed={mode === value} onClick={() => setMode(value)}>
                   {value === "work" ? "文档与整理" : "代码检查"}
@@ -183,7 +189,7 @@ export function PluginCenter({
               />
             </label>
             {error ? (
-              <p role="alert">无法读取目录，请重新打开内置小工具。</p>
+              <p role="alert">无法读取目录，请重新打开迷你应用。</p>
             ) : results?.length ? (
               results.map((hit) => <ToolInfo key={hit.binding.tool} hit={hit} />)
             ) : (
@@ -191,18 +197,15 @@ export function PluginCenter({
                 {!results
                   ? "正在查找…"
                   : query.trim()
-                    ? "没有匹配的已启用工具"
+                    ? "没有匹配的已启用迷你应用"
                     : mode === "coding"
-                      ? "代码检查暂无可用的内置小工具。"
-                      : "当前没有已启用的内置小工具。"}
+                      ? "代码检查暂无可用的迷你应用。"
+                      : "当前没有已启用的迷你应用。"}
               </p>
             )}
           </div>
         </>
         )}
-      </div>
-      <div role="tabpanel" id="extension-panel-1" aria-labelledby="extension-tab-1" hidden={tab !== 1}>
-        {tab === 1 && <PortablePane board={board} boardName={boardName} />}
       </div>
     </section>
   )

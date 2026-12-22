@@ -1,17 +1,41 @@
 //! Short-lived plan choices belong to one authenticated desktop lease.
 //! A row ticket locates a daemon-owned model. It is never send authority.
 use super::{
-    channel, deadline, id, json, now, oauth, Native, Request, Result, Store, Value, CONSENT,
-    INVALID, STALE, TIMEOUT, UNBOUND,
+    channel, id, json, now, oauth, Request, Result, Store, Value, CONSENT, INVALID, STALE,
+    TIMEOUT, UNBOUND,
 };
 use serde::Deserialize;
-use std::time::Instant;
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+const CATALOG_TTL_MS: i64 = 1_800_000;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Selection {
     expected_config_revision: u64,
     ticket: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BatchSelection {
+    expected_config_revision: u64,
+    tickets: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedSlug {
+    expected_config_revision: u64,
+    slug: String,
+}
+
+fn valid_ticket(ticket: &str) -> bool {
+    ticket.len() == 32
+        && ticket
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 pub(super) struct Catalog {
@@ -39,7 +63,7 @@ impl Catalog {
             revision: s.index.config,
             generation: s.plan_generation().ok_or(CONSENT)?,
             start_ms,
-            expires_ms: grant_expiry.min(start_ms + 120_000),
+            expires_ms: grant_expiry.min(start_ms + CATALOG_TTL_MS),
             deadline: until,
             rows,
         };
@@ -59,12 +83,7 @@ impl Catalog {
 
     fn take(&mut self, s: &Store, request: &Request) -> Result<oauth::Model> {
         let selection: Selection = request.params()?;
-        if selection.ticket.len() != 32
-            || !selection
-                .ticket
-                .bytes()
-                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        {
+        if !valid_ticket(&selection.ticket) {
             return Err(INVALID);
         }
         self.check(s)?;
@@ -76,19 +95,58 @@ impl Catalog {
             .iter_mut()
             .find(|r| r.0 == selection.ticket)
             .ok_or(STALE)?;
-        *ticket = id()?; // A used ticket is invalid even if the local write fails.
+        *ticket = id()?; // Rotate consumed ticket so stale clicks cannot replay.
         Ok(model.clone())
     }
 
-    // Selecting a listed model only updates the local preference. Sending
-    // still requires its own review against the committed configuration.
     pub(super) fn select(&mut self, s: &mut Store, request: &Request) -> Result<()> {
         channel::connect_enabled()?;
         let model = self.take(s, request)?;
+        let _ = s.registration().ok_or(UNBOUND)?;
         entitled(&s.grant()?)?;
-        self.check(s)?;
         s.choose(&model)?;
         // A selection changes configuration but never extends the original lease.
+        self.revision = s.index.config;
+        Ok(())
+    }
+
+    pub(super) fn toggle(&mut self, s: &mut Store, request: &Request) -> Result<()> {
+        channel::connect_enabled()?;
+        let model = self.take(s, request)?;
+        let _ = s.registration().ok_or(UNBOUND)?;
+        entitled(&s.grant()?)?;
+        s.toggle_model(&model)?;
+        self.revision = s.index.config;
+        Ok(())
+    }
+
+    pub(super) fn set_models(&mut self, s: &mut Store, request: &Request) -> Result<()> {
+        channel::connect_enabled()?;
+        let batch: BatchSelection = request.params()?;
+        if batch.tickets.len() > 256 || batch.tickets.iter().any(|t| !valid_ticket(t)) {
+            return Err(INVALID);
+        }
+        self.check(s)?;
+        if self.revision != batch.expected_config_revision {
+            return Err(STALE);
+        }
+        let mut seen = HashSet::with_capacity(batch.tickets.len());
+        let mut indices = Vec::with_capacity(batch.tickets.len());
+        for t in &batch.tickets {
+            if !seen.insert(t.as_str()) {
+                return Err(INVALID);
+            }
+            let pos = self.rows.iter().position(|r| r.0 == *t).ok_or(STALE)?;
+            indices.push(pos);
+        }
+        let _ = s.registration().ok_or(UNBOUND)?;
+        entitled(&s.grant()?)?;
+        let mut models = Vec::with_capacity(indices.len());
+        for pos in indices {
+            self.rows[pos].0 = id()?;
+            models.push(self.rows[pos].1.clone());
+        }
+        s.set_models(&models)?;
         self.revision = s.index.config;
         Ok(())
     }
@@ -105,6 +163,54 @@ impl Catalog {
     }
 }
 
+pub(super) fn activate(
+    s: &mut Store,
+    current: &mut Option<Catalog>,
+    request: &Request,
+) -> Result<()> {
+    channel::connect_enabled()?;
+    let target: SavedSlug = request.params()?;
+    if target.expected_config_revision != s.index.config {
+        return Err(STALE);
+    }
+    let _ = s.registration().ok_or(UNBOUND)?;
+    entitled(&s.grant()?)?;
+    let keep = current
+        .as_ref()
+        .is_some_and(|c| c.revision == s.index.config && Some(c.generation) == s.plan_generation());
+    s.activate_saved(&target.slug)?;
+    if keep {
+        if let Some(c) = current.as_mut() {
+            c.revision = s.index.config;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn remove(
+    s: &mut Store,
+    current: &mut Option<Catalog>,
+    request: &Request,
+) -> Result<()> {
+    channel::connect_enabled()?;
+    let target: SavedSlug = request.params()?;
+    if target.expected_config_revision != s.index.config {
+        return Err(STALE);
+    }
+    let _ = s.registration().ok_or(UNBOUND)?;
+    entitled(&s.grant()?)?;
+    let keep = current
+        .as_ref()
+        .is_some_and(|c| c.revision == s.index.config && Some(c.generation) == s.plan_generation());
+    s.remove_saved(&target.slug)?;
+    if keep {
+        if let Some(c) = current.as_mut() {
+            c.revision = s.index.config;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn status(s: &Store, current: &mut Option<Catalog>) -> Result<Value> {
     if current
         .as_ref()
@@ -115,6 +221,13 @@ pub(super) fn status(s: &Store, current: &mut Option<Catalog>) -> Result<Value> 
     let mut projection = json!({"configured":false,"config_revision":s.index.config});
     if let Some(catalog) = current {
         projection["catalog"] = catalog.projection();
+    }
+    let enabled = s.enabled_models();
+    if !enabled.is_empty() {
+        projection["models"] = json!(enabled
+            .iter()
+            .map(|m| json!({"display_name":m.name,"slug":m.slug}))
+            .collect::<Vec<_>>());
     }
     if s.index.selection.is_some() {
         let m = s.text_model()?;
@@ -139,20 +252,13 @@ fn entitled(grant: &oauth::Grant) -> Result<()> {
     }
 }
 
-pub(super) fn read(s: &mut Store, ui: &mut Native) -> Result<Catalog> {
+pub(super) fn read(s: &mut Store) -> Result<Catalog> {
     channel::connect_enabled()?;
-    let account = &s.registration().ok_or(UNBOUND)?.alias;
+    let _ = s.registration().ok_or(UNBOUND)?;
     entitled(&s.grant()?)?;
-    ui.ask(
-        "catalog",
-        json!({"account":account,"selection":s.index.selection.as_ref().map(|m|&m.slug)}),
-        1,
-        deadline(),
-    )?;
-    channel::connect_enabled()?;
     let g = s.ready()?;
     let start_ms = now()?;
-    let until = deadline();
+    let until = Instant::now() + Duration::from_secs((CATALOG_TTL_MS / 1000) as u64);
     let models = match oauth::catalog(&g) {
         Err(e @ "ERR_PLAN_LIMIT") => {
             s.restrict("limit_reached")?;

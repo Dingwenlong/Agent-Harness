@@ -1,21 +1,49 @@
-import {useEffect,useState} from "react"
-import {Settings2} from "lucide-react"
+import {useEffect,useRef,useState} from "react"
+import {CheckCircle2,ChevronRight,Code2,FileSearch,FileText,LayoutTemplate,Settings2,ShieldCheck} from "lucide-react"
 import type {Profile,Project,TaskDetail} from "../projectTasks"
 import {Sheet} from "./centaurus"
 import "./projectRules.css"
 
 const api=window.harness.projects
+const sampleCase='[{"symbol":"price","args":[],"expected":0,"keep":true}]'
+
+const toolRows=[
+  {
+    key:"inspector" as const,
+    icon:FileSearch,
+    title:"资料检查工具",
+    desc:"输入「资料查重」可找出多份资料中的重复内容",
+  },
+  {
+    key:"poster" as const,
+    icon:LayoutTemplate,
+    title:"排版海报工具",
+    desc:"输入「海报」加标题即可制作文字海报",
+  },
+  {
+    key:"skill" as const,
+    icon:FileText,
+    title:"逐份摘要工具",
+    desc:"输入「逐份摘要」可快速提取每份文件开头要点",
+  },
+]
+
 export function ProjectRules({project,open,onClose}:{project:Project;open?:boolean;onClose?:()=>void}){
   const [view,show]=useState<Profile|null>()
   const [busy,wait]=useState(false)
   const [error,warn]=useState("")
   const [cases,edit]=useState("")
+  const [advOpen,setAdvOpen]=useState(false)
+  const initial=useRef("")
   async function load(){
     warn(""); wait(true)
     try{
       const next=await api.profile({space:project.id,action:"get"})
+      const rawCases=next?.settings.cases.length?JSON.stringify(next.settings.cases,null,2):""
+      initial.current=next?JSON.stringify({...next.settings,cases:rawCases}):""
       show(next)
-      edit(next?.settings.cases.length?JSON.stringify(next.settings.cases,null,2):"")
+      edit(rawCases)
+      setAdvOpen(Boolean(rawCases.trim()))
     }catch{warn("无法读取本项目的权限，请核对项目状态。")}
     finally{wait(false)}
   }
@@ -40,29 +68,101 @@ export function ProjectRules({project,open,onClose}:{project:Project;open?:boole
     finally{wait(false)}
   }
   const settings=view?.settings
+  const dirty=!!settings&&JSON.stringify({...settings,cases})!==initial.current
   return <>
     {open===undefined&&<button className="ct-minor" onClick={load} disabled={busy}><Settings2 size={15}/>项目规则</button>}
     {!view&&error&&<span role="alert">{error}</span>}
     {view&&settings&&<Sheet title={"项目设置 · "+project.name} close={dismiss}>
       <div className="project-rules">
-        <p>设置「{project.name}」的联网隐私锁、必含文字与项目小工具。仅影响当前项目，规则留在这台电脑上。<small>（v{view.revision}）</small></p>
-        <label>成果里必须包含的文字<input className="field" value={settings.required} maxLength={120} placeholder="可选，比如固定落款或关键词，缺少时不会交付"
-          onChange={e=>show({...view,settings:{...settings,required:e.target.value}})}/></label>
-        <label><input type="checkbox" checked={settings.inspector} onChange={e=>show({...view,settings:{...settings,inspector:e.target.checked}})}/>
-          资料检查工具 · 输入「资料查重」可找出重复内容</label>
-        <label><input type="checkbox" checked={settings.poster} onChange={e=>show({...view,settings:{...settings,poster:e.target.checked}})}/>
-          排版海报工具 · 输入「海报」加标题即可制作文字海报</label>
-        <label><input type="checkbox" checked={settings.skill} onChange={e=>show({...view,settings:{...settings,skill:e.target.checked}})}/>
-          逐份摘要工具 · 输入「逐份摘要」可快速提取每份文件开头</label>
-        <label><input type="checkbox" checked={settings.no_model} onChange={e=>show({...view,settings:{...settings,no_model:e.target.checked}})}/>
-          本项目禁止联网调用 AI 模型（纯本机模式）</label>
-        <details><summary>高级：代码自动验证用例（开发者用，最多四组）</summary>
-          <p>用于「对比版本并验证」时自动检查代码函数结果。keep 为 true 表示旧版也要通过，全部在本机运行。</p>
-          <textarea aria-label="隔离验证用例" className="field" rows={6} value={cases} onChange={e=>edit(e.target.value)}
-            placeholder={'[{"symbol":"price","args":[],"expected":0,"keep":true}]'}/>
+        <div className="pr-lead">
+          <span>仅影响「{project.name}」，所有规则保存在这台电脑。</span>
+          <span className="pr-ver">规则 v{view.revision}</span>
+        </div>
+
+        <section className={"pr-card pr-privacy"+(settings.no_model?" is-locked":"")} aria-label="联网与隐私">
+          <label className="pr-switch-row">
+            <span className="pr-icon"><ShieldCheck size={17}/></span>
+            <span className="pr-copy">
+              <strong>
+                本项目禁止联网调用 AI 模型
+                <em className={"pr-pill"+(settings.no_model?" is-on":"")}>{settings.no_model?"纯本机模式":"允许联网"}</em>
+              </strong>
+              <small>{settings.no_model?"已开启：本项目的对话与资料绝不发送给云端模型。":"关闭状态：可按需选择云端模型，每次发送前仍需你逐字确认。"}</small>
+            </span>
+            <span className="pr-toggle">
+              <input type="checkbox" disabled={busy} checked={settings.no_model}
+                onChange={e=>show({...view,settings:{...settings,no_model:e.target.checked}})}/>
+              <span className="pr-track" aria-hidden="true"/>
+            </span>
+          </label>
+        </section>
+
+        <section className="pr-card" aria-label="项目小工具">
+          <div className="pr-section-head">
+            <h3>项目小工具</h3>
+            <small>开启后可在对话中通过关键词直接调用</small>
+          </div>
+          <div className="pr-list">
+            {toolRows.map(({key,icon:Icon,title,desc})=>(
+              <label key={key} className="pr-switch-row">
+                <span className="pr-icon"><Icon size={16}/></span>
+                <span className="pr-copy">
+                  <strong>{title}</strong>
+                  <small>{desc}</small>
+                </span>
+                <span className="pr-toggle">
+                  <input type="checkbox" disabled={busy} checked={settings[key]}
+                    onChange={e=>show({...view,settings:{...settings,[key]:e.target.checked}})}/>
+                  <span className="pr-track" aria-hidden="true"/>
+                </span>
+              </label>
+            ))}
+          </div>
+        </section>
+
+        <section className="pr-card" aria-label="交付检查">
+          <label className="pr-field-label">
+            <span className="pr-field-head">
+              <CheckCircle2 size={15}/>
+              <strong>成果里必须包含的文字</strong>
+              <small>可选</small>
+              {settings.required.length>0&&<span className="pr-count">{settings.required.length} / 120</span>}
+            </span>
+            <input className="field" disabled={busy} value={settings.required} maxLength={120}
+              placeholder="例如固定落款、免责声明或关键词，缺少时不会交付"
+              onChange={e=>show({...view,settings:{...settings,required:e.target.value}})}/>
+          </label>
+        </section>
+
+        <details className="pr-advanced" open={advOpen} onToggle={e=>setAdvOpen(e.currentTarget.open)}>
+          <summary>
+            <ChevronRight size={15} className="pr-chevron"/>
+            <Code2 size={15}/>
+            <span>高级：代码自动验证用例</span>
+            <small>开发者用 · 最多 4 组</small>
+          </summary>
+          <div className="pr-advanced-body">
+            <div className="pr-advanced-note">
+              <span>用于「对比版本并验证」时自动检查函数返回结果。<code>keep: true</code> 表示旧版也需通过，全部在本机运行。</span>
+              <span className="pr-advanced-tools">
+                {!cases.trim()&&<button type="button" className="pr-mini-link" disabled={busy} onClick={()=>edit(JSON.stringify(JSON.parse(sampleCase),null,2))}>填入示例</button>}
+                {cases.trim()&&<button type="button" className="pr-mini-link" disabled={busy} onClick={()=>edit("")}>清空</button>}
+              </span>
+            </div>
+            <textarea aria-label="隔离验证用例" className="field" disabled={busy} rows={4} value={cases} onChange={e=>edit(e.target.value)}
+              placeholder={sampleCase}/>
+          </div>
         </details>
-        {error&&<p role="alert">{error}</p>}
-        <div className="row"><span className="grow"/><button className="primary" disabled={busy} onClick={save}>核对并保存</button></div>
+
+        {error&&<p className="pr-error" role="alert">{error}</p>}
+
+        <footer className="pr-footer">
+          <span className={"pr-dirty"+(dirty?" is-dirty":"")}>{dirty?"有未保存修改":"保存前将再次核对变更"}</span>
+          <div className="pr-footer-actions">
+            <button type="button" className="outline" disabled={busy} onClick={dismiss}>取消</button>
+            <button type="button" className="primary" disabled={busy} onClick={save}>{busy?"保存中…":"核对并保存"}</button>
+          </div>
+        </footer>
       </div>
     </Sheet>}
   </>

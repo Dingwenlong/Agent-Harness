@@ -100,7 +100,7 @@ sequenceDiagram
 | 对象或阶段 | 约束 |
 |---|---|
 | 路由 | 只接受 `personal / direct_api / openai / chatgpt_oauth / chatgpt_plan`。沿用九字段 `RouteBinding`，实际账户、槽位及代次只由受保护索引解析。新账户、新项目、新用途或新来源均需要重新授权 |
-| 目录 | 用户主动进入选模后，签发独立的 `catalog.read` 许可。仅向 `GET https://api.openai.com/v1/models` 发送相应账户认证，无任务内容。按返回顺序展示 `visibility=list` 的 `display_name`，提交时按 `slug` 校验。模型名作为不可信显示文本处理。切换注册、权限或目录失效后清空，列表不可用时不猜模型。设置与新对话共用当前租约内的短期选项，点选仅提交修订与票据，由 daemon 校验后直接保存，不弹窗、不发起推理。独立的 OpenAI API Key 不参与目录读取或套餐回退 |
+| 目录 | 用户主动点击「读取全部模型」后，直接向 `GET https://api.openai.com/v1/models` 发送相应账户认证，无任务内容、不弹额外确认框。按返回顺序展示 `visibility=list` 的 `display_name`，提交时按 `slug` 校验。模型名作为不可信显示文本处理。支持多选关联多个套餐模型（以及全选/清空/单个移除）并持久保存在本机加密索引中；切换注册、权限或断开后清空，列表不可用时不猜模型。所有已关联模型常驻「新对话」与「ChatGPT 文本任务」模型选择器，点选直接切换默认模型、不弹窗、不发起推理，实际发送前仍由独立受信窗口逐次核对。独立的 OpenAI API Key 支持单 Key 关联多个模型，但不参与套餐目录读取或套餐回退 |
 | 推理 | `inference.send` 许可只接受 `POST https://api.openai.com/v1/responses`。固定 TLS 目标和路径，不转发到网页后端、通用代理、兼容接口或 API 项目。禁止隐式 SDK 重试、自动跟随跳转、自动调用工具。目录、推理、刷新和撤销分别锁定方法、目标和凭据用途 |
 | 输入 | 按[模型与推理协议](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)使用 `store=false`、`stream=true`、显式 `input` 数组和必要的 `instructions`。真实请求的完整上下文经受信界面列明，固定模板也绑定版本与内容摘要。仅发送已列明的文本及固定模板，拒绝上传文件、工具声明、隐式对话历史和不支持的字段。本地 `max_output_tokens` 不能透传。`store=false` 不构成本机驻留保证 |
 | 收到部分结果 | 只在原视图显示“生成中，尚未核验”。不得作为可信事实、可回传建议、记忆或工具输入。仅唯一合法 `response.completed`、正常收尾、非空有效文本、完整顺序且再次核权后提交。出现工具项、失败、不完整、缺帧、重复终态、流中超额或断线时无成功交付 |

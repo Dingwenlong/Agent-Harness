@@ -8,7 +8,7 @@ import {CustomModels} from "./customModels"
 import "./text.css"
 
 type Run={id:string,partial:string,stopping:boolean}
-type State={teamError?:string|null,next?:{id:string;step:number}|null,account:string|null,auth:string,model:string|null,config:number,quota:string,run:Run|null}
+type State={teamError?:string|null,next?:{id:string;step:number}|null,account:string|null,auth:string,model:string|null,model_name?:string|null,models?:{display_name:string;slug:string}[],config:number,quota:string,run:Run|null}
 type ResponseInfo={
   status:number,content_types:string[],fields:number,body:string,
   encoding:string,transfer:string,length:number|null,protocol:string
@@ -252,7 +252,7 @@ function TextWork(){
     (!projectRequest||!!proposal)
   const alreadySaved=!!entry&&saved.has(entry.id)
 
-  async function sync(action:string,p?:{id:string;text?:string;expected_config_revision?:number;accept?:boolean;goal?:TeamGoal}){
+  async function sync(action:string,p?:{id?:string;text?:string;expected_config_revision?:number;accept?:boolean;goal?:TeamGoal;slug?:string}){
     if(gate.current){
       if(action==="stop")queuedStop.current=run?.id??state?.next?.id
       return
@@ -286,7 +286,7 @@ function TextWork(){
         const history=await request<{items:Item[]}>("history")
         const visible=reflecting?history.items.filter(item=>!item.team&&isReflection(item.text)):project?history.items.filter(item=>!item.team&&isProjectInput(item.text)):history.items
         if(project&&next.run&&!visible.some(item=>item.id===next.run?.id))throw "ERR_SCOPE_INVALID"
-        if((action==="send"||action==="team_start")&&p){
+        if((action==="send"||action==="team_start")&&p?.id){
           if((next.run&&next.run.id!==p.id)||!visible.some(i=>i.id===p.id))throw "ERR_SCOPE_INVALID"
           const retained=new Map<string,Criteria>()
           for(const item of visible){
@@ -388,7 +388,14 @@ function TextWork(){
     </nav>
     <main>
       <header>
-        <div><b>{entry?.team||teamMode?"双模型协作（规划核验 + 执行）":state?.model??"ChatGPT 文本任务"}</b><small>{state?.account??"个人空间"} · ChatGPT 套餐</small></div>
+        <div className="header-model">
+          {entry?.team||teamMode?<b>双模型协作（规划核验 + 执行）</b>:state?.models&&state.models.length>1?<select className="model-switch" aria-label="切换套餐模型"
+            disabled={!!busy||!!run||!!state.next} value={state.model??""}
+            onChange={e=>{if(e.target.value&&e.target.value!==state.model)void sync("switch_model",{expected_config_revision:state.config,slug:e.target.value})}}>
+            {state.models.map(m=><option key={m.slug} value={m.slug}>{m.display_name} ({m.slug})</option>)}
+          </select>:<b>{state?.model_name??state?.model??"ChatGPT 文本任务"}</b>}
+          <small>{state?.account??"个人空间"} · ChatGPT 套餐</small>
+        </div>
         <button disabled={!!busy||!!run||!state} onClick={()=>sync("usage")}>管理用量</button>
       </header>
       <article ref={article}>

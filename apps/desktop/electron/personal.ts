@@ -18,20 +18,29 @@ import { hasContent } from "./library"
 import { confirmText, textHost } from "./textHost"
 
 type Register = (channel: string, handler: (input: any)=>Promise<unknown>)=>void
-const actions:PersonalAction[] = ["status","connect","reauthorize","cancel","configure","select","disconnect","usage"]
+const actions:PersonalAction[] = ["status","connect","reauthorize","cancel","configure","select","toggle","set_models","activate","remove","disconnect","usage"]
 const stopped = "ERR_PLAN_UNAVAILABLE"
 const failure = (notice:string):PersonalView => ({
   auth_state:"disconnected", quota_state:"unknown", config_revision:0, configured:false, notice
 })
 const safe = (e:unknown) => typeof e==="string" && /^ERR_[A-Z_]{1,48}$/.test(e) ? e : stopped
+const validTicket = (v:unknown):v is string => typeof v==="string" && /^[a-f0-9]{32}$/.test(v)
+const validSlug = (v:unknown):v is string => typeof v==="string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(v)
+
 export function validPersonalAction(value: any) {
   if (!value || typeof value!=="object" || Array.isArray(value) ||
-      !actions.includes(value.action) || Object.keys(value).some(k=>k!=="action" && k!=="revision" && k!=="flow" && k!=="ticket")) return false
-  if(value.action==="select"){
-    if(typeof value.ticket!=="string"||!/^[a-f0-9]{32}$/.test(value.ticket))return false
+      !actions.includes(value.action) || Object.keys(value).some(k=>!["action","revision","flow","ticket","tickets","slug"].includes(k))) return false
+  if(value.action==="select"||value.action==="toggle"){
+    if(!validTicket(value.ticket))return false
   }else if(value.ticket!==undefined)return false
+  if(value.action==="set_models"){
+    if(!Array.isArray(value.tickets)||value.tickets.length>256||value.tickets.some((t:unknown)=>!validTicket(t))||new Set(value.tickets).size!==value.tickets.length)return false
+  }else if(value.tickets!==undefined)return false
+  if(value.action==="activate"||value.action==="remove"){
+    if(!validSlug(value.slug))return false
+  }else if(value.slug!==undefined)return false
   if(value.action==="cancel"){
-    if(typeof value.flow!=="string"||!/^[a-f0-9]{32}$/.test(value.flow))return false
+    if(!validTicket(value.flow))return false
   }else if(value.flow!==undefined)return false
   if (value.action==="status" || value.action==="usage") return value.revision===undefined
   return Number.isSafeInteger(value.revision) && value.revision>0
@@ -206,7 +215,7 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
     await hello
     await rpc("profile.personal.open",scope)
   }
-  async function act(action:PersonalAction,revision?:number,cancelFlow?:string,ticket?:string):Promise<PersonalView>{
+  async function act(action:PersonalAction,revision?:number,cancelFlow?:string,ticket?:string,tickets?:string[],slug?:string):Promise<PersonalView>{
     let feedback:string|undefined
     try{
       const expected={expected_config_revision:revision}
@@ -222,6 +231,15 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
       }else if(action==="select"){
         await rpc("model.select",{...expected,ticket})
         feedback="MODEL_SAVED"
+      }else if(action==="toggle"){
+        await rpc("model.toggle",{...expected,ticket})
+      }else if(action==="set_models"){
+        await rpc("model.set_models",{...expected,tickets})
+      }else if(action==="activate"){
+        await rpc("model.activate",{...expected,slug})
+        feedback="MODEL_SAVED"
+      }else if(action==="remove"){
+        await rpc("model.remove",{...expected,slug})
       }else if(action==="disconnect"){
         const receipt=await rpc("plan.disconnect",expected)
         feedback=receipt.remote_revocation_confirmed?"REVOKED":"LOCAL_ONLY"
@@ -521,7 +539,8 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
   })
   handle("personal-models",async (input:unknown):Promise<ConfiguredModels>=>{
     const empty:ConfiguredModels={custom:[]}
-    if(input!==undefined||busy||text.owner())return empty
+    if(input!==undefined)return empty
+    if(busy||text.owner())return {...empty,busy:true}
     const doc=generation
     busy=true
     try{
@@ -534,7 +553,15 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
       if(Array.isArray(listed?.profiles)){
         for(const id of providerIds){
           const p=listed.profiles.find((v:any)=>v?.id===id)
-          if(p&&typeof p.model==="string"&&validModel(p.model))custom.push({id,model:p.model})
+          if(!p)continue
+          const list=Array.isArray(p.models)?p.models.filter((m:unknown):m is string=>validModel(m)):
+            typeof p.model==="string"&&validModel(p.model)?[p.model]:[]
+          const seen=new Set<string>()
+          for(const model of list){
+            if(seen.has(model))continue
+            seen.add(model)
+            custom.push({id,model})
+          }
         }
       }
       return {plan,custom}
@@ -551,7 +578,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     try{
       const bound=await connected(doc)
       if(value.action==="select"&&!foreground())return {...await bound.act("status"),notice:"ERR_POLICY_CHANGED"}
-      return await bound.act(value.action,value.revision,value.flow,value.ticket)
+      return await bound.act(value.action,value.revision,value.flow,value.ticket,value.tickets,value.slug)
     }catch(e){
       if(doc===generation){channel?.close();channel=undefined}
       return failure(safe(e))

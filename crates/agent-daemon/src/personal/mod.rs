@@ -300,8 +300,8 @@ fn handle(
         return Err(VAULT);
     }
     match r.method.as_str() {
-        "credential.prompt" | "provider.list" | "provider.send" | "provider.history"
-        | "provider.review" => {
+        "credential.prompt" | "provider.list" | "provider.models" | "provider.send"
+        | "provider.history" | "provider.review" => {
             if f.is_some() {
                 return Err(BUSY);
             }
@@ -365,7 +365,7 @@ fn handle(
                 return Err(BUSY);
             }
             *catalog = None;
-            *catalog = Some(catalog::read(s, ui)?);
+            *catalog = Some(catalog::read(s)?);
             catalog::status(s, catalog)
         }
         "model.select" => {
@@ -373,6 +373,34 @@ fn handle(
                 return Err(BUSY);
             }
             catalog.as_mut().ok_or(STALE)?.select(s, r)?;
+            catalog::status(s, catalog)
+        }
+        "model.toggle" => {
+            if f.is_some() {
+                return Err(BUSY);
+            }
+            catalog.as_mut().ok_or(STALE)?.toggle(s, r)?;
+            catalog::status(s, catalog)
+        }
+        "model.set_models" => {
+            if f.is_some() {
+                return Err(BUSY);
+            }
+            catalog.as_mut().ok_or(STALE)?.set_models(s, r)?;
+            catalog::status(s, catalog)
+        }
+        "model.activate" => {
+            if f.is_some() {
+                return Err(BUSY);
+            }
+            catalog::activate(s, catalog, r)?;
+            catalog::status(s, catalog)
+        }
+        "model.remove" => {
+            if f.is_some() {
+                return Err(BUSY);
+            }
+            catalog::remove(s, catalog, r)?;
             catalog::status(s, catalog)
         }
         _ => Err(INVALID),

@@ -17,6 +17,18 @@ export function projectPlanModels(s:any,m:any):PlanModels|undefined {
   if(!Number.isSafeInteger(revision)||revision<1||m?.config_revision!==revision)throw "ERR_POLICY_CHANGED"
   const plan:PlanModels={config_revision:revision}
   if(m.configured===true)plan.selected=label(m.selected)
+  if(Array.isArray(m.models)){
+    if(m.models.length>256)throw invalid
+    const seen=new Set<string>()
+    plan.models=m.models.map((item:any)=>{
+      const model=label(item)
+      if(seen.has(model.slug))throw invalid
+      seen.add(model.slug)
+      return model
+    })
+  }else if(plan.selected){
+    plan.models=[plan.selected]
+  }
   if(m.catalog!==undefined){
     const {expires_at,models}=m.catalog??{}
     if(!Number.isSafeInteger(expires_at)||!Array.isArray(models)||!models.length||models.length>256)throw invalid

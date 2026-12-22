@@ -266,6 +266,10 @@ pub enum Command {
         board: i64,
         name: String,
     },
+    DeleteBoard {
+        board: i64,
+        revision: i64,
+    },
     Note {
         name: String,
         text: String,

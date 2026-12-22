@@ -10,44 +10,70 @@ import {build} from "esbuild"
 import {_electron} from "playwright-core"
 
 function mockLease(app,receive){
-  const state=app.planFixture??={rev:7,reads:0,selected:undefined,calls:[],prompts:[],confirm:true}
+  const state=app.planFixture??={rev:7,reads:0,selected:undefined,models:[],calls:[],prompts:[],confirm:true}
   const rows=Array.from({length:12},(_,i)=>({
     display_name:i===0?"<b>Future</b>":i<3?"Same":"Model "+i,
     slug:"model:"+i,ticket:(i+1).toString(16).padStart(32,"0"),private:"never-expose"
   }))
-  let pending,catalog
+  let catalog
   const send=value=>setImmediate(()=>receive(value))
   send({text:"personal_text_v1",capability:"plan_connect_v1",catalog:"plan_catalog_v1"})
   return {release(){},write(msg){
-    if(msg.challenge&&pending){
-      const request_id=pending.request_id
-      pending=undefined
-      if(msg.choice!==1)return send({request_id,error:{code:"ERR_PLAN_CANCELLED"}})
-      state.reads++
-      catalog={models:rows,expires_at:Date.now()+(state.ttl??120000)}
-      return send({request_id,result:{}})
-    }
     const {request_id,method,params}=msg
     state.calls.push({method,params})
     const reply=result=>send({request_id,result})
     if(method==="profile.personal.open")return reply({})
     if(method==="plan.status")return reply({auth_state:"authorized",config_revision:state.rev,account_label:"Fixture"})
-    if(method==="model.status")return reply({config_revision:state.rev,selected:state.selected,catalog,configured:!!state.selected,private:"never-expose"})
-    if(method==="provider.list")return reply({profiles:[{id:"OpenAI",model:"model:2"}]})
-    if(method==="text.status")return reply({config:state.rev,account:"Fixture",auth:"authorized",model:state.selected?.slug,run:null})
+    if(method==="model.status")return reply({config_revision:state.rev,selected:state.selected,models:state.models,catalog,configured:!!state.selected,private:"never-expose"})
+    if(method==="provider.list")return reply({profiles:[{id:"OpenAI",model:"model:2",models:["model:2","model:9"]}]})
+    if(method==="text.status")return reply({config:state.rev,account:"Fixture",auth:"authorized",model:state.selected?.slug,model_name:state.selected?.display_name,models:state.models,run:null})
     if(method==="text.history")return reply({items:[]})
-    if(method!=="model.configure"&&method!=="model.select")throw Error("unexpected method "+method)
+    if(!["model.configure","model.select","model.toggle","model.set_models","model.activate","model.remove","text.switch_model"].includes(method))throw Error("unexpected method "+method)
     if(params.expected_config_revision!==state.rev)throw Error("wrong revision")
-    if(method==="model.select"){
+    if(method==="model.configure"){
+      state.reads++
+      catalog={models:rows,expires_at:Date.now()+(state.ttl??1800000)}
+      return reply({})
+    }
+    if(method==="model.select"||method==="model.toggle"){
       const model=catalog?.models.find(x=>x.ticket===params.ticket)
       if(!model||catalog.expires_at<=Date.now())return send({request_id,error:{code:"ERR_POLICY_CHANGED"}})
-      state.selected={display_name:model.display_name,slug:model.slug}
+      const item={display_name:model.display_name,slug:model.slug}
+      const idx=state.models.findIndex(x=>x.slug===item.slug)
+      if(method==="model.toggle"&&idx>=0){
+        state.models.splice(idx,1)
+        if(state.selected?.slug===item.slug)state.selected=state.models[0]
+      }else{
+        if(idx<0)state.models.push(item)
+        if(method==="model.select"||!state.selected)state.selected=item
+      }
       model.ticket=(1000+(++state.rev)).toString(16).padStart(32,"0")
       return reply({})
     }
-    catalog=undefined
-    pending=msg
-    send({challenge:"a".repeat(32),kind:"catalog",details:{account:"Fixture"}})
+    if(method==="model.set_models"){
+      if(!catalog||catalog.expires_at<=Date.now())return send({request_id,error:{code:"ERR_POLICY_CHANGED"}})
+      const chosen=params.tickets.map(t=>catalog.models.find(x=>x.ticket===t))
+      if(chosen.some(x=>!x))return send({request_id,error:{code:"ERR_POLICY_CHANGED"}})
+      state.models=chosen.map(m=>({display_name:m.display_name,slug:m.slug}))
+      state.selected=state.models.find(m=>m.slug===state.selected?.slug)??state.models[0]
+      state.rev++
+      for(const [i,m] of chosen.entries())m.ticket=(2000+state.rev*100+i).toString(16).padStart(32,"0")
+      return reply({})
+    }
+    if(method==="model.activate"||method==="text.switch_model"){
+      const found=state.models.find(x=>x.slug===params.slug)
+      if(!found)return send({request_id,error:{code:"ERR_POLICY_CHANGED"}})
+      if(state.selected?.slug!==found.slug){state.selected=found;state.rev++}
+      return reply(method==="text.switch_model"?{config:state.rev,account:"Fixture",auth:"authorized",model:state.selected?.slug,model_name:state.selected?.display_name,models:state.models,run:null}:{})
+    }
+    if(method==="model.remove"){
+      const idx=state.models.findIndex(x=>x.slug===params.slug)
+      if(idx<0)return send({request_id,error:{code:"ERR_POLICY_CHANGED"}})
+      state.models.splice(idx,1)
+      if(state.selected?.slug===params.slug)state.selected=state.models[0]
+      state.rev++
+      return reply({})
+    }
   }}
 }
 
@@ -102,7 +128,7 @@ try{
   await page.getByRole("tab",{name:"模型与授权"}).click()
   await button("Token Plan 授权").click()
   await settings.waitFor()
-  for(const args of [["select",7],["select",7,undefined,"model:2"],["select",7,"a".repeat(32),"a".repeat(32)],["configure",7,undefined,"a".repeat(32)]]){
+  for(const args of [["select",7],["select",7,undefined,"model:2"],["toggle",7],["set_models",7,undefined,undefined,{tickets:["bad"]}],["activate",7],["select",7,"a".repeat(32),"a".repeat(32)],["configure",7,undefined,"a".repeat(32)]]){
     assert.equal((await page.evaluate(a=>window.harness.personal(...a),args)).notice,"ERR_INVALID_REQUEST")
   }
   if(packaged){
@@ -116,26 +142,28 @@ try{
     assert.equal((await trace()).reads,0)
     await app.evaluate(({app})=>{app.planFixture.confirm=false})
     await button("读取全部模型").click()
-    await settings.getByText(/操作已取消/).waitFor()
-    assert.equal((await trace()).reads,0)
-    await app.evaluate(({app})=>{app.planFixture.confirm=true})
-    await button("读取全部模型").click()
     await rows.last().waitFor()
+    assert.equal((await trace()).reads,1)
+    assert.deepEqual((await trace()).prompts,[],"catalog read must not open a native popup")
     assert.equal(await rows.count(),12)
     assert.deepEqual(await rows.locator("small").allTextContents(),Array.from({length:12},(_,i)=>"model:"+i))
     assert.equal(await rows.locator("b").count(),0)
     assert.match(await rows.first().innerText(),/<b>Future<\/b>/)
     const exposed=await page.evaluate(()=>window.harness.configuredModels())
     assert(!JSON.stringify(exposed).includes("never-expose"))
+    assert.equal(exposed.custom.length,2)
     const search=settings.getByRole("searchbox")
     await search.fill("model:2")
     assert.equal(await rows.count(),1)
-    await app.evaluate(({app})=>{app.planFixture.confirm=false})
     await rows.first().click()
     await settings.locator("dd").getByText("model:2",{exact:true}).waitFor()
-    assert.equal(await rows.first().getAttribute("aria-pressed"),"true")
-    assert.deepEqual((await trace()).prompts,["读取可用模型？","读取可用模型？"])
-    await app.evaluate(({app})=>{app.planFixture.confirm=true})
+    assert.equal(await rows.first().getAttribute("aria-checked"),"true")
+    await search.fill("model:11")
+    assert.equal(await rows.count(),1)
+    await rows.first().click()
+    await settings.locator("dd").getByText(/已关联 2 个/).waitFor()
+    assert.equal(await rows.first().getAttribute("aria-checked"),"true")
+    assert.deepEqual((await trace()).prompts,[],"multi-model toggles must not open native popups")
     await button("关闭 ChatGPT 账号与模型").click()
     await button("新对话").click()
     const goal=page.getByLabel("任务目标",{exact:true})
@@ -153,8 +181,10 @@ try{
     await assert.rejects(page.evaluate(()=>window.harness.projects.sessions(null,false,null,true)))
     await button("选择模型").click()
     const menu=page.locator(".model-choices")
-    await menu.getByText("API Key",{exact:true}).waitFor()
-    await menu.getByText("model:2",{exact:true}).click()
+    await menu.getByText("API Key",{exact:true}).first().waitFor()
+    assert.equal(await menu.getByText("Token Plan",{exact:true}).count(),2)
+    assert.equal(await menu.getByText("API Key",{exact:true}).count(),2)
+    await menu.getByText("model:2",{exact:true}).first().click()
     await button("选择模型").getByText("Same",{exact:true}).waitFor()
     await button("新对话").click()
     assert.deepEqual(await bindings(),initial,"model-only changes must not create empty sessions")
@@ -194,37 +224,24 @@ try{
     await project.click()
     await history.getByText("暂无对话",{exact:true}).waitFor()
     assert.equal(await history.getByRole("button").count(),0)
-    // Saving a draft binds a new session. Obtain its own catalog before switching.
+    // Persisted multi-model choices stay available directly in Composer without re-fetching catalog.
     await button("选择模型").click()
-    await menu.getByText("API Key",{exact:true}).waitFor()
-    assert.equal((await trace()).reads,1)
-    await button("刷新模型列表").click()
     await menu.getByText("model:11",{exact:true}).waitFor()
-    assert.equal(await menu.getByText("Token Plan",{exact:true}).count(),12)
-    assert.equal(await menu.getByText("API Key",{exact:true}).count(),1)
+    assert.equal(await menu.getByText("Token Plan",{exact:true}).count(),2)
+    assert.equal(await menu.getByText("API Key",{exact:true}).count(),2)
     assert(await menu.evaluate(n=>n.getBoundingClientRect().bottom<=innerHeight&&n.getBoundingClientRect().top>=0))
-    await app.evaluate(({app})=>{app.planFixture.confirm=false})
     for(const [id,name] of [[11,"Model 11"],[2,"Same"],[11,"Model 11"]]){
       if(!await menu.isVisible())await button("选择模型").click()
-      await menu.getByText("model:"+id,{exact:true}).click()
+      await menu.getByText("model:"+id,{exact:true}).first().click()
       await button("选择模型").getByText(name,{exact:true}).waitFor()
       assert.equal(await page.locator(".toast").count(),0)
     }
     assert.equal(await goal.inputValue(),"仅保留在本机的测试草稿")
     const state=await trace()
-    assert.equal(state.reads,2)
-    assert.deepEqual(state.prompts,Array(3).fill("读取可用模型？"))
-    assert.equal(state.calls.filter(c=>c.method==="model.select").length,4)
+    assert.equal(state.reads,1)
+    assert.deepEqual(state.prompts,[])
     assert.equal(state.selected.slug,"model:11")
-    assert.deepEqual(Object.keys(state.calls.filter(c=>c.method==="model.select").at(-1).params).sort(),["expected_config_revision","ticket"])
     assert(!JSON.stringify(state.calls).includes("测试草稿"))
-    await app.evaluate(({app})=>{app.planFixture.confirm=true;app.planFixture.ttl=700})
-    await button("选择模型").click()
-    await button("刷新模型列表").click()
-    await menu.getByText("model:7",{exact:true}).waitFor()
-    await button("读取全部套餐模型").waitFor()
-    assert.equal(await menu.getByText("Token Plan",{exact:true}).count(),1)
-    await button("选择模型").click()
     await button("发送").click()
     await history.getByRole("button",{name:"打开会话 · 仅保留在本机的测试草稿",exact:true}).click({button:"right"})
     await item("归档对话").waitFor()

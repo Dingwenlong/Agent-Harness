@@ -215,6 +215,7 @@ export type Command =
   | { op: "review_atom"; board: number; id: number; decision: "approve" | "reject" | "retire" }
   | { op: "board"; name: string; space?: string }
   | { op: "rename"; board: number; name: string }
+  | { op: "delete_board"; board: number; revision: number }
   | { op: "save"; board: number; revision: number; scene: Scene }
   | { op: "favorite"; id: number; value: boolean }
   | { op: "note"; name: string; text: string; previous?: number; space?: string }
@@ -276,10 +277,10 @@ export type InboxState = {
   session:string;card:string;name:string;board:number;watch:"manual"|"watching"|"retrying"|"stopped"
   changed:boolean;revision:number;entries:InboxEntry[];deleted:string[];skipped:number
 }
-export type PersonalAction = "status" | "connect" | "reauthorize" | "cancel" | "configure" | "select" | "disconnect" | "usage"
+export type PersonalAction = "status" | "connect" | "reauthorize" | "cancel" | "configure" | "select" | "toggle" | "set_models" | "activate" | "remove" | "disconnect" | "usage"
 export type PlanModel = { display_name: string; slug: string }
 export type PlanCatalog = { models: (PlanModel & { ticket: string })[]; expires_at: number }
-export type PlanModels = { config_revision: number; selected?: PlanModel; catalog?: PlanCatalog }
+export type PlanModels = { config_revision: number; selected?: PlanModel; models?: PlanModel[]; catalog?: PlanCatalog }
 export type PersonalView = PlanModels & {
   auth_state: "disconnected" | "authorizing" | "identity_only" | "authorized" | "reauth_required"
   quota_state: "unknown" | "available" | "limit_reached" | "unavailable"
@@ -295,6 +296,7 @@ export type CustomProviderId = "OpenAI" | "Claude" | "Gemini" | "DeepSeek"
 export type ConfiguredModels = {
   plan?: PlanModels
   custom: { id: CustomProviderId; model: string }[]
+  busy?: boolean
 }
 import type { PlanOffer, PlanResult, PlanSelection } from "./workPlan"
 export type WorkExit = {status:"setup"|"unavailable"} | {status:"closed"; asset?:number; offer?:PlanOffer; projectPlan?:string; reflection?:import("./reflection").Reflection}
@@ -311,7 +313,7 @@ export type Desktop = {
   loopStop:(source:LoopRef)=>Promise<LoopView>
   startRounds:(request:import("./rounds").RoundRequest)=>Promise<import("./rounds").RoundResult>
   runWorkPlan:(selection:PlanSelection)=>Promise<PlanResult>
-  personal: (action:PersonalAction, revision?:number, flow?:string, ticket?:string)=>Promise<PersonalView>
+  personal: (action:PersonalAction, revision?:number, flow?:string, ticket?:string, extra?:{tickets?:string[];slug?:string})=>Promise<PersonalView>
   previewBundle:(board:number,kind:"file"|"folder")=>Promise<ImportReview|null>
   saveBundle:(token:string)=>Promise<BundleRow[]|null>
   discardBundle:(token:string)=>Promise<void>

@@ -159,12 +159,13 @@ export function GoalBubble({text,busy,pause,apply,separate}:EditProps){
     {error&&<p role="alert" className="project-error">{error}</p>}
   </div>
 }
-export function Composer({draft,change,send,project,projects,switchProject,board,boards,choose,load,initialize,add,files,busy,models,customProvider,selectCustom,manageModels,refreshModels,choosePlan,trailing}:{
+export type CustomSelection={id:CustomProviderId;model:string}
+export function Composer({draft,change,send,project,projects,switchProject,board,boards,choose,load,initialize,add,files,busy,models,customChoice,selectCustom,manageModels,refreshModels,choosePlan,trailing}:{
   draft:RequestDraft; change:(d:RequestDraft)=>void;send:(goal:string)=>void
   project?:Project;projects:Project[];switchProject:(space:string)=>void
   board?:Board;boards:Board[];choose:(id?:number)=>void;load:()=>Promise<void>;initialize:()=>void;add:()=>void
-  files:string[];busy:boolean;models:ConfiguredModels;customProvider?:CustomProviderId
-  selectCustom:(choice?:CustomProviderId)=>void;manageModels:()=>void;refreshModels:()=>Promise<void>;choosePlan:(ticket?:string)=>Promise<void>
+  files:string[];busy:boolean;models:ConfiguredModels;customChoice?:CustomSelection
+  selectCustom:(choice?:CustomSelection)=>void;manageModels:()=>void;refreshModels:()=>Promise<void>;choosePlan:(target?:{ticket?:string;slug?:string})=>Promise<void>
   trailing?:ReactNode
 }){
   const [menu,toggle]=useState<"projects"|"boards"|"models">()
@@ -191,10 +192,11 @@ export function Composer({draft,change,send,project,projects,switchProject,board
     const place=()=>{
       const trigger=panel.parentElement!.getBoundingClientRect()
       const above=trigger.top,below=window.innerHeight-trigger.bottom
-      const up=below<Math.min(410,panel.scrollHeight+16)&&above>below
+      const dockedUp=Boolean(panel.closest(".turn-page"))
+      const up=dockedUp||(below<Math.min(410,panel.scrollHeight+16)&&above>below)
       panel.dataset.up=String(up)
       panel.style.setProperty("--model-list-height",Math.max(68,(up?above:below)-112)+"px")
-      setFlipSub(panel.getBoundingClientRect().right+196>window.innerWidth-12)
+      setFlipSub(panel.getBoundingClientRect().right+184>window.innerWidth-16)
     }
     place()
     window.addEventListener("resize",place)
@@ -203,10 +205,12 @@ export function Composer({draft,change,send,project,projects,switchProject,board
   const close=()=>{toggle(undefined);setHoveredKey(undefined);input.current?.focus()}
   const update=(changes:Partial<RequestDraft>)=>change({...draft,ticket:undefined,...changes})
   const submit=()=>{if(!busy&&draft.goal.trim()){close();send(draft.goal.trim())}}
-  const choices=options??(plan?.selected?[plan.selected]:[])
+  const savedPlanModels=plan?.models?.length?plan.models:(plan?.selected?[plan.selected]:[])
+  const choices=savedPlanModels.length?savedPlanModels:(options??[])
   const modelEntries=[
     ...choices.map(m=>{
-      const saved=m.slug===plan?.selected?.slug
+      const saved=savedPlanModels.some(s=>s.slug===m.slug)
+      const isCurrent=m.slug===plan?.selected?.slug
       const ticket="ticket" in m&&typeof m.ticket==="string"?m.ticket:undefined
       return {
         key:"plan:"+m.slug,
@@ -214,22 +218,25 @@ export function Composer({draft,change,send,project,projects,switchProject,board
         title:m.display_name,
         slug:m.slug,
         badge:"Token Plan",
-        active:!customProvider&&draft.model==="chatgpt"&&saved,
+        active:!customChoice&&draft.model==="chatgpt"&&isCurrent,
         select:()=>{
-          if(!saved&&ticket)return choosePlan(ticket)
+          if(!isCurrent){
+            if(saved)return choosePlan({slug:m.slug})
+            if(ticket)return choosePlan({ticket})
+          }
           selectCustom(undefined)
           update({model:"chatgpt"})
         },
       }
     }),
     ...models.custom.map(item=>({
-      key:"api:"+item.id,
+      key:"api:"+item.id+":"+item.model,
       provider:item.id,
       title:formatModelTitle(item.id,item.model),
-      slug:undefined,
+      slug:item.model,
       badge:item.id==="OpenAI"?"API Key":undefined,
-      active:customProvider===item.id,
-      select:()=>{update({model:"auto"});selectCustom(item.id)},
+      active:customChoice?.id===item.id&&customChoice?.model===item.model,
+      select:()=>{update({model:"auto"});selectCustom({id:item.id,model:item.model})},
     })),
   ]
   const selectedEntry=modelEntries.find(e=>e.active)
@@ -247,7 +254,10 @@ export function Composer({draft,change,send,project,projects,switchProject,board
   const triggerRefresh=async()=>{
     setHoveredKey(undefined)
     setSpinning(true)
-    try{await (plan?choosePlan():refreshModels())}finally{setSpinning(false)}
+    try{
+      if(plan&&!savedPlanModels.length)await choosePlan()
+      else await refreshModels()
+    }finally{setSpinning(false)}
   }
   return <div className="composer-stage" ref={box} inert={busy}>
     <div className="ct-composer unified">
@@ -271,13 +281,13 @@ export function Composer({draft,change,send,project,projects,switchProject,board
           </button>
           {menu==="models"&&<div className="choice-menu model-choices" ref={modelMenuRef} onMouseLeave={()=>setHoveredKey(undefined)}>
             <div className="model-menu-head">
-              <span>{options?"套餐模型 · "+options.length:"模型"}</span>
-              <button type="button" className={"model-refresh"+(spinning?" spinning":"")} aria-label="刷新模型列表" title={plan?"确认后从 OpenAI 重新读取当前套餐模型":"重新读取本机配置"} disabled={spinning} onClick={triggerRefresh}>
+              <span>{modelEntries.length?"模型 · "+modelEntries.length:"模型"}</span>
+              <button type="button" className={"model-refresh"+(spinning?" spinning":"")} aria-label="刷新模型列表" title={plan&&!savedPlanModels.length?"从 OpenAI 读取当前套餐模型":"刷新已关联模型列表"} disabled={spinning} onClick={triggerRefresh}>
                 <RefreshCw size={13}/>
               </button>
             </div>
             <div className="model-list">
-              {plan&&!options&&<button type="button" className="plan-read" disabled={spinning} onMouseEnter={()=>setHoveredKey(undefined)} onClick={triggerRefresh}>
+              {plan&&!savedPlanModels.length&&!options&&<button type="button" className="plan-read" disabled={spinning} onMouseEnter={()=>setHoveredKey(undefined)} onClick={triggerRefresh}>
                 <RefreshCw size={14}/>{spinning?"正在读取…":"读取全部套餐模型"}
               </button>}
               {!plan&&!modelEntries.length&&<p className="choice-empty">暂未配置可用模型</p>}

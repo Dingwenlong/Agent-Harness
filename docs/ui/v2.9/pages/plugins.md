@@ -1,12 +1,12 @@
-# 工具箱 · 内置小工具
+# 扩展中心 · 迷你应用
 
 [页面目录](../README.md) · [打开离线稿](plugins.html) · [公共交互](../workspace-spec.md#33-桌面主窗口与导航)
 
-查看内置工具能处理的资料、开关状态和可用能力。
+查看本机迷你应用能处理的资料、开关状态和可用能力。
 
 ## 布局与入口
 
-左栏工具箱默认进入内置小工具。首屏是工具列表，卡片说明用途和本机运行边界。能力查找置于下方，技术细节按需展开。
+左栏「扩展中心」包含「插件 / Skill / 迷你应用」三个页签。切到「迷你应用」后，首屏是迷你应用列表，卡片说明用途和本机运行边界；能力查找置于下方，技术细节按需展开。
 
 ## 主要操作
 
@@ -26,4 +26,4 @@
 
 相关测试　[plugins.mjs](../../../../apps/desktop/test/plugins.mjs) · [toolDiscoveryApp.mjs](../../../../apps/desktop/test/toolDiscoveryApp.mjs)
 
-[扩展工具包](extensions.md) · [项目规则](project-rules.md)
+[插件与 Skill](extensions.md) · [项目规则](project-rules.md)

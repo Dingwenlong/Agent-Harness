@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import type { PersonalAction, PersonalView } from "../shared"
-import { Check, RefreshCw } from "lucide-react"
+import { Check, RefreshCw, X } from "lucide-react"
 import { usePlanCatalog } from "./planCatalog"
 import "./personal.css"
 
@@ -13,7 +13,7 @@ const descriptions = {
   disconnected:"使用你的 ChatGPT 账号登录，授权 Centaurus 使用套餐额度。无需填写 API Key。",
   authorizing:"请在系统浏览器中完成登录。返回 Centaurus 后，确认保存这次授权。",
   identity_only:"已验证账号身份。若要使用套餐，请另行授予用量权限。",
-  authorized:"模型由当前账号和工作区提供。选择后用于文本任务和项目规划，发送前仍需确认。",
+  authorized:"可同时关联多个当前账号可用的套餐模型，关联后即可在「新对话」直接切换，发送前仍需确认。",
   reauth_required:"会话已失效或上一次续期未完成。请使用原账号重新授权。",
 }
 const messages:Record<string,string>={
@@ -23,7 +23,7 @@ const messages:Record<string,string>={
   ERR_PLAN_CALLBACK:"无法完成浏览器回调。请允许默认浏览器访问本机回环地址，再重试。",
   ERR_PLAN_IDENTITY:"无法核验登录身份。请检查系统时间，并确认选择了原账号和工作区。",
   ERR_PLAN_TEMPORARY:"暂时无法连接 OpenAI。请检查网络，稍后再试。",
-  ERR_PLAN_CATALOG:"未能读取可用模型。当前选择保持不变。",
+  ERR_PLAN_CATALOG:"未能读取可用模型。当前关联保持不变。",
   ERR_PLAN_DEV_BUILD:"当前运行的是开发版，无法访问套餐凭据。请打开 Windows 个人试用版 Centaurus.exe，再到「模型与授权」连接 ChatGPT。",
   ERR_PLAN_PLATFORM:"ChatGPT 套餐连接目前仅支持 Windows 个人试用版。",
   ERR_PLAN_PACKAGE:"当前安装包缺少个人版组件或版本不匹配。请从完整的 Windows 个人试用版目录打开 Centaurus.exe。",
@@ -41,7 +41,7 @@ const messages:Record<string,string>={
   ERR_ISOLATED_PROFILE:"自定义数据目录与个人凭据隔离。请直接打开 Centaurus 个人试用版。",
   LOCAL_ONLY:"本机已断开，远端撤销未确认。可在 ChatGPT 设置中检查授权。",
   REVOKED:"本机已断开，远端会话已撤销。",
-  MODEL_SAVED:"已保存套餐模型。不会自动切换至 API Key。",
+  MODEL_SAVED:"已更新默认套餐模型。不会自动切换至 API Key。",
 }
 
 export const planNotice=(notice:string)=>messages[notice]??"请检查当前连接状态后重试。"
@@ -62,7 +62,7 @@ export function PersonalSettings({initialOpen,disabled,openTasks,buttonLabel="�
     try{await openTasks(mode)}finally{setViewing(false)}
   }
   return <>
-    <button className="outline" onClick={()=>open(true)} disabled={disabled} aria-haspopup="dialog" title="管理 OpenAI Token Plan（ChatGPT 套餐）授权与模型选择">
+    <button className="outline" onClick={()=>open(true)} disabled={disabled} aria-haspopup="dialog" title="管理 OpenAI Token Plan（ChatGPT 套餐）授权与模型关联">
       {buttonLabel}
     </button>
     {opened&&!viewing&&createPortal(<PlanDialog state={state} update={set} dismiss={()=>open(false)} launch={launch}/>,document.body)}
@@ -82,16 +82,19 @@ function PlanDialog({state,update,dismiss,launch}:{state?:PersonalView;update:(v
   const locked=!!pending&&pending!=="status"
   const notice=state?.notice
   const models=usePlanCatalog(state?.catalog)
+  const enabledModels=state?.models??(state?.selected?[state.selected]:[])
+  const enabledSlugs=new Set(enabledModels.map(m=>m.slug))
   const [query,search]=useState("")
   const matches=models?.filter(m=>(m.display_name+" "+m.slug).toLowerCase().includes(query.trim().toLowerCase()))
+  const allAssociated=!!models?.length&&models.every(m=>enabledSlugs.has(m.slug))
   const missing=!!models&&!!state?.selected&&!models.some(m=>m.slug===state.selected?.slug)
-  async function perform(action:PersonalAction,ticket?:string){
+  async function perform(action:PersonalAction,ticket?:string,extra?:{tickets?:string[];slug?:string}){
     if(busy.current)return
     busy.current=true
     setPending(action)
     try{
-      const v=await window.harness.personal(action,action==="status"||action==="usage"?undefined:state?.config_revision,action==="cancel"?state?.flow:undefined,ticket)
-      if(action!=="select")search("")
+      const v=await window.harness.personal(action,action==="status"||action==="usage"?undefined:state?.config_revision,action==="cancel"?state?.flow:undefined,ticket,extra)
+      if(!["select","toggle","set_models","activate","remove"].includes(action))search("")
       update(v)
       error(false)
     }catch{error(true)}
@@ -108,7 +111,7 @@ function PlanDialog({state,update,dismiss,launch}:{state?:PersonalView;update:(v
     const timer=setInterval(()=>void perform("status"),900)
     return ()=>clearInterval(timer)
   },[waiting,fault,loading])
-  const canCompose=auth==="authorized"&&state?.configured===true&&!missing
+  const canCompose=auth==="authorized"&&state?.configured===true&&enabledModels.length>0
   async function close(){
     if(locked||busy.current)return
     if(waiting)await perform("cancel")
@@ -128,34 +131,56 @@ function PlanDialog({state,update,dismiss,launch}:{state?:PersonalView;update:(v
         {(!models||auth!=="authorized")&&<p>{descriptions[auth]}</p>}
         {linked&&<dl>
           <div><dt>计费来源</dt><dd>ChatGPT 套餐</dd></div>
-          <div><dt>模型</dt><dd>{state?.selected?<><bdi>{state.selected.display_name}</bdi><small>{state.selected.slug}</small></>:state?.configured?"已保存选择":"尚未选择"}</dd></div>
+          <div><dt>已关联模型</dt><dd>{enabledModels.length>1?<>已关联 {enabledModels.length} 个<small>默认 · {state?.selected?.display_name??enabledModels[0].display_name}</small></>:state?.selected?<><bdi>{state.selected.display_name}</bdi><small>{state.selected.slug}</small></>:"尚未关联"}</dd></div>
           <div><dt>用量</dt><dd>{state?.quota_state==="limit_reached"?"已达限制":
             state?.quota_state==="unavailable"?"暂不可用":"以 ChatGPT 为准"}</dd></div>
         </dl>}
       </>}
       {!loading&&!fault&&!unavailable&&auth==="authorized"&&<>
+        {!!enabledModels.length&&<div className="ct-saved-models" aria-label="已关联套餐模型">
+          {enabledModels.map(m=>{
+            const active=state?.selected?.slug===m.slug
+            return <span key={m.slug} className={"ct-saved-chip"+(active?" is-default":"")}>
+              <button type="button" className="ct-saved-pick" disabled={locked||active}
+                title={active?"当前默认模型 · "+m.slug:"点击设为默认模型 · "+m.slug}
+                onClick={()=>perform("activate",undefined,{slug:m.slug})}>
+                <bdi>{m.display_name}</bdi>{active&&<em>默认</em>}
+              </button>
+              <button type="button" className="ct-saved-del" disabled={locked} aria-label={"取消关联 "+m.display_name} title="取消关联"
+                onClick={()=>perform("remove",undefined,{slug:m.slug})}><X size={12}/></button>
+            </span>
+          })}
+        </div>}
         <div className="ct-catalog-head">
-          <strong>套餐模型{models&&" · "+models.length}</strong>
-          <button type="button" disabled={locked} onClick={()=>perform("configure")}>
-            <RefreshCw size={14}/>{pending==="configure"?"正在读取…":models?"刷新列表":"读取全部模型"}
-          </button>
+          <strong>套餐模型{models&&" · 共 "+models.length+" 个"}</strong>
+          <div className="ct-catalog-tools">
+            {models&&!allAssociated&&<button type="button" disabled={locked}
+              onClick={()=>perform("set_models",undefined,{tickets:models.map(m=>m.ticket)})}>全选</button>}
+            {models&&enabledModels.length>0&&<button type="button" disabled={locked}
+              onClick={()=>perform("set_models",undefined,{tickets:[]})}>清空</button>}
+            <button type="button" disabled={locked} onClick={()=>perform("configure")}>
+              <RefreshCw size={14} className={pending==="configure"?"spinning":""}/>{pending==="configure"?"正在读取…":models?"刷新列表":"读取全部模型"}
+            </button>
+          </div>
         </div>
         {models?<div className="ct-catalog">
-          {missing&&<p role="alert">上次选择已不在当前目录中，请重新选择。</p>}
+          {missing&&<p role="alert">当前默认模型已不在最新目录中，可点选其他已关联模型。</p>}
           {models.length>6&&<input type="search" value={query} placeholder="按模型名称或标识搜索" aria-label="搜索套餐模型"
             disabled={locked} onChange={e=>search(e.target.value)}/>}
           <div className="ct-catalog-list" role="group" aria-label="可选套餐模型">
             {matches?.map(m=>{
-              const current=state?.selected?.slug===m.slug
-              return <button key={m.slug} type="button" disabled={locked||current} aria-pressed={current}
-                onClick={()=>perform("select",m.ticket)}>
-                <span><bdi>{m.display_name}</bdi><small>{m.slug}</small></span>
-                {current&&<Check size={16} aria-label="已选"/>}
+              const checked=enabledSlugs.has(m.slug)
+              const isDefault=state?.selected?.slug===m.slug
+              return <button key={m.slug} type="button" role="checkbox" aria-checked={checked} disabled={locked}
+                onClick={()=>perform("toggle",m.ticket)}>
+                <span className={"ct-check"+(checked?" is-on":"")} aria-hidden="true">{checked&&<Check size={12}/>}</span>
+                <span className="ct-catalog-label"><bdi>{m.display_name}</bdi><small>{m.slug}</small></span>
+                {isDefault&&<em className="ct-default-tag">默认</em>}
               </button>
             })}
             {!matches?.length&&<p role="status">没有匹配的模型</p>}
           </div>
-        </div>:<p className="ct-catalog-hint">{state?.catalog?"列表已过期，请重新读取。":"确认后从 OpenAI 读取可选模型，不发送对话或文件。"}</p>}
+        </div>:<p className="ct-catalog-hint">{state?.catalog?"列表已过期，请重新读取。":"直接从 OpenAI 读取当前账号可用的套餐模型，可多选关联，不发送对话或文件。"}</p>}
       </>}
       {fault?<p role="alert">无法读取本机服务，请重试。</p>:!loading&&notice&&
         <p className="ct-plan-note" role="status">{planNotice(notice)}</p>}

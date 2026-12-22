@@ -89,9 +89,11 @@ try {
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
     await page.waitForFunction(()=>document.hasFocus())
   }
-  await click("任务中心")
+  await click("设置")
+  await page.getByRole("tab",{name:"模型与授权"}).click()
+  await click("Token Plan 授权")
   await foreground()
-  await click("ChatGPT 任务记录")
+  await click("查看本机文本记录")
   await page.waitForFunction(()=>document.querySelector(".shell")?.inert)
   for(let tick=0;tick<120;tick++){
     if(await app.evaluate(({app,BrowserWindow})=>

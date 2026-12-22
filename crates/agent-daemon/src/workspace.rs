@@ -55,6 +55,7 @@ fn legacy_submission(cmd: &Command) -> bool {
         | Board { .. }
         | Save { .. }
         | Rename { .. }
+        | DeleteBoard { .. }
         | Note { .. }
         | Propose { .. }
         | LibraryList { .. }

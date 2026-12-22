@@ -22,6 +22,7 @@
 .session-line svg,.session-line small{flex:none}
 .desktop .shell nav .session-line .session-icon{width:27px;height:28px;justify-content:center;padding:0;color:var(--muted);opacity:.45;transition:opacity .14s,background .14s,color .14s}
 .desktop .shell nav .session-line:is(:hover,:focus-within) .session-icon{opacity:1}
+.desktop .shell nav .session-line .board-delete-btn:hover:enabled{color:#c23b2b}
 .session-line small,.session-list>small{font-size:var(--read-meta);color:var(--muted)}
 .session-list>small{display:block;padding:5px 12px}
 .session-line small{margin-left:auto}

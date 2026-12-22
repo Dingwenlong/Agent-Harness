@@ -1,4 +1,4 @@
-import {providerIds,providerRequest,validModel,validTaskId,type ProviderProfile,type ProviderTask,type ToolOptions} from "../provider"
+import {providerIds,providerRequest,validModel,validModels,validTaskId,type ProviderProfile,type ProviderTask,type ToolOptions} from "../provider"
 
 type Rpc=(method:string,params:object,permit?:()=>Promise<boolean>)=>Promise<any>
 type Select=(options:ToolOptions)=>Promise<{projection:Record<string,unknown>;recheck:()=>Promise<boolean>}|null>
@@ -32,7 +32,14 @@ function profiles(data:any):ProviderProfile[] {
        (p.model!==""&&(!validModel(p.model)||p.revision===0))||
        typeof p.url!=="string"||!/^https:\/\/[a-z0-9.-]+\/[a-zA-Z0-9./_-]+$/.test(p.url))
       throw "ERR_CUSTOM_STORE"
-    return {id,model:p.model,url:p.url,revision:p.revision}
+    let models:string[]=[]
+    if(Array.isArray(p.models)){
+      if(p.models.length>0&&(!validModels(p.models)||p.revision===0||p.models[0]!==p.model))throw "ERR_CUSTOM_STORE"
+      models=p.models
+    }else if(p.model!==""){
+      models=[p.model]
+    }
+    return {id,model:p.model,models,url:p.url,revision:p.revision}
   })
 }
 
@@ -65,11 +72,19 @@ export async function customRequest(method:string,p:any,rpc:Rpc,live:()=>boolean
     await rpc("provider.review",{id:p.id,accept:p.accept})
     return {}
   }
+  if(method==="custom_models"){
+    const result=await rpc("provider.models",{
+      endpoint_id:p.provider,models:p.models,expected_config_revision:p.expected_config_revision,
+    })
+    if(result?.saved!==true)throw "ERR_CUSTOM_STORE"
+    return {saved:true}
+  }
   const {provider,model,expected_config_revision}=p
   if(method==="custom_save"||method==="custom_remove"){
     const result=await rpc("credential.prompt",{
       operation:method==="custom_save"?"save":"remove",
       endpoint_id:provider,model,expected_config_revision,
+      ...(method==="custom_save"&&Array.isArray(p.models)?{models:p.models}:{}),
     })
     if(result?.cancelled===true)return {cancelled:true}
     if(result?.saved!==true)throw "ERR_CUSTOM_STORE"

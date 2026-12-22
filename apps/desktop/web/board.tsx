@@ -121,6 +121,9 @@ type Props = {
   importFile: () => void
   note: () => void
   active: boolean
+  canDeleteBoard?: boolean
+  deleteBoard?: () => void
+  onEmptyChange?: (empty: boolean) => void
 }
 type Drag = {
   action: "node" | "pan" | "box"
@@ -144,6 +147,10 @@ export function Canvas(p: Props) {
   // reach a Studio scene, task input, or knowledge source.
   const scene = p.board.scene
   const v = draft ?? {...scene, nodes: [...scene.nodes, ...folders.cards]}
+  const isEmpty = !v.nodes.length && !cards.length
+  useEffect(() => {
+    p.onEmptyChange?.(isEmpty)
+  }, [isEmpty])
   const selectedIds = [...p.selected, ...folders.chosen]
   const select = (ids: number[]) => {
     folders.choose(ids.filter(id => id < 0))
@@ -389,7 +396,7 @@ export function Canvas(p: Props) {
         fit={() => save(fitScene(v, cards))}
         center={{x:340-v.x/v.zoom, y:265-v.y/v.zoom}}
       />}
-      {!v.nodes.length && !cards.length && (
+      {isEmpty && (
         <div className="empty floating">
           <div className="empty-icon">
             <ImageIcon size={25} />
@@ -403,6 +410,11 @@ export function Canvas(p: Props) {
             <button className="outline" onClick={p.note}>
               新建笔记
             </button>
+            {p.canDeleteBoard && p.deleteBoard && (
+              <button className="outline danger" onClick={p.deleteBoard}>
+                移除空画布
+              </button>
+            )}
           </div>
         </div>
       )}

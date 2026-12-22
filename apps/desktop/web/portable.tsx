@@ -70,7 +70,7 @@ function Contents({ bundle: b, skillsOnly = false }: { bundle: Bundle; skillsOnl
     </div>
   )
 }
-export function PortablePane({ board, boardName }: { board: number; boardName: string }) {
+export function PortablePane({ board, boardName, section }: { board: number; boardName: string; section?: "plugins" | "skills" }) {
   const { run, busy, warning } = useAction()
   const [rows, setRows] = useState<BundleRow[]>([])
   const [review, preview] = useState<ImportReview>()
@@ -201,44 +201,48 @@ export function PortablePane({ board, boardName }: { board: number; boardName: s
           </div>
         </div>
       )}
+      {(!section || section === "plugins") && (
       <section className="bundle-group" aria-labelledby="plugin-list">
         <div className="extension-heading">
-          <h2 id="plugin-list">外部扩展包</h2>
+          <h2 id="plugin-list">插件</h2>
           <span className="bundle-count">{plugins.length}</span>
           <div className="grow" />
           <button className="outline" disabled={busy} onClick={() => select("folder")}>
-            <Upload size={16} />导入扩展包目录
+            <Upload size={16} />导入插件目录
           </button>
         </div>
-        <p>导入外部扩展包供各画布查看。只保存静态说明和素材，不会自动运行外部脚本。</p>
+        <p>导入外部插件包供各画布查看。只保存静态说明和素材，不会自动运行外部脚本。</p>
         {plugins.length ? (
           <ul>{plugins.map(r => row(r, "plugins"))}</ul>
         ) : !busy && !warning && (
           <div className="extension-card bundle-empty">
             <span className="bundle-icon"><PackageOpen size={22}/></span>
-            <div><h3>暂无外部扩展包</h3><p>需要额外扩展包时，可从本机文件夹导入并预览内容。</p></div>
+            <div><h3>暂无插件</h3><p>需要额外扩展时，可从本机文件夹导入插件包并预览内容。</p></div>
           </div>
         )}
       </section>
+      )}
+      {(!section || section === "skills") && (
       <section className="bundle-group" aria-labelledby="skill-list">
         <div className="extension-heading">
-          <h2 id="skill-list">外部提示词包</h2>
+          <h2 id="skill-list">Skill</h2>
           <span className="bundle-count">{skillCount}</span>
           <div className="grow" />
           <button className="outline" disabled={busy} onClick={() => select("file")}>
-            <Upload size={16} />导入提示词文件
+            <Upload size={16} />导入 Skill
           </button>
         </div>
-        <p>这里存放外部导入的提示词说明包（与你自己保存的「常用模板」分开）。启停只影响画布「{boardName}」。</p>
+        <p>这里存放外部导入或插件附带的 Skill 技能包（与会话中提炼的本机常用模板分开）。启停只影响画布「{boardName}」。</p>
         {skills.length ? (
           <ul>{skills.map(r => row(r, "skills"))}</ul>
         ) : !busy && !warning && (
           <div className="extension-card bundle-empty">
             <span className="bundle-icon"><FileText size={22}/></span>
-            <div><h3>暂无外部提示词包</h3><p>如果有外部写好的提示词说明文件，可点击右上角导入。</p></div>
+            <div><h3>暂无 Skill</h3><p>可点击右上角导入独立的 Skill 文件，或先在「插件」中导入附带 Skill 的插件包。</p></div>
           </div>
         )}
       </section>
+      )}
     </div>
   )
 }
@@ -317,7 +321,7 @@ export function SkillInsert({
             ref={excerpt}
             value={choice.bundle.files[item].body}
           />
-          <p>选中一段或插入全文。文字可编辑，提交时将作为目标的一部分发给本机模型。</p>
+          <p>选中一段或插入全文。文字可编辑，提交时将作为任务目标的一部分。</p>
           {problem && <p className="transfer-error">{problem}</p>}
           <button
             type="button"

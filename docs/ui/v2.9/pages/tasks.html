@@ -11,7 +11,7 @@
 <body data-page="tasks" data-active="tasks">
 <main>
   <div class="page stack ">
-    <div class="split"><h1>任务记录</h1><button data-open="cloud" class="">云端模型记录　⌄</button></div>
+    <h1>任务记录</h1>
     <div class="split"><div role="group" class="pills"><button data-switch="status" data-value="" data-filter="status" aria-pressed="true">全部</button><button data-switch="status" data-value="pending" data-filter="status" aria-pressed="false">待确认</button><button data-switch="status" data-value="done" data-filter="status" aria-pressed="false">已完成</button><button data-switch="status" data-value="plan" data-filter="status" aria-pressed="false">计划已保存</button></div><button data-toggle="extra" aria-expanded="false">更多筛选　⌄</button></div>
     <div id="extra" hidden class="row">
       <select data-filter="scope" aria-label="任务归属"><option value="">全部项目与画布</option><option value="local">仅对话任务</option><option value="board">画布任务</option></select>
@@ -23,7 +23,6 @@
       <a data-match data-scope="board" data-mode="work" data-status="done" href="task-detail.html#accepted"><span class="glyph" data-icon="file"></span><div class="grow"><b>整理产品体验会待办清单</b><small>个人项目 · 已归档交付</small></div><span class="ok">已完成</span>›</a>
       <a data-match data-scope="board" data-mode="work" data-status="pending" href="legacy-task.html"><span class="glyph" data-icon="file"></span><div class="grow"><b>旧版邀请函简报</b><small>旧画布 · 留存记录</small></div><span class="wait">待确认</span>›</a>
     </div><p class="empty" data-empty hidden>没有符合条件的记录。请更换筛选条件或关键词。</p>
-    <dialog id="cloud" aria-label="云端模型记录"><h2>云端模型记录</h2><div class="list"><a class="text" href="chatgpt-history.html">ChatGPT 任务记录</a><a class="text" href="custom-models.html">自定义 API 模型记录</a></div><div class="actions"><button data-close>关闭</button></div></dialog>
   </div>
 </main>
 </body>

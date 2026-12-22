@@ -34,7 +34,9 @@ async function call(method:string,p:object={}){
 export function CustomModels(){
   const [profiles,set]=useState<ProviderProfile[]>([])
   const [selected,select]=useState("OpenAI")
-  const [model,edit]=useState("")
+  const [activeModel,setActiveModel]=useState("")
+  const [newModel,setNewModel]=useState("")
+  const [staged,setStaged]=useState<Record<string,string[]>>({})
   const [drafts,setDrafts]=useState<Record<string,string>>({})
   const text=drafts[selected]??""
   const write=(next:string,provider=selected)=>setDrafts(prev=>({...prev,[provider]:next}))
@@ -45,10 +47,16 @@ export function CustomModels(){
   const [busy,lock]=useState("")
   const [notice,note]=useState("")
   const current=profiles.find(p=>p.id===selected)
-  const modelId=model.trim()
-  const ready=current?.model&&current.model===modelId&&!busy
+  const configured=!!current?.models.length
+  const listedModels=configured?current!.models:(staged[selected]??[])
+  const inputModel=newModel.trim()
+  const activeId=configured?(current!.models.includes(activeModel)?activeModel:current!.models[0]):""
+  const ready=configured&&!!activeId&&!busy
   function choose(p:ProviderProfile){
-    select(p.id);edit(p.model);note("");show("");setTools(defaultTools)
+    select(p.id)
+    setActiveModel(prev=>p.models.includes(prev)?prev:(p.models[0]??""))
+    setNewModel("")
+    note("");show("");setTools(defaultTools)
   }
   async function refresh(id=opened){
     try{
@@ -63,6 +71,47 @@ export function CustomModels(){
       throw Error(notices.ERR_CUSTOM_HISTORY)
     }
   }
+  async function updateConfiguredModels(nextModels:string[],focusModel?:string){
+    if(!current||busy||!nextModels.length)return
+    lock("models");note("")
+    try{
+      await call("custom_models",{provider:current.id,models:nextModels,expected_config_revision:current.revision})
+      const {profiles:all}=await call("custom_list")
+      set(all)
+      const updated=all.find((p:ProviderProfile)=>p.id===current.id)
+      if(updated)setActiveModel(focusModel&&updated.models.includes(focusModel)?focusModel:(updated.models[0]??""))
+      setNewModel("")
+      note("已更新关联模型列表。")
+    }catch(e){note(e instanceof Error?e.message:"更新未完成。")}
+    finally{lock("")}
+  }
+  function addModelToList(idToAdd:string){
+    const m=idToAdd.trim()
+    if(!validModel(m)||!current||busy)return
+    if(listedModels.includes(m)){
+      if(configured)setActiveModel(m)
+      setNewModel("")
+      return
+    }
+    if(listedModels.length>=32){note("单个厂商最多关联 32 个模型。");return}
+    if(configured){
+      void updateConfiguredModels([...current.models,m],m)
+    }else{
+      setStaged(prev=>({...prev,[selected]:[...(prev[selected]??[]),m]}))
+      setNewModel("")
+      note("")
+    }
+  }
+  function removeModelFromList(m:string){
+    if(!current||busy)return
+    if(configured){
+      const next=current.models.filter(v=>v!==m)
+      if(!next.length)return
+      void updateConfiguredModels(next,activeId===m?next[0]:activeId)
+    }else{
+      setStaged(prev=>({...prev,[selected]:(prev[selected]??[]).filter(v=>v!==m)}))
+    }
+  }
   async function run(action:"back"|"list"|"save"|"remove"|"send"|"refresh"|"review",accept?:boolean){
     if(busy)return
     lock(action);note("")
@@ -75,11 +124,11 @@ export function CustomModels(){
         finally{await refresh()}
         return
       }
-      if(action==="send"&&current){
+      if(action==="send"&&current&&activeId){
         let result
         try{
           const specified=tools.policy!=="ask"||tools.files||tools.directory||tools.knowledge
-          result=await call("custom_send",{provider:current.id,model:modelId,expected_config_revision:current.revision,text,
+          result=await call("custom_send",{provider:current.id,model:activeId,expected_config_revision:current.revision,text,
             ...(specified?{tools}:{})})
         }catch(e){
           // A failed/ambiguous attempt can still have a charge. Read the
@@ -93,8 +142,13 @@ export function CustomModels(){
         return
       }
       if(action!=="list"&&current){
+        const saveModels=action==="save"?
+          (configured?current.models:[...new Set([...listedModels,...(validModel(inputModel)?[inputModel]:[])])]):
+          [current.model]
+        if(action==="save"&&!saveModels.length)return
         const r=await call("custom_"+action,{
-          provider:current.id,model:action==="remove"?current.model:modelId,
+          provider:current.id,model:saveModels[0],
+          ...(action==="save"&&saveModels.length>1?{models:saveModels}:{}),
           expected_config_revision:current.revision,
         })
         if(r.cancelled){note("已取消。");return}
@@ -102,7 +156,11 @@ export function CustomModels(){
       try{
         const {profiles:all}=await call("custom_list")
         set(all)
-        choose(all.find((p:ProviderProfile)=>p.id===selected))
+        const updated=all.find((p:ProviderProfile)=>p.id===selected)??all[0]
+        if(updated){
+          choose(updated)
+          if(action==="save")setStaged(prev=>({...prev,[updated.id]:[]}))
+        }
         if(action!=="list")note(action==="save"?"已保存在本机。":"已移除本机配置。")
       }finally{
         // The user can read and review local records without a working key.
@@ -112,12 +170,13 @@ export function CustomModels(){
     finally{lock("")}
   }
   useEffect(()=>{void run("list")},[])
+  const canSaveKey=!!current&&!busy&&(configured||listedModels.length>0||validModel(inputModel))
   return <>
     <nav className="custom-nav">
       <button className="back" disabled={!!busy} onClick={()=>run("back")}>返回设置</button>
       <small>自定义模型</small>
       <section aria-label="模型配置">{profiles.map(p=><button key={p.id} disabled={!!busy} aria-current={!entry&&p.id===selected} onClick={()=>choose(p)}>
-        <span>{p.id}</span><small><span>{p.model||"未配置"}</span></small></button>)}</section>
+        <span>{p.id}</span><small><span>{p.models.length>1?p.models[0]+" 等 "+p.models.length+" 个":p.model||"未配置"}</span></small></button>)}</section>
       <small>当前会话 · 最近 8 条</small>
       <section aria-label="API 任务历史">
         {tasks.map(t=><button key={t.id} disabled={!!busy} aria-current={entry?.id===t.id}
@@ -153,31 +212,55 @@ export function CustomModels(){
         <div className="custom-card">
           <div className="custom-head">
             <h1>{selected}</h1>
-            <span className={current?.model?"custom-badge ready":"custom-badge"}>{current?.model?"已配置":"未配置"}</span>
+            <span className={configured?"custom-badge ready":"custom-badge"}>{configured?"已配置 · "+current!.models.length+" 个模型":"未配置"}</span>
           </div>
-          <p>填写模型名称后，在独立的 Windows 安全窗口输入 API Key。密钥仅加密保存在这台电脑。</p>
+          <p>同一把 API Key 可关联多个模型，保存密钥后增减模型无需重复输入密钥。密钥仅加密保存在这台电脑。</p>
           <small>{current?.url}</small>
-          {current&&!current.model&&<p>首次使用或升级后，请在此输入密钥。</p>}
+          {current&&!configured&&<p>可先添加 1 个或多个模型 ID，再点下方按钮在 Windows 安全窗口输入 API Key。</p>}
           {notice&&<p role="status">{notice}</p>}
-          <label>模型 ID<input spellCheck={false} autoComplete="off" disabled={!!busy||!current} maxLength={128}
-            placeholder={"请输入 "+selected+" 账户可用的模型 ID，例如 "+(modelExamples[selected]?.[0]??"")} value={model} onChange={e=>edit(e.target.value)}/></label>
+          {!!listedModels.length&&<div className="custom-chips" role="group" aria-label="已关联模型">
+            {listedModels.map(m=>{
+              const active=configured&&activeId===m
+              return <span key={m} className={"custom-chip"+(active?" is-active":"")}>
+                <button type="button" className="custom-chip-pick" disabled={!!busy||!configured}
+                  title={configured?"点击选为本次发送模型":"保存 API Key 后生效"}
+                  onClick={()=>setActiveModel(m)}>{m}</button>
+                {(listedModels.length>1||!configured)&&<button type="button" className="custom-chip-del" disabled={!!busy}
+                  aria-label={"移除 "+m} title="移除模型" onClick={()=>removeModelFromList(m)}>×</button>}
+              </span>
+            })}
+          </div>}
+          <label>模型 ID
+            <div className="custom-model-input">
+              <input spellCheck={false} autoComplete="off" disabled={!!busy||!current} maxLength={128}
+                placeholder={"输入 "+selected+" 可用的模型 ID，例如 "+(modelExamples[selected]?.[0]??"")} value={newModel}
+                onChange={e=>setNewModel(e.target.value)}
+                onKeyDown={e=>{if(e.key==="Enter"&&validModel(inputModel)){e.preventDefault();addModelToList(inputModel)}}}/>
+              <button type="button" disabled={!!busy||!current||!validModel(inputModel)} onClick={()=>addModelToList(inputModel)}>添加模型</button>
+            </div>
+          </label>
           {!!modelExamples[selected]?.length&&<div className="custom-examples">
-            <small>常用型号参考：</small>
-            {modelExamples[selected].map(sample=><button key={sample} type="button" disabled={!!busy||!current}
-              onClick={()=>edit(sample)}>{sample}</button>)}
+            <small>常用型号参考（点击即添加）：</small>
+            {modelExamples[selected].map(sample=>{
+              const added=listedModels.includes(sample)
+              return <button key={sample} type="button" disabled={!!busy||!current} aria-pressed={added}
+                onClick={()=>added&&listedModels.length>1?removeModelFromList(sample):addModelToList(sample)}>
+                {added?"✓ ":""}{sample}
+              </button>
+            })}
           </div>}
           <div className="custom-actions">
-            {current?.model&&<button disabled={!!busy} onClick={()=>run("remove")}>移除配置</button>}
-            <button className="primary" disabled={!current||!!busy||!validModel(modelId)}
-              onClick={()=>run("save")}>{busy==="save"?"等待确认…":current?.model?"更新模型或密钥":"配置 API Key"}</button>
+            {configured&&<button disabled={!!busy} onClick={()=>run("remove")}>移除配置</button>}
+            <button className="primary" disabled={!canSaveKey}
+              onClick={()=>run("save")}>{busy==="save"?"等待确认…":configured?"更新 API Key":"配置 API Key"}</button>
           </div>
         </div>
         <div className="custom-card">
-          <h2>模型任务</h2>
+          <h2>模型任务{activeId&&<small className="custom-active-model">当前模型 · {activeId}</small>}</h2>
           <p>发送前会先让你逐字确认输入内容与已授权的提示。回答和用量保存在当前对话中。</p>
           <textarea aria-label="自定义模型输入" disabled={!ready} rows={5} maxLength={16384} spellCheck={false}
-            placeholder={ready?"输入要发送给 "+selected+" 的文字":"请先保存配置"} value={text} onChange={e=>{write(e.target.value);show("")}}/>
-          {current?.model&&<details style={{marginTop:14}}>
+            placeholder={ready?"输入要发送给 "+selected+"（"+activeId+"）的文字":"请先保存配置"} value={text} onChange={e=>{write(e.target.value);show("")}}/>
+          {configured&&<details style={{marginTop:14}}>
             <summary style={{cursor:"pointer"}}>本次辅助工具 · {tools.policy==="deny"?"已关闭":tools.policy==="allow"?"允许辅助计算与查工具":"每次调用前先问我"}
               {(tools.files||tools.directory||tools.knowledge)&&" · 已勾选本机资料"}</summary>
             <label style={{marginTop:10}}>计算、统计、分组和工具发现

@@ -1046,3 +1046,25 @@ select:focus {
   color: var(--muted);
   flex: none;
 }
+.board-more-menu .board-more-sep {
+  border: none;
+  border-top: 1px solid var(--stroke);
+  margin: 4px 2px;
+}
+.board-more-menu button.danger:enabled {
+  color: #c23b2b;
+}
+.board-more-menu button.danger:enabled svg {
+  color: #c23b2b;
+}
+.board-more-menu button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+:root .empty.floating .outline.danger {
+  color: #c23b2b;
+  border-color: color-mix(in srgb, #c23b2b 35%, var(--edge));
+}
+:root .empty.floating .outline.danger:hover {
+  background: color-mix(in srgb, #c23b2b 10%, transparent);
+}

@@ -1,9 +1,9 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from "react"
-import {Archive,ArchiveRestore,Check,ChevronDown,ChevronRight,CodeXml,Ellipsis,FileText,Folder,MessageSquare,PanelsTopLeft,Plus,Settings2,X} from "lucide-react"
+import {Archive,ArchiveRestore,Check,ChevronDown,ChevronRight,CodeXml,Ellipsis,FileText,Folder,MessageSquare,PanelsTopLeft,Plus,Settings2,Trash2,X} from "lucide-react"
 import {fresh,GoalBubble,type RequestDraft} from "./conversation"
 import type {Board} from "../shared"
-import type {Page,Row} from "./centaurus"
-import type {Project,SessionKey,SessionMessage,SessionPage,SessionRow,SessionTurn} from "../projectTasks"
+import {Mark,type Page,type Row} from "./centaurus"
+import {localLabels,taskStatus,type Project,type SessionKey,type SessionMessage,type SessionPage,type SessionRow,type SessionTurn,type TaskRow} from "../projectTasks"
 import "./projectSessions.css"
 
 const api=window.harness.projects
@@ -110,11 +110,12 @@ type NavProps={
   configureProject:(space:string)=>void
   archive:(row:SessionRow,archived:boolean)=>void
   switchBoard:(id:number,space:string)=>void; createBoard:(space:string)=>void; openRow:(key:string)=>void
+  canDeleteBoard?:(board:Board)=>boolean; deleteBoard?:(board:Board)=>void
 }
 
 type MenuTarget={anchor:HTMLButtonElement;list:string;row?:SessionRow;x:number;y:number}
 
-export function SessionRail({projects,home,selected,session,revision,boards,board,rows,view,detail,busy,open,create,add,configureProject,archive,switchBoard,createBoard,openRow}:NavProps){
+export function SessionRail({projects,home,selected,session,revision,boards,board,rows,view,detail,busy,open,create,add,configureProject,archive,switchBoard,createBoard,openRow,canDeleteBoard,deleteBoard}:NavProps){
   const [scope,filter]=useState<string|null>(null)
   const [archived,history]=useState(false)
   const [boardsOpen,setBoardsOpen]=useState<Record<string,boolean>>({})
@@ -288,11 +289,17 @@ export function SessionRail({projects,home,selected,session,revision,boards,boar
             </div>
             {showBoards&&ownedBoards.map(b=>{
               const lines=rows.filter(r=>r.board===b.id).slice(0,4)
+              const removable=!!deleteBoard&&!!canDeleteBoard?.(b)
               return <div className="ct-board" key={b.id}>
-                <button className={b.id===board?.id&&view==="board"?"current":""}
-                  disabled={busy} onClick={()=>switchBoard(b.id,p.id)}>
-                  <PanelsTopLeft/><span>{b.name}</span>
-                </button>
+                <div className="session-line">
+                  <button className={b.id===board?.id&&view==="board"?"current":""}
+                    disabled={busy} onClick={()=>switchBoard(b.id,p.id)}>
+                    <PanelsTopLeft/><span>{b.name}</span>
+                  </button>
+                  {removable&&<button type="button" className="session-icon board-delete-btn" disabled={busy}
+                    aria-label={"移除空画布 · "+b.name} title={"移除空画布「"+b.name+"」"}
+                    onClick={()=>deleteBoard(b)}><Trash2 size={13}/></button>}
+                </div>
                 {!!lines.length&&<div className="ct-branch">
                   {lines.map(r=><button key={r.key} title={r.title}
                     aria-label={"打开任务 · "+r.title}
@@ -326,18 +333,38 @@ export function SessionRail({projects,home,selected,session,revision,boards,boar
   </div>
 }
 
-export function History({turns,more,older,detail}:{turns:SessionTurn[];more:boolean;older:()=>void;detail:(id:string)=>void}){
+export function TaskResultCard({task,onOpen}:{task?:TaskRow;onOpen:()=>void}){
+  const status=task?taskStatus(task):""
+  const isCode=task?.mode==="coding"
+  const title=task?task.goal.replace(/\s+/g," "):"查看任务"
+  const meta=task?[localLabels[task.action],new Date(task.created).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})].filter(Boolean).join(" · "):""
+  return <button className="ct-task-card" aria-label={"查看任务"+(status?" · "+status:"")} onClick={onOpen}>
+    <span className={isCode?"ct-glyph code":"ct-glyph"}>{isCode?<CodeXml size={16}/>:<FileText size={16}/>}</span>
+    <span className="ct-task-card-body">
+      <span className="ct-task-card-label ct-cut">{title}</span>
+      {meta&&<small className="ct-task-card-meta">{meta}</small>}
+    </span>
+    {status&&<span className={"ct-status "+(task?.invalidated?"invalidated":task?.outcome??"")}>{status}</span>}
+    <ChevronRight size={15} className="ct-task-card-arrow"/>
+  </button>
+}
+
+export function History({turns,tasks,more,older,detail}:{turns:SessionTurn[];tasks?:TaskRow[];more:boolean;older:()=>void;detail:(id:string)=>void}){
   return <>
     {more&&<button className="ct-minor" onClick={older}>加载更早消息</button>}
-    {turns.slice(0,-1).map(t=><div key={t.position}>
-      <GoalBubble text={t.goal}/>
-      {t.refs.length>0&&<small>{t.refs.map(f=>f.name).join(" · ")}</small>}
-      {t.task?<button className="ct-task-card" onClick={()=>detail(t.task!)}>
-        <span className="ct-glyph"><FileText size={16}/></span>
-        <span className="ct-task-card-label">查看任务</span>
-        <span className="grow"/>
-        <ChevronRight size={15}/>
-      </button>:<p>{t.response}</p>}
-    </div>)}
+    {turns.slice(0,-1).map(t=>{
+      const task=t.task?tasks?.find(row=>row.id===t.task):undefined
+      return <div key={t.position} className="chat-history-turn">
+        <GoalBubble text={t.goal}/>
+        {t.refs.length>0&&<div className="chat-turn-refs">{t.refs.map((f,i)=><span key={i}><FileText size={12}/>{f.name}</span>)}</div>}
+        <div className="chat-reply">
+          <div className="row ct-sender"><Mark/><b>Centaurus</b></div>
+          <div className="chat-reply-body">
+            {t.task?<TaskResultCard task={task} onOpen={()=>detail(t.task!)}/>:
+              <p className="chat-reply-note">{t.response}</p>}
+          </div>
+        </div>
+      </div>
+    })}
   </>
 }

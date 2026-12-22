@@ -35,17 +35,32 @@
 .ct-plan dt{color:var(--muted);flex:none}
 .ct-plan dd{margin:0;text-align:right;color:var(--ink);overflow-wrap:anywhere}
 .ct-plan :is(dd,.ct-catalog-list) small{display:block;color:var(--muted);font:12px/1.55 var(--ui-font);overflow-wrap:anywhere}
-.ct-catalog-head,.ct-plan .ct-catalog-head button,.ct-plan .ct-catalog-list button{display:flex;align-items:center;justify-content:space-between;gap:7px}
+.ct-catalog-head,.ct-catalog-tools,.ct-plan .ct-catalog-head button,.ct-plan .ct-catalog-list button{display:flex;align-items:center;justify-content:space-between;gap:7px}
 .ct-catalog-head{margin-top:12px;font-size:var(--read-label)}
-.ct-plan .ct-catalog-head button{color:var(--primary);margin-right:-6px}
+.ct-catalog-tools{gap:2px}
+.ct-plan .ct-catalog-head button{color:var(--primary)}
+.ct-plan .ct-catalog-head button:last-child{margin-right:-6px}
+.ct-plan .ct-catalog-head .spinning{animation:ct-spin .8s linear infinite}
+@keyframes ct-spin{to{transform:rotate(360deg)}}
+.ct-saved-models{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.ct-saved-chip{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--stroke);background:var(--paper);border-radius:999px;padding:2px 4px 2px 10px;gap:2px}
+.ct-saved-chip.is-default{border-color:color-mix(in srgb,var(--primary) 45%,var(--stroke));background:var(--tint)}
+.ct-plan .ct-saved-pick{padding:2px 4px 2px 0;font-size:12.5px;color:var(--ink);display:inline-flex;align-items:center;gap:5px;min-width:0}
+.ct-plan .ct-saved-pick:hover{background:transparent}
+.ct-saved-pick em{font-style:normal;font-size:10.5px;color:var(--primary);background:var(--paper);padding:1px 5px;border-radius:999px}
+.ct-plan .ct-saved-del{padding:3px;border-radius:999px;color:var(--muted);display:inline-flex}
+.ct-plan .ct-saved-del:hover{color:var(--ink);background:var(--hover)}
 .ct-plan .ct-catalog-hint{font-size:var(--read-meta);color:var(--muted);margin:3px 0}
 .ct-catalog{margin-top:7px;border:1px solid var(--stroke);background:var(--paper);border-radius:12px;overflow:hidden}
 .ct-plan .ct-catalog input{display:block;width:100%;padding:10px 13px;border:none;border-bottom:1px solid var(--stroke);outline-offset:-2px;border-radius:0;background:transparent;color:var(--ink);font:inherit;font-size:var(--read-label)}
 .ct-catalog-list{padding:4px;max-height:min(30vh,240px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
-.ct-plan .ct-catalog-list button{width:100%;height:auto;text-align:left;outline-offset:-2px;white-space:normal;color:var(--ink)}
-.ct-catalog-list button span{min-width:0;overflow-wrap:anywhere}
+.ct-plan .ct-catalog-list button{width:100%;height:auto;text-align:left;outline-offset:-2px;white-space:normal;color:var(--ink);justify-content:flex-start;gap:10px}
+.ct-catalog-label{flex:1;min-width:0;overflow-wrap:anywhere}
+.ct-check{width:17px;height:17px;flex:none;border-radius:5px;border:1.5px solid var(--edge);display:inline-grid;place-items:center;background:var(--paper);color:#fff}
+.ct-check.is-on{background:var(--primary);border-color:var(--primary)}
+.ct-default-tag{font-style:normal;font-size:11px;color:var(--primary);background:var(--paper);padding:2px 7px;border-radius:999px;flex:none}
 .ct-catalog-list svg{flex:none}
-.ct-plan .ct-catalog-list button[aria-pressed=true]{opacity:1;color:var(--primary);background:var(--tint)}
+.ct-plan .ct-catalog-list button[aria-checked=true]{opacity:1;color:var(--ink);background:var(--tint)}
 .ct-plan .ct-catalog p{margin:6px 10px}
 .ct-plan .ct-plan-actions:empty{display:none}
 @media(max-width:480px){

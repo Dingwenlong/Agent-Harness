@@ -1,12 +1,12 @@
 //! An encrypted, single-writer index names exactly one usable grant. A staged
 //! slot is never recovered as an active binding by scanning the directory.
-use super::{id, now, oauth::Grant, vault::Vault, Result, CONSENT, REAUTH, STALE, UNBOUND, VAULT};
+use super::{id, now, oauth::Grant, vault::Vault, Result, CONSENT, INVALID, REAUTH, STALE, UNBOUND, VAULT};
 mod keys;
 mod unified;
 pub(super) use unified::Project;
 #[cfg(test)]
 mod tests;
-pub(super) use keys::valid_model;
+pub(super) use keys::{valid_model, valid_models};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -78,6 +78,8 @@ pub(super) struct Index {
     pub registrations: Vec<Registration>,
     pub active: Option<Active>,
     pub selection: Option<Choice>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selections: Vec<Choice>,
     refreshing: Option<Refresh>,
     clearing: bool,
     // Absent in older DPAPI indices. Keep their serialized form byte-identical
@@ -158,6 +160,7 @@ impl Store {
                     registrations: vec![],
                     active: None,
                     selection: None,
+                    selections: vec![],
                     refreshing: None,
                     clearing: false,
                     keys: Default::default(),
@@ -184,6 +187,24 @@ impl Store {
                     || s.home != index.init
                     || s.purpose != "space_reasoning"
             })
+            || index.selections.len() > 256
+            || index.selections.iter().any(|s| {
+                !index
+                    .active
+                    .as_ref()
+                    .is_some_and(|a| a.binding == s.binding && a.direct && a.slot.is_some())
+                    || s.home != index.init
+                    || s.purpose != "space_reasoning"
+            })
+            || {
+                let mut seen = std::collections::HashSet::with_capacity(index.selections.len());
+                index.selections.iter().any(|s| !seen.insert(s.slug.as_str()))
+            }
+            || (!index.selections.is_empty()
+                && !index
+                    .selection
+                    .as_ref()
+                    .is_some_and(|sel| index.selections.iter().any(|c| c.slug == sel.slug)))
         {
             return Err(UNBOUND);
         }
@@ -279,6 +300,23 @@ impl Store {
             return Err(STALE);
         }
         Ok(m)
+    }
+
+    pub fn enabled_models(&self) -> Vec<&Choice> {
+        let Some(a) = self.index.active.as_ref() else {
+            return vec![];
+        };
+        if a.state() != "authorized" {
+            return vec![];
+        }
+        let valid = |m: &&Choice| {
+            m.binding == a.binding && m.home == self.index.init && m.purpose == "space_reasoning"
+        };
+        if !self.index.selections.is_empty() {
+            self.index.selections.iter().filter(valid).collect()
+        } else {
+            self.index.selection.iter().filter(valid).collect()
+        }
     }
 
     pub fn registration(&self) -> Option<&Registration> {
@@ -433,6 +471,7 @@ impl Store {
         let direct = g.authorized();
         let expiry = g.expires_at_ms;
         next.selection = None;
+        next.selections.clear();
         self.stage(&mut next, g, reg, id()?, 1)?;
         if let Err(e) = confirm(&next.registrations[reg].alias, direct).and_then(|_| {
             if now()? < expiry {
@@ -451,6 +490,7 @@ impl Store {
         let mut next = self.index.clone();
         next.refreshing = None;
         next.selection = None;
+        next.selections.clear();
         next.active.as_mut().ok_or(VAULT)?.slot = None;
         self.commit(next, true)?;
         self.sweep()
@@ -486,7 +526,8 @@ impl Store {
         let change = old.scopes.iter().any(|s| !g.scopes.contains(s))
             || g.scopes.iter().any(|s| !old.scopes.contains(s));
         if change {
-            next.selection = None
+            next.selection = None;
+            next.selections.clear();
         }
         if self
             .stage(
@@ -533,20 +574,154 @@ impl Store {
         }
         Ok(g)
     }
+    fn migrate_selections(next: &mut Index) {
+        if next.selections.is_empty() {
+            if let Some(cur) = next.selection.clone() {
+                next.selections.push(cur);
+            }
+        }
+    }
     pub fn choose(&mut self, model: &super::oauth::Model) -> Result<()> {
         let mut next = self.index.clone();
         let a = next.active.as_ref().ok_or(UNBOUND)?;
         if a.state() != "authorized" {
             return Err(CONSENT);
         }
-        next.selection = Some(Choice {
+        let binding = a.binding.clone();
+        let home = next.init.clone();
+        Self::migrate_selections(&mut next);
+        let choice = if let Some(existing) = next.selections.iter_mut().find(|c| c.slug == model.slug) {
+            existing.name = model.display_name.clone();
+            existing.clone()
+        } else {
+            if next.selections.len() >= 256 {
+                return Err(INVALID);
+            }
+            let created = Choice {
+                slug: model.slug.clone(),
+                name: model.display_name.clone(),
+                endpoint_id: id()?,
+                binding,
+                home,
+                purpose: "space_reasoning".into(),
+            };
+            next.selections.push(created.clone());
+            created
+        };
+        next.selection = Some(choice);
+        self.commit(next, true)
+    }
+    pub fn toggle_model(&mut self, model: &super::oauth::Model) -> Result<bool> {
+        let mut next = self.index.clone();
+        let a = next.active.as_ref().ok_or(UNBOUND)?;
+        if a.state() != "authorized" {
+            return Err(CONSENT);
+        }
+        let binding = a.binding.clone();
+        let home = next.init.clone();
+        Self::migrate_selections(&mut next);
+        if let Some(pos) = next.selections.iter().position(|c| c.slug == model.slug) {
+            next.selections.remove(pos);
+            if next.selection.as_ref().is_some_and(|s| s.slug == model.slug) {
+                next.selection = next.selections.first().cloned();
+            }
+            self.commit(next, true)?;
+            return Ok(false);
+        }
+        if next.selections.len() >= 256 {
+            return Err(INVALID);
+        }
+        let created = Choice {
             slug: model.slug.clone(),
             name: model.display_name.clone(),
             endpoint_id: id()?,
-            binding: a.binding.clone(),
-            home: next.init.clone(),
+            binding,
+            home,
             purpose: "space_reasoning".into(),
-        });
+        };
+        if next.selection.is_none() {
+            next.selection = Some(created.clone());
+        }
+        next.selections.push(created);
+        self.commit(next, true)?;
+        Ok(true)
+    }
+    pub fn set_models(&mut self, models: &[super::oauth::Model]) -> Result<()> {
+        if models.len() > 256 {
+            return Err(INVALID);
+        }
+        let mut next = self.index.clone();
+        let a = next.active.as_ref().ok_or(UNBOUND)?;
+        if a.state() != "authorized" {
+            return Err(CONSENT);
+        }
+        let binding = a.binding.clone();
+        let home = next.init.clone();
+        Self::migrate_selections(&mut next);
+        let mut seen = std::collections::HashSet::with_capacity(models.len());
+        let mut updated = Vec::with_capacity(models.len());
+        for model in models {
+            if !seen.insert(model.slug.as_str()) {
+                return Err(INVALID);
+            }
+            if let Some(existing) = next.selections.iter().find(|c| c.slug == model.slug) {
+                let mut kept = existing.clone();
+                kept.name = model.display_name.clone();
+                updated.push(kept);
+            } else {
+                updated.push(Choice {
+                    slug: model.slug.clone(),
+                    name: model.display_name.clone(),
+                    endpoint_id: id()?,
+                    binding: binding.clone(),
+                    home: home.clone(),
+                    purpose: "space_reasoning".into(),
+                });
+            }
+        }
+        next.selection = next
+            .selection
+            .as_ref()
+            .and_then(|cur| updated.iter().find(|c| c.slug == cur.slug).cloned())
+            .or_else(|| updated.first().cloned());
+        next.selections = updated;
+        self.commit(next, true)
+    }
+    pub fn activate_saved(&mut self, slug: &str) -> Result<()> {
+        let mut next = self.index.clone();
+        let a = next.active.as_ref().ok_or(UNBOUND)?;
+        if a.state() != "authorized" {
+            return Err(CONSENT);
+        }
+        Self::migrate_selections(&mut next);
+        let target = next
+            .selections
+            .iter()
+            .find(|c| c.slug == slug)
+            .cloned()
+            .ok_or(STALE)?;
+        if next.selection.as_ref().is_some_and(|s| s.slug == slug) {
+            return Ok(());
+        }
+        next.selection = Some(target);
+        self.commit(next, true)
+    }
+    pub fn remove_saved(&mut self, slug: &str) -> Result<()> {
+        let mut next = self.index.clone();
+        let a = next.active.as_ref().ok_or(UNBOUND)?;
+        if a.state() != "authorized" {
+            return Err(CONSENT);
+        }
+        Self::migrate_selections(&mut next);
+        let pos = next
+            .selections
+            .iter()
+            .position(|c| c.slug == slug)
+            .ok_or(STALE)?;
+        next.selections.remove(pos);
+        if next.selection.as_ref().is_some_and(|s| s.slug == slug) {
+            next.selection = next.selections.first().cloned();
+        }
         self.commit(next, true)
     }
     pub fn restrict(&mut self, reason: &str) -> Result<()> {
@@ -567,6 +742,7 @@ impl Store {
         let mut next = self.index.clone();
         next.active = None;
         next.selection = None;
+        next.selections.clear();
         next.refreshing = None;
         next.clearing = true;
         self.commit(next, true)?;

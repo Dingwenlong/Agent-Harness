@@ -113,6 +113,7 @@ function allowed(method:string,p:any) {
   const keys=Object.keys(p).sort().join(",")
   if(method.startsWith("custom_"))return providerRequest(method,p)
   if(["status","history","usage","back"].includes(method))return !Object.keys(p).length
+  if(method==="switch_model")return keys==="expected_config_revision,slug"&&Number.isSafeInteger(p.expected_config_revision)&&p.expected_config_revision>0&&typeof p.slug==="string"&&/^[a-zA-Z0-9._:-]{1,128}$/.test(p.slug)
   if(typeof p.id!=="string"||!/^[a-f0-9]{32}$/.test(p.id))return false
   if(method==="team_start")return keys==="expected_config_revision,goal,id"&&Number.isSafeInteger(p.expected_config_revision)&&p.expected_config_revision>0&&
     p.goal&&typeof p.goal==="object"&&Object.keys(p.goal).sort().join(",")==="cases,required,source,text"&&
@@ -141,7 +142,7 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object,mode:Wor
     if(view.mode==="project"&&method==="save")return {error:"ERR_INVALID_REQUEST"}
     if(method==="send"&&(view.mode==="project"?!projectGoal(p.text):isProjectInput(p.text)))
       return {error:"ERR_INVALID_REQUEST"}
-    if(["adoptReflection","custom_save","custom_remove","custom_send","custom_review","send","team_start","review","usage","save","saveProject","back"].includes(method)&&
+    if(["adoptReflection","custom_save","custom_models","custom_remove","custom_send","custom_review","send","team_start","switch_model","review","usage","save","saveProject","back"].includes(method)&&
         (!view.owner.isVisible()||!view.owner.isFocused()||!view.contents.isFocused()))
       return {error:"ERR_POLICY_CHANGED"}
     if(method==="back"){view.close();return {}}

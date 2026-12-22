@@ -440,6 +440,42 @@ impl Studio {
                     return Err(Error::Invalid);
                 }
             }
+            Command::DeleteBoard { board, revision } => {
+                let scene = get_scene(&tx, board, revision)?;
+                if !scene.nodes.is_empty() {
+                    return Err(Error::Denied);
+                }
+                let total_boards: i64 = tx
+                    .query_row("SELECT count(*) FROM boards", [], |r| r.get(0))
+                    .map_err(db)?;
+                if total_boards <= 1 {
+                    return Err(Error::Denied);
+                }
+                let referenced: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM jobs WHERE board=?1)
+                            OR EXISTS(SELECT 1 FROM chief_runs WHERE board=?1)
+                            OR EXISTS(SELECT 1 FROM knowledge_atoms WHERE board=?1)
+                            OR EXISTS(SELECT 1 FROM mode_tasks WHERE board=?1)
+                            OR EXISTS(SELECT 1 FROM portable_grants WHERE board=?1)",
+                        [board],
+                        |r| r.get(0),
+                    )
+                    .map_err(db)?;
+                if referenced {
+                    return Err(Error::Denied);
+                }
+                if tx
+                    .execute(
+                        "DELETE FROM boards WHERE id=? AND revision=?",
+                        params![board, revision],
+                    )
+                    .map_err(db)?
+                    != 1
+                {
+                    return Err(Error::Stale);
+                }
+            }
             Command::Save {
                 board,
                 revision,
@@ -711,5 +747,139 @@ impl Studio {
         }
         tx.commit().map_err(db)?;
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod delete_board_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn dummy_produce(_: Work, _: &str, _: &[Material], _: &[Citation]) -> Result<Product> {
+        Err(Error::Denied)
+    }
+
+    fn temp_studio() -> (Studio, std::path::PathBuf) {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "centaurus-delete-board-{}-{nanos}.sqlite3",
+            std::process::id()
+        ));
+        let studio = Studio::open(&path, vec![]).unwrap();
+        (studio, path)
+    }
+
+    #[test]
+    fn delete_empty_board_enforces_empty_revision_and_min_one_board() {
+        let (mut studio, path) = temp_studio();
+        let initial = studio.apply(Command::State, dummy_produce).unwrap();
+        let first_id = initial["boards"][0]["id"].as_i64().unwrap();
+        // Cannot delete the last remaining board even when empty.
+        assert_eq!(
+            studio.apply(
+                Command::DeleteBoard {
+                    board: first_id,
+                    revision: 1,
+                },
+                dummy_produce,
+            ),
+            Err(Error::Denied)
+        );
+        // Create an empty board scoped to a secondary project space.
+        let space = "a".repeat(32);
+        let created = studio
+            .apply(
+                Command::Board {
+                    name: "测试空画布".into(),
+                    space: Some(space.clone()),
+                },
+                dummy_produce,
+            )
+            .unwrap();
+        let second_id = created["result"].as_i64().unwrap();
+        assert_eq!(created["boards"].as_array().unwrap().len(), 2);
+        // Stale revision is rejected.
+        assert_eq!(
+            studio.apply(
+                Command::DeleteBoard {
+                    board: second_id,
+                    revision: 99,
+                },
+                dummy_produce,
+            ),
+            Err(Error::Stale)
+        );
+        // Add a note and place it on the second board -> non-empty board is rejected.
+        let noted = studio
+            .apply(
+                Command::Note {
+                    name: "note.md".into(),
+                    text: "hello".into(),
+                    previous: None,
+                    space: Some(space.clone()),
+                },
+                dummy_produce,
+            )
+            .unwrap();
+        let note_id = noted["result"].as_i64().unwrap();
+        studio
+            .apply(
+                Command::Save {
+                    board: second_id,
+                    revision: 1,
+                    scene: Scene {
+                        nodes: vec![Node {
+                            id: note_id,
+                            x: 0.0,
+                            y: 0.0,
+                            group: None,
+                        }],
+                        zoom: 1.0,
+                        x: 0.0,
+                        y: 0.0,
+                    },
+                },
+                dummy_produce,
+            )
+            .unwrap();
+        assert_eq!(
+            studio.apply(
+                Command::DeleteBoard {
+                    board: second_id,
+                    revision: 2,
+                },
+                dummy_produce,
+            ),
+            Err(Error::Denied)
+        );
+        // Clear the node from the board -> now empty and deletable.
+        studio
+            .apply(
+                Command::Save {
+                    board: second_id,
+                    revision: 2,
+                    scene: Scene::default(),
+                },
+                dummy_produce,
+            )
+            .unwrap();
+        let after = studio
+            .apply(
+                Command::DeleteBoard {
+                    board: second_id,
+                    revision: 3,
+                },
+                dummy_produce,
+            )
+            .unwrap();
+        assert_eq!(after["boards"].as_array().unwrap().len(), 1);
+        assert_eq!(after["boards"][0]["id"].as_i64().unwrap(), first_id);
+        drop(studio);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("sqlite3-wal"));
+        let _ = std::fs::remove_file(path.with_extension("sqlite3-shm"));
     }
 }

@@ -17,7 +17,7 @@ import "./centaurus.css"
 
 export const labels = {
   home: "新对话", tasks: "任务记录", library: "我的文件",
-  knowledge: "知识笔记", learning: "会话记忆与技能", board: "无限画布", apps: "工具箱", inbox: "本地资料收件箱",
+  knowledge: "知识笔记", learning: "会话记忆与技能", board: "无限画布", apps: "扩展中心", inbox: "本地资料收件箱",
   detail: "任务详情", settings: "设置", profile: "个人空间",
 }
 export type Page = keyof typeof labels
@@ -89,7 +89,7 @@ export function Rail({ rows, boards, view, board, pending, detail, busy, candida
         <SquarePen/>新对话
       </button>
       {(["tasks", "library", "knowledge", "apps"] as const).map(k => (
-        <button key={k} aria-label={labels[k]} title={{tasks:"查看任务记录与进度",library:"成果与导入资料",knowledge:"整理并确认常用知识",apps:"内置小工具与扩展包"}[k]} className={view === k ? "active" : ""} onClick={() => go(k)}>
+        <button key={k} aria-label={labels[k]} title={{tasks:"查看任务记录与进度",library:"成果与导入资料",knowledge:"整理并确认常用知识",apps:"插件、Skill 与迷你应用"}[k]} className={view === k ? "active" : ""} onClick={() => go(k)}>
           {React.createElement({tasks:ListChecks, library:FolderOpen, knowledge:BookOpen, apps:Blocks}[k])}
           {labels[k]}
           {k === "knowledge" && !!candidates && <em>{candidates}</em>}
