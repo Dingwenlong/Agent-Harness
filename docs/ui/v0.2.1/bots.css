@@ -1,7 +1,6 @@
 /* 延用桌面设计的标题栏、项目树、输入框和明暗配色。 */
 :root {--violet:#7353c2;--lilac:#f0ebfd;--body:15px;--rail:228px}
 :root[data-theme=dark] {--violet:#cfb4ff;--lilac:#382d51}
-i[data-icon]{display:flex}
 .bar .find{width:clamp(208px,21vw,325px)}
 .rail{gap:2px}
 .rail .navitem{padding:7px 12px;gap:11px}

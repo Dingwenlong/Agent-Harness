@@ -1,11 +1,14 @@
-# Centaurus V0.2.1 · 我的 Bot
+# Centaurus V0.2.1 · 任务中心与我的 Bot
 
 [打开离线设计稿](index.html) · [版本方案](../../v0.2.1/README.md) · [界面设计总览](../README.md)
 
-在浏览器中直接打开 index.html。默认进入技术架构师对话。左栏可换同事，点组名查看名单，点加号请 Bot Designer 起草职责。标题栏可切换明暗，也可打开当前页的设计说明。
+**[AD37 单入口设计](../../v0.2.1/task-center-contract.md)**　打开离线稿后先看到「任务中心」。按任务状态找工作，点击一行进入原任务或计划。原任务记录和控制台不再并列。[查看主界面截图](task-center.png) · [专项验收](../../v0.2.1/acceptance.md#任务中心专项验收)
+
+在浏览器中直接打开 index.html 或 task-center.html。两个文件使用同一套页面和导航。左栏可换同事，点组名查看名单，点加号请 Bot Designer 起草职责。标题栏可切换明暗，也可打开当前页的设计说明。
 
 | 设计说明 | 离线交互 | 核对重点 |
 | --- | --- | --- |
+| [任务中心](pages/tasks.md) | [打开](index.html#tasks) | 组合筛选、查看进度和成果、核对两项交付、模拟验收，返回后保留原位置与条件。 |
 | [我的 Bot](pages/bots.md) | [打开](index.html#bots) | 从左栏组名打开名单，点「＋」进入 Bot Designer。点 AI Chief、Bot Designer、技术架构师或知识管理员进入各自的六页签。 |
 | [对话](pages/chat.md) | [打开](index.html#chat) | 点左栏 Bot 名称。默认展示技术架构师的只读报告，点「查看证据」核对原任务与输入版本。 |
 | [职责](pages/role.md) | [打开](index.html#role) | 从 Bot 名称进入「职责」，核对目标、项目、可用材料、交付、禁止事项和生效版本。 |
@@ -15,17 +18,17 @@
 | [工作记录](pages/history.md) | [打开](index.html#history) | 查看技术架构师的历史报告、版本、验收结论与本页操作。点「追溯」核对证据，再决定是否复盘。 |
 | [Bot Designer](pages/designer.md) | [打开](index.html#designer) | 从「我的 Bot」右侧加号、Designer 对话、职责修订或已验收的报告进入。样例遇到同名技术架构师，建议修订 v1。 |
 | [项目对话 · @Bot](pages/mention.md) | [打开](index.html#mention) | 从新对话或 Bot 详情进入。用 @Bot 选择接收方，核对当前项目，填写补充目标。 |
-| [验收后复用](pages/handoff.md) | [打开](index.html#handoff) | 任务记录打开已验收的架构一致性报告 A-17。先追溯证据，再从三个独立入口选择。 |
+| [验收后复用](pages/handoff.md) | [打开](index.html#handoff) | 从任务中心或成员工作记录打开 A-17。先追溯证据，再从三个独立入口选择。 |
 
 ## 建议走查顺序
 
-1. 从[项目对话](index.html#mention)选择同事，切到未授权的个人项目，再切回 Centaurus。
+1. 在[任务中心](index.html#tasks)找「待验收」的反馈摘要，模拟收下整组成果并返回。然后从[项目对话](index.html#mention)选择同事，切到未授权的个人项目，再切回 Centaurus。
 2. 打开[验收后的报告](index.html#handoff)，分别试用保存技能、长期负责和例行任务。样例中已有技术架构师 v1，Designer 演示同名岗位修订。
 3. 先试跑并模拟回读不符，再重新核对、试跑、启用并回读。进入[例行任务](index.html#routines)单独开启触发，暂停，再恢复。
 4. 从[工作记录](index.html#history)追溯 A-17，将复盘建议交给用户确认，再试用撤回。
 
 ## 演示边界
 
-页面共用 bots.js 和 bots.css，沿用上级目录的品牌图与 V0.1 桌面样式。保留目录结构即可离线打开。「最近对话」回到当前项目样例。「Agent 控制台」打开 [V0.2 独立样例](../v0.2/agent-console.html)，与本页不共享数据。资料库、扩展中心、个人空间、设置和搜索链接到既有 V0.1 静态稿。其他同事可用 `#chat/chief`、`#chat/design`、`#chat/curator` 直接定位。
+保留目录结构即可离线打开。两个入口共用 bots.js、task-center.js 和对应样式，沿用上级目录的品牌图与 V0.1 桌面样式。「最近对话」回到当前项目样例。资料库、扩展中心、个人空间、设置和搜索链接到既有 V0.1 静态稿。其他同事可用 `#chat/chief`、`#chat/design`、`#chat/curator` 直接定位。
 
 所有材料和结果均为合成样例。操作只影响当前页面，刷新重置。没有账号、网络、模型、文件访问或真实调度。回读、回退和权限拦截只演示界面状态，实际功能须独立验收。

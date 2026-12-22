@@ -20,9 +20,22 @@ const icons = {
   arrow:"M4 12h16M13 5l7 7-7 7", clock:"M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 6v6l4 2"
 }
 const svg = name => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[name]}"/></svg>`
-for (const el of document.querySelectorAll("[data-icon]")) el.innerHTML = svg(el.dataset.icon)
+// 两个本地入口共用同一壳层，路由切换保留本次演示的内存状态。
+document.body.innerHTML = `
+  <header class="bar">
+    <button data-action="fold" aria-label="切换侧栏">${svg("sidebar")}</button>
+    <a class="brand" href="#tasks"><img src="../centaurus.svg" alt=""><span>Centaurus</span><span class="shell-beta">设计稿 <span class="shell-version">v0.2.1</span></span></a>
+    <a class="btn find" href="../v0.1/pages/search.html">${svg("search")}<span>搜索工作区</span><kbd>Ctrl K</kbd></a>
+    <span class="demo">合成样例 · 刷新重置</span>
+    <a class="btn" href="#bots">我的 Bot</a><a class="btn" id="spec" href="pages/tasks.md">说明</a>
+    <button data-action="theme" aria-label="切换明暗">${svg("moon")}</button>
+  </header>
+  <nav class="rail" aria-label="主导航"></nav>
+  <main><div id="content"></div></main>
+  <dialog aria-labelledby="dialog-title"></dialog>
+  <div id="flash" hidden role="status"></div>`
 const tabs = {chat:"对话",role:"职责",memory:"记忆",tools:"技能与工具",routines:"例行任务",history:"工作记录"}
-const titles = {...tabs,bots:"我的 Bot",designer:"Bot Designer",mention:"项目对话",handoff:"验收后复用"}
+const titles = {...tabs,tasks:"任务中心",bots:"我的 Bot",designer:"Bot Designer",mention:"项目对话",handoff:"验收后复用"}
 const bots = {
   chief:["AI Chief","chief","gold","梳理优先级，提出分工建议","项目任务摘要","优先列出等待你决定的事项"],
   design:["Bot Designer","design","violet","把长期工作整理成可核对的职责草案","职责描述","先列出明确禁止的操作"],
@@ -48,8 +61,7 @@ const version = () => arch()?state.version:1
 function rail(){
   const legacy = (key,name,icon) => `<a class="navitem" href="../v0.1/pages/${key}.html">${svg(icon)}${name}</a>`
   $(".rail").innerHTML = `<a class="navitem" href="#mention"${current(page==="mention")}>${svg("home")}新对话</a>
-    <a class="navitem" href="#handoff"${current(page==="handoff")}>${svg("tasks")}任务记录</a>
-    <a class="navitem" href="../v0.2/agent-console.html" title="打开 V0.2 独立控制台样例">${svg("console")}Agent 控制台</a>
+    <a class="navitem" href="#tasks"${current(page==="tasks"||page==="handoff")}>${svg("tasks")}任务中心</a>
     ${legacy("library","资料库","library")}${legacy("extensions","扩展中心","plugins")}
     <div class="group"><a href="#bots"${current(page==="bots")}>我的 Bot</a>
       <a href="#designer" aria-label="新建 Bot" title="请 Bot Designer 起草">${svg("plus")}</a></div>
@@ -143,7 +155,7 @@ function routines(){
 function history(){
   return `<section class="stack"><h2>工作记录</h2>${arch()?`<div class="lines">
     ${log.map(([title,v])=>`<div><div class="grow"><b>${title}</b><small>本页操作 · Centaurus · v${v}</small></div></div>`).join("")}
-    <div><div class="grow"><b>架构一致性检查</b><small>任务 A-17 · 手动 · v1 · 报告第 1 版</small></div><span class="ok">已验收</span>${btn("evidence","追溯")}</div></div>
+    <div><div class="grow"><a href="#tasks/report">架构一致性检查</a><small>任务 A-17 · 手动 · v1 · 报告第 1 版</small></div><span class="ok">已通过</span>${btn("evidence","追溯")}</div></div>
     <article class="stack sheet"><h3>复盘 A-17</h3><p>建议把恢复流程的幂等性列为首项检查。采纳前只保留为建议。</p>
     <div>${state.review?action("memory","查看记忆"):btn("reflect","提交记忆候选")}</div></article>`:"<p>该岗位尚无完成的任务。</p>"}</section>`
 }
@@ -154,7 +166,8 @@ function mention(){
 }
 function handoff(){
   if(!allowed()) return blocked()
-  return `<section class="narrow stack"><div class="split"><h1>架构一致性检查</h1><span class="ok">已验收</span></div>
+  return `<section class="narrow stack"><a href="#tasks/report">返回原任务</a>
+    <div class="split"><h1>架构一致性检查</h1><span class="ok">已通过</span></div>
     <small>Centaurus · 任务 A-17 · 技术架构师 v1</small>
     ${report()}<h2>下次怎么做？</h2><div class="lines">
     <div><div class="grow"><b>复用这次的方法</b><small>只保存检查步骤，去除材料与授权。</small></div>${state.skill?action("tools","查看技能"):btn("save","存为技能")}</div>
@@ -179,10 +192,10 @@ function designPage(){
     <div class="actions">${n?btn("cancel","退回草案","text"):""}${n===3?btn("mismatch","模拟回读不符"):""}
     ${btn("advance",["核对草案","确认范围并冻结","批准试跑一次","确认启用 v"+next][n],"primary")}</div>`}</section>`
 }
-const views = {bots:roster,chat,role,memory,tools:toolsPage,routines,history,designer:designPage,mention,handoff}
+const views = {tasks:()=>allowed()?taskCenter.view():blocked(),bots:roster,chat,role,memory,tools:toolsPage,routines,history,designer:designPage,mention,handoff}
 function render(){
   const [hash,key] = location.hash.slice(1).split("/")
-  page = Object.hasOwn(views,hash)?hash:"chat"
+  page = Object.hasOwn(views,hash)?hash:"tasks"
   id = (page in tabs||page==="mention")&&Object.hasOwn(bots,key)?key:"architect"
   bot = bots[id]
   rail()
@@ -194,6 +207,7 @@ function render(){
     <nav class="tabs" aria-label="Bot 详情">${Object.entries(tabs).map(([key,name])=>`<a href="${url(key)}"${current(page===key)}>${name}</a>`).join("")}</nav>
     <div class="layout">${allowed()?views[page]():blocked()}${context()}</div>`:views[page]()
   $("main").scrollTop = 0
+  if(page==="tasks" && allowed()) taskCenter.mount(key)
 }
 const dialog = $("dialog")
 function show(title,html,button=""){
@@ -249,7 +263,15 @@ document.addEventListener("click",event=>{
   if(key && (allowed()||["fold","theme","return"].includes(key)))actions[key]?.()
 })
 document.addEventListener("change",event=>{
-  if(event.target.id==="project"){state.project=event.target.value;state.step=0;render()}
+  if(event.target.id==="project"){
+    state.project=event.target.value
+    state.step=0
+    clearTimeout(timer)
+    $("#flash").hidden=true
+    $("#flash").textContent=""
+    taskCenter.reset()
+    render()
+  }
   if(event.target.id==="who")location.hash=url("mention",event.target.value)
 })
 window.addEventListener("hashchange",()=>{
