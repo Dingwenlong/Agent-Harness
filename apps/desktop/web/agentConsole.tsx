@@ -84,80 +84,98 @@ function Inspection({row,detail,back,open,loading}:{
   </aside>
 }
 
-export function AgentConsole({project,projects,switchProject,open,close}:{
-  project:Project;projects:Project[];switchProject?:(space:string)=>void;open?:(task:TaskDetail)=>void;close?:()=>void
+export function AgentConsole({project,projects,switchProject,busy,open,close}:{
+  project:Project;projects:Project[];switchProject?:(space:string)=>Promise<boolean>;busy?:boolean
+  open?:(task:TaskDetail)=>void;close?:()=>void
 }){
   const [page,setPage]=useState<ConsolePage>()
   const [filter,setFilter]=useState<ConsoleFilter>(initial)
   const [query,setQuery]=useState("")
-  const [selected,select]=useState<ConsoleRow>()
+  const [position,select]=useState<number>()
+  const selected=position===undefined?undefined:page?.rows[position]
   const [detail,inspect]=useState<ConsoleDetail>()
-  const [loading,wait]=useState(true)
+  const [pending,wait]=useState<"page"|"detail"|"switch"|"idle">("page")
+  const loading=pending!=="idle"
   const [error,fail]=useState<ConsoleError>()
   const [changed,notify]=useState(false)
   const [offline,disconnect]=useState(false)
+  const blocked=offline||pending==="switch"
   const seq=useRef(0)
   const disconnected=useRef(false)
   const origin=useRef<HTMLButtonElement|null>(null)
-  const activeFilter=useRef(initial)
   const reset=()=>{
     seq.current++
     select(undefined);inspect(undefined);setPage(undefined)
     origin.current=null
   }
   function clear(reason:ConsoleError){
-    reset();fail(reason);wait(false);notify(false)
-    if(reason==="denied"||reason==="unavailable"){
-      setFilter(initial);activeFilter.current=initial;setQuery("")
-    }
+    reset();fail(reason);wait("idle");notify(false)
+    setFilter(initial);setQuery("")
     void api.close().catch(()=>{})
   }
-  async function refresh(next=activeFilter.current,cursor:string|null=null,restart=false){
+  async function load(next:ConsoleFilter,cursor:string|null=null,restart=false){
     if(disconnected.current)return
-    reset()
-    activeFilter.current=next
-    setFilter(next);wait(true);fail(undefined);notify(restart)
+    // Only the host-issued cursor for this page can preserve its rows and
+    // detail. A stale snapshot must be cleared before requesting page one.
+    if(!page||cursor!==page.current)reset()
+    setFilter(next);wait("page");fail(undefined);notify(restart)
     const request=++seq.current
     try{
       const result=await api.snapshot({space:project.id,filter:next,cursor})
       if(request!==seq.current)return
       if("error" in result){
-        if(result.error==="changed"&&cursor)return void refresh(next,null,true)
+        if(result.error==="changed"&&cursor)return void load(next,null,true)
         clear(result.error);return
       }
-      setPage(result.ok);wait(false)
+      setPage(result.ok);wait("idle")
     }catch{if(request===seq.current)clear("unavailable")}
   }
+  const refresh=()=>load(filter,page?.current)
+  async function changeProject(space:string){
+    if(!switchProject||blocked||busy||space===project.id)return
+    reset();setQuery("");setFilter(initial);wait("switch");fail(undefined);notify(false)
+    const request=seq.current
+    void api.close().catch(()=>{})
+    let switched=false
+    try{switched=await switchProject(space)}
+    catch{switched=false}
+    finally{
+      // On success the new keyed console mounts. A refused or failed change
+      // leaves this instance responsible for reauthorizing the old project.
+      if(!switched&&request===seq.current)void load(initial)
+    }
+  }
   function back(){
-    seq.current++;select(undefined);inspect(undefined);wait(false)
+    if(pending==="detail"){seq.current++;wait("idle")}
+    select(undefined);inspect(undefined)
     origin.current?.focus({preventScroll:true})
   }
-  async function read(row:ConsoleRow,navigate=false){
-    if(!page||disconnected.current)return
+  async function read(index:number,navigate=false){
+    if(!page||disconnected.current||loading)return
     const request=++seq.current
-    const target={snapshot:page.snapshot,ref:row.ref}
-    if(!navigate){select(row);inspect(undefined)}
-    wait(true)
+    const target={snapshot:page.snapshot,ref:page.rows[index].ref}
+    if(!navigate){select(index);inspect(undefined)}
+    wait("detail")
     try{
       const result=navigate?await api.openTask(target):await api.detail(target)
       if(request!==seq.current)return
       if("error" in result){
-        if(result.error==="changed")return void refresh(activeFilter.current,null,true)
+        if(result.error==="changed")return void load(filter,null,true)
         clear(result.error);return
       }
-      wait(false)
+      wait("idle")
       if("session" in result.ok){
         if(result.ok.space!==project.id){clear("denied");return}
         open?.(result.ok)
       }else inspect(result.ok)
     }catch{if(request===seq.current)clear("unavailable")}
   }
+  const focus=React.useEffectEvent(()=>{if(!loading)void refresh()})
   useLayoutEffect(()=>{
     disconnected.current=false
     const off=api.onDisconnect(()=>{disconnected.current=true;clear("unavailable");disconnect(true)})
-    const focus=()=>void refresh()
     window.addEventListener("focus",focus)
-    void refresh()
+    void load(initial)
     return ()=>{
       seq.current++;off();window.removeEventListener("focus",focus)
       void api.close().catch(()=>{})
@@ -168,7 +186,7 @@ export function AgentConsole({project,projects,switchProject,open,close}:{
     const timer=setTimeout(()=>clear("changed"),120000)
     return ()=>clearTimeout(timer)
   },[page])
-  const update=(patch:Partial<ConsoleFilter>)=>void refresh({...filter,...patch,query:query.trim()})
+  const update=(patch:Partial<ConsoleFilter>)=>void load({...filter,...patch,query:query.trim()})
   const empty=!!filter.query||filter.group!=="all"||filter.mode!=="all"
   return <section className="agent-console" aria-label="当前项目任务进度" data-selected={!!selected} aria-busy={loading}>
     <div className="ac-list">
@@ -180,36 +198,36 @@ export function AgentConsole({project,projects,switchProject,open,close}:{
         </div>
         <div className="ac-tools ac-context">
           <Folder size={15}/>
-          {switchProject?<select aria-label="控制台项目" value={project.id} onChange={e=>{
-            reset();setQuery("");wait(true);void api.close().catch(()=>{});switchProject(e.target.value)
-          }}>{projects.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select>:project.name}
+          {switchProject?<select aria-label="控制台项目" value={project.id} disabled={blocked||busy}
+            onChange={e=>void changeProject(e.target.value)}>
+            {projects.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select>:project.name}
           <span className="grow"/>
-          <span role="status">{loading?"刷新中…":page&&"上次核对 "+stamp(page.at)}{changed&&!loading?" · 记录已变化，已刷新首屏":""}</span>
+          <span role="status">{pending==="switch"?"正在切换项目…":pending==="page"?"刷新中…":page&&"上次核对 "+stamp(page.at)}{changed&&!loading?" · 记录已变化，已刷新首屏":""}</span>
         </div>
         <div className="ac-tabs" role="group" aria-label="进度分组">
           {(Object.keys(groups) as ConsoleFilter["group"][]).map(k=>
-            <button key={k} aria-pressed={filter.group===k} disabled={offline} onClick={()=>update({group:k})}>
+            <button key={k} aria-pressed={filter.group===k} disabled={blocked} onClick={()=>update({group:k})}>
               {groups[k]}{page&&<span>{page.counts[k]}</span>}
             </button>)}
         </div>
         <form className="ac-tools" onSubmit={e=>{e.preventDefault();update({})}}>
           <label className="ac-search"><Search size={16}/><input type="search" aria-label="搜索任务标题" placeholder="搜索本项目任务标题" maxLength={48}
-            disabled={offline} value={query} onChange={e=>{setQuery(e.target.value);if(!e.target.value&&filter.query)void refresh({...filter,query:""})}}/>
-            <button type="submit" disabled={offline}>搜索</button></label>
-          <select aria-label="控制台任务模式" value={filter.mode} disabled={offline} onChange={e=>update({mode:e.target.value as ConsoleFilter["mode"]})}>
+            disabled={blocked} value={query} onChange={e=>{setQuery(e.target.value);if(!e.target.value&&filter.query)void load({...filter,query:""})}}/>
+            <button type="submit" disabled={blocked}>搜索</button></label>
+          <select aria-label="控制台任务模式" value={filter.mode} disabled={blocked} onChange={e=>update({mode:e.target.value as ConsoleFilter["mode"]})}>
             <option value="all">全部模式</option><option value="work">文档与整理</option><option value="coding">代码检查</option>
           </select>
         </form>
       </div>
       {error?<div className="ac-empty" role="alert"><CircleAlert/>{offline?"本机服务已断开，已清空进度。请重新打开应用。":errors[error]}</div>:
-      page&&<div className="ac-rows" key={page.snapshot}>
+      page&&<div className="ac-rows" key={page.offset}>
         {!page.rows.length?<div className="ac-empty"><Activity/><b>{empty?"没有匹配的任务":"当前项目还没有任务"}</b>
-          {empty?<button className="link" onClick={()=>{setQuery("");void refresh(initial)}}>清除筛选</button>:<span>从「新对话」发起任务后，在这里查看进度。</span>}</div>:
+          {empty?<button className="link" onClick={()=>{setQuery("");void load(initial)}}>清除筛选</button>:<span>从「新对话」发起任务后，在这里查看进度。</span>}</div>:
         <><div className="ac-sort">按创建时间倒序</div>
-          {page.rows.map(row=>{
+          {page.rows.map((row,index)=>{
             const Icon=row.mode==="coding"?CodeXml:FileText
-            return <button className="ac-row" key={row.ref} aria-pressed={row.ref===selected?.ref}
-              onClick={e=>{origin.current=e.currentTarget;void read(row)}} disabled={loading&&!selected}>
+            return <button className="ac-row" key={index} aria-pressed={index===position}
+              onClick={e=>{origin.current=e.currentTarget;void read(index)}} disabled={loading}>
               <span className="ac-icon"><Icon size={18}/></span>
               <span className="ac-name"><b className="ct-cut">{row.title}</b>
                 <span className="ct-cut">{row.failure??(row.latest?row.latest.name+(row.latest.state==="completed"&&row.total!=null?"":" · "+stateText(row.latest.state)):messages[row.stage])}
@@ -222,12 +240,12 @@ export function AgentConsole({project,projects,switchProject,open,close}:{
           })}</>}
       </div>}
       {page&&(page.previous||page.next)&&<div className="ac-pages">
-        <button disabled={!page.previous||loading} onClick={()=>void refresh(filter,page.previous)}><ChevronLeft size={15}/>上一页</button>
+        <button disabled={!page.previous||loading} onClick={()=>void load(filter,page.previous)}><ChevronLeft size={15}/>上一页</button>
         {page.offset+1}–{page.offset+page.rows.length} / {page.counts[filter.group]}
-        <button disabled={!page.next||loading} onClick={()=>void refresh(filter,page.next)}>下一页<ChevronRight size={15}/></button>
+        <button disabled={!page.next||loading} onClick={()=>void load(filter,page.next)}>下一页<ChevronRight size={15}/></button>
       </div>}
     </div>
-    {selected&&<Inspection key={selected.ref} row={selected} detail={detail} loading={loading} back={back}
-      open={open?()=>void read(selected,true):undefined}/>}
+    {selected&&position!==undefined&&<Inspection key={position} row={selected} detail={detail} loading={loading} back={back}
+      open={open?()=>void read(position,true):undefined}/>}
   </section>
 }

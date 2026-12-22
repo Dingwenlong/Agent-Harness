@@ -27,6 +27,21 @@ fn console_authorized_titles_only_and_scoped_pagination() {
     let space = project_id(OWNER);
     db.create_space(OTHER, "第二个项目").unwrap();
     let unique = history(&mut db, OTHER, 109, "提交 Alpha 报表");
+    for (n, (goal, word)) in [
+        ("整理中文/英文术语对照表", "英文"),
+        ("核对线上/线下清单", "线下"),
+        ("梳理 2026/12/22 周报", "周报"),
+        ("复核 <首页> 文案", "文案"),
+        ("核对 {金额} 字段", "字段"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        history(&mut db, OTHER, 200 + n, goal);
+        let result = db.console_snapshot(OTHER, filter(word), None).unwrap();
+        assert_eq!(result["counts"]["all"], 1, "{word}");
+        assert_eq!(result["rows"][0]["title"], goal);
+    }
     history(&mut db, &space, 101, "提交 Alpha 报表");
     history(
         &mut db,
@@ -86,7 +101,7 @@ fn console_authorized_titles_only_and_scoped_pagination() {
     assert_ne!(found["rows"][0]["id"], unique["id"]);
     assert_eq!(
         db.console_snapshot(OTHER, all(), None).unwrap()["counts"]["all"],
-        1
+        6
     );
     assert_eq!(
         db.console_snapshot(OTHER, all(), Some(first(&page))),
@@ -170,6 +185,14 @@ fn console_four_roots_pending_failure_unknown_and_accepted_are_read_only() {
                 1
             )
         }
+        let local = page["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == d.id)
+            .unwrap();
+        assert_eq!(local["done"], 1);
+        assert_eq!(local["total"], 1);
         let detail = db
             .console_detail(&space, all(), first(&page), &d.id)
             .unwrap();

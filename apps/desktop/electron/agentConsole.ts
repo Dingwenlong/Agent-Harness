@@ -67,17 +67,24 @@ export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDeta
       validate(input)
       const {space,filter,cursor}=input
       let after=null
+      let samePage:string[]|undefined
       if(cursor!==null){
         const prev=current()
         const offset=prev.pages.get(cursor)
         check(prev.space===space&&prev.filter.group===filter.group&&prev.filter.mode===filter.mode&&
           prev.filter.query===filter.query&&offset!==undefined)
         after={snapshot:prev.seal,offset}
+        if(offset===prev.offset)samePage=Array.from(prev.tasks.values())
       }
       page=undefined
       const data=await send<NativePage>({op:"console.snapshot",space,filter,cursor:after})
       assertCurrent()
       check(/^[a-f0-9]{64}$/.test(data.snapshot)&&data.rows.length<=50&&data.offset===(after?.offset??0))
+      // Retain selection by position only on the very same authorized page.
+      // Rotate the references even then, so an old token never gains extra time.
+      if(after)check(data.snapshot===after.snapshot,"ERR_CONSOLE_STALE")
+      if(samePage)check(samePage.length===data.rows.length&&
+        samePage.every((id,i)=>id===data.rows[i].id),"ERR_CONSOLE_STALE")
       const tasks=new Map<string,string>(),pages=new Map<string,number>()
       const rows=data.rows.map(row=>{
         const {id,latest}=row
@@ -93,7 +100,8 @@ export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDeta
       const counts=fields(data.counts,"all","attention","active","ended","acceptance")
       const snapshot=key()
       page={space,filter,snapshot,seal:data.snapshot,offset,expires:performance.now()+120000,tasks,pages}
-      return {snapshot,at,counts,offset,rows,next:data.more?link(offset+50):null,previous:offset?link(offset-50):null}
+      return {snapshot,at,counts,offset,rows,current:link(offset),
+        next:data.more?link(offset+50):null,previous:offset?link(offset-50):null}
     })
   }
   function resolve(input:ConsoleTarget){

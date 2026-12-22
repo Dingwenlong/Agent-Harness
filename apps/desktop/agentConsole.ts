@@ -14,7 +14,7 @@ export type ConsoleRow=Pick<TaskRow,"mode"|"created"|"state"|"outcome"|"revision
 }
 export type ConsolePage={
   snapshot:string;at:number;counts:Record<ConsoleFilter["group"],number>;rows:ConsoleRow[]
-  offset:number;next:string|null;previous:string|null
+  offset:number;current:string;next:string|null;previous:string|null
 }
 export type ConsoleDetail={
   steps:ConsoleStep[];decision:number;policy:number|null

@@ -83,6 +83,24 @@ fn title(action: &str) -> &'static str {
     }
 }
 
+// A leading slash, drive or multi-segment path is not a word separator.
+fn title_separator(prefix: &str, rest: &str) -> bool {
+    if !prefix.ends_with(char::is_alphanumeric) || !rest.starts_with(char::is_alphanumeric) {
+        return false;
+    }
+    let word = rest.split_whitespace().next().unwrap_or_default();
+    let Some((month, day)) = word.split_once('/') else {
+        return !word.contains('\\');
+    };
+    // The first slash in YYYY/MM/DD is the only multi-segment exception.
+    prefix.bytes().rev().take_while(u8::is_ascii_digit).count() == 4
+        && month.len() == 2
+        && matches!(month.parse::<u8>(), Ok(1..=12))
+        && day.bytes().take_while(u8::is_ascii_digit).count() == 2
+        && matches!(day[..2].parse::<u8>(), Ok(1..=31))
+        && !day.contains(['/', '\\'])
+}
+
 // The goal and attachments are separate fields. Never search the unredacted
 // tail, including paths with spaces, quoted material or a pasted second line.
 fn short_title(goal: &str) -> String {
@@ -114,12 +132,24 @@ fn short_title(goal: &str) -> String {
         "密码",
         "私钥",
         "```",
-        "<",
-        "{",
+        "<!",
+        "</",
+        "<script",
         "\u{202e}",
     ] {
         if let Some(pos) = lower.find(marker) {
             end = end.min(pos)
+        }
+    }
+    for (pos, delimiter) in line.match_indices(['<', '{']) {
+        let rest = &line[pos + 1..];
+        if delimiter == "{" && rest.trim_start().starts_with(['"', '\''])
+            || delimiter == "<"
+                && rest.starts_with(|c: char| c.is_ascii_alphabetic())
+                && rest.contains('>')
+        {
+            end = end.min(pos);
+            break;
         }
     }
     for marker in ["sk-", "aiza"] {
@@ -131,17 +161,8 @@ fn short_title(goal: &str) -> String {
         }
     }
     for (pos, slash) in line.match_indices(['/', '\\']) {
-        // Keep labels such as "UI/UX" and "A/B". Never skip a leading
-        // separator, a drive, a path with further segments, or a UNC path.
         let prefix = &line[..pos];
-        if slash == "/"
-            && prefix.ends_with(|c: char| c.is_ascii_alphanumeric())
-            && line[pos + 1..].starts_with(|c: char| c.is_ascii_alphanumeric())
-            && !line[pos + 1..]
-                .split_whitespace()
-                .next()
-                .is_some_and(|s| s.contains(['/', '\\']))
-        {
+        if slash == "/" && title_separator(prefix, &line[pos + 1..]) {
             continue;
         }
         // Remove a drive prefix too. Truncating here also covers UNC paths.
@@ -179,6 +200,16 @@ fn short_title_keeps_labels_but_never_includes_the_sensitive_tail() {
             "复核 Task-19 的 UI/UX 原型",
         ),
         ("对比 A/B 方案 [附件] 明细", "对比 A/B 方案"),
+        ("整理中文/英文术语对照表", "整理中文/英文术语对照表"),
+        ("核对线上/线下清单", "核对线上/线下清单"),
+        ("梳理 2026/12/22 周报", "梳理 2026/12/22 周报"),
+        ("复核 <首页> 文案", "复核 <首页> 文案"),
+        ("核对 {金额} 字段", "核对 {金额} 字段"),
+        ("附件前 <script>private</script>", "附件前"),
+        ("复核 <div id=\"hidden\">内容", "复核"),
+        ("复核 { \"private\": \"内容\" }", "复核"),
+        ("核对 /home/资料/明细", "核对"),
+        ("核对 2026/12/22/private", "核对 2026"),
         ("核对凭据 sk-example", "核对凭据"),
         ("检查 C:/Users/name/report.md", "检查"),
         ("检查/home/person/report", "检查"),

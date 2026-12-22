@@ -507,6 +507,33 @@ try{
     assert.equal((await page.evaluate(r=>window.harness.projects.runLoop(r,[]),completed)).hash,detail.hash)
     assert.deepEqual(await trace(),run)
   })
+  await session(null,async({app,page,list,trace,click})=>{
+    // Simulate only the reconnect and settlement notifications in this window.
+    // The stored plan, observed console, and final delivery use the real daemon.
+    const stored=await list()
+    assert(stored.plans.some(p=>p.id===completed.id&&p.delivered))
+    await app.evaluate(({ipcMain,app},{stored,id})=>{
+      const attached={...stored,plans:stored.plans.map(p=>p.id===id?
+        {...p,background:true,delivered:false}:p)}
+      app.settled=false
+      ipcMain.removeHandler("project-list")
+      ipcMain.handle("project-list",()=>app.settled?stored:attached)
+      ipcMain.removeHandler("project-loop-status")
+      ipcMain.handle("project-loop-status",(_,ref)=>ref.id===id&&!app.settled?{stage:"planning",facts:[]}:null)
+    },{stored,id:completed.id})
+    await click("任务记录")
+    await page.locator(".project-plan-row").filter({hasText:"后台任务"}).click()
+    for(const settled of [false,true]){
+      await page.locator(".project-loop-current").filter({hasText:"选择下一步"}).waitFor()
+      await click("查看 Agent 控制台")
+      await page.locator(".ac-row").filter({hasText:multiple.goal}).waitFor()
+      if(settled)await app.evaluate(({app})=>{app.settled=true})
+      await click("返回执行")
+    }
+    await page.locator(".project-detail .project-outcome.accepted").waitFor()
+    assert.deepEqual((await trace()).calls,[])
+    assert.deepEqual((await trace()).prompts,[])
+  })
   await session(interrupted,async ctx=>{
     const {page,click,allow,trace,list}=ctx
     stopped=await openLoop(ctx,interrupted)

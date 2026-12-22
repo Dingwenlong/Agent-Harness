@@ -253,6 +253,9 @@ fn crash_mid_request_never_replays_or_completes_the_unsettled_call() {
     let snapshot = json!({"op":"console.snapshot","space":space,"filter":filter});
     let page = app.task(snapshot.clone())["ok"].clone();
     assert_eq!(page["rows"][0]["stage"], "receipt", "{page}");
+    assert_eq!(page["rows"][0]["done"], 1);
+    assert!(page["rows"][0]["total"].is_null());
+    assert_eq!(page["rows"][0]["latest"]["state"], "dispatched");
     assert_eq!(
         app.task(json!({"op":"space.list"}))["ok"]["tasks"][0]["state"],
         "running"

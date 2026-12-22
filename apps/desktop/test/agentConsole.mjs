@@ -40,7 +40,15 @@ async function boundary(){
   assert(!JSON.stringify(page).includes("e".repeat(64)))
   assert(!JSON.stringify(page).includes("private"))
   assert.equal((await other.detail(target(page))).error,"changed")
-  assert.equal((await first.snapshot({...query(a),cursor:page.next})).ok.offset,50)
+  const second=(await first.snapshot({...query(a),cursor:page.next})).ok
+  assert.equal(second.offset,50)
+  const refreshed=(await first.snapshot({...query(a),cursor:second.current})).ok
+  assert.equal(refreshed.offset,50)
+  assert.equal(calls.at(-1).cursor.offset,50)
+  assert.notEqual(refreshed.snapshot,second.snapshot)
+  assert.notEqual(refreshed.rows[0].ref,second.rows[0].ref)
+  assert.equal((await first.detail(target(second))).error,"denied")
+  await first.snapshot(query(a))
   assert.equal((await first.detail(target(page))).error,"denied")
   assert.equal((await first.snapshot({...query(b),cursor:page.next})).error,"changed")
   const n=calls.length
@@ -48,6 +56,13 @@ async function boundary(){
     assert.equal((await first.snapshot({...query(a),...extra})).error,"denied")
   }
   assert.equal(calls.length,n)
+  const mismatch=consoleReader(async input=>{
+    const value=await send(input)
+    if(input.cursor)value.rows[0].id="d".repeat(32)
+    return value
+  },original)
+  const mismatchPage=(await mismatch.snapshot(query(a))).ok
+  assert.deepEqual(await mismatch.snapshot({...query(a),cursor:mismatchPage.current}),{error:"changed"})
   const old=(await first.snapshot(query(a))).ok
   let release
   hold=new Promise(resolve=>release=resolve)
@@ -100,6 +115,25 @@ try{
   const list=()=>page.evaluate(()=>window.harness.projects.list())
   const consolePage=page.locator(".agent-console")
   const rows=consolePage.locator(".ac-row")
+  async function refreshInPlace(manual){
+    // Observe the complete busy cycle, including a fast reply between frames.
+    const state=await consolePage.evaluateHandle(el=>{
+      const state={list:el.querySelector(".ac-rows"),detail:el.querySelector(".ac-detail"),done:false}
+      const observer=new MutationObserver(records=>{
+        if(records.some(r=>r.oldValue==="true")&&el.getAttribute("aria-busy")==="false"){
+          observer.disconnect()
+          state.done=true
+        }
+      })
+      observer.observe(el,{attributes:true,attributeFilter:["aria-busy"],attributeOldValue:true})
+      return state
+    })
+    if(manual)await click("刷新")
+    else await page.evaluate(()=>window.dispatchEvent(new Event("focus")))
+    await page.waitForFunction(s=>s.done,state)
+    assert(await state.evaluate(s=>s.list.isConnected&&s.detail.isConnected))
+    await state.dispose()
+  }
   const open=async()=>{await click("Agent 控制台");await consolePage.getByText(/上次核对/).waitFor()}
   const submit=async text=>{
     await click("新对话")
@@ -144,12 +178,18 @@ try{
   await consolePage.getByText("Token、费用与余额",{exact:true}).waitFor()
   assert(!((await consolePage.innerText()).includes("只在原任务")))
   assert.equal(await consolePage.locator(".ac-proof").count(),1)
+  const digest=await consolePage.locator(".ac-proof code").getAttribute("title")
+  await refreshInPlace(true)
+  assert.equal(await search.inputValue(),"四月")
+  assert.equal(await consolePage.locator(".ac-proof code").getAttribute("title"),digest)
   assert.equal(await consolePage.getByRole("button",{name:/授权|暂停|停止|重试|收下|继续执行/}).count(),0)
   assert.deepEqual(await list(),before)
   const fits=()=>consolePage.evaluate(el=>[el,...el.querySelectorAll(".ac-list,.ac-detail,.ac-tools")].every(e=>e.scrollWidth<=e.clientWidth+1))
   assert(await fits())
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(960,700))
   await page.locator(".ac-list").waitFor({state:"hidden"})
+  await refreshInPlace(false)
+  assert.equal(await consolePage.locator(".ac-proof code").getAttribute("title"),digest)
   assert(await fits())
   await click("关闭执行详情")
   await search.fill("")
@@ -169,10 +209,62 @@ try{
   await consolePage.getByText("当前项目还没有任务").waitFor()
   await consolePage.getByLabel("控制台项目").selectOption(before.home)
   await rows.filter({hasText:"三月"}).waitFor()
-  const previous=await rows.first().elementHandle()
-  await page.evaluate(()=>window.dispatchEvent(new Event("focus")))
-  await previous.waitForElementState("hidden")
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1440,900))
+  // Add 49 distinct tasks outside the console, then open the 51st result.
+  await page.evaluate(async space=>{
+    const api=window.harness.projects
+    for(let n=0;n<49;n++){
+      await api.releaseSession()
+      const session=crypto.randomUUID().replaceAll("-",""),goal="整理清单；复核库存 "+n
+      const generation=await api.saveSession({space,id:session,generation:0,model:"auto",goal:"",kind:"",
+        sources:[],message:{goal,response:"整理清单",edit:false}})
+      await api.run(await api.draft(),{space,session,generation,goal,sources:[],action:"checklist"})
+    }
+    await api.releaseSession()
+  },before.home)
+  await page.waitForFunction(async()=>{
+    const {tasks}=await window.harness.projects.list()
+    return tasks.length===51&&tasks.every(t=>t.state==="completed")
+  })
+  await click("刷新")
+  await click("下一页")
+  await rows.filter({hasText:"三月"}).click()
+  await consolePage.locator(".ac-proof").waitFor()
+  await refreshInPlace(false)
+  await refreshInPlace(true)
+  assert.match(await consolePage.locator(".ac-pages").innerText(),/51–51 \/ 51/)
+  assert.match(await consolePage.locator(".ac-detail h2").innerText(),/三月/)
+  // An actual revision change must invalidate the old binding and detail.
+  const april=before.tasks.find(t=>t.goal.includes("四月"))
+  await page.evaluate(async({space,id})=>{
+    const api=window.harness.projects
+    const {revision,hash}=await api.detail({space,id})
+    await api.review({space,id,revision,hash,decision:"accept"})
+  },april)
+  await click("刷新")
+  await rows.nth(49).waitFor()
+  assert.equal(await consolePage.locator(".ac-detail").count(),0)
+  assert.match(await consolePage.locator(".ac-pages").innerText(),/1–50 \/ 51/)
+  // Fail the session change in this isolated main process, after the previous
+  // project has been cleared. The same mounted console must recover.
+  const projects=consolePage.getByLabel("控制台项目")
+  const other=(await list()).spaces.find(p=>p.id!==before.home)
+  await app.evaluate(({ipcMain,app})=>{
+    ipcMain.removeHandler("project-release-session")
+    const gate=new Promise(resolve=>{app.rejectSwitch=resolve})
+    ipcMain.handle("project-release-session",async()=>{
+      await gate
+      throw Error("项目切换测试失败")
+    })
+  })
+  await projects.selectOption(other.id)
+  await consolePage.getByText("正在切换项目…").waitFor()
+  assert(await projects.isDisabled())
+  assert.equal(await rows.count(),0)
+  await app.evaluate(({app})=>app.rejectSwitch())
   await rows.nth(1).waitFor()
+  assert.equal(await projects.inputValue(),before.home)
+  assert(await consolePage.getByRole("button",{name:"刷新"}).isEnabled())
   await click("刷新")
   await rows.filter({hasText:"四月"}).waitFor()
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.send("project-console-disconnected"))
@@ -181,7 +273,7 @@ try{
   assert.equal(await consolePage.locator(".ac-tabs button span").count(),0)
   assert.deepEqual(errors,[])
   assert.deepEqual((await readdir(profile)).filter(n=>n==="content"||n.startsWith("studio.sqlite3")),[])
-  console.log("Agent console: scoped titles, read-only evidence, focus, narrow window, invalidation and navigation passed")
+  console.log("Agent console: scoped titles, read-only evidence, page retention, stale resets, failed switch and navigation passed")
 }finally{
   if(app)await app.close()
   await rm(root,{recursive:true,force:true,maxRetries:5})

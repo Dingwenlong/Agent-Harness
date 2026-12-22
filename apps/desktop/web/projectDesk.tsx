@@ -947,12 +947,17 @@ export function ProjectDesk({studio}:Props){
               legacy={b=>enter({page:"knowledge",space:id,board:b})}
               openBoard={(bId,briefAsset)=>enter({page:"board",board:bId,space:id,briefAsset})}
               open={ref=>void run(async()=>delivered(await api.detail(ref)))} reuse={reuse} changed={refresh}/>}
-            {page==="console"&&canObserve&&<AgentConsole key={id} project={project} projects={spaces}
-              switchProject={space=>void run(async()=>{
-                if(!spaces.some(p=>p.id===space))throw Error("项目已变化，请重新选择。")
-                await sessions.start(space)
-                choose(space);selectCanvas(undefined);setCustomChoice(undefined)
-              })}
+            {page==="console"&&canObserve&&<AgentConsole key={id} project={project} projects={spaces} busy={busy}
+              switchProject={async space=>{
+                let switched=false
+                await run(async()=>{
+                  if(!spaces.some(p=>p.id===space))throw Error("项目已变化，请重新选择。")
+                  await sessions.start(space)
+                  choose(space);selectCanvas(undefined);setCustomChoice(undefined)
+                  switched=true
+                })
+                return switched
+              }}
               open={task=>{delivered(task);void refresh().catch(()=>fail("任务记录暂时无法更新。"))}}/>}
             {page==="tasks"&&<section className="ct-start"><div className="project-tasks unified-center">
               <h1>任务记录</h1>

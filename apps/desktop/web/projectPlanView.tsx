@@ -150,9 +150,10 @@ export function ProjectPlanView({plan,project,back,run,refresh,delivered,busy,re
       try{await refresh()}finally{setRunning(false);showConsole(false)}
     }
   })
-  if(running&&observing&&observe)return observe(()=>showConsole(false))
-  if(running)return <Running plan={plan} replace={replace} observe={observe?()=>showConsole(true):undefined}/>
-  if(plan.background)return <Running plan={plan} replace={replace} settled={async()=>{
+  if((running||plan.background)&&observing&&observe)return observe(()=>showConsole(false))
+  const inspect=observe?()=>showConsole(true):undefined
+  if(running)return <Running plan={plan} replace={replace} observe={inspect}/>
+  if(plan.background)return <Running plan={plan} replace={replace} observe={inspect} settled={async()=>{
     const saved=(await api.list()).plans.find(p=>p.id===ref.id&&p.space===ref.space&&p.session===plan.session)
     if(saved?.background)throw Error("正在核对后台任务")
     if(saved?.delivered)delivered(await api.detail(ref))

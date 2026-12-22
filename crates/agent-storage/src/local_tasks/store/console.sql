@@ -6,6 +6,7 @@ WITH local_progress AS (
     FROM task_runs r JOIN tasks t USING(owner_id,space_id,task_id,session_id)
     JOIN task_units u USING(execution_id)
     WHERE r.owner_id=?1 AND r.space_id=?2 AND r.attempt=t.acceptance_revision
+      AND json_extract(t.grant_json,'$.plan_ref') IS NULL
     GROUP BY r.execution_id
 ), plan_progress AS (
     -- Each round records at most one model dispatch and one local operation.
@@ -15,6 +16,7 @@ WITH local_progress AS (
            max(2*j.step+(j.tool_name<>'model')) AS latest
     FROM tool_journal j JOIN tasks t USING(owner_id,space_id,task_id,session_id)
     WHERE j.owner_id=?1 AND j.space_id=?2 AND j.privacy_mode='local_only'
+      AND json_extract(t.grant_json,'$.plan_ref') IS NOT NULL
       AND j.scope_json=t.scope_json AND j.parent_execution_id IS NULL
       AND j.tool_version IN ('project_loop_v1','project_loop_call_v1')
       AND json_extract(j.request_json,'$.binding')=t.submit_hash
