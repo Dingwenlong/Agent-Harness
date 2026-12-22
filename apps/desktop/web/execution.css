@@ -1,0 +1,37 @@
+.turn-execution{width:100%;margin:10px 0;color:var(--ink);font-size:var(--read-label);line-height:1.45;min-width:0}
+.turn-page>.turn-execution{flex:none;margin:0 0 7px}
+.turn-execution button{font-size:inherit;gap:6px;background:none;color:var(--secondary)}
+.turn-execution button:hover{color:var(--primary)}
+.turn-execution .exec-title{width:100%;padding:5px 10px;font-weight:600;color:var(--ink)}
+.exec-title span{font-size:var(--read-meta);color:var(--secondary);font-variant-numeric:tabular-nums}
+.exec-list,.exec-log{list-style:none;margin:0;padding:2px 12px 6px;max-height:14vh;overflow:auto;scrollbar-width:thin}
+.exec-list li{display:flex;align-items:center;gap:9px;padding:4px 0;color:var(--secondary)}
+.exec-list svg{flex:none}
+.exec-list li[data-state=completed] svg{color:var(--aqua)}
+.exec-list li[data-state=failed] svg,.exec-list li[data-state=blocked] svg{color:var(--danger,#bd5050)}
+.exec-list li[data-state=running]{color:var(--primary)}
+.exec-list small{margin-left:auto;font-size:var(--read-meta);flex:none}
+.exec-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding:2px 10px;border-radius:10px;background:var(--sheet);border:1px solid var(--stroke)}
+.exec-strip .project-loop-current{display:flex;align-items:center;flex-wrap:nowrap;gap:9px;padding:5px 0;font-size:var(--read-label);overflow-wrap:anywhere}
+.exec-strip .project-loop-current i{flex:none;width:7px;height:7px;background:currentColor;border-radius:100%}
+.exec-strip button{flex:none;padding:5px;font-size:var(--read-meta)}
+.exec-log{max-height:16vh;border-inline-start:2px solid var(--stroke);margin:7px 0 0 12px}
+.exec-log p,.turn-scroll .exec-log p,.exec-reading{font-size:var(--read-meta);line-height:1.65;margin:3px 0;color:var(--secondary)}
+.project-plan .turn-execution{position:sticky;top:-1px;bottom:0;background:var(--paper);z-index:1}
+.project-state .turn-execution{margin:0}
+.project-state .exec-strip{border:none;background:transparent;padding:0;gap:12px;flex-wrap:wrap}
+.project-state .exec-strip .project-loop-current{margin-right:auto;font-weight:500}
+.project-state [data-finished=true] .project-loop-current{color:var(--ink)}
+.project-state .project-loop-current svg{color:var(--aqua)}
+.project-state .exec-strip button{width:auto;font-size:var(--read-label);padding:6px 0 6px 8px;font-weight:400}
+.project-state .exec-strip button[aria-expanded=true]{color:var(--primary)}
+.project-state .exec-list{padding:5px 0 6px}
+.turn-page>.turn-execution .exec-strip{background:var(--paper)}
+.project-state .exec-log{margin:2px 0 14px 7px;padding:0 0 0 17px;border-width:1px}
+.exec-log p:has(b){display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+.exec-log p b{font-weight:500;color:var(--ink);min-width:6em}
+.exec-log p span:last-child{margin-left:auto}
+.project-state .exec-log p{font-size:var(--read-label);padding:3px 0}
+@media (prefers-reduced-motion:no-preference){.exec-strip [data-live=true] i{animation:exec-pulse 1.5s ease-in-out infinite}}
+@keyframes exec-pulse{50%{opacity:.35}}
+@media(max-height:700px){.turn-page .exec-list,.turn-page .exec-log{max-height:10vh}}

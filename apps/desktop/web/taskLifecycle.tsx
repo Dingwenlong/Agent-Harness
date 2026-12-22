@@ -8,7 +8,8 @@ type Changed=(t:TaskDetail)=>Promise<void>
 const ref=(t:TaskRow)=>({space:t.space,id:t.id,revision:t.revision})
 
 // Use the revision acknowledged by pause, not the one that was rendered before it.
-export function TaskGoal({task,changed,fallback,disabled=false}:{
+export function TaskGoal({task,changed,fallback,disabled=false,heading=false}:{
+  heading?:boolean
   task:TaskRow;changed:Changed;fallback:(text:string,separate?:boolean)=>Promise<void>;disabled?:boolean
 }){
   const lease=useRef<TaskDetail|undefined>(undefined)
@@ -45,7 +46,7 @@ export function TaskGoal({task,changed,fallback,disabled=false}:{
   }
   const editable=!disabled&&(!task.paused||!!lease.current)&&task.state!=="needs_review"&&
     (!open||(task.attempt??0)<4)
-  return <GoalBubble text={task.goal} separate={open&&editable&&task.state==="completed"?separate:undefined} pause={editable&&open?pause:undefined} apply={editable?(open?apply:fallback):undefined}/>
+  return <GoalBubble heading={heading} text={task.goal} separate={open&&editable&&task.state==="completed"?separate:undefined} pause={editable&&open?pause:undefined} apply={editable?(open?apply:fallback):undefined}/>
 }
 
 const stepName:Record<string,string>={checklist:"生成清单",report:"整理资料",review:"源码检查",patch:"对比版本",model:"模型请求",
@@ -96,9 +97,8 @@ export function TaskActions({task,changed,resume,run}:{
       task.state==="running"?<p>正在执行。编辑目标会暂停后续步骤与交付。</p>:
       exhausted&&task.outcome==="pending"?<p>本次任务已达到执行上限。请核对最后一次结果和未通过的验收条件。</p>:
       task.state==="blocked"?<p>原计划已停止，无法重放。请核对已完成的步骤。</p>:
-      task.state==="failed"?<p>执行失败。请检查目标和输入快照。{task.reason}</p>:
-      awaiting?<p>上次授权已过期，需要重新确认。</p>:
-      task.managed===1&&done&&task.outcome==="pending"&&<p>需要返工时，可用消息下方的笔修改目标，历次证据都会保留。</p>}
+      task.state==="failed"?<p>可在「核对依据」中检查目标和输入快照。</p>:
+      awaiting&&<p>上次授权已过期，需要重新确认。</p>}
     <div className="row">
       {!done&&<button className="ct-minor" onClick={()=>run(async()=>changed(await api.detail({space:task.space,id:task.id})))}>
         <RefreshCw size={14}/>刷新进度</button>}

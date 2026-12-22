@@ -13,7 +13,7 @@ use agent_storage::local_tasks::store::{self, Store};
 const INVALID: &str = "ERR_INVALID_REQUEST";
 
 pub(crate) fn capabilities() -> Value {
-    json!({"capability":"task_space_v1","capabilities":["agent_console_read_v1"]})
+    json!({"capability":"task_space_v1","capabilities":["agent_console_read_v1","conversation_read_v1"]})
 }
 
 #[derive(Deserialize)]
@@ -60,6 +60,20 @@ enum Request {
         space: String,
         id: String,
         before: Option<i64>,
+    },
+    #[serde(rename = "session.execution")]
+    Execution {
+        space: String,
+        session: String,
+        id: String,
+        turn: Option<(i64, i64)>,
+        records: bool,
+    },
+    #[serde(rename = "session.excerpts")]
+    Excerpts {
+        space: String,
+        session: String,
+        ranges: Vec<store::conversation::TextRange>,
     },
     #[serde(rename = "session.save")]
     SaveSession { input: store::SessionWrite },
@@ -220,6 +234,18 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
             before,
         } => db.project_conversations(&space, archived, before),
         ReadSession { space, id, before } => db.open_session(&space, &id, before),
+        Execution {
+            space,
+            session,
+            id,
+            turn,
+            records,
+        } => db.execution(&space, &session, &id, turn, records),
+        Excerpts {
+            space,
+            session,
+            ranges,
+        } => db.excerpts(&space, &session, &ranges),
         SaveSession { input } => db.write_session(input),
         Archive {
             space,

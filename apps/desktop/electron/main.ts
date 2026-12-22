@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, session, Tray } from "electr
 import { basename, extname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { startDaemon } from "./daemon"
-import { lstat, readFile, writeFile } from "node:fs/promises"
+import { lstat, writeFile } from "node:fs/promises"
 import { mkdirSync } from "node:fs"
 import type { Command, Snapshot, WorkAppearance } from "../shared"
 import { registerPortable } from "./portable"
@@ -155,7 +155,7 @@ async function open() {
       syncWorkAppearance(appearance)
     })
   }
-  const projects=registerProjectTasks(win, handle, daemon.tasks, send, daemon.closed)
+  const projects=registerProjectTasks(win, handle, daemon.tasks, send, daemon.closed,importSelection)
   if(app.isPackaged && process.platform==="win32"){
     // Only the already-confirmed project loop can outlive this process. The
     // ordinary document lease is revoked on both exits, including background.
@@ -323,10 +323,13 @@ async function open() {
     })
     if (pick.canceled || !pick.filePaths.length) return null
     if (pick.filePaths.length > 16) throw Error("每次最多导入 16 份资料。")
+    return importSelection(pick.filePaths,space,previous)
+  })
+  async function importSelection(paths:string[],space?:string,previous?:number){
     const ids: number[] = []
     let snapshot!: Snapshot
     try {
-      for (const file of pick.filePaths) {
+      for (const file of paths) {
         const name = basename(file)
         if (isDocument(name)) {
           const data = await bounded(file, documentLimit(name)).catch(() => {
@@ -349,7 +352,7 @@ async function open() {
           throw Error("请选择不超过 8 MB 的普通文件。")
         if ((mime.startsWith("text/") || mime === "application/json") && info.size > 1024 * 1024)
           throw Error("源码和文本文件不能超过 1 MB。")
-        const data = (await readFile(file)).toString("base64")
+        const data = (await bounded(file,8*1024*1024)).toString("base64")
         snapshot = await send<Snapshot>({ op: "import", name: basename(file), mime, data, previous, ...(space ? { space } : {}) })
         ids.push(snapshot.result!)
       }
@@ -359,7 +362,7 @@ async function open() {
       throw e
     }
     return { ids, snapshot }
-  })
+  }
   handle("export", async (id: number) => {
     const state = await send<Snapshot>({ op: "state" })
     const asset = state.assets.find((a) => a.id === id)

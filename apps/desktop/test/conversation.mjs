@@ -1,0 +1,321 @@
+// Real main window, private daemon and isolated local storage. File drags
+// use Chromium's native input path, never the user's system clipboard.
+import assert from "node:assert/strict"
+import {mkdtemp,rm,writeFile,readFile} from "node:fs/promises"
+import {createRequire} from "node:module"
+import {tmpdir} from "node:os"
+import {join,resolve} from "node:path"
+import {runInNewContext} from "node:vm"
+import {_electron} from "playwright-core"
+
+const root=await mkdtemp(join(tmpdir(),"centaurus-turn-"))
+const profile=join(root,"profile")
+const files=[join(root,"first.txt"),join(root,"second.txt")]
+const packed=process.argv[2]
+const first="旧规则🙂 旧规则"
+// Dispatch directly to the bundled isolated-world handler with a clipboard
+// fixture. A renderer-created event in the real window is checked separately.
+async function clipboardFixture(){
+  const handlers={},invocations=[],offers=[]
+  let api
+  class Element{closest(selector){return selector===".ct-composer.unified"?{querySelector:()=>input}:null}}
+  class ClipboardEvent{}
+  const input=new Element(),document={activeElement:input}
+  const electron={contextBridge:{exposeInMainWorld:(_,value)=>{api=value.projects}},
+    webUtils:{getPathForFile:file=>file.path},
+    ipcRenderer:{invoke:async(channel,input)=>invocations.push([channel,input])}}
+  runInNewContext(await readFile("dist/preload.cjs","utf8"),{require:()=>electron,document,
+    window:{addEventListener:(event,handler)=>{handlers[event]=handler}},Element,ClipboardEvent,crypto,setTimeout:()=>{}})
+  const off=api.onFiles(offer=>offers.push(offer))
+  function paste(paths,active=input){
+    document.activeElement=active
+    let prevented=false
+    handlers.paste(Object.assign(new ClipboardEvent(),{type:"paste",isTrusted:true,target:input,
+      clipboardData:{files:paths.map(path=>({path})),types:["Files","text/plain"]},
+      preventDefault(){prevented=true},stopPropagation(){}}))
+    return prevented
+  }
+  assert(!paste([]))
+  assert(!paste([""]))
+  assert(!paste(files,new Element()))
+  input.disabled=true
+  assert(!paste(files))
+  input.disabled=false
+  assert(paste(files))
+  assert.equal(offers.length,1)
+  const [offer]=offers
+  assert.deepEqual(Object.keys(offer).sort(),["count","token"])
+  assert.equal(offer.count,2)
+  await api.attachFiles(offer.token,{})
+  await assert.rejects(api.attachFiles(offer.token,{}))
+  assert.equal(invocations[0][0],"project-attach")
+  assert.deepEqual(Array.from(invocations[0][1].paths),files)
+  assert.equal(invocations.length,1)
+  off()
+}
+async function session(test){
+  const app=await _electron.launch({executablePath:packed?resolve(packed):createRequire(import.meta.url)("electron"),
+    args:[...(packed?[]:["."]),"--user-data-dir="+profile,"--disable-gpu","--window-position=-2800,0"],timeout:30000})
+  try{
+    const page=await app.firstWindow()
+    const errors=[]
+    page.on("pageerror",e=>errors.push(e.message))
+    page.on("request",r=>{if(/^(https?|wss?):/.test(r.url()))errors.push("unexpected network request")})
+    page.setDefaultTimeout(9000)
+    assert.equal(await app.evaluate(({app,BrowserWindow,dialog})=>{
+      const win=BrowserWindow.getAllWindows()[0]
+      win.setPosition(-2800,0)
+      app.prompts=[]
+      dialog.showMessageBox=async(owner,options)=>{
+        if(owner!==win||options.defaultId!==0)throw Error("unexpected confirmation")
+        app.prompts.push(options)
+        if(options.title==="任务预览"&&app.waitForPlan)await new Promise(resolve=>{app.releasePlan=resolve})
+        return {response:app.allow===options.buttons[1]?1:0}
+      }
+      dialog.showOpenDialog=async()=>{throw Error("unexpected file picker")}
+      return app.getPath("userData")
+    }),profile)
+    const click=name=>page.getByRole("button",{name,exact:true}).click()
+    const composer=page.locator(".ct-composer textarea")
+    async function resize(width,height){
+      // The Windows frame can clamp the requested size at the native minimum.
+      const size=await (await app.browserWindow(page)).evaluate((win,[w,h])=>{
+        win.setSize(w,h)
+        return win.getContentSize()
+      },[width,height])
+      await page.waitForFunction(([w,h])=>Math.abs(innerWidth-w)<=1&&Math.abs(innerHeight-h)<=1,size)
+      if(width===960)assert(size[0]<1000&&size[1]<=700)
+    }
+    const allow=label=>app.evaluate(({app},label)=>{app.allow=label},label)
+    const list=()=>page.evaluate(()=>window.harness.projects.list())
+    const cdp=await page.context().newCDPSession(page)
+    async function drag(paths,drop=true){
+      const box=await composer.boundingBox()
+      const event=type=>cdp.send("Input.dispatchDragEvent",{type,x:box.x+20,y:box.y+10,
+        data:{items:[],files:paths,dragOperationsMask:1}})
+      await event("dragEnter")
+      await event("dragOver")
+      await page.getByText("松开以添加文件").waitFor()
+      if(!drop)await page.keyboard.press("Escape")
+      await event(drop?"drop":"dragCancel")
+      await page.locator(".attachment-drop").waitFor({state:"hidden"})
+    }
+    async function select(start,end,selector=".turn-page .goal-body"){
+      await page.locator(selector).first().click()
+      await page.locator(selector).first().evaluate((body,[start,end])=>{
+        const range=document.createRange()
+        range.setStart(body.firstChild,start)
+        range.setEnd(body.firstChild,end)
+        const selection=getSelection()
+        selection.removeAllRanges()
+        selection.addRange(range)
+      },[start,end])
+      await page.locator(".excerpt-menu").waitFor()
+    }
+    await composer.waitFor()
+    await test({page,app,click,composer,allow,list,drag,select,resize})
+    assert.deepEqual(errors,[])
+  }finally{await app.close()}
+}
+try{
+  await clipboardFixture()
+  await Promise.all(files.map((f,i)=>writeFile(f,"本机样本 "+i)))
+  await session(async({page,app,click,composer,allow,list,drag,select,resize})=>{
+    const tags=page.locator(".ct-attachments button")
+    await composer.fill("资料报告")
+    await composer.evaluate(el=>el.setSelectionRange(1,3))
+    await drag(files,false)
+    assert.equal(await tags.count(),0)
+    await drag(files)
+    await tags.nth(1).waitFor()
+    assert.deepEqual(await tags.allTextContents(),["first.txt","second.txt"])
+    assert.equal(await composer.inputValue(),"资料报告")
+    await page.waitForFunction(()=>document.activeElement===document.querySelector(".ct-composer textarea"))
+    assert.deepEqual(await composer.evaluate(e=>[e.selectionStart,e.selectionEnd]),[1,3])
+    await drag([root])
+    await page.getByRole("alert").filter({hasText:"文件夹"}).waitFor()
+    assert.equal(await tags.count(),2)
+    await drag(Array(7).fill(files[0]))
+    await page.getByRole("alert").filter({hasText:"最多选择 8 份"}).waitFor()
+    assert.equal(await tags.count(),2)
+    assert.equal((await list()).tasks.length,0)
+    await assert.rejects(page.evaluate(()=>window.harness.projects.attachFiles("made-up",{})))
+    await tags.last().click();await tags.first().click()
+    const synthetic=await composer.evaluate(input=>{
+      const data=new DataTransfer()
+      data.items.add(new File(["example"],"synthetic.txt"))
+      input.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}))
+      data.clearData()
+      data.setData("text/plain","D:/资料/普通路径")
+      return input.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}))
+    })
+    assert.equal(synthetic,true)
+    assert.equal(await tags.count(),0)
+    await composer.fill(first)
+    await click("发送")
+    await page.locator(".chat-reply-note").waitFor()
+    assert.equal(await page.locator(".turn-execution").count(),0)
+    await composer.fill("保留我的草稿")
+    await drag([files[0]])
+    await tags.first().waitFor()
+    await select(6,9)
+    await page.keyboard.press("Control+l")
+    await page.locator(".excerpt-card").getByText("旧规则",{exact:true}).waitFor()
+    assert.equal(await composer.inputValue(),"保留我的草稿")
+    assert.equal(await tags.count(),1)
+    await click("移除引用 1")
+    await tags.first().click()
+    for(const start of [6,6,0]){
+      await select(start,start+3)
+      await click("加入标记清单")
+      await page.waitForFunction(n=>document.querySelector(".open-marks b")?.textContent===n,start===0?"2":"1")
+    }
+    await click("个人标记清单")
+    const marks=page.locator(".personal-mark")
+    assert.equal(await marks.count(),2)
+    await marks.first().getByText("标为已核对").click()
+    await marks.first().getByText("重新打开").waitFor()
+    if(process.env.CONVERSATION_SHOTS)await page.screenshot({path:join(process.env.CONVERSATION_SHOTS,"marks.png")})
+    assert.match(await marks.first().locator("small").innerText(),/\d{2}:\d{2}/)
+    assert(!(await readFile(join(profile,"project-tasks","conversation-private.sqlite3"))).includes(Buffer.from("旧规则")))
+    await marks.last().getByText("定位").click()
+    await page.waitForFunction(()=>CSS.highlights.has("conversation-source"))
+    assert.equal(await page.evaluate(()=>[...CSS.highlights.get("conversation-source")][0].startOffset),6)
+    await select(0,5)
+    await page.keyboard.press("Control+e")
+    await page.getByLabel("侧问草稿").fill("第一问")
+    await select(0,3,".chat-reply-note")
+    await page.keyboard.press("Control+e")
+    await page.locator(".side-question .mark-filters button").nth(1).waitFor()
+    await page.getByLabel("侧问草稿").fill("第二问")
+    await click("侧问 1")
+    assert.equal(await page.getByLabel("侧问草稿").inputValue(),"第一问")
+    assert.equal(await composer.inputValue(),"保留我的草稿")
+    await click("收起")
+    assert.equal(await app.evaluate(({app})=>app.prompts.length),0)
+    await click("新对话")
+    await composer.fill("整理清单；检查计划")
+    await allow("确认执行")
+    await app.evaluate(({app})=>{app.waitForPlan=true})
+    await click("发送")
+    await page.getByText("等待确认执行").waitFor()
+    assert.equal(await page.locator(".exec-list li").count(),1)
+    assert.equal((await list()).tasks.length,0)
+    await app.evaluate(({app})=>app.releasePlan())
+    await page.locator(".project-detail .exec-strip").getByText("执行完成").waitFor()
+    assert.equal(await page.locator(".project-detail .exec-list").count(),0)
+    assert.equal(await page.locator(".project-detail .delivery-sheet .project-outcome").innerText(),"待确认")
+    if(process.env.CONVERSATION_SHOTS)await page.screenshot({path:join(process.env.CONVERSATION_SHOTS,"result.png")})
+    await resize(960,680)
+    assert(await page.locator(".project-detail .ct-decisions .primary").evaluate(button=>button.getBoundingClientRect().bottom<=innerHeight))
+    if(process.env.CONVERSATION_SHOTS)await page.screenshot({path:join(process.env.CONVERSATION_SHOTS,"narrow.png")})
+    await page.emulateMedia({colorScheme:"dark"})
+    await page.waitForFunction(()=>document.documentElement.dataset.theme==="dark")
+    await click("排版")
+    await page.locator(".md-checklist").waitFor()
+    assert.equal(await page.locator(".project-detail").evaluate(el=>el.scrollWidth>el.clientWidth),false)
+    if(process.env.CONVERSATION_SHOTS)await page.screenshot({path:join(process.env.CONVERSATION_SHOTS,"dark.png")})
+    await page.emulateMedia({colorScheme:"light"})
+    await click("原文")
+    await resize(1440,920)
+    await page.locator(".project-detail .exec-title").click()
+    assert.equal(await page.locator(".exec-list li[data-state=completed]").count(),1)
+    await page.locator(".project-detail .exec-title").click()
+    const before=await list()
+    await assert.rejects(page.evaluate(({space,id})=>window.harness.projects.execution(
+      {space,id,session:id,turn:null,records:true,advance:true}),before.tasks[0]))
+    await click("执行记录")
+    await page.locator(".exec-log").getByText(/已使用授权/).waitFor()
+    if(process.env.CONVERSATION_SHOTS)await page.screenshot({path:join(process.env.CONVERSATION_SHOTS,"detail.png")})
+    await click("执行记录")
+    assert.deepEqual(await list(),before)
+    await click("打开会话 · 整理清单；检查计划")
+    await page.locator(".turn-page .exec-strip").getByText("待验收").waitFor()
+    await page.locator(".exec-title").click()
+    await resize(960,680)
+    await click("个人标记清单")
+    await click("本项目")
+    await page.locator(".personal-mark").first().getByText("添加到输入框").click()
+    await page.locator(".selection-panel").waitFor({state:"hidden"})
+    await page.waitForFunction(()=>document.activeElement===document.querySelector(".ct-composer textarea"))
+    await click("移除引用 1")
+    await page.locator(".exec-title").click()
+    await resize(1440,920)
+    const wrong=await page.evaluate(async({id,space})=>{
+      const session=document.querySelector(".turn-page").dataset.session
+      try{await window.harness.projects.execution({space,id,session,turn:[1,2],records:true});return false}
+      catch{return true}
+    },before.tasks[0])
+    assert(wrong)
+    await composer.fill("另一份草稿")
+    await page.locator(".exec-title").click()
+    assert.equal(await page.locator(".exec-list").count(),0)
+    assert.equal(await composer.inputValue(),"另一份草稿")
+    await page.waitForFunction(async()=> (await window.harness.projects.sessions(null,false)).entries.some(t=>t.draft&&t.title.includes("检查计划")))
+  })
+  await session(async({page,app,click,composer,allow,list})=>{
+    await click("打开会话 · 整理清单；检查计划")
+    await click("个人标记清单")
+    await click("本项目")
+    const checked=page.locator(".personal-mark").filter({hasText:"重新打开"})
+    await checked.waitFor()
+    for(let i=0;i<2;i++)await checked.getByText("添加到输入框").click()
+    await page.locator(".excerpt-card").getByText("旧规则",{exact:true}).waitFor()
+    assert.equal(await page.locator(".excerpt-card").count(),1)
+    if(process.env.CONVERSATION_SHOTS)await page.screenshot({path:join(process.env.CONVERSATION_SHOTS,"turn.png")})
+    assert.equal(await composer.inputValue(),"另一份草稿")
+    await checked.getByLabel("移除标记").click()
+    await checked.waitFor({state:"hidden"})
+    await click("收起")
+    await click("发送")
+    await page.getByRole("alert").filter({hasText:"取消发送"}).waitFor()
+    assert.equal(await page.locator(".excerpt-card").count(),1)
+    assert.equal(await composer.inputValue(),"另一份草稿")
+    await allow("确认发送")
+    await click("发送")
+    await page.locator(".excerpt-card").waitFor({state:"hidden"})
+    assert.equal(await app.evaluate(({app})=>app.prompts.at(-1).detail),"另一份草稿\n\n> 旧规则")
+    assert.equal((await list()).tasks.length,1)
+    await click("新对话")
+    await composer.fill("后续安排")
+    await click("发送")
+    await page.locator(".chat-reply-note").waitFor()
+    await page.locator(".goal-body").first().click()
+    const old=await page.evaluate(async()=>{
+      const api=window.harness.projects,space=(await api.list()).home,id=document.querySelector(".turn-page").dataset.session
+      const [item]=await api.excerpts({space,id,action:"resolve",ranges:[{session:id,position:1,version:1,role:"user",start:0,end:2}]})
+      return {space,id,ref:item.ref}
+    })
+    await page.locator(".goal-message").hover()
+    await click("编辑消息")
+    await page.getByLabel("编辑最后一条消息").fill("后续安排更正")
+    await click("提交修改并重新执行")
+    await page.locator(".goal-body").filter({hasText:"更正"}).waitFor()
+    assert.deepEqual(await page.evaluate(({space,id,ref})=>window.harness.projects.excerpts({space,id,action:"resolve",ranges:[ref]}),old),[null])
+    await assert.rejects(page.evaluate(item=>window.harness.projects.marks({...item,action:"add"}),old))
+  })
+  await session(async({page,click,composer,allow,drag,app})=>{
+    await composer.fill("资料报告")
+    await click("选择画布")
+    await click("启用画布")
+    await page.locator(".meta-pill.choice-active").waitFor()
+    const state=()=>page.evaluate(()=>window.harness.command({op:"state"}))
+    const prior=await state()
+    await drag(files)
+    await page.waitForFunction(()=>!document.querySelector(".workspace[inert]"))
+    assert.equal((await state()).assets.length,prior.assets.length)
+    assert.equal(await page.locator(".ct-attachments button").count(),0)
+    await allow("确认导入")
+    await drag(files)
+    await page.locator(".ct-attachments button").nth(1).waitFor()
+    const result=await state()
+    assert.equal(result.assets.length,prior.assets.length+2)
+    assert.equal(result.boards[0].scene.nodes.length,prior.boards[0].scene.nodes.length+2)
+    assert.equal(await composer.inputValue(),"资料报告")
+    const prompts=await app.evaluate(({app})=>app.prompts)
+    assert.equal(prompts.length,2)
+    assert(prompts.every(p=>p.message.includes(result.boards[0].name)&&p.detail.includes("first.txt")&&!p.detail.includes(root)))
+  })
+  assert.equal(await readFile(files[0],"utf8"),"本机样本 0")
+  console.log("Conversation execution, native drop, private marks, restart, excerpt checks and isolated side drafts passed")
+}finally{await rm(root,{recursive:true,force:true,maxRetries:5})}

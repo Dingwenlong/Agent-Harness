@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog } from "electron"
 import { createHash, randomBytes } from "node:crypto"
-import { lstat, mkdir, open, readFile, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, writeFile } from "node:fs/promises"
 import { basename, extname, join } from "node:path"
 import { localLabels, type LocalInput, type ProjectState, type ReviewIntent,
   type PlanRow, type ProjectSource, type TaskDetail, type TaskRef, type TaskControl, type SessionWrite, type SessionKey, type Conversation } from "../projectTasks"
@@ -9,11 +9,13 @@ import type {ProjectBridge} from "./projectCopy"
 import { recall } from "./library"
 import {ProjectLoop, prepareLoopExit, type LoopChannel} from "./projectLoop"
 import {documentLimit,isDocument,parseDocument,saveParsedDocument} from "./documents"
-import {bounded} from "./staticFiles"
+import {bounded,identity as fileIdentity,safeName} from "./staticFiles"
 import {projectExtensions,routeNotes} from "./projectExtensions"
 import type {OutcomeBinding,OutcomeDetail,ReuseInput} from "../outcomes"
 import type {PersonalMemory,Routing} from "../projectTasks"
 import {consoleReader,supportsConsole} from "./agentConsole"
+import {quoteBlock,type AttachmentRequest,type Execution,type ExecutionTarget,type ImportedFiles,type Excerpt} from "../conversation"
+import {privateMarks} from "./privateMarks"
 
 type Send = <T>(cmd:unknown)=>Promise<T>
 type Register = (channel:string,fn:(value:any)=>Promise<unknown>)=>void
@@ -37,6 +39,11 @@ const errors:Record<string,string> = {
   ERR_REVIEW_FAILED:"本机模型复核未通过。请核对输入和任务要求。",
   ERR_SUBMISSIONS_DISABLED:"当前项目已暂停新派发，仍可查看记录和核对结果。",
   ERR_INPUT_INVALID:"请检查目标、文件名及正文。文件须为非空 UTF-8 文本。",
+  ERR_ATTACH_FILE:"请选择本机可读的普通文件。无法添加文件夹、链接、空文件或超限文件。",
+  ERR_ATTACH_LIMIT:"附件数量超限。版本比对最多 2 份，其他任务最多 8 份，已选附件计入上限。",
+  ERR_ATTACH_BOARD:"画布或资料已变化，请核对资料库和当前画布后重试。",
+  ERR_EXCERPT_STALE:"引用内容或访问权限已变化，请移除后重新选择。",
+  ERR_QUOTE_CANCEL:"已取消发送，草稿和引用已保留。",
   ERR_PATCH_INVALID:"请选择两份内容不同的版本。过大的差异请分段处理。",
   ERR_RESULT_LIMIT:"结果过大，请缩小本次输入。",
   ERR_EXPORT_EXISTS:"未能写入副本。请使用其他新文件名，并检查目录写入权限。",
@@ -90,7 +97,7 @@ async function identity(path:string){
 // A new app-local owner is bound once, separately from the personal model vault.
 // Neither an unbound database nor a lost active file may be adopted on a retry.
 type Attached = {space:string;session:string;id:string}
-async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enabled:boolean)=>void):Promise<Send> {
+async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enabled:boolean,conversation:boolean,tag:string)=>void):Promise<Send> {
   const dir=join(app.getPath("userData"),"project-tasks")
   if(process.platform==="win32"){
     const prepared=await send<{ready:boolean}>({op:"profile.prepare"})
@@ -122,24 +129,26 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enab
     requireValid(ready&&exact(run,["space","session","id"])&&valid(run.space)&&valid(run.session)&&valid(run.id),"ERR_SCOPE_INVALID")
     resume(run)
   }
-  negotiated(supportsConsole(hello.capabilities))
+  negotiated(supportsConsole(hello.capabilities),hello.capabilities?.includes("conversation_read_v1")===true,tag)
   const verifyBinding=async()=>requireValid(await identity(db)===bound && (await readFile(active,"utf8"))===tag &&
       (await readFile(intent,"utf8"))===owner,"ERR_SCOPE_INVALID")
   return async <T>(cmd:unknown)=>{
     await verifyBinding()
     const response=await send<T>(cmd)
-    if((cmd as {op:string}).op.startsWith("console."))await verifyBinding()
+    if(/^(console\.|session\.)/.test((cmd as {op:string}).op))await verifyBinding()
     return response
   }
 }
 
-export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Send,studio?:Send,closed?:Promise<void>){
+export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Send,studio?:Send,closed?:Promise<void>,
+  importSelection?:(paths:string[],space?:string)=>Promise<ImportedFiles>){
   let init:Promise<Send>|undefined
   let canObserve=false,disconnected=false
+  let conversationTag=""
   let attached:{job:ProjectLoop;session:string}|undefined
   const ready=()=>init??=initialize(tasks,run=>{
     attached={session:run.session,job:ProjectLoop.attached(run.id,run.space,send)}
-  },enabled=>{canObserve=enabled})
+  },(enabled,conversation,tag)=>{canObserve=enabled;conversationTag=conversation?tag:""})
   const send=async<T>(cmd:unknown)=> (await ready())<T>(cmd)
   const observer=consoleReader(send,detail)
   void closed?.then(()=>{
@@ -252,19 +261,20 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     requireValid(live(v)&&typeof name==="string"&&name.trim()&&[...name].length<=64&&!/[\p{Cc}\p{Cf}]/u.test(name))
     return send({op:"space.create",id:key(),name:name.trim()})
   })
-  async function pick(space:string,action:string,v:number,plan?:string){
+  async function pick(space:string,action:string,v:number,plan?:string,paths?:string[]){
     requireValid(live(v)&&["report","patch","review"].includes(action))
     const documents=action==="report"&&plan?.startsWith("session:")
     const title=documents?"添加本机资料 · 文本、Word、Excel、CSV 或 PDF":
       plan?.startsWith("loop:")?"为多步执行选择文本 · 授权后仅反馈统计值":"选择本次任务的文本快照"
-    const selection=await dialog.showOpenDialog(win,{title,properties:["openFile","multiSelections"]})
+    const selection=paths?{canceled:false,filePaths:paths}:await dialog.showOpenDialog(win,{title,properties:["openFile","multiSelections"]})
     if(selection.canceled)return []
-    requireValid(live(v)&&selection.filePaths.length<=8,"ERR_INPUT_INVALID")
+    requireValid(live(v)&&selection.filePaths.length<=(action==="patch"?2:8),"ERR_ATTACH_LIMIT")
     // Process one document at a time to bound memory for multi-file picks.
     const files:Picked[]=[]
     for(const path of selection.filePaths){
       requireValid(live(v),"ERR_APPROVAL_STALE")
       const name=basename(path)
+      requireValid(safeName(name),"ERR_ATTACH_FILE")
       if(documents&&isDocument(name)){
         requireValid(name===name.trim()&&/^[\p{L}\p{N} ._()+-]+$/u.test(name),"ERR_DOCUMENT_NAME")
         const bytes=await bounded(path,documentLimit(name)).catch(()=>{throw Error("ERR_DOCUMENT_FORMAT")})
@@ -273,21 +283,12 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
         files.push({name,text,original:{bytes,mime}})
         continue
       }
-      const stat=await lstat(path)
-      requireValid(stat.isFile()&&stat.size<=131072,"ERR_INPUT_INVALID")
-      const f=await open(path,"r")
-      try{
-        const actual=await f.stat()
-        requireValid(actual.isFile()&&stat.dev===actual.dev&&stat.ino===actual.ino&&stat.size===actual.size,"ERR_INPUT_INVALID")
-        const data=Buffer.alloc(actual.size+1)
-        const bytes=(await f.read(data,0,data.length,0)).bytesRead
-        requireValid(bytes===actual.size,"ERR_INPUT_INVALID")
-        let text=""
-        try{text=new TextDecoder("utf-8",{fatal:true}).decode(data.subarray(0,bytes))}
-        catch{throw Error("ERR_INPUT_INVALID")}
-        requireValid(text.trim()&&!text.includes("\0"),"ERR_INPUT_INVALID")
-        files.push({name,text})
-      }finally{await f.close()}
+      const data=await bounded(path,131072).catch(()=>{throw Error("ERR_ATTACH_FILE")})
+      let text=""
+      try{text=new TextDecoder("utf-8",{fatal:true}).decode(data)}
+      catch{throw Error("ERR_INPUT_INVALID")}
+      requireValid(text.trim()&&!text.includes("\0"),"ERR_INPUT_INVALID")
+      files.push({name,text})
     }
     requireValid(live(v),"ERR_APPROVAL_STALE")
     return issue(files,space,action,plan)
@@ -320,6 +321,35 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     return selectedSources(sources,space,action,plan).map(({name,text})=>({name,text}))
   }
   const same=(space:string,id:string)=>active?.space===space&&active.id===id
+  const privateIndex=privateMarks(join(app.getPath("userData"),"project-tasks"),send)
+  function selectionScope({space,id}:SessionKey,v:number){
+    const bound=active,tag=conversationTag
+    const current=()=>!!tag&&tag===conversationTag&&active===bound&&same(space,id)&&live(v)&&!disconnected
+    requireValid(current(),"ERR_SCOPE_INVALID")
+    return {space,id,tag,current}
+  }
+  bind("excerpts",false,async(input,v)=>{
+    requireValid(exact(input,["space","id","action","ranges"])&&input.action==="resolve")
+    return privateIndex.resolve(selectionScope(input,v),input.ranges)
+  })
+  bind("marks",false,async(input,v)=>privateIndex.marks(selectionScope(input,v),input))
+  bind("execution",false,async(input:ExecutionTarget)=>{
+    await ready()
+    requireValid(conversationTag&&!disconnected&&exact(input,["space","session","id","turn","records"])&&
+      valid(input.space)&&valid(input.id)&&valid(input.session)&&typeof input.records==="boolean")
+    const {space,id,session,turn,records}=input
+    const scope=active
+    requireValid(turn===null||same(space,session)&&Array.isArray(turn)&&turn.length===2&&
+      turn.every(n=>Number.isSafeInteger(n)&&n>0),"ERR_SCOPE_INVALID")
+    const data=await send<Execution>({op:"session.execution",space,id,session,turn,records})
+    requireValid(!disconnected&&(turn===null||scope===active),"ERR_SCOPE_INVALID")
+    const {stage,revision,attempt,outcome,withdrawn,invalidated,failure,dynamic}=data
+    return {stage,revision,attempt,outcome,withdrawn,invalidated,failure,dynamic,
+      steps:data.steps.map(({ordinal,name,state,dependency,model,version,verifiedOutput})=>
+        ({ordinal,name,state,dependency,model,version,verifiedOutput})),
+      attempts:records?data.attempts.map(({attempt,version,state,approval,result})=>
+        ({attempt,version,state,approval,result})):[]}
+  })
   // Only the bound local owner scopes this snapshot. No renderer-supplied project or session.
   bind("personal-memory",false,async input=>{
     if(input?.action==="read")requireValid(exact(input,["action"]))
@@ -450,7 +480,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     const {goal,model,kind,sources,bindings,invalidated}=data.draft
     return {...data,draft:{goal,model,kind,invalidated,sources:input.before===null?issue(sources,space,kind,sessionScope(id),bindings):[]}}
   })
-  bind("save-session",true,async(input:SessionWrite,v)=>{
+  bind("save-session",true,async(value:SessionWrite,v)=>{
+    const {quotes,...input}=value
     requireValid(exact(input,["space","id","generation","goal","model","kind","sources","message"])&&
       valid(input.space)&&valid(input.id)&&Number.isSafeInteger(input.generation)&&input.generation>=0&&
       typeof input.goal==="string"&&input.goal.length<=32768&&typeof input.kind==="string"&&
@@ -459,10 +490,34 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
         typeof input.message.goal==="string"&&input.message.goal.length<=32768&&
         typeof input.message.response==="string"&&input.message.response.length<=2048&&typeof input.message.edit==="boolean"))
     requireValid(same(input.space,input.id)||!active&&input.generation===0,"ERR_SCOPE_INVALID")
+    if(quotes!==undefined){
+      const message=input.message
+      requireValid(Array.isArray(quotes)&&quotes.length&&quotes.every(q=>valid(q?.session)&&typeof q.digest==="string")&&
+        message&&!message.edit&&input.model!=="chatgpt","ERR_EXCERPT_STALE")
+      const scope=selectionScope(input,v)
+      const verify=async()=>{
+        const items=await privateIndex.resolve(scope,quotes)
+        requireValid(items.every(Boolean)&&message.goal.endsWith("\n\n"+quoteBlock(items as Excerpt[])),"ERR_EXCERPT_STALE")
+      }
+      await verify()
+      if(!await confirm(v,"核对引用","将以下文字发送到当前本机会话",message.goal,"确认发送"))throw Error("ERR_QUOTE_CANCEL")
+      await verify()
+    }
     const sources=resolveSources(input.sources,input.space,input.kind,sessionScope(input.id))
     const version=await send<number>({op:"session.save",input:{...input,sources,bindings:authorizedBindings(input.sources)}})
     requireValid(live(v)&&version===input.generation+1,"ERR_APPROVAL_STALE")
-    active={space:input.space,id:input.id}
+    if(!same(input.space,input.id))active={space:input.space,id:input.id}
+    if(conversationTag&&input.message){
+      // Record the local commit time only when the acknowledged revision is
+      // still current. A missing optional timestamp must never replay a turn.
+      const at=Date.now()
+      try{
+        const saved=await send<Conversation>({op:"session.open",space:input.space,id:input.id,before:null})
+        const turn=saved.turns.at(-1)
+        if(live(v)&&saved.generation===version&&turn&&turn.goal===input.message.goal)
+          privateIndex.stamp(conversationTag,input.space,input.id,turn,at)
+      }catch{}
+    }
     return version
   })
   bind("archive-session",true,async input=>{
@@ -479,6 +534,55 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     if(session!==undefined)requireValid(valid(session)&&(!active||same(space,session)),"ERR_SCOPE_INVALID")
     requireValid((await list()).spaces.some(s=>s.id===space),"ERR_SCOPE_INVALID")
     return pick(space,action,v,session?sessionScope(session):undefined)
+  })
+  bind("attach",true,async(input:{paths:string[];scope:AttachmentRequest},v)=>{
+    requireValid(exact(input,["paths","scope"])&&exact(input.scope,["space","id","generation","action","existing","canvas"]))
+    const {paths,scope:{space,id,generation,action,existing,canvas}}=input
+    requireValid(valid(space)&&valid(id)&&Number.isSafeInteger(generation)&&generation>=0&&
+      ["report","review","patch"].includes(action)&&Number.isSafeInteger(existing)&&existing>=0&&
+      Array.isArray(paths)&&paths.length>0&&paths.every(p=>typeof p==="string"&&p&&safeName(basename(p))),"ERR_ATTACH_FILE")
+    requireValid(existing+paths.length<=(action==="patch"?2:8),"ERR_ATTACH_LIMIT")
+    const scope=active
+    async function verifyDraft(){
+      requireValid(live(v)&&active===scope&&(generation?same(space,id):!active),"ERR_SCOPE_INVALID")
+      if(generation){
+        const current=await send<Conversation>({op:"session.open",space,id,before:null})
+        requireValid(current.generation===generation&&!current.draft.invalidated&&
+          (canvas?current.draft.sources.length===0:current.draft.sources.length===existing&&
+            (!existing||current.draft.kind===action)),"ERR_REVISION_CONFLICT")
+      }
+    }
+    await verifyDraft()
+    const project=await list()
+    requireValid(project.spaces.some(s=>s.id===space),"ERR_SCOPE_INVALID")
+    if(!canvas){
+      requireValid(canvas===null)
+      const picked=await pick(space,action,v,sessionScope(id),paths)
+      await verifyDraft()
+      return picked
+    }
+    requireValid(studio&&importSelection&&exact(canvas,["id","revision"])&&
+      Number.isSafeInteger(canvas.id)&&Number.isSafeInteger(canvas.revision))
+    const readBoard=async()=>{
+      const snapshot=await studio!<import("../shared").Snapshot>({op:"state"})
+      const board=snapshot.boards.find(b=>b.id===canvas.id)
+      requireValid(board&&(board.space??project.home)===space&&board.revision===canvas.revision&&
+        board.scene.nodes.length+paths.length<=250,"ERR_ATTACH_BOARD")
+      return board
+    }
+    const board=await readBoard()
+    const checkFiles=async()=>Promise.all(paths.map(path=>fileIdentity(path,false).catch(()=>{throw Error("ERR_ATTACH_FILE")})))
+    const versions=await checkFiles()
+    requireValid(versions.every(f=>f.size>0&&f.size<=8*1024*1024),"ERR_ATTACH_FILE")
+    if(!await confirm(v,"导入资料","添加到画布 · "+board.name,
+      paths.map(p=>basename(p)).join("\n")+"\n\n将副本保存在当前项目的本机资料库，加入画布并选入草稿。原件保持不变。","确认导入"))return null
+    await verifyDraft()
+    await readBoard()
+    requireValid((await checkFiles()).every((f,i)=>f.stamp===versions[i].stamp)&&live(v),"ERR_ATTACH_FILE")
+    const result=await importSelection(paths,space===project.home?undefined:space)
+      .catch(()=>{throw Error("ERR_ATTACH_BOARD")})
+    await verifyDraft()
+    return result
   })
   bind("knowledge-sources",true,async(input,v)=>{
     requireValid(studio&&exact(input,["space","session","sources"])&&valid(input.space)&&valid(input.session))
@@ -725,8 +829,14 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       knowledge:knowledge.length?knowledge.map(item=>item.seal):undefined,
       executor:d.executor,delivery:d.delivery,policy:profile.revision,sources,id:value.ticket,mode,revision:space.revision,
       bindings:authorizedBindings(d.sources,selectedView?.sources.length)}
-    const {digest,criterion,routing}=await send<{digest:string;criterion:string;routing:Routing}>({op:"task.mode.preview",draft})
+    const {digest,criterion,routing,checklist}=await send<{digest:string;criterion:string;routing:Routing;checklist?:string[]}>({op:"task.mode.preview",draft})
     requireValid(drafts.get(value.ticket)==="","ERR_APPROVAL_STALE")
+    const announce=(submitted:boolean)=>{
+      if(conversationTag&&live(v)&&checklist?.length&&same(d.space,d.session))
+        win.webContents.send("project-execution-plan",{space:d.space,session:d.session,generation:d.generation,
+          id:value.ticket,steps:checklist,submitted})
+    }
+    announce(false)
     const names=sources.map((s,i)=>(i+1)+". "+s.name+"  ·  "+sha(s.text).slice(0,12)).join("\n")
     const cited=knowledge.map(k=>"引用"+(k.scope==="personal"?"个人通用":"项目")+"知识 · "+k.name+" v"+k.version+"（"+k.filename+" v"+k.sourceVersion+"）").join("\n")
     const skipped=matches.length-knowledge.length
@@ -746,6 +856,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     }
     verifyTask(task,ref)
     requireValid(task.session===d.session,"ERR_SCOPE_INVALID")
+    announce(true)
     const result=await dispatch(task,v)
     if(d.canvas?.backfill&&result.state==="completed"){
       // A projection can be retried on the next view open. Never resubmit the task.

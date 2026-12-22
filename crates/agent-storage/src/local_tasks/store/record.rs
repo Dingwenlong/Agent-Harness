@@ -398,7 +398,13 @@ impl Store {
             projections::binding(&self.db, &self.owner, d, &base)?,
             routing.get("turn").cloned(),
         )?;
-        Ok(json!({"digest":challenge,"criterion":prompt,"routing":routing}))
+        let checklist: Vec<_> = routing["units"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|unit| console::step_name(unit["unit"].as_str().unwrap_or_default(), false))
+            .collect();
+        Ok(json!({"digest":challenge,"criterion":prompt,"routing":routing,"checklist":checklist}))
     }
 
     pub fn submit(&mut self, d: &Draft, expected: &str) -> Result<Value> {

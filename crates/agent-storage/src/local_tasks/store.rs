@@ -7,6 +7,7 @@ use std::path::Path;
 pub mod calls;
 pub mod cloud;
 pub mod console;
+pub mod conversation;
 pub mod context;
 pub mod learn;
 mod lifecycle;

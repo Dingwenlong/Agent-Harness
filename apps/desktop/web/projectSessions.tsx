@@ -1,5 +1,7 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from "react"
 import {Archive,ArchiveRestore,Check,ChevronDown,ChevronRight,CodeXml,Ellipsis,FileText,Folder,MessageSquare,PanelsTopLeft,Plus,Settings2,Trash2,X} from "lucide-react"
+import {TaskExecution} from "./execution"
+import type {Anchor} from "../conversation"
 import {fresh,GoalBubble,type RequestDraft} from "./conversation"
 import type {Board} from "../shared"
 import {Mark,type Page,type Row} from "./centaurus"
@@ -21,11 +23,11 @@ export function useProjectSessions(fail:(s:string)=>void){
   const pending=useRef<Promise<void>|null>(null)
   const dirty=useRef(false)
   const display=(next:Thread)=>{current.current=next;set(next)}
-  async function write(message:SessionMessage|null){
+  async function write(message:SessionMessage|null,quotes?:Anchor[]){
     const t=current.current
     const {goal,model,sources,sourceKind}=t.draft
     const generation=await api.saveSession({space:t.space,id:t.id,generation:t.generation,
-      goal,model,sources,kind:sources.length&&sourceKind?sourceKind:"",message})
+      goal,model,sources,kind:sources.length&&sourceKind?sourceKind:"",message,...quotes?.length?{quotes}:{}})
     if(t.id!==current.current.id)throw Error("会话已经切换，请重新打开。")
     const turns=[...t.turns]
     if(message){
@@ -79,13 +81,13 @@ export function useProjectSessions(fail:(s:string)=>void){
     if(saved.generation!==t.generation)throw Error("会话已变化，请重新打开。")
     display({...t,turns:[...saved.turns,...t.turns],before:saved.before})
   }
-  async function record(space:string,draft:RequestDraft,response:string,edit:boolean,separate=false){
+  async function record(space:string,draft:RequestDraft,response:string,edit:boolean,separate=false,quotes?:Anchor[]){
     await flush()
     const t=current.current
     if(t.space&&t.space!==space)throw Error("请重新打开目标项目。")
     if(t.draft.invalidated||draft.invalidated)throw Error("请先核对已失效的成果引用。")
     current.current={...t,space,draft}
-    try{await write({goal:draft.sent!,response,edit,...(separate?{separate:true}:{})})}catch(e){current.current=t;throw e}
+    try{await write({goal:draft.sent!,response,edit,...(separate?{separate:true}:{})},quotes)}catch(e){current.current=t;throw e}
   }
   function ticket(ticket:string){
     const t=current.current
@@ -333,7 +335,7 @@ export function SessionRail({projects,home,selected,session,revision,boards,boar
   </div>
 }
 
-export function TaskResultCard({task,onOpen}:{task?:TaskRow;onOpen:()=>void}){
+export function TaskResultCard({task,onOpen,hasProgress=false}:{task?:TaskRow;onOpen:()=>void;hasProgress?:boolean}){
   const status=task?taskStatus(task):""
   const isCode=task?.mode==="coding"
   const title=task?task.goal.replace(/\s+/g," "):"查看任务"
@@ -344,17 +346,17 @@ export function TaskResultCard({task,onOpen}:{task?:TaskRow;onOpen:()=>void}){
       <span className="ct-task-card-label ct-cut">{title}</span>
       {meta&&<small className="ct-task-card-meta">{meta}</small>}
     </span>
-    {status&&<span className={"ct-status "+(task?.invalidated?"invalidated":task?.outcome??"")}>{status}</span>}
+    {status&&!hasProgress&&<span className={"ct-status "+(task?.invalidated?"invalidated":task?.outcome??"")}>{status}</span>}
     <ChevronRight size={15} className="ct-task-card-arrow"/>
   </button>
 }
 
-export function History({turns,tasks,more,older,detail}:{turns:SessionTurn[];tasks?:TaskRow[];more:boolean;older:()=>void;detail:(id:string)=>void}){
+export function History({session,turns,tasks,more,older,detail}:{session?:string;turns:SessionTurn[];tasks?:TaskRow[];more:boolean;older:()=>void;detail:(id:string)=>void}){
   return <>
     {more&&<button className="ct-minor" onClick={older}>加载更早消息</button>}
     {turns.slice(0,-1).map(t=>{
       const task=t.task?tasks?.find(row=>row.id===t.task):undefined
-      return <div key={t.position} className="chat-history-turn">
+      return <div key={[session,t.position,t.version,t.task].join("/")} className="chat-history-turn" data-position={t.position}>
         <GoalBubble text={t.goal}/>
         {t.refs.length>0&&<div className="chat-turn-refs">{t.refs.map((f,i)=><span key={i}><FileText size={12}/>{f.name}</span>)}</div>}
         <div className="chat-reply">
@@ -362,6 +364,7 @@ export function History({turns,tasks,more,older,detail}:{turns:SessionTurn[];tas
           <div className="chat-reply-body">
             {t.task?<TaskResultCard task={task} onOpen={()=>detail(t.task!)}/>:
               <p className="chat-reply-note">{t.response}</p>}
+            {session&&task&&!t.restricted&&<TaskExecution task={task} session={session} turn={t} history/>}
           </div>
         </div>
       </div>

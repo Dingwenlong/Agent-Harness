@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from "react"
-import {ArrowLeft, ArrowRight, ArrowUpDown, CheckCircle2, FileText, Paperclip, ShieldCheck, Sparkles, Square, X} from "lucide-react"
+import {ArrowLeft, ArrowRight, ArrowUpDown, FileText, Paperclip, ShieldCheck, Sparkles, Square, X} from "lucide-react"
 import {GoalBubble} from "./conversation"
+import {ExecutionPanel} from "./execution"
 import {parseProjectPlan} from "../projectPlan"
 import {localLabels, projectTools, type LoopProgress, type PlanRow, type ProjectSource, type TaskDetail, type ToolFact} from "../projectTasks"
 
@@ -35,11 +36,12 @@ function statistics(f:ToolFact,checklist:boolean){
 function Running({plan,replace,settled,observe}:{plan:PlanRow;replace:(text:string)=>Promise<void>;settled?:()=>Promise<void>;observe?:()=>void}){
   const api=window.harness.projects
   const [state,set]=useState<LoopProgress>({stage:"authorizing",facts:[]})
+  const [records,expand]=useState(false)
   const [error,fail]=useState(false)
   const {id,space}=plan
   const [editing,setEditing]=useState(false)
   const [holding,setHolding]=useState(false)
-  const canHold=!holding&&(state.stage==="planning"||state.stage==="executing"||state.stage==="paused")
+  const canHold=!error&&!holding&&(state.stage==="planning"||state.stage==="executing"||state.stage==="paused")
   async function hold(paused:boolean){
     setHolding(true)
     try{
@@ -74,16 +76,14 @@ function Running({plan,replace,settled,observe}:{plan:PlanRow;replace:(text:stri
         setEditing(paused)
       }} apply={replace}/>
     {editing&&<p className="ct-note">提交修改会停止旧计划。新目标需要在 ChatGPT 任务页重新规划和授权，已发送的请求仍可能消耗额度。</p>}
-    <div className="project-plan-body">
-      {state.facts.map(f=><div className="row project-fact" key={f.action}>
-        <CheckCircle2 size={16}/><strong>{projectTools[f.action]}</strong><span className="grow"/>
-        <span>{statistics(f,plan.action==="checklist")}</span>
-      </div>)}
-      <div role="status" className="row project-loop-current"><Sparkles size={16}/>{message}
-        <span className="grow"/>{state.stage==="planning"&&<span>第 {state.facts.length+1} / 6 轮</span>}
-      </div>
-      {error&&<p role="alert">暂时无法读取进度，请核对任务中心。</p>}
-    </div>
+    {error?<p role="alert">进度待核对，请查看任务记录。</p>:<ExecutionPanel dynamic
+      steps={[...state.facts.map(f=>({name:projectTools[f.action],state:"completed"})),
+        ...state.stage==="executing"&&state.tool?[{name:projectTools[state.tool],state:"running"}]:[]]}
+      status={message+(state.stage==="planning"?" · 第 "+(state.facts.length+1)+" / 6 轮":"")}
+      active={state.stage==="planning"||state.stage==="executing"} expanded={records} toggle={()=>expand(v=>!v)}>
+      {state.facts.map((f,i)=><p key={i}>{i+1} · {projectTools[f.action]} · {statistics(f,plan.action==="checklist")}</p>)}
+      {!state.facts.length&&<p>暂无工具回执。</p>}
+    </ExecutionPanel>}
     <div className="row project-plan-footer">
       <span>限时 10 分钟 · 停止后不会重跑，已发出的请求可能消耗额度</span><span className="grow"/>
       {observe&&!editing&&<button className="ct-minor" onClick={observe}>查看 Agent 控制台</button>}

@@ -2,6 +2,7 @@ import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react"
 import {ArrowUp,Check,ChevronDown,ChevronRight,Folder,Info,PanelsTopLeft,Pencil,Plus,RefreshCw,SlidersHorizontal,X} from "lucide-react"
 import type {Board,ConfiguredModels,CustomProviderId} from "../shared"
 import type {LocalAction,Project,ProjectSource} from "../projectTasks"
+import type {FileOffer} from "../conversation"
 import {usePlanCatalog} from "./planCatalog"
 import "./conversation.css"
 
@@ -89,13 +90,13 @@ export function inferGoal(text:string,files:string[]=[],model:Route="auto"):Inte
 }
 
 type EditProps={
-  text:string; busy?:boolean
+  text:string; busy?:boolean;heading?:boolean
   pause?:(paused:boolean)=>Promise<void>
   separate?:(next:string)=>Promise<void>
   apply?:(next:string)=>Promise<void>|void
 }
 // Editing never submits the composer or mutates a committed task record.
-export function GoalBubble({text,busy,pause,apply,separate}:EditProps){
+export function GoalBubble({text,busy,pause,apply,separate,heading}:EditProps){
   const [value,change]=useState<string>()
   const [waiting,wait]=useState(false)
   const [error,fail]=useState("")
@@ -135,7 +136,7 @@ export function GoalBubble({text,busy,pause,apply,separate}:EditProps){
   })
   return <div className="goal-turn">
     {value===undefined?<div className="goal-message">
-      <div className="goal-body">{text}</div>
+      {heading?<h1 className="goal-body" data-long={text.length>60||text.includes("\n")}>{text}</h1>:<div className="goal-body">{text}</div>}
       {apply&&<button className="goal-pen" aria-label="编辑消息" title="编辑消息" onClick={begin} disabled={busy||waiting}><Pencil size={15}/></button>}
     </div>:<div className="goal-body goal-editor">
       <textarea ref={area} autoFocus aria-label="编辑最后一条消息" value={value}
@@ -163,7 +164,7 @@ export type CustomSelection={id:CustomProviderId;model:string}
 export function Composer({draft,change,send,project,projects,switchProject,board,boards,choose,load,initialize,add,files,busy,models,customChoice,selectCustom,manageModels,refreshModels,choosePlan,trailing}:{
   draft:RequestDraft; change:(d:RequestDraft)=>void;send:(goal:string)=>void
   project?:Project;projects:Project[];switchProject:(space:string)=>void
-  board?:Board;boards:Board[];choose:(id?:number)=>void;load:()=>Promise<void>;initialize:()=>void;add:()=>void
+  board?:Board;boards:Board[];choose:(id?:number)=>void;load:()=>Promise<void>;initialize:()=>void;add:(offer?:FileOffer)=>Promise<void>
   files:string[];busy:boolean;models:ConfiguredModels;customChoice?:CustomSelection
   selectCustom:(choice?:CustomSelection)=>void;manageModels:()=>void;refreshModels:()=>Promise<void>;choosePlan:(target?:{ticket?:string;slug?:string})=>Promise<void>
   trailing?:ReactNode
@@ -175,6 +176,44 @@ export function Composer({draft,change,send,project,projects,switchProject,board
   const [spinning,setSpinning]=useState(false)
   const box=useRef<HTMLDivElement>(null)
   const input=useRef<HTMLTextAreaElement>(null)
+  const [dragging,drag]=useState(false)
+  const receive=useRef(add)
+  receive.current=add
+  useEffect(()=>{
+    const cancel=()=>drag(false)
+    const escape=(e:KeyboardEvent)=>{if(e.key==="Escape")cancel()}
+    const stop=window.harness.projects.onFiles(offer=>{
+      cancel()
+      const area=input.current
+      if(!area||area.disabled||area.closest("[inert]"))return
+      const {selectionStart,selectionEnd,selectionDirection}=area
+      toggle(undefined)
+      void receive.current(offer).finally(()=>requestAnimationFrame(()=>{
+        if(input.current!==area||area.disabled||area.closest("[inert]"))return
+        area.focus({preventScroll:true})
+        area.setSelectionRange(selectionStart,selectionEnd,selectionDirection)
+      }))
+    })
+    window.addEventListener("blur",cancel)
+    window.addEventListener("drop",cancel,true)
+    window.addEventListener("dragend",cancel)
+    window.addEventListener("keydown",escape,true)
+    return ()=>{
+      stop()
+      window.removeEventListener("blur",cancel)
+      window.removeEventListener("drop",cancel,true)
+      window.removeEventListener("dragend",cancel)
+      window.removeEventListener("keydown",escape,true)
+    }
+  },[])
+  useEffect(()=>{if(busy)drag(false)},[busy])
+  function hoverFiles(event:React.DragEvent<HTMLDivElement>){
+    if(!event.dataTransfer.types.includes("Files"))return
+    event.preventDefault()
+    const enabled=!busy&&!event.currentTarget.closest("[inert]")
+    event.dataTransfer.dropEffect=enabled?"copy":"none"
+    drag(enabled)
+  }
   const modelMenuRef=useRef<HTMLDivElement>(null)
   const plan=models.plan
   const options=usePlanCatalog(plan?.catalog)
@@ -260,7 +299,9 @@ export function Composer({draft,change,send,project,projects,switchProject,board
     }finally{setSpinning(false)}
   }
   return <div className="composer-stage" ref={box} inert={busy}>
-    <div className="ct-composer unified">
+    <div className="ct-composer unified" data-drag={dragging&&!busy} onDragEnter={hoverFiles} onDragOver={hoverFiles}
+      onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))drag(false)}}>
+      {dragging&&!busy&&<div className="attachment-drop" role="status">松开以添加文件</div>}
       {!!files.length&&<div className="ct-attachments">
         {files.map((f,i)=><button key={i} title={"移除 "+f} onClick={()=>update(board?
           {ids:draft.ids.filter((_,k)=>k!==i)}:{sources:draft.sources.filter((_,k)=>k!==i)})}>

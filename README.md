@@ -4,7 +4,7 @@
 
 Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工具整理资料、检查代码，也可以让 ChatGPT 根据每一步的结果继续规划。**任务按项目（Space）组织，无需创建画布，最终成果由你验收。**
 
-**Windows x64 · [V0.2.0-alpha.1 开发版](docs/v0.2/alpha.1.md)**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
+**Windows x64 · [V0.2.0-alpha.2 开发版](docs/v0.2/alpha.2.md)**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
 
 本次重新编号，原 v2.9 对应 **[V0.1 Beta](docs/v0.1/README.md)**，原 v3.0 的规划归入 [V0.2](docs/v0.2/README.md)。旧预览的版本号与验收记录保留，协议和资料库格式不随产品改名。
 
@@ -13,6 +13,7 @@ Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工�
 | 想做什么 | 从哪里开始 | 需要什么 |
 | --- | --- | --- |
 | [在本机完成任务](#在本机整理清单) | 在首页描述整理清单、生成资料覆盖报告、检查源码或对比版本的目标，按需添加文件 | 无需账号、模型或画布 |
+| [在会话中跟进工作](docs/v0.2/alpha.2.md) | 从输入框添加文件，在会话中查看执行清单。选中已发送的文字即可引用或加入个人标记 | 引用需本人确认。标记仅保存在本机，侧问当前只保留独立草稿 |
 | [查看项目进度](docs/v0.2/alpha.1.md) | 从「Agent 控制台」按标题搜索，查看最近步骤、受阻原因和交付版本。需要处理时点「打开原任务」 | V0.2 开发版，限当前有权项目。V0.1 Beta 在 `main` 维护 |
 | [从文件提炼知识](docs/v0.1/contracts/folders-and-knowledge.md) | 从「资料库 → 文件与成果」导入文件并点「提炼知识」，或在画布上连接文件夹，选中资料后点「摘录知识」 | 原文分段和表格摘录在本机完成。核对原文并确认后，相关任务可引用 |
 | [让 ChatGPT 逐步规划](#用-chatgpt-规划资料报告) | 个人项目不选画布，从会话打开「ChatGPT 规划」，采纳并保存计划后，选择本机单步或多步自主执行 | Windows 个人 Beta 版、ChatGPT 套餐授权和已选模型 |
@@ -127,7 +128,7 @@ npm start
 
 `npm start` 和 `npm test` 会校验桌面构建与实际启动的守护进程。若版本、协议、CTSK 版本或文件摘要不一致，请在仓库根目录依次执行 `cargo build --release --locked -p agent-daemon` 和 `npm --prefix apps/desktop run build`。
 
-`npm start` 可体验本机任务。联网模型需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v0.2.0-alpha.1/Centaurus.exe`。打包目录须尚不存在。此包未签名。
+`npm start` 可体验本机任务。联网模型需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v0.2.0-alpha.2/Centaurus.exe`。打包目录须尚不存在。此包未签名。
 
 Windows 个人版沿用原有的 `%LOCALAPPDATA%\Centaurus 2.9 Preview` 数据目录，保留已有项目、对话和授权。开发版及显式隔离的测试目录保持独立。
 
@@ -174,7 +175,7 @@ python -B docs/v2/phase-1/check_provider_auth.py
 | 账号与模型 | [工作区身份](docs/v2/phase-1/identity.md) · [模型授权与计费](docs/v2/phase-1/provider-auth.md) · [路由规则](docs/v2/phase-1/gateway.md) |
 | 接口与存储 | [Phase 1 契约](docs/v2/phase-1/README.md) · [Port 与 DTO](docs/v2/phase-1/ports.md) · [Rust 签名](docs/v2/phase-1/contracts.rs) · [事务契约](docs/v2/phase-1/storage.md) · [SQLite DDL](docs/v2/phase-1/schema.sql) |
 | 工程隔离 | [v2.8 蓝图](docs/archive/v2/architecture-v2.8.md) · [执行契约](docs/v2/phase-2/project-execution.md) · [安全评审](docs/v2/phase-2/security-review.md) · [验收 E01–E33](docs/v2/phase-2/acceptance.md) · [封存决议](docs/v2/phase-2/BASELINE.md) |
-| V0.2 开发版 | [范围与实施计划](docs/v0.2/README.md) · [控制台和扩展架构](docs/v0.2/architecture-v0.2.md) · [单项目只读控制台与验收](docs/v0.2/alpha.1.md) |
+| V0.2 开发版 | [范围与实施计划](docs/v0.2/README.md) · [控制台和扩展架构](docs/v0.2/architecture-v0.2.md) · [单项目只读控制台](docs/v0.2/alpha.1.md) · [会话和任务详情](docs/v0.2/alpha.2.md) |
 | V0.2.1 Bot 设计 | [长期委托与实施计划](docs/v0.2.1/README.md) · [AD34–AD36](docs/v0.2.1/architecture-v0.2.1.md) · [我的 Bot 离线原型](docs/ui/v0.2.1/README.md) · [验收场景](docs/v0.2.1/acceptance.md) |
 | 界面设计 | [分页设计说明](docs/ui/v0.1/README.md) · [离线交互目录](docs/ui/v0.1/index.html) · [个人空间](docs/ui/v0.1/pages/personal-space.md) · [图标与初稿](docs/ui/README.md) |
 

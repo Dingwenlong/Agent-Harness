@@ -1775,5 +1775,6 @@ fn lifecycle_child_rollup_without_file() {
 }
 
 mod console_tests;
+mod conversation_tests;
 mod knowledge;
 mod scoped_plans;

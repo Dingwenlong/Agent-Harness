@@ -1,5 +1,5 @@
 import React, {useEffect,useRef,useState} from "react"
-import {ArrowLeft,Check,CheckCircle2,ChevronDown,ChevronRight,ClipboardCheck,CodeXml,Download,FileText,Folder,Sparkles,ArrowUpDown} from "lucide-react"
+import {ArrowLeft,Check,ChevronDown,ChevronRight,ClipboardCheck,CodeXml,Download,FileText,Folder,Sparkles,ArrowUpDown,PanelRight,Clock3} from "lucide-react"
 import {localLabels,taskStatus,type ProjectState,type TaskDetail,type TaskRow,type LocalAction,type Executor} from "../projectTasks"
 import type {Board,ConfiguredModels,CustomProviderId,InboxState,Snapshot,WorkSurface} from "../shared"
 import {DesktopFrame,RailSplitter} from "./shell"
@@ -19,6 +19,9 @@ import {SettingsPage} from "./settings"
 import {useAppearance} from "./appearancePanel"
 import {PlanEvidence,ProjectPlanView} from "./projectPlanView"
 import {AgentConsole} from "./agentConsole"
+import {ProposedExecution,TaskExecution} from "./execution"
+import {quoteBlock,type ExecutionPreview,type Excerpt,type FileOffer,type ImportedFiles} from "../conversation"
+import {useConversationSelection} from "./conversationSelection"
 import {History,SessionRail,TaskResultCard,useProjectSessions} from "./projectSessions"
 import {Attempts,TaskActions,TaskGoal} from "./taskLifecycle"
 import {useListPage} from "./ListPage"
@@ -78,44 +81,52 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
   },[task,source,proofOpen])
   return <section className="ct-thread project-detail">
     <article>
-      <div className="row spread">
+      <div className="row spread detail-navigation">
         <button className="ct-minor" onClick={back}><ArrowLeft size={16}/>返回任务记录</button>
-        <div className="row project-detail-meta">
-          <span className="project-path ct-cut">{project} · {localLabels[task.action]}{task.related?" · 关联任务":""}</span>
-          <button type="button" className="link" onClick={()=>setProofOpen(v=>!v)}>{proofOpen?"收起核对依据":"核对依据"}</button>
-        </div>
+        <button type="button" className="ct-minor" aria-expanded={proofOpen} onClick={()=>setProofOpen(v=>!v)}><PanelRight size={15}/>{proofOpen?"收起核对依据":"核对依据"}</button>
       </div>
-      <TaskGoal key={task.id} task={task} fallback={revise} changed={changed} disabled={!!task.parent||!!task.planTask&&task.state!=="completed"}/>
-      <div className="row project-state">{task.state==="completed"?<><CheckCircle2 size={17}/>执行完成</>:taskStatus(task)}
-        <span className="project-meta-pill">{task.mode==="coding"?"代码检查":"文档与整理"}</span>
-        {!!task.sources.length&&<span className="project-meta-pill">{task.sources.length} 份参考文件</span>}
-        {!!task.routing?.knowledge?.length&&<span className="project-meta-pill">参考了 {task.routing.knowledge.length} 条知识</span>}
-        <span className="grow"/><small>{time(task.created)} · 本机完成</small></div>
-      {task.state==="completed"&&task.hash&&<div className="ct-result">
-        <div className="row project-file"><FileText size={17}/><span className="ct-cut">{task.filename||"文字回复"} · v{task.artifacts?.[0]?.version??task.attempt??1}</span><span className="grow"/>
-          {markdownable&&<div className="project-view-toggle" role="group" aria-label="成果阅读视图">
-            <button type="button" aria-pressed={!rich} onClick={()=>format(undefined)}>原文</button>
-            <button type="button" aria-pressed={rich} title="切换为更易读的排版格式" onClick={()=>format(version)}>排版</button>
-          </div>}
-          {task.filename&&<button className="ct-minor" onClick={save}><Download size={15}/>导出副本</button>}
-        </div>
-        <div className="ct-result-body">
-          {rich?<MarkdownView text={task.output}/>:<pre className={task.mode==="coding"?"project-code":""}>{task.output}</pre>}
-        </div>
-      </div>}
-      <TaskOutcomes task={task} changed={changed} reuse={reuse}/>
-      {task.invalidated?<p className="ct-ref-warning" role="alert">上游成果已撤回或引用失效。保留执行记录，不能继续验收通过或复用，请重新选择有效版本。</p>:
-        task.withdrawn?<p className="ct-ref-warning">本次验收已撤回，全部交付项停止复用。</p>:
-        task.state==="completed"&&task.outcome==="pending"&&!!task.hash&&<p className="ct-review-note">
-          结果已准备好，请检查上方内容后确认是否收下。{(task.artifacts?.length??0)>1?"本次共 "+task.artifacts!.length+" 项成果会一并确认。":!task.filename?"本次结果为文字回复。":""}
-        </p>}
-      {task.state==="completed"&&<div className="ct-decisions row">
-        <strong className={"project-outcome "+(task.invalidated?"invalidated":task.outcome)}>{taskStatus(task)}</strong><span className="grow"/>
-        {task.outcome==="pending"&&!!task.hash&&!task.paused&&<>
-          <button className="outline" onClick={()=>review(false)}>不满意</button>
-          <button className="primary" disabled={task.invalidated} onClick={()=>review(true)}><Check size={16}/>满意，收下结果</button>
-        </>}
-      </div>}
+      <TaskGoal heading key={task.id} task={task} fallback={revise} changed={changed} disabled={!!task.parent||!!task.planTask&&task.state!=="completed"}/>
+      <div className="row project-detail-meta">
+        <span className="ct-cut" title={project}><Folder size={14}/>{project}</span>
+        <span>{localLabels[task.action]}{task.related?" · 关联任务":""}</span>
+        <span>{task.mode==="coding"?"代码检查":"文档与整理"}</span>
+        {!!task.sources.length&&<span>{task.sources.length} 份参考文件</span>}
+        {!!task.routing?.knowledge?.length&&<span>{task.routing.knowledge.length} 条知识</span>}
+        <time>{time(task.created)}</time>
+      </div>
+      <div className="project-state">
+        <TaskExecution key={task.space+task.id} task={task} session={task.session}/>
+      </div>
+      <div className={task.state==="completed"&&task.hash?"delivery-sheet":undefined}>
+        {task.state==="completed"&&task.hash&&<div className="ct-result">
+          <div className="row project-file">
+            <span className="delivery-icon">{task.mode==="coding"?<CodeXml size={17}/>:<FileText size={17}/>}</span>
+            <strong className="ct-cut">{task.filename||"文字回复"}</strong><small>v{task.artifacts?.[0]?.version??task.attempt??1}</small><span className="grow"/>
+            {markdownable&&<div className="project-view-toggle" role="group" aria-label="成果阅读视图">
+              <button type="button" aria-pressed={!rich} onClick={()=>format(undefined)}>原文</button>
+              <button type="button" aria-pressed={rich} title="切换为更易读的排版格式" onClick={()=>format(version)}>排版</button>
+            </div>}
+            {task.filename&&<button className="ct-minor" onClick={save}><Download size={15}/>导出副本</button>}
+          </div>
+          <div className="ct-result-body">
+            {rich?<MarkdownView text={task.output}/>:<pre className={task.mode==="coding"?"project-code":""}>{task.output}</pre>}
+          </div>
+        </div>}
+        <TaskOutcomes task={task} changed={changed} reuse={reuse}/>
+        {task.invalidated?<p className="ct-ref-warning" role="alert">上游成果已撤回或引用失效。保留执行记录，不能继续验收通过或复用，请重新选择有效版本。</p>:
+          task.withdrawn&&<p className="ct-ref-warning">本次验收已撤回，全部交付项停止复用。</p>}
+        {task.state==="completed"&&<div className="ct-decisions row">
+          <strong className={"project-outcome "+(task.invalidated?"invalidated":task.outcome)}>
+            {task.outcome==="pending"&&!task.invalidated&&<Clock3 size={15}/>}{taskStatus(task)}
+          </strong>
+          {task.outcome==="pending"&&(task.artifacts?.length??0)>1&&<small>{task.artifacts!.length} 项成果将一并确认</small>}
+          <span className="grow"/>
+          {task.outcome==="pending"&&!!task.hash&&!task.paused&&<>
+            <button className="outline" onClick={()=>review(false)}>不满意</button>
+            <button className="primary" disabled={task.invalidated} onClick={()=>review(true)}><Check size={16}/>满意，收下结果</button>
+          </>}
+        </div>}
+      </div>
       {canLearn(task)&&<div className="row project-learn-bar">
         <span className="project-learn-icon"><Sparkles size={17}/></span>
         <div className="grow"><strong>下次还想沿用这套做法？</strong>
@@ -158,6 +169,7 @@ export function ProjectDesk({studio}:Props){
   const [canvas,selectCanvas]=useState<number>()
   const [page,navigate]=useState<"home"|"tasks"|"console"|"detail"|"plan"|"library"|"learning"|"profile">("home")
   const [canObserve,setCanObserve]=useState(false)
+  const [proposal,setProposal]=useState<ExecutionPreview>()
   useEffect(()=>{
     let live=true
     void api.console?.available().then(allowed=>{if(live)setCanObserve(allowed)}).catch(()=>{})
@@ -216,6 +228,17 @@ export function ProjectDesk({studio}:Props){
   const draft=thread.space&&thread.space!==id?fresh():thread.draft
   const last=thread.space===id?thread.turns.at(-1):undefined
   const lastTask=last?.task?tasks.find(t=>t.space===id&&t.id===last.task):undefined
+  // A follow-up without a task may still have an earlier bound run in flight.
+  // Keep the original message identity visible instead of attributing it to the reply.
+  const pinned=React.useMemo(()=>{
+    if(!last||lastTask||thread.space!==id)return
+    const active=new Map(tasks.filter(t=>t.space===id&&t.state==="running").map(t=>[t.id,t]))
+    for(let i=thread.turns.length-2;i>=0;i--){
+      const turn=thread.turns[i]
+      const task=turn.task&&!turn.restricted&&active.get(turn.task)
+      if(task)return {turn,task}
+    }
+  },[id,tasks,thread.space,thread.turns,last,lastTask])
   useEffect(()=>{
     if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight
   },[draftKey,draft.sent,last?.position,page])
@@ -466,16 +489,22 @@ export function ProjectDesk({studio}:Props){
     else if(p==="settings")configure("main")
     else enter({page:p,board:canvas})
   }
-  const add=()=>run(async()=>{
+  const add=(offer?:FileOffer)=>run(async()=>{
     if(canvas!=null&&!canvasAllowed)throw Error("该画布没有绑定到当前项目。")
-    if(board){show("inputs");return}
-    if(canvas!=null)throw Error("原画布不可用，请重新选择。")
+    if(board&&!offer){show("inputs");return}
+    if(canvas!=null&&!board)throw Error("原画布不可用，请重新选择。")
     const goal=draft.goal||draft.sent||""
     const intent=knowledgeGoal(goal)?"report":inferGoal(goal,files,draft.model)
     const kind=intent==="code"?"review":intent==="review"||intent==="patch"?intent:"report"
     if(draft.sources.length&&draft.sourceKind!==kind)throw Error("文件用途已变化，请移除旧选择并重新选取。")
-    if(draft.sources.length>=maxSources(kind))throw Error("本次附件已选齐，如需更换请先移除。")
-    const sources=await api.select(id,kind,thread.id)
+    const existing=board?draft.ids.length:draft.sources.length
+    if(existing+(offer?.count??1)>maxSources(kind))throw Error("本次最多选择 "+maxSources(kind)+" 份文件，已保留原有附件。")
+    const current=sessions.latest()
+    if(current.id!==thread.id||current.draft!==draft)throw Error("草稿已变化，请重新添加。")
+    const sources=offer?await api.attachFiles(offer.token,{space:id,id:thread.id,generation:current.generation,
+      action:kind,existing,canvas:board?{id:board.id,revision:board.revision}:null}):await api.select(id,kind,thread.id)
+    if(!sources||sessions.latest()!==current)return
+    if(!Array.isArray(sources))return addToBoard(sources)
     if(!sources.length)return
     if(sources.length+draft.sources.length>maxSources(kind))throw Error("本次最多选择 "+maxSources(kind)+" 份文件。")
     change({...draft,sources:[...draft.sources,...sources],sourceKind:kind,ticket:undefined})
@@ -485,6 +514,10 @@ export function ProjectDesk({studio}:Props){
     if(!board||sessions.latest().id!==thread.id)throw Error("请重新选择当前项目的画布。")
     const result=await desktop.importFiles(undefined,id&&id!==homeId?id:undefined)
     if(!result)return
+    await addToBoard(result)
+  })
+  async function addToBoard(result:ImportedFiles){
+    if(!board||sessions.latest().id!==thread.id||sessions.latest().draft!==draft)throw Error("请重新选择当前项目的画布。")
     setSnapshot(result.snapshot)
     const current=result.snapshot.boards.find(b=>b.id===board.id)
     if(!current||board.revision!==current.revision)throw Error("画布已变化，请重新选择。")
@@ -493,15 +526,17 @@ export function ProjectDesk({studio}:Props){
       nodes.push({id,x:Math.max(0,...nodes.map(n=>n.x+355)),y:0})
     if(nodes.length>250)throw Error("画布已满，资料已存入资料库。")
     const state=await desktop.command({op:"save",board:board.id,revision:board.revision,scene:{...board.scene,nodes}})
+    if(sessions.latest().id!==thread.id||sessions.latest().draft!==draft)return
     setSnapshot(state)
     change({...draft,ids:[...new Set([...draft.ids,...result.ids])]})
     show(undefined)
-  })
+  }
   function route(d:RequestDraft,boardId?:number,state=snapshot) {
     const selected=state?.boards.find(b=>b.id===boardId)
     if(boardId!=null&&!selected)return {note:"原画布不可用，请重新选择。"}
     const asset=(key:number)=>state?.assets.find(a=>a.id===key)
-    const text=d.sent??""
+    // Quoted lines are content, never routing instructions.
+    const text=(d.sent??"").split(/\n\n(?=> )/,1)[0]
     const names=boardId!=null?d.ids.map(k=>asset(k)?.name??""):d.sources.map(f=>f.name)
     const intent=inferGoal(text,names,d.model)
     if(knowledgeGoal(text)){
@@ -523,7 +558,7 @@ export function ProjectDesk({studio}:Props){
       return {note:"在主窗口打开 ChatGPT 后，请输入要发送的文字。当前草稿不会自动带入，发送前可核对模型和套餐用量。",remote:true}
     }
     if(!text)return {note:"请先输入目标。"}
-    if([...text].length>500)return {note:"目标超过 500 字，请点消息下方的笔缩短后再提交。"}
+    if([...(d.sent??"")].length>500)return {note:"目标超过 500 字，请点消息下方的笔缩短后再提交。"}
     if(intent==="clarify")return {note:"你希望得到什么结果？可以补充一句，例如「把这些事项整理成待办清单」。"}
     if(intent==="index")return boardId==null?{note:"需要在画布中选择项目目录。可新建任务并选择画布，不会自动授权目录。"}:{intent,note:"请选择要检查的项目目录。"}
     if(boardId!=null&&selected&&boardOwner(selected)!==id)return {note:"当前画布不属于这个项目，请切换项目或移除画布。"}
@@ -572,17 +607,23 @@ export function ProjectDesk({studio}:Props){
     if(active.space!==space||!active.generation)throw Error("请先重新打开当前会话。")
     const ticket=next.ticket??await api.draft()
     sessions.ticket(ticket)
-    const task=await api.run(ticket,{space,session:active.id,generation:active.generation,goal:text,action:intent,
-      sources:next.sources,executor,
-      ...(b?{canvas:{board:b.id,revision:b.revision,items:next.ids.map(id=>{
-        const version=source?.assets.find(a=>a.id===id)?.version
-        if(!version)throw Error("画布资料已失效。")
-        return {id,version}
-      }),backfill:true}}:{})})
-    if(!task){tell("已取消执行，原目标和选择已保留。");return}
-    await sessions.open({space,id:task.session})
-    delivered(task)
-    await refresh()
+    const unsubscribe=api.onPlan(plan=>{
+      if(plan.space===space&&plan.session===active.id&&plan.generation===active.generation&&plan.id===ticket)
+        setProposal(plan)
+    })
+    try{
+      const task=await api.run(ticket,{space,session:active.id,generation:active.generation,goal:text,action:intent,
+        sources:next.sources,executor,
+        ...(b?{canvas:{board:b.id,revision:b.revision,items:next.ids.map(id=>{
+          const version=source?.assets.find(a=>a.id===id)?.version
+          if(!version)throw Error("画布资料已失效。")
+          return {id,version}
+        }),backfill:true}}:{})})
+      if(!task){tell("已取消执行，原目标和选择已保留。");return}
+      await sessions.open({space,id:task.session})
+      delivered(task)
+      await refresh()
+    }finally{unsubscribe();setProposal(undefined)}
   }
   function chooseCanvas(next?:number){
     if(next===canvas)return
@@ -626,12 +667,32 @@ export function ProjectDesk({studio}:Props){
     const scope=await bindLearningScope(tab,task,title)
     setLearning(scope)
   }
+  const selection=useConversationSelection({space:id,session:thread.id,project:project?.name??"",turns:thread.turns,
+    enabled:!!last&&!!draft.sent&&page==="home"&&!entry&&!settings,busy:busy||modal,fail,tell,
+    jump:ref=>run(async()=>{
+      if(ref.session!==thread.id){
+        await sessions.open({space:id,id:ref.session})
+        selectCanvas(undefined);setCustomChoice(undefined)
+      }
+      while((sessions.latest().before??0)>ref.position)await sessions.older()
+      const turn=sessions.latest().turns.find(t=>t.position===ref.position)
+      if(!turn||turn.restricted||turn.version!==ref.version)throw Error("选段版本已变化，请重新选择。")
+    })})
   const send=(text:string,replace=false,separate=false)=>run(async()=>{
     // Local slash commands never enter the goal, model routing or task history.
     if(!replace&&/^\/learn(?:\s|$)/i.test(text.trim()))return openLearning("learn",undefined,text.trim().slice(6).trim())
     if(canvas!=null&&!board)throw Error("原画布暂不可用，请重新选择。")
     const next={...draft,sent:text.trim(),goal:replace?draft.goal:"",ticket:undefined}
-    await sessions.record(id,next,route(next,canvas).note,replace,separate)
+    const refs=replace?[]:selection.refs
+    if(refs.length){
+      if(customChoice||draft.model==="chatgpt")throw Error("引用仅供本机会话使用，请取消联网模型后重试。")
+      const items=await api.excerpts({space:id,id:thread.id,action:"resolve",ranges:refs})
+      if(items.some(item=>!item))throw Error("引用已失效，请移除后重新选择。")
+      next.sent+="\n\n"+quoteBlock(items as Excerpt[])
+      if([...next.sent].length>500)throw Error("目标和引用合计超过 500 字，请缩短后重试。")
+    }
+    await sessions.record(id,next,route(next,canvas).note,replace,separate,refs)
+    if(refs.length)selection.sent()
     await dispatch(next)
   })
   const revisePlan=async(text:string)=>{
@@ -903,42 +964,52 @@ export function ProjectDesk({studio}:Props){
                 <div className="ct-hero"><h1>今天想完成什么？</h1></div>
                 {composer}
               </div>
-            </section>:<section className="turn-page">
+            </section>:<section className="turn-page" data-session={thread.id}>
               <header className="turn-header">
                 <span className="turn-header-project" title={"归属项目 · "+project.name}><Folder size={13}/><span className="ct-cut">{project.name}</span></span>
                 <span className="turn-header-title ct-cut">{(thread.turns[0]?.goal??draft.sent??"").replace(/\s+/g," ")}</span>
                 <span className="grow"/>
                 {thread.turns.length>1&&<span className="turn-header-count">{thread.turns.length} 轮对话</span>}
+                {selection.toolbar}
               </header>
               <div className="turn-scroll" ref={scroll}>
-                <History turns={thread.turns} tasks={tasks.filter(t=>t.space===id)} more={!!thread.before} older={()=>void run(sessions.older)}
+                <History session={thread.id} turns={thread.turns} tasks={tasks.filter(t=>t.space===id)} more={!!thread.before} older={()=>void run(sessions.older)}
                   detail={key=>void run(async()=>delivered(await api.detail({space:id,id:key})))}/>
-                {lastTask?<TaskGoal key={draftKey+lastTask.id} task={lastTask} disabled={!!last?.linked||busy||draft.invalidated}
-                  changed={taskChanged} fallback={(text,separate)=>send(text,true,separate)}/>:
-                  <GoalBubble key={draftKey} text={draft.sent} busy={busy} apply={last?.task||last?.restricted||draft.invalidated?undefined:text=>send(text,true)}/>}
-                <div className="chat-reply">
-                  <div className="row ct-sender"><Mark/><b>Centaurus</b></div>
-                  <div className="chat-reply-body">
-                    {last?.task?<TaskResultCard task={lastTask} onOpen={()=>void run(async()=>delivered(await api.detail({space:id,id:last.task!})))}/>:
-                      <p className="chat-reply-note">{last?.restricted?last.response:canvas==null&&action.intent&&!busy?"目标已保存，继续执行前会再次确认。":action.note}</p>}
-                    <div className="row">
-                      {!last?.task&&!last?.restricted&&!draft.invalidated&&action.customRemote&&
-                        <button className="outline" onClick={()=>openPersonal("custom")}>打开 {action.customRemote}</button>}
-                      {!last?.task&&!last?.restricted&&!draft.invalidated&&action.remote&&<>
-                        <button className="outline" onClick={()=>openPersonal("work")}>打开 ChatGPT</button>
-                        <button className="outline" onClick={()=>openPersonal("project")}>ChatGPT 规划</button>
-                      </>}
-                      {!last?.task&&!last?.restricted&&!draft.invalidated&&action.intent&&!busy&&<button className="outline" onClick={()=>run(()=>dispatch(draft))}>继续执行</button>}
-                      {!last?.task&&!last?.restricted&&!draft.invalidated&&action.knowledge&&!busy&&<button className="outline" onClick={files.length?()=>run(()=>dispatch(draft)):add}>
-                        {files.length?"前往资料库提炼":"添加提炼资料"}</button>}
-                      {draft.sources.length===2&&draft.sourceKind==="patch"&&<button onClick={()=>change({...draft,ticket:undefined,sources:[...draft.sources].reverse()})}><ArrowUpDown size={14}/>交换顺序</button>}
-                      {problem&&draft.model==="chatgpt"&&<button onClick={()=>configure("personal")}>连接或配置模型</button>}
+                <div data-position={last?.position} className="chat-current-turn">
+                  {lastTask?<TaskGoal key={draftKey+lastTask.id} task={lastTask} disabled={!!last?.linked||busy||draft.invalidated}
+                    changed={taskChanged} fallback={(text,separate)=>send(text,true,separate)}/>:
+                    <GoalBubble key={draftKey} text={draft.sent} busy={busy} apply={last?.task||last?.restricted||draft.invalidated?undefined:text=>send(text,true)}/>}
+                  <div className="chat-reply">
+                    <div className="row ct-sender"><Mark/><b>Centaurus</b></div>
+                    <div className="chat-reply-body">
+                      {last?.task?<TaskResultCard hasProgress={!!lastTask&&!last.restricted} task={lastTask} onOpen={()=>void run(async()=>delivered(await api.detail({space:id,id:last.task!})))}/>:
+                        <p className="chat-reply-note">{last?.restricted?last.response:canvas==null&&action.intent&&!busy?"目标已保存，继续执行前会再次确认。":action.note}</p>}
+                      <div className="row">
+                        {!last?.task&&!last?.restricted&&!draft.invalidated&&action.customRemote&&
+                          <button className="outline" onClick={()=>openPersonal("custom")}>打开 {action.customRemote}</button>}
+                        {!last?.task&&!last?.restricted&&!draft.invalidated&&action.remote&&<>
+                          <button className="outline" onClick={()=>openPersonal("work")}>打开 ChatGPT</button>
+                          <button className="outline" onClick={()=>openPersonal("project")}>ChatGPT 规划</button>
+                        </>}
+                        {!last?.task&&!last?.restricted&&!draft.invalidated&&action.intent&&!busy&&<button className="outline" onClick={()=>run(()=>dispatch(draft))}>继续执行</button>}
+                        {!last?.task&&!last?.restricted&&!draft.invalidated&&action.knowledge&&!busy&&<button className="outline" onClick={files.length?()=>run(()=>dispatch(draft)):()=>add()}>
+                          {files.length?"前往资料库提炼":"添加提炼资料"}</button>}
+                        {draft.sources.length===2&&draft.sourceKind==="patch"&&<button onClick={()=>change({...draft,ticket:undefined,sources:[...draft.sources].reverse()})}><ArrowUpDown size={14}/>交换顺序</button>}
+                        {problem&&draft.model==="chatgpt"&&<button onClick={()=>configure("personal")}>连接或配置模型</button>}
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
-              <div className="turn-dock">{composer}</div>
+              {proposal&&proposal.session===thread.id&&proposal.id===draft.ticket&&proposal.generation===thread.generation?
+                <ProposedExecution plan={proposal}/>:pinned?
+                <TaskExecution pinned key={draftKey+pinned.task.id+":"+pinned.turn.version} task={pinned.task} session={thread.id} turn={pinned.turn}/>:
+                lastTask&&last&&!last.restricted&&
+                <TaskExecution key={draftKey+lastTask.id+":"+last.version} task={lastTask} session={thread.id} turn={last}/>}
+              <div className="turn-dock">{selection.quotes}{composer}</div>
+              {selection.menu}
             </section>)}
+            {page==="home"&&draft.sent&&selection.sidebar}
             {page==="library"&&<ProjectOutcomes key={libraryTarget.visit} space={id} home={homeId} project={project.name}
               snapshot={snapshot} onSnapshot={setSnapshot} ensureStudio={loadBoard}
               activeBoard={libraryTarget.fromBoard??board?.id??projectBoards[0]?.id} target={libraryTarget}

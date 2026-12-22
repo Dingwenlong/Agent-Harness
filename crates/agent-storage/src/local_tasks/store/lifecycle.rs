@@ -58,7 +58,7 @@ pub(super) fn source(
         ),
     )
 }
-fn status(db: &Connection, owner: &str, space: &str, id: &str) -> Result<Value> {
+pub(super) fn status(db: &Connection, owner: &str, space: &str, id: &str) -> Result<Value> {
     home(db, owner)?;
     let raw: String = db
         .query_row(

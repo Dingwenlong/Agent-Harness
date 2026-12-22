@@ -36,7 +36,7 @@ export type SessionDraft={
 export type Conversation=SessionKey & {
   generation:number; draft:SessionDraft & {invalidated?:boolean}; turns:SessionTurn[]; before:number|null
 }
-export type SessionWrite=SessionKey & SessionDraft & {generation:number;message:SessionMessage|null}
+export type SessionWrite=SessionKey & SessionDraft & {generation:number;message:SessionMessage|null;quotes?:import("./conversation").Anchor[]}
 export type LocalInput = {
   session:string; generation:number
   space:string; action:LocalAction; goal:string; sources:ProjectSource[]
@@ -98,7 +98,7 @@ export type PersonalMemory = {
   items:{id:string;text:string}[]
 }
 export type PersonalMemoryInput = {action:"read"} | ({action:"save"} & PersonalMemory)
-export type ProjectAPI = OutcomeAPI & {
+export type ProjectAPI = OutcomeAPI & import("./conversation").ConversationAPI & {
   console:import("./agentConsole").ConsoleAPI
   personalMemory:(input:PersonalMemoryInput)=>Promise<PersonalMemory>
   learning:(request:{space:string;session:string;kind:"turn"|"memory"|"learn";input:object})=>Promise<any>

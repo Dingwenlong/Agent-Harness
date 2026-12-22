@@ -40,7 +40,7 @@ pub(super) fn first(page: &Value) -> Cursor {
     }
 }
 
-fn phase(row: &Value) -> (&'static str, &'static str) {
+pub(super) fn phase(row: &Value) -> (&'static str, &'static str) {
     let state = row["state"].as_str().unwrap_or("");
     if state == "needs_review" {
         return ("attention", "reconcile");
@@ -220,7 +220,7 @@ fn short_title_keeps_labels_but_never_includes_the_sensitive_tail() {
 }
 
 // No free-form unit names, failure messages, model payloads or evidence text.
-fn step_name(name: &str, plan: bool) -> &'static str {
+pub(super) fn step_name(name: &str, plan: bool) -> &'static str {
     match name {
         "diff" => "生成差异",
         "verify" if plan => "核验覆盖范围",
@@ -240,7 +240,7 @@ fn step_name(name: &str, plan: bool) -> &'static str {
     }
 }
 
-fn failure(reason: &Value) -> Option<&'static str> {
+pub(super) fn failure(reason: &Value) -> Option<&'static str> {
     Some(match reason.as_str()? {
         "ERR_CASE_FAILED" => "编译或行为用例未通过",
         "ERR_PROJECT_RULE" => "未满足项目规则",
@@ -256,7 +256,7 @@ fn failure(reason: &Value) -> Option<&'static str> {
 
 // The current execution owns the unit ordinals. A plan's model and local
 // operation may share a step number, so preserve both in their actual order.
-fn steps(db: &Connection, owner: &str, space: &str, row: &Value) -> Result<Vec<Value>> {
+pub(super) fn steps(db: &Connection, owner: &str, space: &str, row: &Value) -> Result<Vec<Value>> {
     let plan = row["planTask"] == 1;
     let sql = if plan {
         "SELECT j.step,j.tool_name,j.state,NULL,j.tool_version,j.result_hash IS NOT NULL

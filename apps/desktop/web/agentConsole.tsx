@@ -1,16 +1,12 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from "react"
 import {Activity,ArrowLeft,ArrowUpRight,CheckCircle2,ChevronLeft,ChevronRight,Circle,CircleAlert,Clock3,CodeXml,FileText,Folder,RefreshCw,Search,X} from "lucide-react"
 import type {ConsoleDetail,ConsoleError,ConsoleFilter,ConsolePage,ConsoleRow,ConsoleStep} from "../agentConsole"
+import {outcomes,stages,stateText} from "../agentConsole"
 import type {Project,TaskDetail} from "../projectTasks"
 import "./agentConsole.css"
 
 const api=window.harness.projects.console
 const groups={all:"全部",active:"进行中",attention:"需关注",acceptance:"待验收",ended:"已结束"}
-const stages={
-  receipt:"等待模型回执",running:"执行中",queued:"排队中",approval:"待授权",editing:"编辑中",paused:"计划已暂停",
-  reconcile:"待核对",blocked:"受阻",failed:"执行失败",invalidated:"引用失效",acceptance:"待验收",ended:"已结束",
-}
-const outcomes={accepted:"已通过",rejected:"未采用",cancelled:"已取消",pending:"未裁决",partial:"部分通过",inconclusive:"结论未定"}
 const messages:Record<ConsoleRow["stage"],string>={
   receipt:"模型请求已发出，等待原请求的回执。",running:"已记录执行开始，刷新可核对后续步骤。",queued:"任务已入队，尚未开始执行。",
   approval:"原授权已过期或需要重新确认。请在原任务核对授权范围。",editing:"目标正在编辑，下一步暂缓执行。",
@@ -25,9 +21,6 @@ const errors:Record<ConsoleError,string>={
 const initial:ConsoleFilter={group:"all",mode:"all",query:""}
 const stamp=(value:number)=>new Date(value).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false})
 const label=(row:ConsoleRow)=>row.withdrawn?"验收已撤回":row.stage==="ended"?outcomes[row.outcome]:stages[row.stage]
-const stateText=(state:string)=>({
-  queued:"待执行",running:"执行中",completed:"已完成",failed:"失败",blocked:"受阻",cancelled:"已取消",dispatched:"已发出",
-} as Record<string,string>)[state]??"待核对"
 const status=(row:ConsoleRow)=>row.failure??(row.invalidated?messages.invalidated:row.withdrawn?"已撤回验收，成果不可复用。":messages[row.stage])
 function Step({step}:{step:ConsoleStep}){
   const Icon=step.state==="completed"?CheckCircle2:step.state==="failed"?CircleAlert:step.state==="queued"?Circle:Clock3

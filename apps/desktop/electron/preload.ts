@@ -1,5 +1,33 @@
-import { contextBridge, ipcRenderer } from "electron"
+import { contextBridge, ipcRenderer, webUtils } from "electron"
 import type { Desktop } from "../shared"
+import type {FileOffer} from "../conversation"
+
+// Files and paths stay in the isolated world. Only a native gesture can
+// create an offer, and it can be redeemed once by the mounted composer.
+let receive:((offer:FileOffer)=>void)|undefined
+let pending:{token:string;paths:string[]}|undefined
+function capture(event:ClipboardEvent|DragEvent){
+  if(!event.isTrusted||!(event.target instanceof Element))return
+  const data=event instanceof ClipboardEvent?event.clipboardData:event.dataTransfer
+  if(!data?.files.length)return
+  const area=event.target.closest(".ct-composer.unified")?.querySelector("textarea")
+  if(event.type==="drop")event.preventDefault()
+  if(!receive||!area||area.disabled||area.readOnly||area.closest("[inert]")||
+     event.type==="paste"&&(document.activeElement!==area||event.target!==area))return
+  const paths=Array.from(data.files,file=>webUtils.getPathForFile(file))
+  if(!paths.some(Boolean))return
+  event.preventDefault()
+  event.stopPropagation()
+  const token=crypto.randomUUID()
+  pending={token,paths}
+  setTimeout(()=>{if(pending?.token===token)pending=undefined},15000)
+  receive({token,count:paths.length})
+}
+window.addEventListener("paste",capture,true)
+window.addEventListener("drop",capture,true)
+window.addEventListener("dragover",event=>{
+  if(event.dataTransfer?.types.includes("Files"))event.preventDefault()
+},true)
 const api: Desktop = {
   library: {
     list: scope => ipcRenderer.invoke("library-list", scope),
@@ -15,6 +43,24 @@ const api: Desktop = {
   },
   hasStudio: () => ipcRenderer.invoke("has-studio"),
   projects: {
+    onFiles:notify=>{
+      receive=notify
+      return ()=>{if(receive===notify){receive=undefined;pending=undefined}}
+    },
+    attachFiles:(token,scope)=>{
+      if(!pending||pending.token!==token)return Promise.reject(Error("请重新粘贴或拖入文件。"))
+      const {paths}=pending
+      pending=undefined
+      return ipcRenderer.invoke("project-attach",{paths,scope})
+    },
+    execution:target=>ipcRenderer.invoke("project-execution",target),
+    onPlan:notify=>{
+      const listener=(_:unknown,preview:import("../conversation").ExecutionPreview)=>notify(preview)
+      ipcRenderer.on("project-execution-plan",listener)
+      return ()=>{ipcRenderer.off("project-execution-plan",listener)}
+    },
+    excerpts:input=>ipcRenderer.invoke("project-excerpts",input),
+    marks:input=>ipcRenderer.invoke("project-marks",input),
     console:{
       available:()=>ipcRenderer.invoke("project-console-available"),
       snapshot:input=>ipcRenderer.invoke("project-console-snapshot",input),
