@@ -9,7 +9,7 @@ const api=window.harness
 export type ProjectHit=
   | {kind:"space";space:string}
   | {kind:"session";ref:TaskRef}
-  | {kind:"plan";id:string}
+  | {kind:"plan";id:string;space?:string}
   | {kind:"task";ref:TaskRef;file?:{name:string;source?:number}}
 export type ProjectNavigation={state?:ProjectState;open:(hit:ProjectHit)=>void}
 export type SearchHit=
@@ -49,7 +49,7 @@ function projectEntries(state:ProjectState,files:TaskFiles[]){
   for(const plan of state.plans){
     if(plan.delivered||plan.blocked||!names.has(plan.space))continue
     items.push({key:"plan/"+bucket(plan),kind:"plan",name:plan.title,location:names.get(plan.space)+"/"+plan.goal,
-      target:target({kind:"plan",id:plan.id})})
+      target:target({kind:"plan",id:plan.id,space:plan.space})})
   }
   for(const space of state.spaces)items.push({key:"space/"+space.id,kind:"space",name:space.name,location:"",
     target:target({kind:"space",space:space.id})})

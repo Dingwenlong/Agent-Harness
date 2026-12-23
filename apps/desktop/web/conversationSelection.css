@@ -7,7 +7,7 @@
 .excerpt-menu button,.mark-filters button{padding:7px 8px;gap:5px;color:var(--ink);font-size:13px;border-radius:8px}
 .excerpt-menu button:hover,.excerpt-card button:hover,.mark-filters button:hover{background:var(--hover)}
 .excerpt-menu kbd{font:11px var(--ui-font);color:var(--secondary)}
-.excerpt-tray{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;margin:0 0 8px}
+.excerpt-tray{display:flex;gap:6px;overflow-x:auto;margin:0 0 8px}
 .excerpt-card{flex:none;display:flex;align-items:center;justify-content:space-between;gap:7px;padding:4px 8px;border:1px solid var(--edge);border-left:3px solid var(--primary);border-radius:9px;background:var(--sheet);font-size:var(--read-label);max-width:min(340px,94%)}
 .excerpt-card .excerpt-body{display:grid;min-width:0;gap:2px;padding:3px;text-align:left}
 .excerpt-body small,.selection-panel small{font-size:var(--read-meta);color:var(--secondary)}

@@ -285,6 +285,8 @@ try{
     await item("归档对话").waitFor()
     await project.click()
     await commands.waitFor({state:"hidden"})
+    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
+    await page.waitForFunction(()=>document.hasFocus())
     await button("打开 ChatGPT").click()
     await app.evaluate(async({BrowserWindow})=>{
       const win=BrowserWindow.getAllWindows()[0]
@@ -295,6 +297,13 @@ try{
       }
       throw Error("saved model not shown on the embedded task surface")
     })
+    await page.locator("html[data-work-surface]").waitFor()
+    assert.equal(await page.locator(".shell").isVisible(),false)
+    assert.equal(await page.locator(".shell-bar").isVisible(),true)
+    assert(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].contentView.children[0].webContents.executeJavaScript(`(()=>{
+      const main=getComputedStyle(document.querySelector("main"))
+      return main.borderRadius==="8px"&&main.overflow==="clip"&&getComputedStyle(document.body).backgroundColor==="rgba(0, 0, 0, 0)"
+    })()`)))
     assert(!(await trace()).calls.some(c=>/send|connect|credential/.test(c.method)))
     const plain=async(mode,body)=>app.evaluate(async({BrowserWindow,app},[mode,body])=>{
       const owner=BrowserWindow.getAllWindows()[0]
@@ -342,6 +351,9 @@ try{
     assert.deepEqual(submissions.map(c=>c.params.text),["synthetic first","synthetic next","synthetic blocked"])
     assert(submissions.every(c=>Object.keys(c.params).sort().join(",")==="expected_config_revision,id,text"))
     assert(!JSON.stringify(after.calls).includes("测试草稿"))
+    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].contentView.children[0].webContents.executeJavaScript('document.querySelector("button.back").click()'))
+    await page.locator("html:not([data-work-surface]) .shell .turn-page").waitFor()
+    await page.locator(".turn-page .goal-body").filter({hasText:"仅保留在本机的测试草稿"}).waitFor()
   }
   assert.deepEqual(errors,[])
   console.log(packaged?"Packaged plan isolation passed":"Catalog, project conversations, archive, local drafts, embedded single-click sends and challenge rejection passed")

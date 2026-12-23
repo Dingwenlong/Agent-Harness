@@ -1,3 +1,4 @@
+@import "./scrollbars.css";
 *{box-sizing:border-box}
 :root{color-scheme:light;--paper:#ffffff;--soft:#f7f8fa;--ink:#191d27;--muted:#5e687a;--line:#dee2e9;--hover:#eef0f4;--accent-fill:#3066eb;--tint:#e6eeff;--primary:#245ad4}
 :root[data-theme="dark"]{color-scheme:dark;--paper:#16181d;--soft:#101216;--ink:#f2f4f9;--muted:#9ba4b6;--line:#2c303a;--hover:#252933;--accent-fill:#3970f0;--tint:#1d3257;--primary:#8eb4ff}

@@ -569,7 +569,6 @@ function Library({
 
   return <div className="ao-library">
     <div className="row ao-wrap ao-header">
-      <h1>资料库</h1>
       <select className="ao-project" aria-label="资料所属项目" value={space} disabled={locked}
         onChange={e => switchProject(e.target.value, tab)}>
         {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}

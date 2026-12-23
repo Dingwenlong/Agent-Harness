@@ -29,7 +29,6 @@
     14px/1.55 "Segoe UI",
     "Microsoft YaHei UI",
     sans-serif;
-  background: var(--paper);
 }
 body,
 h1,
@@ -294,9 +293,6 @@ header .saved {
   flex: 1;
   display: flex;
   min-height: 0;
-}
-.workspace:has(> .plugin-center, > .turn-page) {
-  background-color: var(--sheet);
 }
 .canvas-shell {
   position: relative;
@@ -660,7 +656,6 @@ select:focus {
   color: var(--primary);
 }
 :where(.workspace) > section {
-  background: var(--sheet);
   overflow: auto;
   flex: 1;
   padding: 30px 34px;
@@ -889,14 +884,6 @@ select:focus {
   border-radius: 10px;
   box-shadow: 0 4px 18px #1a264336;
   z-index: 10;
-}
-::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
-}
-::-webkit-scrollbar-thumb {
-  background: #ced7e6;
-  border-radius: 10px;
 }
 @media (max-width: 1200px) {
   nav {

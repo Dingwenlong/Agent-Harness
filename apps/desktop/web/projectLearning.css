@@ -33,8 +33,7 @@ button.learning-pop-skill:hover:enabled{background:var(--hover);border-color:var
 /* Dedicated management page ("记忆与技能") */
 .learning-page{max-width:860px;padding:34px 40px 56px;margin:auto}
 .learning-page-head{align-items:flex-start;gap:16px;margin-bottom:20px;flex-wrap:wrap}
-.learning-page-head h1{font-size:24px;max-width:none;margin:0}
-.learning-page-sub{margin:6px 0 0;color:var(--secondary);font-size:var(--read-label);line-height:1.6}
+.learning-page-sub{margin:0;color:var(--secondary);font-size:var(--read-label);line-height:1.6}
 .learning-scope-pill{flex:none;padding:4px 11px;border-radius:999px;background:var(--sheet);border:1px solid var(--stroke);color:var(--secondary);font-size:12px;margin-top:4px}
 @media(max-width:960px){.learning-page{padding:26px 22px 44px}}
 

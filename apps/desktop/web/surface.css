@@ -1,0 +1,93 @@
+@import "./scrollbars.css";
+/* The window and its embedded task view share one system backdrop. Only the
+   reading surface is tinted here. Controls and popovers keep opaque colors. */
+:root{
+  --surface-inset:clamp(8px,1vw,12px);
+  --bot-rail-width:44px;
+  --surface-radius:8px;
+  --surface-paper:color-mix(in srgb,var(--paper) 76%,#fff9ed);
+  --surface-fill:color-mix(in srgb,var(--surface-paper) 94%,transparent);
+  --surface-edge:rgb(42 48 63 / 9%);
+  --surface-light:rgb(255 255 255 / 75%);
+  --surface-shade:rgb(28 37 57 / 6%);
+}
+:root[data-theme=dark]{
+  --surface-paper:var(--paper);
+  --surface-edge:rgb(0 0 0 / 19%);
+  --surface-light:rgb(255 255 255 / 9%);
+  --surface-shade:rgb(0 0 0 / 16%);
+}
+.desktop .shell>main,.text-surface>main{
+  min-height:0;
+  margin:0 var(--bot-rail-width) var(--surface-inset) 0;
+  overflow:clip;
+  border-radius:var(--surface-radius);
+  background:var(--surface-fill);
+  box-shadow:inset 0 0 0 1px var(--surface-light),0 0 0 1px var(--surface-edge),0 3px 10px var(--surface-shade);
+}
+.text-surface{position:relative}
+.bot-rail{
+  --bot-blue:var(--primary,var(--accent));--bot-amber:light-dark(#b96a06,#ffb548);
+  --bot-bg:color-mix(in srgb,var(--sheet,var(--soft)) 90%,var(--ink) 10%);
+  position:absolute;top:15px;right:0;width:var(--bot-rail-width);z-index:12;
+  display:grid;grid-auto-rows:38px;gap:4px;place-items:center;
+  color:var(--secondary,color-mix(in srgb,var(--ink) 79%,var(--paper)));
+  user-select:none;font:13px/1.5 var(--ui-font,"Segoe UI","Microsoft YaHei UI",sans-serif);
+}
+.bot-slot{position:relative;display:grid;place-items:center}
+.bot-rail .bot-face{
+  position:relative;display:grid;place-items:center;height:34px;width:32px;color:inherit;
+  background:transparent;border:0;padding:0;border-radius:7px;
+}
+.bot-rail .bot-face:is(:hover,[aria-expanded=true],:focus-visible){background:var(--bot-bg)}
+.bot-rail svg{
+  width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;
+  stroke-linecap:round;stroke-linejoin:round;
+}
+.bot-signal{display:inline-block;flex:none;position:relative;width:6px;height:6px;border-radius:50%;font-style:normal}
+.bot-face .bot-signal{
+  position:absolute;top:calc(50% + 8px);left:calc(50% + 8px);translate:-50% -50%;
+  box-shadow:0 0 0 1.5px var(--sheet,var(--soft));pointer-events:none;
+}
+.bot-face:is(:hover,[aria-expanded=true],:focus-visible) .bot-signal{box-shadow:0 0 0 1.5px var(--bot-bg)}
+.bot-signal[data-state=idle]{display:none}
+.bot-signal[data-state=running]{background:var(--bot-blue)}
+.bot-signal[data-state=queued]{border:1.5px solid var(--bot-blue);width:7px;height:7px}
+.bot-signal[data-state=review]{background:var(--bot-amber);border-radius:1px;rotate:45deg}
+.bot-signal[data-state=paused]{height:7px;border-radius:0;border-inline:2px solid currentColor}
+.bot-signal[data-state=unknown]{width:7px;height:7px;border:1.5px solid currentColor}
+.bot-signal:is([data-state=blocked],[data-state=done]){width:10px;height:10px;background:light-dark(#c4383b,#ff8887)}
+.bot-signal[data-state=blocked]::after{content:"";position:absolute;inset:2px 4px;
+  background:linear-gradient(var(--paper) 60%,transparent 60% 78%,var(--paper) 78%)}
+.bot-signal[data-state=done]{background:var(--ok-ink,light-dark(#087854,#69dcad))}
+.bot-signal[data-state=done]::after{content:"";position:absolute;left:2px;top:2px;width:6px;height:4px;
+  box-sizing:border-box;border-left:1.5px solid var(--paper);border-bottom:1.5px solid var(--paper);rotate:-45deg}
+@keyframes bot-breathe{50%{opacity:.5}}
+@media(prefers-reduced-motion:no-preference){
+  .bot-face .bot-signal[data-state=running]{animation:bot-breathe 2.4s ease-in-out infinite}
+}
+.bot-pop{
+  position:absolute;top:0;right:calc(100% + 8px);width:236px;background:var(--paper);color:var(--ink);
+  border:1px solid var(--edge,var(--line));border-radius:10px;padding:12px 14px;
+  box-shadow:0 6px 22px rgb(10 16 32 / 14%);overflow-wrap:anywhere;white-space:normal;
+}
+.bot-pop[role=tooltip]{pointer-events:none}
+.bot-pop[role=dialog]{width:278px;max-height:calc(100dvh - 180px);overflow:auto;overscroll-behavior:contain}
+.bot-head,.bot-head span{display:flex;align-items:center;gap:6px}
+.bot-head{justify-content:space-between}
+.bot-head span,.bot-scope,.bot-note{font-size:12px;color:var(--secondary,var(--muted))}
+.bot-scope,.bot-note{margin-top:3px}
+.bot-item{margin-top:9px}
+.bot-item+.bot-item{border-top:1px solid var(--stroke,var(--line));padding-top:9px}
+.bot-rail :is(.bot-close,.bot-view){font:inherit;background:transparent;border:none;border-radius:5px;padding:3px 5px;margin:6px 0 0 -5px;color:var(--bot-blue)}
+.bot-rail :is(.bot-close,.bot-view):hover{background:var(--hover)}
+.bot-rail .bot-close{display:block;margin-left:auto;color:var(--muted)}
+@media (forced-colors:active){.bot-signal{forced-color-adjust:none}}
+@media(max-width:1100px){:root{--bot-rail-width:36px}}
+@media(max-width:720px){
+  :root{--bot-rail-width:var(--surface-inset)}
+  .bot-rail{display:none}
+}
+@media (prefers-reduced-transparency:reduce),(forced-colors:active){
+  :root{--surface-fill:var(--paper)}
+}

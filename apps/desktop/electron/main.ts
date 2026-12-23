@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, Tray } from "electron"
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, Tray } from "electron"
+import { release } from "node:os"
 import { basename, extname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { startDaemon } from "./daemon"
@@ -68,6 +69,10 @@ const caption = (dark: boolean) => ({
   symbolColor: dark ? "#f2f4f9" : "#191d27",
 })
 
+// DWM composites the blurred desktop behind the client area. Keep the native
+// window frame so resizing, snapping and the caption buttons remain available.
+const acrylic = process.platform === "win32" && Number(release().split(".")[2]) >= 22621
+
 async function open() {
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
@@ -83,10 +88,11 @@ async function open() {
     title: "Centaurus",
     ...(process.platform === "win32" && {
       titleBarStyle: "hidden",
-      titleBarOverlay: caption(false),
+      titleBarOverlay: caption(nativeTheme.shouldUseDarkColors),
+      ...(acrylic && {backgroundMaterial: "acrylic" as const}),
     }),
     icon: join(__dirname, "centaurus.ico"),
-    backgroundColor: "#f5f7fa",
+    backgroundColor: acrylic ? "#00000000" : "#f5f7fa",
     show: false,
     webPreferences: {
       preload: join(__dirname, "preload.cjs"),
@@ -132,8 +138,8 @@ async function open() {
   }
   if (process.platform === "win32") {
     handle("shell-caption-theme", async value => {
-      const {theme,size,colors}=value??{}
-      if ((theme!=="light"&&theme!=="dark")||!["compact","standard","large"].includes(size))
+      const {theme,size,colors,followSystem=false}=value??{}
+      if ((theme!=="light"&&theme!=="dark")||!["compact","standard","large"].includes(size)||typeof followSystem!=="boolean")
         throw Error("无效的外观")
       let clean:WorkAppearance["colors"]
       if (colors!==undefined) {
@@ -151,6 +157,9 @@ async function open() {
           throw Error("无效的外观")
       }
       appearance={theme,size,...(clean?{colors:clean}:{})}
+      const source=followSystem?"system":theme
+      if(nativeTheme.themeSource!==source)nativeTheme.themeSource=source
+      if(!acrylic)win.setBackgroundColor(clean?.paper??(theme==="dark"?"#16181d":"#f5f7fa"))
       win.setTitleBarOverlay(caption(theme === "dark"))
       syncWorkAppearance(appearance)
     })

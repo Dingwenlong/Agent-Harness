@@ -29,8 +29,8 @@ export function useAppearance() {
   },[])
   useLayoutEffect(()=>applyAppearance(prefs,systemDark),[prefs,systemDark])
   useLayoutEffect(()=>{
-    void window.harness.setCaptionTheme(mode,prefs.size,surface).catch(()=>{})
-  },[mode,prefs.size,surface.accent,surface.fill,surface.paper,surface.ink])
+    void window.harness.setCaptionTheme(mode,prefs.size,surface,prefs.mode==="system").catch(()=>{})
+  },[mode,prefs.mode,prefs.size,surface.accent,surface.fill,surface.paper,surface.ink])
 
   function update(value:Appearance){
     setPrefs(value)

@@ -25,7 +25,7 @@ async function clipboardFixture(){
   const input=new Element(),document={activeElement:input}
   const electron={contextBridge:{exposeInMainWorld:(_,value)=>{api=value.projects}},
     webUtils:{getPathForFile:file=>file.path},
-    ipcRenderer:{invoke:async(channel,input)=>invocations.push([channel,input])}}
+    ipcRenderer:{on:(event,handler)=>{handlers[event]=handler},invoke:async(channel,input)=>invocations.push([channel,input])}}
   runInNewContext(await readFile("dist/preload.cjs","utf8"),{require:()=>electron,document,
     window:{addEventListener:(event,handler)=>{handlers[event]=handler}},Element,ClipboardEvent,crypto,setTimeout:()=>{}})
   const off=api.onFiles(offer=>offers.push(offer))
@@ -395,6 +395,10 @@ try{
     await cleared()
   })
   await session(async({page,app,click,composer,select,list})=>{
+    await page.locator(".turn-page .goal-body").filter({hasText:"后续安排更正"}).waitFor()
+    assert.equal(await page.locator(".selection-panel,.excerpt-card").count(),0)
+    await click("新对话")
+    await page.getByLabel("任务目标",{exact:true}).waitFor()
     // Turn 3 is outside the last page of 20. The first commit after opening
     // this conversation cannot contain the marked passage.
     const source=await page.evaluate(async space=>{
@@ -464,6 +468,10 @@ try{
     assert.equal(await page.evaluate(()=>CSS.highlights.has("conversation-source")),false)
   })
   await session(async({page,click,composer,allow,drag,app})=>{
+    assert.equal(await composer.inputValue(),"等待后续核对")
+    assert.equal(await page.locator(".excerpt-card").count(),0)
+    await click("新对话")
+    await page.getByLabel("任务目标",{exact:true}).waitFor()
     await composer.fill("资料报告")
     await click("选择画布")
     await click("启用画布")

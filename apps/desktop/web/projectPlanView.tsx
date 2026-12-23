@@ -2,6 +2,8 @@ import React, {useEffect, useRef, useState} from "react"
 import {ArrowLeft, ArrowRight, ArrowUpDown, FileText, Paperclip, ShieldCheck, Sparkles, Square, X} from "lucide-react"
 import {GoalBubble} from "./conversation"
 import {ExecutionPanel} from "./execution"
+import {useBotActivity} from "./botRail"
+import type {Observation} from "./botStatus"
 import {parseProjectPlan} from "../projectPlan"
 import {localLabels, projectTools, type LoopProgress, type PlanRow, type ProjectSource, type TaskDetail, type ToolFact} from "../projectTasks"
 
@@ -77,6 +79,11 @@ function Running({plan,replace,settled,observe}:{plan:PlanRow;replace:(text:stri
     executing:state.tool?projectTools[state.tool]:"执行本机工具",
     pausing:"暂停中，等待本次请求回执",paused:editing?"已暂停，等待修改":"已暂停",saving:"正在保存待验收成果",stopping:"正在停止执行",
   }[state.stage]
+  useBotActivity(React.useMemo<Observation>(()=>({space,rows:[{
+    id,slot:1,title:localLabels[plan.action]+"计划",
+    status:error?"unknown":paused?"paused":state.stage==="authorizing"?"review":"running",
+    note:error?"进度待核对":message+" · 已完成 "+state.facts.length+" 步",
+  }]}),[space,id,plan.action,error,paused,state.stage,message,state.facts.length]))
   return <section className="ct-start"><article className="project-plan">
     <p className="row project-plan-origin"><Sparkles size={16}/>ChatGPT · 多步自主执行</p>
     <GoalBubble text={plan.goal} busy={!!plan.background||!canHold||paused}

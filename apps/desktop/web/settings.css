@@ -2,12 +2,11 @@ main.show-settings>.workspace,main.show-settings>.page-actions{display:none}
 .settings-page{flex:1;min-height:0;min-width:0;display:flex;background:var(--paper);color:var(--ink);font-size:var(--read-label)}
 .settings-shell{flex:1;min-height:0;min-width:0;display:flex}
 .settings-nav{width:206px;flex:none;display:flex;flex-direction:column;gap:4px;padding:clamp(22px,4vh,36px) 12px 16px;border-right:1px solid var(--stroke);background:var(--paper)}
-.settings-nav h1{font-size:20px;font-weight:650;margin:0 10px 14px;line-height:1.35}
 .settings-tabs{display:flex;flex-direction:column;gap:3px}
 .settings-page .settings-tabs button{width:100%;justify-content:flex-start;gap:9px;height:36px;padding:0 10px;border-radius:9px;color:var(--secondary);font-weight:400}
 .settings-page .settings-tabs button.active{background:var(--tint);color:var(--primary);font-weight:500}
-.settings-build{margin-top:auto;padding:10px 10px 0;font-size:11.5px;color:var(--muted);overflow-wrap:anywhere}
-.settings-main{flex:1;min-height:0;min-width:0;overflow:auto;scrollbar-width:thin;scrollbar-gutter:stable both-edges}
+.settings-build{margin-top:auto;padding:10px 10px 0;font-size:11.5px;color:var(--muted);white-space:normal;overflow-wrap:anywhere;text-wrap:balance}
+.settings-main{flex:1;min-height:0;min-width:0;overflow:auto;scrollbar-gutter:stable both-edges}
 .settings-content{max-width:740px;margin:0 auto;padding:clamp(22px,4vh,38px) 34px 48px}
 .settings-title,.settings-row,.settings-page button,.pref-choice,.pref-choice label,.settings-actions{display:flex;align-items:center}
 .settings-title{justify-content:space-between}
@@ -52,7 +51,6 @@ main.show-settings>.workspace,main.show-settings>.page-actions{display:none}
 @media(max-width:780px){
   .settings-shell{flex-direction:column}
   .settings-nav{width:auto;border-right:none;border-bottom:1px solid var(--stroke);padding:12px 18px 10px;flex-direction:row;align-items:center;flex-wrap:wrap;gap:8px}
-  .settings-nav h1{margin:0 8px 0 0;font-size:18px}
   .settings-tabs{flex-direction:row}
   .settings-page .settings-tabs button{width:auto;height:33px;padding:0 12px}
   .settings-build{display:none}

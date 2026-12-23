@@ -181,6 +181,7 @@ try{
     },invalid),false)
   }
   const first=await open("work")
+  assert.equal(await view(()=>getComputedStyle(document.querySelector(".text-surface>main")).borderRadius),"8px")
   assert.equal(await view(()=>document.querySelector("textarea").value),"")
   assert.equal(await app.evaluate(({app})=>{
     const {parent,host}=app.fixture
@@ -239,6 +240,12 @@ try{
   await focus()
   await sendPlain(app)
   await until(()=>view(()=>document.body.innerText.includes("采纳回答")),"completed candidate")
+  assert.equal(await view(()=>document.querySelector(".bot-slot:last-child .bot-face").getAttribute("aria-label")),"文本助手 · 等你确认")
+  await view(()=>document.querySelector(".bot-slot:last-child .bot-face").click())
+  await until(()=>view(()=>document.querySelector(".bot-pop")?.textContent.includes("待确认")),"receipt summary")
+  const summary=await view(()=>document.querySelector(".bot-pop").textContent)
+  assert(!summary.includes(goal)&&!summary.includes(answer))
+  await view(()=>document.querySelector(".bot-close").click())
   assert(await view(text=>document.body.innerText.includes(text)&&!document.querySelector(".result pre em"),answer))
   assert.deepEqual(await view(()=>[...document.querySelectorAll('[aria-label="本机验收结果"] li strong')].map(el=>el.textContent)),
     ["通过","通过","通过"])
@@ -254,6 +261,7 @@ try{
   assert.deepEqual(before.reviews,[])
   assert.deepEqual(before.saves,[])
   await click("采纳回答")
+  await until(()=>view(()=>document.querySelector(".bot-slot:last-child .bot-face").dataset.state==="done"),"reviewed text task")
   await click("保存到资料库")
   await until(()=>view(()=>[...document.querySelectorAll("button")].some(b=>b.textContent.includes("已保存到资料库")&&b.disabled)),"saved receipt")
   assert.deepEqual((await trace()).reviews,[{id,accept:true}])
@@ -357,6 +365,7 @@ try{
   await click("核对并开始")
   for(const step of [2,3]){
     await until(()=>view(n=>document.body.innerText.includes("等待确认第 "+n+" 次请求"),step),"team prompt "+step)
+    assert.equal(await view(()=>document.querySelector(".bot-face").getAttribute("aria-label")),"协作助手 · 等你确认")
     assert.equal((await view(n=>window.personalText.request("team_next",{id:"a".repeat(32),step:n}),step)).error,"ERR_INVALID_REQUEST")
     await app.evaluate(({app})=>app.fixture.advanceTeam())
   }

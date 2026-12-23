@@ -53,6 +53,11 @@ window.addEventListener("drop",capture,true)
 window.addEventListener("dragover",event=>{
   if(event.dataTransfer?.types.includes("Files"))event.preventDefault()
 },true)
+// The embedded text view shares the window backdrop, never the underlying
+// workspace contents. Keep the workspace mounted so its scroll and draft survive.
+ipcRenderer.on("work-surface-visible",(_event,visible)=>{
+  document.documentElement.toggleAttribute("data-work-surface",visible===true)
+})
 const api: Desktop = {
   library: {
     list: scope => ipcRenderer.invoke("library-list", scope),
@@ -146,8 +151,8 @@ const api: Desktop = {
     review: intent => ipcRenderer.invoke("project-review",intent),
     export: ref => ipcRenderer.invoke("project-export",ref),
   },
-  setCaptionTheme: async (theme,size,colors) => {
-    if (process.platform === "win32") await ipcRenderer.invoke("shell-caption-theme", {theme,size,colors})
+  setCaptionTheme: async (theme,size,colors,followSystem) => {
+    if (process.platform === "win32") await ipcRenderer.invoke("shell-caption-theme", {theme,size,colors,followSystem})
   },
   openWork: surface => ipcRenderer.invoke("personal-work-open",surface),
   configuredModels: () => ipcRenderer.invoke("personal-models"),

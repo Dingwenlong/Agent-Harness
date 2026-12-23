@@ -305,7 +305,7 @@ export type Desktop = {
   library: import("./library").LibraryAPI
   hasStudio: () => Promise<boolean>
   projects: import("./projectTasks").ProjectAPI
-  setCaptionTheme: (theme: WorkAppearance["theme"],size:WorkAppearance["size"],colors?:WorkAppearanceColors) => Promise<void>
+  setCaptionTheme: (theme: WorkAppearance["theme"],size:WorkAppearance["size"],colors?:WorkAppearanceColors,followSystem?:boolean) => Promise<void>
   openWork: (surface:WorkSurface)=>Promise<WorkExit>
   configuredModels: () => Promise<ConfiguredModels>
   loopStart:(request:LoopRequest)=>Promise<LoopView>

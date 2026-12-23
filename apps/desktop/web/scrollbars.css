@@ -1,0 +1,26 @@
+/* Leave high contrast mode to the system. The two native buttons reserve
+   equal space at the ends of the track without adding padding to the page. */
+@media (forced-colors:none){
+  :root{--scroll-thumb:#ced7e6;--scroll-button:clamp(12px,2vh,20px)}
+  :root[data-theme=dark]{--scroll-thumb:var(--edge,var(--line,#393e49))}
+  textarea,select{--scroll-button:10px}
+
+  ::-webkit-scrollbar{width:7px;height:7px}
+  ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+  ::-webkit-scrollbar-thumb{background:var(--scroll-thumb);border-radius:10px}
+  ::-webkit-scrollbar-button{display:none}
+  ::-webkit-scrollbar-button:vertical:start:decrement,
+  ::-webkit-scrollbar-button:vertical:end:increment{
+    display:block;
+    height:var(--scroll-button);
+    background-position:center;
+    background-size:7px 4px;
+    background-repeat:no-repeat;
+  }
+  ::-webkit-scrollbar-button:vertical:start:decrement{
+    background-image:conic-gradient(from 135deg at 50% 0,var(--scroll-thumb) 90deg,transparent 90deg);
+  }
+  ::-webkit-scrollbar-button:vertical:end:increment{
+    background-image:conic-gradient(from -45deg at 50% 100%,var(--scroll-thumb) 90deg,transparent 90deg);
+  }
+}

@@ -72,7 +72,7 @@ async function session(test) {
     assert.equal(await page.getByRole("banner").getByRole("button",{name:/^(收起|展开)侧栏$/}).count(),1)
     assert.equal(await page.locator(".frame-actions").count(), 0)
     assert.equal(await page.evaluate(() => "windowAction" in window.harness), false)
-    assert.equal(await page.locator(".shell-logo").evaluate(i=>i.complete&&i.naturalWidth>0),true)
+    assert.equal(await page.locator(".shell-logo img").evaluate(i=>i.complete&&i.naturalWidth>0),true)
     await test({app,page,click,button,state,resize,shot,park})
     assert.deepEqual(errors,[])
   } finally {
@@ -108,18 +108,167 @@ async function checkBrand(page) {
   }),true)
 }
 
+async function checkSurface(page) {
+  // Navigation buttons animate color changes. Compare the settled theme.
+  await page.waitForFunction(()=>!document.querySelector(".menu button:not(.active):not(:hover)")
+    .getAnimations().some(a=>a.transitionProperty==="color"&&a.playState==="running"))
+  const surface=await page.evaluate(()=>{
+    const clear="rgba(0, 0, 0, 0)"
+    const frame=document.querySelector(".desktop")
+    const main=frame.querySelector(".shell>main")
+    const style=getComputedStyle(main)
+    const box=main.getBoundingClientRect()
+    const rail=document.querySelector("[data-left-rail]")
+    const bots=frame.querySelector(".bot-rail")
+    const label=rail.querySelector(".menu button:not(.active):not(:hover)")
+    const logo=frame.querySelector(".shell-logo")
+    const light=document.documentElement.dataset.theme==="light"
+    const glyph=logo.querySelector("svg")
+    const icons=[...bots.querySelectorAll("svg")]
+    const reduced=matchMedia("(prefers-reduced-transparency: reduce), (forced-colors: active)").matches
+    const ctx=document.createElement("canvas").getContext("2d")
+    function sample(color) {
+      ctx.clearRect(0,0,1,1)
+      ctx.fillStyle=color
+      ctx.fillRect(0,0,1,1)
+      return [...ctx.getImageData(0,0,1,1).data]
+    }
+    return {
+      logo:logo.querySelector("img").getBoundingClientRect().width===(light?0:24)&&
+        glyph.getBoundingClientRect().width===(light?24:0)&&
+        getComputedStyle(glyph.querySelector("path")).fill===getComputedStyle(label).color&&
+        getComputedStyle(glyph.querySelector("path:last-child")).fill.includes("#shell-spark"),
+      clear:["html","body",".shell-bar",".shell"].every(s=>getComputedStyle(document.querySelector(s)).backgroundColor===clear),
+      frame:sample(getComputedStyle(frame).backgroundColor),paper:sample(style.backgroundColor),
+      corners:["TopLeft","TopRight","BottomLeft","BottomRight"].map(c=>parseFloat(style["border"+c+"Radius"])),
+      clipped:style.overflow==="clip",reduced,top:box.top,
+      right:innerWidth-box.right,bottom:innerHeight-box.bottom,left:box.left,
+      botWidth:innerWidth<=1100?36:44,
+      bots:bots.getBoundingClientRect().left===box.right&&bots.getAttribute("role")==="group"&&
+        bots.querySelectorAll("button.bot-face[aria-label]").length===3&&icons.length===3&&
+        icons.every(icon=>getComputedStyle(icon).stroke===getComputedStyle(label).color&&icon.getBoundingClientRect().width===17),
+      rail:frame.dataset.sidebar==="open"?rail.getBoundingClientRect().right:0,
+    }
+  })
+  assert(surface.clear&&surface.clipped)
+  assert(surface.logo,"Light title bar uses the navigation text color and a gradient star. Dark keeps the original logo.")
+  assert.deepEqual(surface.corners,[8,8,8,8])
+  assert.equal(surface.top,46)
+  assert(surface.bots&&surface.right===surface.botWidth)
+  assert(surface.bottom>=8&&surface.bottom<=12)
+  assert(Math.abs(surface.left-(surface.rail||surface.bottom))<1)
+  if(surface.reduced){
+    assert.equal(surface.frame[3],255)
+    assert.equal(surface.paper[3],255)
+  }else{
+    assert(surface.frame[3]>0&&surface.frame[3]<surface.paper[3])
+    assert(surface.paper[3]>225&&surface.paper[3]<255)
+  }
+  return surface
+}
+
+async function checkScrollButtons(page) {
+  if(await page.evaluate(()=>matchMedia("(forced-colors:active)").matches))return
+  const pane=page.locator(".settings-main")
+  const box=await pane.boundingBox()
+  const limit=await pane.evaluate(el=>{
+    el.scrollTop=0
+    return el.scrollHeight-el.clientHeight
+  })
+  assert(limit>40,"Large text in the compact window should overflow the settings page")
+  const x=box.x+box.width-3.5
+  const top=box.y+7,bottom=box.y+box.height-7
+  await page.mouse.click(x,bottom)
+  await page.waitForFunction(()=>document.querySelector(".settings-main").scrollTop>0)
+  await page.mouse.move(x,bottom)
+  await page.mouse.down()
+  try {
+    await page.waitForFunction(()=>{
+      const el=document.querySelector(".settings-main")
+      return el.scrollTop>=el.scrollHeight-el.clientHeight-1
+    })
+  } finally {await page.mouse.up()}
+  await page.mouse.click(x,top)
+  await page.waitForFunction(()=>{
+    const el=document.querySelector(".settings-main")
+    return el.scrollTop<el.scrollHeight-el.clientHeight-1
+  })
+  await page.mouse.down()
+  try {await page.waitForFunction(()=>document.querySelector(".settings-main").scrollTop===0)}
+  finally {await page.mouse.up()}
+}
+
+async function checkSearchBackdrop(finder) {
+  assert(await finder.evaluate(dialog=>{
+    const top=document.querySelector(".shell-bar").getBoundingClientRect().bottom
+    const shade=getComputedStyle(dialog,"::backdrop")
+    return top>0 && parseFloat(shade.top)===top && shade.bottom==="0px" &&
+      shade.backdropFilter.includes("blur(") && dialog.getBoundingClientRect().top>=top
+  }),"Search must blur only the workspace below the title bar")
+}
+
 try {
   await session(async ({app,page,click,button,state,resize,shot,park})=>{
     await resize(1440,900)
     const rail=page.getByRole("navigation",{name:"主菜单"})
-    const dragRail=async x=>{
-      const grip=await page.locator("[data-left-grip]").boundingBox()
-      await page.mouse.move(grip.x+grip.width/2,200)
+    const pageTitle=async name=>{
+      const title=page.getByRole("banner").getByRole("heading",{name,exact:true})
+      await title.waitFor()
+      assert(await title.evaluate(el=>{
+        const box=el.getBoundingClientRect()
+        const version=document.querySelector(".shell-beta").getBoundingClientRect()
+        return Math.abs(box.left-version.right-12)<1&&Math.abs(box.top+box.height/2-23)<1
+      }))
+      assert.equal(await page.locator("main").getByRole("heading",{name,exact:true}).count(),0)
+    }
+    await pageTitle("新对话")
+    await checkSurface(page)
+    const assistants=page.locator(".bot-face")
+    assert.deepEqual(await assistants.evaluateAll(nodes=>nodes.map(b=>b.dataset.state)),["idle","idle","idle"])
+    await assistants.first().hover()
+    await page.locator(".bot-pop[role=tooltip]").getByText("代码助手").waitFor()
+    await assistants.first().click()
+    await page.getByRole("dialog",{name:"代码助手工作详情"}).waitFor()
+    await page.keyboard.press("Escape")
+    await page.locator(".bot-pop").waitFor({state:"detached"})
+    await assistants.nth(1).press("Enter")
+    await page.getByRole("dialog",{name:"规划助手工作详情"}).waitFor()
+    await page.getByLabel("任务目标").click()
+    await page.locator(".bot-pop").waitFor({state:"detached"})
+    // Exercise the accessibility fallback without changing Windows settings.
+    const media=await page.context().newCDPSession(page)
+    try {
+      await media.send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-transparency",value:"reduce"}]})
+      assert((await checkSurface(page)).reduced)
+    } finally {
+      await media.send("Emulation.setEmulatedMedia",{features:[]})
+      await media.detach()
+    }
+    const handle=page.getByRole("separator",{name:"调整左侧栏宽度"})
+    const dragRail=async (x,cancel=false)=>{
+      const grip=await handle.boundingBox()
+      const canvas=await page.locator(".shell>main").boundingBox()
+      assert(grip.width>=12 && Math.abs(grip.height-canvas.height)<1)
+      assert.equal(grip.x+grip.width/2,canvas.x)
+      // Start near the edge of the hit area, well above the visible handle.
+      const offset=grip.width/2-2
+      await page.mouse.move(canvas.x+offset,200)
       await page.mouse.down()
-      await page.mouse.move(x,200,{steps:8})
+      await page.mouse.move(x+offset,200,{steps:8})
+      const hint=await handle.evaluate(el=>{
+        const bar=getComputedStyle(el,"::before")
+        return {height:parseFloat(bar.height),width:parseFloat(bar.width),top:parseFloat(bar.top),
+          radius:parseFloat(bar.borderRadius),text:getComputedStyle(el,"::after").content}
+      })
+      assert(hint.height>=28 && hint.height<=64 && hint.width<=5 && hint.radius>=hint.width/2)
+      assert(Math.abs(hint.top-grip.height/2)<1)
+      assert(hint.text.includes(x<=144?"松开隐藏侧栏":x+" 像素"),hint.text)
+      if(cancel) await page.keyboard.press("Escape")
       await page.mouse.up()
     }
     await dragRail(304)
+    assert.equal((await rail.boundingBox()).width,304)
+    await dragRail(230,true)
     assert.equal((await rail.boundingBox()).width,304)
     await checkBrand(page)
     const toggle=page.locator(".shell-toggle")
@@ -128,6 +277,7 @@ try {
     assert.equal(await toggle.locator(".rail-close").isVisible(),true)
     await click("收起侧栏")
     await rail.waitFor({state:"hidden"})
+    await pageTitle("新对话")
     await checkBrand(page)
     assert.deepEqual(await toggle.boundingBox(),position)
     assert.equal(await toggle.getAttribute("aria-expanded"),"false")
@@ -135,6 +285,7 @@ try {
     await page.keyboard.press("Control+k")
     const finder=page.getByRole("dialog",{name:"全局搜索"})
     await finder.waitFor()
+    await checkSearchBackdrop(finder)
     await page.keyboard.press("Escape")
     await finder.waitFor({state:"detached"})
     assert.equal(await rail.isVisible(),false)
@@ -143,6 +294,8 @@ try {
     assert.deepEqual(await toggle.boundingBox(),position)
     await dragRail(110)
     await rail.waitFor({state:"hidden"})
+    const closed=await page.locator("main").boundingBox()
+    await checkSurface(page)
     const peek=page.locator('.desktop[data-sidebar="peek"]')
     // Real mouse movements can interrupt the dwell in a headed Electron window.
     for(let attempt=0;attempt<3;attempt++){
@@ -154,7 +307,9 @@ try {
       }
     }
     const content=await page.locator("main").boundingBox()
-    assert.equal(content.x,0)
+    assert.deepEqual(content,closed)
+    assert(await rail.evaluate(el=>matchMedia("(prefers-reduced-transparency: reduce), (forced-colors: active)").matches||
+      getComputedStyle(el).backdropFilter.includes("blur(")))
     await page.mouse.move(620,190)
     await rail.waitFor({state:"hidden"})
     await click("展开侧栏")
@@ -176,12 +331,14 @@ try {
     await page.keyboard.press("Escape")
     await click("全局搜索")
     const search=page.getByRole("dialog",{name:"全局搜索"})
+    await checkSearchBackdrop(search)
     await search.getByText("画布",{exact:true}).first().waitFor()
     await search.getByText("资料",{exact:true}).first().waitFor()
     const initial=await state()
     await page.getByLabel("搜索目标").fill(initial.assets[0].name)
     await page.keyboard.press("Enter")
     await page.getByRole("tab", {name:"文件与成果",selected:true}).waitFor()
+    await pageTitle("资料库")
     await page.locator(".ao-current").waitFor()
     assert.equal(await page.locator(".ao-current h2").innerText(),initial.assets[0].name.replace(/\.[^.]+$/,""))
     await page.keyboard.press("Escape")
@@ -203,6 +360,7 @@ try {
           const bell = document.querySelector(".shell-inbox").getBoundingClientRect()
           return rect.right < innerWidth && bell.right <= rect.right && bell.bottom <= rect.bottom
         })
+        await checkSurface(page)
       }
     }
     await park()
@@ -215,10 +373,18 @@ try {
     assert.equal(await sizes.getByLabel("标准").isChecked(), true)
     const theme = sizes.getByLabel("主题", {exact:true})
     await click("浅色")
+    const light=await checkSurface(page)
+    if(!light.reduced)assert(light.paper[0]>=250&&light.paper[0]>light.paper[2])
+    await theme.selectOption("pine")
+    const pine=await checkSurface(page)
+    if(!pine.reduced)assert(pine.paper[1]>pine.paper[0])
     await theme.selectOption("xcode")
     await sizes.getByLabel("界面字体").selectOption("song")
     await sizes.getByLabel("强调色预设").selectOption("#8651CB")
     await click("深色")
+    const dark=await checkSurface(page)
+    if(!dark.reduced)assert(dark.paper[0]<50)
+    if(process.platform==="win32")assert.equal(await app.evaluate(({nativeTheme})=>nativeTheme.themeSource),"dark")
     assert.equal(await theme.inputValue(),"xcode")
     assert.ok(await sizes.locator(".appearance").evaluate(panel =>
       getComputedStyle(panel).backgroundColor === getComputedStyle(panel.closest(".settings-page")).backgroundColor
@@ -229,6 +395,7 @@ try {
     assert.equal(await sizes.getByLabel("界面字体").inputValue(),"song")
     await click("重置外观")
     assert.equal(await theme.inputValue(),"centaurus")
+    if(process.platform==="win32")assert.equal(await app.evaluate(({nativeTheme})=>nativeTheme.themeSource),"system")
     await click("浅色")
     for (const [name, body, code, meta] of [
       ["紧凑", "14px", "13px", "12px"], ["大号", "18px", "16px", "15px"], ["标准", "16px", "14px", "13px"],
@@ -242,11 +409,22 @@ try {
     await shot("desktop")
     await resize(960,660)
     await checkBrand(page)
+    await checkSurface(page)
     assert.equal(await page.locator(".ct-start").evaluate(el=>el.scrollWidth<=el.clientWidth),true)
     await click("设置")
+    await sizes.getByLabel("大号").check()
+    assert(await page.locator(".settings-build").evaluate(el=>el.scrollWidth<=el.clientWidth),
+      "Build information must stay inside the settings navigation")
+    await checkScrollButtons(page)
+    await sizes.getByLabel("标准").check()
     await click("深色")
     await page.keyboard.press("Escape")
-    assert.equal(await page.locator(".ct-start").evaluate(el=>getComputedStyle(el).backgroundColor===getComputedStyle(document.body).backgroundColor),true)
+    await page.keyboard.press("Control+k")
+    await finder.getByRole("button",{name:"搜索语法"}).click()
+    await checkSearchBackdrop(finder)
+    await page.keyboard.press("Escape")
+    await finder.waitFor({state:"detached"})
+    assert.equal(await page.locator(".ct-start").evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)")
     // Check the conversation surface in the active theme without sending a task.
     assert.ok(await page.locator(".workspace").evaluate(workspace=>{
       const panel=document.createElement("section")
@@ -260,6 +438,7 @@ try {
     await expandBoards()
     await page.locator("nav .ct-board").getByRole("button",{name:"潮汐发布会 · 示例",exact:true}).click()
     await page.getByText("已保存",{exact:true}).waitFor()
+    await pageTitle("无限画布")
     assert.equal(await page.locator("nav .menu .active").count(),0)
     assert.equal(await page.locator("nav .ct-board button.current").count(),1)
     assert.equal(await page.locator("nav .session-tree").isVisible(),true)
@@ -272,6 +451,7 @@ try {
     assert.equal(await tile.getAttribute("aria-pressed"),"true")
     await click("设置")
     await page.getByRole("region",{name:"设置"}).waitFor()
+    await pageTitle("设置")
     await page.evaluate(()=>document.activeElement?.blur())
     await page.keyboard.press("Delete")
     await page.keyboard.press("Escape")
@@ -366,12 +546,12 @@ try {
     await page.waitForFunction(el=>!el.isConnected,previous)
     await page.locator(".ct-composer textarea:enabled").waitFor()
     await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))))
-    const handle=page.getByRole("separator",{name:"调整左侧栏宽度"})
     await handle.press("Home")
     await click("展开侧栏")
     await click("任务记录")
     const taskRecords=page.locator(".unified-center")
     await taskRecords.waitFor()
+    await pageTitle("任务记录")
     assert.equal(await taskRecords.getByRole("button",{name:"云端模型记录"}).count(),0)
     await taskRecords.getByRole("button",{name:"更多筛选"}).click()
     assert.equal(await taskRecords.locator(".secondary-filters select").count(),2)
@@ -396,6 +576,7 @@ try {
     }
     await shot("jobs")
     await resize(1440,900)
+    await expandBoards()
     await handle.focus()
     await page.keyboard.press("Shift+ArrowRight")
     await click("收起侧栏")
@@ -406,6 +587,8 @@ try {
     await page.locator('.desktop[data-sidebar="closed"]').waitFor()
     await click("展开侧栏")
     assert.equal((await page.locator("[data-left-rail]").boundingBox()).width,284)
+    assert.equal(await button("项目 · 个人项目").getAttribute("aria-expanded"),"true")
+    await page.locator("nav .ct-board").getByText("潮汐发布会 · 示例",{exact:true}).waitFor()
     await page.locator("[data-left-grip]").dblclick()
     await page.keyboard.press("Control+,")
     await page.getByRole("region", {name:"设置"}).waitFor()
@@ -422,6 +605,19 @@ try {
     await click("任务记录")
     await page.locator(".unified-center").waitFor()
     assert.equal((await state()).mode_tasks.length,0)
+    await page.locator("nav .ct-board").getByRole("button",{name:"潮汐发布会 · 示例",exact:true}).click()
+    await page.locator("nav .ct-board button.current").waitFor()
+    await page.locator(".project-boards-head button[aria-expanded]").click()
+    await click("项目 · 个人项目")
+    await page.reload()
+    await page.getByText("已保存",{exact:true}).waitFor()
+    assert.equal(await button("项目 · 个人项目").getAttribute("aria-expanded"),"false")
+    await click("项目 · 个人项目")
+    const group=page.locator(".project-boards-head button[aria-expanded]")
+    assert.equal(await group.getAttribute("aria-expanded"),"false")
+    await group.click()
+    assert.equal(await page.locator("nav .ct-board button.current").innerText(),"潮汐发布会 · 示例")
+    assert.equal((await state()).boards.length,s.boards.length)
   })
   console.log("Centaurus home, session drafts across canvas changes, native denial, restart and theme passed")
 } finally {

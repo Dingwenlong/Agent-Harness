@@ -1,9 +1,13 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from "react"
+import {useOverlayTitle} from "./shell"
+import {labels} from "./centaurus"
 import {Activity,ArrowLeft,ArrowUpRight,CheckCircle2,ChevronLeft,ChevronRight,Circle,CircleAlert,Clock3,CodeXml,FileText,Folder,RefreshCw,Search,X} from "lucide-react"
 import type {ConsoleDetail,ConsoleError,ConsoleFilter,ConsolePage,ConsoleRow,ConsoleStep} from "../agentConsole"
 import {outcomes,stages,stateText} from "../agentConsole"
 import type {Project,TaskDetail} from "../projectTasks"
 import {DispatchButton} from "./dispatch"
+import {useBotActivity} from "./botRail"
+import {consoleWork} from "./botStatus"
 import "./agentConsole.css"
 
 const api=window.harness.projects.console
@@ -85,6 +89,7 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
   project:Project;projects:Project[];switchProject?:(space:string)=>Promise<boolean>;busy?:boolean
   open?:(task:TaskDetail)=>void;close?:()=>void
 }){
+  useOverlayTitle(close?labels.console:undefined)
   const [page,setPage]=useState<ConsolePage>()
   const [filter,setFilter]=useState<ConsoleFilter>(initial)
   const [query,setQuery]=useState("")
@@ -177,6 +182,10 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
       }else inspect({row:page.rows[index],detail:result.ok})
     }catch{if(request===seq.current)clear("unavailable")}
   }
+  useBotActivity(React.useMemo(()=>({
+    space:project.id,scope:project.name+" · 控制台当前页",unavailable:!page||offline||!!error,
+    rows:page?.rows.map((row,i)=>consoleWork(row,loading?undefined:()=>void read(i)))??[],
+  }),[project.id,project.name,page,offline,error,loading,position]))
   const received=React.useEffectEvent((snapshot:string,resetPage:boolean)=>{
     if(disconnected.current||page?.snapshot!==snapshot||pending==="switch")return
     if(resetPage){
@@ -228,18 +237,15 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
   return <section className="agent-console" aria-label="当前项目任务进度" data-selected={!!selected} aria-busy={loading}>
     <div className="ac-list">
       <div className="ac-head">
-        <div className="ac-tools">
-          {close&&<button className="outline" onClick={close}><ArrowLeft size={15}/>返回执行</button>}
-          <h1>Agent 控制台</h1><span className="grow"/>
-          <button className="outline" disabled={loading||offline} onClick={()=>void refresh()}><RefreshCw size={15}/>刷新</button>
-        </div>
         <div className="ac-tools ac-context">
+          {close&&<button className="outline" onClick={close}><ArrowLeft size={15}/>返回执行</button>}
           <Folder size={15}/>
           {switchProject?<select aria-label="控制台项目" value={project.id} disabled={blocked||busy}
             onChange={e=>void changeProject(e.target.value)}>
             {projects.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select>:project.name}
           <span className="grow"/>
           <span role="status">{pending==="switch"?"正在切换项目…":pending==="page"?"刷新中…":page&&((stream===page.snapshot?"实时更新 · ":"")+"上次核对 "+stamp(page.at))}{changed&&!loading?" · 记录已变化，已刷新首屏":""}</span>
+          <button className="outline" disabled={loading||offline} onClick={()=>void refresh()}><RefreshCw size={15}/>刷新</button>
         </div>
         <div className="ac-tabs" role="group" aria-label="进度分组">
           {(Object.keys(groups) as ConsoleFilter["group"][]).map(k=>

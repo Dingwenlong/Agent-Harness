@@ -71,7 +71,7 @@ export function PersonalSpace({onBusy,session}:Props){
     <div className="ps-body">
       <div className="ps-identity">
         <span className="ps-avatar"><UserRound size={27}/></span>
-        <div><h1>个人空间</h1><span className="ps-local"><LockKeyhole size={12}/>仅保存在这台电脑上</span></div>
+        <span className="ps-local"><LockKeyhole size={12}/>仅保存在这台电脑上</span>
       </div>
       {!editor&&failure}
       {!profile&&!error&&<p role="status">正在读取个人空间…</p>}

@@ -5,6 +5,8 @@ import {isProjectInput,parseProjectPlan,projectGoal,projectInput,type ProjectPla
 import type {WorkSurface} from "../shared"
 import {isReflection,reflectionTitle,reflectionInput,parseReflection,checkLabels} from "../reflection"
 import {CustomModels} from "./customModels"
+import {BotRail} from "./botRail"
+import {modelWork,type Work} from "./botStatus"
 import "./text.css"
 
 type Run={id:string,partial:string,stopping:boolean}
@@ -377,6 +379,16 @@ function TextWork(){
     }
     void sync("send",{id:crypto.randomUUID().replaceAll("-",""),text:outgoing,expected_config_revision:state.config})
   }
+  const activity=React.useMemo<Work[]>(()=>{
+    const item=run?items.find(i=>i.id===run.id):entry
+    const plan=project||!!item&&!item.team&&(isProjectInput(item.text)||!!planningGoal(item.text))
+    const slot=item?.team?0:plan?1:2
+    const name=item?.team?"双模型协作":plan?"任务规划":reflecting?"任务复盘":"文本任务"
+    if(run)return [{slot,id:run.id,title:name,status:"running",note:run.stopping?"正在停止":item?.team?
+      "协作中 · 已记录 "+item.team.steps.length+" 次请求":"正在生成回答"}]
+    if(state?.next)return [{slot:0,id:state.next.id,title:"双模型协作",status:"review",note:"等待确认第 "+state.next.step+" 次请求"}]
+    return item?[modelWork(item,slot,name,title(item))]:[]
+  },[run,entry,items,state?.next])
   function open(id?:string){
     if(run||busy||state?.next)return
     activeTeam.current=undefined
@@ -540,6 +552,9 @@ function TextWork(){
           </div>}</footer>:
         <div className="privacy">回答保存在本机个人库。每次独立发送，不自动续问或切换到付费 API。</div>}
     </main>
+    <BotRail names={["协作助手","规划助手","文本助手"]} scope="当前文本任务" rows={activity} unavailable={!state}/>
   </>
 }
-createRoot(document.getElementById("root")!).render(surface==="custom"?<CustomModels/>:<TextWork/>)
+createRoot(document.getElementById("root")!).render(<>
+  {surface==="custom"?<CustomModels/>:<TextWork/>}
+</>)

@@ -167,6 +167,7 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object,mode:Wor
     // The parent is only the native owner for dialogs. Sender identity is
     // pinned to the child WebContents, never the parent BrowserWindow.
     const view=new WebContentsView({webPreferences:isolated("text",mode,look)})
+    view.setBackgroundColor("#00000000")
     const wc=view.webContents
     return new Promise<boolean>(resolve=>{
       let attached=false,closed=false
@@ -181,7 +182,10 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object,mode:Wor
         if(current===surface)current=undefined
         parent.off("resize",layout)
         parent.off("closed",close)
-        if(attached&&!parent.isDestroyed())parent.contentView.removeChildView(view)
+        if(attached&&!parent.isDestroyed()){
+          parent.contentView.removeChildView(view)
+          if(!parent.webContents.isDestroyed())parent.webContents.send("work-surface-visible",false)
+        }
         if(!wc.isDestroyed())wc.close()
         if(!parent.isDestroyed()&&!parent.webContents.isDestroyed())parent.webContents.focus()
         resolve(attached)
@@ -196,6 +200,7 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object,mode:Wor
         layout()
         parent.contentView.addChildView(view)
         attached=true
+        parent.webContents.send("work-surface-visible",true)
         parent.on("resize",layout)
         wc.focus()
       }).catch(close)

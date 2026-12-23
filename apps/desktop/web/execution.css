@@ -4,7 +4,7 @@
 .turn-execution button:hover{color:var(--primary)}
 .turn-execution .exec-title{width:100%;padding:5px 10px;font-weight:600;color:var(--ink)}
 .exec-title span{font-size:var(--read-meta);color:var(--secondary);font-variant-numeric:tabular-nums}
-.exec-list,.exec-log{list-style:none;margin:0;padding:2px 12px 6px;max-height:14vh;overflow:auto;scrollbar-width:thin}
+.exec-list,.exec-log{list-style:none;margin:0;padding:2px 12px 6px;max-height:14vh;overflow:auto}
 .exec-list li{display:flex;align-items:center;gap:9px;padding:4px 0;color:var(--secondary)}
 .exec-list svg{flex:none}
 .exec-list li[data-state=completed] svg{color:var(--aqua)}

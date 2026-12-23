@@ -93,7 +93,7 @@
 .turn-dock{flex:none;padding-top:10px;border-top:1px solid var(--stroke);background:var(--paper)}
 .turn-page .composer-stage{animation:composer-dock .2s cubic-bezier(.22,1,.36,1)}
 @keyframes composer-dock{from{opacity:.85;transform:translateY(-24px)}to{opacity:1;transform:none}}
-.turn-scroll{overflow:auto;flex:1;min-height:0;padding:8px 4px 20px;scrollbar-width:thin}
+.turn-scroll{overflow:auto;flex:1;min-height:0;padding:8px 4px 20px}
 .turn-scroll p{line-height:1.75;color:var(--secondary);font-size:var(--read-body);white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 .chat-reply{margin:4px 0 18px}
 .chat-reply-body{padding-left:32px;display:flex;flex-direction:column;align-items:flex-start;gap:10px}

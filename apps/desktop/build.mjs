@@ -54,7 +54,8 @@ await build({
   entryPoints:["web/text.tsx"],bundle:true,minify:true,target:"chrome136",
   outfile:"dist/text.js",define:{ "process.env.NODE_ENV": '"production"' },
 })
-for(const file of ["text.html","review.html","review.css","index.html"])
+await build({entryPoints:["web/review.css"],bundle:true,minify:true,target:"chrome136",outfile:"dist/review.css"})
+for(const file of ["text.html","review.html","index.html"])
   await copyFile("web/"+file,"dist/"+file)
 await copyFile("web/centaurus.ico", "dist/centaurus.ico")
 

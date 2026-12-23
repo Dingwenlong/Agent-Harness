@@ -1,4 +1,6 @@
 import React,{useState,useEffect} from "react"
+import {BotRail} from "./botRail"
+import {modelWork,type Work} from "./botStatus"
 import {defaultTools,validModel,type ProviderProfile,type ProviderTask,type ToolOptions} from "../provider"
 
 const notices:Record<string,string>={
@@ -42,6 +44,7 @@ export function CustomModels(){
   const write=(next:string,provider=selected)=>setDrafts(prev=>({...prev,[provider]:next}))
   const [tools,setTools]=useState<ToolOptions>(defaultTools)
   const [tasks,setTasks]=useState<ProviderTask[]>([])
+  const [historyAvailable,setHistoryAvailable]=useState(false)
   const [opened,show]=useState("")
   const entry=tasks.find(t=>t.id===opened)
   const [busy,lock]=useState("")
@@ -62,12 +65,13 @@ export function CustomModels(){
     try{
       const {items}=await call("custom_history")
       setTasks(items)
+      setHistoryAvailable(true)
       if(id&&!items.some((t:ProviderTask)=>t.id===id)){
         show("")
         note("此任务已不在最近记录中。请核对本机记录，避免重复发送。")
       }else show(id)
     }catch{
-      setTasks([]);show("")
+      setHistoryAvailable(false);setTasks([]);show("")
       throw Error(notices.ERR_CUSTOM_HISTORY)
     }
   }
@@ -171,6 +175,9 @@ export function CustomModels(){
   }
   useEffect(()=>{void run("list")},[])
   const canSaveKey=!!current&&!busy&&(configured||listedModels.length>0||validModel(inputModel))
+  const activity=React.useMemo<Work[]>(()=>busy==="send"?
+    [{slot:2,id:"request",title:"自定义模型",status:"unknown",note:"正在核对请求，尚未收到回执"}]:
+    entry?[modelWork(entry,2,"自定义模型",status(entry))]:[],[busy,entry])
   return <>
     <nav className="custom-nav">
       <button className="back" disabled={!!busy} onClick={()=>run("back")}>返回设置</button>
@@ -291,5 +298,6 @@ export function CustomModels(){
         </div>
       </section></article>}
     </main>
+    <BotRail names={["协作助手","规划助手","文本助手"]} scope="当前模型任务" rows={activity} unavailable={!historyAvailable}/>
   </>
 }

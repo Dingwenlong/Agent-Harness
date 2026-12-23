@@ -110,7 +110,33 @@ export function useProjectSessions(fail:(s:string)=>void){
   return {thread,latest:()=>current.current,revision,refresh,change,start,open,older,archive,record,ticket,flush}
 }
 
+// Navigation hints are scoped to the local workspace. Never cache labels, drafts or file handles here.
+const railKey=(home:string)=>"centaurus.projectRail.v1."+home
+export type ProjectRailState={
+  expanded:Set<string>;boardsOpen:Record<string,boolean>;archived:boolean
+  space:string;session?:string;board?:number
+}
+export function readProjectRail(home:string,projects:Project[]):ProjectRailState{
+  const state:ProjectRailState={expanded:new Set(),boardsOpen:{},archived:false,space:home}
+  try{
+    const saved=JSON.parse(localStorage.getItem(railKey(home))??"null")
+    if(!saved||!Array.isArray(saved.expanded))return state
+    const expanded=new Set(saved.expanded)
+    for(const {id} of projects){
+      if(expanded.has(id))state.expanded.add(id)
+      if(typeof saved.boardsOpen?.[id]==="boolean")state.boardsOpen[id]=saved.boardsOpen[id]
+      if(id!==saved.space)continue
+      state.space=id
+      if(typeof saved.session==="string"&&/^[0-9a-f]{32}$/.test(saved.session))state.session=saved.session
+      else if(Number.isSafeInteger(saved.board)&&saved.board>0)state.board=saved.board
+    }
+    state.archived=saved.archived===true
+  }catch{ /* Storage can be unavailable or contain a partial preference. */ }
+  return state
+}
+
 type NavProps={
+  initial:ProjectRailState
   projects:Project[]; home:string; selected:string; session?:string; revision:SessionRevision
   boards:Board[]; board?:Board; rows:Row[]; view:Page; detail?:string; busy:boolean
   open:(row:SessionRow)=>void; create:(space:string)=>void; add:(name:string)=>Promise<boolean>
@@ -165,11 +191,11 @@ function SessionList({scope,archived,revision,projects,menu,setMenu,children}:{
   </div>
 }
 
-export function SessionRail({projects,home,selected,session,revision,boards,board,rows,view,detail,busy,open,create,add,configureProject,archive,switchBoard,createBoard,openRow,canDeleteBoard,deleteBoard}:NavProps){
-  const [expandedProjects,setExpandedProjects]=useState<Set<string>>(()=>new Set())
+export function SessionRail({initial,projects,home,selected,session,revision,boards,board,rows,view,detail,busy,open,create,add,configureProject,archive,switchBoard,createBoard,openRow,canDeleteBoard,deleteBoard}:NavProps){
+  const [expandedProjects,setExpandedProjects]=useState(initial.expanded)
   const filtered=projects.some(p=>expandedProjects.has(p.id))
-  const [archived,history]=useState(false)
-  const [boardsOpen,setBoardsOpen]=useState<Record<string,boolean>>({})
+  const [archived,history]=useState(initial.archived)
+  const [boardsOpen,setBoardsOpen]=useState(initial.boardsOpen)
   const [creating,setCreating]=useState(false)
   const [newName,setNewName]=useState("")
   const [savingProject,setSavingProject]=useState(false)
@@ -231,9 +257,23 @@ export function SessionRail({projects,home,selected,session,revision,boards,boar
   }
   const boardOwner=(b:Board)=>b.space??home
   const boardSpace=view==="board"&&board?boardOwner(board):undefined
-  useEffect(()=>{
-    if(boardSpace)setExpandedProjects(prev=>prev.has(boardSpace)?prev:new Set(prev).add(boardSpace))
-  },[boardSpace,board?.id])
+  const openBoard=boardSpace?board?.id:undefined
+  const location=useRef({space:initial.space,session:initial.session,board:initial.board})
+  useLayoutEffect(()=>{
+    if(busy)return
+    if(view!=="settings"){
+      // Entering a different board expands its project. Restoring one respects a manually collapsed branch.
+      const entered=boardSpace&&openBoard!==location.current.board
+      location.current={space:boardSpace??selected,session,board:openBoard}
+      if(entered&&!expandedProjects.has(boardSpace)){
+        setExpandedProjects(prev=>new Set(prev).add(boardSpace))
+        return
+      }
+    }
+    try{
+      localStorage.setItem(railKey(home),JSON.stringify({expanded:[...expandedProjects],boardsOpen,archived,...location.current}))
+    }catch{ /* Keep the rail usable even if preferences cannot be persisted. */ }
+  },[home,expandedProjects,boardsOpen,archived,selected,session,boardSpace,openBoard,busy,view])
   function toggleProject(space:string){
     if(!filtered||(expandedProjects.size===1&&expandedProjects.has(space)))history(false)
     setExpandedProjects(prev=>{

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-Xu+WxWfyfeSQY3fNRdq26ctBByIW7yBruh+QL2NWZa4='; connect-src 'none'; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-tUQmpIPq0IYCDiVk3q+Vitagk2m5b0o6HpBM2262GDE='; connect-src 'none'; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Agent 控制台 · Centaurus V0.2 离线原型</title>
 <style>
 *{box-sizing:border-box}
@@ -56,6 +56,41 @@ header .tag .ico{width:15px}
 .bell{position:relative}
 .bell i{position:absolute;width:7px;height:7px;background:var(--fill);border-radius:50%;top:5px;right:6px;box-shadow:0 0 0 2px var(--shell)}
 #layout{height:calc(100dvh - 48px);display:flex;position:relative}
+#layout:has(#panel[hidden]) main{margin-right:var(--bot-rail-width)}
+#layout #panel{padding-right:var(--bot-rail-width)}
+:root{--bot-rail-width:44px}
+.bot-rail{position:absolute;top:0;right:0;bottom:0;width:var(--bot-rail-width);padding-top:15px;
+  display:grid;grid-auto-rows:38px;gap:4px;place-items:center;align-content:start;
+  color:var(--secondary,color-mix(in srgb,var(--ink) 79%,var(--paper)));background:var(--shell);user-select:none}
+.bot-rail svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.bot-rail{z-index:8;--bot-blue:var(--primary,var(--blue,var(--accent,#245ad4)));--bot-surface:var(--sheet,var(--shell,var(--soft)))}
+.bot-slot{position:relative}
+.bot-rail .bot-face{padding:0;border:none;position:relative;width:32px;height:34px;display:grid;place-items:center;background:none;color:inherit;border-radius:7px}
+.bot-rail .bot-face:is(:hover,:focus-visible,[aria-expanded=true]){background:var(--hover)}
+.bot-signal{display:inline-block;position:relative;width:6px;height:6px;flex:none;background:var(--bot-blue);border-radius:50%}
+.bot-face .bot-signal{position:absolute;top:calc(50% + 8px);left:calc(50% + 8px);translate:-50% -50%;box-shadow:0 0 0 1.5px var(--bot-surface)}
+.bot-signal[data-state=review]{background:light-dark(#b96a06,#ffb548);border-radius:1px;rotate:45deg}
+.bot-signal[data-state=paused]{background:none;border-radius:0;border-inline:2px solid currentColor;height:7px}
+.bot-signal[data-state=unknown]{background:transparent;border:1.5px solid currentColor;width:7px;height:7px}
+.bot-signal[data-state=idle]{display:none}
+.bot-signal[data-state=blocked],.bot-signal[data-state=done]{background:light-dark(#c4383b,#ff8887);width:10px;height:10px}
+.bot-signal[data-state=blocked]::after{content:"";position:absolute;inset:2px 4px;background:linear-gradient(var(--paper) 60%,transparent 60% 78%,var(--paper) 78%)}
+.bot-signal[data-state=done]{background:light-dark(#087854,#69dcad)}
+.bot-signal[data-state=done]::after{content:"";position:absolute;left:2px;top:2px;width:6px;height:4px;box-sizing:border-box;border-left:1.5px solid var(--paper);border-bottom:1.5px solid var(--paper);rotate:-45deg}
+@keyframes bot-breathe{50%{opacity:.5}}
+@media(prefers-reduced-motion:no-preference){.bot-face .bot-signal[data-state=running]{animation:bot-breathe 2.4s ease-in-out infinite}}
+.bot-pop{position:absolute;right:calc(100% + 8px);top:0;width:236px;text-align:left;padding:12px 14px;border-radius:10px;
+  background:var(--paper);color:var(--ink);border:1px solid var(--edge,var(--line));box-shadow:0 6px 22px #10183021;font-size:13px;line-height:1.55;white-space:normal}
+.bot-pop[role=tooltip]{pointer-events:none}
+.bot-pop[role=dialog]{max-height:calc(100vh - 195px);overflow:auto;width:278px}
+.bot-head,.bot-head span{display:flex;align-items:center;gap:6px}
+.bot-head{justify-content:space-between}
+.bot-pop small,.bot-head span{white-space:normal;color:var(--dim,var(--sub,var(--muted)));font-size:12px}
+.bot-pop small{display:block}
+.bot-item{margin-top:10px;overflow-wrap:anywhere}
+.bot-pop button{display:block;border:none;font:inherit;color:var(--bot-blue);padding:3px 0;margin:4px 0 0;background:none}
+@media(max-width:1100px){:root{--bot-rail-width:36px}}
+@media(max-width:720px){:root{--bot-rail-width:0px}.bot-rail{display:none}}
 nav{position:relative;width:var(--side);flex:none;background:var(--shell);padding:18px 12px 10px;border-right:1px solid var(--rule);display:flex;flex-direction:column;gap:4px;overflow:auto;scrollbar-width:thin}
 nav button{width:100%;height:39px;justify-content:start;gap:11px;padding:0 11px;color:var(--dim);flex:none;text-align:left}
 nav .ico{width:18px;height:18px}
@@ -274,6 +309,11 @@ main{container-type:inline-size}
   <div id="shade" data-do="hide"></div>
   <div class="grip" id="rightGrip" role="separator" aria-label="调整详情宽度" aria-orientation="vertical" tabindex="0"></div>
   <aside id="panel" aria-label="任务详情"></aside>
+  <div class="bot-rail" role="group" aria-label="助手工作状态">
+    <svg viewBox="0 0 24 24"><path d="M12 7V3H9M7 7h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3ZM2 12v3m20-3v3M9 12v2m6-2v2"/></svg>
+    <svg viewBox="0 0 24 24"><path d="M3 13v-1a9 9 0 0 1 18 0v4a5 5 0 0 1-5 5h-4M5 11H3a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h2zm14 0h2a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-2zM9 11v3m6-3v3"/></svg>
+    <svg viewBox="0 0 24 24"><path d="M3 13V5l5 3a14 14 0 0 1 8 0l5-3v8a7 7 0 0 1-7 7h-4a7 7 0 0 1-7-7ZM7 13l2-1 1 1m4 0 1-1 2 1M11 16h2"/></svg>
+  </div>
 </div>
 <dialog id="dialog" aria-labelledby="dtitle"></dialog>
 <div id="toast" role="status" hidden></div>
@@ -460,7 +500,96 @@ function graph(t){
   return btn('role:'+k,'<span class="node">'+icon(k)+(z.passed?'<span class="tick">'+icon('check')+'</span>':'')+'</span><span class="stop-label">'+roles[k]+'</span><small>'+z.phase+'</small>','stop '+c)
  }).join('')+'</div><div class="pathfoot row"><span class="muted">T-0'+t.id+' · '+t.rule+'</span>'+btn('section:cost','模型与用量','link','pulse')+'</div></div>'
 }
+// Read only the current sample. No activity is inferred from the avatar alone.
+function mountStatusRail(names){
+  const host=document.querySelector(".bot-rail")
+  const labels={idle:"空闲",review:"等你确认",running:"运行中",paused:"已暂停",blocked:"受阻",unknown:"待核对",done:"已完成"}
+  const order=["review","blocked","unknown","running","paused","done","idle"]
+  let pinned=-1,shown=-1,work=[],context=""
+  const make=(tag,cls,text)=>{
+    const el=document.createElement(tag)
+    el.className=cls
+    if(text)el.textContent=text
+    return el
+  }
+  function display(index){
+    shown=index
+    host.querySelector(".bot-pop")?.remove()
+    buttons.forEach((b,i)=>b.setAttribute("aria-expanded",String(i===pinned)))
+    if(index<0)return
+    const rows=work[index],pinnedHere=index===pinned
+    const state=buttons[index].dataset.state
+    const box=make("div","bot-pop"),head=make("div","bot-head"),status=make("span","",labels[state])
+    box.setAttribute("role",pinnedHere?"dialog":"tooltip")
+    box.setAttribute("aria-label",names[index]+(pinnedHere?"工作详情":"进度"))
+    status.prepend(buttons[index].querySelector("i").cloneNode())
+    head.append(make("b","",names[index]),status)
+    box.append(head)
+    if(pinnedHere)box.append(make("small","",context+" · 工作详情"))
+    if(!rows.length)box.append(make("div","bot-item","当前范围暂无进行中的任务"))
+    for(const row of rows.slice(0,pinnedHere?rows.length:1)){
+      box.append(make("div","bot-item",row.title),make("small","",row.note))
+      if(pinnedHere&&row.view){
+        const link=make("button","",row.link||"查看任务详情")
+        link.type="button"
+        link.onclick=()=>{close();row.view()}
+        box.append(link)
+      }
+    }
+    if(!pinnedHere&&rows.length>1)box.append(make("small","","另有 "+(rows.length-1)+" 项"))
+    if(pinnedHere){
+      const dismiss=make("button","","关闭")
+      dismiss.type="button"
+      dismiss.onclick=()=>{buttons[index].focus();close()}
+      box.append(dismiss)
+    }
+    buttons[index].parentElement.append(box)
+  }
+  function close(){pinned=-1;display(-1)}
+  const buttons=[...host.querySelectorAll("svg")].map((svg,i)=>{
+    const slot=make("div","bot-slot"),button=make("button","bot-face"),signal=make("i","bot-signal")
+    svg.setAttribute("aria-hidden","true")
+    signal.setAttribute("aria-hidden","true")
+    button.type="button"
+    button.setAttribute("aria-haspopup","dialog")
+    button.append(svg,signal)
+    slot.append(button);host.append(slot)
+    button.onpointerenter=e=>{if(pinned<0&&e.pointerType!=="touch")display(i)}
+    button.onfocus=()=>{if(pinned<0&&button.matches(":focus-visible"))display(i)}
+    button.onblur=slot.onpointerleave=()=>{if(pinned<0&&shown===i)display(-1)}
+    button.onclick=()=>{pinned=pinned===i?-1:i;display(pinned)}
+    return button
+  })
+  for(const event of ["pointerdown","focusin"])document.addEventListener(event,e=>{if(!host.contains(e.target))close()},true)
+  document.addEventListener("keydown",e=>{
+    if(e.key==="Escape"&&shown>=0){e.stopPropagation();buttons[pinned]?.focus();close()}
+  },true)
+  window.addEventListener("blur",close)
+  matchMedia("(max-width:720px)").addEventListener("change",close)
+  return (scope,rows)=>{
+    if(context!==scope)close()
+    context=scope
+    work=names.map((_,i)=>rows.filter(r=>r.slot===i).sort((a,b)=>order.indexOf(a.state)-order.indexOf(b.state)))
+    buttons.forEach((button,i)=>{
+      const state=work[i][0]?.state||"idle"
+      button.dataset.state=button.querySelector("i").dataset.state=state
+      button.setAttribute("aria-label",names[i]+" · "+labels[state])
+    })
+    display(shown)
+  }
+}
+const updateBots=mountStatusRail(["代码助手","规划助手","文档助手"])
+function paintBots(){
+ if(!online)return updateBots("已断开",[0,1,2].map(slot=>({slot,state:"unknown",title:"本机服务已断开",note:"请重新同步"})))
+ const rows=tasks.filter(inList).filter(t=>!["no","stop"].includes(t.s)&&(t.s!=="ok"||t.flash>performance.now()))
+ updateBots(projects[scope]+" · 当前列表",rows.map(t=>({
+   slot:t.loop?1:t.mode==="Coding"?0:2,
+   state:({gate:"review",human:"review",check:"review",hold:"paused",denied:"blocked",budget:"blocked",ok:"done"})[t.s]??"running",
+   title:t.title,note:names[t.s]+" · "+t.log[0][2],view:()=>pick(t.id)
+ })))
+}
 function paintMain(){
+ paintBots()
  const visible=tasks.filter(matches),rows=visible.filter(inList)
  const t=current()
  const counts=['全部','运行中','待处理','已结束'].map((x,i)=>btn('filter:'+i,x+'<span class="count">'+(i?visible.filter(t=>bucket(t)===i).length:visible.length)+'</span>','','','aria-pressed="'+(filter===i)+'"')).join('')
@@ -646,6 +775,7 @@ function ask(action,arg){
 const rules={allow:['gate','verify','已允许本轮本机验证','只消费一次验证许可。'],deny:['gate','denied','已拒绝本次申请','没有执行验证，未变更验收结论。'],found:['check','verify','已核对原始回执','EX-034 已确认生成一份本机报告，未重复派发。'],retry:['budget','plan','已确认原套餐请求','本例模拟一次请求，预留 1,500 Token。'],pause:['work','hold','已暂停后续派发','检查点与已用预算保留。'],resume:['hold','work','恢复派发资格','已重新核对权限和预算。'],stop:['hold','stop','已停止任务','没有待核对的动作。'],accept:['human','ok','你已通过验收','已确认当前版本的主观条件。'],reject:['human','no','你未通过验收','保留本版交付与已验证的客观证据。']}
 screenText.plan=['正在生成计划','原套餐单次许可已使用。结果只在本机检查结构，不会自动执行。','step','模拟返回计划','chief']
 function record(t,s,pos,who,what,detail){
+ if(s==="ok"){t.flash=performance.now()+3000;setTimeout(paintBots,3005)}
  t.s=s;t.pos=pos;t.rev++
  const m=25+sequence++
  t.log.unshift([String(10+Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0'),who,what,detail])

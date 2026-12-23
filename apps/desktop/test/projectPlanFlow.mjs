@@ -232,7 +232,7 @@ async function session(scenario,test){
     const trace=()=>app.evaluate(({app})=>app.trace)
     const list=()=>page.evaluate(()=>window.harness.projects.list())
     const home=page.getByLabel("任务目标",{exact:true})
-    await home.waitFor()
+    await page.locator(".ct-composer textarea:enabled").waitFor()
     await test({app,page,home,click,allow,trace,list})
     assert.deepEqual(errors,[])
     for(const call of (await trace()).metadata)assert.deepEqual(call.p,{})
@@ -582,6 +582,7 @@ try{
     await page.locator(".project-loop-current").filter({hasText:"暂停中"}).waitFor()
     await app.evaluate(({app})=>{app.scenario.holdAt=2})
     await page.locator(".project-loop-current").filter({hasText:"已暂停"}).waitFor()
+    await page.getByRole("button",{name:"规划助手 · 已暂停"}).waitFor()
     assert.equal((await trace()).feedback.length,1)
     await click("查看 Agent 控制台")
     const row=page.locator(".ac-row").filter({hasText:gated.goal})
@@ -738,6 +739,8 @@ try{
   const scoped={...checklist,goal:"请帮忙为另一个项目制定产品测试清单。"}
   await session(scoped,async ctx=>{
     const {click,page,allow,list}=ctx
+    await page.locator(".turn-page .goal-body").filter({hasText:"修改后只统计资料数量"}).waitFor()
+    assert.deepEqual((await ctx.trace()).sent,[])
     await click("添加项目")
     await page.getByLabel("项目名称",{exact:true}).fill("独立规划")
     await click("创建项目")
@@ -754,6 +757,7 @@ try{
     assert(sessions.entries.some(s=>!s.first&&s.id===source.session))
   })
   await session(report,async ctx=>{
+    await ctx.click("新对话 · 个人项目")
     await ctx.click("项目设置 · 个人项目")
     const rules=ctx.page.locator(".project-rules")
     await rules.locator("label").filter({hasText:"本项目禁止联网调用"}).click()

@@ -31,8 +31,7 @@
 .project-error{padding:10px 20px;overflow-wrap:anywhere;font-size:var(--read-label)}
 .project-error{color:var(--danger,#be4141)}
 .project-tasks{max-width:928px;padding:38px 40px;margin:auto}
-.project-tasks h1{font-size:24px}
-.project-tasks .filters{margin:16px 0 18px}
+.project-tasks .filters{margin:0 0 18px}
 .project-shell .project-row:hover,.ct-sheet .project-row:hover{background:var(--sheet)}
 .project-row .ct-glyph,.project-row time,.project-row .ct-status{flex:none}
 .project-row small{flex-shrink:0}

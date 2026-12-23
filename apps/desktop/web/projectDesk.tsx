@@ -2,9 +2,11 @@ import React, {useEffect,useRef,useState} from "react"
 import {ArrowLeft,Check,ChevronDown,ChevronRight,ClipboardCheck,CodeXml,Download,FileText,Folder,Sparkles,ArrowUpDown,PanelRight,Clock3} from "lucide-react"
 import {localLabels,taskStatus,type ProjectState,type TaskDetail,type TaskRow,type LocalAction,type Executor} from "../projectTasks"
 import type {Board,ConfiguredModels,CustomProviderId,InboxState,Snapshot,WorkSurface} from "../shared"
-import {DesktopFrame,RailSplitter} from "./shell"
+import {DesktopFrame,RailSplitter,useOpenWork} from "./shell"
+import {ProjectBots} from "./projectBots"
+import type {Preview} from "./botStatus"
 import {WorkspaceSearch,type ProjectNavigation,type ProjectHit,type SearchHit} from "./workspaceEntries"
-import {Mark,Sheet,Rail,Line,taskRows,type Page,type Row} from "./centaurus"
+import {labels,Mark,Sheet,Rail,Line,taskRows,type Page,type Row} from "./centaurus"
 import {Composer,GoalBubble,fresh,inferGoal,type CustomSelection,type RequestDraft} from "./conversation"
 import {clean} from "./board"
 import {visibleKnowledge} from "../library"
@@ -20,15 +22,15 @@ import {useAppearance} from "./appearancePanel"
 import {PlanEvidence,ProjectPlanView} from "./projectPlanView"
 import {AgentConsole} from "./agentConsole"
 import {ProposedExecution,TaskExecution} from "./execution"
-import {quoteBlock,type Execution,type ExecutionPreview,type Excerpt,type FileOffer,type ImportedFiles} from "../conversation"
+import {quoteBlock,type Execution,type Excerpt,type FileOffer,type ImportedFiles} from "../conversation"
 import {useConversationSelection} from "./conversationSelection"
-import {History,SessionRail,TaskResultCard,useProjectSessions} from "./projectSessions"
+import {History,readProjectRail,SessionRail,TaskResultCard,useProjectSessions,type ProjectRailState} from "./projectSessions"
 import {Attempts,TaskActions,TaskGoal} from "./taskLifecycle"
 import {useListPage} from "./ListPage"
 import {MarkdownView} from "./markdown"
 import "./projectDesk.css"
 
-export type StudioEntry={page:Page;create?:boolean;board?:number;detail?:string;indexGoal?:string;briefAsset?:number;atomId?:number;space?:string}
+export type StudioEntry={page:Page;create?:boolean;board?:number;detail?:string;indexGoal?:string;briefAsset?:number;atomId?:number;space?:string;initialSnapshot?:Snapshot}
 export type StudioShellState={
   ready:boolean;view:Page;board?:Board;boards:Board[];rows:Row[];detail?:string
   inbox:InboxState[];busy:boolean;modalOpen:boolean;settings:boolean;pending:number;candidates:number
@@ -166,16 +168,18 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
 
 export function ProjectDesk({studio}:Props){
   const appearance=useAppearance()
+  const openWork=useOpenWork()
   const [entry,setEntry]=useState<StudioEntry>()
   const [studioShell,setStudioShell]=useState<StudioShellState>()
   const studioBridge=useRef<StudioBridge>(null)
   const [data,setData]=useState<ProjectState>()
+  const [initialRail,setInitialRail]=useState<ProjectRailState>()
   const [snapshot,setSnapshot]=useState<Snapshot>()
   const [active,choose]=useState("")
   const [canvas,selectCanvas]=useState<number>()
   const [page,navigate]=useState<"home"|"tasks"|"console"|"detail"|"plan"|"library"|"learning"|"profile">("home")
   const [canObserve,setCanObserve]=useState(false)
-  const [proposal,setProposal]=useState<ExecutionPreview>()
+  const [proposal,setProposal]=useState<Preview>()
   useEffect(()=>{
     let live=true
     void api.console?.available().then(allowed=>{if(live)setCanObserve(allowed)}).catch(()=>{})
@@ -326,7 +330,7 @@ export function ProjectDesk({studio}:Props){
     return state
   }
   async function existing(){
-    if(await desktop.hasStudio())await loadBoard()
+    if(await desktop.hasStudio())return loadBoard()
   }
   // Poll only while this view has a live local task. Reads never dispatch.
   // Do not let an old response replace a newer revision or a different task.
@@ -392,7 +396,26 @@ export function ProjectDesk({studio}:Props){
     }
   })
   const find=()=>show("find")
-  useEffect(()=>{void run(async()=>{await refresh();await existing()})},[])
+  useEffect(()=>{void run(async()=>{
+    const state=await api.list()
+    const rail=readProjectRail(state.home,state.spaces)
+    const {space,session,board}=rail
+    // Resolve the saved selection through the same scoped reads as a click, before mounting the composer.
+    if(session){
+      try{await sessions.open({space,id:session})}
+      catch{await sessions.start(space)} // The session may have been archived or become inaccessible.
+    }else if(space!==state.home)await sessions.start(space)
+    if(board!==undefined){
+      const snapshot=await existing().catch(()=>{fail("画布暂不可用。");return undefined})
+      if(snapshot?.boards.some(b=>b.id===board&&(b.space??state.home)===space)){
+        enter({page:"board",board,space,initialSnapshot:snapshot})
+      }
+    }
+    choose(space)
+    setInitialRail(rail)
+    setData(state)
+    if(board===undefined)await existing()
+  })},[])
   useEffect(()=>{
     if(!settings&&!entry&&page==="home"&&id)void refreshModels()
   },[settings,entry,page,id,thread.id])
@@ -426,10 +449,10 @@ export function ProjectDesk({studio}:Props){
     focusSource(source)
     choose(task.space);selectCanvas(undefined);inspect(task);go("detail")
   }
-  async function resume(key:string){
+  async function resume(key:string,space?:string){
     const state=await api.list()
     setData(state)
-    const plan=state.plans.find(p=>p.id===key)
+    const plan=state.plans.find(p=>p.id===key&&(space===undefined||p.space===space))
     if(!plan)throw Error("计划不可用，请在任务中心核对记录。")
     if(plan.delivered){delivered(await api.detail({space:plan.space,id:plan.id}));return}
     const selected=sessions.latest()
@@ -458,7 +481,7 @@ export function ProjectDesk({studio}:Props){
     await ensureSessionBound()
     setPersonal(true)
     try{
-      const result=await desktop.openWork(surface)
+      const result=await openWork(surface)
       if(surface==="custom"&&result.status!=="closed")fail("请在 Windows 个人 Beta 版中打开自定义模型。")
       else if(result.status==="setup")fail("需要先在设置中连接 ChatGPT 并确认套餐模型。草稿已保留。")
       else if(result.status!=="closed")fail("无法打开 ChatGPT 任务，请回到当前窗口后重试。")
@@ -618,7 +641,7 @@ export function ProjectDesk({studio}:Props){
     sessions.ticket(ticket)
     const unsubscribe=api.onPlan(plan=>{
       if(plan.space===space&&plan.session===active.id&&plan.generation===active.generation&&plan.id===ticket)
-        setProposal(plan)
+        setProposal({...plan,action:intent})
     })
     try{
       const task=await api.run(ticket,{space,session:active.id,generation:active.generation,goal:text,action:intent,
@@ -776,7 +799,7 @@ export function ProjectDesk({studio}:Props){
     close()
     if(hit.kind==="session"){void resumeSession(hit.ref.space,hit.ref.id);return}
     if(hit.kind==="space"){void run(async()=>{await prepareStudioExit();await switchTo(hit.space)});return}
-    if(hit.kind==="plan"){void run(async()=>{await prepareStudioExit();await resume(hit.id)});return}
+    if(hit.kind==="plan"){void run(async()=>{await prepareStudioExit();await resume(hit.id,hit.space)});return}
     void run(async()=>{
       await prepareStudioExit()
       const task=await api.detail(hit.ref)
@@ -801,7 +824,7 @@ export function ProjectDesk({studio}:Props){
   const pending=projectPending+(entry&&studioShell?.ready?studioShell.pending:rows.filter(t=>t.pending).length)
   const spaces=data?.spaces??[]
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
-  const pageTitle=settings?"设置":page==="console"?"Agent 控制台":page==="profile"?"个人空间":page==="library"?"资料库":page==="learning"?"会话记忆与技能":page==="home"?(draft.sent?"任务对话":"新对话"):page==="tasks"?"任务记录":page==="plan"?"已保存的计划":"任务详情"
+  const pageTitle=settings?labels.settings:page==="home"&&draft.sent?"任务对话":page==="plan"?"已保存的计划":labels[page]
   const action=route(draft,canvas)
   const guidance=canvas==null&&action.intent?"目标已保存，继续执行前会再次确认。":action.note
   const composer=draft.invalidated?<div className="ct-ref-warning" role="alert">
@@ -915,19 +938,20 @@ export function ProjectDesk({studio}:Props){
   const railView:Page=entry?(studioShell?.view??entry.page):(settings?"settings":page==="profile"||page==="library"||page==="learning"||page==="console"?page:page==="home"?(draft.sent?"detail":"home"):"tasks")
   const railCandidates=studioReady?studioShell!.candidates:((snapshot?.atoms.filter(a=>a.state==="candidate"&&snapshot.boards.some(b=>b.id===a.board&&(b.space??data?.home)===id)).length??0)+availableKnowledge.filter(a=>a.state==="candidate"&&a.fresh).length)
   return <DesktopFrame
+    title={entry?labels[railView]:pageTitle}
     inbox={studioReady?studioShell!.inbox:[]}
     find={()=>{if(entry){if(studioReady)studioBridge.current?.openSearch()}else find()}}
     openFolder={()=>{if(entry){if(studioReady)studioBridge.current?.openInbox()}else enter({page:"inbox",board:canvas})}}
     blocked={frameBlocked}>
     <div className="shell project-shell" inert={personal}>
       <nav id="left-navigation" data-left-rail="" inert={frameBlocked} aria-label="主菜单">
-        <Rail sessions={data&&<SessionRail projects={data.spaces} home={homeId} selected={id} revision={sessions.revision}
+        <Rail sessions={data&&initialRail&&<SessionRail initial={initialRail} projects={data.spaces} home={homeId} selected={id} revision={sessions.revision}
           boards={studioReady?studioShell!.boards:boards}
           board={studioReady?studioShell!.board:board}
           rows={studioReady?studioShell!.rows:rows}
           view={railView} detail={studioReady?studioShell!.detail:undefined}
           busy={entry?(!studioReady||studioShell!.busy||busy):busy}
-          session={!entry&&!settings&&page==="home"?thread.id:undefined}
+          session={!entry&&!settings&&page==="home"&&thread.generation&&thread.space===id?thread.id:undefined}
           create={space=>void run(async()=>{await prepareStudioExit();await switchTo(space)})}
           add={create} configureProject={setRulesProjectId} open={row=>void resumeSession(row.space,row.id)}
           archive={(row,archived)=>void run(async()=>{
@@ -968,6 +992,8 @@ export function ProjectDesk({studio}:Props){
           create={()=>{if(entry){if(studioReady)studioBridge.current?.createBoard()}else enter({page:"board",create:true,space:id})}}/>
       </nav>
       <RailSplitter/>
+      <ProjectBots space={id} data={data} preview={proposal} blocked={modal||!!entry&&!!studioShell?.modalOpen}
+        open={frameBlocked?undefined:openProject}>
       {entry?<React.Fragment key={id}>
         {studio({space:id,...entry},leave,appearance,{state:data,open:openProject},setStudioShell,studioBridge,ensureSessionBound,canvasAllowed,busy)}
       </React.Fragment>:
@@ -1054,7 +1080,6 @@ export function ProjectDesk({studio}:Props){
               }}
               open={task=>{delivered(task);void refresh().catch(()=>fail("任务记录暂时无法更新。"))}}/>}
             {page==="tasks"&&<section className="ct-start"><div className="project-tasks unified-center">
-              <h1>任务记录</h1>
               <div className="filters">
                 <div className="filter-pills" role="group" aria-label="任务状态筛选">
                   {statusChoices.map(f=><button className={filter===f?"active":""} key={f} onClick={()=>filterBy(f)}>{f}</button>)}
@@ -1100,6 +1125,7 @@ export function ProjectDesk({studio}:Props){
               reuse={reuse} revise={reviseProject} back={()=>go("tasks")}/>}
           </div>}
       </main>}
+      </ProjectBots>
     </div>
     {notice&&<div className="toast" role="status">{notice}</div>}
     {entry&&!sheet&&problem&&<div className="toast" role="alert">{problem}</div>}

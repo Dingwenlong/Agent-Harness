@@ -4,6 +4,8 @@ import type {Execution,ExecutionPreview} from "../conversation"
 import type {SessionTurn,TaskRow} from "../projectTasks"
 import {outcomes,stages,stateText} from "../agentConsole"
 import {DispatchButton} from "./dispatch"
+import {useBotActivity} from "./botRail"
+import {taskWork} from "./botStatus"
 import "./execution.css"
 
 type Item={name:string;state:string;note?:string}
@@ -62,6 +64,9 @@ export function TaskExecution({task,session,turn,history=false,pinned=false,onSt
   const confirming=useRef(false)
   useEffect(()=>{onStage?.(view?.stage)},[view?.stage,onStage])
   const {id,space,revision}=task
+  useBotActivity(React.useMemo(()=>history||!opened?undefined:{
+    space,rows:[taskWork(task,view&&view.revision>=revision?view:undefined,failed)]
+  },[history,opened,space,task,view,revision,failed]))
   const position=turn?.position,version=turn?.version
   useEffect(()=>{
     if(!opened)return

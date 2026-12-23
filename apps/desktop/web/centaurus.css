@@ -51,8 +51,7 @@
   --red:#ff9c9c;
   --float:0 12px 35px #0003;
 }
-body,.shell {background:var(--paper)}
-.shell nav{gap:0;background:var(--sheet);overflow:auto;scrollbar-width:thin}
+.shell nav{gap:0;overflow:auto}
 .shell .nav-label button{margin-left:auto;color:var(--muted)}
 .shell .menu{gap:4px}
 .shell .menu button{padding:0 12px;height:39px;gap:8px}
@@ -63,14 +62,14 @@ body,.shell {background:var(--paper)}
 .shell .menu em {min-width:19px;padding:0 4px;border-radius:6px;text-align:center;color:var(--primary);background:var(--tint);font:600 11px/19px var(--ui-font)}
 .shell .menu .active em{background:var(--paper)}
 .shell .nav-label{padding:6px 3px 0 12px;height:44px;margin:20px 0 3px;flex:none}
-.shell .boards{gap:0;min-height:110px;flex:1;scrollbar-width:thin}
+.shell .boards{gap:0;min-height:110px;flex:1}
 .shell .boards button{width:100%;height:35px;padding:0 12px;font-weight:400}
 .ct-branch{border-left:1px solid var(--edge);padding-left:6px;margin:2px 0 10px 13px}
 .shell .ct-branch button{height:33px;font-weight:400;padding:0 9px}
 .shell .ct-branch button.here{background:var(--tint);color:var(--primary)}
 .shell nav footer{padding:19px 9px 19px 12px;justify-content:space-between}
 .shell main>header{min-height:58px;height:58px;gap:9px;font-size:13px;padding:0 24px}
-.ct-start{flex:1;overflow:auto;min-width:0;padding:0;background:var(--paper);color:var(--ink)}
+.ct-start{flex:1;overflow:auto;min-width:0;padding:0;color:var(--ink)}
 .ct-home{max-width:796px;padding:clamp(38px,calc(22vh - 91px),176px) 28px 46px;margin:auto}
 .ct-hero{display:flex;flex-direction:column;align-items:center;gap:16px;margin:0 0 30px}
 .centaurus-mark{height:28px;width:28px;display:block}
@@ -167,9 +166,8 @@ body,.shell {background:var(--paper)}
 :root[data-theme="dark"] :is(.ct-sender,.ct-note,.ct-proof,.ct-sheet) :is(b,small,p){color:var(--secondary)}
 :root[data-theme="dark"] {
   --aqua:#68d8bb;
-  background:var(--paper);
 }
-:root[data-theme="dark"] :is(.canvas-shell,.canvas,.workspace>section:not(.ct-start),.k-chooser,
+:root[data-theme="dark"] :is(.k-chooser,
   .k-editor .k-text,.mode-switch [role="group"],.tool-filter [role="group"],.code-method,.ai-inputs span,
   .index-source,.code-source,.k-card blockquote,.k-editor blockquote,.ai-details .ai-line span,.pick div){
   background-color:var(--sheet);color:var(--secondary)
@@ -197,7 +195,6 @@ body,.shell {background:var(--paper)}
 :root[data-theme="dark"] :is(.ai-round .bad,.mode-remove){color:var(--danger-ink)}
 :root[data-theme="dark"] :is(.index-launch,.index-launch small,.ai-progress .now){color:var(--primary)}
 :root[data-theme="dark"] :is(.primary,.ai-launch,.ai-launch:hover:not(:disabled),.ai-launch small){background:var(--accent);color:white}
-:root[data-theme="dark"] ::-webkit-scrollbar-thumb{background:var(--edge)}
 
 /* Reading preferences change content typography without scaling canvas coordinates. */
 :root{--read-body:16px;--read-label:14px;--read-meta:13px;--read-input:16px}
@@ -215,7 +212,7 @@ body,.shell {background:var(--paper)}
 .ct-thread .ai-progress div{color:var(--secondary)}
 .ct-thread .ai-progress .now{color:var(--primary)}
 
-:root[data-palette] :is(.canvas-shell,.workspace>.apps,.workspace>.k-page){background-color:var(--sheet)}
+:root[data-theme="dark"] .canvas{background-image:radial-gradient(circle,color-mix(in srgb,var(--ink) 14%,transparent) 1.15px,transparent 1.25px)}
 :root[data-palette] :where(.outline,.field,.modal,.viewer,.job,.chief,.canvas-tools,.tile,.app-card,.k-card,.plugin-browser,.extension-card,.apps article){background-color:var(--paper);border-color:var(--edge);color:var(--ink)}
 :root[data-palette] .outline:hover{background-color:var(--hover)}
 :root[data-palette] :is(button.primary,.ai-launch){background-color:var(--accent);color:white}

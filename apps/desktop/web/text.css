@@ -1,3 +1,4 @@
+@import "./surface.css";
 *{box-sizing:border-box}
 :root{color-scheme:light dark;--paper:light-dark(#ffffff,#16181d);--ink:light-dark(#191d27,#f2f4f9);--muted:light-dark(#5e687a,#9ba4b6);--soft:light-dark(#f7f8fa,#101216);--line:light-dark(#dee2e9,#2c303a);--hover:light-dark(#eef0f4,#252933);--accent:light-dark(#245ad4,#8eb4ff);--accent-fill:light-dark(#3066eb,#3970f0);--alert:light-dark(#94471d,#ffc098);--tint:light-dark(#e6eeff,#1d3257);--ok-bg:light-dark(#e7f6f2,#173c33);--ok-ink:light-dark(#0f7661,#68d8bb);}
 :root[data-theme="dark"]{color-scheme:dark}
@@ -6,7 +7,7 @@
 :root[data-synced="1"][data-theme="dark"]{--soft:color-mix(in srgb,var(--paper) 82%,#000000);--line:color-mix(in srgb,var(--paper) 82%,var(--ink));--hover:color-mix(in srgb,var(--paper) 90%,var(--ink));--tint:color-mix(in srgb,var(--paper) 84%,var(--accent));--alert:color-mix(in srgb,#ffb38a 75%,var(--ink))}
 :root[data-reading="compact"]{--reading:14px}
 :root[data-reading="large"]{--reading:18px}
-body{margin:0;color:var(--ink);background:var(--paper);font:14px/1.65 "Segoe UI","Microsoft YaHei UI",sans-serif}
+body{margin:0;color:var(--ink);font:14px/1.65 "Segoe UI","Microsoft YaHei UI",sans-serif}
 #root{display:grid;grid-template-columns:clamp(190px,22%,240px) minmax(0,1fr);height:100vh}
 button,textarea{color:inherit;font:inherit;border:none;background:none}
 button{cursor:pointer;padding:8px 14px;border-radius:9px;transition:background-color .14s}
@@ -18,7 +19,7 @@ button.primary:hover:enabled{filter:brightness(.93)}
 p,small,.usage,.privacy{color:var(--muted)}
 small,.usage,.privacy{display:block;font-size:12px}
 nav,main{min-height:0;display:flex;flex-direction:column}
-nav{padding:22px 14px 16px;background:var(--soft);border-right:1px solid var(--line);min-width:0}
+nav{padding:22px 14px 16px;min-width:0}
 nav .back{align-self:flex-start;font-weight:600;margin:-6px 0 14px;padding-inline:10px}
 nav .back::before{content:"";display:inline-block;width:6px;height:6px;border:solid currentColor;border-width:0 0 1.5px 1.5px;transform:translateY(-1px) rotate(45deg);margin-right:8px}
 nav .new{background:var(--paper);border:1px solid var(--line);font-weight:600;margin-bottom:25px}
@@ -122,6 +123,7 @@ main>footer button{background:var(--soft);white-space:nowrap}
 }
 @media(max-width:500px){
   #root{display:flex;flex-direction:column}
+  #root.text-surface>main{margin-left:var(--surface-inset)}
   nav{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;flex:none;padding:8px 12px;border:0;border-bottom:1px solid var(--line)}
   nav .back,nav .new{margin:0;padding-block:5px}
   nav section{display:flex;gap:4px;grid-column:1/-1;margin:0;max-height:66px}

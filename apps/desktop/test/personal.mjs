@@ -20,7 +20,8 @@ try{
   const button=name=>page.getByRole("button",{name,exact:true})
   await button("设置").click()
   await button("深色").click()
-  await button("管理 ChatGPT").waitFor()
+  await page.getByRole("tab",{name:"模型与授权"}).click()
+  await button("Token Plan 授权").waitFor()
   assert.equal(await page.evaluate(()=>typeof window.personalText),"undefined")
   assert.equal(await page.evaluate(()=>typeof window.harness.openText),"undefined")
   for (const action of ["text.send","text.review","text.status","plan.callback","https://invalid.example","approve",{url:"bad"}]){
@@ -33,16 +34,21 @@ try{
   }
   const view=await page.evaluate(()=>window.harness.personal("status"))
   assert.equal(view.notice,"ERR_ISOLATED_PROFILE")
-  await button("管理 ChatGPT").click()
+  await button("Token Plan 授权").click()
   const pane=page.getByRole("dialog",{name:"ChatGPT 账号与模型"})
   await pane.getByText(/自定义数据目录/).waitFor()
-  assert.ok(await pane.locator("section").evaluate(card =>
-    getComputedStyle(card).backgroundColor === getComputedStyle(document.getElementById("left-navigation")).backgroundColor
-  ))
+  // A sensitive account panel keeps an opaque sheet over the translucent rail.
+  assert.ok(await pane.locator("section").evaluate(card=>{
+    const style=getComputedStyle(card)
+    const ctx=document.createElement("canvas").getContext("2d")
+    ctx.fillStyle=style.backgroundColor
+    return ctx.fillStyle===style.getPropertyValue("--sheet").trim().toLowerCase()&&
+      getComputedStyle(document.getElementById("left-navigation")).backgroundColor==="rgba(0, 0, 0, 0)"
+  }))
   assert.equal(await pane.getByRole("button",{name:"Continue with ChatGPT"}).count(),0)
   await button("关闭 ChatGPT 账号与模型").click()
   assert.equal(await pane.count(),0)
-  await button("返回").click()
+  await page.keyboard.press("Escape")
   const goal=page.getByLabel("任务目标")
   await goal.fill("本机草稿不可外发")
   for(const value of [null,"window","send",{mode:"work",text:"must not pass"},{surface:"history",id:"x"},
@@ -57,7 +63,19 @@ try{
   }
   await foreground()
   await button("选择模型").click()
-  await button("ChatGPT").click()
+  await page.getByText("暂未配置可用模型",{exact:true}).waitFor()
+  assert.equal(await page.locator(".model-list .model-row").count(),0)
+  await button("选择模型").click()
+  // An isolated profile cannot select a live model. Reopen a draft saved
+  // with the ChatGPT choice to verify that both entry points still deny it.
+  await button("打开会话 · 本机草稿不可外发").waitFor()
+  await page.evaluate(async()=>{
+    const api=window.harness.projects
+    const {space,id,generation,title}= (await api.sessions(null,false)).entries[0]
+    await api.saveSession({space,id,generation,goal:title,model:"chatgpt",sources:[],kind:"",message:null})
+  })
+  await button("打开会话 · 本机草稿不可外发").click()
+  await button("写给 ChatGPT").waitFor()
   assert.equal(await goal.inputValue(),"本机草稿不可外发")
   await button("发送").click()
   assert.ok(await page.locator(".workspace > .turn-page").evaluate(panel =>
@@ -70,7 +88,7 @@ try{
   assert.equal(await pane.getByRole("button",{name:"ChatGPT 文本任务"}).count(),0)
   assert.equal(await page.evaluate(()=>typeof window.harness.openText),"undefined")
   await button("关闭 ChatGPT 账号与模型").click()
-  await button("返回").click()
+  await page.keyboard.press("Escape")
   assert.equal(await page.locator(".goal-message .goal-body").innerText(),"本机草稿不可外发")
   await foreground()
   await button("ChatGPT 规划").click()
@@ -78,9 +96,9 @@ try{
   await pane.getByText(/自定义数据目录/).waitFor()
   assert.equal(await pane.getByRole("button",{name:"Continue with ChatGPT"}).count(),0)
   await button("关闭 ChatGPT 账号与模型").click()
-  await button("返回").click()
+  await page.keyboard.press("Escape")
   assert.equal(await page.locator(".goal-message .goal-body").innerText(),"本机草稿不可外发")
-  await button("新建任务").click()
+  await button("新对话").click()
   assert.equal(await button("ChatGPT").count(),0)
   await button("任务记录").click()
   await foreground()

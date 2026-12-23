@@ -51,7 +51,6 @@ export function SettingsPage({appearance, personal, focusModels, openTasks, busy
   return <section className="settings-page" aria-label="设置">
     <div className="settings-shell">
       <aside className="settings-nav" aria-label="设置分类">
-        <h1>设置</h1>
         <div className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label="设置子菜单">
           {navItems.map((item, idx) => (
             <button key={item.id} type="button" role="tab" id={"settings-tab-" + item.id}

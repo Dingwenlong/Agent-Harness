@@ -29,6 +29,7 @@ import "./style.css"
 import { SettingsPage } from "./settings"
 import { useAppearance } from "./appearancePanel"
 import { ProjectDesk, type StudioBridge, type StudioEntry, type StudioShellState } from "./projectDesk"
+import {ShellTitles,useOpenWork} from "./shell"
 import { PluginCenter } from "./plugins"
 import { FolderPane, useInbox, type FolderImport } from "./portable"
 import { folderPositions } from "./folderCards"
@@ -106,7 +107,8 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
   canvasAllowed:boolean
   navigating:boolean
 }) {
-  const [data, update] = useState<Snapshot>()
+  const [data, update] = useState(entry.initialSnapshot)
+  const openWork=useOpenWork()
   const [view, setView] = useState<Page>(entry.page)
   const [knowledgeTarget, focusKnowledge] = useState<{ id:number }>()
   const [knowledgeRows,setLibrary] = useState<LibraryAtom[]>([])
@@ -173,7 +175,7 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
       }
     }).catch(e => { setLoadFailed(true); msg(e) })
   }, [])
-  useEffect(() => { loadInitial() }, [loadInitial])
+  useEffect(() => { if (!entry.initialSnapshot) loadInitial() }, [loadInitial,entry.initialSnapshot])
   useEffect(() => {
     if (!toast) return
     const t = setTimeout(() => notify(""), 3600)
@@ -658,7 +660,7 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
     let savedAsset:number|undefined
     await safely(async()=>{
       await preparePersonal()
-      const result=await api.openWork(mode)
+      const result=await openWork(mode)
       if(mode==="custom"&&result.status!=="closed"){notify("请在 Windows 个人 Beta 版中打开自定义模型。");return}
       if(result.status==="setup")return
       if(result.status!=="closed"){notify("暂时无法打开 ChatGPT 任务，请重试。");return}
@@ -1088,5 +1090,7 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
   )
 }
 createRoot(document.getElementById("root")!).render(
-  <ProjectDesk studio={(entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating)=><Studio {...{entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating}}/>}/>
+  <ShellTitles>
+    <ProjectDesk studio={(entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating)=><Studio {...{entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating}}/>}/>
+  </ShellTitles>
 )

@@ -3,6 +3,7 @@ import {ArrowLeft,Check,ChevronRight,Cloud,Layers,Monitor,Search,Sparkles,Undo2,
 import {checkLabels,type CheckId,type Reflection} from "../reflection"
 import type {TaskRow} from "../projectTasks"
 import {Sheet} from "./centaurus"
+import {useOpenWork} from "./shell"
 import "./projectLearning.css"
 
 type Entry={id:string;label:string;origin:string;state:string;quality:string;count:number;value:string
@@ -275,6 +276,7 @@ export function DiscoveryBanner({space,session,preview}:{
 // Shared management core used by both the dedicated "记忆与技能" page and the
 // in-context task drawer (LearningSheet).
 function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|"drawer";onBusy:(busy:boolean)=>void}){
+  const openWork=useOpenWork()
   const {space,session}=scope
   const [tab,select]=useState(scope.tab)
   const [turn,setTurn]=useState<Turn>()
@@ -335,7 +337,7 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
     if(!memory||lock.current||busy)return
     lock.current=true;onBusy(true);wait(true);warn("");tell("")
     try{
-      const response=await window.harness.openWork("reflect")
+      const response=await openWork("reflect")
       if(response.status!=="closed"){
         warn(response.status==="setup"?"请先在设置中连接 ChatGPT 套餐并选择模型。":"无法打开复盘，请先核对当前会话。")
         return
@@ -633,10 +635,7 @@ export function LearningPage({scope,back,onBusy}:{scope:LearningScope;back:()=>v
     <div className="learning-page">
       <button className="ct-minor learning-back" onClick={back}><ArrowLeft size={15}/>返回当前会话</button>
       <div className="row spread learning-page-head">
-        <div>
-          <h1>会话记忆与技能</h1>
-          <p className="learning-page-sub">这里的调整只用于当前会话。个人默认值在左下角「个人空间」管理。</p>
-        </div>
+        <p className="learning-page-sub">这里的调整只用于当前会话。个人默认值在左下角「个人空间」管理。</p>
         <span className="learning-scope-pill">{scope.project} · 当前会话</span>
       </div>
       <LearningWorkbench scope={scope} mode="page" onBusy={onBusy}/>
