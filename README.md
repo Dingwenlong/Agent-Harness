@@ -167,7 +167,7 @@ python -B docs/v2/phase-1/check_provider_auth.py
 
 ## 文档导航
 
-跨版本开发及验收请先查[产品能力继承与回归矩阵](docs/regression/README.md)与[版本演进规范](docs/regression/evolution.md)。在仓库根目录运行 `python docs/regression/check.py` 可核对编号、页面与实现链接。
+跨版本开发及验收请先查[跨版本实施总纲](docs/regression/integration.md)、[产品能力继承与回归矩阵](docs/regression/README.md)和[版本演进规范](docs/regression/evolution.md)。现行 `python docs/regression/check.py` 覆盖原 476 项，另有 [V0.2.3 与联合验收 30 项](docs/regression/v0.2.3.md)按原表单独核对。
 
 [V0.1 Beta 现行总稿](docs/v0.1/architecture-v0.1.md)与[架构决策](docs/v0.1/architecture-decisions.md)规定任务和模型边界。工程执行仍遵循 [v2.8 封存决议](docs/v2/phase-2/BASELINE.md)。核对已实现能力请看[当前架构](docs/v0.1/architecture-current.md)与[实施矩阵](docs/v0.1/implementation-matrix.md#当前运行时)。[交互规格](docs/ui/v0.1/workspace-spec.md)和[历史版本](docs/archive/README.md)单独维护。
 
