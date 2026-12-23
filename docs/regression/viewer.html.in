@@ -34,9 +34,9 @@ tr:not([hidden]){display:grid}td{border:0;padding:0}td:nth-child(4){grid-area:1/
 [hidden]{display:none!important}
 </style>
 <main>
-<header><div><div class="brand">Centaurus　/　V0.1 → V0.2.2</div>
+<header><div><div class="brand">Centaurus　/　V0.1 → V0.2.3</div>
 <h1>产品能力继承与回归矩阵</h1>
-<p>对照 Alpha.5 开发基线。设计分支保留 V0.1 Beta 源码，39 项未公开依据仅列路径。</p></div>
+<p>对照 Alpha.5 与 Alpha.6 开发基线。设计分支保留 V0.1 Beta 源码，40 项未公开依据仅列路径。</p></div>
 <output aria-live="polite" id="count"></output></header>
 <nav aria-label="筛选基线版本"></nav>
 <div class="tools">

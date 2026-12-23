@@ -27,9 +27,12 @@ SHEETS = {
              "DIR1-:4 DIR2-:4 DIR3-:4 MT1-:3 MT2-:4 MT3-:4 MT4-:3"),
     "v0.2.1": ("V0.2.1", ("v0.2.1/acceptance",), "TC-:16 BOT-:48 LAUNCH-:10"),
     "v0.2.2": ("V0.2.2", ("v0.2.2/acceptance",), "LANG-:12"),
+    "v0.2.3": ("V0.2.3", ("v0.2.3/acceptance",),
+               "R1-:4 R2-:5 R3-:4 R4-:4 R5-:5 INT-:8"),
     "cross-version": ("跨版本", (), "X-:10"),
 }
-PAGES = {"v0.1": ("interactions", 33), "v0.2.1": ("v0.2.1", 11), "v0.2.2": ("v0.2.2", 4)}
+PAGES = {"v0.1": ("interactions", 33), "v0.2.1": ("v0.2.1", 11),
+         "v0.2.2": ("v0.2.2", 4), "v0.2.3": ("v0.2.3", 3)}
 
 
 def read(path):
@@ -62,38 +65,68 @@ def compare(errors, scope, expected, actual):
             errors.append(f"{scope} {label} " + "、".join(sorted(diff)))
 
 
-def source_ids(sources, errors):
-    ids = []
+def source_rows(sources, errors):
+    rows = {}
     for source in sources:
-        for _, fields in table(read(DOCS / (source + ".md"))):
+        for number, fields in table(read(DOCS / (source + ".md"))):
             key = fields[0].strip(chr(96))
             if CASE.fullmatch(key):
-                ids.append(key)
-    for key, count in Counter(ids).items():
-        if count > 1:
-            errors.append(f"{sources} 重复编号 {key}")
-    return set(ids)
+                if key in rows:
+                    errors.append(f"{source}:{number} 重复编号 {key}")
+                rows[key] = fields[1:]
+    return rows
 
 
-def check_links(name, content, errors):
+def heading_ids(path):
+    headings = re.findall(r"^#{1,6} (.+)$", read(path), re.MULTILINE)
+    return {re.sub(r"[^\w\-\u3000]", "", h.strip().lower().replace(" ", "-")) for h in headings}
+
+
+def check_links(name, content, errors, base=HERE):
     for number, line in enumerate(content.splitlines(), 1):
         for _, target in LINK.findall(line):
-            if name == "README" and target == "index.html":
-                continue  # The generated view is compared with the full matrix in main().
-            if target.startswith(INVENTORY + "#") and target not in INDEX:
-                errors.append(f"{name}:{number} 未登记的开发版依据 {target}")
-            rel = unquote(target.partition("#")[0])
-            if not rel:
+            if base == HERE and name == "README" and target == "index.html":
+                continue  # main checks the generated file against the entire export.
+            if target.startswith(INVENTORY + "#"):
+                if target not in INDEX:
+                    errors.append(f"{name}:{number} 未登记的开发版依据 {target}")
                 continue
-            path = (HERE / rel).resolve()
+            if target.startswith(("https://", "http://")):
+                continue
+            rel, _, fragment = unquote(target).partition("#")
+            path = (base / rel).resolve() if rel else (base / (name + ".md")).resolve()
             if not path.is_relative_to(ROOT) or not path.exists():
                 errors.append(f"{name}:{number} 无效仓库路径 {target}")
+            elif fragment and path.suffix == ".md" and fragment not in heading_ids(path):
+                errors.append(f"{name}:{number} 无效章节 {target}")
+
+
+def check_decisions(keys, errors):
+    # These are references to existing scenarios, not nine more cases.
+    expected = set(baseline("P0-:1 P1-:6 P2-:2"))
+    seen = set()
+    for number, fields in table(read(HERE / "design-freeze.md")):
+        issue = fields[0]
+        if not re.fullmatch(r"P[012]-\d+", issue):
+            continue
+        if issue in seen or len(fields) != 3 or not LINK.search(fields[1]):
+            errors.append(f"design-freeze:{number} 重复或不完整的修订 {issue}")
+            continue
+        seen.add(issue)
+        if issue == "P1-06":
+            if fields[2] != f"全部 {len(keys)} 项":
+                errors.append("P1-06 检查数量与矩阵不符")
+            continue
+        for key in fields[2].split("、"):
+            if not any((v, key) in keys for v in ("V0.2.1", "V0.2.2", "V0.2.3")):
+                errors.append(f"{issue} 未知复验编号 {key}")
+    compare(errors, "设计修订", expected, seen)
 
 
 def audit():
     errors, cases, keys = [], [], set()
     check_links(INVENTORY, read(HERE / INVENTORY), errors)
-    if len(RECORDS) != 39 or len(INDEX) != 39 or len(set(INDEX.values())) != 39:
+    if len(RECORDS) != 40 or len(INDEX) != 40 or len(set(INDEX.values())) != 40:
         errors.append("未公开依据索引缺失或重复")
     for target in INDEX.values():
         if not re.fullmatch(r"\.\./\.\./(?:apps|crates|docs)/[a-zA-Z0-9_./-]+", target) or ".." in target[6:]:
@@ -116,10 +149,10 @@ def audit():
         used.update(target for _, target in LINK.findall(text) if target in INDEX)
         required = set(baseline(ranges))
         if sources:
-            original = source_ids(sources, errors)
+            original = source_rows(sources, errors)
             minimum = {key for key in required if not key.startswith("LAUNCH-")}
-            compare(errors, name + " 原表", minimum, original & minimum)
-            required |= original
+            compare(errors, name + " 原表", minimum, original.keys() & minimum)
+            required.update(original)
         if name == "v0.1-base":
             ledger = read(DOCS / "v0.1/implementation-matrix.md")
             groups = [key for _, row in table(ledger) for key in row[0].split("、")
@@ -150,6 +183,12 @@ def audit():
                 errors.append(at + " 缺桌面实现或测试")
             if name == "interactions" and not any("/test/" in r for r in refs):
                 errors.append(at + " 缺交互回归入口")
+            if name == "v0.2.3":
+                fields = original.get(key, [])
+                if len(fields) != 2 or not all(fields) or expected != "。".join(fields) + "。":
+                    errors.append(at + " 与原表场景或通过条件不一致")
+                if not any(r.partition("#")[0] == "../v0.2.3/acceptance.md" for r in refs):
+                    errors.append(at + " 缺原验收表引用")
             cases.append((version, key, goal, state, evidence, expected, name))
         compare(errors, name, required, found)
     compare(errors, "未公开依据", set(INDEX), used)
@@ -161,8 +200,13 @@ def audit():
         refs = {link.split("#")[0][len(prefix):] for _, link in LINK.findall(read(HERE / (sheet + ".md")))
                 if link.startswith(prefix) and link.split("#")[0].endswith(".md")}
         compare(errors, version + " 分页设计", pages, refs)
+    for release in ("v0.2.1", "v0.2.2", "v0.2.3"):
+        for folder in (DOCS / release, DOCS / "ui" / release):
+            for path in folder.rglob("*.md"):
+                check_links(path.stem, read(path), errors, path.parent)
     index = read(HERE / "README.md")
-    for name in ("README", "evolution", "verification"):
+    check_decisions(keys, errors)
+    for name in ("README", "evolution", "verification", "integration", "design-freeze"):
         check_links(name, read(HERE / (name + ".md")), errors)
     for name in SHEETS:
         rows = [row for _, row in table(index) if f"]({name}.md)" in row[0]]
@@ -174,6 +218,8 @@ def audit():
     values = [str(counts[s]) for s in STATES] + [str(counts.total())]
     if [row[1:] for _, row in table(index) if row[0] == "合计"] != [values]:
         errors.append("合计应为 " + " | ".join(values))
+    if read(HERE / "viewer.html.in").count("<!-- rows -->") != 1:
+        errors.append("离线矩阵模板必须有且仅有一个条目插入点")
     return cases, errors
 
 
@@ -182,11 +228,20 @@ def cell(value):
         label, target = match.groups()
         if target in INDEX:
             return f"{label} 〈{INDEX[target][6:]}〉"
-        path, _, _ = target.partition("#")
-        return f"{label} 〈{(HERE / path).resolve().relative_to(ROOT).as_posix()}〉"
+        path, marker, section = target.partition("#")
+        relative = (HERE / path).resolve().relative_to(ROOT).as_posix()
+        return f"{label} 〈{relative}{marker}{section}〉"
 
     plain = LINK.sub(repository_path, value)
     return "<td>" + html.escape(plain.replace(chr(96), "")) + "</td>"
+
+
+def render(cases):
+    # No user data or local absolute paths go into the portable view.
+    rows = []
+    for version, key, goal, state, evidence, expected, _ in cases:
+        rows.append("<tr>" + "".join(map(cell, (version, key, goal, state, expected, evidence))) + "</tr>")
+    return read(HERE / "viewer.html.in").replace("<!-- rows -->", "\n".join(rows))
 
 
 def main():
@@ -200,10 +255,7 @@ def main():
     cases, errors = audit()
     if errors:
         raise SystemExit("\n".join(errors))
-    rows = []
-    for version, key, goal, state, evidence, expected, _ in cases:
-        rows.append("<tr>" + "".join(map(cell, (version, key, goal, state, expected, evidence))) + "</tr>")
-    page = read(HERE / "viewer.html.in").replace("<!-- rows -->", "\n".join(rows))
+    page = render(cases)
     if args.html:
         if args.html.suffix.lower() != ".html":
             cli.error("仅支持新建 .html 文件")

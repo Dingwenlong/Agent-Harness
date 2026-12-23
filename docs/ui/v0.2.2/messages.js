@@ -40,6 +40,31 @@ const messages = {
   fuel: ["正在加注燃料", "Fueling up", "正在加注燃料"],
   flight: ["，准备前往半人马座…", " for the flight to Centaurus…", "，準備前往半人馬座…"],
   skip: ["跳过", "Skip", "略過"],
+  checks: ["离线检查", "Offline checks", "離線檢查"],
+  checksNote: [
+    "用示例核对缺译和审批提示。打开预览后可从标题栏切换语言。不会发送内容或产生费用。",
+    "Check missing translations and approval messages. Switch languages in the title bar while the preview is open. Nothing is sent or billed.",
+    "使用範例檢查缺漏的翻譯和核准提示。開啟預覽後可從標題列切換語言。不會傳送內容或產生費用。"
+  ],
+  sampleCase: ["模拟场景", "Scenario", "模擬情境"],
+  sampleNormal: ["完整说明", "Complete information", "完整說明"],
+  samplePartial: ["新对话缺少译文", "Missing “New chat” translation", "新增對話缺少譯文"],
+  sampleMissing: ["新对话缺少整条文案", "Missing “New chat” entry", "新增對話缺少整筆文案"],
+  sampleFallback: ["费用说明缺少译文", "Untranslated cost notice", "費用說明缺少譯文"],
+  sampleBlocked: ["费用说明全部缺失", "Missing cost information", "缺少所有費用說明"],
+  sampleVersion: ["审批说明版本过旧", "Outdated approval text", "核准說明版本過舊"],
+  sampleUnknown: ["无法识别新增风险", "Unrecognized risk", "無法辨識新增的風險"],
+  sampleOpen: ["预览审批", "Preview approval", "預覽核准畫面"],
+  sampleTitle: ["核对本次发送示例", "Review a sample request", "檢查本次傳送範例"],
+  sampleRead: ["请滚动读完以下内容。", "Scroll to the end to review the request.", "請捲動到最後，讀完以下內容。"],
+  sampleScope: ["示例接收方为云端模型。仅发送下方引文，不包含资料或历史记录。", "The sample recipient is a cloud model. Only the quoted text would be sent. Files and history stay private.", "範例接收方為雲端模型。僅傳送下方引文，不包含檔案或歷史紀錄。"],
+  sampleFee: ["本次模拟费用上限为 0 元，不使用套餐额度。", "This simulation costs nothing and uses no plan credits.", "本次模擬費用上限為 0 元，不會使用方案額度。"],
+  sampleEffect: ["模拟确认只结束预览，不会授权以后的请求。", "Confirming ends this preview only. It does not authorize future requests.", "模擬確認只會結束預覽，不會授權之後的請求。"],
+  sampleConfirm: ["模拟确认", "Simulate approval", "模擬確認"],
+  sampleCancel: ["取消", "Cancel", "取消"],
+  sampleStop: ["无法完整核对范围与费用。请取消并检查语言资源或更新应用。", "Scope and costs can’t be verified. Cancel and check the language files or update the app.", "無法完整核對範圍與費用。請取消並檢查語言資源或更新應用程式。"],
+  sampleCancelled: ["已取消预览。", "Preview canceled.", "已取消預覽。"],
+  sampleComplete: ["模拟完成，未发送任何内容。", "Preview complete. Nothing was sent.", "模擬完成，未傳送任何內容。"],
   filter: ["按任务状态筛选", "Filter by task status", "依任務狀態篩選"],
   all: ["全部", "All", "全部"],
   attention: ["需关注", "Needs attention", "需要注意"],
@@ -53,3 +78,6 @@ const messages = {
   placeholder: ["描述想完成的工作…", "Describe your task…", "描述想完成的工作…"],
   noSend: ["切换语言会保留草稿。示例不发送内容，刷新后清空。", "Switching languages keeps your draft. Nothing is sent. Refreshing clears the draft.", "切換語言時會保留草稿。範例不會傳送內容，重新整理後會清除草稿。"]
 }
+
+// 原型用独立只读快照演示普通文案缺失。审批另行核对整组资源。
+const baseText = Object.freeze(Object.fromEntries(Object.entries(messages).map(([key, row]) => [key, row?.[0]])))

@@ -84,6 +84,38 @@
           <g fill="currentColor"><circle cx="78" cy="19" r="1.5"/><circle cx="117" cy="49" r="2"/><circle cx="215" cy="65" r="1.5"/><circle cx="132" cy="79" r="1.5"/><path d="M170 26Q171 38 183 39Q171 40 170 52Q169 40 157 39Q169 38 170 26Z"/></g>
         </svg>
       </div>
+      <details id="checks">
+        <summary data-text="checks"></summary>
+        <small data-text="checksNote"></small>
+        <div class="sample-controls">
+          <label for="sample-fault" data-text="sampleCase"></label>
+          <select id="sample-fault">
+            <option value="none" data-text="sampleNormal"></option>
+            <option value="partial" data-text="samplePartial"></option>
+            <option value="missing" data-text="sampleMissing"></option>
+            <option value="fallback" data-text="sampleFallback"></option>
+            <option value="blocked" data-text="sampleBlocked"></option>
+            <option value="version" data-text="sampleVersion"></option>
+            <option value="unknown" data-text="sampleUnknown"></option>
+          </select>
+          <button id="sample-open" class="btn" data-text="sampleOpen"></button>
+        </div>
+        <section id="sample-review" hidden aria-labelledby="sample-title">
+          <h3 id="sample-title"></h3>
+          <small id="sample-warning"></small>
+          <div id="sample-copy" tabindex="0" role="region" aria-labelledby="sample-title">
+            <p id="sample-scope"></p>
+            <p id="sample-fee"></p>
+            <p id="sample-effect"></p>
+            <blockquote lang="zh-CN">整理一份社区图书交换会清单，包含场地、图书登记和分类摆放。</blockquote>
+          </div>
+          <div class="sample-controls">
+            <button id="sample-cancel"></button>
+            <button id="sample-confirm" class="primary" disabled></button>
+          </div>
+        </section>
+        <small id="sample-result" role="status"></small>
+      </details>
     </section>
     <section id="cockpit" class="page" hidden aria-labelledby="cockpit-title">
       <h1 id="cockpit-title" data-text="cockpit"></h1>

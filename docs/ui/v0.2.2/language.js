@@ -23,7 +23,20 @@ document.addEventListener("DOMContentLoaded", () => {
   const key = "centaurus.prototype.v0.2.2.uiLocale"
   const root = document.documentElement
   const systemDark = matchMedia("(prefers-color-scheme: dark)")
-  const translate = id => messages[id][chooser.selectedIndex] || messages[id][0]
+  const checks = find("#checks")
+  const fault = find("#sample-fault")
+  const review = find("#sample-review")
+  const copy = find("#sample-copy")
+  const confirmSample = find("#sample-confirm")
+  const cancelSample = find("#sample-cancel")
+  const openSample = find("#sample-open")
+  const valid = value => typeof value === "string" && value.trim() ? value : undefined
+  const translate = id => {
+    const simulated = checks.open && id === "chat" ? fault.value : "none"
+    const row = simulated === "missing" ? undefined : messages[id]
+    const text = simulated === "partial" ? undefined : row?.[chooser.selectedIndex]
+    return valid(text) ?? valid(row?.[0]) ?? valid(baseText[id]) ?? "文字暂不可用"
+  }
   const tasks = [
     ["audit", "检查发布分支的接口变更", "zh-CN", "attention", "2026-12-22T09:45:00+08:00"],
     ["brief", "社区图书交换会清单", "zh-CN", "review", "2026-12-21T15:49:00+08:00"],
@@ -48,6 +61,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const name = location.hash.slice(1).split("/")[0]
     return ["chat","cockpit"].includes(name) ? name : "settings"
   }
+  let result
   function translatePage(){
     root.lang = chooser.value
     document.title = translate(page())+" · Centaurus"
@@ -71,6 +85,75 @@ document.addEventListener("DOMContentLoaded", () => {
     find("#sample-message").textContent = line.textContent
     find("#launch").setAttribute("aria-label",translate("launch"))
     find("#launch button").firstChild.textContent = translate("skip")+" "
+    find("#sample-result").textContent = result ? translate(result) : ""
+  }
+
+  // 该区只展示本地合成审批，不使用真实凭据，不调用 Runtime。
+  const sampleFields = ["sampleTitle","sampleRead","sampleScope","sampleFee","sampleEffect","sampleCancel","sampleConfirm"]
+  function reviewGroup(){
+    const scenario = fault.value
+    const version = scenario === "version" ? 1 : 2
+    const required = scenario === "unknown" ? [...sampleFields,"newRisk"] : sampleFields
+    if (version !== 2 || !required.every(id=>sampleFields.includes(id))) return
+    for (const index of new Set([chooser.selectedIndex,0])) {
+      const fields = {}
+      for (const id of required) {
+        if (id === "sampleFee" && (scenario === "blocked" || (scenario === "fallback" && index !== 0))) break
+        fields[id] = valid(messages[id]?.[index])
+      }
+      if (required.every(id=>fields[id])) return {lang:locales[index],fields}
+    }
+  }
+  function updateGate(){
+    confirmSample.disabled = review.hidden || copy.hidden || copy.clientHeight === 0 ||
+      copy.scrollTop + copy.clientHeight < copy.scrollHeight - 1
+  }
+  copy.onscroll = updateGate
+  openSample.onclick = () => {
+    const group = reviewGroup()
+    // 内联预览固定整组文字和原文。后续切语只刷新外层页面。
+    const fields = group?.fields
+    review.lang = group?.lang ?? chooser.value
+    review.dataset.blocked = String(!group)
+    find("#sample-title").textContent = fields?.sampleTitle ?? translate("sampleTitle")
+    find("#sample-warning").textContent = fields?.sampleRead ?? valid(messages.sampleStop?.[chooser.selectedIndex]) ?? "说明不完整，请取消。"
+    find("#sample-scope").textContent = fields?.sampleScope ?? ""
+    find("#sample-fee").textContent = fields?.sampleFee ?? ""
+    find("#sample-effect").textContent = fields?.sampleEffect ?? ""
+    cancelSample.textContent = fields?.sampleCancel ?? valid(messages.sampleCancel?.[chooser.selectedIndex]) ?? "取消"
+    confirmSample.textContent = fields?.sampleConfirm ?? translate("sampleConfirm")
+    result = undefined
+    find("#sample-result").textContent = ""
+    fault.disabled = openSample.disabled = true
+    review.hidden = false
+    copy.hidden = !group
+    copy.scrollTop = 0
+    updateGate()
+    if (group) copy.focus()
+    else cancelSample.focus()
+  }
+  function closeSample(outcome){
+    review.hidden = true
+    confirmSample.disabled = true
+    fault.disabled = openSample.disabled = false
+    result = outcome
+    find("#sample-result").textContent = outcome ? translate(outcome) : ""
+    if (outcome) openSample.focus()
+  }
+  confirmSample.onclick = () => {
+    updateGate()
+    if (!confirmSample.disabled) closeSample("sampleComplete")
+  }
+  cancelSample.onclick = () => closeSample("sampleCancelled")
+  fault.onchange = () => {
+    closeSample()
+    translatePage()
+  }
+  checks.ontoggle = () => {
+    if (checks.open) return
+    fault.value = "none"
+    closeSample()
+    translatePage()
   }
 
   let hideNotice
@@ -119,6 +202,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function navigate(){
     const active = page()
+    if (active !== "settings" && checks.open) {
+      checks.open = false
+      fault.value = "none"
+      closeSample()
+      translatePage()
+    }
     for (const el of all("main > section")) el.hidden = el.id!==active
     for (const link of all(".navitem")) {
       if (link.hash==="#"+active) link.setAttribute("aria-current","page")
@@ -141,6 +230,7 @@ document.addEventListener("DOMContentLoaded", () => {
     chooser.focus()
   }
   window.addEventListener("keydown",event=>{
+    if (event.key==="Escape" && !review.hidden && !find("#launch").open) closeSample("sampleCancelled")
     if (event.ctrlKey && event.key==="," && !find("#launch").open) {
       event.preventDefault()
       openLanguage()

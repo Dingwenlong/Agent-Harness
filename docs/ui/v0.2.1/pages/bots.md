@@ -4,7 +4,7 @@
 
 ## 入口与任务
 
-从左栏组名打开名单，点「＋」进入 Bot Designer。点 AI Chief、Bot Designer、技术架构师或知识管理员进入各自的六页签。
+从左栏组名打开名单，点「手工修订」可独立核对技术架构师的职责，点「＋」进入 Bot Designer。点 AI Chief、Bot Designer、技术架构师或知识管理员进入各自的六页签。正式 B2 先提供手工建岗和修订，B5 才打开 Designer。
 
 ## 信息与操作
 
