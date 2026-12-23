@@ -5,7 +5,8 @@ const icons = {
   sidebar:"M2 4h20v16H2zM8 4v16", moon:"M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z",
   search:"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l7 7",
   home:"M14 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8 M9 12l10-10 3 3-10 10-4 1z",
-  tasks:"M3 6l2 2 4-5 M3 13l2 2 4-5 M3 20l2 2 4-5 M12 6h9m-9 7h9m-9 7h9",
+  tasks:"M4 19a10 10 0 1 1 16 0H4Z M5.5 13H7m10 0h1.5M7.4 8.4l1 1M12 6.5V8m0 6.5 4.8-6M13.5 14.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z",
+  orbit:"M18 2l1.1 3.9L23 7l-3.9 1.1L18 12l-1.1-3.9L13 7l3.9-1.1ZM11 5a8 8 0 1 0 9 9M4 13C-5 22 12 18 20 11",
   console:"M2 4h20v14H2zM8 21h8m-4-3v3M5 11h3l2-4 4 8 2-4h3",
   library:"M2 18V6q0-2 2-2h5l3 3h7q2 0 2 2M3 20l3-9h16l-3 9Z",
   plugins:"M3 3h7v7H3zm11 11h7v7h-7zM3 14h7v7H3zM14 4l6-2 2 6-6 2z",
@@ -27,6 +28,7 @@ document.body.innerHTML = `
     <a class="brand" href="#tasks"><img src="../centaurus.svg" alt=""><span>Centaurus</span><span class="shell-beta">设计稿 <span class="shell-version">v0.2.1</span></span></a>
     <a class="btn find" href="../v0.1/pages/search.html">${svg("search")}<span>搜索工作区</span><kbd>Ctrl K</kbd></a>
     <span class="demo">合成样例 · 刷新重置</span>
+    <button id="replay" aria-label="重播启航" title="重播启航">${svg("orbit")}<span>重播启航</span></button>
     <a class="btn" href="#bots">我的 Bot</a><a class="btn" id="spec" href="pages/tasks.md">说明</a>
     <button data-action="theme" aria-label="切换明暗">${svg("moon")}</button>
   </header>
@@ -35,7 +37,7 @@ document.body.innerHTML = `
   <dialog aria-labelledby="dialog-title"></dialog>
   <div id="flash" hidden role="status"></div>`
 const tabs = {chat:"对话",role:"职责",memory:"记忆",tools:"技能与工具",routines:"例行任务",history:"工作记录"}
-const titles = {...tabs,tasks:"任务中心",bots:"我的 Bot",designer:"Bot Designer",mention:"项目对话",handoff:"验收后复用"}
+const titles = {...tabs,tasks:"驾驶舱",bots:"我的 Bot",designer:"Bot Designer",mention:"项目对话",handoff:"验收后复用"}
 const bots = {
   chief:["AI Chief","chief","gold","梳理优先级，提出分工建议","项目任务摘要","优先列出等待你决定的事项"],
   design:["Bot Designer","design","violet","把长期工作整理成可核对的职责草案","职责描述","先列出明确禁止的操作"],
@@ -61,7 +63,7 @@ const version = () => arch()?state.version:1
 function rail(){
   const legacy = (key,name,icon) => `<a class="navitem" href="../v0.1/pages/${key}.html">${svg(icon)}${name}</a>`
   $(".rail").innerHTML = `<a class="navitem" href="#mention"${current(page==="mention")}>${svg("home")}新对话</a>
-    <a class="navitem" href="#tasks"${current(page==="tasks"||page==="handoff")}>${svg("tasks")}任务中心</a>
+    <a class="navitem" href="#tasks"${current(page==="tasks"||page==="handoff")}>${svg("tasks")}驾驶舱</a>
     ${legacy("library","资料库","library")}${legacy("extensions","扩展中心","plugins")}
     <div class="group"><a href="#bots"${current(page==="bots")}>我的 Bot</a>
       <a href="#designer" aria-label="新建 Bot" title="请 Bot Designer 起草">${svg("plus")}</a></div>
@@ -157,7 +159,10 @@ function history(){
     ${log.map(([title,v])=>`<div><div class="grow"><b>${title}</b><small>本页操作 · Centaurus · v${v}</small></div></div>`).join("")}
     <div><div class="grow"><a href="#tasks/report">架构一致性检查</a><small>任务 A-17 · 手动 · v1 · 报告第 1 版</small></div><span class="ok">已通过</span>${btn("evidence","追溯")}</div></div>
     <article class="stack sheet"><h3>复盘 A-17</h3><p>建议把恢复流程的幂等性列为首项检查。采纳前只保留为建议。</p>
-    <div>${state.review?action("memory","查看记忆"):btn("reflect","提交记忆候选")}</div></article>`:"<p>该岗位尚无完成的任务。</p>"}</section>`
+    <div>${state.review?action("memory","查看记忆"):btn("reflect","提交记忆候选")}</div></article>`:
+    `<div class="first-flight">${svg("orbit")}<h3>第一段航程，从对话开始</h3>
+      <p>暂无已完成的任务。交付后，你可以在这里查看成果和验收记录。</p>
+      ${action("chat","开始对话")}</div>`}</section>`
 }
 function mention(){
   return `<section class="narrow stack"><h1>项目对话</h1><div class="row">${project()}

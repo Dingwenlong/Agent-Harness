@@ -1,4 +1,4 @@
-// 任务中心只使用本页合成数据，与 Bot 共用导航、主题和图标。
+// 驾驶舱只使用本页合成数据，与 Bot 共用导航、主题和图标。
 const taskCenter = (() => {
   const groups = {all:"全部",attention:"需关注",review:"待验收",active:"进行中",ended:"已结束"}
   const rows = [
@@ -41,7 +41,7 @@ const taskCenter = (() => {
     origin=""
   }
   function view(){
-    return '<section class="tc" aria-label="任务中心"></section>'
+    return '<section class="tc" aria-label="驾驶舱"></section>'
   }
   function matches(r){
     const scope = filter.scope
@@ -74,7 +74,7 @@ const taskCenter = (() => {
     $("#tc-count").textContent = "共 "+visible.length+" 条"
   }
   function list(root){
-    root.innerHTML = `<div class="tc-title"><h1>任务中心</h1>
+    root.innerHTML = `<div class="tc-title"><h1>驾驶舱</h1>
       <select id="tc-scope" aria-label="任务范围">${options(scopes,filter.scope)}</select>
       <label>${svg("search")}<input type="search" aria-label="按任务标题搜索" placeholder="搜索任务标题" maxlength="48"></label>
       <select id="tc-mode" aria-label="任务类型">${options(modes,filter.mode)}</select></div>
@@ -108,7 +108,7 @@ const taskCenter = (() => {
   function detail(root,r){
     const expanded = r.group==="attention" || r.group==="active"
     root.innerHTML = `<article class="tc-detail">
-      <a class="tc-back" href="#tasks">${svg("arrow")}任务中心</a>
+      <a class="tc-back" href="#tasks">${svg("arrow")}驾驶舱</a>
       <div class="row"><h1>${r.title}</h1>${badge(r)}</div>
       <p class="tc-meta">${r.project} · ${r.meta} · 创建于${r.time}</p>
       <h2>${r.heading}</h2><p>${r.body}</p>
@@ -134,7 +134,7 @@ const taskCenter = (() => {
   function mount(key){
     const root=$(".tc"), task=rows.find(r=>r.id===key)
     if(task)detail(root,task)
-    else if(key)root.innerHTML='<div class="tc-empty">无法定位该样例。<a href="#tasks">返回任务中心</a></div>'
+    else if(key)root.innerHTML='<div class="tc-empty">无法定位该样例。<a href="#tasks">返回驾驶舱</a></div>'
     else list(root)
   }
   return {view,mount,reset}
