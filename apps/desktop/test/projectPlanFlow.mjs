@@ -754,13 +754,13 @@ try{
     assert(sessions.entries.some(s=>!s.first&&s.id===source.session))
   })
   await session(report,async ctx=>{
-    await ctx.allow("保存规则")
-    await ctx.page.evaluate(async()=>{
-      const api=window.harness.projects
-      const {home:space}=await api.list()
-      const {revision,settings}=await api.profile({space,action:"get"})
-      await api.profile({space,revision,action:"set",settings:{...settings,no_model:true}})
-    })
+    await ctx.click("项目设置 · 个人项目")
+    const rules=ctx.page.locator(".project-rules")
+    await rules.locator("label").filter({hasText:"本项目禁止联网调用"}).click()
+    await rules.getByText("禁止联网调用模型",{exact:true}).waitFor()
+    await ctx.click("保存规则")
+    await rules.waitFor({state:"detached"})
+    assert.deepEqual((await ctx.trace()).prompts,[])
     await plan(ctx,{...report,noModel:true})
   })
   // Only synthetic text is sent to the offline adapter.

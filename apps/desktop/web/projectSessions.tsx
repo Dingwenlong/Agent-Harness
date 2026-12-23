@@ -12,14 +12,19 @@ const api=window.harness.projects
 const newId=()=>crypto.randomUUID().replaceAll("-","")
 type Thread=SessionKey & {generation:number;draft:RequestDraft;turns:SessionTurn[];before:number|null}
 const blank=(space:string):Thread=>({space,id:newId(),generation:0,draft:fresh(),turns:[],before:null})
+type SessionRevision={recent:number;all:number;bySpace:Record<string,number>}
 
 // One writer per window. A later keystroke can coalesce draft changes, never a sent turn.
 // Navigation waits for the current write before invalidating the picker handles.
 export function useProjectSessions(fail:(s:string)=>void){
   const [thread,set]=useState(()=>blank(""))
   const current=useRef(thread)
-  const [revision,invalidate]=useState(0)
-  const refresh=()=>invalidate(n=>n+1)
+  const [revision,invalidate]=useState<SessionRevision>({recent:0,all:0,bySpace:{}})
+  // A draft save should not reload or reset pagination in other open projects.
+  const refresh=(space?:string)=>invalidate(prev=>{
+    const recent=prev.recent+1
+    return space?{...prev,recent,bySpace:{...prev.bySpace,[space]:recent}}:{recent,all:recent,bySpace:{}}
+  })
   const pending=useRef<Promise<void>|null>(null)
   const dirty=useRef(false)
   const display=(next:Thread)=>{current.current=next;set(next)}
@@ -38,7 +43,7 @@ export function useProjectSessions(fail:(s:string)=>void){
         version:message.edit&&last?last.version+1:1})
     }
     display({...current.current,generation,turns})
-    refresh()
+    refresh(t.space)
   }
   async function flush(){
     if(pending.current)return pending.current
@@ -99,14 +104,14 @@ export function useProjectSessions(fail:(s:string)=>void){
     const active=current.current.id===id&&current.current.space===space
     await api.archiveSession({space,id},active?current.current.generation:row.generation,archived)
     if(active)display(blank(space))
-    refresh()
+    refresh(space)
     return active
   }
   return {thread,latest:()=>current.current,revision,refresh,change,start,open,older,archive,record,ticket,flush}
 }
 
 type NavProps={
-  projects:Project[]; home:string; selected:string; session?:string; revision:number
+  projects:Project[]; home:string; selected:string; session?:string; revision:SessionRevision
   boards:Board[]; board?:Board; rows:Row[]; view:Page; detail?:string; busy:boolean
   open:(row:SessionRow)=>void; create:(space:string)=>void; add:(name:string)=>Promise<boolean>
   configureProject:(space:string)=>void
@@ -115,26 +120,62 @@ type NavProps={
   canDeleteBoard?:(board:Board)=>boolean; deleteBoard?:(board:Board)=>void
 }
 
-type MenuTarget={anchor:HTMLButtonElement;list:string;row?:SessionRow;x:number;y:number}
+type MenuTarget={anchor:HTMLButtonElement;row?:SessionRow;x:number;y:number}
+type MenuEvent=React.MouseEvent<HTMLButtonElement>|React.KeyboardEvent<HTMLButtonElement>
+
+// Each mounted branch owns its cursor, in-flight request and retry state.
+function SessionList({scope,archived,revision,projects,menu,setMenu,children}:{
+  scope:string|null;archived:boolean;revision:number;projects:Project[]
+  menu?:MenuTarget;setMenu:(target:MenuTarget|undefined)=>void
+  children:(row:SessionRow)=>React.ReactNode
+}){
+  const [page,setPage]=useState<SessionPage>()
+  const [error,fail]=useState(false)
+  const [loading,wait]=useState(true)
+  const request=useRef(0)
+  async function load(before:number|null=null){
+    const seq=++request.current
+    fail(false);wait(true)
+    try{
+      const data=await api.sessions(scope,archived,before,scope!==null)
+      if(seq===request.current){
+        setPage(prev=>before&&prev?{...data,entries:prev.entries.concat(data.entries)}:data)
+      }
+    }catch{
+      if(seq===request.current){fail(true);setPage(undefined)}
+    }
+    finally{if(seq===request.current)wait(false)}
+  }
+  useEffect(()=>{
+    const reload=()=>{void load()}
+    const timer=setTimeout(reload,request.current?100:0)
+    window.addEventListener("focus",reload)
+    return ()=>{clearTimeout(timer);request.current++;window.removeEventListener("focus",reload)}
+  },[scope,archived,revision,projects])
+  useLayoutEffect(()=>{
+    const target=menu?.row
+    if(target&&(scope===null||scope===target.space)&&!page?.entries.some(r=>
+      r.id===target.id&&r.space===target.space&&r.generation===target.generation))setMenu(undefined)
+  },[menu,page,scope,setMenu])
+  return <div className="session-list" aria-label={archived?"已归档对话":scope?"项目对话":"最近对话"} aria-busy={loading}>
+    {page?.entries.map(children)}
+    {error?<button onClick={()=>void load()}>重试加载对话</button>:page?.before?
+      <button disabled={loading} onClick={()=>void load(page.before)}>加载更多</button>:
+      !page?.entries.length&&!loading&&<small>{archived?"暂无归档":"暂无对话"}</small>}
+  </div>
+}
 
 export function SessionRail({projects,home,selected,session,revision,boards,board,rows,view,detail,busy,open,create,add,configureProject,archive,switchBoard,createBoard,openRow,canDeleteBoard,deleteBoard}:NavProps){
-  const [scope,filter]=useState<string|null>(null)
+  const [expandedProjects,setExpandedProjects]=useState<Set<string>>(()=>new Set())
+  const filtered=projects.some(p=>expandedProjects.has(p.id))
   const [archived,history]=useState(false)
   const [boardsOpen,setBoardsOpen]=useState<Record<string,boolean>>({})
   const [creating,setCreating]=useState(false)
   const [newName,setNewName]=useState("")
   const [savingProject,setSavingProject]=useState(false)
-  const [cache,setCache]=useState<Record<string,SessionPage>>({})
-  const [error,fail]=useState(false)
-  const [loading,wait]=useState(false)
-  const request=useRef(0)
-  const cacheKey=(scope??"__all__")+":"+(archived?"1":"0")
-  // Recent entries can be unsent drafts. Never show them as a project's
-  // conversations while the filtered page is loading.
-  const page=cache[cacheKey]
   const [menu,setMenu]=useState<MenuTarget>()
   const panel=useRef<HTMLDivElement>(null)
-  function showMenu(e:React.MouseEvent<HTMLButtonElement>|React.KeyboardEvent<HTMLButtonElement>,row?:SessionRow){
+  function showMenu(e:MenuEvent,row?:SessionRow){
     if("key" in e&&e.key!=="ContextMenu"&&!(e.shiftKey&&e.key==="F10"))return
     e.preventDefault()
     e.stopPropagation()
@@ -143,14 +184,11 @@ export function SessionRail({projects,home,selected,session,revision,boards,boar
     if(e.type==="click"&&menu?.anchor===anchor){setMenu(undefined);return}
     const rect=anchor.getBoundingClientRect()
     const mouse="clientX" in e&&e.type==="contextmenu"&&(e.clientX||e.clientY)
-    setMenu({anchor,list:cacheKey,row,x:mouse?e.clientX:rect.left+8,y:mouse?e.clientY:rect.bottom+4})
+    setMenu({anchor,row,x:mouse?e.clientX:rect.left+8,y:mouse?e.clientY:rect.bottom+4})
   }
   useLayoutEffect(()=>{
-    if(!menu)return
-    const target=menu.row
-    if(busy||menu.list!==cacheKey||!menu.anchor.isConnected||target&&!page?.entries.some(r=>
-      r.id===target.id&&r.space===target.space&&r.generation===target.generation))setMenu(undefined)
-  },[menu,page,busy,cacheKey])
+    if(menu&&(busy||!menu.anchor.isConnected))setMenu(undefined)
+  },[menu,busy,projects,expandedProjects,archived])
   useLayoutEffect(()=>{
     const el=panel.current
     if(!el||!menu)return
@@ -192,30 +230,20 @@ export function SessionRail({projects,home,selected,session,revision,boards,boar
     items[next]?.focus({preventScroll:true})
   }
   const boardOwner=(b:Board)=>b.space??home
-  async function load(before:number|null=null){
-    const key=cacheKey
-    const seq=++request.current
-    fail(false);wait(true)
-    try{
-      const data=await api.sessions(scope,archived,before,scope!==null)
-      if(seq===request.current){
-        setCache(prev=>({...prev,[key]:before&&prev[key]?{...data,entries:prev[key].entries.concat(data.entries)}:data}))
-      }
-    }catch{
-      if(seq===request.current){
-        fail(true)
-        setCache(prev=>{const next={...prev};delete next[key];return next})
-      }
-    }
-    finally{if(seq===request.current)wait(false)}
-  }
+  const boardSpace=view==="board"&&board?boardOwner(board):undefined
   useEffect(()=>{
-    const reload=()=>{void load()}
-    const timer=setTimeout(()=>void load(),revision?100:0)
-    window.addEventListener("focus",reload)
-    return ()=>{clearTimeout(timer);request.current++;window.removeEventListener("focus",reload)}
-  },[scope,archived,revision,projects])
-  const list=(page?.entries??[]).map(row=>{
+    if(boardSpace)setExpandedProjects(prev=>prev.has(boardSpace)?prev:new Set(prev).add(boardSpace))
+  },[boardSpace,board?.id])
+  function toggleProject(space:string){
+    if(!filtered||(expandedProjects.size===1&&expandedProjects.has(space)))history(false)
+    setExpandedProjects(prev=>{
+      const next=new Set(prev)
+      if(next.has(space))next.delete(space)
+      else next.add(space)
+      return next
+    })
+  }
+  function renderRow(row:SessionRow){
     const title=row.title||(row.first?"首个会话":"新会话")
     const project=projects.find(p=>p.id===row.space)?.name
     const active=session===row.id&&selected===row.space
@@ -229,14 +257,11 @@ export function SessionRail({projects,home,selected,session,revision,boards,boar
         <span>{title}</span>{row.draft&&<small>草稿</small>}
       </button>
     </div>
-  })
-  const entries=<div className="session-list" aria-label={archived?"已归档对话":scope?"项目对话":"最近对话"}>
-    {archived&&<button className="session-unfilter" onClick={()=>history(false)}><ChevronRight/>退出归档视图</button>}
-    {list}
-    {error?<button onClick={()=>void load()}>重试加载对话</button>:page?.before?
-      <button disabled={loading} onClick={()=>void load(page.before)}>加载更多</button>:
-      !list.length&&!loading&&<small>{archived?"暂无归档":"暂无对话"}</small>}
-  </div>
+  }
+  const entries=(scope:string|null)=><SessionList key={archived?"archived":"active"} scope={scope} archived={archived}
+    revision={scope===null?revision.recent:revision.bySpace[scope]??revision.all} projects={projects}
+    menu={menu} setMenu={setMenu}>{renderRow}</SessionList>
+  const exitArchive=archived&&<button className="session-unfilter" onClick={()=>history(false)}><ChevronRight/>退出归档视图</button>
   async function submitNewProject(e:React.FormEvent){
     e.preventDefault()
     const trimmed=newName.trim()
@@ -262,22 +287,22 @@ export function SessionRail({projects,home,selected,session,revision,boards,boar
         disabled={savingProject} onMouseDown={e=>e.preventDefault()}
         onClick={()=>{setCreating(false);setNewName("")}}><X size={14}/></button>
     </form>}
+    {filtered&&exitArchive}
     {projects.map(p=>{
-      const expanded=scope===p.id
+      const expanded=expandedProjects.has(p.id)
       const isCurrent=selected===p.id
       const ownedBoards=boards.filter(b=>boardOwner(b)===p.id)
-      const viewingOwnedBoard=view==="board"&&!!board&&ownedBoards.some(b=>b.id===board.id)
-      const showBoards=boardsOpen[p.id]??viewingOwnedBoard
+      const showBoards=boardsOpen[p.id]??(boardSpace===p.id)
       return <React.Fragment key={p.id}>
         <div className="session-line">
           <button className={isCurrent?"project-active":""} aria-expanded={expanded} aria-label={"项目 · "+p.name}
-            onClick={()=>{history(false);filter(expanded?null:p.id)}}>
+            aria-controls={expanded?"project-branch-"+p.id:undefined} onClick={()=>toggleProject(p.id)}>
             {expanded?<ChevronDown/>:<Folder/>}<span>{p.name}</span></button>
           <button className="session-icon" aria-label={"项目设置 · "+p.name} title={"设置「"+p.name+"」的规则与隐私权限"} onClick={()=>configureProject(p.id)}><Settings2 size={14}/></button>
           <button className="session-icon" aria-label={"新对话 · "+p.name} title={"在「"+p.name+"」中开始新对话"} onClick={()=>create(p.id)}><Plus/></button>
         </div>
-        {(expanded||viewingOwnedBoard)&&<div className="project-branch">
-          {expanded&&entries}
+        {expanded&&<div className="project-branch" id={"project-branch-"+p.id} role="group" aria-label={p.name}>
+          {entries(p.id)}
           {ownedBoards.length>0?<div className="project-boards-group">
             <div className="session-line project-boards-head">
               <button type="button" aria-expanded={showBoards}
@@ -318,12 +343,13 @@ export function SessionRail({projects,home,selected,session,revision,boards,boar
       </React.Fragment>
     })}
     <div className="session-line session-tabs">
-      <button aria-pressed={!scope&&!archived} onContextMenu={e=>showMenu(e)} onKeyDown={e=>showMenu(e)}
-        onClick={()=>{setMenu(undefined);history(false);filter(null)}}>最近对话</button>
+      <button aria-pressed={!filtered&&!archived} onContextMenu={e=>showMenu(e)} onKeyDown={e=>showMenu(e)}
+        onClick={()=>{setMenu(undefined);history(false);setExpandedProjects(new Set())}}>最近对话</button>
       <button aria-label="对话列表选项" title="对话列表选项" aria-haspopup="menu" aria-expanded={!!menu&&!menu.row}
         onClick={e=>showMenu(e)} onContextMenu={e=>showMenu(e)} onKeyDown={e=>showMenu(e)}><Ellipsis/></button>
     </div>
-    {!scope&&entries}
+    {!filtered&&exitArchive}
+    {!filtered&&entries(null)}
     {menu&&<div ref={panel} popover="manual" className="session-menu" role="menu" aria-label={menu.row?"对话操作":"对话列表选项"} onKeyDown={menuKey}>
       {menu.row&&!archived&&<button role="menuitem" onClick={()=>{setMenu(undefined);open(menu.row!)}}><MessageSquare/>打开对话</button>}
       {menu.row?<button role="menuitem" onClick={()=>{setMenu(undefined);archive(menu.row!,!archived)}}>

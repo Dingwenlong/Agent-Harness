@@ -203,6 +203,36 @@ fn instructions_for(input: &str, prefs: &[String]) -> Result<String> {
     }
     Ok(format!("{}\n{}", inference::INSTRUCTIONS, guidance))
 }
+// Read-only disclosure for the embedded plain-text composer. Never create a
+// grant here. An initial grant clears previous cloud projections, so only
+// the fixed instruction can be offered before that grant.
+fn delivery(s: &Store) -> Result<Value> {
+    let (account, model) = target(s)?;
+    let (space, sid) = s.selected()?;
+    s.with_core(|db, c| {
+        let tx = db.transaction().map_err(|_| VAULT)?;
+        let permit = cloud::permit(&tx, &c.owner, space, sid)?;
+        let granted = cloud::allowed(&tx, &c.owner, space, sid, &permit)?;
+        let name: String = tx
+            .query_row(
+                "SELECT name FROM local_spaces WHERE owner_id=? AND space_id=? AND session_id=?",
+                [&c.owner, space, sid],
+                |row| row.get(0),
+            )
+            .map_err(|_| STALE)?;
+        let (labels, binding) = if granted {
+            memory::remote_projection(&tx, &c.owner, space, sid)?
+        } else {
+            Default::default()
+        };
+        Ok(json!({
+            "name":name,"session":sid.get(..8).ok_or(STALE)?,"granted":granted,
+            "permit":permit,"binding":binding,"config":s.index.config,
+            "account":account,"model":model.slug,"instructions":instructions_for("", &labels)?,
+            "seconds":inference::TIMEOUT_SECS,"maxBytes":inference::MAX_OUTPUT
+        }))
+    })
+}
 fn check_access(s: &Store, permit: &str) -> Result<()> {
     s.with_core(|db, c| {
         let (space, sid) = c.project.as_ref().ok_or(STALE)?;
@@ -636,6 +666,13 @@ impl Runtime {
                 return Ok(result);
             }
             "text.status" => r.empty()?,
+            "text.delivery" => {
+                r.empty()?;
+                if self.active() {
+                    return Err(BUSY);
+                }
+                return delivery(s);
+            }
             "text.history" => {
                 r.empty()?;
                 return Ok(json!({"items":s.history()?}));

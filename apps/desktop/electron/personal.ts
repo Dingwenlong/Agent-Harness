@@ -16,6 +16,7 @@ import { customRequest, projectionRecheck } from "./customModels"
 import { selectTools, SelectionError, textExtensions } from "./toolSelection"
 import { hasContent } from "./library"
 import { confirmText, textHost } from "./textHost"
+import { offerPlain } from "./plainText"
 
 type Register = (channel: string, handler: (input: any)=>Promise<unknown>)=>void
 const actions:PersonalAction[] = ["status","connect","reauthorize","cancel","configure","select","toggle","set_models","activate","remove","disconnect","usage"]
@@ -117,7 +118,7 @@ async function packageBinary() {
 function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>BrowserWindow|undefined,confirmLoop:ConfirmLoop,daemon:DesktopDaemon,appearance:()=>WorkAppearance){
   let closed=false, opening=true, prompting=false
   let pending:{id:string, resolve:(v:any)=>void, reject:(why:string)=>void,permit?:()=>Promise<boolean>,
-    recheck?:ReturnType<typeof projectionRecheck>,large?:boolean}|undefined
+    recheck?:ReturnType<typeof projectionRecheck>,large?:boolean,plain?:(kind:string,details:unknown)=>boolean}|undefined
   let team:{id:string,step:number,limit:number,permit:()=>Promise<boolean>}|undefined
   let notice:string|undefined,flow:string|undefined
   const live=()=>!closed&&valid()&&!win.isDestroyed()
@@ -174,13 +175,14 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
           if(!current()||!request?.permit||!await request.permit()||!current())return 0
           return confirmText(textOwner(),m.details,current,appearance())
         }
-        const decision=m.kind==="team_send" ? reviewTurn(m.details) :
+        const decision=request?.plain ? Promise.resolve(request.plain(m.kind,m.details)?1:0) :
+          m.kind==="team_send" ? reviewTurn(m.details) :
           m.kind==="loop" ? confirmLoop(m.details) :
           m.kind==="api_recheck" ? request?.recheck?.(m.details,()=>live()&&pending===request)??Promise.resolve(0) :
           m.kind==="send"||m.kind==="api_tool" ? reviewSend() : prompt(win,m.kind,m.details,live)
         decision
           .then(async choice=>{
-            if((m.kind==="send"||m.kind==="api_tool")&&choice===1&&(!request?.permit||!await request.permit()))choice=0
+            if((request?.plain||m.kind==="send"||m.kind==="api_tool")&&choice===1&&(!request?.permit||!await request.permit()))choice=0
             if(live()&&(m.kind==="team_send"||pending===request))write({challenge:m.challenge,choice})
           })
           .catch(close).finally(()=>{prompting=false})
@@ -196,13 +198,13 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
       }
     }catch{close()}
   }
-  async function rpc(method:string,params:object={},permit?:()=>Promise<boolean>):Promise<any>{
+  async function rpc(method:string,params:object={},permit?:()=>Promise<boolean>,plain?:(kind:string,details:unknown)=>boolean):Promise<any>{
     if(pending||!live()) throw stopped
     if(method==="text.stop"&&team&&team.id===(params as {id?:string}).id)team=undefined
     const reply=await new Promise<any>((resolve,reject)=>{
       const id=randomUUID()
       const large=method==="text.loop_run"
-      pending={id,resolve,reject,permit,large,recheck:projectionRecheck(method,id,params,permit)}
+      pending={id,resolve,reject,permit,large,plain,recheck:projectionRecheck(method,id,params,permit)}
       timer=setTimeout(close,large?850_000:300_000)
       try{write({request_id:id,method,params})}catch{close()}
     })
@@ -274,6 +276,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
   let leaseScope:ProjectScope|undefined
   const sameScope=(scope?:ProjectScope)=>leaseScope?.space===scope?.space&&leaseScope?.session===scope?.session
   let loopConsent:ConfirmLoop|undefined
+  let offered:ReturnType<typeof offerPlain>|undefined
   const text=textHost(async(owner,method,p,mode)=>{
     if(!channel?.live())return {error:"ERR_SERVICE_CLOSED"}
     if(busy)return {error:"ERR_PLAN_BUSY"}
@@ -427,6 +430,19 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
           return current===permit&&doc===generation&&text.owner()===owner&&owner.isVisible()
         })
       }
+      if(method==="send_plain"){
+        const offer=offered,bound=channel
+        offered=undefined
+        if(!offer)throw "ERR_POLICY_CHANGED"
+        const input=p as {ticket:string;id:string;text:string;expected_config_revision:number}
+        const {id,text:body,expected_config_revision}=input
+        const decide=offer.begin(input)
+        const current=()=>doc===generation&&bound.live()&&text.owner()===owner&&foreground()&&text.focused()
+        const permit=async()=>current()&&offer.permit===await projects.planningPermit().catch(()=>undefined)&&
+          sameScope(await projects.scope())&&current()
+        if(!offer.match(await bound.rpc("text.delivery"))||!await permit())throw "ERR_POLICY_CHANGED"
+        return await bound.rpc("text.send",{id,text:body,expected_config_revision},permit,decide)
+      }
       if(method==="send"){
         const permit=await projects.planningPermit()
         if(doc!==generation||!channel?.live()||text.owner()!==owner||!owner.isFocused())throw "ERR_POLICY_CHANGED"
@@ -439,11 +455,29 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
           })
         }catch(error){throw changed?"ERR_POLICY_CHANGED":error}
       }
-      return await channel.rpc("text."+method,p)
+      const bound=channel
+      const result=await bound.rpc("text."+method,p)
+      if((mode==="work"||mode==="history")&&["status","switch_model","review","stop"].includes(method)){
+        offered=undefined
+        if(!result.run&&!result.next&&result.auth==="authorized"&&result.model){
+          try{
+            const disclosure=await bound.rpc("text.delivery")
+            if(!sameScope(await projects.scope())||doc!==generation||!bound.live()||text.owner()!==owner)
+              throw "ERR_SCOPE_INVALID"
+            offered=offerPlain(disclosure,result)
+            return {...result,delivery:offered.preview}
+          }catch(e){
+            // A blocked project may still read its local history.
+            if(e==="ERR_SCOPE_INVALID"||!bound.live())throw e
+            return {...result,delivery:null,deliveryError:safe(e)}
+          }
+        }
+      }
+      return result
     }catch(e){return {error:channel?.live()?safe(e):"ERR_SERVICE_CLOSED"}}
     finally{if(generation===doc)busy=false}
   })
-  const reset=()=>{generation++;loopConsent=undefined;text.close();channel?.close();channel=undefined;busy=false}
+  const reset=()=>{generation++;offered=undefined;loopConsent=undefined;text.close();channel?.close();channel=undefined;busy=false}
   handle("work-plan-run",async ()=>{throw Error(retiredTaskMessage)})
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
@@ -531,6 +565,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     }finally{
       if(doc===generation){
         if(opening){
+          offered=undefined
           reflection=undefined
           // Saved copies carry no tool grant into the workspace.
           generation++

@@ -1,5 +1,5 @@
 import React, {useLayoutEffect, useRef, useState} from "react"
-import {Bell, PanelLeftOpen, Search} from "lucide-react"
+import {Bell, PanelLeftClose, PanelLeftOpen, Search} from "lucide-react"
 import type {InboxState} from "../shared"
 import {Sheet} from "./centaurus"
 import {watchText} from "./portable"
@@ -53,15 +53,16 @@ export function DesktopFrame({inbox,openFolder,find,blocked,children}:FrameProps
   return <div className="desktop" ref={root}>
     <div className="shell-bar" role="banner">
       <div className="shell-location" inert={blocked}>
-        <button className="shell-restore" data-left-restore="" aria-controls="left-navigation" aria-label="展开侧栏" title="展开侧栏" hidden><PanelLeftOpen/></button>
-        <span className="shell-brand">
-          <img src={logo} alt=""/>Centaurus
-          <span className="shell-beta">Alpha <span className="shell-version">v{__APP_VERSION__}</span></span>
-        </span>
+        <img className="shell-logo" src={logo} alt="Centaurus"/>
+        {available && <>
+          <button className="shell-toggle" data-left-restore="" aria-controls="left-navigation" disabled={blocked}>
+            <PanelLeftClose className="rail-close"/><PanelLeftOpen className="rail-open"/>
+          </button>
+          <button className="shell-find" aria-label="全局搜索" title="全局搜索 (Ctrl+K)"
+            aria-keyshortcuts="Control+K Meta+K" disabled={blocked} onClick={find}><Search/></button>
+        </>}
+        <span className="shell-beta">Alpha <span className="shell-version">v{__APP_VERSION__}</span></span>
       </div>
-      {available && <button className="shell-find" aria-label="全局搜索" aria-keyshortcuts="Control+K Meta+K" disabled={blocked} onClick={find}>
-        <Search/><span>搜索工作区</span><kbd>Ctrl K</kbd>
-      </button>}
       <div className="shell-tools" inert={blocked}>
         {openFolder && <Inbox info={inbox??[]} openFolder={openFolder}/>}
       </div>

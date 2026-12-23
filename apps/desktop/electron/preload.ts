@@ -1,6 +1,31 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron"
 import type { Desktop } from "../shared"
 import type {FileOffer} from "../conversation"
+import type {ProfileRequest} from "../projectTasks"
+
+// The workspace can read a profile, but cannot supply a new permission
+// payload. Capture the displayed controls before the page handles the click.
+let rulesClick:Extract<ProfileRequest,{action:"set"}>|undefined
+window.addEventListener("click",event=>{
+  rulesClick=undefined
+  const button=event.target
+  if(!event.isTrusted||!document.hasFocus()||!(button instanceof HTMLButtonElement)||
+    !button.matches(".pr-footer button[data-save-rules]:enabled")||!button.getClientRects().length)return
+  const form=button.closest<HTMLElement>(".project-rules")
+  if(!form||form.closest("[inert]"))return
+  const {space,revision}=form.dataset
+  const toggle=(name:string)=>form.querySelector<HTMLInputElement>('input[type="checkbox"][name="'+name+'"]:enabled')?.checked
+  const no_model=toggle("no_model"),skill=toggle("skill"),inspector=toggle("inspector"),poster=toggle("poster")
+  const required=form.querySelector<HTMLInputElement>('input[name="required"]:enabled')?.value
+  const raw=form.querySelector<HTMLTextAreaElement>('textarea[name="cases"]:enabled')?.value
+  if(!space||!revision||no_model===undefined||skill===undefined||inspector===undefined||
+    poster===undefined||required===undefined||raw===undefined)return
+  let cases
+  try{cases=raw.trim()?JSON.parse(raw):[]}catch{return}
+  const intent=rulesClick={action:"set" as const,space,revision:Number(revision),
+    settings:{model:"off" as const,no_model,skill,inspector,poster,required,cases}}
+  setTimeout(()=>{if(rulesClick===intent)rulesClick=undefined},0)
+},true)
 
 // Files and paths stay in the isolated world. Only a native gesture can
 // create an offer, and it can be redeemed once by the mounted composer.
@@ -83,7 +108,15 @@ const api: Desktop = {
     },
     personalMemory:input=>ipcRenderer.invoke("project-personal-memory",input),
     learning:input=>ipcRenderer.invoke("project-learning",input),
-    profile: input=>ipcRenderer.invoke("project-profile",input),
+    profile: input=>{
+      if(input?.action==="get")return ipcRenderer.invoke("project-profile",input)
+      const change=rulesClick
+      rulesClick=undefined
+      if(!change||input?.action!=="save"||Object.keys(input).length!==3||
+         change.space!==input.space||change.revision!==input.revision)
+        return Promise.reject(Error("请在项目设置中点击保存规则。"))
+      return ipcRenderer.invoke("project-profile",change)
+    },
     directory: input=>ipcRenderer.invoke("project-directory",input),
     outcome: input=>ipcRenderer.invoke("project-outcome",input),
     reuse: input=>ipcRenderer.invoke("project-reuse",input),

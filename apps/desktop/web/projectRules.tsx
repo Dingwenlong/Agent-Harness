@@ -34,13 +34,13 @@ export function ProjectRules({project,open,onClose}:{project:Project;open?:boole
   const [error,warn]=useState("")
   const [cases,edit]=useState("")
   const [advOpen,setAdvOpen]=useState(false)
-  const initial=useRef("")
+  const initial=useRef<Profile["settings"]|undefined>(undefined)
   async function load(){
     warn(""); wait(true)
     try{
       const next=await api.profile({space:project.id,action:"get"})
       const rawCases=next?.settings.cases.length?JSON.stringify(next.settings.cases,null,2):""
-      initial.current=next?JSON.stringify({...next.settings,cases:rawCases}):""
+      initial.current=next?.settings
       show(next)
       edit(rawCases)
       setAdvOpen(Boolean(rawCases.trim()))
@@ -57,25 +57,38 @@ export function ProjectRules({project,open,onClose}:{project:Project;open?:boole
     onClose?.()
   }
   async function save(){
-    if(!view||busy)return
+    if(!view||busy||view.space!==project.id||!dirty)return
     warn("");wait(true)
     try{
       const examples=cases.trim()?JSON.parse(cases):[]
       if(!Array.isArray(examples)||examples.length>4)throw Error("最多设置四组验证用例。")
-      const result=await api.profile({action:"set",space:project.id,revision:view.revision,settings:{...view.settings,model:"off",cases:examples}})
+      const result=await api.profile({action:"save",space:project.id,revision:view.revision})
       if(result){show(undefined);onClose?.()}
     }catch(e){warn(e instanceof SyntaxError?"请核对验证用例的 JSON 格式。":String(e).split("Error: ").at(-1)??"保存失败")}
     finally{wait(false)}
   }
-  const settings=view?.settings
-  const dirty=!!settings&&JSON.stringify({...settings,cases})!==initial.current
+  const settings=view?.space===project.id?view.settings:undefined
+  const before=initial.current
+  const changes:string[]=[]
+  if(settings&&before){
+    if(settings.no_model!==before.no_model)changes.push(settings.no_model?"禁止联网调用模型":"允许按需联网")
+    for(const {key,title} of toolRows){
+      if(settings[key]!==before[key])changes.push((settings[key]?"启用":"关闭")+title.split(" · ")[0])
+    }
+    if(settings.required!==before.required)changes.push(settings.required?"更新必含文字":"清除必含文字")
+    try{
+      if(JSON.stringify(cases.trim()?JSON.parse(cases):[])!==JSON.stringify(before.cases))
+        changes.push(cases.trim()?"更新验证用例":"清除验证用例")
+    }catch{changes.push("验证用例格式有误")}
+  }
+  const dirty=changes.length>0
   return <>
     {open===undefined&&<button className="ct-minor" onClick={load} disabled={busy}><Settings2 size={15}/>项目规则</button>}
     {!view&&error&&<span role="alert">{error}</span>}
     {view&&settings&&<Sheet title={"项目设置 · "+project.name} close={dismiss}>
-      <div className="project-rules">
+      <div className="project-rules" data-space={view.space} data-revision={view.revision}>
         <div className="pr-lead">
-          <span>仅影响「{project.name}」，所有规则保存在这台电脑。</span>
+          <span>仅对「{project.name}」生效，规则保存在本机。</span>
           <span className="pr-ver">规则 v{view.revision}</span>
         </div>
 
@@ -87,10 +100,10 @@ export function ProjectRules({project,open,onClose}:{project:Project;open?:boole
                 本项目禁止联网调用 AI 模型
                 <em className={"pr-pill"+(settings.no_model?" is-on":"")}>{settings.no_model?"纯本机模式":"允许联网"}</em>
               </strong>
-              <small>{settings.no_model?"已开启：本项目的对话与资料绝不发送给云端模型。":"关闭状态：可按需选择云端模型，每次发送前仍需你逐字确认。"}</small>
+              <small>{settings.no_model?"本项目不再向云端模型发送新请求。":"可按需使用云端模型。ChatGPT 首次发送时需授权当前会话。"}</small>
             </span>
             <span className="pr-toggle">
-              <input type="checkbox" disabled={busy} checked={settings.no_model}
+              <input type="checkbox" name="no_model" disabled={busy} checked={settings.no_model}
                 onChange={e=>show({...view,settings:{...settings,no_model:e.target.checked}})}/>
               <span className="pr-track" aria-hidden="true"/>
             </span>
@@ -111,7 +124,7 @@ export function ProjectRules({project,open,onClose}:{project:Project;open?:boole
                   <small>{desc}</small>
                 </span>
                 <span className="pr-toggle">
-                  <input type="checkbox" disabled={busy} checked={settings[key]}
+                  <input type="checkbox" name={key} disabled={busy} checked={settings[key]}
                     onChange={e=>show({...view,settings:{...settings,[key]:e.target.checked}})}/>
                   <span className="pr-track" aria-hidden="true"/>
                 </span>
@@ -128,7 +141,7 @@ export function ProjectRules({project,open,onClose}:{project:Project;open?:boole
               <small>可选</small>
               {settings.required.length>0&&<span className="pr-count">{settings.required.length} / 120</span>}
             </span>
-            <input className="field" disabled={busy} value={settings.required} maxLength={120}
+            <input className="field" name="required" disabled={busy} value={settings.required} maxLength={120}
               placeholder="例如固定落款、免责声明或关键词，缺少时不会交付"
               onChange={e=>show({...view,settings:{...settings,required:e.target.value}})}/>
           </label>
@@ -149,7 +162,7 @@ export function ProjectRules({project,open,onClose}:{project:Project;open?:boole
                 {cases.trim()&&<button type="button" className="pr-mini-link" disabled={busy} onClick={()=>edit("")}>清空</button>}
               </span>
             </div>
-            <textarea aria-label="隔离验证用例" className="field" disabled={busy} rows={4} value={cases} onChange={e=>edit(e.target.value)}
+            <textarea aria-label="隔离验证用例" name="cases" className="field" disabled={busy} rows={4} value={cases} onChange={e=>edit(e.target.value)}
               placeholder={sampleCase}/>
           </div>
         </details>
@@ -157,10 +170,12 @@ export function ProjectRules({project,open,onClose}:{project:Project;open?:boole
         {error&&<p className="pr-error" role="alert">{error}</p>}
 
         <footer className="pr-footer">
-          <span className={"pr-dirty"+(dirty?" is-dirty":"")}>{dirty?"有未保存修改":"保存前将再次核对变更"}</span>
+          <div className="pr-dirty" role="status">
+            {dirty?<><strong>{changes.join("、")}</strong><span>保存后，已预览的任务需重新核对。</span></>:"没有待保存的更改"}
+          </div>
           <div className="pr-footer-actions">
             <button type="button" className="outline" disabled={busy} onClick={dismiss}>取消</button>
-            <button type="button" className="primary" disabled={busy} onClick={save}>{busy?"保存中…":"核对并保存"}</button>
+            <button type="button" className="primary" data-save-rules disabled={busy||!dirty} onClick={save}>{busy?"保存中…":"保存规则"}</button>
           </div>
         </footer>
       </div>

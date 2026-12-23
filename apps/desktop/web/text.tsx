@@ -8,7 +8,8 @@ import {CustomModels} from "./customModels"
 import "./text.css"
 
 type Run={id:string,partial:string,stopping:boolean}
-type State={teamError?:string|null,next?:{id:string;step:number}|null,account:string|null,auth:string,model:string|null,model_name?:string|null,models?:{display_name:string;slug:string}[],config:number,quota:string,run:Run|null}
+type Delivery={ticket:string;name:string;session:string;granted:boolean;instructions:string}
+type State={delivery?:Delivery|null;deliveryError?:string;teamError?:string|null,next?:{id:string;step:number}|null,account:string|null,auth:string,model:string|null,model_name?:string|null,models?:{display_name:string;slug:string}[],config:number,quota:string,run:Run|null}
 type ResponseInfo={
   status:number,content_types:string[],fields:number,body:string,
   encoding:string,transfer:string,length:number|null,protocol:string
@@ -76,7 +77,7 @@ const notes:Record<string,string>={
   ERR_STREAM_WORKER:"本机接收过程意外退出。",
   ERR_MODEL_LIMIT:"回复超出本机接收限制。",
   ERR_IDEMPOTENCY_CONFLICT:"本次请求已登记。请查看本机记录。",
-  ERR_PROJECT_RULE:"当前项目规则不允许本次模型规划。请检查模型限制和必需的验收条件。",
+  ERR_PROJECT_RULE:"当前项目规则禁止调用模型。请检查模型限制和必需的验收条件。",
   ERR_POLICY_CHANGED:"配置或窗口已变化，请重新核对。",
   ERR_PLAN_INTERRUPTED:"上次任务中断，无法确认远端是否完成。",
   ERR_SERVICE_CLOSED:"与本机服务的连接已断开。请"+exit+"后重新打开，查看本机记录。"
@@ -247,7 +248,9 @@ function TextWork(){
   const plan=!projectRequest&&planningAnswer?parseWorkPlan(planningAnswer,entry?.text):undefined
   const proposal=projectRequest&&planningAnswer?parseProjectPlan(planningAnswer):undefined
   const invalidLimit=criteria.limit!==""&&(!/^[0-9]+$/.test(criteria.limit)||Number(criteria.limit)<1||Number(criteria.limit)>65536)
-  const canSend=!state?.next&&!!ready&&!busy&&!run&&!invalidLimit&&!invalidGoal&&bytes<=(teamMode?4000:16384)&&!!text.trim()
+  const plain=!project&&!reflecting&&!planning&&!teamMode
+  const delivery=plain?state?.delivery:undefined
+  const canSend=delivery!==null&&!state?.next&&!!ready&&!busy&&!run&&!invalidLimit&&!invalidGoal&&bytes<=(teamMode?4000:16384)&&!!text.trim()
   const rules=entry&&checks.get(entry.id)
   const suggestion=reflecting&&isReflection(entry?.text)?parseReflection(entry?.answer):undefined
   const canSave=(!reflecting||!!suggestion)&&entry?.status==="completed"&&entry.outcome==="accepted"&&!!entry.answer&&
@@ -279,7 +282,8 @@ function TextWork(){
         else throw "ERR_SERVICE_CLOSED"
         return
       }
-      const next=await request<State>(action,p)
+      const next=await (action==="send"&&delivery?
+        request<State>("send_plain",{...p,ticket:delivery.ticket}):request<State>(action,p))
       if(action==="usage")return
       // Publish the history and its matching state together. A send can
       // finish before the first refresh, especially on a quota error.
@@ -325,6 +329,11 @@ function TextWork(){
             setState(stopped)
           }catch{setState(undefined)}
         }
+      }
+      // A rejected gesture consumes its disclosure. Re-read only the
+      // current state so a corrected draft can be sent without replay.
+      if(action==="send"&&delivery&&!reading&&["ERR_INVALID_REQUEST","ERR_PLAN_CANCELLED"].includes(String(e))){
+        try{setState(await request<State>("status"))}catch{reading=true}
       }
       const invalid=reading||action==="status"||[
         "ERR_SERVICE_CLOSED","ERR_PLAN_VAULT","ERR_STORAGE_UNAVAILABLE","ERR_SCOPE_INVALID",
@@ -413,7 +422,15 @@ function TextWork(){
           <p>{reflecting?"用不含敏感信息的例子描述做法、问题和纠正结果。只发送此处新写的内容、复盘指令和已授权的会话提示。不会自动读取任务、纠正记录或技能。":teamMode?"规划模型列出条件，执行模型交付候选。本机核验后，规划模型在独立请求中逐项复核，最终由你验收。仅使用本页输入，每次发送前单独确认。":
             project?"ChatGPT 会根据目标建议一种本机工具。本次只发送规划说明、下方目标和固定指令。保存计划后，可选择单步执行或授权 AI 根据每步结果继续。":
             planning?"只发送规划说明、下方目标和固定指令。工具结果、资料、知识和验收条件留在本机。":
-            "发送前可核对正文、固定指令和你允许发给模型的偏好。画布资料、知识和验收条件留在本机。"}请勿粘贴仅限本机的内容。</p>
+            "只向 OpenAI 发送本次输入和下方指令，使用 ChatGPT 套餐额度。历史、文件和画布留在本机。"}请勿粘贴仅限本机的内容。</p>
+          {delivery&&<div className="delivery">
+            <div><strong><bdi>{delivery.name}</bdi></strong> · 会话 {delivery.session} · {delivery.granted?"已授权":"首次发送将开启此项目和当前会话的云端模型权限，可在项目规则中撤销。"}</div>
+            <details open={delivery.instructions.includes("\n")}>
+              <summary>附带指令 · 单次请求，最长 120 秒，最多接收 64 KiB</summary>
+              <div>{delivery.instructions}</div>
+            </details>
+          </div>}
+          {delivery===null&&ready&&<p role="alert">{describe(state?.deliveryError)}</p>}
           {teamMode&&<div className="team-limit">
             <label>最多返工 <select aria-label="协作最多返工" value={repairs} disabled={!!busy} onChange={e=>setRepairs(Number(e.target.value))}>
               {[0,1,2].map(n=><option key={n} value={n}>{n} 次</option>)}
@@ -422,18 +439,21 @@ function TextWork(){
           </div>}
           {state&&!ready&&!restricted&&<p role="alert">{exit}，在「管理 ChatGPT」中完成套餐授权并选择模型。</p>}
           <div className="box">
-            <textarea aria-label="本次输入" ref={input} autoFocus rows={5} spellCheck={false} disabled={!!busy||!ready}
+            <textarea aria-label="本次输入" data-plain-input={delivery?"":undefined} ref={input} autoFocus rows={5} spellCheck={false} disabled={!!busy||!ready}
               placeholder={reflecting?"例如，两次月报都把退款算进销售额。下次应先统一净额口径，再核对总额。":project?"例如，下周要办一场产品体验会，帮我列出筹备步骤":
-                planning?"例如先整理资料，再根据报告起草一份通知":"输入文字，按 Ctrl + Enter 核对发送内容"} value={text}
+                planning?"例如先整理资料，再根据报告起草一份通知":delivery?"输入文字，按 Ctrl + Enter "+(delivery.granted?"发送":"授权并发送"):"输入文字，按 Ctrl + Enter 核对发送内容"} value={text}
               aria-invalid={invalidGoal}
               onChange={e=>edit(e.target.value)}
               onKeyDown={e=>{
-                if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.nativeEvent.isComposing){e.preventDefault();send()}
+                if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.nativeEvent.isComposing){e.preventDefault();if(!e.repeat)send()}
               }}/>
             <footer><small className={invalidGoal||bytes>(teamMode?4000:16384)?"warn":""}>
               {project?Array.from(goal).length+" / 500 字":bytes.toLocaleString("en-US")+(teamMode?" / 4,000 字节":" / 16,384 字节")}
             </small>
-              <button className="primary" disabled={!canSend} onClick={send}>{busy==="send"||busy==="team_start"?"等待确认…":teamMode?"核对并开始":"核对并发送"}</button></footer>
+              <button className="primary" data-plain-ticket={delivery?.ticket} disabled={!canSend} onClick={send}>
+                {delivery!==undefined?busy==="send"?"发送中…":delivery&&!delivery.granted?"授权并发送":"发送":
+                  busy==="send"||busy==="team_start"?"等待确认…":teamMode?"核对并开始":"核对并发送"}
+              </button></footer>
           </div>
           {invalidGoal&&<p role="alert">目标最多 500 字，可分行，请去掉隐藏的控制字符。</p>}
           {project&&<div className="project-examples" role="group" aria-label="试用示例">

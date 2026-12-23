@@ -2,9 +2,9 @@
 
 [架构](architecture-v0.2.md) · [控制台契约](agent-console-contract.md) · [小工具契约](mini-tools-contract.md) · [扩展目录契约](extension-directory-contract.md) · [验收表](acceptance.md) · [V0.1 Beta 实施记录](../v0.1/contracts/unification-review.md)
 
-**[V0.2.0-alpha.5 技能分发与画布引用](alpha.5.md)** 延续 [alpha.4 扩展目录与项目授权](alpha.4.md)，小工具执行仍关闭。前序批次包括 [alpha.1 单项目只读控制台](alpha.1.md)、[alpha.2 主窗口会话体验](alpha.2.md)、[alpha.3a 增量与重连](alpha.3a.md) 和 [alpha.3b 暂停与继续执行](alpha.3b.md)。任务库沿用 CTSK 8。首次复验请使用独立资料目录。
+**[V0.2.0 内部基线已固定](beta.md)**　Windows x64 Alpha.6-p6 沿用 CTSK 8，小工具执行保持关闭。[Alpha.6 单任务协作与经验纠错](alpha.6.md)已签核。历史记录保留 ChatGPT 套餐实测结果。p6 使用隔离资料做离线复验，未验证 Claude、Gemini、DeepSeek 的真实 API Key 渠道，未发布公开 Beta。
 
-[本版逐项回归](../regression/v0.2.md) · [产品能力继承与回归矩阵](../regression/README.md)
+[桌面交互与确认边界](../ui/v0.2/desktop-shell.md) · [本版逐项回归](../regression/v0.2.md) · [产品能力继承与回归矩阵](../regression/README.md)
 
 | 批次 | 交付范围 | 优先级 |
 | --- | --- | --- |

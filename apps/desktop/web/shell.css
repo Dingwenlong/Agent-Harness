@@ -7,23 +7,20 @@
 .shell-bar button{cursor:pointer}
 .shell-bar button[hidden],[data-left-grip][hidden]{display:none}
 .shell-bar svg,.desktop [data-left-rail] svg,.shell-results svg{stroke-width:1.6;width:17px;height:17px;flex:none}
-.shell-location,.shell-tools,.shell-brand{display:flex;align-items:center;gap:8px;min-width:0}
-.shell-location{padding-left:16px;max-width:calc(50% - 176px);white-space:nowrap}
-.shell-brand{color:var(--ink);font:650 17px/1 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.45px;flex:none}
+.shell-location,.shell-tools{display:flex;align-items:center;gap:3px}
+.shell-location{padding-left:16px;white-space:nowrap}
+.shell-logo{width:24px;height:24px;margin-right:5px;-webkit-user-drag:none}
 .shell-beta{display:inline-flex;align-items:center;gap:5px;padding:0 6px;border:1px solid currentColor;border-radius:5px;color:var(--primary);font:600 11px/17px "Segoe UI",sans-serif;letter-spacing:0}
 .shell-beta .shell-version{font-weight:500}
-.shell-brand img{width:24px;height:24px;-webkit-user-drag:none}
+.shell-find+.shell-beta{margin-left:5px}
 /* Leave the caption area clear even when Windows changes its width. */
-.shell-tools{margin-left:auto;margin-right:calc(10px + 100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw));gap:3px;flex:none}
-.shell-bar .shell-find,.shell-bar .shell-tools>button,.shell-bar .shell-restore{display:inline-flex;align-items:center;justify-content:center;border:0;background:transparent;color:var(--secondary);padding:0;width:32px;height:32px;border-radius:7px}
-.shell-bar .shell-find{position:absolute;left:50%;transform:translateX(-50%);width:clamp(230px,23vw,328px);height:29px;gap:8px;padding:0 9px;justify-content:flex-start;font:inherit;background:var(--paper);color:var(--muted);border:1px solid var(--edge)}
-.shell-find kbd{margin-left:auto;font:12px var(--ui-font)}
-.shell-find svg{width:15px;height:15px}
+.shell-tools{margin-left:auto;margin-right:calc(10px + 100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw));flex:none}
+.shell-bar :is(.shell-location,.shell-tools)>button{display:inline-flex;align-items:center;justify-content:center;border:0;background:transparent;color:var(--secondary);padding:0;width:32px;height:32px;border-radius:7px}
+.desktop[data-sidebar="open"] .shell-toggle .rail-open,.desktop:not([data-sidebar="open"]) .shell-toggle .rail-close{display:none}
 .shell-inbox{position:relative}
 .shell-inbox i{position:absolute;top:5px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--primary)}
-.shell-bar :is(.shell-tools>button,.shell-find,.shell-restore):hover{background:var(--hover);color:var(--ink)}
+.shell-bar :is(.shell-location,.shell-tools)>button:hover{background:var(--hover);color:var(--ink)}
 .shell-bar button:focus-visible{outline-offset:-3px}
-@media(max-width:1060px){.shell-location{max-width:calc(50% - 138px);gap:5px}}
 .desktop [data-left-rail]{position:relative;width:var(--side-width,244px);flex:none;box-sizing:border-box;min-height:0;background:var(--sheet);border-right:1px solid var(--stroke);padding:15px 12px 0;overflow:auto;scrollbar-width:thin}
 .desktop[data-sidebar="closed"] [data-left-rail]{display:none}
 .desktop[data-sidebar="peek"] [data-left-rail]{display:flex;position:absolute;z-index:7;inset:0 auto 0 0;box-shadow:10px 0 35px #10204019}

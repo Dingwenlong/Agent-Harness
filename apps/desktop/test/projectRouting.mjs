@@ -28,19 +28,60 @@ try{
   assert.equal(await app.evaluate(({app,dialog,BrowserWindow},paths)=>{
     BrowserWindow.getAllWindows()[0].setPosition(-2600,0)
     dialog.showOpenDialog=async()=>({filePaths:paths,canceled:false})
-    dialog.showMessageBox=async (_win,opts)=>({response:["确认执行","保存规则"].includes(opts.buttons[1])?1:0})
+    app.rulePrompts=0
+    dialog.showMessageBox=async (_win,opts)=>{
+      if(opts.title==="项目规则")app.rulePrompts++
+      return {response:opts.buttons[1]==="确认执行"?1:0}
+    }
     return app.getPath("userData")
   },files),profile)
   const button=name=>page.getByRole("button",{name,exact:true})
   const goal=page.getByLabel("任务目标",{exact:true})
   await goal.waitFor()
   const space=await page.evaluate(async()=>(await window.harness.projects.list()).home)
-  const config=async (settings={})=>page.evaluate(async ({space,settings})=>{
-    const api=window.harness.projects
-    const current=await api.profile({action:"get",space})
-    return api.profile({action:"set",space,revision:current.revision,settings:{...current.settings,...settings}})
-  },{space,settings})
-  const setup=await config({cases,skill:true,inspector:true})
+  const read=()=>page.evaluate(space=>window.harness.projects.profile({action:"get",space}),space)
+  const rules=page.locator(".project-rules")
+  const edit=async()=>{
+    await button("项目设置 · 个人项目").click()
+    await rules.waitFor()
+    assert(await button("保存规则").isDisabled())
+  }
+  const save=async()=>{
+    // The isolated window is offscreen. Restore native foreground ownership
+    // before the trusted click, including after file picker and detail flows.
+    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
+    await page.waitForFunction(()=>document.hasFocus())
+    await button("保存规则").click()
+    await page.waitForFunction(()=>!document.querySelector(".project-rules")||document.querySelector(".pr-error"))
+    assert.equal(await rules.locator(".pr-error").count(),0,(await rules.locator(".pr-error").allTextContents()).join(" "))
+    await rules.waitFor({state:"detached"})
+    assert.equal(await app.evaluate(({app})=>app.rulePrompts),0)
+    return read()
+  }
+  const toggle=name=>rules.locator("label").filter({hasText:name}).click()
+  await edit()
+  await toggle("本项目禁止联网调用")
+  await rules.locator(".pr-footer").getByText("禁止联网调用模型",{exact:true}).waitFor()
+  await rules.getByRole("button",{name:"取消"}).click()
+  assert.equal((await read()).revision,1)
+  await edit()
+  await toggle("逐份摘要 · 内置技能")
+  await toggle("资料检查 · 内置插件")
+  await rules.locator("summary").click()
+  await rules.getByLabel("隔离验证用例").fill(JSON.stringify(cases))
+  await rules.locator(".pr-dirty").getByText(/启用资料检查.*启用逐份摘要.*更新验证用例/).waitFor()
+  for(const action of ["set","save"]){
+    assert(await page.evaluate(async ({action,space})=>{
+      const api=window.harness.projects
+      const {settings,revision}=await api.profile({action:"get",space})
+      try{await api.profile({action,space,revision,...(action==="set"?{settings:{...settings,skill:true}}:{})});return false}
+      catch{return true}
+    },{action,space}))
+  }
+  await button("保存规则").evaluate(el=>el.click())
+  await rules.getByRole("alert").waitFor()
+  assert.equal((await read()).revision,1)
+  const setup=await save()
   assert.equal(setup.revision,2)
   const other=await page.evaluate(async space=>{
     const api=window.harness.projects
@@ -141,11 +182,30 @@ try{
   assert.equal(summary.routing.executor,"skill")
   assert.equal(summary.routing.maxModelCalls,0)
   assert.ok(summary.output.includes("function price"))
-  await config({required:"此条未满足"})
+  await edit()
+  await rules.locator('input[name="required"]').fill("此条未满足")
+  assert.equal((await save()).revision,3)
   const gap=await execute("资料覆盖报告")
   assert.equal(gap.reason,"ERR_PROJECT_RULE")
   assert.equal(gap.hash,"")
   assert.equal(gap.spent,1)
+  // Use the actual visible controls and real store for both directions.
+  // A second click with no net change must not rotate the session permit.
+  await edit()
+  await toggle("本项目禁止联网调用")
+  await toggle("本项目禁止联网调用")
+  assert(await button("保存规则").isDisabled())
+  await toggle("本项目禁止联网调用")
+  const disabled=await save()
+  assert.equal(disabled.revision,4)
+  assert.equal(disabled.settings.no_model,true)
+  await edit()
+  await toggle("本项目禁止联网调用")
+  await rules.getByText("允许按需联网",{exact:true}).waitFor()
+  const restored=await save()
+  assert.equal(restored.revision,5)
+  assert.deepEqual(restored.settings,{...disabled.settings,no_model:false})
+  assert.deepEqual(await page.evaluate(space=>window.harness.projects.profile({action:"get",space}),other.space),other)
   assert.deepEqual((await readdir(profile)).filter(n=>n==="content"||n.startsWith("studio.sqlite3")),[])
   assert.deepEqual(errors,[])
   console.log("Project routing, scoped skills and plugin, mandatory rules and paired QuickJS validation passed")

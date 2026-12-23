@@ -50,7 +50,11 @@ function bridge(){
   const job=stored.jobs[0]
   const action=(cmd)=>workspace(current,cmd)
   const read=action({op:"state"}).ok
-  for(const key of ["jobs","mode_tasks","runs","assets"])assert.deepEqual(read[key],stored[key])
+  for(const key of ["jobs","mode_tasks","runs"])assert.deepEqual(read[key],stored[key])
+  // The current reader exposes the project scope. A legacy board asset
+  // must stay unassigned, with every other field identical to the old read.
+  const unassigned=stored.assets.map(asset=>({...asset,space:null}))
+  assert.deepEqual(read.assets,unassigned)
   assert.match(action(submit).error,/新建任务/)
   assert.match(action({op:"run",...task,key:"new-job-0001",revision:read.boards[0].revision}).error,/新建任务/)
   assert.equal(action({op:"decide",id:job.id,accept:true}).ok.jobs[0].state,"accepted")
@@ -62,7 +66,7 @@ function bridge(){
   assert.equal(after.mode_tasks.length,1)
   assert.equal(after.jobs[0].state,"accepted")
   assert.equal(after.mode_tasks[0].outcome,"accepted")
-  assert.deepEqual(after.assets,stored.assets)
+  assert.deepEqual(after.assets,unassigned)
   console.log("Historical Studio bridge passed: original mode, job and assets, two settlements, zero new jobs")
 }
 

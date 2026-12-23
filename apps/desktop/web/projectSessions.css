@@ -30,7 +30,7 @@
 .desktop .shell nav .session-tabs button{width:auto;gap:4px;color:var(--muted);font-size:var(--read-meta);white-space:nowrap}
 .desktop .shell nav .session-tabs button[aria-pressed=true]{color:var(--ink);font-weight:500}
 .desktop .shell nav .session-tabs button:last-child{padding-inline:6px}
-.desktop .shell nav .session-list .session-unfilter{font-size:var(--read-meta);color:var(--muted)}
+.desktop .shell nav .session-tree .session-unfilter{font-size:var(--read-meta);color:var(--muted)}
 .session-unfilter svg{transform:rotate(180deg)}
 .session-menu{position:fixed;inset:auto;margin:0;padding:5px;min-width:154px;border-radius:11px;border:1px solid var(--edge);background:var(--paper);box-shadow:var(--float);color:var(--ink);-webkit-app-region:no-drag}
 .desktop .shell nav .session-menu button{width:100%;height:34px;padding:0 11px;border-radius:7px;color:var(--ink);white-space:nowrap}

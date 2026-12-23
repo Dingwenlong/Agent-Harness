@@ -51,9 +51,10 @@
 .project-rules textarea.field{height:auto;min-height:86px;font-family:var(--code-font);font-size:12.5px;line-height:1.55;resize:vertical}
 .pr-error{margin:0;padding:8px 12px;border-radius:9px;background:color-mix(in srgb,#c23b2b 10%,var(--paper));color:#c23b2b;font-size:var(--read-meta)}
 .pr-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:8px;border-top:1px solid var(--stroke);margin-top:2px}
-.pr-dirty{font-size:12.5px;color:var(--muted)}
-.pr-dirty.is-dirty{color:var(--primary);font-weight:500}
-.pr-footer-actions{display:flex;align-items:center;gap:8px}
+.pr-dirty{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere;font-size:12.5px;color:var(--muted)}
+.pr-dirty strong{color:var(--primary);font-weight:500}
+.pr-footer-actions{display:flex;align-items:center;gap:8px;flex:none}
+@media(max-width:500px){.pr-footer{flex-wrap:wrap}.pr-footer-actions{margin-left:auto}}
 .pr-footer-actions button{min-height:36px;padding:0 16px}
 .project-units summary{cursor:pointer}
 .project-units>div{margin-top:12px;overflow-wrap:anywhere}

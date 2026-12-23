@@ -104,7 +104,7 @@ export type ProjectAPI = OutcomeAPI & import("./conversation").ConversationAPI &
   dispatch:(token:string)=>Promise<boolean>
   personalMemory:(input:PersonalMemoryInput)=>Promise<PersonalMemory>
   learning:(request:{space:string;session:string;kind:"turn"|"memory"|"learn";input:object})=>Promise<any>
-  profile:(request:ProfileRequest)=>Promise<Profile|null>
+  profile:(request:{action:"get";space:string}|{action:"save";space:string;revision:number})=>Promise<Profile|null>
   directory:import("./directory").DirectoryAPI
   projection:(input:ProjectionInput)=>Promise<ProjectionState>
   transition:TransitionAPI

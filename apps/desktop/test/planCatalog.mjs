@@ -9,25 +9,56 @@ import {join,resolve} from "node:path"
 import {build} from "esbuild"
 import {_electron} from "playwright-core"
 
-function mockLease(app,receive){
+function mockLease(app,receive,daemon){
   const state=app.planFixture??={rev:7,reads:0,selected:undefined,models:[],calls:[],prompts:[],confirm:true}
   const rows=Array.from({length:12},(_,i)=>({
     display_name:i===0?"<b>Future</b>":i<3?"Same":"Model "+i,
     slug:"model:"+i,ticket:(i+1).toString(16).padStart(32,"0"),private:"never-expose"
   }))
-  let catalog
+  let catalog,scope,challenge
+  const items=[]
   const send=value=>setImmediate(()=>receive(value))
   send({text:"personal_text_v1",capability:"plan_connect_v1",catalog:"plan_catalog_v1"})
   return {release(){},write(msg){
+    if(msg.challenge){
+      if(!challenge||msg.challenge!==challenge.key)throw Error("unknown challenge")
+      const pending=challenge
+      challenge=undefined
+      return pending.choose(msg.choice)
+    }
     const {request_id,method,params}=msg
     state.calls.push({method,params})
     const reply=result=>send({request_id,result})
-    if(method==="profile.personal.open")return reply({})
+    if(method==="profile.personal.open"){scope=params;return reply({})}
     if(method==="plan.status")return reply({auth_state:"authorized",config_revision:state.rev,account_label:"Fixture"})
     if(method==="model.status")return reply({config_revision:state.rev,selected:state.selected,models:state.models,catalog,configured:!!state.selected,private:"never-expose"})
     if(method==="provider.list")return reply({profiles:[{id:"OpenAI",model:"model:2",models:["model:2","model:9"]}]})
     if(method==="text.status")return reply({config:state.rev,account:"Fixture",auth:"authorized",model:state.selected?.slug,model_name:state.selected?.display_name,models:state.models,run:null})
-    if(method==="text.history")return reply({items:[]})
+    if(method==="text.history")return reply({items})
+    const name="测试项目",session=scope?.session?.slice(0,8)??"abcdef12"
+    const review={account:"Fixture",model:state.selected?.slug,seconds:120,maxBytes:65536,instructions:"仅输出文本"}
+    if(method==="text.delivery"){
+      return void daemon.tasks({op:"plan.permission",...scope}).then(permit=>reply({
+        ...review,name,session,permit,granted:!!state.granted,config:state.rev,
+        binding:state.granted?"b".repeat(64):""
+      }))
+    }
+    if(method==="text.send"){
+      const ask=(kind,details,ok)=>{
+        const key=(kind==="send"?"c":"d").repeat(32)
+        challenge={key,choose(choice){
+          ;(state.decisions??=[]).push([kind,choice])
+          if(choice===1)ok()
+          else send({request_id,error:{code:"ERR_PLAN_CANCELLED"}})
+        }}
+        send({kind,details,challenge:key})
+      }
+      const submit=()=>ask("send",{...review,text:params.text+(state.tamper?"!":"")},()=>{
+        items.unshift({...params,...review,created_at_ms:1000,status:"completed",outcome:"pending",answer:"fixture reply"})
+        reply({config:state.rev,auth:"authorized",...review,run:{id:params.id,partial:"",stopping:false}})
+      })
+      return state.granted?submit():ask("project_access",{name,session},()=>{state.granted=true;submit()})
+    }
     if(!["model.configure","model.select","model.toggle","model.set_models","model.activate","model.remove","text.switch_model"].includes(method))throw Error("unexpected method "+method)
     if(params.expected_config_revision!==state.rev)throw Error("wrong revision")
     if(method==="model.configure"){
@@ -97,8 +128,8 @@ try{
           const start=source.indexOf("async function packageBinary()")
           const end=source.indexOf("function attach(")
           assert(start>0&&end>start)
-          const body=source.slice(end).replace("daemon.lease(file,receive,close)","mockLease(app,receive)")
-          assert(body.includes("mockLease(app,receive)"))
+          const body=source.slice(end).replace("daemon.lease(file,receive,close)","mockLease(app,receive,daemon)")
+          assert(body.includes("mockLease(app,receive,daemon)"))
           return {contents:source.slice(0,start)+mockLease.toString()+
             '\nasync function packageBinary(){if(app.isPackaged||!app.commandLine.hasSwitch("user-data-dir"))throw Error("not isolated");return "fixture"}\n'+body,loader:"ts"}
         })
@@ -230,9 +261,15 @@ try{
     assert.equal(await menu.getByText("Token Plan",{exact:true}).count(),2)
     assert.equal(await menu.getByText("API Key",{exact:true}).count(),2)
     assert(await menu.evaluate(n=>n.getBoundingClientRect().bottom<=innerHeight&&n.getBoundingClientRect().top>=0))
-    for(const [id,name] of [[11,"Model 11"],[2,"Same"],[11,"Model 11"]]){
-      if(!await menu.isVisible())await button("选择模型").click()
-      await menu.getByText("model:"+id,{exact:true}).first().click()
+    const picks=[[11,"Model 11"],[2,"Same"],[11,"Model 11"]]
+    for(const [index,[id,name]] of picks.entries()){
+      if(index>0)await button("选择模型").click()
+      // The API and the plan share a slug. Select the plan button, not a
+      // transient text node in the list while it refreshes.
+      const option=menu.locator("button.model-row").filter({has:page.getByText("Token Plan",{exact:true})})
+        .filter({has:page.getByText("model:"+id,{exact:true})})
+      await option.click()
+      await menu.waitFor({state:"hidden"})
       await button("选择模型").getByText(name,{exact:true}).waitFor()
       assert.equal(await page.locator(".toast").count(),0)
     }
@@ -242,6 +279,7 @@ try{
     assert.deepEqual(state.prompts,[])
     assert.equal(state.selected.slug,"model:11")
     assert(!JSON.stringify(state.calls).includes("测试草稿"))
+    await button("写给 ChatGPT").waitFor()
     await button("发送").click()
     await history.getByRole("button",{name:"打开会话 · 仅保留在本机的测试草稿",exact:true}).click({button:"right"})
     await item("归档对话").waitFor()
@@ -258,9 +296,55 @@ try{
       throw Error("saved model not shown on the embedded task surface")
     })
     assert(!(await trace()).calls.some(c=>/send|connect|credential/.test(c.method)))
+    const plain=async(mode,body)=>app.evaluate(async({BrowserWindow,app},[mode,body])=>{
+      const owner=BrowserWindow.getAllWindows()[0]
+      const view=owner.contentView.children[0].webContents
+      owner.focus()
+      view.focus()
+      const wait=async expr=>{
+        for(let n=0;n<160;n++){
+          if(BrowserWindow.getAllWindows().length!==1||app.planFixture.prompts.length)throw Error("unexpected dialog")
+          if(await view.executeJavaScript(expr))return
+          await new Promise(done=>setTimeout(done,50))
+        }
+        throw Error("missing "+expr+" in "+await view.executeJavaScript("document.body.innerText.slice(0,450)"))
+      }
+      const button='document.querySelector("button[data-plain-ticket]")'
+      if(mode!=="first")await view.executeJavaScript('document.querySelector("button.new").click()')
+      await wait(button+'?.innerText==="'+(mode==="first"?"授权并发送":"发送")+'"')
+      await wait('document.querySelector(".delivery")?.textContent.includes("测试项目")')
+      const input='document.querySelector("textarea[data-plain-input]")'
+      await view.executeJavaScript(input+'.focus()')
+      await view.insertText(body)
+      await wait('!'+button+'.disabled')
+      // Simulate translated accessible names for both trusted send gestures.
+      if(mode==="first")await view.executeJavaScript(input+'.setAttribute("aria-label","Current input")')
+      if(mode==="key")await view.executeJavaScript(input+'.setAttribute("aria-label","本次輸入")')
+      const forged=await view.executeJavaScript('window.personalText.request("send_plain",{ticket:'+button+'.dataset.plainTicket,id:"a".repeat(32),text:'+input+'.value,expected_config_revision:'+app.planFixture.rev+'})')
+      if(forged.error!=="ERR_INVALID_REQUEST")throw Error("untrusted send")
+      if(mode==="key"){
+        for(const type of ["keyDown","keyUp"])view.sendInputEvent({type,keyCode:"Enter",modifiers:["control"]})
+      }else{
+        await view.executeJavaScript(button+'.scrollIntoView({block:"center"})')
+        const point=await view.executeJavaScript('(()=>{const r='+button+'.getBoundingClientRect();return {x:Math.floor(r.x+r.width/2),y:Math.floor(r.y+r.height/2)}})()')
+        for(const type of ["mouseDown","mouseUp"])view.sendInputEvent({...point,type,button:"left",clickCount:1})
+      }
+      await wait(mode==="tamper"?'document.body.innerText.includes("已取消，未发送")':'document.body.innerText.includes("fixture reply")')
+    },[mode,body])
+    await plain("first","synthetic first")
+    await plain("key","synthetic next")
+    await app.evaluate(({app})=>{app.planFixture.tamper=true})
+    await plain("tamper","synthetic blocked")
+    const after=await trace()
+    assert.deepEqual(after.decisions,[["project_access",1],["send",1],["send",1],["send",0]])
+    assert.deepEqual(after.prompts,[])
+    const submissions=after.calls.filter(c=>c.method==="text.send")
+    assert.deepEqual(submissions.map(c=>c.params.text),["synthetic first","synthetic next","synthetic blocked"])
+    assert(submissions.every(c=>Object.keys(c.params).sort().join(",")==="expected_config_revision,id,text"))
+    assert(!JSON.stringify(after.calls).includes("测试草稿"))
   }
   assert.deepEqual(errors,[])
-  console.log(packaged?"Packaged plan isolation passed":"Catalog consent, dialog-free switching, project conversations, archive menus, drafts and text handoff passed")
+  console.log(packaged?"Packaged plan isolation passed":"Catalog, project conversations, archive, local drafts, embedded single-click sends and challenge rejection passed")
 }finally{
   if(app)await app.close()
   await rm(root,{recursive:true,maxRetries:5})

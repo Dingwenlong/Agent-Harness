@@ -2,7 +2,7 @@
 export function mountRail(root: HTMLElement, persist = true) {
   const nav = root.querySelector<HTMLElement>("[data-left-rail]")!
   const grip = root.querySelector<HTMLElement>("[data-left-grip]")!
-  const reveal = root.querySelector<HTMLButtonElement>("[data-left-restore]")!
+  const toggle = root.querySelector<HTMLButtonElement>("[data-left-restore]")!
   const key = "centaurus.sidebar.v1"
   const events = new AbortController()
   const options = {signal: events.signal}
@@ -31,8 +31,9 @@ export function mountRail(root: HTMLElement, persist = true) {
     root.dataset.sidebar = state
     root.style.setProperty("--side-width", w+"px")
     root.toggleAttribute("data-collapse-preview", !!drag && drag.value <= 144)
-    reveal.hidden = state === "open"
-    reveal.setAttribute("aria-expanded", String(state !== "closed"))
+    toggle.title = state === "open" ? "收起侧栏" : "展开侧栏"
+    toggle.setAttribute("aria-label",toggle.title)
+    toggle.setAttribute("aria-expanded", String(state !== "closed"))
     grip.hidden = state !== "open"
     grip.setAttribute("aria-valuemax",String(maximum()))
     grip.setAttribute("aria-valuenow",String(w))
@@ -43,17 +44,18 @@ export function mountRail(root: HTMLElement, persist = true) {
     timers()
     if (!temporary) return
     temporary = false
-    if (nav.contains(document.activeElement)) reveal.focus()
+    if (nav.contains(document.activeElement)) toggle.focus()
     render()
   }
-  function restore() {
+  function toggleRail() {
+    if (blocked() || drag) return
     timers()
-    hidden = false
-    temporary = compact()
+    // Pin an edge preview at its saved width. A pinned rail collapses in place.
+    hidden = root.dataset.sidebar === "open"
+    temporary = !hidden && compact()
     render()
     save()
-    if (!temporary) grip.focus({preventScroll:true})
-    else nav.querySelector<HTMLElement>("button,a")?.focus()
+    if (temporary) nav.querySelector<HTMLElement>("button,a")?.focus()
   }
   function finish(commit:boolean) {
     if (!drag) return
@@ -67,7 +69,7 @@ export function mountRail(root: HTMLElement, persist = true) {
       save()
     }
     render()
-    if (hidden) reveal.focus({preventScroll:true})
+    if (hidden) toggle.focus({preventScroll:true})
   }
   function reset() { saved = undefined; hidden = false; temporary = false; timers(); render(); save() }
   grip.addEventListener("pointerdown", e => {
@@ -98,9 +100,9 @@ export function mountRail(root: HTMLElement, persist = true) {
     e.preventDefault()
     render()
     save()
-    if (hidden) reveal.focus()
+    if (hidden) toggle.focus()
   },options)
-  reveal.addEventListener("click", () => { if (!blocked()) restore() },options)
+  toggle.addEventListener("click", toggleRail,options)
   function scheduleClose() {
     if (leave) return
     leave = window.setTimeout(()=>{
@@ -111,7 +113,7 @@ export function mountRail(root: HTMLElement, persist = true) {
   window.addEventListener("pointermove",e=>{
     if (root.dataset.sidebar === "open" || e.pointerType !== "mouse" || e.buttons || drag || blocked()) return
     if (temporary) {
-      if (nav.contains(e.target as Node) || reveal.contains(e.target as Node)) {
+      if (nav.contains(e.target as Node) || toggle.contains(e.target as Node)) {
         window.clearTimeout(leave); leave = 0
       } else scheduleClose()
     } else if (root.dataset.sidebar === "closed" && e.clientX >= root.offsetLeft && e.clientX <= root.offsetLeft+12 && e.clientY > root.offsetTop+46) {
@@ -123,7 +125,7 @@ export function mountRail(root: HTMLElement, persist = true) {
   },options)
   window.addEventListener("pointerdown",e=>{
     window.clearTimeout(enter); enter = 0
-    if (temporary && !blocked() && !nav.contains(e.target as Node) && !reveal.contains(e.target as Node)) dismiss()
+    if (temporary && !blocked() && !nav.contains(e.target as Node) && !toggle.contains(e.target as Node)) dismiss()
   },{...options,capture:true})
   document.documentElement.addEventListener("pointerleave",()=>{
     window.clearTimeout(enter); enter = 0

@@ -4,17 +4,19 @@
 
 从用户操作反查设计、实现和相关测试。链接的测试是最近的核查入口，未覆盖的细节按末列手工复验。每次改版同时检查入口、焦点、取消、失败、切项目、重启与失权。后续命名或行为以[演进规范](evolution.md)的替代记录为准。
 
+[V0.2.0 桌面主窗口与项目会话](../ui/v0.2/desktop-shell.md)沿用以下 49 个编号。标明 V0.2.0 的检查补充当前桌面行为，原页面链接保留 V0.1 设计。
+
 ## 窗口、导航与个人工作区
 
 | 场景 | 能力与不可丢的行为 | 现状 | 设计或实现证据 | 回归检查与预期 |
 | --- | --- | --- | --- | --- |
 | UI-01 | 新对话可以只写目标，默认不关联画布，无模板占位 | 桌面 | [新对话](../ui/v0.1/pages/home.md) · [实现](../../apps/desktop/web/projectDesk.tsx) · [相关测试](../../apps/desktop/test/centaurus.mjs) | 用 Alt+N 新建，空白不能发送。Shift+Enter 换行，Enter 提交。无模型也可走授权的本机任务。 |
 | UI-02 | 项目、画布、加号选材分别控制 | 桌面 | [新对话](../ui/v0.1/pages/home.md) · [实现](../../apps/desktop/web/projectDesk.tsx) · [相关测试](../../apps/desktop/test/projectRouting.mjs) | 画布只列当前项目。首条发送后隐藏关联选择，切云模型不得透传附件。 |
-| UI-03 | 首条消息界定项目内对话 | 桌面 | [项目与对话导航](../ui/v0.1/pages/projects.md) · [实现](../../apps/desktop/web/projectSessions.tsx) · [相关测试](../../apps/desktop/test/planCatalog.mjs) | 空白及未发送草稿不占项目列表或分页。有文字或附件的草稿可从最近对话找回，首发后只出现一次。 |
-| UI-04 | 归档收进右键菜单，保留键盘路径 | 桌面 | [项目与对话导航](../ui/v0.1/pages/projects.md) · [实现](../../apps/desktop/web/projectSessions.tsx) · [相关测试](../../apps/desktop/test/planCatalog.mjs) | 行内无归档按钮。右键或 Shift+F10 不切换对话，从最近对话的「…」查看归档并恢复。任务继续保留。 |
-| UI-05 | 项目树中的画布组按需展开 | 桌面 | [项目与对话导航](../ui/v0.1/pages/projects.md) · [实现](../../apps/desktop/web/projectSessions.tsx) · [相关测试](../../apps/desktop/test/boardNavigation.mjs) · [centaurus.mjs](../../apps/desktop/test/centaurus.mjs) | 展开项目才出现画布组、数量与新增入口，默认收起。一级导航不再出现「无限画布」。 |
+| UI-03 | 首条消息界定项目内对话 | 桌面 | [项目与对话导航](../ui/v0.1/pages/projects.md) · [多项目](../ui/v0.2/desktop-shell.md#项目与最近对话) · [实现](../../apps/desktop/web/projectSessions.tsx) · [草稿](../../apps/desktop/test/planCatalog.mjs) · [项目树](../../apps/desktop/test/projectTasks.mjs) | 空白及未发送草稿不占项目列表或分页。有文字或附件的草稿可从最近对话找回，首发后只出现一次。V0.2.0 同时展开甲乙项目，分别翻页、重试。甲保存草稿不重置乙的分页。 |
+| UI-04 | 归档收进右键菜单，保留键盘路径 | 桌面 | [项目与对话导航](../ui/v0.1/pages/projects.md) · [实现](../../apps/desktop/web/projectSessions.tsx) · [菜单](../../apps/desktop/test/planCatalog.mjs) · [分项目归档](../../apps/desktop/test/projectTasks.mjs) | 行内无归档按钮。右键或 Shift+F10 不切换对话，从最近对话的「…」查看归档并恢复。任务继续保留。V0.2.0 退出归档保留展开的项目，点击「最近对话」收起全部项目。 |
+| UI-05 | 项目树中的画布组按需展开 | 桌面 | [项目与对话导航](../ui/v0.1/pages/projects.md) · [实现](../../apps/desktop/web/projectSessions.tsx) · [相关测试](../../apps/desktop/test/boardNavigation.mjs) · [centaurus.mjs](../../apps/desktop/test/centaurus.mjs) · [画布归属](../../apps/desktop/test/projections.mjs) | 展开项目才出现画布组、数量与新增入口，默认收起。一级导航不再出现「无限画布」。V0.2.0 进入画布展开所属项目，手动收起不关闭画布或折叠其他项目。 |
 | UI-06 | 原项目内续聊，切项目保留各自草稿 | 桌面 | [任务对话](../ui/v0.1/pages/conversation.md) · [实现](../../apps/desktop/web/conversation.tsx) · [相关测试](../../apps/desktop/test/conversation.mjs) | 切回核对内容、附件和归属。修改已派发请求不能重复执行，历史失权不回显材料。 |
-| UI-07 | 标题栏或 Ctrl+K 搜索当前工作区 | 桌面 | [工作区搜索](../ui/v0.1/pages/search.md) · [实现](../../apps/desktop/web/workspaceSearch.tsx) · [相关测试](../../apps/desktop/test/searchIndex.mjs) | 组合短语、排除、通配和类型。方向键切换、Enter 打开、Esc 退出。精确匹配优先，同任务去重。 |
+| UI-07 | 标题栏或 Ctrl+K 搜索当前工作区 | 桌面 | [工作区搜索](../ui/v0.1/pages/search.md) · [标题栏](../ui/v0.2/desktop-shell.md#标题栏与搜索) · [实现](../../apps/desktop/web/workspaceSearch.tsx) · [索引](../../apps/desktop/test/searchIndex.mjs) · [入口](../../apps/desktop/test/centaurus.mjs) | 组合短语、排除、通配和类型。方向键切换、Enter 打开、Esc 退出。精确匹配优先，同任务去重。V0.2.0 收起侧栏后分别用放大镜和 Ctrl+K 打开，退出仍收起。 |
 | UI-08 | 仅查获准的工作区元数据 | 桌面 | [工作区搜索](../ui/v0.1/pages/search.md) · [实现](../../apps/desktop/web/workspaceSearch.tsx) · [相关测试](../../apps/desktop/test/centaurus.mjs) | 撤销目录授权后重开结果，路径不可用。不得遍历磁盘、拉正文、续权、自动选材或联网。 |
 | UI-09 | Ctrl+, 进设置，模型菜单可直达授权页 | 桌面 | [设置](../ui/v0.1/pages/settings.md) · [实现](../../apps/desktop/web/settings.tsx) · [相关测试](../../apps/desktop/test/centaurus.mjs) | Esc 返回正确视图并复核权限，草稿保留。原生输入、可信确认期间不能借热键离开。 |
 | UI-10 | 系统、浅色、深色与独立配色 | 桌面 | [设置](../ui/v0.1/pages/settings.md) · [实现](../../apps/desktop/web/settings.tsx) · [相关测试](../../apps/desktop/test/personalSurface.mjs) · [centaurus.mjs](../../apps/desktop/test/centaurus.mjs) | 修改字号、强调色后重启。重置外观不得重置账号、语言、项目权限及任务，写失败如实提示。 |
@@ -30,13 +32,13 @@
 | UI-15 | 跨项目任务记录与旧画布待办合并展示 | 桌面 | [任务记录](../ui/v0.1/pages/tasks.md) · [实现](../../apps/desktop/web/projectDesk.tsx) · [相关测试](../../apps/desktop/test/centaurus.mjs) | 按完整身份去重，筛选后保留待处理项。普通聊天不计任务数。V0.2.2 去向见 TC 系列。 |
 | UI-16 | 验收依据绑定具体成果版本 | 桌面 | [任务详情](../ui/v0.1/pages/task-detail.md) · [实现](../../apps/desktop/web/projectDesk.tsx) · [相关测试](../../apps/desktop/test/projectTasks.mjs) | 执行结束仍需人工验收。过期、暂停、上游撤回时限制操作，返工保留旧证据。 |
 | UI-17 | 原文与排版只影响阅读 | 桌面 | [任务详情](../ui/v0.1/pages/task-detail.md) · [实现](../../apps/desktop/web/projectDesk.tsx) · [相关测试](../../apps/desktop/test/markdown.mjs) · [markdown.tsx](../../apps/desktop/web/markdown.tsx) | 切换前后比对原串、复制与验收依据。HTML 作文本，恶意长串不冻结页面。 |
-| UI-18 | 项目规则只收紧现有授权 | 桌面 | [项目规则](../ui/v0.1/pages/project-rules.md) · [实现](../../apps/desktop/web/projectRules.tsx) · [相关测试](../../apps/desktop/test/projectRouting.mjs) | 保存前核对。规则变化使旧预览失效。禁止模型后不能经别的会话或厂商绕开。 |
+| UI-18 | 项目规则只收紧现有授权 | 桌面 | [项目规则](../ui/v0.1/pages/project-rules.md) · [页内保存](../ui/v0.2/desktop-shell.md#项目规则) · [实现](../../apps/desktop/web/projectRules.tsx) · [保存回归](../../apps/desktop/test/projectRouting.mjs) · [规划限制](../../apps/desktop/test/projectPlanFlow.mjs) | V0.2.0 页底核对变更，点一次「保存规则」，无二次弹窗。还原原值禁用保存，取消、模拟点击或旧修订不写入。规则变化使旧预览失效。禁止模型后不能经别的会话或厂商绕开。 |
 | UI-19 | 设置内核对旧画布与项目归属 | 桌面 | [项目核对](../ui/v0.1/pages/reconcile.md) · [实现](../../apps/desktop/web/ProjectTransition.tsx) · [相关测试](../../apps/desktop/test/projectTransition.mjs) | 错库、同名、回执未知时先刷新。取消不写入，不迁移凭据或旧审批。 |
 | UI-20 | 旧任务原库查阅与未决结算 | 桌面 | [旧任务详情](../ui/v0.1/pages/legacy-task.md) · [实现](../../apps/desktop/web/centaurus.tsx) · [相关测试](../../apps/desktop/test/legacySuite.mjs) | 读旧记录，完成原待办，再试旧决策和新派发应拒绝。旧版对照单独运行。 |
 | UI-21 | 账号授权、套餐目录和默认模型 | 桌面 | [ChatGPT 账号与模型](../ui/v0.1/pages/chatgpt-account.md) · [实现](../../apps/desktop/web/personal.tsx) · [相关测试](../../apps/desktop/test/planCatalog.mjs) | 仅显示当前账号关联模型及真实 ID，重启保留选择，换账号隔离缓存，开发目录不读个人凭据。 |
 | UI-22 | 从已关联目录直接选模 | 桌面 | [新对话](../ui/v0.1/pages/home.md) · [实现](../../apps/desktop/web/projectDesk.tsx) · [相关测试](../../apps/desktop/test/planCatalog.mjs) | 不弹二次确认或成功框，保留草稿，不发请求。区分 Token Plan 和 API Key，思考档位的本机偏好不冒充请求参数。 |
-| UI-23 | 文本页嵌在主窗口，退出回原会话 | 桌面 | [ChatGPT 文本任务](../ui/v0.1/pages/chatgpt-text.md) · [实现](../../apps/desktop/web/text.tsx) · [相关测试](../../apps/desktop/test/personalSurface.mjs) · [textHost.ts](../../apps/desktop/electron/textHost.ts) | 不生成独立文本窗口，不夹带资料、历史或本机验收条件。发送中防双击，异常不重发。 |
-| UI-24 | 隔离核对页展示实际外发内容 | 桌面 | [发送前核对](../ui/v0.1/pages/review.md) · [实现](../../apps/desktop/electron/reviewPreload.ts) · [相关测试](../../apps/desktop/test/text.mjs) · [textPreload.ts](../../apps/desktop/electron/textPreload.ts) | 长文未到底不能确认，取消零发送，可信点击只消费一次。主题或语言变更不得解锁。 |
+| UI-23 | 文本页嵌在主窗口，退出回原会话 | 桌面 | [ChatGPT 文本任务](../ui/v0.1/pages/chatgpt-text.md) · [普通文本](../ui/v0.2/desktop-shell.md#chatgpt-普通文本) · [实现](../../apps/desktop/web/text.tsx) · [嵌入页](../../apps/desktop/test/personalSurface.mjs) · [直发模拟](../../apps/desktop/test/planCatalog.mjs) · [textHost.ts](../../apps/desktop/electron/textHost.ts) | V0.2.0 从「写给 ChatGPT」进入，草稿、资料、历史和验收条件留在本机。首次「授权并发送」，已授权时「发送」或 Ctrl+Enter，均无二次弹窗。发送中防双击，异常不重发。 |
+| UI-24 | 隔离核对页展示实际外发内容 | 桌面 | [发送前核对](../ui/v0.1/pages/review.md) · [实现](../../apps/desktop/electron/reviewPreload.ts) · [核对页](../../apps/desktop/test/text.mjs) · [textPreload.ts](../../apps/desktop/electron/textPreload.ts) · [单次操作](../../apps/desktop/electron/plainText.ts) · [直发模拟](../../apps/desktop/test/planCatalog.mjs) | V0.2.0 普通文本在页内核对项目、会话和附带指令，拒绝模拟操作和正文替换。规划、复盘与协作仍单独核对。长文未到底不能确认，取消零发送，可信点击只消费一次。主题或语言变更不得解锁。 |
 | UI-25 | 按原账号和原计费范围回看记录 | 桌面 | [ChatGPT 任务记录](../ui/v0.1/pages/chatgpt-history.md) · [实现](../../apps/desktop/web/text.tsx) · [相关测试](../../apps/desktop/test/text.mjs) | 不完整时标出结果或用量未知，不能填零或自动重发。网络详情默认收起。 |
 | UI-26 | 规划文字与可执行计划分开 | 桌面 | [ChatGPT 规划任务](../ui/v0.1/pages/chatgpt-plan.md) · [实现](../../apps/desktop/web/text.tsx) · [相关测试](../../apps/desktop/test/text.mjs) | 解析失败保留回答，保存不启动工具。材料、知识、验收条件不会因规划自动外发。 |
 | UI-27 | 项目和当前会话独立授权后规划 | 桌面 | [当前项目 · ChatGPT 规划](../ui/v0.1/pages/project-planning.md) · [实现](../../apps/desktop/web/text.tsx) · [相关测试](../../apps/desktop/test/projectPlanFlow.mjs) | 仅本机、撤权、会话变化阻止发送。保存回执不明先查任务，避免重计费。 |
@@ -67,8 +69,8 @@
 
 | 场景 | 能力与不可丢的行为 | 现状 | 设计或实现证据 | 回归检查与预期 |
 | --- | --- | --- | --- | --- |
-| UI-45 | 左上蓝色 C 和一个 1px 描边的渠道版本标签 | 桌面 | [新对话](../ui/v0.1/pages/home.md) · [实现](../../apps/desktop/web/shell.tsx) · [相关测试](../../apps/desktop/test/centaurus.mjs) · [shell.css](../../apps/desktop/web/shell.css) | V0.1 为 Beta v0.1.0，当前 Alpha 显示构建注入的版本。不得拆为两个标签或照搬「设计稿」字样。 |
+| UI-45 | 左上蓝色 C 和一个 1px 描边的渠道版本标签 | 桌面 | [新对话](../ui/v0.1/pages/home.md) · [标题栏](../ui/v0.2/desktop-shell.md#标题栏与搜索) · [实现](../../apps/desktop/web/shell.tsx) · [相关测试](../../apps/desktop/test/centaurus.mjs) · [shell.css](../../apps/desktop/web/shell.css) | V0.1 为 Beta v0.1.0。V0.2.0 从左到右为蓝色 C、侧栏开关、全局搜索和单个渠道版本标签。版本由构建注入，收放侧栏时两个按钮等大且位置固定。 |
 | UI-46 | 亮暗主题与宽窄窗口背景一致 | 桌面 | [任务对话](../ui/v0.1/pages/conversation.md) · [实现](../../apps/desktop/web/plugins.tsx) · [相关测试](../../apps/desktop/test/centaurus.mjs) | 分别打开项目对话和迷你应用，比较内容区、两侧和底部背景，卡片宽度保留。 |
 | UI-47 | 离开知识笔记后立即新对话 | 桌面 | [知识笔记](../ui/v0.1/pages/knowledge.md) · [实现](../../apps/desktop/web/projectDesk.tsx) · [相关测试](../../apps/desktop/test/resourceLibrary.mjs) | 重复切换、返回并快速按快捷键。无残留忙碌提示、空白页或旧请求覆盖，草稿完整。 |
-| UI-48 | 常驻壳层和 Studio 共享导航 | 桌面 | [项目与对话导航](../ui/v0.1/pages/projects.md) · [实现](../../apps/desktop/web/app.tsx) · [相关测试](../../apps/desktop/test/folders.mjs) · [projectDesk.tsx](../../apps/desktop/web/projectDesk.tsx) | 快速切换搜索、设置、画布与项目。焦点只归一处，旧桥接回调不得覆盖新视图，退出释放目录资源。 |
+| UI-48 | 常驻壳层和 Studio 共享导航 | 桌面 | [项目与对话导航](../ui/v0.1/pages/projects.md) · [实现](../../apps/desktop/web/app.tsx) · [相关测试](../../apps/desktop/test/folders.mjs) · [projectDesk.tsx](../../apps/desktop/web/projectDesk.tsx) · [侧栏](../../apps/desktop/web/railLayout.ts) · [主窗口](../../apps/desktop/test/centaurus.mjs) | 快速切换搜索、设置、画布与项目。焦点只归一处，旧桥接回调不得覆盖新视图，退出释放目录资源。V0.2.0 拖宽后收起，左缘浮出不挤正文，按空格展开恢复原宽，重启后复核。 |
 | UI-49 | 主题同步与嵌入页隔离 | 桌面 | [发送前核对](../ui/v0.1/pages/review.md) · [实现](../../apps/desktop/electron/main.ts) · [相关测试](../../apps/desktop/test/personalSurface.mjs) · [reviewPreload.ts](../../apps/desktop/electron/reviewPreload.ts) | 明暗切换后核对标题栏、文本页和审批。拒绝非法色值或非授权发送者，审批保持可信滚动门禁。 |

@@ -31,7 +31,7 @@ async function session(run, directory = profile) {
       app.prompts = []
       dialog.showMessageBox = async (win, opts) => {
         if (win !== owner || opts.defaultId !== 0 || opts.cancelId !== 0 || opts.buttons?.[0] !== "取消" ||
-          !["确认关联","确认执行","验收通过","保存规则"].includes(opts.buttons[1])) throw Error("unexpected confirmation")
+          !["确认关联","确认执行","验收通过"].includes(opts.buttons[1])) throw Error("unexpected confirmation")
         app.prompts.push({ title: opts.title, detail: opts.detail, action: opts.buttons[1] })
         return { response: 1 }
       }
@@ -83,10 +83,13 @@ async function posters() {
     const rules = page.getByRole("dialog",{name:"项目设置 · 个人项目"})
     const poster = rules.getByRole("checkbox",{name:/排版海报/})
     assert.equal(await poster.isChecked(),false)
+    assert(await page.getByRole("button",{name:"保存规则",exact:true}).isDisabled())
     await rules.locator("label").filter({hasText:"排版海报 · 内置插件"}).click()
     assert.equal(await poster.isChecked(),true)
-    await click("核对并保存")
+    await rules.getByText("启用排版海报",{exact:true}).waitFor()
+    await click("保存规则")
     await rules.waitFor({state:"detached"})
+    assert.deepEqual(await prompts(),[])
     await input.fill("海报：<script>")
     await click("发送")
     const result = page.locator(".ct-result-body pre").filter({hasText:"&lt;script&gt;"})
@@ -109,7 +112,7 @@ async function posters() {
     await click("导出副本")
     await page.getByText("已导出成果副本",{exact:true}).waitFor()
     assert.equal(await readFile(path,"utf8"),xml)
-    assert.deepEqual((await prompts()).map(c=>c.action),["保存规则","确认执行","导出副本"])
+    assert.deepEqual((await prompts()).map(c=>c.action),["确认执行","导出副本"])
   },directory)
   await session(async ({page,projects,studio,click,input,prompts,open,card}) => {
     await click("选择画布")
@@ -296,6 +299,18 @@ try {
     await page.getByRole("button",{name:"选择画布",exact:true}).filter({hasText:owned}).waitFor()
     assert.equal((await studio()).boards.find(b=>b.name===owned).space,other.id)
     await open(owned,other.name)
+    const tree=page.locator("nav .session-tree")
+    const personal=tree.getByRole("group",{name:"个人项目",exact:true})
+    const workspace=tree.getByRole("group",{name:other.name,exact:true})
+    await personal.getByText(boards[0],{exact:true}).waitFor()
+    assert.equal(await personal.getByText(owned,{exact:true}).count(),0)
+    assert.equal(await workspace.locator(".ct-board button.current").innerText(),owned)
+    // The project containing the active board can still be collapsed independently.
+    await click("项目 · "+other.name)
+    await workspace.waitFor({state:"detached"})
+    assert.equal(await personal.getByText(boards[0],{exact:true}).isVisible(),true)
+    await click("项目 · "+other.name)
+    await workspace.locator(".ct-board button.current").waitFor()
     const editor=page.getByLabel("画布任务目标",{exact:true})
     const draft="此草稿只应保留在画布上"
     await editor.fill(draft)

@@ -122,6 +122,10 @@ function allowed(method:string,p:any) {
     Buffer.byteLength(JSON.stringify(p.goal))<=12000
   if(method==="adoptReflection"||method==="stop"||method==="save"||method==="saveProject")return keys==="id"
   if(method==="review")return keys==="accept,id"&&typeof p.accept==="boolean"
+  if(method==="send_plain")return keys==="expected_config_revision,id,text,ticket"&&typeof p.ticket==="string"&&
+    /^[a-f0-9]{32}$/.test(p.ticket)&&Number.isSafeInteger(p.expected_config_revision)&&p.expected_config_revision>0&&
+    typeof p.text==="string"&&!!p.text.trim()&&Buffer.byteLength(p.text)<=16384&&
+    !isReflection(p.text)&&!/^Centaurus (Work|Project) Plan /.test(p.text)
   return method==="send"&&keys==="expected_config_revision,id,text"&&Number.isSafeInteger(p.expected_config_revision)
     &&p.expected_config_revision>0&&typeof p.text==="string"&&Buffer.byteLength(p.text)<=16384
 }
@@ -136,6 +140,7 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object,mode:Wor
       return {error:"ERR_INVALID_REQUEST"}
     if(method!=="back"&&method.startsWith("custom_")!==(view.mode==="custom"))return {error:"ERR_INVALID_REQUEST"}
     if(method.startsWith("team_")&&view.mode!=="work")return {error:"ERR_INVALID_REQUEST"}
+    if(method==="send_plain"&&view.mode!=="work"&&view.mode!=="history")return {error:"ERR_INVALID_REQUEST"}
     if(method==="adoptReflection"&&view.mode!=="reflect")return {error:"ERR_INVALID_REQUEST"}
     if(method==="send"&&(view.mode==="reflect"?!validReflectionInput(p.text):isReflection(p.text)))return {error:"ERR_INVALID_REQUEST"}
     if(view.mode==="reflect"&&(method==="save"||method==="saveProject"))
@@ -143,7 +148,7 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object,mode:Wor
     if(view.mode==="project"&&method==="save")return {error:"ERR_INVALID_REQUEST"}
     if(method==="send"&&(view.mode==="project"?!projectGoal(p.text):isProjectInput(p.text)))
       return {error:"ERR_INVALID_REQUEST"}
-    if(["adoptReflection","custom_save","custom_models","custom_remove","custom_send","custom_review","send","team_start","switch_model","review","usage","save","saveProject","back"].includes(method)&&
+    if(["adoptReflection","custom_save","custom_models","custom_remove","custom_send","custom_review","send","send_plain","team_start","switch_model","review","usage","save","saveProject","back"].includes(method)&&
         (!view.owner.isVisible()||!view.owner.isFocused()||!view.contents.isFocused()))
       return {error:"ERR_POLICY_CHANGED"}
     if(method==="back"){view.close();return {}}
@@ -209,5 +214,6 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object,mode:Wor
       ...(accent&&fill&&paper&&ink?{colors:{accent,fill,paper,ink}}:{}),
     })
   }
-  return {open,owner:()=>current?.owner,close:()=>current?.close(),syncAppearance}
+  const focused=()=>!!current&&!current.contents.isDestroyed()&&current.contents.isFocused()
+  return {open,owner:()=>current?.owner,close:()=>current?.close(),focused,syncAppearance}
 }

@@ -552,7 +552,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     }finally{busy=false}
   })
   const sessionScope=(id:string)=>"session:"+id
-  const ext=projectExtensions(send,confirm)
+  const ext=projectExtensions(send,confirm,v=>live(v)&&win.isVisible()&&win.isEnabled()&&win.isFocused()&&win.webContents.isFocused())
   const directory=directoryHost(win,send,confirm)
   bind("directory",false,async(input,v)=>{
     await ready()

@@ -1,7 +1,8 @@
 // Only the project host can resolve a source, consume an import receipt or
 // create an idempotency key. The renderer receives a projection, never a pipe.
 import {randomBytes,createHash} from "node:crypto"
-import type {BoardSelection,Profile,ProfileRequest,ProjectSettings,Routing} from "../projectTasks"
+import {isDeepStrictEqual} from "node:util"
+import type {BoardSelection,Profile,ProfileRequest,Routing} from "../projectTasks"
 import type {TransitionItem,TransitionRequest,TransitionCatalog} from "../transition"
 import type {ProjectionInput,ProjectionState} from "../projections"
 import type {OutcomeCommand,OutcomeDetail,OutcomeEntry} from "../outcomes"
@@ -18,11 +19,6 @@ const int=(v:number)=>Number.isSafeInteger(v)&&v>0
 const fields=(o:unknown,...names:string[])=>o!==null&&typeof o==="object"&&!Array.isArray(o)&&
   Object.keys(o).length===names.length&&names.every(k=>Object.hasOwn(o,k))
 
-function describe(s:ProjectSettings){
-  return [s.no_model?"禁止使用模型":"本机工具 · 不自动发送资料",
-    "逐份摘要 · 内置技能 v1.0.0 · "+(s.skill?"启用":"关闭"),"资料检查 · 内置插件 v1.0.0 · "+(s.inspector?"启用":"关闭"),
-    "排版海报 · 内置插件 v1.0.0 · "+(s.poster?"启用":"关闭"),"成果必含文字 · "+(s.required||"无"),"隔离验证用例 · "+JSON.stringify(s.cases)].join("\n")
-}
 export function routeNotes(route:Routing){
   return [route.mode==="work"?"Work · 本机处理":"Coding · 本机快照",
     route.turn?.preferences?.length?"当前偏好 · "+route.turn.preferences.join("，"):"",
@@ -37,7 +33,7 @@ export function routeNotes(route:Routing){
 
 type Item=TransitionItem&{text?:string;library?:string}
 function safeItem({text:_,library:__,...item}:Item){return item}
-export function projectExtensions(send:Send,confirm:Confirm){
+export function projectExtensions(send:Send,confirm:Confirm,foreground:(v:number)=>boolean){
   const profile=(input:ProfileRequest)=>send<Profile>({op:"context.command",input})
   const legacy=<T=Item>(input:unknown)=>send<T>({op:"transition.command",input})
   const project=<T=ProjectionState>(input:unknown)=>send<T>({op:"projection.command",input})
@@ -47,19 +43,26 @@ export function projectExtensions(send:Send,confirm:Confirm){
     check(name,"ERR_SCOPE_INVALID")
     return name+" · "+space.slice(0,8)
   }
+  let opened:{space:string;revision:number;epoch:number}|undefined
   async function settings(input:ProfileRequest,v:number){
     check(hex(input?.space))
     if(input.action==="get"){
       check(fields(input,"action","space"))
-      return profile(input)
+      const result=await profile(input)
+      opened={space:result.space,revision:result.revision,epoch:v}
+      return result
     }
     check(input.action==="set"&&fields(input,"action","space","revision","settings")&&int(input.revision))
     const s=input.settings
     check(fields(s,"model","required","no_model","skill","inspector","poster","cases")&&s.model==="off"&&
       [s.no_model,s.skill,s.inspector,s.poster].every(x=>typeof x==="boolean")&&typeof s.required==="string"&&s.required.length<=240&&
       !/[\p{Cc}\p{Cf}]/u.test(s.required)&&Array.isArray(s.cases)&&s.cases.length<=4&&JSON.stringify(s.cases).length<3500)
-    const name=await target(input.space)
-    if(!await confirm(v,"项目规则",name+" · 更新项目授权",describe(s)+"\n\n只影响本项目。已预览的任务需重新核对，每次执行仍需确认。","保存规则"))return null
+    check(foreground(v)&&opened?.epoch===v&&opened.space===input.space&&opened.revision===input.revision,"ERR_APPROVAL_STALE")
+    const current=await profile({action:"get",space:input.space})
+    check(foreground(v)&&current.space===input.space&&current.revision===input.revision,"ERR_APPROVAL_STALE")
+    // No-op saves must not rotate the model permission or invalidate previews.
+    if(isDeepStrictEqual(s,current.settings))return current
+    // The storage transaction rechecks the revision before appending the audit event.
     return profile(input)
   }
   async function transition(input:TransitionRequest,v:number){

@@ -1,122 +1,101 @@
-// Exercise the real WebContentsView and disclosure window in an offline app.
-// The fixture owns a temporary profile, no daemon and no production workspace.
+// Exercise the real Centaurus main window and its isolated task view offline.
 import assert from "node:assert/strict"
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { createRequire } from "node:module"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { setTimeout as delay } from "node:timers/promises"
-import { build } from "esbuild"
-import { _electron } from "playwright-core"
+import {mkdtemp,rm} from "node:fs/promises"
+import {tmpdir} from "node:os"
+import {join} from "node:path"
+import {setTimeout as delay} from "node:timers/promises"
+import {launchMain,sendPlain} from "./embeddedMain.mjs"
 
 const scratch=await mkdtemp(join(tmpdir(),"centaurus-surface-"))
-const profile=join(scratch,"profile")
 const goal="离线摘要 <b>ok</b>"
 const answer="<em>验收样例</em>🌱"
 const planGoal="请把我选的资料整理成会议简报，引用已确认的会议规则，再根据简报起草一段发言稿。"
 const planAnswer='[["materials","*"],["knowledge","会议"],["report","会议简报"],["draft","根据会议简报起草一段发言稿"]]'
+function backend(app,parent,textHost,confirmText,planningInput,{goal,answer,planGoal,planAnswer}){
+  const planned=planningInput(planGoal)
+  const state={config:7,account:"ChatGPT 0001",model:"example",auth:"authorized",quota:"unknown",run:null,
+    delivery:{name:"测试项目",session:"12345678",ticket:"a".repeat(32),granted:true,instructions:"只输出文本"}}
+  const trace={attempts:[],sent:[],reviews:[],saves:[],closed:[],unexpected:[]}
+  const items=[]
+  const record=(id,text,answer,created_at_ms)=>({id,text,answer,created_at_ms,
+    model:state.model,account:state.account,status:"completed",outcome:"pending",input:3,output:5,total:8})
+  const host=textHost(async(owner,method,p)=>{
+    if(owner!==parent) throw Error("The embedded task lost its window owner")
+    if(method==="status")return state
+    if(method==="history")return {items}
+    if(method==="team_start"){
+      trace.team=[p.goal]
+      items.unshift({...record(p.id,p.goal.text,null,5000),status:"interrupted",
+        team:{steps:[{step:1,model:"gpt-6.3-astra"}],criteria:["核对兼容"],limit:3+2*p.goal.max_repairs}})
+      state.next={id:p.id,step:2}
+      return {...state,next:null,run:{id:p.id,partial:"",stopping:false}}
+    }
+    if(method==="send"||method==="send_plain"){
+      const direct=method==="send_plain"
+      if(direct){
+        if(p.ticket!==state.delivery.ticket)throw Error("wrong disclosure")
+        const {ticket,...request}=p
+        p=request
+      }
+      trace.attempts.push(p)
+      if(p.text!==goal&&p.text!==planned)return {error:"ERR_INVALID_REQUEST"}
+      if(direct!==(p.text===goal))throw Error("wrong send route")
+      const confirmed=direct||await confirmText(owner,{account:state.account,model:state.model,
+        text:p.text,instructions:"只输出文本",seconds:120,maxBytes:65536},()=>host.owner()===parent)
+      if(!confirmed)return {error:"ERR_PLAN_CANCELLED"}
+      trace.sent.push(p)
+      const reply=p.text===planned?planAnswer:answer
+      items.unshift(record(p.id,p.text,reply,1000))
+      return {...state,run:{id:p.id,partial:"",stopping:false}}
+    }
+    if(method==="review"){
+      trace.reviews.push(p)
+      items.find(i=>i.id===p.id).outcome=p.accept?"accepted":"rejected"
+      return state
+    }
+    if(method==="save"){
+      trace.saves.push(p)
+      if(!items.some(i=>i.id===p.id&&i.outcome==="accepted"))return {error:"ERR_SCOPE_INVALID"}
+      return {saved:true}
+    }
+    trace.unexpected.push(method)
+    return {error:"ERR_INVALID_REQUEST"}
+  })
+  app.fixture={
+    parent,host,trace,planned,
+    // Step advancement originates outside the renderer. Status is read-only.
+    advanceTeam(){
+      const {id,step}=state.next
+      const item=items[0]
+      if(id!==item.id||step!==item.team.steps.length+1||step>3)throw Error("unexpected turn")
+      trace.team.push({id,step})
+      item.team.steps.push({step,model:step%2?"gpt-6.3-astra":"gpt-6.2-sol"})
+      if(step===3)Object.assign(item,{status:"completed",answer:"已核对兼容"})
+      state.next=step===3?null:{id,step:step+1}
+    },
+    historyCases(){
+      items.unshift(record("1".repeat(32),planningInput("旧版摘要",1),'[["materials","*"],["report","历史摘要"]]',3100))
+      items.unshift(record("2".repeat(32),planningInput("旧版越界",1),'[["materials","*"],["report","旧报告"],["draft","写发言稿"]]',3200))
+      items.unshift(record("3".repeat(32),planningInput("检查版本并写核查说明"),'[["materials","*"],["inspect","版本检查"],["draft","根据资料检查统计写一份核查说明"]]',3300))
+      items.unshift(record("d".repeat(32),planningInput("不支持的操作"),'[["materials","*"],["shell","launch"]]',4000))
+    },
+    open(surface){
+      parent.focus()
+      host.open(parent,surface,{theme:"dark",size:"large"}).then(ok=>trace.closed.push(ok))
+    },
+    pending(){
+      items.unshift(record("b".repeat(32),"另一个待验任务","待验的合成回答",2000))
+      items.unshift({...record("c".repeat(32),"最新失败任务",null,3000),status:"failed",error:"ERR_STREAM_EOF"})
+    }
+  }
+}
 let app
-try {
-  await mkdir(profile)
-  await writeFile(join(scratch,"package.json"),JSON.stringify({name:"centaurus-surface-test",version:"1.0.0",main:"main.cjs"}))
-  for(const file of ["text.html","text.js","text.css","review.html","review.css","textPreload.cjs","reviewPreload.cjs","centaurus.ico"])
-    await copyFile(join("dist",file),join(scratch,file))
-  // Give the test parent an explicit IPC probe to verify sender checks in
-  // main even if an untrusted parent page gains access to that channel.
-  await writeFile(join(scratch,"parent.cjs"),`
-    const {contextBridge,ipcRenderer}=require("electron")
-    contextBridge.exposeInMainWorld("harness",{
-      probe:(method,p)=>ipcRenderer.invoke("personal-text-rpc",method,p)
-    })
-  `)
-  await build({bundle:true,platform:"node",external:["electron"],outfile:join(scratch,"main.cjs"),stdin:{
-    resolveDir:process.cwd(),contents:`
-      import {app,BrowserWindow} from "electron"
-      import {join} from "node:path"
-      import {textHost,confirmText} from "./electron/textHost"
-      import {planningInput} from "./workPlan"
-
-      const planned=planningInput(${JSON.stringify(planGoal)})
-
-      app.whenReady().then(()=>{
-        const parent=new BrowserWindow({width:1140,height:860,autoHideMenuBar:true,
-          webPreferences:{preload:join(__dirname,"parent.cjs"),contextIsolation:true,sandbox:true}})
-        const state={config:7,account:"ChatGPT 0001",model:"example",auth:"authorized",quota:"unknown",run:null}
-        const trace={attempts:[],sent:[],reviews:[],saves:[],closed:[],unexpected:[]}
-        const items=[]
-        const record=(id,text,answer,created_at_ms)=>({id,text,answer,created_at_ms,
-          model:state.model,account:state.account,status:"completed",outcome:"pending",input:3,output:5,total:8})
-        const host=textHost(async(owner,method,p)=>{
-          if(owner!==parent) throw Error("The embedded task lost its window owner")
-          if(method==="status")return state
-          if(method==="history")return {items}
-          if(method==="team_start"){
-            trace.team=[p.goal]
-            items.unshift({...record(p.id,p.goal.text,null,5000),status:"interrupted",
-              team:{steps:[{step:1,model:"gpt-6.3-astra"}],criteria:["核对兼容"],limit:3+2*p.goal.max_repairs}})
-            state.next={id:p.id,step:2}
-            return {...state,next:null,run:{id:p.id,partial:"",stopping:false}}
-          }
-          if(method==="send"){
-            trace.attempts.push(p)
-            if(p.text!==${JSON.stringify(goal)}&&p.text!==planned)return {error:"ERR_INVALID_REQUEST"}
-            const confirmed=await confirmText(owner,{account:state.account,model:state.model,
-              text:p.text,instructions:"只输出文本",seconds:120,maxBytes:65536},()=>host.owner()===parent)
-            if(!confirmed)return {error:"ERR_PLAN_CANCELLED"}
-            trace.sent.push(p)
-            const reply=p.text===planned?${JSON.stringify(planAnswer)}:${JSON.stringify(answer)}
-            items.unshift(record(p.id,p.text,reply,1000))
-            return {...state,run:{id:p.id,partial:"",stopping:false}}
-          }
-          if(method==="review"){
-            trace.reviews.push(p)
-            items.find(i=>i.id===p.id).outcome=p.accept?"accepted":"rejected"
-            return state
-          }
-          if(method==="save"){
-            trace.saves.push(p)
-            if(!items.some(i=>i.id===p.id&&i.outcome==="accepted"))return {error:"ERR_SCOPE_INVALID"}
-            return {saved:true}
-          }
-          trace.unexpected.push(method)
-          return {error:"ERR_INVALID_REQUEST"}
-        })
-        app.fixture={
-          parent,host,trace,planned,
-          // Step advancement originates outside the renderer. Status is read-only.
-          advanceTeam(){
-            const {id,step}=state.next
-            const item=items[0]
-            if(id!==item.id||step!==item.team.steps.length+1||step>3)throw Error("unexpected turn")
-            trace.team.push({id,step})
-            item.team.steps.push({step,model:step%2?"gpt-6.3-astra":"gpt-6.2-sol"})
-            if(step===3)Object.assign(item,{status:"completed",answer:"已核对兼容"})
-            state.next=step===3?null:{id,step:step+1}
-          },
-          historyCases(){
-            items.unshift(record("1".repeat(32),planningInput("旧版摘要",1),'[["materials","*"],["report","历史摘要"]]',3100))
-            items.unshift(record("2".repeat(32),planningInput("旧版越界",1),'[["materials","*"],["report","旧报告"],["draft","写发言稿"]]',3200))
-            items.unshift(record("3".repeat(32),planningInput("检查版本并写核查说明"),'[["materials","*"],["inspect","版本检查"],["draft","根据资料检查统计写一份核查说明"]]',3300))
-            items.unshift(record("d".repeat(32),planningInput("不支持的操作"),'[["materials","*"],["shell","launch"]]',4000))
-          },
-          open(surface){
-            parent.focus()
-            host.open(parent,surface,{theme:"dark",size:"large"}).then(ok=>trace.closed.push(ok))
-          },
-          pending(){
-            items.unshift(record("b".repeat(32),"另一个待验任务","待验的合成回答",2000))
-            items.unshift({...record("c".repeat(32),"最新失败任务",null,3000),status:"failed",error:"ERR_STREAM_EOF"})
-          }
-        }
-        parent.loadURL("data:text/html,<title>Centaurus · 离线工作台测试</title><textarea style=display:none>local-only-draft</textarea>")
-      })
-    `
-  }})
-  app=await _electron.launch({executablePath:createRequire(import.meta.url)("electron"),
-    args:[scratch,"--user-data-dir="+profile,"--disable-gpu"],timeout:15000})
+try{
+  app=await launchMain(scratch,backend,{goal,answer,planGoal,planAnswer},true)
   const parent=await app.firstWindow()
   parent.setDefaultTimeout(8000)
-  await parent.locator("textarea").waitFor({state:"attached"})
+  const draft=parent.getByLabel("任务目标",{exact:true})
+  await draft.fill("local-only-draft")
   assert.equal(await parent.evaluate(()=>typeof window.personalText),"undefined")
 
   async function until(test,description){
@@ -171,7 +150,7 @@ try {
       const {parent,host,trace}=app.fixture
       return trace.closed.length===n&&!host.owner()&&!parent.contentView.children.length&&!webContents.fromId(previous)
     },[count,id]),"view teardown")
-    assert.equal(await parent.locator("textarea").inputValue(),"local-only-draft")
+    assert.equal(await draft.inputValue(),"local-only-draft")
     assert(!await parent.evaluate(()=>document.body.innerText.includes("验收样例")))
   }
   const click=async name=>{
@@ -224,7 +203,7 @@ try {
   }),"work surface resize")
   const fake={id:"a".repeat(32),text:"unauthorized",expected_config_revision:7}
   for(const [method,p] of [["send",fake],["history",{}],["review",{id:fake.id,accept:true}],["save",{id:fake.id}],["back",{}]]){
-    const reply=await parent.evaluate(([op,args])=>window.harness.probe(op,args),[method,p])
+    const reply=await parent.evaluate(([op,args])=>window.wrongSenderProbe(op,args),[method,p])
     assert.equal(reply.error,"ERR_INVALID_REQUEST")
   }
   for(const extra of [{approved:true},{board:1},{tools:[]},{history:[]},{url:"x"},{criteria:"local"}]){
@@ -241,7 +220,7 @@ try {
   await fill("最多字数","0")
   await until(()=>view(()=>document.querySelector(".box button").disabled),"invalid local limit")
   await fill("最多字数","14")
-  const preview=async(expected=goal)=>{
+  const preview=async expected=>{
     const next=app.waitForEvent("window",{timeout:10000})
     await click("核对并发送")
     const review=await next
@@ -254,21 +233,20 @@ try {
     await app.evaluate(({BrowserWindow})=>{BrowserWindow.getAllWindows().find(w=>w.isModal()).focus()})
     return review
   }
-  const cancel=await preview()
-  await cancel.getByRole("button",{name:"取消",exact:true}).click()
-  await until(()=>view(()=>document.body.innerText.includes("已取消，未发送")),"cancelled preview")
-  assert.equal(await view(()=>document.querySelector("textarea").value),goal)
-  assert.equal((await trace()).sent.length,0)
-
-  const confirm=await preview()
-  await confirm.getByRole("button",{name:"确认发送一次",exact:true}).click()
+  const extraWindows=[]
+  const unexpected=w=>extraWindows.push(w)
+  app.on("window",unexpected)
+  await focus()
+  await sendPlain(app)
   await until(()=>view(()=>document.body.innerText.includes("采纳回答")),"completed candidate")
   assert(await view(text=>document.body.innerText.includes(text)&&!document.querySelector(".result pre em"),answer))
   assert.deepEqual(await view(()=>[...document.querySelectorAll('[aria-label="本机验收结果"] li strong')].map(el=>el.textContent)),
     ["通过","通过","通过"])
   assert(!await view(()=>[...document.querySelectorAll("button")].some(b=>b.textContent.includes("保存到资料库")&&!b.disabled)))
   const before=await trace()
-  assert.equal(before.attempts.length,2)
+  app.off("window",unexpected)
+  assert.equal(extraWindows.length,0)
+  assert.equal(before.attempts.length,1)
   assert.equal(before.sent.length,1)
   const [{id}]=before.sent
   assert.match(id,/^[a-f0-9]{32}$/)
@@ -310,6 +288,11 @@ try {
   assert(!/local-only-draft|本机专用标记|离线摘要/.test(planned))
   await view(()=>document.querySelector(".compose .plan-raw summary").click())
   assert.equal(await view(()=>document.querySelector(".compose .plan-raw pre").textContent),planned)
+  const cancel=await preview(planned)
+  await cancel.getByRole("button",{name:"取消",exact:true}).click()
+  await until(()=>view(()=>document.body.innerText.includes("已取消，未发送")),"cancelled plan")
+  assert.equal(await view(()=>document.querySelector("textarea").value),planGoal)
+  assert.equal((await trace()).sent.length,1)
   const disclosure=await preview(planned)
   await disclosure.locator("#disclosure").evaluate(el=>{el.scrollTop=el.scrollHeight})
   await disclosure.getByRole("button",{name:"确认发送一次",exact:true}).click()
@@ -392,7 +375,7 @@ try {
   assert.deepEqual(final.reviews,[{id,accept:true},{id:planId,accept:true}])
   assert.deepEqual(final.saves,[{id},{id:planId}])
   assert.deepEqual(final.unexpected,[])
-  console.log("Embedded Work isolation, text and plan disclosure, team steps, local checks, review, save and history passed")
+  console.log("Main window: embedded Work isolation, text and plan disclosure, team steps, local checks, review, save and history passed")
 } finally {
   if(app){
     for(const win of app.windows().reverse())if(!win.isClosed())await win.close().catch(()=>{})

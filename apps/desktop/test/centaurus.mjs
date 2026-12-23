@@ -69,10 +69,10 @@ async function session(test) {
     assert.equal(await menu.locator('[aria-label="无限画布"]').count(),0)
     assert.equal((await newTaskLabel.textContent()).trim(),"新对话")
     assert.equal(await page.locator("nav .menu").getByText("搜索").count(),0)
-    assert.equal(await page.getByRole("button",{name:"收起侧栏"}).count(),0)
+    assert.equal(await page.getByRole("banner").getByRole("button",{name:/^(收起|展开)侧栏$/}).count(),1)
     assert.equal(await page.locator(".frame-actions").count(), 0)
     assert.equal(await page.evaluate(() => "windowAction" in window.harness), false)
-    assert.equal(await page.locator(".shell-brand img").evaluate(i=>i.complete&&i.naturalWidth>0),true)
+    assert.equal(await page.locator(".shell-logo").evaluate(i=>i.complete&&i.naturalWidth>0),true)
     await test({app,page,click,button,state,resize,shot,park})
     assert.deepEqual(errors,[])
   } finally {
@@ -81,7 +81,7 @@ async function session(test) {
 }
 
 async function checkBrand(page) {
-  const badge = page.locator(".shell-brand > .shell-beta")
+  const badge = page.locator(".shell-location > .shell-beta")
   assert.equal(await badge.isVisible(),true)
   const [release] = version.split(/[+-]/)
   assert.equal(await badge.textContent(),"Alpha v"+release)
@@ -90,11 +90,19 @@ async function checkBrand(page) {
     const style = getComputedStyle(el)
     const bounds = el.getBoundingClientRect()
     const label = el.querySelector(".shell-version").getBoundingClientRect()
-    const search = document.querySelector(".shell-find").getBoundingClientRect()
-    return el.previousSibling?.textContent === "Centaurus" &&
+    const logo = document.querySelector(".shell-logo").getBoundingClientRect()
+    const toggle = document.querySelector(".shell-toggle").getBoundingClientRect()
+    const find = document.querySelector(".shell-find")
+    const search = find.getBoundingClientRect()
+    return el.parentElement.textContent.trim()===el.textContent && find.childElementCount===1 &&
+      find.firstElementChild.matches("svg") && find.getAttribute("aria-keyshortcuts").includes("Control+K") &&
+      logo.right < toggle.left && toggle.right < search.left && search.right < bounds.left &&
+      search.width===toggle.width && search.height===toggle.height && search.width===search.height &&
+      Math.abs(logo.top+logo.height/2-search.top-search.height/2)<1 &&
+      getComputedStyle(find).getPropertyValue("-webkit-app-region")==="no-drag" &&
       ["Top","Right","Bottom","Left"].every(edge =>
         style["border"+edge+"Width"] === "1px" && style["border"+edge+"Style"] === "solid") &&
-      bounds.left > 0 && bounds.right < search.left &&
+      bounds.left > 0 && bounds.right < innerWidth/2 &&
       bounds.left < label.left && label.right < bounds.right &&
       label.top >= bounds.top && label.bottom <= bounds.bottom
   }),true)
@@ -113,6 +121,26 @@ try {
     }
     await dragRail(304)
     assert.equal((await rail.boundingBox()).width,304)
+    await checkBrand(page)
+    const toggle=page.locator(".shell-toggle")
+    const position=await toggle.boundingBox()
+    assert.equal(await toggle.getAttribute("aria-expanded"),"true")
+    assert.equal(await toggle.locator(".rail-close").isVisible(),true)
+    await click("收起侧栏")
+    await rail.waitFor({state:"hidden"})
+    await checkBrand(page)
+    assert.deepEqual(await toggle.boundingBox(),position)
+    assert.equal(await toggle.getAttribute("aria-expanded"),"false")
+    assert.equal(await toggle.locator(".rail-open").isVisible(),true)
+    await page.keyboard.press("Control+k")
+    const finder=page.getByRole("dialog",{name:"全局搜索"})
+    await finder.waitFor()
+    await page.keyboard.press("Escape")
+    await finder.waitFor({state:"detached"})
+    assert.equal(await rail.isVisible(),false)
+    await button("展开侧栏").press("Space")
+    assert.equal((await rail.boundingBox()).width,304)
+    assert.deepEqual(await toggle.boundingBox(),position)
     await dragRail(110)
     await rail.waitFor({state:"hidden"})
     const peek=page.locator('.desktop[data-sidebar="peek"]')
@@ -370,7 +398,7 @@ try {
     await resize(1440,900)
     await handle.focus()
     await page.keyboard.press("Shift+ArrowRight")
-    await page.keyboard.press("Home")
+    await click("收起侧栏")
     await button("展开侧栏").waitFor()
   })
   await session(async({page,button,click,state,shot})=>{

@@ -564,7 +564,7 @@ export function ProjectDesk({studio}:Props){
     if(d.model==="chatgpt"){
       if(names.length)return {note:"所选资料仅供本机使用。请取消选择 ChatGPT，或移除附件后在 ChatGPT 任务页核对文字。"}
       if(boardId!=null)return {note:"请先移除画布，再在当前会话中打开 ChatGPT。画布资料留在本机。"}
-      return {note:"在主窗口打开 ChatGPT 后，请输入要发送的文字。当前草稿不会自动带入，发送前可核对模型和套餐用量。",remote:true}
+      return {note:"在主窗口打开 ChatGPT，输入文字即可发送。首次发送会一并授权当前项目和会话。此处的草稿、历史和文件不会带入。",remote:true}
     }
     if(!text)return {note:"请先输入目标。"}
     if([...(d.sent??"")].length>500)return {note:"目标超过 500 字，请点消息下方的笔缩短后再提交。"}
@@ -831,8 +831,12 @@ export function ProjectDesk({studio}:Props){
       })} load={async()=>{try{await existing()}catch{fail("画布暂不可用。")}}}
       busy={busy} add={add} files={files} models={models} customChoice={customChoice}
       selectCustom={setCustomChoice} manageModels={()=>configure("models")} refreshModels={refreshModels} choosePlan={choosePlan}
-      trailing={project&&<LearningEntry key={draftKey} space={id} session={thread.id} bound={learningBound} preview={preview}
-        ensureSession={ensureLearningSession} openManager={tab=>void run(()=>openLearningPage(tab))}/>}/>
+      trailing={project&&<>
+        {draft.model==="chatgpt"&&!customChoice&&canvas==null&&!files.length&&!draft.sent&&
+          <button className="meta-pill" onClick={()=>openPersonal("work")} title="在主窗口撰写新消息，保留本机草稿">写给 ChatGPT</button>}
+        <LearningEntry key={draftKey} space={id} session={thread.id} bound={learningBound} preview={preview}
+          ensureSession={ensureLearningSession} openManager={tab=>void run(()=>openLearningPage(tab))}/>
+      </>}/>
   </>
   function openHit(hit:SearchHit){
     close()
