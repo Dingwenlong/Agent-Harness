@@ -84,6 +84,7 @@ struct TeamRequest {
     goal: team::Goal,
 }
 struct Session {
+    limit: usize,
     root: String,
     config: u64,
     permit: String,
@@ -94,7 +95,9 @@ struct Session {
     link: Value,
 }
 impl Session {
-    fn start(s: &mut Store, ui: &mut Native, r: TeamRequest) -> Result<Self> {
+    fn start(s: &mut Store, ui: &mut Native, mut r: TeamRequest) -> Result<Self> {
+        r.goal.max_repairs.get_or_insert(2);
+        let limit = r.goal.limit()?;
         let (account, selected) = target(s)?;
         let root = r.id;
         let prompt = r.goal.initial()?;
@@ -121,6 +124,7 @@ impl Session {
         }
         Ok(Self {
             config: r.expected_config_revision,
+            limit,
             step: 1,
             prompt,
             link: team::link(&root, &[], None),
@@ -166,7 +170,7 @@ impl Session {
         }
     }
     fn submit(&self) -> Result<Submit> {
-        if self.step > team::MAX || Instant::now() >= self.expires {
+        if self.step > self.limit || Instant::now() >= self.expires {
             return Err(TIMEOUT);
         }
         Ok(Submit {
@@ -728,6 +732,7 @@ mod tests {
     fn deferred_team_prompt_retains_turn_and_never_extends_the_deadline() {
         let now = Instant::now();
         let mut session = Session {
+            limit: 7,
             root: "b".repeat(32),
             config: 7,
             permit: "c".repeat(64),

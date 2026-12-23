@@ -175,10 +175,18 @@ impl Snapshot {
             sid: &self.session,
             ..ctx
         };
+        let trace = trace::extract(db, source, &self.task)?;
+        self.verify_trace(db, source, trace)
+    }
+    fn verify_trace(
+        &self,
+        db: &Connection,
+        source: Context<'_>,
+        trace: trace::Trace,
+    ) -> Result<()> {
         if self.policy != source.policy(db)? {
             return Err(STALE);
         }
-        let trace = trace::extract(db, source, &self.task)?;
         let expected = Self::new(
             db,
             source,
@@ -233,7 +241,7 @@ fn get(
            AND j.execution_id=a.approval_id AND a.actor_id=s.owner_id
            AND ((s.state='frozen' AND a.state='pending' AND j.state='pending_approval')
              OR (s.state='publishing' AND a.state='consumed' AND j.state='dispatched' AND s.publish_id=j.execution_id)
-             OR (s.state='active' AND s.quality_state!='quarantined' AND a.state='consumed'
+             OR (s.state IN ('active','archived') AND s.quality_state!='quarantined' AND a.state='consumed'
                    AND j.state='completed' AND j.result_hash=s.package_hash AND s.publish_id=j.execution_id))",
         params![ctx.owner,ctx.space,slug,version,hash,state],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
     ).optional().map_err(db_error)?.ok_or(STALE)?;
@@ -249,6 +257,57 @@ fn get(
         return Err(DENIED);
     }
     Ok(snapshot)
+}
+
+// Verify the exact workflow versions used upstream. An archived version is
+// evidence of past use only, never a fallback for a new load or export.
+pub(super) fn verified_source(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    sid: &str,
+    pinned: &Value,
+) -> Result<(Value, bool)> {
+    let ctx = Context { owner, space, sid };
+    let mut key = pinned.clone();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut result = None;
+    while !key.is_null() {
+        let slug = key["slug"].as_str().ok_or(DENIED)?;
+        let version = key["version"].as_i64().ok_or(DENIED)?;
+        let hash = key["digest"].as_str().ok_or(DENIED)?;
+        if seen.len() >= 16 || !seen.insert((slug.to_owned(), version)) {
+            return Err(DENIED);
+        }
+        let (skill, active) = match get(db, ctx, slug, version, hash, "active") {
+            Err(STALE) => (get(db, ctx, slug, version, hash, "archived")?, false),
+            value => (value?, true),
+        };
+        if key["name"] != skill.name {
+            return Err(DENIED);
+        }
+        let source = Context {
+            sid: &skill.session,
+            ..ctx
+        };
+        let trace = trace::one(db, source, &skill.task)?;
+        key = trace.pinned.clone();
+        skill.verify_trace(db, source, trace)?;
+        skill.package(db, true, false)?;
+        // Only the directly used version is eligible for review suggestions.
+        result.get_or_insert_with(|| (skill.preview(false), active));
+    }
+    result.ok_or(DENIED)
+}
+
+pub(super) fn reviewed_team(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    sid: &str,
+    id: &str,
+) -> bool {
+    trace::one(db, Context { owner, space, sid }, id).is_ok()
 }
 
 fn active(

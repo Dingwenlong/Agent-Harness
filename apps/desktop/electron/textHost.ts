@@ -116,7 +116,8 @@ function allowed(method:string,p:any) {
   if(method==="switch_model")return keys==="expected_config_revision,slug"&&Number.isSafeInteger(p.expected_config_revision)&&p.expected_config_revision>0&&typeof p.slug==="string"&&/^[a-zA-Z0-9._:-]{1,128}$/.test(p.slug)
   if(typeof p.id!=="string"||!/^[a-f0-9]{32}$/.test(p.id))return false
   if(method==="team_start")return keys==="expected_config_revision,goal,id"&&Number.isSafeInteger(p.expected_config_revision)&&p.expected_config_revision>0&&
-    p.goal&&typeof p.goal==="object"&&Object.keys(p.goal).sort().join(",")==="cases,required,source,text"&&
+    p.goal&&typeof p.goal==="object"&&Object.keys(p.goal).sort().join(",")==="cases,max_repairs,required,source,text"&&
+    [0,1,2].includes(p.goal.max_repairs)&&
     ["text","required","source"].every(k=>typeof p.goal[k]==="string")&&Array.isArray(p.goal.cases)&&p.goal.cases.length<=4&&
     Buffer.byteLength(JSON.stringify(p.goal))<=12000
   if(method==="adoptReflection"||method==="stop"||method==="save"||method==="saveProject")return keys==="id"

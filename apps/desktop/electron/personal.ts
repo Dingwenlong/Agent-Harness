@@ -118,7 +118,7 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
   let closed=false, opening=true, prompting=false
   let pending:{id:string, resolve:(v:any)=>void, reject:(why:string)=>void,permit?:()=>Promise<boolean>,
     recheck?:ReturnType<typeof projectionRecheck>,large?:boolean}|undefined
-  let team:{id:string,step:number,permit:()=>Promise<boolean>}|undefined
+  let team:{id:string,step:number,limit:number,permit:()=>Promise<boolean>}|undefined
   let notice:string|undefined,flow:string|undefined
   const live=()=>!closed&&valid()&&!win.isDestroyed()
   const write=(value:unknown)=>{
@@ -138,7 +138,7 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
   // session and current Work surface, never to a concurrent status request.
   async function reviewTurn(d:any){
     const active=team,owner=textOwner()
-    if(!active||d?.id!==active.id||d.step!==active.step||d.step>9||!d.review||!owner)return 0
+    if(!active||d?.id!==active.id||d.step!==active.step||d.step>active.limit||!d.review||!owner)return 0
     const current=()=>live()&&team===active&&textOwner()===owner&&!owner.isDestroyed()
     if(!current())return 0
     if(!owner.isVisible()||!owner.isFocused()||!owner.isEnabled())return 2
@@ -207,7 +207,7 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
       try{write({request_id:id,method,params})}catch{close()}
     })
     if(method==="text.team_start"&&permit&&reply?.run?.id===(params as {id:string}).id)
-      team={id:reply.run.id,step:2,permit}
+      team={id:reply.run.id,step:2,limit:3+2*(params as {goal:{max_repairs:number}}).goal.max_repairs,permit}
     if(method==="text.status"&&!reply?.run&&!reply?.next)team=undefined
     return reply
   }

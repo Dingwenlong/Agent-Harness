@@ -8,6 +8,7 @@ mod evidence;
 mod instruction;
 mod personal;
 mod prompt;
+mod suggestions;
 use prompt::Target;
 #[cfg(test)]
 mod tests;
@@ -66,6 +67,24 @@ enum Request {
         positive: bool,
         revision: i64,
     },
+    WithdrawFeedback {
+        task: String,
+        revision: i64,
+    },
+    SkillFeedback {
+        task: String,
+        digest: String,
+        flagged: bool,
+        revision: i64,
+    },
+    AdoptReference {
+        id: String,
+        revision: i64,
+    },
+    Suggestions {
+        enabled: bool,
+        revision: i64,
+    },
     Note {
         text: String,
         revision: i64,
@@ -106,6 +125,7 @@ enum Request {
 }
 #[derive(Debug)]
 struct Entry {
+    confirmed: bool,
     id: String,
     value: Preference,
     explicit: bool,
@@ -118,7 +138,25 @@ struct Entry {
 }
 impl Entry {
     fn active(&self) -> bool {
-        self.state == "current" && self.quality != "quarantined"
+        self.confirmed && self.state == "current" && self.quality != "quarantined"
+    }
+    fn supported(&self, samples: &[Sample]) -> bool {
+        support_score(samples, self.value, self.evidence.len()) >= 2
+            && self.evidence.iter().all(|id| {
+                samples
+                    .iter()
+                    .any(|s| s.source == *id && s.supports(self.value))
+            })
+    }
+    fn restorable(&self, samples: &[Sample], entries: &[Entry]) -> bool {
+        self.confirmed
+            && (matches!(self.state.as_str(), "suppressed" | "revoked")
+                || self.state == "current"
+                    && matches!(self.quality.as_str(), "downranked" | "quarantined"))
+            && (self.explicit || self.supported(samples))
+            && !entries.iter().any(|e| {
+                e.id != self.id && e.state == "current" && e.value.slot() == self.value.slot()
+            })
     }
 }
 struct MemoryPort<'a> {
@@ -253,15 +291,19 @@ impl<'a> MemoryPort<'a> {
             {
                 return Err(DENIED);
             }
+            let revision = r.get(4).map_err(db_error)?;
+            let evidence: Vec<String> = serde_json::from_str(&field(7)?).map_err(|_| DENIED)?;
+            let state = field(3)?;
             out.push(Entry {
+                confirmed: explicit || self.confirmed(&id, revision, &state, &evidence)?,
                 id,
                 value,
                 explicit,
-                state: field(3)?,
-                revision: r.get(4).map_err(db_error)?,
+                state,
+                revision,
                 quality: field(5)?,
                 last: r.get(6).map_err(db_error)?,
-                evidence: serde_json::from_str(&field(7)?).map_err(|_| DENIED)?,
+                evidence,
                 permit,
             });
         }
@@ -315,6 +357,10 @@ impl<'a> MemoryPort<'a> {
         let revision = match request {
             Request::Context { .. } | Request::Search { .. } => return Ok(()),
             Request::Mode { revision, .. }
+            | Request::WithdrawFeedback { revision, .. }
+            | Request::SkillFeedback { revision, .. }
+            | Request::AdoptReference { revision, .. }
+            | Request::Suggestions { revision, .. }
             | Request::Note { revision, .. }
             | Request::Correct { revision, .. }
             | Request::DraftPrompt { revision, .. }
@@ -329,6 +375,32 @@ impl<'a> MemoryPort<'a> {
             return Err(REVISION);
         }
         match request {
+            Request::AdoptReference { id, .. } => self.adopt_reference(samples, id)?,
+            Request::SkillFeedback {
+                task,
+                digest,
+                flagged,
+                ..
+            } => self.skill_feedback(samples, task, digest, *flagged, revision)?,
+            Request::Suggestions { enabled, .. } => {
+                if self.suggestions_enabled()? != *enabled {
+                    self.record_event(
+                        "memory.suggestions",
+                        None,
+                        json!({"enabled":enabled,"revision":revision}),
+                    )?;
+                }
+            }
+            Request::WithdrawFeedback { task, .. } => {
+                let sample = samples
+                    .iter()
+                    .find(|s| s.id == *task && s.accepted)
+                    .ok_or(DENIED)?;
+                if sample.positive.is_some() {
+                    self.record_event("memory.feedback",Some(task),
+                        json!({"positive":null,"review":sample.source,"root":sample.root,"revision":revision}))?;
+                }
+            }
             Request::Note { text, .. } => self.set_note(text)?,
             Request::Correct { task, text, .. } => self.correct(samples, task, text)?,
             Request::DraftPrompt {
@@ -396,6 +468,7 @@ impl<'a> MemoryPort<'a> {
                 }
                 self.append(
                     &Entry {
+                        confirmed: true,
                         id: self.memory_id(*value),
                         value: *value,
                         explicit: true,
@@ -414,24 +487,14 @@ impl<'a> MemoryPort<'a> {
                 if id == &self.note_id() {
                     return self.toggle_note(samples, undo);
                 }
-                let entries = self.entries()?;
-                let mut entry = entries.into_iter().find(|e| e.id == *id).ok_or(DENIED)?;
+                let mut entries = self.entries()?;
+                let index = entries.iter().position(|e| e.id == *id).ok_or(DENIED)?;
+                let mut entry = entries.swap_remove(index);
                 if !undo {
-                    if entry.state == "current" && entry.quality == "active" {
-                        return Err(REVISION);
+                    if !entry.restorable(samples, &entries) {
+                        return Err(DENIED);
                     }
-                    if self.entries()?.iter().any(|e| {
-                        e.id != *id && e.state == "current" && e.value.slot() == entry.value.slot()
-                    }) {
-                        return Err(REVISION);
-                    }
-                    if !entry.explicit {
-                        entry.evidence = support(samples, entry.value);
-                        if entry.evidence.len() < 2 {
-                            return Err(DENIED);
-                        }
-                    }
-                } else if entry.state == "suppressed" {
+                } else if entry.state != "current" {
                     return Err(REVISION);
                 }
                 let event = self.record_event(
@@ -447,6 +510,9 @@ impl<'a> MemoryPort<'a> {
                 // A restore never restores a past network permission.
                 entry.permit = None;
                 self.append(&entry, &event)?;
+                if !undo && !entry.explicit {
+                    self.confirm_reference(id, entry.revision + 1, &entry.evidence)?;
+                }
             }
             _ => return Err(INVALID),
         }
@@ -472,7 +538,7 @@ impl<'a> MemoryPort<'a> {
             .iter()
             .filter(|e| !e.explicit && e.state == "current")
         {
-            let quality = if e.quality == "quarantined" || support(samples, e.value).len() < 2 {
+            let quality = if e.quality == "quarantined" || !e.supported(samples) {
                 "quarantined"
             } else {
                 idle_quality(now, e.last)
@@ -520,11 +586,7 @@ impl<'a> MemoryPort<'a> {
                     continue;
                 }
                 let sources = support(samples, value);
-                let opposed = samples
-                    .iter()
-                    .filter(|s| s.value == value && s.positive == Some(false))
-                    .count();
-                let score = sources.len().saturating_sub(opposed);
+                let score = support_score(samples, value, sources.len());
                 if score >= 2 {
                     ranked.push((value, sources, score, prior.map_or(0, |e| e.revision)));
                 }
@@ -546,6 +608,7 @@ impl<'a> MemoryPort<'a> {
             let source = &evidence[0];
             self.append(
                 &Entry {
+                    confirmed: false,
                     id: self.memory_id(*value),
                     value: *value,
                     explicit: false,
@@ -590,7 +653,9 @@ impl<'a> MemoryPort<'a> {
                 }
             }
             items.push(json!({"id":e.id,"value":e.value,"label":e.value.label(),"origin":if e.explicit{EXPLICIT}else{INFERRED},
-                "state":e.state,"quality":e.quality,"count":support(samples,e.value).len(),"remote":e.permit.is_some()}));
+                "state":e.state,"quality":e.quality,"count":e.evidence.len(),"remote":e.permit.is_some(),
+                "confirmed":e.confirmed,"restorable":e.restorable(samples, entries),
+                "sources":sources(samples,&e.evidence),"pending":!e.confirmed && e.state=="current" && e.quality!="quarantined"}));
         }
         Ok(items)
     }
@@ -607,22 +672,28 @@ impl<'a> MemoryPort<'a> {
             .collect::<Vec<_>>();
         let note = self.note()?;
         if let Some(n) = note.as_ref() {
-            if n.active() {
+            if n.active() && n.confirmed {
                 local.push(n.text.clone());
             }
             let visible = match request {
                 Request::Search { query, limit } => {
                     n.active()
+                        && n.confirmed
                         && items.len() < limit.unwrap_or(50)
                         && n.text.to_lowercase().contains(&query.trim().to_lowercase())
                 }
                 _ => true,
             };
             if visible {
-                items.push(n.item(self));
+                let mut item = n.item(self, samples);
+                item["sources"] = json!(sources(samples, &n.evidence));
+                items.push(item);
             }
         }
         let (remote, _, prompts) = self.projections(&entries)?;
+        let enabled = self.suggestions_enabled()?;
+        items.retain(|i| i["confirmed"] == true || enabled && i["state"] == "current");
+        let suggestions = self.suggestions(samples, enabled);
         let remote_allowed = self.permit().is_some();
         let mode = self.mode()?;
         let revision = self.revision()?;
@@ -639,16 +710,25 @@ impl<'a> MemoryPort<'a> {
             &personal,
             &remote,
             &prompts,
+            &suggestions,
             remote_allowed,
             samples.iter().map(|s| &s.source).collect::<Vec<_>>(),
         ));
         let changed = !matches!(request,Request::Context{cache:Some(old)} if old==&cache);
         Ok(
             json!({"revision":revision,"items":items,"local":local,"personal":personal,"remote":remote,"mode":mode,"prompts":prompts,
-            "summary":summary,"cache":cache,"changed":changed,"remoteAllowed":remote_allowed,
+            "summary":summary,"cache":cache,"changed":changed,"remoteAllowed":remote_allowed,"suggestions":suggestions,
             "delta":if changed{json!({"replace":local,"summary":summary})}else{Value::Null}}),
         )
     }
+}
+
+fn sources<'a>(samples: &'a [Sample], proof: &[String]) -> Vec<&'a str> {
+    samples
+        .iter()
+        .filter(|s| s.accepted && proof.contains(&s.source))
+        .map(|s| s.id.as_str())
+        .collect()
 }
 
 fn support(samples: &[Sample], value: Preference) -> Vec<String> {
@@ -657,6 +737,13 @@ fn support(samples: &[Sample], value: Preference) -> Vec<String> {
         .filter(|s| s.supports(value))
         .map(|s| s.source.clone())
         .collect()
+}
+fn support_score(samples: &[Sample], value: Preference, count: usize) -> usize {
+    let opposed = samples
+        .iter()
+        .filter(|s| s.value == value && s.positive == Some(false))
+        .count();
+    count.saturating_sub(opposed)
 }
 fn idle_quality(now: i64, last: i64) -> &'static str {
     match now.saturating_sub(last) / 86_400_000 {
@@ -702,11 +789,19 @@ pub fn handle(
     let port = MemoryPort::bind(&tx, owner, space, sid)?;
     let mut samples = port.samples()?;
     port.manage(&command, &samples)?;
-    if matches!(command, Request::Feedback { .. } | Request::Correct { .. }) {
+    if matches!(
+        command,
+        Request::Feedback { .. }
+            | Request::WithdrawFeedback { .. }
+            | Request::Correct { .. }
+            | Request::SkillFeedback { .. }
+    ) {
         samples = port.samples()?;
     }
     let feedback = match &command {
-        Request::Feedback { task, .. } | Request::Correct { task, .. } => Some(task.as_str()),
+        Request::Feedback { task, .. }
+        | Request::WithdrawFeedback { task, .. }
+        | Request::Correct { task, .. } => Some(task.as_str()),
         _ => None,
     };
     port.refresh(&samples, feedback, matches!(command, Request::Mode { .. }))?;
@@ -741,7 +836,7 @@ pub fn local(db: &Connection, owner: &str, space: &str, sid: &str) -> Result<Vec
             )
             .map_err(db_error)?;
         for e in entries.iter_mut().filter(|e| !e.explicit) {
-            e.quality = if support(&samples, e.value).len() >= 2 {
+            e.quality = if e.supported(&samples) {
                 idle_quality(now, e.last)
             } else {
                 "quarantined"
@@ -758,7 +853,7 @@ pub fn local(db: &Connection, owner: &str, space: &str, sid: &str) -> Result<Vec
         .chain(personal)
         .map(|v| v.label().to_owned())
         .collect::<Vec<_>>();
-    if let Some(n) = port.note()?.filter(|n| n.active()) {
+    if let Some(n) = port.note()?.filter(|n| n.active() && n.confirmed) {
         if n.explicit || n.supported(&port.samples()?) {
             local.push(n.text);
         }

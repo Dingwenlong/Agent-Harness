@@ -13,11 +13,11 @@ type ResponseInfo={
   status:number,content_types:string[],fields:number,body:string,
   encoding:string,transfer:string,length:number|null,protocol:string
 }
-type TeamStep={step:number;model:string;status:string;total:number|null;passed?:boolean;
+type TeamStep={step:number;model:string;status:string;total:number|null;passed?:boolean;candidate?:string;
   verification?:{ok:boolean;detail:string};checks?:{id:number;pass:boolean;reason:string;fix:string|null}[]}
-type TeamGoal={text:string;required:string;source:string;cases:unknown[]}
+type TeamGoal={text:string;required:string;source:string;cases:unknown[];max_repairs:number}
 type Item={
-  team?:{criteria:string[];steps:TeamStep[]}
+  team?:{criteria:string[];steps:TeamStep[];limit?:number}
   id:string,text:string,model:string,account:string,answer:string|null,created_at_ms:number,
   status:"running"|"completed"|"failed"|"interrupted"|"stopped",outcome:string,error:string|null,
   input:number|null,output:number|null,total:number|null
@@ -36,7 +36,7 @@ const exit="返回工作台"
 const notes:Record<string,string>={
   ERR_TEAM_MODEL:"当前 ChatGPT 账号暂不支持双模型协作所需的型号组合，已停止。不会切换计费方式。",
   ERR_REVIEW_INVALID:"没有获得完整的验收标准或逐项意见，已停止交付。",
-  ERR_REVIEW_EXHAUSTED:"四轮复核均未通过，已停止。可查看各轮意见。",
+  ERR_REVIEW_EXHAUSTED:"复核未通过，已达到本次返工上限。可查看各轮意见。",
   ERR_VERIFIER_UNAVAILABLE:"无法核对原始用例或隔离验证器不可用，已停止交付。",
   ERR_PLAN_DISABLED:"此安装包已暂停发送，可以继续查看本机记录。",
   ERR_MODEL_CONFIG:"当前模型或服务地址不可用，请检查ChatGPT 设置。",
@@ -190,11 +190,12 @@ function LocalChecks({criteria,answer}:{criteria:Criteria;answer:string}){
 
 function TeamTrace({team}:{team:NonNullable<Item["team"]>}){
   return <section className="plan-preview" aria-label="协作记录">
-    <h3>协作记录 · {team.steps.length} / 9 次</h3>
+    <h3>协作记录 · {team.steps.length} / {team.limit??9} 次</h3>
     {team.steps.map(s=><details key={s.step} open={s.step===team.steps.length}>
-      <summary>{s.step===1?"规划":`第 ${Math.floor(s.step/2)} 轮 · ${s.step%2?"复核":s.step===2?"执行":"修正"}`} · {s.model}
-        {s.passed==null?"":s.passed?" · 通过":" · 未通过"}</summary>
+      <summary>{s.step===1?"规划":`第 ${Math.floor(s.step/2)} 轮 · ${s.step%2?"独立复核":s.step===2?"执行":"修正"}`} · {s.model}
+        {s.passed==null?"":s.passed?" · 复核通过":" · 未通过"}</summary>
       {s.step===1&&<ol>{team.criteria.map(c=><li key={c}>{c}</li>)}</ol>}
+      {s.candidate&&<p>候选 v{Math.floor(s.step/2)} · <code title={s.candidate}>{s.candidate.slice(0,12)}</code></p>}
       {s.verification&&<p>本机核验 · {s.verification.detail}</p>}
       {s.checks?.map(c=><p key={c.id}>{c.id}. {team.criteria[c.id-1]} · {c.pass?"通过":"未通过"}<br/>
         {c.reason}{c.fix&&<><br/>修改建议 · {c.fix}</>}</p>)}
@@ -210,6 +211,7 @@ function TextWork(){
   const [text,edit]=useState("")
   const [planning,setPlanning]=useState(false)
   const [teamMode,teamModeSet]=useState(false)
+  const [repairs,setRepairs]=useState(2)
   const [required,requireText]=useState("")
   const [source,setSource]=useState("")
   const [examples,setExamples]=useState("")
@@ -361,7 +363,7 @@ function TextWork(){
       }catch{note("如需接口核验，请同时填写源码和 1 至 4 组 JSON 用例。");return}
       const encode=(v:string)=>new TextEncoder().encode(v).length
       if(encode(text)>4000||encode(source)>4000||encode(required)>400){note("目标和源码各限 4,000 字节，必含文字限 400 字节。");return}
-      void sync("team_start",{id:crypto.randomUUID().replaceAll("-",""),goal:{text,required,source,cases},expected_config_revision:state.config})
+      void sync("team_start",{id:crypto.randomUUID().replaceAll("-",""),goal:{text,required,source,cases,max_repairs:repairs},expected_config_revision:state.config})
       return
     }
     void sync("send",{id:crypto.randomUUID().replaceAll("-",""),text:outgoing,expected_config_revision:state.config})
@@ -408,10 +410,16 @@ function TextWork(){
             {surface==="work"&&<button disabled={!!busy} aria-pressed={teamMode} onClick={()=>{switchTeam(true);setPlanning(false)}}>协作任务</button>}
           </div>}
           <h1>{reflecting?"这次有哪些经验值得保留？":teamMode?"想让 AI 边做边检查什么任务？":project||planning?"想让 ChatGPT 规划什么任务？":"这次想让 ChatGPT 做什么？"}</h1>
-          <p>{reflecting?"用不含敏感信息的例子描述做法、问题和纠正结果。只发送此处新写的内容、复盘指令和已授权的会话提示。不会自动读取任务、纠正记录或技能。":teamMode?"由规划模型拆解步骤并逐项复核，执行模型负责落实和修改。最多 4 轮、9 次套餐请求，每次发送前都会先让你确认。仅使用本页新输入的内容，不会自动读取本机文件。":
+          <p>{reflecting?"用不含敏感信息的例子描述做法、问题和纠正结果。只发送此处新写的内容、复盘指令和已授权的会话提示。不会自动读取任务、纠正记录或技能。":teamMode?"规划模型列出条件，执行模型交付候选。本机核验后，规划模型在独立请求中逐项复核，最终由你验收。仅使用本页输入，每次发送前单独确认。":
             project?"ChatGPT 会根据目标建议一种本机工具。本次只发送规划说明、下方目标和固定指令。保存计划后，可选择单步执行或授权 AI 根据每步结果继续。":
             planning?"只发送规划说明、下方目标和固定指令。工具结果、资料、知识和验收条件留在本机。":
             "发送前可核对正文、固定指令和你允许发给模型的偏好。画布资料、知识和验收条件留在本机。"}请勿粘贴仅限本机的内容。</p>
+          {teamMode&&<div className="team-limit">
+            <label>最多返工 <select aria-label="协作最多返工" value={repairs} disabled={!!busy} onChange={e=>setRepairs(Number(e.target.value))}>
+              {[0,1,2].map(n=><option key={n} value={n}>{n} 次</option>)}
+            </select></label>
+            <small>含首轮共至多 {repairs+1} 轮 · 合计最多 {3+repairs*2} 次套餐请求</small>
+          </div>}
           {state&&!ready&&!restricted&&<p role="alert">{exit}，在「管理 ChatGPT」中完成套餐授权并选择模型。</p>}
           <div className="box">
             <textarea aria-label="本次输入" ref={input} autoFocus rows={5} spellCheck={false} disabled={!!busy||!ready}

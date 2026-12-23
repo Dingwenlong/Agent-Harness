@@ -10,6 +10,10 @@ pub(super) struct Sample {
     pub accepted: bool,
     pub positive: Option<bool>,
     pub instruction: Option<String>,
+    pub skill: Option<Value>,
+    pub skill_active: bool,
+    pub flagged: bool,
+    pub corrected: bool,
 }
 impl Sample {
     pub fn supports(&self, value: Preference) -> bool {
@@ -125,7 +129,7 @@ impl MemoryPort<'_> {
               f.event_id,t.outcome,json_extract(f.payload_json,'$.hash'),f.event_type,
               (SELECT json_extract(v.payload_json,'$.positive') FROM feedback_events v
                WHERE v.owner_id=t.owner_id AND v.space_id=t.space_id AND v.task_id=t.task_id
-               AND v.event_type='memory.feedback' AND json_extract(v.payload_json,'$.sid')=t.session_id
+               AND v.event_type='memory.feedback' AND v.privacy_mode='local_only' AND json_extract(v.payload_json,'$.sid')=t.session_id
                 AND json_extract(v.payload_json,'$.review')=f.event_id ORDER BY v.rowid DESC LIMIT 1),
               (SELECT json_extract(c.payload_json,'$.text') FROM feedback_events c
                WHERE c.owner_id=t.owner_id AND c.space_id=t.space_id AND c.task_id=t.task_id
@@ -133,7 +137,13 @@ impl MemoryPort<'_> {
                 AND json_extract(c.payload_json,'$.sid')=t.session_id AND json_extract(c.payload_json,'$.review')=f.event_id
                 ORDER BY c.rowid DESC LIMIT 1),
               CASE WHEN json_type(t.budget_json,'$.team') IS NULL AND json_type(t.budget_json,'$.decision_for') IS NULL
-                THEN substr(t.goal,1,2048) ELSE '' END
+                THEN substr(t.goal,1,2048) ELSE '' END,
+              (SELECT x.payload_json FROM feedback_events x
+               WHERE x.owner_id=t.owner_id AND x.space_id=t.space_id AND x.task_id=t.task_id
+               AND x.event_type='memory.skill_feedback' AND x.privacy_mode='local_only'
+               AND json_extract(x.payload_json,'$.sid')=t.session_id
+               AND json_extract(x.payload_json,'$.review')=f.event_id ORDER BY x.rowid DESC LIMIT 1),
+              json_type(t.budget_json,'$.team') IS NOT NULL
             FROM feedback_events f JOIN tasks t USING(owner_id,space_id,task_id)
             WHERE t.owner_id=? AND t.space_id=? AND t.session_id=? AND t.root_space_id=t.space_id
              AND t.state='completed' AND t.outcome IN ('accepted','rejected')
@@ -153,6 +163,8 @@ impl MemoryPort<'_> {
              ORDER BY f.rowid DESC LIMIT 48").map_err(db_error)?;
         let mut rows = q.query(self.key()).map_err(db_error)?;
         let mut roots = BTreeSet::new();
+        // Revalidate each distinct archive once per read, never across turns.
+        let mut verified = std::collections::BTreeMap::new();
         let mut samples = Vec::new();
         while let Some(r) = rows.next().map_err(db_error)? {
             let field = |i| r.get::<_, String>(i).map_err(db_error);
@@ -161,6 +173,8 @@ impl MemoryPort<'_> {
             let source = field(2)?;
             let accepted = field(3)? == "accepted";
             let hash = field(4)?;
+            let mut skill = None;
+            let mut skill_active = false;
             let value = if field(5)? == "task.review" {
                 let Ok(row) = lifecycle::detail(self.db, self.owner, self.space, &id) else {
                     continue;
@@ -175,8 +189,26 @@ impl MemoryPort<'_> {
                 {
                     continue;
                 }
+                if accepted && !row["routing"]["turn"]["skill"].is_null() {
+                    let pinned = &row["routing"]["turn"]["skill"];
+                    match verified.entry(digest(pinned)).or_insert_with(|| {
+                        learn::verified_source(self.db, self.owner, self.space, self.sid, pinned)
+                    }) {
+                        Ok((info, active)) => {
+                            skill = Some(info.clone());
+                            skill_active = *active;
+                        }
+                        Err(_) => continue,
+                    }
+                }
                 classify(row["action"].as_str().unwrap_or(""), "")
             } else {
+                if accepted
+                    && r.get::<_, bool>(10).map_err(db_error)?
+                    && !learn::reviewed_team(self.db, self.owner, self.space, self.sid, &id)
+                {
+                    continue;
+                }
                 let answer = self
                     .db
                     .query_row(
@@ -199,6 +231,18 @@ impl MemoryPort<'_> {
             let Some(value) = value else { continue };
             if roots.insert(root.clone()) {
                 let correction: Option<String> = r.get(7).map_err(db_error)?;
+                let corrected = correction.as_ref().is_some_and(|s| !s.is_empty());
+                let flag: Option<String> = r.get(9).map_err(db_error)?;
+                let flagged = if let (Some(v), Some(raw)) = (&skill, flag) {
+                    let vote = record::parse(&raw)?;
+                    vote["flagged"] == true
+                        && vote["root"] == root
+                        && vote["slug"] == v["slug"]
+                        && vote["version"] == v["version"]
+                        && vote["digest"] == v["digest"]
+                } else {
+                    false
+                };
                 let positive: Option<bool> = r.get(6).map_err(db_error)?;
                 let instruction = if accepted {
                     match correction {
@@ -210,6 +254,10 @@ impl MemoryPort<'_> {
                     None
                 };
                 samples.push(Sample {
+                    skill,
+                    skill_active,
+                    flagged,
+                    corrected,
                     id,
                     root,
                     source,

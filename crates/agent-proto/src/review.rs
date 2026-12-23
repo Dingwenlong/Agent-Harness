@@ -1,6 +1,18 @@
 use crate::*;
 use std::collections::BTreeMap;
 
+/// Bind a host check to the frozen brief, all criteria and the execution turn.
+/// This identity is never a human decision.
+pub fn team_candidate_key(
+    root: &str,
+    brief: &str,
+    criteria: &str,
+    turn: &str,
+    answer: &str,
+) -> String {
+    digest(&("team.candidate.v2", root, brief, criteria, turn, answer))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Usage {

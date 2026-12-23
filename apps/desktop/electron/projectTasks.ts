@@ -477,7 +477,46 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
         if(!await confirm(v,"Centaurus · 本机技能","在当前会话加载这版技能？",
           "仅作为本机任务的操作参考，不会加载脚本或发送给云端模型。","加载"))return {cancelled:true}
       }else{
-        requireValid(kind==="memory"&&["set","mode","undo","restore","feedback","note","correct","draft_prompt","review_prompt","revoke_prompt"].includes(input.action))
+        requireValid(kind==="memory"&&["set","mode","undo","restore","feedback","withdraw_feedback","skill_feedback",
+          "suggestions","adopt_reference","note","correct","draft_prompt","review_prompt","revoke_prompt"].includes(input.action))
+        if(input.action==="adopt_reference"||input.action==="restore"){
+          requireValid(exact(input,["action","id","revision"])&&typeof input.id==="string"&&
+            /^[a-f0-9]{64}$/.test(input.id)&&Number.isSafeInteger(input.revision)&&input.revision>0)
+          const restore=input.action==="restore"
+          const snapshot=await sendLocal({action:"context"})
+          requireValid(current()&&snapshot.revision===input.revision&&Array.isArray(snapshot.items),"ERR_APPROVAL_STALE")
+          const item=snapshot.items.find((entry:any)=>entry.id===input.id)
+          requireValid(typeof item?.label==="string"&&item.label.trim().length>0&&Buffer.byteLength(item.label)<=720&&
+            !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(item.label),"ERR_APPROVAL_STALE")
+          const inferred=item.origin==="inferred_ref"
+          if(restore){
+            const inactive=item.state==="suppressed"||item.state==="revoked"||
+              item.state==="current"&&["downranked","quarantined"].includes(item.quality)
+            requireValid(inactive&&item.confirmed===true&&item.restorable===true&&item.pending===false&&
+              (inferred||item.origin==="explicit_default"),"ERR_APPROVAL_STALE")
+          }else{
+            requireValid(inferred&&snapshot.suggestions?.enabled===true&&item.pending===true&&
+              item.quality==="active"&&item.state==="current","ERR_APPROVAL_STALE")
+          }
+          if(inferred)requireValid(Number.isSafeInteger(item.count)&&item.count>=2&&Array.isArray(item.sources)&&
+            item.sources.length===item.count&&item.sources.every(valid)&&new Set(item.sources).size===item.count,"ERR_APPROVAL_STALE")
+          const proof=inferred?"来自 "+item.count+" 个已验收任务。来源失效后停止使用。\n":""
+          const detail=proof+"仅在本会话本机参考。"+(restore?"不会恢复外发权限。":"")+"\n\n"+item.label
+          if(!await confirm(v,"Centaurus · 会话记忆",restore?"恢复这条会话偏好？":"采纳这条偏好建议？",detail,"确认"))return {cancelled:true}
+        }
+        if(input.action==="skill_feedback"){
+          requireValid(exact(input,["action","task","digest","flagged","revision"])&&valid(input.task)&&
+            /^[a-f0-9]{64}$/.test(input.digest)&&typeof input.flagged==="boolean")
+          const snapshot=await sendLocal({action:"context"})
+          const row=snapshot.suggestions?.decisions.find((item:any)=>item.task===input.task)
+          requireValid(current()&&snapshot.revision===input.revision&&row?.skill?.digest===input.digest&&
+            row.flagged!==input.flagged,"ERR_APPROVAL_STALE")
+          const proof=row.skill.name+" · v"+row.skill.version+"\n任务 "+input.task.slice(0,8)+
+            " · 仅记录本机反馈，不修改技能或项目授权。\nSHA-256  "+row.skill.digest
+          if(!await confirm(v,"Centaurus · 技能反馈",input.flagged?"标记此版本需要复核？":"撤回此任务的技能反馈？",proof,"确认"))return {cancelled:true}
+        }
+        if(input.action==="suggestions")requireValid(exact(input,["action","enabled","revision"])&&typeof input.enabled==="boolean")
+        if(input.action==="withdraw_feedback")requireValid(exact(input,["action","task","revision"])&&valid(input.task))
         if(input.action==="review_prompt"){
           // Only the reviewed, daemon-held draft may be approved. Renderer data
           // names a draft, never supplies the approved text or the decision.
@@ -505,8 +544,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
         const label=new Map([["concise","简明"],["detailed","详细"],["list","清单"],["report","报告"],["code","代码"]]).get(input.value)
         if(input.action==="set")requireValid(!!label&&typeof input.remote==="boolean")
         const detail=input.action==="set"?"偏好 · "+label+(input.remote?"\n允许在已授权的云端请求中加入此偏好。发送前可逐字核对。":"\n仅用于当前会话的本机任务。"):
-          input.action==="mode"?"切换为 "+(input.mode==="hybrid"?"混合学习":"深度辩证")+"。所有分析均在本机进行。":
-          input.action==="restore"?"恢复仅在本机生效，不会自动恢复外发权限。":""
+          input.action==="mode"?"切换为 "+(input.mode==="hybrid"?"混合学习":"深度辩证")+"。所有分析均在本机进行。":""
         if(detail&&!await confirm(v,"Centaurus · 会话记忆","确认更新会话偏好？",detail,"确认"))return {cancelled:true}
       }
       requireValid(current(),"ERR_APPROVAL_STALE")

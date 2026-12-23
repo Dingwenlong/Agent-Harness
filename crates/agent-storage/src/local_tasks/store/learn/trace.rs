@@ -5,6 +5,7 @@ use super::*;
 use agent_proto::local_tasks::{INSPECT, POSTER, SKILL};
 
 pub(super) struct Trace {
+    pub pinned: Value,
     pub title: &'static str,
     pub steps: Vec<&'static str>,
     pub seal: String,
@@ -154,6 +155,8 @@ fn team(
     let mut previous = Value::Null;
     let mut account = None;
     let mut criteria = 0;
+    let mut frozen = None;
+    let mut check_key = None;
     for n in 1..=step + 1 {
         let row = rows.next().map_err(db_error)?.ok_or(DENIED)?;
         let text = |i| row.get::<_, String>(i).map_err(db_error);
@@ -163,6 +166,24 @@ fn team(
         let candidate = n == step;
         if n == 1 {
             criteria = answer.lines().count();
+            if let Some((_, raw)) = goal.split_once('\n') {
+                let brief = record::parse(raw)?;
+                if let Some(value) = brief.get("max_repairs") {
+                    let repairs = value.as_u64().filter(|v| *v <= 2).ok_or(DENIED)? as usize;
+                    if step > 2 + repairs * 2 {
+                        return Err(DENIED);
+                    }
+                    frozen = Some((goal.clone(), answer.clone()));
+                }
+            }
+        } else if let Some((brief, conditions)) = &frozen {
+            if n % 2 == 0 {
+                check_key = Some(agent_proto::team_candidate_key(
+                    root, brief, conditions, &task, &answer,
+                ));
+            } else if current["gate"]["candidate"].as_str() != check_key.take().as_deref() {
+                return Err(DENIED);
+            }
         }
         if n > 1
             && n % 2 == 1
@@ -207,6 +228,14 @@ fn team(
 }
 
 pub(super) fn extract(db: &Connection, ctx: Context<'_>, id: &str) -> Result<Trace> {
+    let trace = one(db, ctx, id)?;
+    if !trace.pinned.is_null() {
+        verified_source(db, ctx.owner, ctx.space, ctx.sid, &trace.pinned)?;
+    }
+    Ok(trace)
+}
+
+pub(super) fn one(db: &Connection, ctx: Context<'_>, id: &str) -> Result<Trace> {
     let Context { owner, space, sid } = ctx;
     if !valid_id(id) {
         return Err(INVALID);
@@ -228,8 +257,10 @@ pub(super) fn extract(db: &Connection, ctx: Context<'_>, id: &str) -> Result<Tra
     let local = kind == "local_only";
     let mut action = String::from("answer");
     let mut revisions = None;
+    let mut pinned = Value::Null;
     if local {
         let entry = lifecycle::detail(db, owner, space, id)?;
+        pinned = entry["routing"]["turn"]["skill"].clone();
         let (proof, _) = outcomes::evidence_digest(owner, space, id, attempt, &facts, &entry)?;
         let reviewed=db.query_row(
             "SELECT EXISTS(SELECT 1 FROM feedback_events WHERE owner_id=? AND space_id=? AND task_id=?
@@ -423,5 +454,10 @@ pub(super) fn extract(db: &Connection, ctx: Context<'_>, id: &str) -> Result<Tra
     let seal = digest(&(
         owner, space, sid, id, revision, attempt, &review, &facts, &records, &tools,
     ));
-    Ok(Trace { title, steps, seal })
+    Ok(Trace {
+        title,
+        steps,
+        seal,
+        pinned,
+    })
 }

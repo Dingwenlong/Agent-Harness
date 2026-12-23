@@ -254,6 +254,13 @@ fn independent_roots_promote_undo_blocks_revival_after_restart() {
     assert_eq!(promoted["changed"], true);
     assert_eq!(promoted["items"][0]["count"], 2);
     assert_eq!(promoted["items"][0]["origin"], INFERRED);
+    assert_eq!(promoted["items"][0]["pending"], true);
+    assert_eq!(promoted["local"], json!([]));
+    let promoted = change(
+        &mut store,
+        json!({"action":"adopt_reference","id":promoted["items"][0]["id"]}),
+    )
+    .unwrap();
     assert_eq!(promoted["local"], json!([Preference::List.label()]));
     assert_eq!(promoted["remote"], json!([]));
     let id = &promoted["items"][0]["id"];
@@ -279,6 +286,128 @@ fn independent_roots_promote_undo_blocks_revival_after_restart() {
     .unwrap();
     assert_eq!(restored["local"], json!([Preference::List.label()]));
     assert_eq!(restored["remote"], json!([]));
+    assert_eq!(
+        restored["items"][0]["sources"],
+        promoted["items"][0]["sources"]
+    );
+    assert_eq!(restored["items"][0]["count"], 2);
+}
+
+#[test]
+fn ignoring_an_unadopted_preference_or_instruction_never_grants_consent() {
+    let path = Temp::new();
+    let mut db = path.open();
+    for n in 1..=2 {
+        review_goal(&mut db, n, true, "核对清单；以后按时区标注交付时间。");
+    }
+    let pending = snapshot(&mut db);
+    let items = pending["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    for item in items {
+        assert_eq!(item["pending"], true);
+        change(&mut db, json!({"action":"undo","id":item["id"]})).unwrap();
+    }
+    drop(db);
+    let mut db = path.open();
+    for enabled in [false, true] {
+        let state = change(&mut db, json!({"action":"suggestions","enabled":enabled})).unwrap();
+        if !enabled {
+            assert_eq!(state["items"], json!([]));
+        }
+        for item in items {
+            assert_eq!(
+                change(&mut db, json!({"action":"restore","id":item["id"]})),
+                Err(DENIED)
+            );
+        }
+        let after = snapshot(&mut db);
+        assert_eq!(after["revision"], state["revision"]);
+        assert_eq!(after["local"], json!([]));
+    }
+    assert_eq!(
+        db.db
+            .query_row(
+                "SELECT count(*) FROM feedback_events WHERE event_type='memory.reference'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn restore_rechecks_original_receipts_and_opposition_without_substitution() {
+    let path = Temp::new();
+    let mut db = path.open();
+    let first = review(&mut db, 1, true);
+    review(&mut db, 2, true);
+    let state = snapshot(&mut db);
+    let id = &state["items"][0]["id"];
+    change(&mut db, json!({"action":"adopt_reference","id":id})).unwrap();
+    change(&mut db, json!({"action":"undo","id":id})).unwrap();
+    let other = review(&mut db, 3, true);
+    change(
+        &mut db,
+        json!({"action":"feedback","task":other,"positive":false}),
+    )
+    .unwrap();
+    let restore = json!({"action":"restore","id":id});
+    assert_eq!(change(&mut db, restore.clone()), Err(DENIED));
+    change(&mut db, json!({"action":"withdraw_feedback","task":other})).unwrap();
+    db.db
+        .execute(
+            "UPDATE messages SET deleted_at_ms=1 WHERE turn_id=? AND role='assistant'",
+            [first],
+        )
+        .unwrap();
+    review(&mut db, 4, true);
+    let before = snapshot(&mut db);
+    assert_eq!(before["items"][0]["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(before["items"][0]["restorable"], false);
+    assert_eq!(change(&mut db, restore), Err(DENIED));
+    assert_eq!(snapshot(&mut db), before);
+}
+
+#[test]
+fn only_the_adopted_instruction_revision_can_be_restored() {
+    let path = Temp::new();
+    let mut db = path.open();
+    let a = review(&mut db, 1, true);
+    let b = review(&mut db, 2, true);
+    let correct = |task: &str, text: &str| json!({"action":"correct","task":task,"text":text});
+    let original = "按时区标注交付时间";
+    for task in [&a, &b] {
+        change(&mut db, correct(task, original)).unwrap();
+    }
+    let state = snapshot(&mut db);
+    let id = &state["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["value"] == "instruction")
+        .unwrap()["id"];
+    change(&mut db, json!({"action":"adopt_reference","id":id})).unwrap();
+    let undo = json!({"action":"undo","id":id});
+    let restore = json!({"action":"restore","id":id});
+    change(&mut db, undo.clone()).unwrap();
+    change(&mut db, json!({"action":"suggestions","enabled":false})).unwrap();
+    let restored = change(&mut db, restore.clone()).unwrap();
+    assert_eq!(restored["local"], json!([original]));
+    assert_eq!(restored["remote"], json!([]));
+    change(&mut db, json!({"action":"suggestions","enabled":true})).unwrap();
+    for task in [&a, &b] {
+        change(&mut db, correct(task, "先核对项目负责人")).unwrap();
+    }
+    // The same note ID and the same two roots cannot authorize a new instruction.
+    let changed = snapshot(&mut db);
+    assert!(changed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["id"] == *id && i["pending"] == true && i["label"] == "先核对项目负责人"));
+    change(&mut db, undo).unwrap();
+    assert_eq!(change(&mut db, restore), Err(DENIED));
 }
 
 #[test]
@@ -437,6 +566,12 @@ fn local_context_rechecks_receipts_without_writing_or_crossing_sessions() {
     let task = review(&mut store, 1, true);
     review(&mut store, 2, true);
     let state = snapshot(&mut store);
+    assert!(local(&store.db, OWNER, &space, &sid).unwrap().is_empty());
+    let state = change(
+        &mut store,
+        json!({"action":"adopt_reference","id":state["items"][0]["id"]}),
+    )
+    .unwrap();
     let write = serde_json::from_value(json!({"space":space,"id":OTHER,"generation":0,
             "goal":"另一会话","model":"auto","kind":"","sources":[]}))
     .unwrap();
@@ -489,6 +624,14 @@ fn repeated_instructions_from_accepted_goals_stay_local_and_lose_support_with_th
     assert!(!snapshot(&mut db)["local"].to_string().contains("按时区"));
     review_goal(&mut db, 3, true, "核对入库；下次请按时区标注交付时间");
     let active = snapshot(&mut db);
+    assert!(!active["local"].to_string().contains("按时区"));
+    let note = active["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["value"] == "instruction")
+        .unwrap();
+    let active = change(&mut db, json!({"action":"adopt_reference","id":note["id"]})).unwrap();
     assert!(active["local"].to_string().contains("按时区标注交付时间"));
     assert_eq!(active["remote"], json!([]));
     assert_eq!(active["prompts"], json!({}));
@@ -530,9 +673,22 @@ fn corrections_are_root_bound_and_cannot_overwrite_a_note() {
     assert_eq!(note["origin"], INFERRED);
     assert_eq!(note["count"], 2);
     assert_eq!(learned["prompts"]["preference"], Value::Null);
+    assert_eq!(note["pending"], true);
+    assert!(!learned["local"].to_string().contains("先列风险"));
+    let disabled = change(&mut db, json!({"action":"suggestions","enabled":false})).unwrap();
+    assert!(!disabled["items"].to_string().contains("先列风险"));
+    assert_eq!(
+        change(&mut db, json!({"action":"adopt_reference","id":note["id"]})),
+        Err(DENIED)
+    );
+    change(&mut db, json!({"action":"suggestions","enabled":true})).unwrap();
+    let adopted = change(&mut db, json!({"action":"adopt_reference","id":note["id"]})).unwrap();
+    assert!(adopted["local"].to_string().contains("先列风险"));
+    assert!(adopted["remote"].as_array().unwrap().is_empty());
     let lost = change(&mut db, correction(&second, "")).unwrap();
     assert!(!lost["local"].to_string().contains("先列风险"));
     change(&mut db, correction(&second, "先列风险，再给时间表")).unwrap();
+    assert!(!snapshot(&mut db)["local"].to_string().contains("先列风险"));
     change(&mut db, json!({"action":"undo","id":note["id"]})).unwrap();
     let muted = change(&mut db, correction(&second, "先列风险，再给时间表")).unwrap();
     assert!(!muted["local"].to_string().contains("先列风险"));

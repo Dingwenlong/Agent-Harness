@@ -38,6 +38,9 @@ article section,article [role=alert]{width:100%;max-width:720px;margin-inline:au
 [role=alert],.warn{color:var(--alert)}
 article [role=alert]{margin-block:0 12px}
 .compose{margin-block:auto}
+.team-limit{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:14px 0;font-size:14px}
+.team-limit select{color:var(--ink);font:inherit;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:5px 9px;margin-left:4px}
+.team-limit small{color:var(--muted)}
 .compose>small{font-weight:600;letter-spacing:.8px;color:var(--accent)}
 h1{margin:6px 0;font-size:clamp(21px,2.6vw,30px);line-height:1.45;letter-spacing:-.6px}
 p{margin:6px 0 20px}

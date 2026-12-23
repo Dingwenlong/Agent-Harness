@@ -719,6 +719,7 @@ fn collaborate(goal: team::Goal, answers: &[&str]) -> (Connection, Scope, Value)
 }
 fn notice() -> team::Goal {
     team::Goal {
+        max_repairs: None,
         text: "写明天九点开会的通知".into(),
         required: "开会".into(),
         source: String::new(),
@@ -729,7 +730,10 @@ fn notice() -> team::Goal {
 #[test]
 fn chatgpt_team_one_history_item_unmodified_criteria_and_user_acceptance() {
     let (mut db, s, item) = collaborate(
-        notice(),
+        team::Goal {
+            max_repairs: Some(2),
+            ..notice()
+        },
         &[
             "会议日期\n会议时间",
             "明天开会",
@@ -742,7 +746,16 @@ fn chatgpt_team_one_history_item_unmodified_criteria_and_user_acceptance() {
     assert_eq!(item["answer"], "明天九点开会");
     assert_eq!(item["outcome"], "pending");
     assert_eq!(item["team"]["steps"][2]["checks"][1]["fix"], "补上九点");
+    assert_eq!(item["team"]["limit"], 7);
+    let trace = &item["team"]["steps"];
+    assert_eq!(trace[1]["candidate"], trace[2]["candidate"]);
+    assert_eq!(trace[3]["candidate"], trace[4]["candidate"]);
+    assert_ne!(trace[1]["candidate"], trace[3]["candidate"]);
     let steps = team_log(&mut db, &s, ID).unwrap();
+    let old_gate = &steps[2]["team"]["gate"];
+    assert!(team::timeline(&steps[..4], Some(old_gate)).is_err());
+    assert!(team::timeline(&steps[..4], Some(&json!({"ok":true}))).is_err());
+    assert!(!steps[4]["text"].as_str().unwrap().contains("缺时间"));
     assert!(steps[3]["text"].as_str().unwrap().contains("补上九点"));
     for (v, m) in steps.iter().zip([
         "gpt-6.3-astra",
@@ -764,6 +777,34 @@ fn chatgpt_team_one_history_item_unmodified_criteria_and_user_acceptance() {
     let mut forged = steps;
     forged[2]["answer"] = json!("1|通过|日期明确\n2|通过|时间明确");
     assert!(team::timeline(&forged, None).is_err());
+}
+
+#[test]
+fn chatgpt_team_freezes_shared_limit_and_never_counts_the_initial_attempt_as_repair() {
+    for n in 0..=2 {
+        let goal = team::Goal {
+            max_repairs: Some(n),
+            ..notice()
+        };
+        let mut answers = vec!["会议日期"];
+        for _ in 0..=n {
+            // The reviewer's claim cannot override the missing required phrase.
+            answers.extend(["明天", "1|通过|日期明确"]);
+        }
+        let (mut db, s, item) = collaborate(goal, &answers);
+        assert_eq!(item["team"]["limit"], answers.len());
+        assert_eq!(item["error"], "ERR_REVIEW_EXHAUSTED");
+        assert_eq!(item["team"]["steps"][2]["passed"], false);
+        assert_eq!(review(&mut db, &s, ID, true), Err(DENIED));
+        let steps = team_log(&mut db, &s, ID).unwrap();
+        assert!(team::timeline(&steps, None).unwrap().next.is_none());
+        assert!(team::timeline(&steps, None).unwrap().approved.is_none());
+        assert!(item["total"].is_null());
+    }
+    let mut goal = notice();
+    assert!(!goal.initial().unwrap().contains("max_repairs"));
+    goal.max_repairs = Some(3);
+    assert!(goal.initial().is_err());
 }
 
 #[test]
@@ -817,6 +858,7 @@ fn chatgpt_team_interruption_does_not_create_a_dispatch_or_a_deliverable() {
 #[ignore = "requires built desktop verifier and Electron"]
 fn chatgpt_team_real_quickjs_rejects_required_parameter_and_rechecks_default() {
     let goal = team::Goal {
+        max_repairs: Some(2),
         text: "价格翻倍，允许省略参数".into(),
         required: String::new(),
         source: "export function price(x?: number) { return x ?? 0 }".into(),

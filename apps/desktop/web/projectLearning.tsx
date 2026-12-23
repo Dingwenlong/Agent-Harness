@@ -5,10 +5,13 @@ import type {TaskRow} from "../projectTasks"
 import {Sheet} from "./centaurus"
 import "./projectLearning.css"
 
-type Entry={id:string;label:string;origin:string;state:string;quality:string;count:number;value:string}
+type Entry={id:string;label:string;origin:string;state:string;quality:string;count:number;value:string
+  pending?:boolean;confirmed?:boolean;restorable?:boolean;sources?:string[]}
 type Target="preference"|"skill"
 type Prompt={source:string;version:number;prefix:string;state?:"draft"|"approved"|"expired";id?:string;text?:string}
-type Memory={revision:number;mode:string;items:Entry[];summary:string;cache:string;local:string[];personal:string[];remote:string[];remoteAllowed:boolean;prompts:Partial<Record<Target,Prompt>>}
+type Suggestions={enabled:boolean;skills:{skill:Skill;tasks:string[]}[]
+  decisions:{task:string;review:string;vote:boolean|null;skill:Skill|null;flagged:boolean;corrected:boolean}[]}
+type Memory={revision:number;mode:string;items:Entry[];summary:string;cache:string;local:string[];personal:string[];remote:string[];remoteAllowed:boolean;prompts:Partial<Record<Target,Prompt>>;suggestions?:Suggestions}
 type Skill={slug:string;version:number;name:string;digest:string;scripts:false}
 type Turn={memory:Memory;skill:(Skill&{body:string})|null}
 type Source={id:string;title:string}
@@ -30,7 +33,7 @@ function PersonalDefaults({values}:{values?:string[]}){
 }
 
 function inferred(m:Entry){
-  return m.origin==="inferred_ref"&&m.state==="current"&&m.quality==="active"&&m.count>=2
+  return m.pending===true&&m.origin==="inferred_ref"&&m.state==="current"&&m.quality==="active"&&m.count>=2
 }
 
 function validText(s:string){
@@ -183,7 +186,7 @@ export function LearningEntry({space,session,bound,preview,ensureSession,openMan
     }finally{lock.current=false;setBusy(false)}
   }
 
-  const activeItems=(turn?.memory.items??[]).filter(m=>m.state==="current"&&m.quality==="active")
+  const activeItems=(turn?.memory.items??[]).filter(m=>!m.pending&&m.state==="current"&&m.quality==="active")
   const auto=preview.insights>0
   const disabled=busy||(bound&&!turn)
   const count=(turn?.memory.local.length??0)+(turn?.memory.personal?.length??0)+(turn?.skill?1:0)
@@ -252,7 +255,7 @@ export function DiscoveryBanner({space,session,preview}:{
     setBusy(true)
     try{
       const input=keep
-        ?(candidate.value==="instruction"?{action:"note",text:candidate.label}:{action:"set",value:candidate.value,remote:false})
+        ?{action:"adopt_reference",id:candidate.id}
         :{action:"undo",id:candidate.id}
       const res=await window.harness.projects.learning({space,session,kind:"memory",input:{...input,revision:turn.memory.revision}})
       if(!res?.cancelled)refresh()
@@ -263,8 +266,8 @@ export function DiscoveryBanner({space,session,preview}:{
 
   return <div className="learning-discovery inline" role="status">
     <Sparkles size={15}/>
-    <span className="grow">根据 {candidate.count} 次任务，已在本机参考「<b>{candidate.label}</b>」。要固定这项偏好吗？</span>
-    <button type="button" className="outline" disabled={busy} onClick={()=>void act(true)}>固定偏好</button>
+    <span className="grow">根据 {candidate.count} 次任务的验收记录，建议「<b>{candidate.label}</b>」。仅在你采纳后生效。</span>
+    <button type="button" className="outline" disabled={busy} onClick={()=>void act(true)}>采纳建议</button>
     <button type="button" className="ct-minor" disabled={busy} onClick={()=>void act(false)}>不再参考</button>
   </div>
 }
@@ -395,9 +398,17 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
     {tasks.map(t=><option key={t.id} value={t.id}>{t.title}</option>)}
   </select></label>
 
-  const activeItems=(memory?.items??[]).filter(m=>m.state==="current"&&m.quality==="active")
-  const inactiveItems=(memory?.items??[]).filter(m=>m.state!=="current"||m.quality!=="active")
-  const discovered=activeItems.filter(inferred)
+  const activeItems=(memory?.items??[]).filter(m=>!m.pending&&m.state==="current"&&m.quality==="active")
+  const inactiveItems=(memory?.items??[]).filter(m=>m.confirmed===true&&(m.state!=="current"||m.quality!=="active"))
+  const discovered=(memory?.items??[]).filter(inferred)
+  const suggestions=memory?.suggestions
+  const decision=suggestions?.decisions.find(d=>d.task===task)
+  const proof=(ids:string[])=><details className="learning-history">
+    <summary>查看验收依据 · {ids.length} 项</summary>
+    {ids.map(id=><p key={id}>{tasks.find(t=>t.id===id)?.title??"已验收任务"} · {id.slice(0,8)}
+      <small className="learning-meta">验收记录 {suggestions?.decisions.find(d=>d.task===id)?.review.slice(0,12)}</small>
+    </p>)}
+  </details>
 
   const skillDraftForm=source&&<form className="learning-card" onSubmit={e=>{
     e.preventDefault()
@@ -457,16 +468,33 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
           <summary>已授权的云端提示 · {memory.remote.length} 条</summary>
           <pre>{memory.remote.join("\n")}</pre>
         </details>}
+        {suggestions&&<div className="row spread">
+          <strong>改进建议</strong>
+          <button type="button" className="ct-minor" onClick={()=>save({action:"suggestions",enabled:!suggestions.enabled},
+            suggestions.enabled?"已关闭建议，原有反馈和已采纳的偏好保留。":"已开启本会话建议。")}>
+            {suggestions.enabled?"关闭建议":"开启建议"}</button>
+        </div>}
+        {suggestions?.enabled&&!discovered.length&&!suggestions.skills.length&&
+          <small>暂无待审核建议。不同任务中重复的纠正和同版技能反馈会在这里汇总。</small>}
         {!!discovered.length&&<div className="learning-discovery">
-          <strong><Sparkles size={15}/> AI 发现的新偏好</strong>
+          <strong><Sparkles size={15}/> 待审核偏好</strong>
           {discovered.map(m=><div className="row learning-line" key={m.id}>
-            <span className="grow">根据 {m.count} 次任务，已在本机参考「<b>{m.label}</b>」。</span>
-            <button type="button" className="primary" onClick={()=>save(
-              m.value==="instruction"?{action:"note",text:m.label}:{action:"set",value:m.value,remote:false},
-              "已固定为本机偏好。")}>固定偏好</button>
+            <div className="grow"><b>{m.label}</b>{proof(m.sources??[])}</div>
+            <button type="button" className="primary" onClick={()=>save({action:"adopt_reference",id:m.id},
+              "已采纳，仅在当前会话本机参考。")}>采纳建议</button>
             <button type="button" className="ct-minor" onClick={()=>save({action:"undo",id:m.id},"已撤销，不会自动恢复。")}>不再参考</button>
           </div>)}
         </div>}
+        {suggestions?.skills.map(({skill,tasks:ids})=><div className="learning-discovery" key={skill.digest}>
+          <strong>建议复核技能 · {skill.name} v{skill.version}</strong>
+          <span>{ids.length} 个已验收任务标记了这个版本。技能和授权保持不变。</span>
+          <small title={skill.digest}>版本摘要 {skill.digest.slice(0,12)}</small>
+          {proof(ids)}
+          {ids.some(id=>tasks.some(t=>t.id===id))&&<button type="button" className="outline" onClick={()=>{
+            pick(ids.find(id=>tasks.some(t=>t.id===id)));rename(skill.name);correct("");setChecks([]);select("learn")
+            tell("请核对来源和名称。新版本需要单独确认发布。")
+          }}>查看提炼选项</button>}
+        </div>)}
 
         <section className="learning-card learning-list">
           <div className="row spread">
@@ -481,7 +509,7 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
               <span className="grow">
                 <span className="learning-item-title">{m.label}</span>
                 <small className="learning-meta">
-                  <span>{m.origin==="explicit_default"?"我指定的":"AI 自然学到 · "+m.count+" 次"}</span>
+                  <span>{m.origin==="explicit_default"?"我指定的":"已采纳 · "+m.count+" 次验收"}</span>
                   <span className={"learning-badge "+tone}>{status}</span>
                 </small>
               </span>
@@ -519,15 +547,22 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
           {source}
           <div className="row learning-form-foot">
             <small className="grow">这次结果对不对胃口？</small>
-            {[true,false].map(positive=><button key={String(positive)} className="outline"
+            {[true,false].map(positive=><button key={String(positive)} className="outline" aria-pressed={decision?.vote===positive}
               onClick={()=>save({action:"feedback",task,positive},"已记录反馈。")}>{positive?"👍 挺好用":"👎 需改进"}</button>)}
+            {decision?.vote!=null&&<button type="button" className="ct-minor" onClick={()=>save({action:"withdraw_feedback",task},"已撤回结果反馈。")}>撤回反馈</button>}
           </div>
+          {decision?.skill&&<div className="row learning-form-foot">
+            <small className="grow">本次使用 · {decision.skill.name} v{decision.skill.version}</small>
+            <button type="button" className="outline" onClick={()=>save({action:"skill_feedback",task,
+              digest:decision.skill!.digest,flagged:!decision.flagged},decision.flagged?"已撤回技能反馈。":"已记录此版本的复核建议。")}>
+              {decision.flagged?"撤回技能反馈":"此版本需要复核"}</button>
+          </div>}
           <form className="learning-correction" onSubmit={e=>{e.preventDefault()
-            if(validText(correction))save({action:"correct",task,text:correction.trim()},"已记录纠正。不同任务中重复的要求可作为本机参考。")
+            if(validText(correction))save({action:"correct",task,text:correction.trim()},"已记录纠正。重复要求将生成待审核建议。")
           }}>
             <label>下次应该怎么做？<input className="field" autoComplete="off" value={correction} onChange={e=>correct(e.target.value)}
               placeholder="比如：先按日期排序，再把延期事项标出来"/></label>
-            <small>每个任务保留最新一句。多个任务中重复的要求可能成为本机参考。</small>
+            <small>{decision?.corrected?"此任务已有纠正，再次记录将替换原意见。":"每个任务只计一次。"}采纳后才在本会话本机参考。</small>
             <div className="row learning-form-foot">
               <button type="button" className="ct-minor" onClick={()=>save({action:"correct",task,text:""},"已撤回这项任务的纠正。")}>撤回纠正</button>
               <button className="outline" disabled={!validText(correction)||[...correction.trim()].length<4}>记录纠正</button>
@@ -546,7 +581,7 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
                   <span className="learning-item-title">{m.label}</span>
                   <small className="learning-meta"><span className={"learning-badge "+(active?"warn":"muted")}>{status}</span></small>
                 </span>
-                <button className="ct-minor" onClick={()=>save({action:"restore",id:m.id},"已恢复为本机偏好。")}>恢复</button>
+                {m.restorable===true&&<button className="ct-minor" onClick={()=>save({action:"restore",id:m.id},"已恢复为本机偏好。")}>恢复</button>}
               </div>
             })}
           </div>

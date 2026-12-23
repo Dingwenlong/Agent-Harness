@@ -21,9 +21,21 @@ pub(super) struct Goal {
     pub required: String,
     pub source: String,
     pub cases: Vec<Value>,
+    // Absent only on the original nine-request transcripts. Replaying those
+    // must reconstruct the exact prompts, including the old JSON shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_repairs: Option<u8>,
 }
 impl Goal {
+    pub fn limit(&self) -> Result<usize> {
+        match self.max_repairs {
+            Some(n @ 0..=2) => Ok(3 + 2 * usize::from(n)),
+            None => Ok(MAX),
+            _ => Err(INVALID),
+        }
+    }
     pub fn initial(&self) -> Result<String> {
+        self.limit()?;
         if self.text.trim().is_empty()
             || self.text.len() > 4000
             || self.required.len() > 400
@@ -165,9 +177,27 @@ pub(super) fn gate(steps: &[Value]) -> Result<Option<Value>> {
     }
     let first = steps.first().ok_or(STALE)?;
     let last = steps.last().ok_or(STALE)?;
-    goal(first)?
-        .verify(last["answer"].as_str().ok_or(STALE)?)
-        .map(Some)
+    let task = goal(first)?;
+    if steps.len() >= task.limit()? {
+        return Err(STALE);
+    }
+    let mut result = task.verify(last["answer"].as_str().ok_or(STALE)?)?;
+    if task.max_repairs.is_some() {
+        result["candidate"] = json!(candidate_key(first, last)?);
+    }
+    Ok(Some(result))
+}
+
+// A successful check for another round, even one with identical text, is
+// not a receipt for this handoff. Do not rerun code when reading history.
+fn candidate_key(first: &Value, candidate: &Value) -> Result<String> {
+    Ok(agent_proto::team_candidate_key(
+        first["id"].as_str().ok_or(STALE)?,
+        first["text"].as_str().ok_or(STALE)?,
+        first["answer"].as_str().ok_or(STALE)?,
+        candidate["id"].as_str().ok_or(STALE)?,
+        candidate["answer"].as_str().ok_or(STALE)?,
+    ))
 }
 fn prompt(
     task: &Goal,
@@ -186,6 +216,7 @@ fn prompt(
 pub(super) fn timeline(steps: &[Value], verification: Option<&Value>) -> Result<Timeline> {
     let first = steps.first().ok_or(STALE)?;
     let task = goal(first)?;
+    let limit = task.limit()?;
     let root = first["id"].as_str().ok_or(STALE)?;
     let mut next = Some(task.initial()?);
     let mut criteria = vec![];
@@ -207,7 +238,8 @@ pub(super) fn timeline(steps: &[Value], verification: Option<&Value>) -> Result<
     for (i, v) in steps.iter().enumerate() {
         let n = i + 1;
         let check = &v["team"]["gate"];
-        if n > MAX
+        if n > limit
+            || ((n == 1 || n % 2 == 0) && !check.is_null())
             || v["id"] != turn_id(root, n)
             || v["account"] != first["account"]
             || v["model"] != model(n)
@@ -249,10 +281,19 @@ pub(super) fn timeline(steps: &[Value], verification: Option<&Value>) -> Result<
             }
         } else if n % 2 == 0 {
             candidate = json!(answer);
+            let key = candidate_key(first, v)?;
+            step["candidate"] = json!(key);
             if let Some(g) = steps.get(n).map(|e| &e["team"]["gate"]).or(verification) {
+                if !g["ok"].is_boolean()
+                    || !g["detail"].is_string()
+                    || task.max_repairs.is_some() && g["candidate"] != key
+                {
+                    return Err(STALE);
+                }
                 next = Some(prompt(&task, &criteria, &candidate, &Value::Null, g, true))
             }
         } else {
+            step["candidate"] = json!(candidate_key(first, &steps[i - 1])?);
             step["verification"] = check.clone();
             match parse_checks(answer, criteria.len()) {
                 Ok(checks) => {
@@ -265,7 +306,7 @@ pub(super) fn timeline(steps: &[Value], verification: Option<&Value>) -> Result<
                         item["status"] = json!("completed");
                         item["error"] = Value::Null;
                         item["outcome"] = steps[n - 2]["outcome"].clone();
-                    } else if n == MAX {
+                    } else if n == limit {
                         item["status"] = json!("failed");
                         item["error"] = json!(EXHAUSTED)
                     } else {
@@ -283,7 +324,7 @@ pub(super) fn timeline(steps: &[Value], verification: Option<&Value>) -> Result<
         }
         trace.push(step);
     }
-    item["team"] = json!({"steps":trace,"criteria":criteria});
+    item["team"] = json!({"steps":trace,"criteria":criteria,"limit":limit});
     Ok(Timeline {
         item,
         approved,

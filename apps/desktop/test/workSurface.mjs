@@ -53,7 +53,7 @@ try {
           if(method==="team_start"){
             trace.team=[p.goal]
             items.unshift({...record(p.id,p.goal.text,null,5000),status:"interrupted",
-              team:{steps:[{step:1,model:"gpt-6.3-astra"}],criteria:["核对兼容"]}})
+              team:{steps:[{step:1,model:"gpt-6.3-astra"}],criteria:["核对兼容"],limit:3+2*p.goal.max_repairs}})
             state.next={id:p.id,step:2}
             return {...state,next:null,run:{id:p.id,partial:"",stopping:false}}
           }
@@ -358,6 +358,18 @@ try {
   await closed(4,reopened)
   const collab=await open("work")
   await click("协作任务")
+  assert(await view(()=>document.body.innerText.includes("合计最多 7 次套餐请求")))
+  await view(()=>{
+    const limit=document.querySelector('[aria-label="协作最多返工"]')
+    limit.value="0"
+    limit.dispatchEvent(new Event("change",{bubbles:true}))
+  })
+  assert(await view(()=>document.body.innerText.includes("合计最多 3 次套餐请求")))
+  for(const extra of [{max_repairs:3},{max_repairs:0,role:"reviewer"}]){
+    const denied=await view(x=>window.personalText.request("team_start",{id:"a".repeat(32),expected_config_revision:1,
+      goal:{text:"核对接口兼容",required:"",source:"",cases:[],...x}}),extra)
+    assert.equal(denied.error,"ERR_INVALID_REQUEST")
+  }
   await fill("本次输入","核对接口兼容")
   await click("核对并开始")
   for(const step of [2,3]){
@@ -367,10 +379,11 @@ try {
   }
   await until(()=>view(()=>document.body.innerText.includes("已核对兼容")),"team result")
   assert.equal(await view(()=>document.querySelectorAll('[aria-label="协作记录"] details').length),3)
+  assert(await view(()=>document.body.innerText.includes("协作记录 · 3 / 3 次")&&document.body.innerText.includes("独立复核")))
   await click("返回工作台")
   await closed(5,collab)
   const final=await trace()
-  assert.deepEqual(final.team[0],{text:"核对接口兼容",required:"",source:"",cases:[]})
+  assert.deepEqual(final.team[0],{text:"核对接口兼容",required:"",source:"",cases:[],max_repairs:0})
   assert.equal(final.team.length,3)
   assert.deepEqual(final.team[2],{id:final.team[1].id,step:3})
   assert.equal(final.team[1].step,2)

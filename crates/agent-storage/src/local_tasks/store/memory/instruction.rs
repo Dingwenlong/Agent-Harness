@@ -38,27 +38,33 @@ pub(super) fn from_goal(goal: &str) -> Option<String> {
         .find_map(normalize)
 }
 pub(super) struct Note {
+    pub confirmed: bool,
     pub text: String,
     pub version: i64,
     pub explicit: bool,
     state: String,
-    evidence: Vec<String>,
+    pub evidence: Vec<String>,
 }
 impl Note {
     pub fn active(&self) -> bool {
         self.state == "current"
     }
     pub fn supported(&self, samples: &[Sample]) -> bool {
-        samples
-            .iter()
-            .filter(|s| s.accepted && s.instruction.as_deref() == Some(&self.text))
-            .count()
-            >= 2
+        self.evidence.len() >= 2
+            && self.evidence.iter().all(|id| {
+                samples.iter().any(|s| {
+                    s.source == *id && s.accepted && s.instruction.as_deref() == Some(&self.text)
+                })
+            })
     }
-    pub fn item(&self, p: &MemoryPort<'_>) -> Value {
+    fn restorable(&self, samples: &[Sample]) -> bool {
+        self.state == "suppressed" && self.confirmed && (self.explicit || self.supported(samples))
+    }
+    pub fn item(&self, p: &MemoryPort<'_>, samples: &[Sample]) -> Value {
         json!({"id":p.note_id(),"value":"instruction","label":self.text,"version":self.version,
             "origin":if self.explicit {EXPLICIT}else{INFERRED},"state":self.state,"quality":"active",
-            "count":self.evidence.len(),"remote":false})
+            "confirmed":self.confirmed,"restorable":self.restorable(samples),
+            "count":self.evidence.len(),"remote":false,"pending":self.active() && !self.confirmed})
     }
 }
 impl MemoryPort<'_> {
@@ -91,12 +97,17 @@ impl MemoryPort<'_> {
         {
             return Err(DENIED);
         }
+        let version = r.get(3).map_err(db_error)?;
+        let evidence: Vec<String> = serde_json::from_str(&field(4)?).map_err(|_| DENIED)?;
+        let explicit = field(1)? == EXPLICIT;
+        let state = field(2)?;
         Ok(Some(Note {
+            confirmed: explicit || self.confirmed(&self.note_id(), version, &state, &evidence)?,
             text,
-            explicit: field(1)? == EXPLICIT,
-            state: field(2)?,
-            version: r.get(3).map_err(db_error)?,
-            evidence: serde_json::from_str(&field(4)?).map_err(|_| DENIED)?,
+            explicit,
+            state,
+            version,
+            evidence,
         }))
     }
     fn write_note(&self, n: &Note) -> Result<()> {
@@ -131,6 +142,7 @@ impl MemoryPort<'_> {
     }
     pub(super) fn set_note(&self, text: &str) -> Result<()> {
         self.write_note(&Note {
+            confirmed: true,
             text: text.to_owned(),
             version: self.note()?.map_or(0, |n| n.version),
             explicit: true,
@@ -140,14 +152,18 @@ impl MemoryPort<'_> {
     }
     pub(super) fn toggle_note(&self, samples: &[Sample], undo: bool) -> Result<()> {
         let mut n = self.note()?.ok_or(DENIED)?;
-        if undo == (n.state == "suppressed") {
+        if undo && !n.active() {
             return Err(REVISION);
         }
-        if !undo && !n.explicit && !n.supported(samples) {
+        if !undo && !n.restorable(samples) {
             return Err(DENIED);
         }
         n.state = if undo { "suppressed" } else { "current" }.into();
-        self.write_note(&n)
+        self.write_note(&n)?;
+        if !undo && !n.explicit {
+            self.confirm_reference(&self.note_id(), n.version + 1, &n.evidence)?;
+        }
+        Ok(())
     }
     pub(super) fn correct(&self, samples: &[Sample], task: &str, text: &str) -> Result<()> {
         let sample = samples
@@ -167,10 +183,11 @@ impl MemoryPort<'_> {
     }
     pub(super) fn refresh_instruction(&self, samples: &[Sample]) -> Result<()> {
         let current = self.note()?;
-        if current
-            .as_ref()
-            .is_some_and(|n| n.explicit || n.state == "suppressed")
-        {
+        if current.as_ref().is_some_and(|n| {
+            n.explicit
+                || n.state == "suppressed"
+                || n.active() && n.confirmed && n.supported(samples)
+        }) {
             return Ok(());
         }
         let mut support = BTreeMap::<&str, Vec<String>>::new();
@@ -195,6 +212,7 @@ impl MemoryPort<'_> {
                 return Ok(());
             }
             return self.write_note(&Note {
+                confirmed: false,
                 text: (*text).to_owned(),
                 version: current.map_or(0, |n| n.version),
                 explicit: false,

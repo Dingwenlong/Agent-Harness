@@ -105,6 +105,96 @@ fn cmd(op: &str, p: &Value) -> Value {
     json!({"op":op,"slug":p["slug"],"version":p["version"],"digest":p["digest"]})
 }
 
+fn feedback(db: &mut Store, mut input: Value) -> Result<Value> {
+    let space = project_id(OWNER);
+    let sid = session(OWNER, &space);
+    let current = db.learning(&space, &sid, "memory", json!({"action":"context"}))?;
+    if input.is_null() {
+        return Ok(current);
+    }
+    input["revision"] = current["revision"].clone();
+    db.learning(&space, &sid, "memory", input)
+}
+
+#[test]
+fn exact_version_feedback_is_reversible_and_two_link_withdrawal_blocks_reuse() {
+    let profile = Profile::new();
+    let mut db = profile.open();
+    let space = project_id(OWNER);
+    let original = local(&mut db, 1, true);
+    let task = db.detail(&space, &original).unwrap();
+    let artifact = &task["artifacts"][0];
+    let publish = |db: &mut Store, id: &str| {
+        let draft = call(db, json!({"op":"draft","task":id,"name":"多轮清单"})).unwrap();
+        call(db, cmd("approve", &draft)).unwrap();
+        call(db, cmd("load", &draft)).unwrap()
+    };
+    let v1 = publish(&mut db, &original);
+    let next = local(&mut db, 2, true);
+    let other = local(&mut db, 3, true);
+    let rejected = local(&mut db, 4, false);
+    let flag = |task: &str, v: &Value, on: bool| json!({"action":"skill_feedback","task":task,"digest":v["digest"],"flagged":on});
+    assert_eq!(feedback(&mut db, flag(&rejected, &v1, true)), Err(DENIED));
+    assert_eq!(feedback(&mut db, flag(&original, &v1, true)), Err(DENIED));
+    feedback(&mut db, flag(&next, &v1, true)).unwrap();
+    let single = feedback(&mut db, flag(&next, &v1, true)).unwrap();
+    assert_eq!(single["suggestions"]["skills"], json!([]));
+    let ordinary = feedback(
+        &mut db,
+        json!({"action":"feedback","task":other,"positive":false}),
+    )
+    .unwrap();
+    assert_eq!(ordinary["suggestions"]["skills"], json!([]));
+    feedback(&mut db, json!({"action":"withdraw_feedback","task":other})).unwrap();
+    let two = feedback(&mut db, flag(&other, &v1, true)).unwrap();
+    assert_eq!(
+        two["suggestions"]["skills"][0]["skill"]["digest"],
+        v1["digest"]
+    );
+    assert_eq!(
+        two["suggestions"]["skills"][0]["tasks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(selected(&db).unwrap().unwrap(), v1);
+    let withdrawn = feedback(&mut db, flag(&other, &v1, false)).unwrap();
+    assert_eq!(withdrawn["suggestions"]["skills"], json!([]));
+    feedback(&mut db, flag(&other, &v1, true)).unwrap();
+    let v2 = publish(&mut db, &next);
+    let archived = feedback(&mut db, Value::Null).unwrap();
+    assert_eq!(archived["suggestions"]["skills"], json!([]));
+    assert_eq!(
+        archived["suggestions"]["decisions"],
+        two["suggestions"]["decisions"]
+    );
+    feedback(&mut db, flag(&other, &v1, false)).unwrap();
+    let last = local(&mut db, 5, true);
+    assert_eq!(feedback(&mut db, flag(&last, &v1, true)), Err(DENIED));
+    let split = feedback(&mut db, flag(&last, &v2, true)).unwrap();
+    assert_eq!(split["suggestions"]["skills"], json!([]));
+    let v3 = publish(&mut db, &last);
+    assert_eq!(selected(&db).unwrap().unwrap(), v3);
+    let request = json!({"space":space,"action":"withdraw","artifact":artifact["artifact"],
+        "version":artifact["version"],"hash":artifact["hash"],"decision":artifact["decision"]});
+    db.outcomes(request.clone()).unwrap();
+    assert!(selected(&db).unwrap().is_none());
+    assert!(call(&mut db, cmd("method", &v3)).is_err());
+    assert!(call(&mut db, json!({"op":"draft","task":last})).is_err());
+    assert_eq!(feedback(&mut db, flag(&last, &v2, true)), Err(DENIED));
+    db.outcomes(request).unwrap();
+    drop(db);
+    let mut db = profile.open();
+    assert!(selected(&db).unwrap().is_none());
+    assert!(call(&mut db, cmd("load", &v3)).is_err());
+    assert_eq!(
+        feedback(&mut db, Value::Null).unwrap()["suggestions"]["decisions"],
+        json!([])
+    );
+    assert_eq!(db.detail(&space, &last).unwrap()["outcome"], "accepted");
+}
+
 #[test]
 fn reflection_checks_are_bounded_reviewed_and_frozen_with_the_skill() {
     let profile = Profile::new();
@@ -531,6 +621,103 @@ fn chatgpt_personal_answers_exclude_private_decisions_and_other_sessions() {
     db.db.execute("DELETE FROM model_access", []).unwrap();
     assert_eq!(selected(&db).unwrap(), None);
     assert_eq!(call(&mut db, req), Err(DENIED));
+}
+
+#[test]
+fn an_accepted_planning_step_is_not_a_reviewed_team_candidate() {
+    let profile = Profile::new();
+    let mut db = profile.open();
+    let root = "d".repeat(32);
+    let space = project_id(OWNER);
+    let sid = session(OWNER, &space);
+    inference(
+        &mut db.db,
+        &root,
+        Some(json!({"team":{"root":root,"step":1}})),
+        true,
+    );
+    let tx = db.db.transaction().unwrap();
+    memory::record_review(&tx, OWNER, &space, &sid, &root).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(
+        feedback(&mut db, Value::Null).unwrap()["suggestions"]["decisions"],
+        json!([])
+    );
+    assert_eq!(
+        feedback(
+            &mut db,
+            json!({"action":"correct","task":root,"text":"补充会议日期"})
+        ),
+        Err(DENIED)
+    );
+}
+
+#[test]
+fn team_feedback_rechecks_round_limit_candidate_and_all_grants() {
+    for (repairs, late, allowed) in [(0, false, false), (2, true, false), (1, false, true)] {
+        let profile = Profile::new();
+        let mut db = profile.open();
+        let root = "d".repeat(32);
+        let space = project_id(OWNER);
+        let sid = session(OWNER, &space);
+        let brief = format!("规划\n{}", json!({"max_repairs":repairs,"text":"会议"}));
+        let key = |n: u64| {
+            if n == 1 {
+                root.clone()
+            } else {
+                digest(&("chatgpt_team_v1", &root, n))[..32].to_owned()
+            }
+        };
+        let mut previous = Value::Null;
+        for n in 1..=5 {
+            let id = key(n);
+            let raw = if n == 1 {
+                brief.as_str()
+            } else {
+                "私有目标"
+            };
+            let gate = (n == 3 || n == 5).then(|| {
+                let turn = if late { 2 } else { n - 1 };
+                let candidate = agent_proto::team_candidate_key(
+                    &root,
+                    &brief,
+                    team_answer(Some(1)),
+                    &key(turn),
+                    team_answer(Some(turn)),
+                );
+                json!({"ok":true,"candidate":candidate})
+            });
+            let team = json!({"root":root,"step":n,"previous":previous,"gate":gate});
+            inference(
+                &mut db.db,
+                &id,
+                Some(json!({"team":team,"reflection_fixture":raw})),
+                n == 4,
+            );
+            previous = json!(digest(&(&id, raw, team_answer(Some(n)), &team)));
+        }
+        let id = key(4);
+        let tx = db.db.transaction().unwrap();
+        memory::record_review(&tx, OWNER, &space, &sid, &id).unwrap();
+        tx.commit().unwrap();
+        let candidate = json!({"action":"correct","task":id,"text":"补充会议日期"});
+        assert_eq!(feedback(&mut db, candidate.clone()).is_ok(), allowed);
+        assert_eq!(
+            call(&mut db, json!({"op":"draft","task":id})).is_ok(),
+            allowed
+        );
+        db.db
+            .execute(
+                "UPDATE personal_text SET grant_revision=2 WHERE task_id=?",
+                [key(2)],
+            )
+            .unwrap();
+        assert_eq!(feedback(&mut db, candidate), Err(DENIED));
+        assert_eq!(
+            feedback(&mut db, Value::Null).unwrap()["suggestions"]["decisions"],
+            json!([])
+        );
+    }
 }
 
 #[test]
