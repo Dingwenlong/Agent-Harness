@@ -12,6 +12,14 @@ use windows_sys::Win32::Storage::FileSystem::*;
 const BLOCK: &str = "ERR_DIRECTORY_ROOT";
 const LIMIT: &str = "ERR_DIRECTORY_LIMIT";
 const CHANGED: &str = "ERR_APPROVAL_STALE";
+const ROOT_BYTES: usize = 1024 * 1024;
+const READ_BYTES: usize = 4 * ROOT_BYTES;
+
+#[derive(Default)]
+struct Budget {
+    accepted: usize,
+    read: usize,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -125,7 +133,13 @@ struct Package {
 }
 
 impl Package {
-    fn visit(&mut self, path: &Path, prefix: &str, depth: usize, budget: &mut usize) -> Result<()> {
+    fn visit(
+        &mut self,
+        path: &Path,
+        prefix: &str,
+        depth: usize,
+        budget: &mut Budget,
+    ) -> Result<()> {
         if depth > 6 {
             return Err(LIMIT);
         }
@@ -152,26 +166,29 @@ impl Package {
             if !info.is_file() || info.len() > 262144 {
                 return Err(LIMIT);
             }
+            let len = info.len() as usize;
+            if self.bytes + len > 768 * 1024
+                || budget.accepted + self.bytes + len > ROOT_BYTES
+                || budget.read + len > READ_BYTES
+            {
+                return Err(LIMIT);
+            }
             let mut file = OpenOptions::new()
                 .read(true)
                 .share_mode(FILE_SHARE_READ)
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
                 .open(child)
                 .map_err(|_| BLOCK)?;
-            let mut data = Vec::new();
-            (&mut file)
-                .take(262145)
-                .read_to_end(&mut data)
-                .map_err(|_| BLOCK)?;
-            if data.len() != info.len() as usize {
+            if file.metadata().map_err(|_| BLOCK)?.len() != info.len() {
                 return Err(CHANGED);
             }
+            // Reserve before reading. Failed reads and rejected packages still
+            // consume I/O, but never reduce the space for accepted packages.
+            budget.read += len;
+            let mut data = vec![0; len];
+            file.read_exact(&mut data).map_err(|_| BLOCK)?;
             self.guards.push(file);
-            self.bytes += data.len();
-            if self.bytes > 786432 || data.len() > *budget {
-                return Err(LIMIT);
-            }
-            *budget -= data.len();
+            self.bytes += len;
             self.hashes
                 .insert(rel.clone(), format!("{:x}", Sha256::digest(&data)));
             // A private script is covered by the digest but never returned,
@@ -194,13 +211,35 @@ impl Package {
         }
         Ok(())
     }
+
+    fn validate_entry(&self, kind: &str) -> Result<()> {
+        let name = match kind {
+            "plugins" => "plugin.json",
+            "skills" => "SKILL.md",
+            "tools" => "tool.json",
+            _ => return Err(INVALID),
+        };
+        let text = self
+            .entries
+            .get(name)
+            .ok_or(BLOCK)?
+            .trim_start_matches('\u{feff}')
+            .trim();
+        if text.is_empty()
+            || (kind != "skills"
+                && !serde_json::from_str::<Value>(text).is_ok_and(|v| v.is_object()))
+        {
+            return Err(BLOCK);
+        }
+        Ok(())
+    }
 }
 
 fn folder(
     path: &Path,
     components: &[&str],
     kind: &str,
-    budget: &mut usize,
+    budget: &mut Budget,
     result: &mut Vec<Value>,
     issues: &mut Vec<&'static str>,
 ) -> Result<()> {
@@ -222,6 +261,8 @@ fn folder(
             let _package = plain(&entry, Some(true)).map_err(|_| BLOCK)?;
             let mut package = Package::default();
             package.visit(&entry, "", 0, budget)?;
+            package.validate_entry(kind)?;
+            budget.accepted += package.bytes;
             Ok(
                 json!({"kind":kind,"folder":name,"hash":agent_proto::digest(&package.hashes),
                 "entries":package.entries}),
@@ -279,7 +320,7 @@ fn scan(raw: &str, authorize: impl Fn(&str) -> Result<()>) -> Result<Value> {
     }
     let mut rows = Vec::new();
     let mut issues = Vec::new();
-    let mut bytes = 1024 * 1024;
+    let mut budget = Budget::default();
     for kind in ["plugins", "skills", "tools"] {
         let base = if kind == "skills" && input.mode == "project" {
             ".agents"
@@ -290,7 +331,7 @@ fn scan(raw: &str, authorize: impl Fn(&str) -> Result<()>) -> Result<Value> {
             Path::new(&input.path),
             &[base, kind],
             kind,
-            &mut bytes,
+            &mut budget,
             &mut rows,
             &mut issues,
         ) {
@@ -308,6 +349,82 @@ fn scan(raw: &str, authorize: impl Fn(&str) -> Result<()>) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_packages_only_spend_the_read_budget() {
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                assert_eq!(self.0.parent(), Some(std::env::temp_dir().as_path()));
+                fs::remove_dir_all(&self.0).unwrap();
+            }
+        }
+        let mut id = [0; 16];
+        getrandom::getrandom(&mut id).unwrap();
+        let path = std::env::temp_dir().join(format!("directory-{:x}", u128::from_le_bytes(id)));
+        fs::create_dir(&path).unwrap();
+        let root = Fixture(path);
+        let plugins = root.0.join("plugins");
+        // Both failures occur after the assets have been read and hashed.
+        for (name, body) in [("a", b"\xff"), ("b", b"{")] {
+            let dir = plugins.join(name);
+            fs::create_dir_all(dir.join("assets")).unwrap();
+            for part in ["one", "two"] {
+                fs::write(dir.join("assets").join(part), vec![0; 256 * 1024]).unwrap();
+            }
+            fs::write(dir.join("plugin.json"), body).unwrap();
+        }
+        fs::create_dir(plugins.join("missing")).unwrap();
+        fs::create_dir(plugins.join("valid")).unwrap();
+        let valid = br#"{"version":"1"}"#;
+        fs::write(plugins.join("valid/plugin.json"), valid).unwrap();
+        let mut budget = Budget::default();
+        let mut rows = Vec::new();
+        let mut issues = Vec::new();
+        folder(
+            &root.0,
+            &["plugins"],
+            "plugins",
+            &mut budget,
+            &mut rows,
+            &mut issues,
+        )
+        .unwrap();
+        assert_eq!(issues, [BLOCK, BLOCK, BLOCK]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["folder"], "valid");
+        assert_eq!(budget.accepted, valid.len());
+        assert_eq!(budget.read, ROOT_BYTES + 2 + valid.len());
+
+        // A later category shares both caps. Neither cap permits partial reads.
+        fs::create_dir_all(root.0.join("skills/last")).unwrap();
+        fs::write(root.0.join("skills/last/SKILL.md"), "ok").unwrap();
+        for mut limited in [
+            Budget {
+                accepted: ROOT_BYTES - 1,
+                read: ROOT_BYTES,
+            },
+            Budget {
+                accepted: 0,
+                read: READ_BYTES - 1,
+            },
+        ] {
+            let before = (limited.accepted, limited.read);
+            issues.clear();
+            folder(
+                &root.0,
+                &["skills"],
+                "skills",
+                &mut limited,
+                &mut rows,
+                &mut issues,
+            )
+            .unwrap();
+            assert_eq!(issues, [LIMIT]);
+            assert_eq!(rows.len(), 1);
+            assert_eq!((limited.accepted, limited.read), before);
+        }
+    }
 
     #[test]
     fn strict_scope_and_nonlocal_roots_are_refused_before_traversal() {

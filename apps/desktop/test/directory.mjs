@@ -18,8 +18,10 @@ async function put(path,data){
   await mkdir(dirname(path),{recursive:true})
   await writeFile(path,typeof data==="string"?data:JSON.stringify(data))
 }
-const skill="---\nname: 对照检查\n---\n本机方法正文，检查原文。"
+const links="参考 https://example.org/guide 与 http://example.org/docs"
+const skill="---\nname: 对照检查\n---\n本机方法正文，检查原文。\n"+links
 const source=join(first,".agents","skills","review","SKILL.md")
+const registry=join(profile,"project-tasks","extension-directory.sqlite3")
 const addTool=(version,description)=>put(join(shared,"tools","check-"+version,"tool.json"),
   {id:"check",name:"逐项核对",version,description,permissions:["read"],effects:["none"]})
 let one,two
@@ -74,11 +76,22 @@ try{
   await addTool("1","第一版静态说明")
   await addTool("2","第二版静态说明")
   await put(source,skill+"\n甲项目资料")
+  for(const [name,path] of [["drive","C:\\work\\note.md"],["slash","d:/work/note.md"],
+    ["unc","\\\\server\\share\\note.md"],["unix","/home/local/note.md"]]){
+    await put(join(first,".agents","skills",name,"SKILL.md"),links+"\n来源："+path)
+  }
   await put(join(second,".agents","skills","review","SKILL.md"),skill+"\n另一个来源")
   await put(join(first,".centaurus","config.toml"),'enable = true\nallowNetwork = true')
   await put(join(first,".centaurus","tools","only-a","tool.json"),{name:"甲专用",version:"1"})
   await put(join(first,".centaurus","plugins","asset-inspector","plugin.json"),{id:"asset-inspector",version:"1"})
   await put(join(first,".centaurus","plugins","escape","plugin.json"),{id:"escape",version:"1",skills:["../outside"]})
+  // Read 1 MiB of assets before two invalid manifests. Later skills and
+  // tools in this same project root must still reach the directory.
+  for(const name of ["bad-a","bad-b"]){
+    const dir=join(first,".centaurus","plugins",name)
+    for(const part of ["one","two"])await put(join(dir,"assets",part),"x".repeat(256*1024))
+    await put(join(dir,"plugin.json"),"{")
+  }
   await put(join(first,".centaurus","tools","over","tool.json"),"a".repeat(65537))
   const ignored=join(scratch,"a",".agents","skills","outside")
   await put(join(ignored,"SKILL.md"),"外部正文")
@@ -110,7 +123,10 @@ try{
     }
     assert.equal(a.roots.length,2)
     assert.equal(a.items.length,9,JSON.stringify(a))
+    assert(a.items.some(r=>r.slug==="only-a"&&r.origin==="project"))
     assert.equal(a.items.filter(r=>r.name==="对照检查").length,4)
+    assert(!a.items.some(r=>["drive","slash","unc","unix"].includes(r.slug)))
+    assert.doesNotMatch(JSON.stringify(a),/example\.org|note\.md/)
     assert.equal(new Set(a.roots.map(r=>r.label)).size,2)
     assert(a.issues.length>=2)
     assert(!JSON.stringify(a).includes(scratch.split("\\").at(-1)))
@@ -134,6 +150,20 @@ try{
     a=await list(one)
     const cancelled=await api(one,"enable",{ref:a.items.find(tool("1")).ref,access:"read"})
     assert.equal(cancelled.page.log.length,before)
+    // Fail after snapshot and audit writes. The previous grant must survive.
+    const fault=new DatabaseSync(registry)
+    try{
+      fault.exec("CREATE TRIGGER fail_grant BEFORE INSERT ON grants BEGIN SELECT RAISE(ABORT,'test'); END")
+      await allow("确认授权")
+      await assert.rejects(api(one,"enable",{ref:cancelled.page.items.find(tool("1")).ref,access:"read"}))
+      assert.equal(fault.prepare("SELECT count(*) AS n FROM snapshots").get().n,0)
+    }finally{
+      fault.exec("DROP TRIGGER IF EXISTS fail_grant")
+      fault.close()
+    }
+    a=await list(one)
+    assert.equal(a.log.length,before)
+    assert.equal(a.items.find(tool("1")).access,"index")
     a=await enable(one,tool("1"),"read")
     assert.equal((await api(one,"read",{ref:a.items.find(tool("1")).ref})).note,"第一版静态说明")
     await enable(two,tool("2"))
@@ -154,10 +184,17 @@ try{
     assert(a.items.every(r=>!r.provider||!r.access&&r.blocked))
     assert.equal(a.log[1].action,"随插件停用")
     assert.equal(a.items.find(tool("1")).access,"read")
+    const waitPrompt=async()=>{
+      for(let n=0;n<100;n++){
+        if(await app.evaluate(({app})=>!!app.answer))return
+        await page.waitForTimeout(30)
+      }
+      assert.fail("Missing confirmation")
+    }
     const old=a.items.find(tool("1"))
     await allow("确认授权",null,true)
     const pending=api(one,"enable",{ref:old.ref,access:"index"}).then(()=>false,()=>true)
-    for(let n=0;n<100&&!await app.evaluate(({app})=>!!app.answer);n++)await page.waitForTimeout(30)
+    await waitPrompt()
     await addTool("1","被修改的同版本")
     await app.evaluate(({app})=>app.answer())
     assert(await pending)
@@ -174,6 +211,30 @@ try{
     assert.equal(a.items.find(tool("1")).access,undefined)
     const changed=await enable(one,tool("1"))
     assert.equal(changed.items.find(tool("2")).access,undefined)
+    // A concurrent decision made while the dialog is open invalidates consent.
+    await allow("确认停用",null,true)
+    const disable=api(one,"disable",{ref:changed.items.find(tool("1")).ref}).then(()=>false,()=>true)
+    await waitPrompt()
+    const writer=new DatabaseSync(registry)
+    try{
+      const event=writer.prepare("INSERT INTO decisions SELECT scope,revision+1,?,action,kind,key,digest FROM decisions WHERE revision=? AND digest=?")
+      assert.equal(event.run(Date.now(),changed.log[0].revision,changed.log[0].digest).changes,1)
+    }finally{
+      writer.close()
+      await app.evaluate(({app})=>app.answer())
+    }
+    assert(await disable)
+    a=await list(one)
+    assert.equal(a.items.find(tool("1")).access,"index")
+    // In contrast, suspension detected by the pre-prompt scan is already
+    // included in the confirmation. One click must remove the lost grant.
+    await rm(join(shared,"tools","check-1","tool.json"))
+    await allow("确认停用")
+    a=(await api(one,"disable",{ref:a.items.find(tool("1")).ref})).page
+    assert.equal(a.lost.length,0)
+    assert.deepEqual(a.log.slice(0,2).map(e=>e.action),["项目停用","来源待复核"])
+    await addTool("1","第一版静态说明")
+    await enable(one,tool("1"))
     await enable(one,r=>r.kind==="skills"&&r.origin==="project")
     assert.equal((await readFile(source,"utf8")),skill+"\n甲项目资料")
     await click("扩展中心")
@@ -221,7 +282,7 @@ try{
     assert(!a.items.some(r=>r.access))
     assert.equal((await list(two)).items.find(r=>r.access).version,"2")
   })
-  const db=new DatabaseSync(join(profile,"project-tasks","extension-directory.sqlite3"),{readOnly:true})
+  const db=new DatabaseSync(registry,{readOnly:true})
   try{
     assert.equal(db.prepare("SELECT count(*) AS n FROM decisions WHERE action='允许本机阅读'").get().n,2)
     assert.equal(db.prepare("SELECT count(*) AS n FROM snapshots").get().n,2)

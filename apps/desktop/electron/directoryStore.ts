@@ -46,6 +46,9 @@ export function transaction<T>(dir:string,tag:string,space:string,fn:(db:Registr
     const result=fn(new Registry(db,hash([tag,space])))
     db.exec("COMMIT")
     return result
+  }catch(error){
+    if(db.isTransaction)db.exec("ROLLBACK")
+    throw error
   }finally{db.close()}
 }
 

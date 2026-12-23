@@ -73,8 +73,8 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
         check(history&&history.expires>performance.now(),stale)
         return yes
       }
-      const write=(fn:(db:Registry)=>void)=>localDB(db=>{
-        check(history&&db.state().revision===history.revision,stale)
+      const write=(fn:(db:Registry)=>void,expected=history?.revision)=>localDB(db=>{
+        check(history&&db.state().revision===expected,stale)
         fn(db)
       })
 
@@ -183,7 +183,9 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
           check(row?.active||lost,stale)
           if(!await ask("停用本项目中的扩展？",[title,row?.value.label??"来源待复核",ref!.digest,
             "附带项一并停用，保留原文件与历史。"],"确认停用"))return present(await collect())
-          write(db=>db.disable(ref!.key))
+          // Discovery can suspend a lost source before the prompt. Only
+          // accept the revision we presented, never a later concurrent edit.
+          write(db=>db.disable(ref!.key),data.revision)
         }else{
           check(target.enabled&&data.discover&&row&&!row.blocked&&data.revision===history?.revision,stale)
           const item=row.value

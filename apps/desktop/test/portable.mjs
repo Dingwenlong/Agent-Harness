@@ -32,7 +32,10 @@ async function session(check) {
     p.on("request", (r) => {
       if (/^(https?|wss?):/.test(r.url())) errors.push("external request")
     })
-    assert.equal(resolve(await app.evaluate(({ app }) => app.getPath("userData"))), profile)
+    assert.equal(resolve(await app.evaluate(({ app }, home) => {
+      app.setPath("home", home)
+      return app.getPath("userData")
+    }, scratch)), profile)
     const choose = (path, consent = true) =>
       app.evaluate(
         ({ dialog }, { path, consent }) => {
@@ -299,6 +302,43 @@ try {
     const plugins=p.getByRole("region", {name:"插件"}).getByRole("listitem")
     await plugins.first().waitFor()
     assert.equal(await plugins.count(), 1)
+  })
+  if (process.platform === "win32") await session(async (p, choose) => {
+    const links = "参考 https://example.org/guide 和 http://example.org/docs"
+    const file = join(scratch, "SKILL.md")
+    for (const [name, body] of [
+      ["web-links", links],
+      ["local-drive", links + "\nC:\\work\\notes.md"],
+      ["local-slash", "路径 (d:/work/notes.md)"],
+    ]) {
+      await writeFile(file, "---\nname: " + name + "\n---\n" + body)
+      await choose(file)
+      const review = await p.evaluate(() => window.harness.previewBundle(1, "file"))
+      await invoke(p, review.token)
+    }
+    // The root Skill inherits the plugin slug. Its normalized key must not
+    // shadow (or be shadowed by) the same name in a child folder.
+    const duplicate = join(scratch, "duplicate")
+    await mkdir(join(duplicate, "skills", "Same-Name"), { recursive: true })
+    await writeFile(join(duplicate, "plugin.json"), JSON.stringify({ name: "same-name", version: "1" }))
+    await writeFile(join(duplicate, "SKILL.md"), "根说明")
+    await writeFile(join(duplicate, "skills", "Same-Name", "SKILL.md"), "附带说明")
+    await choose(duplicate)
+    const review = await preview(p)
+    assert.equal(review.bundle.files.length, 2)
+    await invoke(p, review.token)
+    const library = await list(p)
+    const imported = ["web-links", "local-drive", "local-slash", "same-name"]
+    assert(imported.every(slug => library.some(r => r.slug === slug)))
+    const { page } = await p.evaluate(async () => {
+      const api = window.harness.projects
+      return api.directory({ op: "list", space: (await api.list()).home })
+    })
+    const rows = page.items.filter(r => r.origin === "portable" && imported.includes(r.slug))
+    assert.deepEqual(rows.map(r => r.slug), ["web-links"])
+    assert(!rows[0].access)
+    assert(page.issues.some(issue => issue.includes("旧包无法核验")))
+    assert.doesNotMatch(JSON.stringify(page), /example\.org|notes\.md|根说明|附带说明/)
   })
   console.log(
     "Personal library, per-board grants, Codex/DSH isolation, explicit skill use, folder consent, revocation and restart passed",

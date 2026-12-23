@@ -2,10 +2,10 @@
 
 [实施顺序](README.md) · [目录契约](extension-directory-contract.md) · [验收表](acceptance.md#扩展目录验收) · [上一版复验](alpha.3b.md)
 
-**Windows x64 个人预览包**　`target/Centaurus-v0.2.0-alpha.4-win-x64.zip` 未签名。打开解压目录中的 PowerShell，用独立资料目录复验。
+**Windows x64 复验包**　`target/Centaurus-v0.2.0-alpha.4-p1-win-x64.zip` 未签名。打开解压目录中的 PowerShell，用独立资料目录复验。
 
 ```powershell
-.\Centaurus.exe --user-data-dir="$env:LOCALAPPDATA\Centaurus-Alpha4-Review"
+.\Centaurus.exe --user-data-dir="$env:LOCALAPPDATA\Centaurus-Alpha4-P1-Review"
 ```
 
 桌面与 daemon 同为 `0.2.0-alpha.4`，协议 `task_space_v1`，任务库 CTSK 8。独立资料目录隔离项目、许可和审计，系统用户的 `~/.centaurus` 仍是用户级发现来源。请勿用正式资料试验旧库升级。
@@ -51,7 +51,8 @@
 
 ## 发现与授权边界
 
-- [Windows 文件检查](../../crates/agent-daemon/src/local_tasks/directory.rs) 复用原生文件身份检查。只接受本机固定磁盘，固定父目录句柄，拒绝设备路径、重解析点、目录联接和多硬链接文件。每类每根最多 64 个包，每包最多 64 个子项、六层子目录、768 KiB，每根总共 1 MiB。声明文件上限 64 KiB，单个附属文件上限 256 KiB。文件按相对路径和字节摘要核对，私有脚本不登记、不加载执行。
+- [Windows 文件检查](../../crates/agent-daemon/src/local_tasks/directory.rs) 复用原生文件身份检查。只接受本机固定磁盘，固定父目录句柄，拒绝设备路径、重解析点、目录联接和多硬链接文件。每类每根最多 64 个包，每包最多 64 个子项、六层子目录、768 KiB。声明文件上限 64 KiB，单个附属文件上限 256 KiB。文件按相对路径和字节摘要核对，私有脚本不登记、不加载执行。
+- 同一根下三类扩展共享两项限额。每次扫描最多读取 4 MiB 文件内容，读取前按文件长度预扣，失败也计入。整包通过原生遍历、声明编码和必要入口检查后才计入 1 MiB 有效包额度。插件和小工具的入口须为 JSON 对象。主进程再核对各字段、贡献项和内容限制。
 - [私有管道](../../crates/agent-daemon/src/desktop.rs) 单独协商 `extension_directory_v1`。目录扫描借用 Studio 的 I/O 队列，在扫描前后短暂核对项目身份，不持任务锁读文件。旧包按原资料库身份和摘要投影，最多 64 个包、2 MiB 静态投影，不创建 Studio、不查询画布许可。项目提炼沿用原审核、有效性和归档校验，返回最多 50 条通过复核的候选摘要。
 - [主进程](../../apps/desktop/electron/directoryHost.ts) 只接受固定操作和本窗口签发的短期引用。项目根来自系统选择器。用户目录来自系统主目录，分别检查 `.centaurus/plugins`、`.centaurus/skills` 和 `.centaurus/tools`。不跟随配置指定的新路径，忽略 `config.toml` 的权限要求。清单只供本机核对，未启用正文不会交给页面或模型。刷新、切换项目和断线后须重新取得行引用。引用最多有效 120 秒。
 - [目录索引](../../apps/desktop/electron/directoryStore.ts) 位于独立资料目录下的 `project-tasks/extension-directory.sqlite3`。按主体、任务库身份和项目分区，版本绑定实际来源、类别、标识、提供插件和摘要。事务内核对授权修订，同步记录决定。发现只保留版本指纹，获准阅读后才保存静态说明快照。审计中不包含说明正文、绝对路径、密钥或模型消息。
@@ -93,11 +94,21 @@
 
 DIR3、画布中的小工具交互、真实执行和任务级调用证据仍待后续验收。本轮使用隔离样本和自动应答的原生确认框，未使用真实模型或正式用户资料。
 
-### 构建与回归
+### Alpha.4 初版构建与回归
 
 - Rust 工作区默认回归通过 458 项，默认忽略 3 项。新增覆盖 Windows 路径与请求边界、项目默认值、跨项目隔离和策略审计。未重跑千条历史压测。
 - 桌面构建和 4 项预检通过，38 个脚本均有通过记录。首次串行运行在 `planCatalog.mjs` 等待内嵌页显示模型时超时，续跑时该脚本通过。`projectPlanFlow.mjs` 另有一次等待离线模型选择器超时，单独复跑通过。两次等待超时的原因尚未确定。
 - 解压包通过 `directory`、`portable`、`learning`、`plugins`、`planCatalog` 和 `dispatch` 六个脚本。派发专项以 Alpha.3a 复验包创建独立样本，覆盖 CTSK 7 恢复与升级、旧版拒入和暂停后的重启。125 个文件和个人预览清单均已复核。ZIP 的 SHA-256 为 `A3C3429CCD6E532F2EA37AA8F5E4C8A4729520C9B80B086CB0C9E67E8B07D204`。
+
+### Alpha.4 复验包 `-p1`
+
+- 项目目录与旧导入库中的 Skill 均允许 HTTP 和 HTTPS 说明链接。盘符按边界匹配，正文混入本机绝对路径仍会被拒绝。旧插件内的 Skill 标识按小写核对，根 Skill 与子目录标识冲突时，整个包不进入项目候选，原画布记录保留。
+- Rust 与桌面用例均先让两个无效包读入合计 1 MiB 的附属文件，核对后续合法包仍可见。Rust 另测缺失入口、无效编码、错误 JSON 和两种额度分别不足时的拒绝行为。
+- 停用按确认前复核所得修订提交。来源刚失效可直接确认停用，确认期间发生另一笔决定则拒绝。模拟授权落库失败后，原许可保留，新增快照和审计随事务回滚。
+
+Rust 工作区通过 459 项，默认忽略 3 项。桌面构建、4 项预检及源码版的 `directory`、`portable` 通过。解压包通过下列 6 个脚本，125 个文件与预览清单均已核对。本轮未重跑全部 38 个桌面脚本。原包保留，`-p1` 仅用于区分交付文件，内部版本与 CTSK 8 不变。
+
+复验包 ZIP 的 SHA-256 为 `D4AF6CDD7A2421FD6B5F1BD023D60E295B3BDEF4F83A85A95959CB2A2DE332FC`。
 
 在仓库根目录复跑。最后一条命令要求保留上一版 CTSK 7 的隔离测试程序。
 
@@ -106,8 +117,10 @@ cargo build --release --locked --offline -p agent-daemon
 cargo test --release --locked --offline --workspace --no-fail-fast
 Set-Location apps/desktop
 npm.cmd run build
-npm.cmd test
-$review = "../../target/desktop-v0.2.0-alpha.4/Centaurus.exe"
+npm.cmd run pretest
+node test/directory.mjs
+node test/portable.mjs
+$review = "../../target/desktop-v0.2.0-alpha.4-p1/Centaurus.exe"
 node test/directory.mjs $review
 node test/portable.mjs $review
 node test/learning.mjs $review

@@ -30,7 +30,7 @@ function version(value:unknown){
 }
 function text(value:string){
   check(typeof value==="string"&&!!value.trim()&&Buffer.byteLength(value)<=65536&&!secret.test(value)&&
-    !/[\0\u202a-\u202e\u2066-\u2069]|(?:[a-z]:[\\/]|\\\\[^\\]+\\|\/(?:home|Users|etc|root|private|var)\/)/i.test(value))
+    !/[\0\u202a-\u202e\u2066-\u2069]|(?<![a-z0-9_+-])[a-z]:[\\/]|\\\\[^\\]+\\|\/(?:home|Users|etc|root|private|var)\//i.test(value))
   return value.trim()
 }
 function requirements(value:unknown):string[]{
@@ -132,9 +132,13 @@ export function portable(row:Legacy,location:Location):Candidate[]{
     standalone?text(files[0].body):id+" · "+files.length+" 份技能说明",
     row.connections?["连接未授权"]:[])
   if(standalone)return [parent]
+  const seen=new Set<string>()
   return [parent,...files.map(f=>{
     const folder=f.path.split("/").at(-2)??id
+    const key=slug(folder)
+    check(!seen.has(key))
+    seen.add(key)
     const body=method(f.body,folder)
-    return resource(location,"skills",slug(folder),body.name,release,row.digest,body.body,[],parent)
+    return resource(location,"skills",key,body.name,release,row.digest,body.body,[],parent)
   })]
 }
