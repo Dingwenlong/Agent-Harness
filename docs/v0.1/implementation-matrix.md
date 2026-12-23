@@ -2,6 +2,8 @@
 
 **V0.1 Beta 统一运行时**　[现行总稿](architecture-v0.1.md) · [当前架构](architecture-current.md) · [决策记录](architecture-decisions.md) · [v2.8 封存决议](../v2/phase-2/BASELINE.md)
 
+跨版本核对请查[产品能力继承与回归矩阵](../regression/README.md)。以下保留各批次记录，原场景的当前处置见[早期基线](../regression/v0.1-base.md)与[统一任务](../regression/v0.1-tasks.md)。
+
 **后续设计**　[V0.2.1 的 Bot 验收场景](../v0.2.1/acceptance.md)单独追踪，暂不计入本矩阵的实测能力。离线原型只用于交互走查。
 
 新任务遵循 [AD30](architecture-decisions.md#ad30-统一任务架构) 和 [AD31](architecture-decisions.md#ad31-统一运行时与学习边界)。[G0 六项离线契约](../v2/phase-2/g0-verification.md)和[本机验证](../v2/phase-2/local-verification.md)保留原范围。G1 暂缓，工程执行和原目录写回关闭。旧预览的运行方式见[历史归档](../archive/README.md)。
@@ -67,7 +69,8 @@
 | M05、A07、A08 | 进程、连接与恢复 · AD18 | 部分 | [主进程](../../apps/desktop/electron/main.ts) · [复用通道](../../apps/desktop/test/daemon.mjs) | 桌面使用私有管道和单实例守护进程。跨窗 SSE 另验 |
 | A01、A02、A03 | 驻留、外发与审计 · AD03 | 部分 | [模型出站](../../crates/agent-daemon/src/personal/providers.rs) · [存储契约](../v2/phase-1/storage.md) | Rust 复核授权和驻留，记录本机用量与审计。企业异步上报、撤权和混合输入另验 |
 | A11、A12 | Bus 咨询与可靠投递 · AD17 | 设计 | [总线](../archive/v2/architecture-v2.7.md#6-跨-agent-协同总线plane-4) · [执行协议](../v2/phase-1/execution.md) | 验证单跳只读、拒绝转派、事务提交后唤醒前强杀及重复消费 |
-| I01、I03 | 个人离线启动 · AD02 | 预览 | [桌面回归](../../apps/desktop/test/centaurus.mjs) | 不带本机模型包，可离线管理资料、执行内置工具。无模型全场景仍需验收 |
+| I01 | 个人离线启动 · AD02 | 预览 | [桌面回归](../../apps/desktop/test/centaurus.mjs) | 不带本机模型包，可离线管理资料、执行内置工具。无模型全场景仍需验收 |
+| I03 | 旧本机模型推理 · AD31 | 关闭 | [拒绝旧配置](../../apps/desktop/test/projectModel.mjs) | 不恢复模型包。无合规通道时阻断受限推理，不改送云端 |
 | I02、I06、I07 | 凭据轮换、授权代次与旧库 · AD03、AD04、AD19 | 部分 | [Windows 保护](../../crates/agent-daemon/src/personal/vault/secure.rs) · [原生输入](../../crates/agent-daemon/src/personal/provider_prompt.rs) | 旧 Electron 密钥须重录。旧库身份不明不得自动认领。真实撤权和跨设备迁移另验 |
 | I04、I05 | 个人与企业区切换 · AD05 | 暂缓 | [工作区协议](../v2/phase-1/identity.md) | 后续用真实 SSO、换租户和离线失效验证隔离，个人资产不随企业绑定迁移 |
 | B01、B02、B03、B04、B05、B06、B07 | 个人云模型与计费 · AD04、AD28、AD31 | 部分 | [个人模型](contracts/personal-models.md) · [离线记录](contracts/p0-ab/verification.md) · [协议测试](../../crates/agent-daemon/src/personal/provider_wire/tests.rs) | 支持 ChatGPT 套餐和 OpenAI、Claude、Gemini、DeepSeek 独立 API Key。禁止自动切换付费渠道。各家真实请求与用量仍需单独核验 |

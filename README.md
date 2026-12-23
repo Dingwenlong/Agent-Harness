@@ -1,5 +1,9 @@
 # Centaurus
 
+**V0.2.2 设计分支**　[三语设计](docs/v0.2.2/README.md) · [交互原型与截图](docs/ui/v0.2.2/README.md) · [产品能力继承与回归矩阵](docs/regression/README.md) · [版本演进规范](docs/regression/evolution.md)
+
+本分支沿用 V0.1 Beta 源码，仅更新设计与核验资料。矩阵对照的 Alpha.5 实现未随本分支公开，见[实现依据索引](docs/regression/implementation-sources.md)。
+
 <img align="right" src="docs/ui/centaurus.png" width="72" height="72" alt="">
 
 Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工具整理资料、检查代码，也可以让 ChatGPT 根据每一步的结果继续规划。**任务按项目（Space）组织，无需创建画布，最终成果由你验收。**
@@ -164,6 +168,8 @@ python -B docs/v2/phase-1/check_provider_auth.py
 
 ## 文档导航
 
+[跨版本矩阵](docs/regression/README.md) · [离线筛选表](docs/regression/index.html) · [本轮核验](docs/regression/verification.md)。在仓库根目录执行 `python docs/regression/check.py` 检查编号、分页及证据索引。
+
 [V0.1 Beta 现行总稿](docs/v0.1/architecture-v0.1.md)与[架构决策](docs/v0.1/architecture-decisions.md)规定任务和模型边界。工程执行仍遵循 [v2.8 封存决议](docs/v2/phase-2/BASELINE.md)。核对已实现能力请看[当前架构](docs/v0.1/architecture-current.md)与[实施矩阵](docs/v0.1/implementation-matrix.md#当前运行时)。[交互规格](docs/ui/v0.1/workspace-spec.md)和[历史版本](docs/archive/README.md)单独维护。
 
 | 主题 | 阅读入口 |
@@ -175,6 +181,7 @@ python -B docs/v2/phase-1/check_provider_auth.py
 | 工程隔离 | [v2.8 蓝图](docs/archive/v2/architecture-v2.8.md) · [执行契约](docs/v2/phase-2/project-execution.md) · [安全评审](docs/v2/phase-2/security-review.md) · [验收 E01–E33](docs/v2/phase-2/acceptance.md) · [封存决议](docs/v2/phase-2/BASELINE.md) |
 | 下一版设计 | [V0.2 范围与实施计划](docs/v0.2/README.md) · [控制台和扩展架构](docs/v0.2/architecture-v0.2.md) |
 | V0.2.1 驾驶舱与 Bot 设计 | [实施计划](docs/v0.2.1/README.md) · [AD34–AD37](docs/v0.2.1/architecture-v0.2.1.md) · [驾驶舱契约](docs/v0.2.1/task-center-contract.md) · [离线交互与截图](docs/ui/v0.2.1/README.md) · [验收场景](docs/v0.2.1/acceptance.md) |
+| V0.2.2 软件语言设计 | [版本范围](docs/v0.2.2/README.md) · [语言契约](docs/v0.2.2/language-contract.md) · [三语交互与截图](docs/ui/v0.2.2/README.md) · [验收清单](docs/v0.2.2/acceptance.md) |
 | 界面设计 | [分页设计说明](docs/ui/v0.1/README.md) · [离线交互目录](docs/ui/v0.1/index.html) · [个人空间](docs/ui/v0.1/pages/personal-space.md) · [图标与初稿](docs/ui/README.md) |
 
 <details>

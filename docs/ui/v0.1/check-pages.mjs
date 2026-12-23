@@ -14,7 +14,8 @@ const table = Array.from(readme.matchAll(/^\| \[([^\]]+)\]\(pages\/([^)]+)\.md\)
 const errors = []
 
 // 跨页共用的壳层与候选稿独立渲染，避免其中一处漏掉版本或徽标。
-const packageVersion = JSON.parse(read("../../../apps/desktop/package.json")).version
+// 固定 94c0d04 的历史外观。当前桌面包另由 apps/desktop/test/centaurus.mjs 核对。
+const packageVersion = "0.1.0-beta.1"
 const version = "v" + packageVersion.split(/[+-]/, 1)[0]
 for (const [source, style] of [["index.html","catalog.css"],["preview.js","desktop.css"],["workspace-panel.html","workspace-panel.html"]]) {
   const titleVersion = read(source).match(/Centaurus(?:<\/strong>|<\/span>)?<span class="shell-beta">Beta <span class="shell-version">([^<]+)<\/span><\/span>/)?.[1]

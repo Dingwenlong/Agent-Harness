@@ -1,10 +1,14 @@
 # Centaurus 桌面界面设计
 
+[产品能力继承与回归矩阵](../regression/README.md) · [页面与跨页交互](../regression/interactions.md) · [版本演进规范](../regression/evolution.md)
+
 **[V0.1 Beta 分页设计](v0.1/README.md)** · [离线交互目录](v0.1/index.html) · [个人空间](v0.1/pages/personal-space.md) · [工作区界面规格](v0.1/workspace-spec.md) · [应用图标](#centaurus-应用图标)
 
-[V0.2 设计与离线原型](../v0.2/README.md)单独维护，不代表本版可用功能。
+[V0.2 设计与离线原型](../v0.2/README.md)单独维护。各批次桌面实现与演示范围见[V0.2 逐项回归](../regression/v0.2.md)。
 
 [V0.2.1 驾驶舱与我的 Bot](v0.2.1/README.md)配有[离线交互稿](v0.2.1/index.html)。从[驾驶舱](v0.2.1/pages/tasks.md)筛选任务、查看进度、核对交付，再试用长期委托和例行任务。刷新后恢复样例。
+
+[V0.2.2 软件语言](v0.2.2/README.md)可在[离线交互稿](v0.2.2/index.html)中切换简体中文、English 和繁體中文（台灣）。默认简体中文，选择后可重播启航动画，或在驾驶舱和新对话中核对界面与原文。
 
 ## 桌面主窗口与 V0.1 Beta 离线稿
 

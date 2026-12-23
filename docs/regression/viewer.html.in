@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Centaurus · 产品能力继承与回归矩阵</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#182638;font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}main{max-width:1660px;margin:auto;padding:32px 4vw}
+header,.tools,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between}.brand{color:#2455bf;font-weight:650;letter-spacing:.04em}
+h1{font-size:clamp(21px,2.2vw,30px);margin:5px 0;font-weight:650}p{margin:0;color:#566482}
+output{font-size:17px;font-variant-numeric:tabular-nums;color:#28406a}
+nav{gap:4px;margin:22px 0 15px;border-bottom:1px solid #ced8e7}
+button,input,select{font:inherit;color:inherit;background:white;border-radius:7px;border:1px solid #c7d0e0;padding:7px 13px;min-width:0}
+nav button{border:0;border-radius:0;background:none;color:#53617b;border-bottom:3px solid transparent}
+button,select{cursor:pointer}button:hover{background:#eef2ff}button[aria-pressed=true]{border-color:#235fdb;color:#154dc6;font-weight:bold}
+:focus-visible{outline:3px solid #6ba0f7;outline-offset:2px}
+input{flex:1 1 310px}.tools{gap:8px}.legend{margin:12px 0 14px;font-size:13px}
+.frame{background:white;border:1px solid #dae1ed;border-radius:10px;max-height:calc(100vh - 330px);min-height:235px;overflow:auto}
+table{width:100%;border-spacing:0;table-layout:fixed;text-align:left;overflow-wrap:anywhere}
+td,th{padding:14px 12px;border-bottom:1px solid #e6ebf4;vertical-align:top}
+th{position:sticky;top:0;background:#edf2fa;color:#405271;font-size:13px;z-index:1}
+td:first-child,td:nth-child(2){font:600 13px/1.75 Consolas,monospace;color:#284c84}
+td:nth-child(3){font-weight:600}td:last-child{font-size:12px;color:#536482}
+th:first-child{width:7.5%}th:nth-child(2){width:9%}th:nth-child(3){width:23%}th:nth-child(4){width:7%}th:last-child{width:22%}
+tr:hover{background:#f7faff}span{border-radius:5px;background:#eef1f7;color:#50617a;padding:3px 7px;font-size:13px;white-space:nowrap}
+[data-state="桌面"] span{background:#e2f4ef;color:#086352}[data-state="部分"] span{background:#fff3de;color:#855006}
+[data-state="原型"] span{background:#eceaff;color:#5443b3}[data-state="关闭"] span{background:#fff0f0;color:#a02e35}
+#none{padding:28px;text-align:center}summary{cursor:pointer;color:#2252bb}details{white-space:pre-line}
+@media(max-width:1000px){
+main{padding:20px 16px}thead{display:none}table,tbody,tr:not([hidden]),td{display:block}tr{display:grid;grid-template-columns:auto 1fr auto;gap:8px;padding:14px;border-bottom:1px solid #dce1e9}
+tr:not([hidden]){display:grid}td{border:0;padding:0}td:nth-child(4){grid-area:1/3}td:nth-child(3),td:nth-child(n+5){grid-column:1/-1}
+.frame{max-height:65vh}nav button{padding:7px 8px}input{flex-basis:100%}}
+[hidden]{display:none!important}
+</style>
+<main>
+<header><div><div class="brand">Centaurus　/　V0.1 → V0.2.2</div>
+<h1>产品能力继承与回归矩阵</h1>
+<p>对照 Alpha.5 开发基线。设计分支保留 V0.1 Beta 源码，39 项未公开依据仅列路径。</p></div>
+<output aria-live="polite" id="count"></output></header>
+<nav aria-label="筛选基线版本"></nav>
+<div class="tools">
+<input type="search" aria-label="搜索矩阵" placeholder="搜索编号、操作、预期或文件，例如  归档  驾驶舱" id="query">
+<select aria-label="筛选现状" id="state"><option value="">全部状态</option></select>
+<button type="button" id="reset">清除筛选</button>
+</div>
+<p class="legend">状态表示实现范围，不代表测试通过。桌面有对应路径，部分仍有缺口，离线仅有独立验证，原型仅供走查，设计待实现，暂缓保留，关闭须验证拒绝。</p>
+<div class="frame" tabindex="0" role="region" aria-label="回归条目">
+<table>
+<thead><tr><th>纳入版本</th><th>场景</th><th>能力与行为</th><th>现状</th><th>回归检查与预期</th><th>证据与仓库路径</th></tr></thead>
+<tbody>
+<!-- rows -->
+</tbody>
+</table>
+<p id="none" hidden>没有匹配的检查项。请清除筛选或更换关键词。</p>
+</div>
+</main>
+<script>
+const pick=s=>document.querySelector(s)
+const nav=pick("nav"),state=pick("#state"),q=pick("#query")
+let version=""
+const rows=Array.from(document.querySelectorAll("tbody tr"),row=>{
+  const cells=Array.from(row.cells,td=>td.textContent)
+  const tag=document.createElement("span")
+  tag.textContent=row.dataset.state=cells[3]
+  row.cells[3].replaceChildren(tag)
+  const detail=document.createElement("details"),title=document.createElement("summary")
+  title.textContent="查看依据"
+  detail.append(title,document.createTextNode(cells[5].replaceAll("〉","〉\n").replaceAll(" · "," ")))
+  row.cells[5].replaceChildren(detail)
+  return {row,v:cells[0],s:cells[3],text:cells.join(" ").toLowerCase()}
+})
+function filter(){
+  const words=q.value.trim().toLowerCase().split(/\s+/)
+  let n=0
+  for(const r of rows){
+    const show=(!version||version===r.v)&&(!state.value||state.value===r.s)&&words.every(w=>r.text.includes(w))
+    r.row.hidden=!show
+    if(show)n++
+  }
+  for(const button of nav.children)button.setAttribute("aria-pressed",String(version===button.value))
+  pick("#count").textContent=n+" / "+rows.length+" 项"
+  pick("#none").hidden=n!==0
+  pick(".frame").scrollTop=0
+}
+for(const v of ["",...new Set(rows.map(r=>r.v))]){
+  const button=document.createElement("button")
+  button.textContent=v||"全部版本"
+  button.value=v
+  button.onclick=()=>{version=v;filter()}
+  nav.append(button)
+}
+for(const s of new Set(rows.map(r=>r.s)))state.add(new Option(s,s))
+q.oninput=state.onchange=filter
+pick("#reset").onclick=()=>{version=q.value=state.value="";filter();q.focus()}
+filter()
+</script>
+</html>

@@ -1,5 +1,7 @@
 # Centaurus V0.2 实施顺序与验收边界
 
+[本版逐项回归](../regression/v0.2.md) · [产品能力继承与回归矩阵](../regression/README.md) · [未公开实现依据](../regression/implementation-sources.md)
+
 [架构](architecture-v0.2.md) · [控制台契约](agent-console-contract.md) · [小工具契约](mini-tools-contract.md) · [扩展目录契约](extension-directory-contract.md) · [验收表](acceptance.md) · [V0.1 Beta 实施记录](../v0.1/contracts/unification-review.md)
 
 **建议先交付一件事。** 用户在左栏打开「Agent 控制台」，能查到本项目每个根任务的进度和需要自己处理的原因。点击一项可以回到原任务核对。即使关掉控制台，任务的执行、费用、审批和验收都保持原样。
