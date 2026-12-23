@@ -6,10 +6,10 @@
 
 ## 复验入口
 
-Windows x64 个人预览包 `target/Centaurus-v0.2.0-alpha.3b-win-x64.zip` 未签名。解压后在包含程序的目录打开 PowerShell，使用独立资料目录。
+Windows x64 个人预览包 `target/Centaurus-v0.2.0-alpha.3b-p1-win-x64.zip` 未签名。解压后在包含程序的目录打开 PowerShell，使用独立资料目录。
 
 ```powershell
-.\Centaurus.exe --user-data-dir="$env:LOCALAPPDATA\Centaurus-Alpha3b-Review"
+.\Centaurus.exe --user-data-dir="$env:LOCALAPPDATA\Centaurus-Alpha3b-P1-Review"
 ```
 
 **首次绑定会原位升级任务库，旧版不能打开 CTSK 8。** 本次只使用隔离样本。正式资料升级前，须停止旧写入方并核清后台许可和未决票据，制作包含已提交 WAL 的一致性备份，在独立位置验证恢复与身份绑定。程序不会自动完成正式资料备份。若升级后产生了新回执或外部效果，应保留新版记录，按[迁移与回退约束](alpha.3.md#33-迁移前置启用与回退)前向恢复。不要改版本号或用旧副本覆盖现场。
@@ -34,6 +34,18 @@ Windows x64 个人预览包 `target/Centaurus-v0.2.0-alpha.3b-win-x64.zip` 未�
 - [多步计划](../../crates/agent-kernel/src/orchestration.rs) 在模型预留、发送前、工具动作和交付前检查。仅明确尚未认领的拒绝可等待放行，继续时复用原决定。已发请求保持原来的回执处理和十分钟上限。受控执行拒绝旧的内存暂停、恢复旁路。主进程重连需由仍在运行的原执行者接管，进程消失后不靠摘要重建执行。
 
 ## 验证记录
+
+### 暂停与编辑复验包（`-p1`）
+
+- [控制台与任务详情](../../apps/desktop/test/dispatch.mjs) 在原生确认框打开期间收到进度推送或更换执行记录订阅，仍可确认原操作。按钮保持「核对中」，按原目标提交一次。关闭控制台、切项目、切会话或断线会使对应作用域的确认失效，令牌有效期仍为 120 秒。
+- [暂停与编辑](../../crates/agent-storage/src/local_tasks/store/tests/dispatch_tests.rs) 覆盖排队任务已暂停、运行中任务正在暂停两种情况。任务详情和会话隐藏编辑入口，主进程在申请编辑锁前核对开关。派发开关关闭时，除 `completed` 和 `failed` 外，存储事务对 `amend` 返回 `ERR_DISPATCH_HELD`，保留原批准和修订。末步已交付仍可返工，新轮次沿用关闭的开关。
+- [多步计划](../../apps/desktop/test/projectPlanFlow.mjs) 从暂停或编辑入口打开确认框后点「取消」，执行清单和展开状态保持不变。确认框打开时原计划推进一轮，随后确认暂停并继续，六轮共用一次执行。
+
+本轮通过 `agent-storage` 的 134 项库测试，补充在途断言后复跑 8 项派发测试通过。桌面构建、4 项预检和 6 个定向脚本通过（`dispatch`、`projectTasks`、`projectPlanFlow`、`consoleEvents`、`agentConsole`、`conversation`）。会话脚本首次在拖放后等待输入框焦点超时，单独复跑和解压包复测均通过。解压包另通过派发和控制台复测，已核对 125 个文件和个人预览清单。ZIP 的 SHA-256 为 `0C8307F45E4AABCF4B7CAFDC072A153FDB975B7E0CC4E4CD83A430DAFC612A1D`。
+
+### 首版回归（`50d0a4c`）
+
+以下为 Alpha.3b 首版的全量回归、原包校验值和千条历史性能样本。本次定向复验未重跑全量回归和压测。
 
 - Rust 工作区默认回归通过 455 项，默认忽略 3 项。其中千条历史压测已另行运行。桌面 TypeScript 编译、4 个预检命令与 37 个回归脚本通过。补充确认框焦点保护后，再次验证了构建配对、项目任务、多步计划、事件、派发、控制台和会话。
 - [派发专项](../../crates/agent-storage/src/local_tasks/store/tests/dispatch_tests.rs) 覆盖事务回滚、升级前已预编译语句拒写、两个连接同时使用同一操作键、旧确认失效、来源撤回、四槽暂停与停止、末步交付、编辑与授权续期。四轮计划累计八次开关决定，仍可完成、验收、撤回与重启核对。
@@ -188,7 +200,7 @@ cargo test --release --locked --offline -p agent-daemon --test desktop -- consol
 Set-Location apps/desktop
 npm.cmd run build
 npm.cmd test
-$review = "../../target/desktop-v0.2.0-alpha.3b/Centaurus.exe"
+$review = "../../target/desktop-v0.2.0-alpha.3b-p1/Centaurus.exe"
 $previous = "../../target/desktop-v0.2.0-alpha.3a-p1/Centaurus.exe"
 node test/dispatch.mjs $review $previous
 node test/agentConsole.mjs $review

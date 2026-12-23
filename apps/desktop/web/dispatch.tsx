@@ -1,4 +1,4 @@
-import React,{useState} from "react"
+import React,{useLayoutEffect,useRef,useState} from "react"
 import {Pause,Play} from "lucide-react"
 import type {DispatchAction} from "../agentConsole"
 
@@ -8,7 +8,15 @@ export function DispatchButton({action,disabled,recheck,confirming}:{
   action:DispatchAction;disabled?:boolean;recheck:()=>void;confirming:React.RefObject<boolean>
 }){
   const [pending,wait]=useState(false)
-  const [unknown,flag]=useState(false)
+  const [failedToken,flag]=useState<string>()
+  const unknown=failedToken===action.token
+  // The dialog can span several committed pages. Recheck only the latest
+  // still-mounted target, never a ref from the page that opened the dialog.
+  const latest=useRef<{token:string;recheck:()=>void}|undefined>(undefined)
+  useLayoutEffect(()=>{
+    latest.current={token:action.token,recheck}
+    return ()=>{latest.current=undefined}
+  },[action.token,recheck])
   const hold=action.action==="hold"
   async function submit(){
     if(pending||confirming.current)return
@@ -19,8 +27,8 @@ export function DispatchButton({action,disabled,recheck,confirming}:{
     wait(true)
     try{
       await window.harness.projects.dispatch(action.token)
-      recheck()
-    }catch{flag(true)}
+      latest.current?.recheck()
+    }catch{flag(latest.current?.token)}
     finally{confirming.current=false;wait(false)}
   }
   return <button type="button" className="dispatch-action" disabled={pending||disabled}

@@ -41,8 +41,11 @@ export function supportsConsole(capabilities:unknown){
 export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDetail>,
     enabled=()=>false,notify:(snapshot:string,reset:boolean)=>void=()=>{},issue?:ReturnType<typeof dispatchController>["issue"]){
   let page:Binding|undefined
+  // Page and row references rotate on every progress update. An outstanding
+  // native confirmation belongs to the project until close, reset or switch.
+  let scope:{space:string}|undefined
   let generation=0
-  function close(){generation++;page?.live?.close();page=undefined}
+  function close(){generation++;page?.live?.close();page=undefined;scope=undefined}
   async function watch(snapshot:string){
     if(!page?.live||page.snapshot!==snapshot)return false
     const binding=page
@@ -77,6 +80,7 @@ export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDeta
     return read<ConsolePage>(async assertCurrent=>{
       validate(input)
       const {space,filter,cursor}=input
+      if(scope?.space!==space)scope={space}
       let after=null
       let samePage:string[]|undefined
       if(cursor!==null){
@@ -154,8 +158,10 @@ export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDeta
       const value=await send<Omit<ConsoleDetail,"dispatch">&{dispatch?:NativeGate}>({op:"console.detail",...target})
       assertCurrent()
       current()
+      const bound=scope
+      check(bound?.space===target.space)
       return {
-        dispatch:issue?.(value.dispatch,target.space,target.id,()=>page?.snapshot===input.snapshot&&performance.now()<page.expires),
+        dispatch:issue?.(value.dispatch,target.space,target.id,()=>scope===bound),
         decision:value.decision,policy:value.policy,
         usage:fields(value.usage,"attempts","limit","reserved","modelLimit","requests","actions"),
         steps:value.steps.map(s=>fields(s,"ordinal","name","state","dependency","model","version","verifiedOutput")),

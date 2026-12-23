@@ -231,8 +231,10 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   const selected=new Map<string,Picked & {space:string;action:string;plan?:string;binding?:OutcomeBinding}>()
   const confirmedPlans=new Set<string>()
   let active:SessionKey|undefined
+  let sessionEpoch=0
   const currentScope=()=>active?{space:active.space,session:active.id}:undefined
   function release(){
+    sessionEpoch++
     gates.clear()
     stopObservations()
     active=undefined
@@ -384,20 +386,23 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     return privateIndex.resolve(selectionScope(input,v),input.ranges)
   })
   bind("marks",false,async(input,v)=>privateIndex.marks(selectionScope(input,v),input))
-  bind("execution",false,async(input:ExecutionTarget)=>{
+  bind("execution",false,async(input:ExecutionTarget,v)=>{
     await ready()
     requireValid(conversationTag&&!disconnected&&exact(input,["space","session","id","turn","records"])&&
       valid(input.space)&&valid(input.id)&&valid(input.session)&&typeof input.records==="boolean")
     const {space,id,session,turn,records}=input
-    const scope=active
+    // A progress notification retires the observation, not the session.
+    // Task details can also be opened without an active conversation.
+    const scope=active,bound=sessionEpoch
+    const current=()=>live(v)&&!disconnected&&scope===active&&bound===sessionEpoch
     requireValid(turn===null||same(space,session)&&Array.isArray(turn)&&turn.length===2&&
       turn.every(n=>Number.isSafeInteger(n)&&n>0),"ERR_SCOPE_INVALID")
     const watch=canWatch&&executions.size<4
     const data=await send<Omit<Execution,"dispatch"> & {watch?:Watermark;dispatch?:NativeGate}>({op:"session.execution",space,id,session,turn,records,...watch?{watch:true}:{}})
-    requireValid(!disconnected&&(turn===null||scope===active),"ERR_SCOPE_INVALID")
+    requireValid(current(),"ERR_SCOPE_INVALID")
     const {stage,revision,attempt,outcome,withdrawn,invalidated,failure,dynamic}=data
     const observation=data.watch&&watch&&executions.size<4?observe(data.watch):undefined
-    const dispatch=gates.issue(data.dispatch,space,id,()=>scope===active&&(!observation||executions.has(observation)))
+    const dispatch=gates.issue(data.dispatch,space,id,current)
     return {stage,revision,attempt,outcome,withdrawn,invalidated,failure,dynamic,observation,dispatch,
       steps:data.steps.map(({ordinal,name,state,dependency,model,version,verifiedOutput})=>
         ({ordinal,name,state,dependency,model,version,verifiedOutput})),
@@ -826,6 +831,17 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     let guard:string|undefined
     const task=await detail({space,id})
     requireValid(task.revision===input.revision&&task.state!=="needs_review","ERR_APPROVAL_STALE")
+    const editingRun=(action==="pause"||action==="amend")&&(task.state==="queued"||task.state==="running")
+    if(canDispatch&&(editingRun||action==="advance")){
+      const view=await planGate({space,id})
+      requireValid(view.stage!=="paused"&&view.stage!=="pausing","ERR_DISPATCH_HELD")
+      // Once an edit lease exists, the store checks it and the dispatch
+      // gate separately. The lease itself hides new dispatch actions.
+      if(action!=="amend"){
+        requireValid(view.dispatch?.action==="hold"&&view.dispatch.expected_revision===task.revision,"ERR_APPROVAL_STALE")
+        guard=view.dispatch.guard
+      }
+    }
     if(action==="correct"){
       requireValid(task.state==="failed"&&task.routing?.executor==="checked_patch"&&task.sources.length===2&&!task.paused)
       const selected=await pick(space,"patch",v)
@@ -841,11 +857,6 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       requireValid(valid(goal),"ERR_SCOPE_INVALID")
       if(!await confirm(v,"引用任务",task.goal,"仅在所选同项目会话中添加引用，保留原任务和原验收。","添加引用"))return null
     }else if(action==="amend"||action==="advance"||action==="renew"){
-      if(action==="advance"&&canDispatch){
-        const view=await planGate({space,id})
-        requireValid(view.dispatch?.action==="hold"&&view.dispatch.expected_revision===task.revision,"ERR_APPROVAL_STALE")
-        guard=view.dispatch.guard
-      }
       if(action==="renew")requireValid(task.state==="waiting_approval"&&!task.paused,"ERR_APPROVAL_STALE")
       if(action==="amend")requireValid(typeof goal==="string"&&!!goal.trim()&&[...goal].length<=500)
       requireValid(task.managed===1&&task.outcome==="pending","ERR_APPROVAL_STALE")

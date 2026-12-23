@@ -641,14 +641,23 @@ impl Store {
         }
         let (mut d, execution, _) = current(&tx, owner, &c.space, &c.id)?;
         let attempt = number(&row, "attempt")?;
-        let hold: Option<String> = tx
+        let (hold, dispatch_held): (Option<String>, bool) = tx
             .query_row(
-                "SELECT json_extract(grant_json,'$.hold') FROM tasks
+                "SELECT json_extract(grant_json,'$.hold'), g.held IS 1 FROM tasks
+            LEFT JOIN dispatch_gates g USING(owner_id,space_id,task_id)
             WHERE owner_id=? AND space_id=? AND task_id=?",
                 key,
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(db_error)?;
+        // A valid edit lease cannot supersede a closed dispatch gate. Check
+        // before invalidating the previous approval or reserving a new attempt.
+        if c.action == "amend"
+            && !matches!(row["state"].as_str(), Some("completed" | "failed"))
+            && dispatch_held
+        {
+            return Err(dispatch::HELD);
+        }
         if (hold != c.hold && c.action != "recover") || c.action != "amend" && c.goal.is_some() {
             return Err(STALE);
         }
@@ -664,6 +673,11 @@ impl Store {
         let retiring = row["state"] == "running" && matches!(c.action.as_str(), "stop" | "amend");
         match c.action.as_str() {
             "pause" if hold.is_none() => {
+                // The desktop inspected an active run before requesting an
+                // edit lease. Recheck it under the same write transaction.
+                if let Some(guard) = c.gate_guard.as_deref() {
+                    dispatch::check_start(&tx, owner, &c.space, &c.id, &execution, Some(guard))?;
+                }
                 let generation = sessions::head(&tx, owner, &d.space, &d.session)?.0;
                 one(tx.execute("UPDATE tasks SET grant_json=json_set(grant_json,'$.hold',?4,'$.hold_generation',?5),revision=revision+1
                     WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND state IN ('queued','running','completed','failed','blocked')",

@@ -47,11 +47,14 @@ function Running({plan,replace,settled,observe}:{plan:PlanRow;replace:(text:stri
     setHolding(true)
     try{
       if(state.controlled){
-        if(!state.dispatch||state.dispatch.action!==(paused?"hold":"release")||!await api.dispatch(state.dispatch.token))
+        if(!state.dispatch||state.dispatch.action!==(paused?"hold":"release"))
           throw Error("暂停状态未更改。")
+        const confirmed=await api.dispatch(state.dispatch.token)
         const next=await api.loopStatus({space,id})
         if(next)set(next)
+        return confirmed
       }else if(!await api.holdLoop({id,space},paused))throw Error("暂时无法切换暂停状态，请核对当前进度。")
+      return true
     }finally{setHolding(false)}
   }
   const finished=useRef(settled)
@@ -80,7 +83,7 @@ function Running({plan,replace,settled,observe}:{plan:PlanRow;replace:(text:stri
       pause={async paused=>{
         // Cancelling an edit may restore the legacy edit lease. It cannot
         // release a persistent dispatch hold on unmount or navigation.
-        if(paused||!state.controlled)await hold(paused)
+        if((paused||!state.controlled)&&!await hold(paused))return false
         setEditing(paused)
       }} apply={replace}/>
     {editing&&<p className="ct-note">提交修改会停止旧计划。新目标需要在 ChatGPT 任务页重新规划和授权，已发送的请求仍可能消耗额度。{state.controlled&&"取消编辑后仍保持暂停，可手动继续。"}</p>}

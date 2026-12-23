@@ -211,6 +211,10 @@ async function session(scenario,test){
         app.trace.prompts.push(d)
         const response=app.allow===d.buttons[1]?1:0
         app.allow=null
+        if(app.defer===d.buttons[1]){
+          app.defer=null
+          await new Promise(resolve=>{app.answer=()=>{app.answer=null;resolve()}})
+        }
         return {response}
       }
       win.focus()
@@ -557,6 +561,22 @@ try{
     assert.equal(authorized.controlled,true)
     assert.deepEqual(Object.keys(authorized.dispatch).sort(),["action","token"])
     assert.equal(await page.evaluate(r=>window.harness.projects.holdLoop(r,true),ref),false)
+    // Cancellation must not replace the open panel, even for one poll tick.
+    await click("执行记录")
+    const panel=await page.locator(".project-plan .turn-execution").elementHandle()
+    const beforeCancel=(await trace()).prompts.length
+    await click("暂停执行")
+    await until(async()=>(await trace()).prompts.length===beforeCancel+1,"declined hold")
+    await page.getByRole("button",{name:"暂停执行",exact:true}).waitFor()
+    assert(await panel.evaluate(el=>el.isConnected&&!!el.querySelector(".exec-log")))
+    assert.equal((await progress(page,ref)).dispatch.action,"hold")
+    await page.locator(".project-plan .goal-message").hover()
+    await click("编辑消息")
+    await until(async()=>(await trace()).prompts.length===beforeCancel+2,"declined edit hold")
+    await page.getByRole("button",{name:"编辑消息",exact:true,disabled:false}).waitFor()
+    assert.equal(await page.locator(".goal-editor").count(),0)
+    assert(await panel.evaluate(el=>el.isConnected&&!el.parentElement.querySelector('[role="alert"]')))
+    await panel.dispose()
     await allow("暂停执行")
     await click("暂停执行")
     await page.locator(".project-loop-current").filter({hasText:"暂停中"}).waitFor()
@@ -570,8 +590,31 @@ try{
     await click("继续执行")
     await until(async()=>(await trace()).feedback.length===2,"original decision resumed once")
     await row.getByText("等待模型回执",{exact:true}).waitFor()
+    // Let the original plan settle step 2 and reserve step 3 while the
+    // native confirmation is outstanding. This emits real progress frames.
+    await row.click()
+    const evidence=page.locator(".ac-detail")
+    await evidence.getByText("2 / 6",{exact:true}).waitFor()
+    await page.locator(".ac-context").getByText(/实时更新/).waitFor()
+    const button=await evidence.locator(".dispatch-action").elementHandle()
+    await allow("暂停执行")
+    await app.evaluate(({app})=>{app.defer="暂停执行"})
+    await click("暂停执行")
+    await until(()=>app.evaluate(({app})=>!!app.answer),"pending console hold")
+    await app.evaluate(({app})=>{app.scenario.holdAt=3})
+    await evidence.getByText("3 / 6",{exact:true}).waitFor()
+    assert(await button.evaluate(el=>el.isConnected&&el.disabled&&el.textContent.includes("核对中")))
+    await button.dispose()
+    await app.evaluate(({app})=>app.answer())
+    await row.getByText("暂停中",{exact:true}).waitFor()
+    await app.evaluate(({app})=>{app.scenario.holdAt=4})
+    await row.getByText("已暂停",{exact:true}).waitFor()
+    assert.equal((await trace()).feedback.length,3)
     await click("返回执行")
-    assert.deepEqual((await progress(page,ref)).facts.map(f=>f.action),["inspect"])
+    assert.deepEqual((await progress(page,ref)).facts.map(f=>f.action),["inspect","measure"])
+    await allow("继续执行")
+    await click("继续执行")
+    await until(async()=>(await trace()).feedback.length===4,"resume after progress")
     await app.evaluate(({app})=>{app.scenario.holdAt=0})
     await page.locator(".project-detail .project-outcome.pending").waitFor()
     assert.equal((await trace()).feedback.length,6)

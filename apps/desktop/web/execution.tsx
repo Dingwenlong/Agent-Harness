@@ -121,7 +121,7 @@ export function TaskExecution({task,session,turn,history=false,pinned=false,onSt
   const steps=view.steps.map(s=>({...s,note:s.state==="running"&&!active?status:
     s.state==="queued"&&view.stage==="approval"?"待授权":undefined}))
   return <ExecutionPanel steps={view.dynamic?steps.filter(s=>!s.model):steps} detail={!turn} finished={finished}
-    controls={view.dispatch&&<DispatchButton confirming={confirming} key={view.dispatch.token} action={view.dispatch} recheck={()=>refresh(n=>n+1)}/>}
+    controls={view.dispatch&&<DispatchButton confirming={confirming} key={view.dispatch.action} action={view.dispatch} recheck={()=>refresh(n=>n+1)}/>}
     status={label} active={active} dynamic={view.dynamic}
     expanded={expanded} toggle={()=>{
       if(!expanded)update(previous=>previous&&{...previous,records:false})

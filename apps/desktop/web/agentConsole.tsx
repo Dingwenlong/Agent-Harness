@@ -52,7 +52,7 @@ function Inspection({row,detail,back,open,loading,recheck,confirming}:{
     <div className="ac-note" data-group={row.group}>
       <b>{label(row)}</b>
       <p>{status(row)}</p>
-      {detail?.dispatch&&<DispatchButton key={detail.dispatch.token} action={detail.dispatch} disabled={loading} confirming={confirming} recheck={recheck}/>}
+      {detail?.dispatch&&<DispatchButton key={detail.dispatch.action} action={detail.dispatch} disabled={loading} confirming={confirming} recheck={recheck}/>}
     </div>
     {detail&&usage?<React.Fragment>
       <h3>执行过程</h3>

@@ -20,7 +20,7 @@ import {useAppearance} from "./appearancePanel"
 import {PlanEvidence,ProjectPlanView} from "./projectPlanView"
 import {AgentConsole} from "./agentConsole"
 import {ProposedExecution,TaskExecution} from "./execution"
-import {quoteBlock,type ExecutionPreview,type Excerpt,type FileOffer,type ImportedFiles} from "../conversation"
+import {quoteBlock,type Execution,type ExecutionPreview,type Excerpt,type FileOffer,type ImportedFiles} from "../conversation"
 import {useConversationSelection} from "./conversationSelection"
 import {History,SessionRail,TaskResultCard,useProjectSessions} from "./projectSessions"
 import {Attempts,TaskActions,TaskGoal} from "./taskLifecycle"
@@ -55,13 +55,17 @@ function knowledgeGoal(text:string) {
     /(?:提炼|提取|抽取|梳理|整理|拆分|拆成|归纳|总结|生成|沉淀).{0,40}知识(?:点|原子|卡片)?(?!库)|(?:加入|添加|导入|存入|收录|放入|放到|保存|写入|沉淀|归入|存到).{0,15}知识(?:库|笔记)|知识(?:点|原子)?(?:提炼|提取|入库)/.test(goal)
 }
 
+function dispatchPaused(task:TaskRow,stage?:Execution["stage"]){
+  return (task.state==="queued"||task.state==="running")&&(stage==="paused"||stage==="pausing")
+}
+
 function Delivery({task,project,back,review,save,revise,source,changed,run,resume,open,reuse,learn}:{
   learn:(tab:LearningScope["tab"])=>void
   changed:(task:TaskDetail)=>Promise<void>;run:(fn:()=>Promise<void>)=>Promise<void>;resume:()=>void;open:(task:TaskRow)=>void
   source?:number;reuse:(target:ReuseTarget)=>Promise<void>
   task:TaskDetail;project:string;back:()=>void;review:(accept:boolean)=>void;save:()=>void;revise:(text:string,separate?:boolean)=>Promise<void>
 }){
-  const [stage,setStage]=useState<import("../conversation").Execution["stage"]>()
+  const [stage,setStage]=useState<Execution["stage"]>()
   const selected=useRef<HTMLDetailsElement>(null)
   const markdownable=task.mode==="work"&&(!task.filename||/\.md$/i.test(task.filename))
   const version=[task.space,task.id,task.revision,task.hash].join("/")
@@ -86,7 +90,8 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
         <button className="ct-minor" onClick={back}><ArrowLeft size={16}/>返回任务记录</button>
         <button type="button" className="ct-minor" aria-expanded={proofOpen} onClick={()=>setProofOpen(v=>!v)}><PanelRight size={15}/>{proofOpen?"收起核对依据":"核对依据"}</button>
       </div>
-      <TaskGoal heading key={task.id} task={task} fallback={revise} changed={changed} disabled={!!task.parent||!!task.planTask&&task.state!=="completed"}/>
+      <TaskGoal heading key={task.id} task={task} fallback={revise} changed={changed}
+        disabled={!!task.parent||!!task.planTask&&task.state!=="completed"||dispatchPaused(task,stage)}/>
       <div className="row project-detail-meta">
         <span className="ct-cut" title={project}><Folder size={14}/>{project}</span>
         <span>{localLabels[task.action]}{task.related?" · 关联任务":""}</span>
@@ -229,6 +234,12 @@ export function ProjectDesk({studio}:Props){
   const draft=thread.space&&thread.space!==id?fresh():thread.draft
   const last=thread.space===id?thread.turns.at(-1):undefined
   const lastTask=last?.task?tasks.find(t=>t.space===id&&t.id===last.task):undefined
+  const lastKey=lastTask&&last?draftKey+lastTask.id+":"+last.version:undefined
+  const [progress,setProgress]=useState<{key:string;stage?:Execution["stage"]}>()
+  const onLastStage=React.useCallback((stage?:Execution["stage"])=>{
+    if(lastKey)setProgress({key:lastKey,stage})
+  },[lastKey])
+  const lastStage=progress?.key===lastKey?progress?.stage:undefined
   // A follow-up without a task may still have an earlier bound run in flight.
   // Keep the original message identity visible instead of attributing it to the reply.
   const pinned=React.useMemo(()=>{
@@ -981,7 +992,8 @@ export function ProjectDesk({studio}:Props){
                 <History session={thread.id} turns={thread.turns} tasks={tasks.filter(t=>t.space===id)} more={!!thread.before} older={()=>void run(sessions.older)}
                   detail={key=>void run(async()=>delivered(await api.detail({space:id,id:key})))}/>
                 <div data-position={last?.position} className="chat-current-turn">
-                  {lastTask?<TaskGoal key={draftKey+lastTask.id} task={lastTask} disabled={!!last?.linked||busy||draft.invalidated}
+                  {lastTask?<TaskGoal key={draftKey+lastTask.id} task={lastTask}
+                    disabled={!!last?.linked||busy||draft.invalidated||dispatchPaused(lastTask,lastStage)}
                     changed={taskChanged} fallback={(text,separate)=>send(text,true,separate)}/>:
                     <GoalBubble key={draftKey} text={draft.sent} busy={busy} apply={last?.task||last?.restricted||draft.invalidated?undefined:text=>send(text,true)}/>}
                   <div className="chat-reply">
@@ -1012,7 +1024,7 @@ export function ProjectDesk({studio}:Props){
                 <ProposedExecution plan={proposal}/>:pinned?
                 <TaskExecution pinned key={draftKey+pinned.task.id+":"+pinned.turn.version} task={pinned.task} session={thread.id} turn={pinned.turn}/>:
                 lastTask&&last&&!last.restricted&&
-                <TaskExecution key={draftKey+lastTask.id+":"+last.version} task={lastTask} session={thread.id} turn={last}/>}
+                <TaskExecution key={lastKey} onStage={onLastStage} task={lastTask} session={thread.id} turn={last}/>}
               <div className="turn-dock">{selection.quotes}{composer}</div>
               {selection.menu}
             </section>)}

@@ -69,6 +69,50 @@ fn hold_is_durable_separate_from_edits_and_idempotent() {
 }
 
 #[test]
+fn held_run_rejects_edit_before_lock_or_rework_without_mutating_the_attempt() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let (d, queued) = enqueue(&mut db, 1);
+    let hold = command(&db, &d.space, &d.id, 1);
+    let mut edit = control(&queued, "pause", 10);
+    edit.gate_guard = Some(hold.guard.clone());
+    db.dispatch(true, hold, false).unwrap();
+    assert_eq!(db.control(edit), Err(dispatch::HELD));
+    let original = db.detail(&d.space, &d.id).unwrap();
+    assert_eq!(original["paused"], 0);
+    assert_eq!(original["revision"], queued["revision"]);
+
+    // A pre-existing edit lease is independent of the dispatch switch.
+    let locked = db.control(control(&original, "pause", 11)).unwrap();
+    let amend = || {
+        let mut c = control(&locked, "amend", 12);
+        c.hold = Some(format!("{:032x}", 11));
+        c.goal = Some("修订清单；再次核对".into());
+        c
+    };
+    assert_eq!(db.control(amend()), Err(dispatch::HELD));
+    assert!(db.receipt(amend()).unwrap().is_null());
+    assert_eq!(db.detail(&d.space, &d.id).unwrap(), locked);
+
+    let mut cancel = control(&locked, "resume", 13);
+    cancel.hold = Some(format!("{:032x}", 11));
+    let queued = db.control(cancel).unwrap();
+    assert_eq!(
+        db.dispatch_inspect(&d.space, &d.id).unwrap()["stage"],
+        "paused"
+    );
+    db.dispatch(false, command(&db, &d.space, &d.id, 2), false)
+        .unwrap();
+    let mut edit = control(&queued, "pause", 14);
+    edit.gate_guard = Some(command(&db, &d.space, &d.id, 3).guard);
+    let locked = db.control(edit).unwrap();
+    let mut amend = control(&locked, "amend", 15);
+    amend.hold = Some(format!("{:032x}", 14));
+    amend.goal = Some("修订清单；再次核对".into());
+    assert_eq!(db.control(amend).unwrap()["attempt"], 2);
+}
+
+#[test]
 fn v7_migration_rolls_back_and_fences_an_already_open_writer() {
     let path = Temp::new();
     let mut old = seven(&path);
@@ -248,18 +292,41 @@ fn a_claimed_last_unit_settles_once_on_hold_without_a_release() {
         std::thread::sleep(std::time::Duration::from_millis(10))
     }
     assert_eq!(BARRIER.load(SeqCst), 1);
-    db.dispatch(true, command(&db, &d.space, &d.id, 1), false)
-        .unwrap();
+    let hold = command(&db, &d.space, &d.id, 1);
+    let running = db.detail(&d.space, &d.id).unwrap();
+    let mut edit = control(&running, "pause", 90);
+    edit.gate_guard = Some(hold.guard.clone());
+    db.dispatch(true, hold, false).unwrap();
     assert_eq!(
         db.dispatch_inspect(&d.space, &d.id).unwrap()["stage"],
         "pausing"
+    );
+    assert_eq!(db.control(edit), Err(dispatch::HELD));
+    let mut amend = control(&running, "amend", 91);
+    amend.goal = Some("正在执行时修改清单".into());
+    assert_eq!(db.control(amend), Err(dispatch::HELD));
+    assert_eq!(
+        db.detail(&d.space, &d.id).unwrap()["revision"],
+        running["revision"]
     );
     BARRIER.store(2, SeqCst);
     db.workers.join().unwrap();
     let done = db.dispatch_inspect(&d.space, &d.id).unwrap();
     assert_eq!(done["stage"], "acceptance");
     assert!(done["dispatch"].is_null());
-    assert_eq!(db.detail(&d.space, &d.id).unwrap()["spent"], 1);
+    let completed = db.detail(&d.space, &d.id).unwrap();
+    assert_eq!(completed["spent"], 1);
+    // A finished attempt can be revised. The new attempt stays closed.
+    let edit = db.control(control(&completed, "pause", 101)).unwrap();
+    let mut amend = control(&edit, "amend", 102);
+    amend.hold = Some(format!("{:032x}", 101));
+    amend.goal = Some("重新整理；补充清单".into());
+    let revised = db.control(amend).unwrap();
+    assert_eq!(revised["attempt"], 2);
+    assert_eq!(
+        db.control(control(&revised, "advance", 103)),
+        Err(dispatch::HELD)
+    );
 }
 
 #[test]

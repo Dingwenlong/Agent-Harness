@@ -91,7 +91,7 @@ export function inferGoal(text:string,files:string[]=[],model:Route="auto"):Inte
 
 type EditProps={
   text:string; busy?:boolean;heading?:boolean
-  pause?:(paused:boolean)=>Promise<void>
+  pause?:(paused:boolean)=>Promise<void|boolean>
   separate?:(next:string)=>Promise<void>
   apply?:(next:string)=>Promise<void>|void
 }
@@ -119,7 +119,9 @@ export function GoalBubble({text,busy,pause,apply,separate,heading}:EditProps){
   const begin=()=>perform(async()=>{
     if(pause){
       held.current=pause
-      try{await pause(true)}catch(e){held.current=undefined;throw e}
+      try{
+        if(await pause(true)===false){held.current=undefined;return}
+      }catch(e){held.current=undefined;throw e}
     }
     change(text)
   })

@@ -2,6 +2,7 @@
 // Optionally seed with an older package to exercise the on-disk upgrade.
 import assert from "node:assert/strict"
 import {spawn} from "node:child_process"
+import {randomUUID} from "node:crypto"
 import {once} from "node:events"
 import {mkdtemp,readFile,rm,stat} from "node:fs/promises"
 import {createRequire} from "node:module"
@@ -12,10 +13,13 @@ import {DatabaseSync,backup} from "node:sqlite"
 import {_electron} from "playwright-core"
 import {build} from "esbuild"
 
+async function load(entry){
+  const result=await build({entryPoints:["electron/"+entry+".ts"],bundle:true,write:false,format:"esm",platform:"node"})
+  return import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].contents).toString("base64"))
+}
+const {dispatchController}=await load("dispatch")
+const gate={action:"hold",run_id:"1".repeat(64),expected_revision:1,expected_gate_revision:1,guard:"2".repeat(64)}
 async function boundary(){
-  const result=await build({entryPoints:["electron/dispatch.ts"],bundle:true,write:false,format:"esm",platform:"node"})
-  const {dispatchController}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].contents).toString("base64"))
-  const gate={action:"hold",run_id:"1".repeat(64),expected_revision:1,expected_gate_revision:1,guard:"2".repeat(64)}
   const commands=[]
   let accept=false,live=true,enabled=true
   const controller=dispatchController(async cmd=>{
@@ -46,6 +50,60 @@ async function boundary(){
   assert.equal(issue(),undefined)
 }
 await boundary()
+
+// Feed the real frame router, subscription and console reader while the
+// confirmation callback is pending. Only a scope change cancels the intent.
+async function duringPrompt(change){
+  const {consoleReader}=await load("agentConsole")
+  const {subscriptions}=await load("daemonFrames")
+  const routes=subscriptions(),subscription=randomUUID(),stream="f".repeat(32),epoch="1"
+  const space="a".repeat(32),row={id:"b".repeat(32),group:"active"}
+  const query={space,filter:{group:"all",mode:"all",query:""},cursor:null}
+  const notice=Promise.withResolvers()
+  const writes=[]
+  async function send(cmd,listener){
+    switch(cmd.op){
+      case "console.snapshot":return {at:Date.now(),snapshot:"3".repeat(64),offset:0,rows:[row],counts:{all:1},
+        watch:{anchor:randomUUID(),stream,epoch,head:"0",deadline:Date.now()+120000}}
+      case "console.subscribe":{
+        const ack={v:1,subscription,stream,epoch,after:"0"}
+        routes.install(ack,listener)
+        return ack
+      }
+      case "console.unsubscribe":routes.remove(cmd.subscription);return true
+      case "console.detail":return {dispatch:gate,steps:[],evidence:[],usage:{}}
+      case "console.changes":return {head:"1",snapshot:"4".repeat(64),at:Date.now(),rows:[{...row,done:1}]}
+      case "dispatch.inspect":return {title:"整理清单",dispatch:gate}
+      case "dispatch.hold":writes.push(cmd);return {decided:2,gate_revision:2,held:true}
+      default:assert.fail(cmd.op)
+    }
+  }
+  const prompt=Promise.withResolvers(),answer=Promise.withResolvers()
+  const control=dispatchController(send,()=>true,()=>{prompt.resolve();return answer.promise})
+  const reader=consoleReader(send,()=>assert.fail(),()=>true,(snapshot,reset)=>notice.resolve({snapshot,reset}),control.issue)
+  const detail=page=>reader.detail({snapshot:page.snapshot,ref:page.rows[0].ref})
+  try{
+    const {ok:first}=await reader.snapshot(query)
+    assert(await reader.watch(first.snapshot))
+    const token=(await detail(first)).ok.dispatch.token
+    const action=control.act(token)
+    await prompt.promise
+    const frame={lane:"events",id:subscription,payload:{v:1,stream,epoch,kind:"changed",class:"progress",seq:"1"}}
+    routes.route(frame,Buffer.byteLength(JSON.stringify(frame)))
+    assert.deepEqual(await notice.promise,{snapshot:first.snapshot,reset:false})
+    const {ok:next}=await reader.snapshot({...query,cursor:first.current})
+    assert.notEqual(next.snapshot,first.snapshot)
+    assert.equal(next.rows[0].done,1)
+    assert.notEqual((await detail(next)).ok.dispatch.token,token)
+    if(change==="close")reader.close()
+    if(change==="switch")await reader.snapshot({...query,space:"c".repeat(32)})
+    answer.resolve(true)
+    if(change)await assert.rejects(action,/ERR_APPROVAL_STALE/)
+    else assert(await action)
+    assert.equal(writes.length,change?0:1)
+  }finally{reader.close()}
+}
+for(const change of [null,"close","switch"])await duringPrompt(change)
 const [, ,target,previous]=process.argv
 const packed=target==="-"?undefined:target
 const profile=await mkdtemp(join(tmpdir(),"centaurus-dispatch-"))
@@ -104,6 +162,10 @@ async function windowTest(exe,run){
           await win.webContents.executeJavaScript("window.dispatchEvent(new Event('focus'))")
           await new Promise(resolve=>setTimeout(resolve,80))
         }
+        if(app.defer===opts.buttons[1]){
+          app.defer=null
+          await new Promise(resolve=>{app.answer=resolve;app.notify()})
+        }
         return {response}
       }
       return app.getPath("userData")
@@ -153,16 +215,46 @@ try{
   })
   if(previous)await request(previous,file,owner,false,true)
   assert.equal((await stat(file,{bigint:true})).ino,identity)
-  await windowTest(packed,async({page,allow,click})=>{
+  await windowTest(packed,async({app,page,allow,click})=>{
     await click("Agent 控制台")
     await page.locator(".ac-row").filter({hasText:"已暂停"}).click()
     await click("打开原任务")
     const detail=page.locator(".project-detail")
     await detail.getByText("已暂停",{exact:true}).waitFor()
     assert.equal(await detail.getByText("启动任务").count(),0)
+    assert.equal(await detail.getByLabel("编辑消息").count(),0)
+    for(const action of ["pause","amend"]){
+      const error=await page.evaluate(async input=>{
+        try{await window.harness.projects.control(input);return null}catch(e){return e.message}
+      },{space:original.space,id,revision:before.row.revision,action,...action==="amend"?{goal:"修改清单"}:{}})
+      assert.match(error,/任务已暂停/)
+    }
+    assert.deepEqual(inspect(),{version:8,receipts:1,row:before.row})
+    assert.deepEqual(await app.evaluate(({app})=>app.questions),[])
+    await click("继续对话")
+    await page.locator(".project-loop-current").filter({hasText:"已暂停"}).waitFor()
+    await page.locator(".chat-current-turn .goal-pen").waitFor({state:"detached"})
+    await click("Agent 控制台")
+    await page.locator(".ac-row").filter({hasText:"已暂停"}).click()
+    await click("打开原任务")
+    await detail.getByText("已暂停",{exact:true}).waitFor()
     await allow("继续执行")
+    await app.evaluate(({app})=>{
+      app.defer="继续执行"
+      app.waitForPrompt=new Promise(resolve=>{app.notify=resolve})
+    })
+    const button=await detail.locator(".dispatch-action").elementHandle()
     await click("继续执行")
+    await app.evaluate(({app})=>app.waitForPrompt)
+    // Expanding the records releases the original execution observation and
+    // issues a new one. The outstanding native confirmation stays attached.
+    await click("执行记录")
+    await detail.locator(".exec-log").getByText("第 1 次执行",{exact:true}).waitFor()
+    assert(await button.evaluate(el=>el.isConnected&&el.disabled&&el.textContent.includes("核对中")))
+    await button.dispose()
+    await app.evaluate(({app})=>app.answer())
     await detail.getByText("启动任务").waitFor()
+    await detail.getByLabel("编辑消息").waitFor({state:"attached"})
     assert.deepEqual(inspect(),{version:8,receipts:2,row:before.row})
     await allow("确认执行")
     await click("启动任务")
