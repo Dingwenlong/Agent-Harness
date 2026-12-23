@@ -1,6 +1,6 @@
 # Centaurus
 
-**V0.2.1 至 V0.2.3 设计冻结**　[冻结记录](docs/regression/design-freeze.md) · 　[实施总纲](docs/regression/integration.md) · [独立 Runtime](docs/v0.2.3/README.md) · [驾驶舱与 Bot](docs/v0.2.1/README.md) · [三语设计](docs/v0.2.2/README.md) · [交互原型与截图](docs/ui/v0.2.2/README.md) · [产品能力继承与回归矩阵](docs/regression/README.md) · [版本演进规范](docs/regression/evolution.md)
+**V0.2.1 至 V0.2.3 设计冻结**　[实施顺序](docs/regression/integration.md) · [V0.2.1 核心与三语](docs/v0.2.1/README.md) → [V0.2.2 驾驶舱与 Bot](docs/v0.2.2/README.md) → [V0.2.3 多端接入](docs/v0.2.3/README.md) · [506 项回归矩阵](docs/regression/README.md)
 
 本分支沿用 V0.1 Beta 源码，仅更新设计与核验资料。矩阵对照的 Alpha.5 实现未随本分支公开，见[实现依据索引](docs/regression/implementation-sources.md)。
 
@@ -168,7 +168,7 @@ python -B docs/v2/phase-1/check_provider_auth.py
 
 ## 文档导航
 
-跨版本开发及验收请先查[三版设计基线](docs/regression/design-freeze.md)、[跨版本实施总纲](docs/regression/integration.md)、[产品能力继承与回归矩阵](docs/regression/README.md)和[版本演进规范](docs/regression/evolution.md)。执行 `python docs/regression/check.py` 自动核对八张表的 506 项场景，含 [V0.2.3 与联合验收 30 项](docs/regression/v0.2.3.md)。矩阵检查只核对设计与证据索引，运行验收另行取证。 [离线筛选表](docs/regression/index.html) · [核验记录](docs/regression/verification.md)
+跨版本开发及验收请先查[三版设计基线](docs/regression/design-freeze.md)、[跨版本实施总纲](docs/regression/integration.md)、[产品能力继承与回归矩阵](docs/regression/README.md)和[版本演进规范](docs/regression/evolution.md)。执行 `python docs/regression/check.py` 自动核对八张表的 506 项场景，按 [V0.2.1 核心](docs/regression/v0.2.1.md)、[V0.2.2 驾驶舱与 Bot](docs/regression/v0.2.2.md)、[V0.2.3 多端与联合验收](docs/regression/v0.2.3.md)依次开发，三语贯穿各版。矩阵检查只核对设计与证据索引，运行验收另行取证。 [离线筛选表](docs/regression/index.html) · [核验记录](docs/regression/verification.md)
 
 [V0.1 Beta 现行总稿](docs/v0.1/architecture-v0.1.md)与[架构决策](docs/v0.1/architecture-decisions.md)规定任务和模型边界。工程执行仍遵循 [v2.8 封存决议](docs/v2/phase-2/BASELINE.md)。核对已实现能力请看[当前架构](docs/v0.1/architecture-current.md)与[实施矩阵](docs/v0.1/implementation-matrix.md#当前运行时)。[交互规格](docs/ui/v0.1/workspace-spec.md)和[历史版本](docs/archive/README.md)单独维护。
 
@@ -180,9 +180,9 @@ python -B docs/v2/phase-1/check_provider_auth.py
 | 接口与存储 | [Phase 1 契约](docs/v2/phase-1/README.md) · [Port 与 DTO](docs/v2/phase-1/ports.md) · [Rust 签名](docs/v2/phase-1/contracts.rs) · [事务契约](docs/v2/phase-1/storage.md) · [SQLite DDL](docs/v2/phase-1/schema.sql) |
 | 工程隔离 | [v2.8 蓝图](docs/archive/v2/architecture-v2.8.md) · [执行契约](docs/v2/phase-2/project-execution.md) · [安全评审](docs/v2/phase-2/security-review.md) · [验收 E01–E33](docs/v2/phase-2/acceptance.md) · [封存决议](docs/v2/phase-2/BASELINE.md) |
 | 下一版设计 | [V0.2 范围与实施计划](docs/v0.2/README.md) · [控制台和扩展架构](docs/v0.2/architecture-v0.2.md) |
-| V0.2.1 驾驶舱与 Bot 设计 | [实施计划](docs/v0.2.1/README.md) · [AD34–AD37](docs/v0.2.1/architecture-v0.2.1.md) · [驾驶舱契约](docs/v0.2.1/task-center-contract.md) · [离线交互与截图](docs/ui/v0.2.1/README.md) · [验收场景](docs/v0.2.1/acceptance.md) |
-| V0.2.2 软件语言设计 | [版本范围](docs/v0.2.2/README.md) · [语言契约](docs/v0.2.2/language-contract.md) · [三语交互与截图](docs/ui/v0.2.2/README.md) · [验收清单](docs/v0.2.2/acceptance.md) |
-| V0.2.3 独立 Runtime 与多客户端设计 | [版本范围](docs/v0.2.3/README.md) · [AD38–AD42](docs/v0.2.3/architecture-v0.2.3.md) · [Rust Runtime](docs/v0.2.3/runtime-contract.md) · [浏览器、VS Code、MCP 与 SDK](docs/v0.2.3/client-contract.md) · [多端交互原型](docs/ui/v0.2.3/README.md) · [验收清单](docs/v0.2.3/acceptance.md) |
+| V0.2.1 独立 Runtime、内部 SDK 与三语 | [范围与架构](docs/v0.2.1/architecture-v0.2.1.md) · [Runtime 契约](docs/v0.2.1/runtime-contract.md) · [语言契约](docs/v0.2.1/language-contract.md) · [三语原型](docs/ui/v0.2.1/README.md) · [验收清单](docs/v0.2.1/acceptance.md) |
+| V0.2.2 驾驶舱与 Bot | [实施计划](docs/v0.2.2/README.md) · [AD34–AD37](docs/v0.2.2/architecture-v0.2.2.md) · [驾驶舱契约](docs/v0.2.2/task-center-contract.md) · [交互原型](docs/ui/v0.2.2/README.md) · [验收场景](docs/v0.2.2/acceptance.md) |
+| V0.2.3 Web、VS Code、MCP 与外部 SDK | [版本范围](docs/v0.2.3/README.md) · [多端架构](docs/v0.2.3/architecture-v0.2.3.md) · [客户端契约](docs/v0.2.3/client-contract.md) · [多端原型](docs/ui/v0.2.3/README.md) · [联合验收](docs/v0.2.3/acceptance.md) |
 | 界面设计 | [分页设计说明](docs/ui/v0.1/README.md) · [离线交互目录](docs/ui/v0.1/index.html) · [个人空间](docs/ui/v0.1/pages/personal-space.md) · [图标与初稿](docs/ui/README.md) |
 
 <details>

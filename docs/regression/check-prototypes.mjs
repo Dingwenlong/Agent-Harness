@@ -28,7 +28,7 @@ async function example(version, view) {
 }
 
 async function members() {
-  const { page, open, run } = await example("v0.2.1", "role")
+  const { page, open, run } = await example("v0.2.2", "role")
   await run("binding", "bindingConfirm", "member", "memberConfirm", "binding", "bindingConfirm")
   assert.match(await page.innerText("#content"), /成员已暂停/)
   await run("member", "memberConfirm")
@@ -53,7 +53,7 @@ async function members() {
 }
 
 async function language() {
-  const { page } = await example("v0.2.2", "settings")
+  const { page } = await example("v0.2.1", "settings")
   assert.equal(await page.inputValue("#language"), "zh-CN")
   await page.selectOption("#language", "en")
   await page.click("#checks summary")
@@ -121,8 +121,15 @@ async function exportView() {
     const { page } = await example()
     await page.goto(pathToFileURL(file).href)
     assert.equal(await page.locator("tbody tr").count(), 506)
+    for (const [name, id, count] of [["V0.2.1", "R1-03", 21], ["V0.2.2", "BOT-28", 74]]) {
+      await page.getByRole("button", { name, exact: true }).click()
+      assert.equal(await page.innerText("#count"), count + " / 506 项")
+      await page.fill("#query", id)
+      assert.equal(await page.innerText("#count"), "1 / 506 项")
+      await page.click("#reset")
+    }
     await page.getByRole("button", { name: "V0.2.3", exact: true }).click()
-    assert.equal(await page.innerText("#count"), "30 / 506 项")
+    assert.equal(await page.innerText("#count"), "21 / 506 项")
     await page.fill("#query", "INT-")
     assert.equal(await page.innerText("#count"), "8 / 506 项")
     await page.fill("#query", "INT-08")
@@ -139,7 +146,7 @@ async function exportView() {
 }
 
 try {
-  for (const test of [members, language, connections, exportView]) {
+  for (const test of [language, members, connections, exportView]) {
     await test()
     assert.deepEqual(errors, [])
     console.log(test.name + " OK")

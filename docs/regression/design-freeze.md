@@ -2,30 +2,32 @@
 
 [实施顺序](integration.md) · [回归矩阵](README.md) · [验证记录](verification.md) · [变更规则](evolution.md)
 
-**状态**　2026-12-23 设计已冻结。基于 [Alpha.6 开发对照](implementation-sources.md) 和公开整合稿 `0d18ce5`，保留原版本号。设计与测试索引已核对，运行能力按批次另行验收。
+**状态**　2026-12-23 设计已冻结。基于 [Alpha.6 开发对照](implementation-sources.md) 和公开整合稿 `0d18ce5`，按 V0.2.1 → V0.2.2 → V0.2.3 顺序调整功能归属。设计与测试索引已核对，运行能力按批次另行验收。
 
 ## 冻结范围
 
 | 版本 | 设计依据 | 走查入口 | 验收范围 |
 |---|---|---|---|
-| V0.2.1 | [AD34–37](../v0.2.1/architecture-v0.2.1.md) 与[交接规则](../v0.2.1/designer-learning.md) | [职责与暂停](../ui/v0.2.1/index.html#role) · [交接](../ui/v0.2.1/index.html#handoff) · [例行](../ui/v0.2.1/index.html#routines) | [TC 16 项、BOT 48 项](../v0.2.1/acceptance.md)及[启航 10 项](v0.2.1.md) |
-| V0.2.2 | [软件语言与可信确认](../v0.2.2/language-contract.md) | [设置页的离线检查](../ui/v0.2.2/index.html#settings) | [LANG 12 项](../v0.2.2/acceptance.md) |
-| V0.2.3 | [AD38–42](../v0.2.3/architecture-v0.2.3.md) 与[客户端契约](../v0.2.3/client-contract.md) | [后台](../ui/v0.2.3/index.html#background) · [找回请求](../ui/v0.2.3/index.html#recovery) · [外部委派](../ui/v0.2.3/index.html#delegation) | [R1–R5 共 22 项、INT 8 项](../v0.2.3/acceptance.md) |
+| V0.2.1 | [独立 Runtime 与内部 SDK](../v0.2.1/architecture-v0.2.1.md) · [语言与可信确认](../v0.2.1/language-contract.md) | [设置与三语](../ui/v0.2.1/index.html#settings) · [后台资格联验](../ui/v0.2.3/index.html#background) | [R1–R2 9 项、LANG 12 项](../v0.2.1/acceptance.md)，共 21 项 |
+| V0.2.2 | [AD34–37](../v0.2.2/architecture-v0.2.2.md) 与[交接规则](../v0.2.2/designer-learning.md) | [职责与暂停](../ui/v0.2.2/index.html#role) · [交接](../ui/v0.2.2/index.html#handoff) · [例行](../ui/v0.2.2/index.html#routines) | [TC 16 项、BOT 48 项](../v0.2.2/acceptance.md)及[启航 10 项](v0.2.2.md)，共 74 项 |
+| V0.2.3 | [客户端架构与外部 SDK](../v0.2.3/architecture-v0.2.3.md) · [接入契约](../v0.2.3/client-contract.md) | [找回请求](../ui/v0.2.3/index.html#recovery) · [外部委派](../ui/v0.2.3/index.html#delegation) | [R3–R5 13 项、INT 8 项](../v0.2.3/acceptance.md)，共 21 项 |
 
-冻结对象为产品行为、授权与恢复语义、跨版本依赖、交互状态和验收标准。沿用既有 506 个版本化场景键与状态。下表引用原编号，九项修订不另增回归条目。三版仍待运行验收，冻结不启用新服务、数据库迁移、后台权限、真实计费或对外接口。
+**旧编号迁移。** 旧 V0.2.3 的 R1、R2 和旧 V0.2.2 的 LANG 现在属于 V0.2.1。旧 V0.2.1 的 TC、BOT、LAUNCH 现在属于 V0.2.2。R3–R5 与 INT 仍属于 V0.2.3。历史记录可按场景编号和[迁移表](integration.md#版本归属)定位。三语在各版新增功能中继续验收。
+
+冻结对象为产品行为、授权与恢复语义、跨版本依赖、交互状态和验收标准。沿用既有 506 个场景的原编号与状态，按新版本归属检索。下表引用原编号，九项修订不另增回归条目。三版仍待运行验收，冻结不启用新服务、数据库迁移、后台权限、真实计费或对外接口。
 
 ## 九项修订与回归入口
 
 | 问题 | 约束与失败处理 | 复验编号 |
 |---|---|---|
-| P0-01 | [每次新认领复核执行资格](../v0.2.3/runtime-contract.md#实例与生命周期)。执行端退出或失权时，其他观察者不能让该任务继续。在途只结算 | TC-11、R1-03、INT-02 |
-| P1-01 | [按目标类型审批](../v0.2.3/runtime-contract.md#单次确认与并发决定)。待确认的[例行发生](../v0.2.1/routine-contract.md#授权与执行)不创建任务，不预占额度，按发生键核销一次 | TC-15、BOT-28、R2-02、INT-02 |
-| P1-02 | [成员与绑定分别暂停](../v0.2.1/architecture-v0.2.1.md#生命周期)。B2 共用试跑与回读。B3 可交接已有成员，例行与新成员草案分别等 B4、B5 核准 | BOT-06、BOT-13、BOT-20、BOT-21、BOT-25、BOT-37、INT-05 |
+| P0-01 | [每次新认领复核执行资格](../v0.2.1/runtime-contract.md#实例与生命周期)。执行端退出或失权时，其他观察者不能让该任务继续。在途只结算 | TC-11、R1-03、INT-02 |
+| P1-01 | [按目标类型审批](../v0.2.1/runtime-contract.md#单次确认与并发决定)。待确认的[例行发生](../v0.2.2/routine-contract.md#授权与执行)不创建任务，不预占额度，按发生键核销一次 | TC-15、BOT-28、R2-02、INT-02 |
+| P1-02 | [成员与绑定分别暂停](../v0.2.2/architecture-v0.2.2.md#生命周期)。B2 共用试跑与回读。B3 可交接已有成员，例行与新成员草案分别等 B4、B5 核准 | BOT-06、BOT-13、BOT-20、BOT-21、BOT-25、BOT-37、INT-05 |
 | P1-03 | [工具、咨询、委派](../v0.2.3/client-contract.md#mcp-server)统一稳定键与请求摘要。首次响应丢失可按原登记查单，未知效果禁止重派 | R5-03、R5-04、INT-03 |
-| P1-04 | [网页刷新](../v0.2.3/client-contract.md#浏览器版)后由受信端核对原登记，只查原申请。新连接重取快照，[旧游标](../v0.2.3/runtime-contract.md#事件流量与失败)和旧挑战不可复用 | R2-02、R2-03、R3-03、INT-01 |
-| P1-05 | [语言偏好](../v0.2.2/language-contract.md#多端同步与确认)按 Application 跨实例核对。可信确认冻结原文与资源，旧说明缺少风险字段时禁批 | LANG-07、LANG-09、LANG-11、LANG-12、R3-04、INT-07 |
+| P1-04 | [网页刷新](../v0.2.3/client-contract.md#浏览器版)后由受信端核对原登记，只查原申请。新连接重取快照，[旧游标](../v0.2.1/runtime-contract.md#事件流量与失败)和旧挑战不可复用 | R2-02、R2-03、R3-03、INT-01 |
+| P1-05 | [语言偏好](../v0.2.1/language-contract.md#多端同步与确认)按 Application 跨实例核对。可信确认冻结原文与资源，旧说明缺少风险字段时禁批 | LANG-07、LANG-09、LANG-11、LANG-12、R3-04、INT-07 |
 | P1-06 | [检查与导出](check.py)覆盖八张表。删除整组、原表与明细不一致、链接损坏或导出缺项均须被[回归测试](test_check.py)发现 | 全部 506 项 |
-| P2-01 | [单条、整键、整组缺译](../ui/v0.2.2/pages/settings.md#离线检查)分开处理，普通文案可回退，关键说明不全时仍可取消 | LANG-10、LANG-12、INT-07 |
+| P2-01 | [单条、整键、整组缺译](../ui/v0.2.1/pages/settings.md#离线检查)分开处理，普通文案可回退，关键说明不全时仍可取消 | LANG-10、LANG-12、INT-07 |
 | P2-02 | [只读与委派分权](../v0.2.3/acceptance.md#贯穿验收)。先验证委派被拒，再单独授权，根任务数由一变二。查单不再增加，撤权后拒查 | R5-05、INT-08 |
 
 ## 变更与放行

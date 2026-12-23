@@ -1,6 +1,8 @@
 # Centaurus V0.2.3 · 多端交互原型
 
-[打开离线原型](index.html) · [架构](../../v0.2.3/architecture-v0.2.3.md) · [Runtime 契约](../../v0.2.3/runtime-contract.md) · [客户端契约](../../v0.2.3/client-contract.md) · [验收清单](../../v0.2.3/acceptance.md)
+[打开离线原型](index.html) · [架构](../../v0.2.3/architecture-v0.2.3.md) · [V0.2.1 Runtime 契约](../../v0.2.1/runtime-contract.md) · [客户端契约](../../v0.2.3/client-contract.md) · [验收清单](../../v0.2.3/acceptance.md)
+
+V0.2.3 的 R3–R5 在既有核心上接入 Web、VS Code、MCP 和外部 SDK，INT 联验前两版行为。此原型复用 [V0.2.1 的 R1、R2 约束](../../v0.2.1/acceptance.md)，演示后台资格、Web 查单和 MCP 委派。VS Code 与第三方 SDK 接入按验收清单单独验证。另见[三语与审批示例](../v0.2.1/index.html#settings)和[驾驶舱与 Bot](../v0.2.2/index.html)。
 
 用浏览器直接打开 `index.html`。导航区选场景，中央查看三个端点的状态，下方核对本人可见的本机记录。所有输入、连接和决定均为合成样例。网页不连接服务、不读写用户资料或凭据、不调用模型、不产生授权或费用。
 

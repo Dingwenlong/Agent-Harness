@@ -29,7 +29,7 @@
 
 | 场景 | 能力与不可丢的行为 | 现状 | 设计或实现证据 | 回归检查与预期 |
 | --- | --- | --- | --- | --- |
-| UI-15 | 跨项目任务记录与旧画布待办合并展示 | 桌面 | [任务记录](../ui/v0.1/pages/tasks.md) · [实现](../../apps/desktop/web/projectDesk.tsx) · [相关测试](../../apps/desktop/test/centaurus.mjs) | 按完整身份去重，筛选后保留待处理项。普通聊天不计任务数。V0.2.1 去向见 TC 系列。 |
+| UI-15 | 跨项目任务记录与旧画布待办合并展示 | 桌面 | [任务记录](../ui/v0.1/pages/tasks.md) · [实现](../../apps/desktop/web/projectDesk.tsx) · [相关测试](../../apps/desktop/test/centaurus.mjs) | 按完整身份去重，筛选后保留待处理项。普通聊天不计任务数。V0.2.2 去向见 TC 系列。 |
 | UI-16 | 验收依据绑定具体成果版本 | 桌面 | [任务详情](../ui/v0.1/pages/task-detail.md) · [实现](../../apps/desktop/web/projectDesk.tsx) · [相关测试](../../apps/desktop/test/projectTasks.mjs) | 执行结束仍需人工验收。过期、暂停、上游撤回时限制操作，返工保留旧证据。 |
 | UI-17 | 原文与排版只影响阅读 | 桌面 | [任务详情](../ui/v0.1/pages/task-detail.md) · [实现](../../apps/desktop/web/projectDesk.tsx) · [相关测试](../../apps/desktop/test/markdown.mjs) · [markdown.tsx](../../apps/desktop/web/markdown.tsx) | 切换前后比对原串、复制与验收依据。HTML 作文本，恶意长串不冻结页面。 |
 | UI-18 | 项目规则只收紧现有授权 | 桌面 | [项目规则](../ui/v0.1/pages/project-rules.md) · [实现](../../apps/desktop/web/projectRules.tsx) · [相关测试](../../apps/desktop/test/projectRouting.mjs) | 保存前核对。规则变化使旧预览失效。禁止模型后不能经别的会话或厂商绕开。 |

@@ -2,7 +2,7 @@
 
 本设计分支按[跨版本矩阵](../regression/v0.2.md)补列 SEL-09 至 SEL-11，并保留原测试入口。Alpha 开发基线的 C1-05 先验单主窗、三窗另验，RUN-02 追加延迟回执测试。相关实现在[未公开依据索引](../regression/implementation-sources.md)中单列。
 
-本版仍按原导航复验。后续统一入口使用[V0.2.1 驾驶舱专项验收](../v0.2.1/acceptance.md#驾驶舱专项验收)。长期职责、例行任务与 Bot Designer 同表单独登记，本版结果不能替代后续版本测试。
+本版仍按原导航复验。后续统一入口使用[V0.2.2 驾驶舱专项验收](../v0.2.2/acceptance.md#驾驶舱专项验收)。长期职责、例行任务与 Bot Designer 同表单独登记，本版结果不能替代后续版本测试。
 
 [实施顺序与验收边界](README.md) · [控制台交互原型](../ui/v0.2/agent-console.html) · [浅色预览](../ui/v0.2/console.png) · [深色用量视图](../ui/v0.2/console-dark.png) · [架构总稿](architecture-v0.2.md) · [控制契约](agent-console-contract.md) · [小工具契约](mini-tools-contract.md)
 

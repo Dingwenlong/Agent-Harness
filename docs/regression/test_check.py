@@ -51,7 +51,8 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(len(check.SHEETS), 8)
         self.assertEqual(len(rows), 506)
         self.assertEqual(len({(r[0], r[1]) for r in rows}), len(rows))
-        self.assertEqual(sum(r[0] == "V0.2.3" for r in rows), 30)
+        for v, size in [("V0.2.1", 21), ("V0.2.2", 74), ("V0.2.3", 21)]:
+            self.assertEqual(sum(r[0] == v for r in rows), size)
         page = check.render(rows)
         parsed = ExportRows()
         parsed.feed(page)
@@ -70,6 +71,11 @@ class MatrixTests(unittest.TestCase):
         row = next(s for s in source.splitlines() if s.startswith("| R5-03 |"))
         self.assert_rejected({self.original: source + "\n" + row}, "重复编号 R5-03")
 
+    def test_runtime_moved_with_its_acceptance_gate(self):
+        original = check.DOCS / "v0.2.1/acceptance.md"
+        source = check.read(original).replace("| R1-03 | ", "| R1-03 | 变更")
+        self.assert_rejected({original: source}, "R1-03 与原表场景或通过条件不一致")
+
     def test_changed_condition_without_matrix_update(self):
         source = check.read(self.original).replace("| INT-08 | ", "| INT-08 | 变更")
         self.assert_rejected({self.original: source}, "INT-08 与原表场景或通过条件不一致")
@@ -84,8 +90,9 @@ class MatrixTests(unittest.TestCase):
     def test_missing_page_and_section(self):
         matrix = check.read(self.matrix).replace("pages/background.md", "pages/missing.md")
         self.assert_rejected({self.matrix: matrix}, "无效仓库路径")
-        matrix = check.read(self.matrix).replace("#实例与生命周期", "#missing", 1)
-        self.assert_rejected({self.matrix: matrix}, "无效章节")
+        runtime = check.HERE / "v0.2.1.md"
+        matrix = check.read(runtime).replace("#实例与生命周期", "#missing", 1)
+        self.assert_rejected({runtime: matrix}, "无效章节")
 
     def test_missing_export_slot(self):
         template = check.HERE / "viewer.html.in"

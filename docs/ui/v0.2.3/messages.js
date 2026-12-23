@@ -4,6 +4,7 @@
 const messages = {
   prototype: ["设计稿", "Prototype", "設計稿"],
   language: ["软件语言", "Language", "軟體語言"],
+  languageChecks: ["在新窗口核对三语与审批示例", "Review languages and approvals in a new window", "在新視窗檢查三語與核准範例"],
   dark: ["深色模式", "Dark mode", "深色模式"],
   guide: ["页面说明（简体中文）", "Page notes (Simplified Chinese)", "頁面說明（簡體中文）"],
   scenes: ["多端交互", "Client scenarios", "多端互動"],

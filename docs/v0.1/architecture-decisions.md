@@ -4,7 +4,7 @@
 
 这里按**具体条款**裁决冲突。同一版本可以同时包含继续沿用和已经替代的条款。AD 编号用于本次归档和后续追踪。实施进度、测试结果和发布权限分别查实施矩阵及原始证据。
 
-**后续版本索引**　[V0.2 的 AD32、AD33](../v0.2/architecture-v0.2.md)管理小工具与扩展目录。V0.2.1 增加 [AD34 Bot 长期职责与生命周期](../v0.2.1/architecture-v0.2.1.md#ad34-bot-长期职责与生命周期)、[AD35 Routine 主动工作机制](../v0.2.1/architecture-v0.2.1.md#ad35-routine-主动工作机制)、[AD36 Bot 创建与持续进化](../v0.2.1/architecture-v0.2.1.md#ad36-bot-创建与持续进化)和 [AD37 驾驶舱与原任务详情](../v0.2.1/architecture-v0.2.1.md#ad37-驾驶舱与原任务详情)。四项决策延续 AD30、AD31，不替代 V0.1 的运行时规则或放行条件。
+**后续版本索引**　[V0.2 的 AD32、AD33](../v0.2/architecture-v0.2.md)管理小工具与扩展目录。[V0.2.1](../v0.2.1/architecture-v0.2.1.md) 承接 AD38、AD42 内部接口与三语基线。V0.2.2 增加 [AD34 Bot 长期职责与生命周期](../v0.2.2/architecture-v0.2.2.md#ad34-bot-长期职责与生命周期)、[AD35 Routine 主动工作机制](../v0.2.2/architecture-v0.2.2.md#ad35-routine-主动工作机制)、[AD36 Bot 创建与持续进化](../v0.2.2/architecture-v0.2.2.md#ad36-bot-创建与持续进化)和 [AD37 驾驶舱与原任务详情](../v0.2.2/architecture-v0.2.2.md#ad37-驾驶舱与原任务详情)。[V0.2.3](../v0.2.3/architecture-v0.2.3.md) 交付 AD39–41 与 AD42 外部接入。以上决策延续 AD30、AD31，不替代 V0.1 的运行时规则或放行条件。
 
 | 决策状态 | 实施时怎么用 |
 |---|---|
