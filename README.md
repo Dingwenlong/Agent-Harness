@@ -178,6 +178,7 @@ python -B docs/v2/phase-1/check_provider_auth.py
 | 工程隔离 | [v2.8 蓝图](docs/archive/v2/architecture-v2.8.md) · [执行契约](docs/v2/phase-2/project-execution.md) · [安全评审](docs/v2/phase-2/security-review.md) · [验收 E01–E33](docs/v2/phase-2/acceptance.md) · [封存决议](docs/v2/phase-2/BASELINE.md) |
 | V0.2 开发版 | [范围与实施计划](docs/v0.2/README.md) · [控制台和扩展架构](docs/v0.2/architecture-v0.2.md) · [单项目只读控制台](docs/v0.2/alpha.1.md) · [会话和任务详情](docs/v0.2/alpha.2.md) · [Alpha.3 技术评审](docs/v0.2/alpha.3.md) · [增量与后台重连](docs/v0.2/alpha.3a.md) · [暂停与继续执行](docs/v0.2/alpha.3b.md) · [扩展目录与项目授权](docs/v0.2/alpha.4.md) |
 | V0.2.1 驾驶舱与 Bot 设计 | [实施计划](docs/v0.2.1/README.md) · [AD34–AD37](docs/v0.2.1/architecture-v0.2.1.md) · [驾驶舱契约](docs/v0.2.1/task-center-contract.md) · [离线交互与截图](docs/ui/v0.2.1/README.md) · [验收场景](docs/v0.2.1/acceptance.md) |
+| V0.2.3 独立 Runtime 与多客户端设计 | [版本范围](docs/v0.2.3/README.md) · [AD38–AD42](docs/v0.2.3/architecture-v0.2.3.md) · [Rust Runtime](docs/v0.2.3/runtime-contract.md) · [浏览器、VS Code、MCP 与 SDK](docs/v0.2.3/client-contract.md) · [验收清单](docs/v0.2.3/acceptance.md) |
 | 界面设计 | [分页设计说明](docs/ui/v0.1/README.md) · [离线交互目录](docs/ui/v0.1/index.html) · [个人空间](docs/ui/v0.1/pages/personal-space.md) · [图标与初稿](docs/ui/README.md) |
 
 <details>
