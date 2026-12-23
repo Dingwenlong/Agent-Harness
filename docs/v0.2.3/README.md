@@ -1,10 +1,12 @@
 # Centaurus V0.2.3 · 一个本地 Runtime，多个工作入口
 
-[架构与决策 AD38–AD42](architecture-v0.2.3.md) · [Runtime 契约](runtime-contract.md) · [客户端与集成契约](client-contract.md) · [验收清单](acceptance.md)
+[架构与决策 AD38–AD42](architecture-v0.2.3.md) · [Runtime 契约](runtime-contract.md) · [客户端与集成契约](client-contract.md) · [验收清单](acceptance.md) · [多端原型说明](../ui/v0.2.3/README.md) · [打开原型](../ui/v0.2.3/index.html)
 
-**版本状态**　架构设计，尚未实施。接口名、启动方式和发行形态用于设计评审。本版不改变现有桌面包、资料库格式、后台许可或网络监听设置。
+**版本状态**　AD38–AD42 与跨版本契约已纳入[三版冻结基线](../regression/design-freeze.md)，尚待实施。操作名表示业务语义，传输编码、DDL 和发行参数按批次评审。本版不改变现有桌面包、资料库格式、后台许可或网络监听设置。
 
 用户可以在 VS Code 选中一段代码发起检查，授权后台继续后关闭编辑器，在本机浏览器查看进度，再在桌面驾驶舱核对同一份结果。只装 Rust Runtime 的用户也能在浏览器完成已开放的本机任务。其他 Harness 可以按授权查询知识、使用工具或委派一项有明确交付标准的工作。
+
+**离线走查。** 分别验证[关闭前台与逐任务许可](../ui/v0.2.3/pages/background.md)、[首包丢失与重新配对](../ui/v0.2.3/pages/recovery.md)、[只读、委派与撤权](../ui/v0.2.3/pages/delegation.md)。所有案例使用合成状态，不启动服务、不产生实际费用。
 
 **首条浏览器验收路径。** R1 用隔离客户端验证[本机清单示例](../../README.md#在本机整理清单)，R3 再用浏览器复验同一流程。在没有 Electron、Node.js 和模型账号的电脑上，用户打开 Lite，配对浏览器，提交四行含一项重复的清单。结果应按首次出现的顺序保留三项。用户核对证据并在 Rust 提供的本机确认界面收下结果，重启后仍能找到同一任务和验收记录。
 

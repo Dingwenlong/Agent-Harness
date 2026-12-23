@@ -34,7 +34,7 @@ tr:not([hidden]){display:grid}td{border:0;padding:0}td:nth-child(4){grid-area:1/
 [hidden]{display:none!important}
 </style>
 <main>
-<header><div><div class="brand">Centaurus　/　V0.1 → V0.2.2</div>
+<header><div><div class="brand">Centaurus　/　V0.1 → V0.2.3</div>
 <h1>产品能力继承与回归矩阵</h1>
 <p>默认保留既有能力。先查旧操作，再核对目标版本的变化和验收条件。</p></div>
 <output aria-live="polite" id="count"></output></header>

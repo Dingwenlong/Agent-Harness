@@ -137,5 +137,19 @@ const taskCenter = (() => {
     else if(key)root.innerHTML='<div class="tc-empty">无法定位该样例。<a href="#tasks">返回驾驶舱</a></div>'
     else list(root)
   }
-  return {view,mount,reset}
+  function claim(item){
+    const existing=rows.find(r=>r.occurrence===item.key)
+    if(existing)return existing.id
+    const id="A-"+(18+rows.filter(r=>r.occurrence).length)
+    rows.unshift({
+      id, occurrence:item.key, title:"比对资料更新 · "+id, project:"Centaurus", group:"review", status:"待验收", mode:"coding",
+      meta:"技术架构师 v"+item.version+" · 例行 "+item.key, time:"本次模拟", action:"查看成果",
+      hint:"例行 "+item.key+" · 已比对两份样例快照，请核对结果。",
+      heading:"比对结果 · 样例", body:"源码 S4 与文档 D3 已对照。未修改文件或调用模型。",
+      evidence:"文档 D3 第 3 节允许空值，源码 S4 第 21 行改为必填。请核对是否保留旧接口兼容性。",
+      steps:["核准发生记录 "+item.key,"建立任务 "+id,"只读比对两份样例快照"]
+    })
+    return id
+  }
+  return {view,mount,reset,claim}
 })()

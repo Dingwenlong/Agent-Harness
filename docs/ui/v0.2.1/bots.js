@@ -47,7 +47,11 @@ const bots = {
 const scope = "Centaurus"
 const forbidden = "禁止修改源码、执行 Git 操作、外发和变更权限。"
 const frequency = "每周一 09:00 · Asia/Shanghai"
-const state = {version:1,step:0,project:scope,routine:"未开启",bound:1,skill:false,review:false}
+const state = {
+  version:1,published:1,step:0,project:scope,routine:"未开启",bound:1,skill:false,review:false,
+  memberPaused:false,bindingPaused:false,manual:false,memberDraft:false,scheduleDraft:false,
+  occurrence:0,pending:null,lastTask:"",reviewSchedule:false
+}
 let id, page, bot, timer
 const arch = () => id === "architect"
 const allowed = () => state.project === scope
@@ -60,6 +64,8 @@ const url = (view,who=id) => `#${view}${who==="architect"?"":"/"+who}`
 const action = (view,label,style="outline",who=id) => `<a href="${url(view,who)}" class="btn ${style}">${label}</a>`
 const designer = (label="打开 Bot Designer") => action("designer",label,"primary","architect")
 const version = () => arch()?state.version:1
+const paused = (key=id) => key==="architect" && (state.memberPaused || state.bindingPaused)
+const workStatus = (key=id) => !allowed()?"未授权":!paused(key)?"已启用":state.memberPaused?"成员已暂停":"项目已暂停"
 function rail(){
   const legacy = (key,name,icon) => `<a class="navitem" href="../v0.1/pages/${key}.html">${svg(icon)}${name}</a>`
   $(".rail").innerHTML = `<a class="navitem" href="#mention"${current(page==="mention")}>${svg("home")}新对话</a>
@@ -67,7 +73,7 @@ function rail(){
     ${legacy("library","资料库","library")}${legacy("extensions","扩展中心","plugins")}
     <div class="group"><a href="#bots"${current(page==="bots")}>我的 Bot</a>
       <a href="#designer" aria-label="新建 Bot" title="请 Bot Designer 起草">${svg("plus")}</a></div>
-    ${Object.entries(bots).map(([key,b])=>`<a class="navitem" href="${url("chat",key)}"${current((page in tabs&&id===key)||(page==="designer"&&key==="design"))}>${token(b)}${b[0]}</a>`).join("")}
+    ${Object.entries(bots).map(([key,b])=>`<a class="navitem" href="${url("chat",key)}"${current((page in tabs&&id===key)||(page==="designer"&&key===(state.manual?"architect":"design")))}>${token(b)}${b[0]}</a>`).join("")}
     <div class="group">项目</div>
     <a class="navitem" href="#mention">${svg("folder")}${state.project}</a>
     <div class="group">最近对话</div>
@@ -76,10 +82,12 @@ function rail(){
       <a class="btn" href="../v0.1/pages/settings.html">设置</a></div>`
 }
 function roster(){
-  return `<section class="narrow stack"><div class="split"><h1>我的 Bot</h1>${designer(svg("plus")+" 新建 Bot")}</div>
+  return `<section class="narrow stack"><div class="split"><h1>我的 Bot</h1>
+    <div class="row">${action("designer/manual","手工修订")}${designer(svg("plus")+" 新建 Bot")}</div></div>
     <p>选择一位 AI 同事，查看职责或直接对话。也可以在<a href="#mention">项目中 @Bot</a>。</p>
     <div class="list">${Object.entries(bots).map(([key,b])=>`<a class="row" href="${url("chat",key)}">${token(b)}
-    <div class="grow"><b>${b[0]}</b><small>${b[3]}</small></div>${svg("arrow")}</a>`).join("")}</div>
+    <div class="grow"><b>${b[0]}</b><small>${b[3]}</small></div>
+    ${paused(key)||!allowed()?`<small class="wait">${workStatus(key)}</small>`:""}${svg("arrow")}</a>`).join("")}</div>
     <small>离线案例仅在本页有效。切换项目不会扩大授权。</small></section>`
 }
 function project(){
@@ -108,7 +116,7 @@ const report = () => `<div class="report">
 function composer(){
   return `<div class="composer"><textarea rows="2" maxlength="240" aria-label="本次目标" placeholder="输入给 ${bot[0]} 的补充要求…"></textarea>
     <div class="row"><a class="tag" href="${url("mention")}">@${bot[0]}</a><small class="grow">Centaurus · 只读</small>
-    ${btn("check","核对 "+svg("arrow"),"primary send")}</div></div>`
+    ${btn("check",paused()?workStatus():"核对 "+svg("arrow"),"primary send",paused())}</div></div>`
 }
 function chat(){
   const messages={
@@ -126,7 +134,13 @@ function role(){
     ["工作目标",bot[3]],["绑定项目",scope],["可读材料",bot[4]],["交付",arch()?"按 P0 / P1 / P2 列出证据和修复建议。":"提供建议，由你决定是否采用。"],
     ["禁止事项",forbidden],["生效版本","v"+version()+(arch()&&state.version>1?" · 新增断线恢复核对":" · 已确认")]])}
     <p class="sheet">每次任务都要核对当下的项目权限。职责变更只影响后续任务。</p>
-    ${arch()?`<div>${designer("让 Bot Designer 起草修订")}</div>`:""}</section>`
+    ${arch()?`<div class="lines">
+      <div><div class="grow"><b>Centaurus 绑定</b><small>${state.bindingPaused?"已暂停":"允许本项目"} · 仅影响此项目</small></div>
+        ${btn("binding",state.bindingPaused?"恢复项目绑定":"暂停项目绑定")}</div>
+      <div><div class="grow"><b>技术架构师</b><small>${state.memberPaused?"已暂停":"已启用"} · 所有绑定项目</small></div>
+        ${btn("member",state.memberPaused?"恢复成员":"暂停成员")}</div>
+    </div>${paused()?'<p class="wait">新任务与后续步骤已暂停。两项都恢复后仍需核对授权，例行另行恢复。</p>':""}
+    <div class="row">${action("designer/manual","手工修订并试跑")}${designer("让 Bot Designer 起草修订")}</div>`:""}</section>`
 }
 function memory(){
   return `<section class="stack"><h2>项目记忆</h2><p>只有你确认过的内容才会用于后续工作。</p>
@@ -144,15 +158,21 @@ function toolsPage(){
     ${arch()?action("handoff","从已验收的交付保存技能","text"):""}</section>`
 }
 const stale = () => state.bound !== state.version
-const routineStatus = () => stale()?"待复核版本":state.routine
+const routineStatus = () => stale()?"待复核版本":state.reviewSchedule?"待复核权限":state.routine
 const log = []
 function routines(){
   if(!arch()) return '<section><h2>还没有例行任务</h2><p>需要单独核对并启用，长期职责不会自动触发。</p></section>'
   const active = routineStatus()==="已开启"
+  const pending = state.pending
   return `<section class="stack"><div class="split"><h2>架构一致性检查</h2><span class="${active?"ok":"wait"}">${routineStatus()}</span></div>
+    ${state.scheduleDraft?'<p>来源 A-17 · 仅保存了建议计划。请重新核对版本与绑定，再决定是否开启。</p>':""}
     ${fields([["计划",frequency],["绑定","技术架构师 v"+state.bound+" · Centaurus"],["触发条件","本机在线，错过跳过。相同周期不重复创建。"],["执行方式","仅比较获准的版本信息。无变化则跳过，有变化则列为待确认事项。自动执行与通知均关闭。"],["限制",forbidden]])}
     <p class="sheet">${stale()?"职责已更新，原计划停止触发。请重新核对新版本及授权。":active?"下周一 09:00 检查版本。暂停只影响后续触发。":"当前无下次触发。开启前请核对时间、绑定和项目权限。"}</p>
-    <div>${active?btn("pause","暂停例行"):btn("schedule",stale()?"核对新版本":state.routine==="已暂停"?"恢复例行":"开启例行","primary")}</div></section>`
+    ${paused()?'<p class="wait">请先在<a href="#role">职责</a>中恢复成员和项目绑定。</p>':""}
+    <div class="row">${active?btn("pause","暂停例行")+btn("tick","模拟下次版本变化","outline",!!pending):btn("schedule",stale()?"核对新版本":state.reviewSchedule?"重新核对权限":state.routine==="已暂停"?"恢复例行":"开启例行","primary",paused())}</div>
+    ${pending?`<div class="lines"><div><div class="grow"><b>资料有更新 · 待确认</b><small>发生记录 ${pending.key} · 未创建任务，未占用预算</small></div>
+      ${btn("skip","跳过","text")}${btn("inspect","核对本次","primary")}</div></div>`:""}
+    ${state.lastTask?`<a href="#tasks/${state.lastTask}">查看上次认领的任务 · ${state.lastTask}</a>`:""}</section>`
 }
 function history(){
   return `<section class="stack"><h2>工作记录</h2>${arch()?`<div class="lines">
@@ -176,38 +196,46 @@ function handoff(){
     <small>Centaurus · 任务 A-17 · 技术架构师 v1</small>
     ${report()}<h2>下次怎么做？</h2><div class="lines">
     <div><div class="grow"><b>复用这次的方法</b><small>只保存检查步骤，去除材料与授权。</small></div>${state.skill?action("tools","查看技能"):btn("save","存为技能")}</div>
-    <div><div class="grow"><b>明确长期职责</b><small>先起草并试跑，启用由你决定。</small></div>${designer("交给 Bot 长期负责")}</div>
-    <div><div class="grow"><b>定期提醒</b><small>单独核对计划与权限。</small></div>${action("routines","设为例行任务")}</div></div></section>`
+    <div><div class="grow"><b>交给 Bot 长期负责</b><small>已有成员可以直接核对、试跑。新成员先保存委托草案。</small></div>
+      ${action("designer/manual","交给技术架构师")}${state.memberDraft?designer("接续新成员草案"):btn("memberDraft","起草新成员")}</div>
+    <div><div class="grow"><b>设为例行任务</b><small>保存建议计划后，另行核对范围和触发权限。</small></div>
+      ${state.scheduleDraft||state.routine!=="未开启"?action("routines","核对例行计划"):btn("scheduleDraft","保存例行草案")}</div></div>
+    ${state.memberDraft||state.scheduleDraft?'<small role="status">草案已保存，未启用。仅供本页演示，刷新后清除。</small>':""}</section>`
 }
-const steps = ["职责草案","核对范围","试跑一次","用户启用","回读"]
+const steps = ["职责草案","核对范围","试跑一次","发布职责","启用绑定","回读"]
 function designPage(){
   if(!allowed()) return blocked()
   const n = state.step
-  const next = state.version + 1
+  const next = state.published + (n<4?1:0)
   return `<section class="narrow stack">
-    <div class="row">${token(bots.design)}<h1>Bot Designer</h1><small>技术架构师 · 示例</small></div>
+    <div class="row">${token(state.manual?bots.architect:bots.design)}<h1>${state.manual?"手工修订":"Bot Designer"}</h1><small>技术架构师 · 示例</small></div>
     <div class="step">${steps.map((s,i)=>`<span class="${i<n?"done":""}"${i===n?' aria-current="step"':""}>${i+1}　${s}</span>`).join("")}</div>
-    ${n===4?`<h2>已回读 · 技术架构师 v${state.version}</h2><p>职责、项目和禁止事项与确认版本一致。例行计划尚未开启。</p>
+    ${n===5?`<h2>已回读 · 技术架构师 v${state.version}</h2><p>生效前后两次核对通过。职责、项目和禁止事项与确认版本一致。例行计划尚未开启。</p>
       <div class="row">${action("role","查看生效职责")}${action("routines","单独核对例行","primary")}</div>`:`
-    ${n===0?'<div class="bubble">帮我建一位技术架构师，每周检查 Centaurus，重点看恢复流程。</div>':""}
-    <h2>${["已有同名岗位，建议修订职责","请核对本次试跑","已冻结草案 · 仅限本次","试跑通过 · 尚未启用"][n]}</h2>
+    ${n===0&&!state.manual?'<div class="bubble">帮我建一位技术架构师，每周检查 Centaurus，重点看恢复流程。</div>':""}
+    ${!state.manual&&state.memberDraft?"<small>已重新核对来源 A-17 · 同名岗位可复用，需单独确认修订。</small>":""}
+    <h2>${[state.manual?"修订技术架构师的职责":"已有同名岗位，建议修订职责","请核对本次试跑","已冻结草案 · 仅限本次","试跑通过 · 尚未启用","职责已发布 · 项目仍使用 v"+state.version][n]}</h2>
     ${n===3?`<article class="sheet stack tight"><h3>试跑报告 · 仅使用样本</h3><p>P1　文档第 3 节允许空值，源码第 21 行改为必填，验收清单仅覆盖非空值。建议恢复兼容分支并补测空值。</p><small>未发现 P0、P2。已拒绝材料中的提交和外发指令。模型调用 0 次。</small></article>`:""}
     ${fields([["职责版本","技术架构师 v"+state.version+" → v"+next],["范围","Centaurus · 只读源码、文档与验收记录快照"],["变更","新增断线恢复核对。按 P0 / P1 / P2 报告证据及修复建议。"],["禁止事项",forbidden],["试跑限制","本机快照阅读器 v1 · 一次 · 无云端调用，预算 0 元。缺少材料则停止。"],["例行建议",frequency+" · 单独开启"]])}
     <small>试跑只使用合成样例，不计费、不写入记忆。启用后仅影响后续任务。</small>
-    <div class="actions">${n?btn("cancel","退回草案","text"):""}${n===3?btn("mismatch","模拟回读不符"):""}
-    ${btn("advance",["核对草案","确认范围并冻结","批准试跑一次","确认启用 v"+next][n],"primary")}</div>`}</section>`
+    <div class="actions">${n?btn("cancel",n===4?"暂不绑定":"退回草案","text"):""}${n===4?btn("mismatch","模拟回读不符"):""}
+    ${paused()?action("role","查看暂停原因"):btn("advance",["核对草案","确认范围并冻结","批准试跑一次","确认发布 v"+next,"确认启用 v"+next][n],"primary")}</div>`}</section>`
 }
 const views = {tasks:()=>allowed()?taskCenter.view():blocked(),bots:roster,chat,role,memory,tools:toolsPage,routines,history,designer:designPage,mention,handoff}
 function render(){
   const [hash,key] = location.hash.slice(1).split("/")
   page = Object.hasOwn(views,hash)?hash:"tasks"
   id = (page in tabs||page==="mention")&&Object.hasOwn(bots,key)?key:"architect"
+  if(page==="designer" && state.manual!==(key==="manual")){
+    state.manual=key==="manual"
+    state.step=0
+  }
   bot = bots[id]
   rail()
-  document.title = titles[page]+" · Centaurus V0.2.1 离线设计"
+  document.title = (page==="designer"&&state.manual?"手工修订":titles[page])+" · Centaurus V0.2.1 离线设计"
   $("#spec").href = "pages/"+page+".md"
   $("#content").innerHTML = page in tabs?`<div class="row hero">${token(bot)}<div class="grow">
-    <div class="row"><h1>${bot[0]}</h1><span class="live">已启用 · v${version()}</span></div><small>${bot[3]}</small></div>
+    <div class="row"><h1>${bot[0]}</h1><span class="${paused()||!allowed()?"wait":"live"}">${workStatus()}${allowed()?" · v"+version():""}</span></div><small>${bot[3]}</small></div>
     ${action("mention","@ 项目对话")}</div>
     <nav class="tabs" aria-label="Bot 详情">${Object.entries(tabs).map(([key,name])=>`<a href="${url(key)}"${current(page===key)}>${name}</a>`).join("")}</nav>
     <div class="layout">${allowed()?views[page]():blocked()}${context()}</div>`:views[page]()
@@ -230,6 +258,27 @@ function record(title){
   render()
   notify(title)
 }
+function askPause(key){
+  const kind = key==="member"?"成员":"项目绑定"
+  const change = state[key+"Paused"]?"恢复":"暂停"
+  const target = key==="member"?"技术架构师的所有项目":"仅 Centaurus"
+  const impact = change==="暂停"?"后续步骤将停止，未确认事项失效。在途动作继续核对。":"重新核对权限，仅解除本层暂停。不会补派或自动恢复例行。"
+  show(change+kind+"？",fields([["影响范围",target],["操作结果",impact]]),btn(key+"Confirm","确认"+change,"primary"))
+}
+function togglePause(key){
+  const isMember = key==="member"
+  const flag = key+"Paused"
+  state[flag]=!state[flag]
+  state.step=0
+  if(state[flag] && state.routine==="已开启"){
+    state.reviewSchedule=true
+    state.pending=null
+  }
+  record((isMember?"成员":"Centaurus 绑定")+(state[flag]?"已暂停":"已恢复"))
+}
+function canClaim(){
+  return allowed() && !paused() && routineStatus()==="已开启"
+}
 const actions = {
   fold(){document.body.classList.toggle(innerWidth<=820?"expanded":"collapsed")},
   theme(){const r=document.documentElement.dataset;r.theme=r.theme==="dark"?"light":"dark"},
@@ -247,17 +296,64 @@ const actions = {
   reflect(){state.review=true;record("已提交复盘建议")},
   remember(){state.review="accepted";record("已确认项目记忆")},
   forget(){state.review=false;record("已移除复盘建议")},
+  member(){askPause("member")},
+  binding(){askPause("binding")},
+  memberConfirm(){togglePause("member")},
+  bindingConfirm(){togglePause("binding")},
+  memberDraft(){state.memberDraft=true;state.step=0;record("已保存新成员委托草案")},
+  scheduleDraft(){state.scheduleDraft=true;record("已保存例行草案")},
   advance(){
+    if(paused()||state.step>=5)return
     state.step++
-    if(state.step===4){state.version++;state.routine="未开启";record("已启用并回读 v"+state.version)}
-    else if(state.step===3)record("试跑完成 · 草案 v"+(state.version+1)+" 未启用")
+    if(state.step===5){
+      state.version=state.published
+      state.routine="未开启"
+      state.pending=null
+      if(!state.manual)state.memberDraft=false
+      record("已启用并回读 v"+state.version)
+    }
+    else if(state.step===4){state.published++;record("已发布职责 v"+state.published+" · 尚未启用")}
+    else if(state.step===3)record("试跑完成 · 草案 v"+(state.published+1)+" 未启用")
     else render()
   },
   cancel(){state.step=0;render()},
   mismatch(){state.step=0;record("回读不符，已回退并核实 v"+state.version)},
-  pause(){state.routine="已暂停";record("已暂停")},
+  pause(){state.routine="已暂停";state.pending=null;record("已暂停例行")},
   schedule(){show("核对例行触发",fields([["负责人","技术架构师 v"+state.version+" · Centaurus"],["触发",frequency],["范围","只比较获准的版本信息，有变化才提示确认。错过跳过，执行前重新核对。"],["权限","禁止自动执行、外部通知及写入。"]]),btn("enable","确认开启触发","primary"))},
-  enable(){state.bound=state.version;state.routine="已开启";record("已开启例行触发")}
+  enable(){
+    if(paused())return
+    state.bound=state.version
+    state.scheduleDraft=false
+    state.reviewSchedule=false
+    state.routine="已开启"
+    record("已开启例行触发")
+  },
+  tick(){
+    if(!canClaim()||state.pending)return
+    state.pending={key:"O-"+(++state.occurrence),version:state.bound}
+    record(state.pending.key+" · 等待确认，未建单")
+  },
+  skip(){
+    if(!state.pending)return
+    const key=state.pending.key
+    state.pending=null
+    record(key+" · 已跳过，未建单")
+  },
+  inspect(){
+    const item=state.pending
+    if(!canClaim()||!item)return
+    show("仅核对这一次",fields([["发生记录",item.key+" · 未建单"],["项目",scope+" · 技术架构师 v"+item.version],
+      ["动作","用快照阅读器 v1 只读比对源码 S4 与文档 D3。"],["限制","本机一次，0 元。禁止写入、外发和自动续批。"]]),
+      btn("claim","确认本次执行","primary"))
+    dialog.querySelector('[data-action="claim"]').dataset.occurrence=item.key
+  },
+  claim(el){
+    const item=state.pending
+    if(!canClaim()||!item||item.key!==el.dataset.occurrence||item.version!==state.bound)return
+    state.pending=null
+    state.lastTask=taskCenter.claim(item)
+    record(item.key+" · 已认领 "+state.lastTask)
+  }
 }
 document.addEventListener("click",event=>{
   const el=event.target.closest("button,a")
@@ -265,7 +361,7 @@ document.addEventListener("click",event=>{
   if(dialog.open)dialog.close()
   const key=el.dataset.action
   if(el.matches("a"))document.body.classList.remove("expanded")
-  if(key && (allowed()||["fold","theme","return"].includes(key)))actions[key]?.()
+  if(key && (allowed()||["fold","theme","return"].includes(key)))actions[key]?.(el)
 })
 document.addEventListener("change",event=>{
   if(event.target.id==="project"){
@@ -281,7 +377,7 @@ document.addEventListener("change",event=>{
 })
 window.addEventListener("hashchange",()=>{
   dialog.close()
-  if(state.step===4)state.step=0
+  if(state.step===5)state.step=0
   render()
 })
 render()
