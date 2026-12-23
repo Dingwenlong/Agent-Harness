@@ -29,6 +29,25 @@
 dt{color:var(--muted)}
 dd{margin:0;overflow-wrap:anywhere}
 #cases{font-variant-numeric:tabular-nums}
+.page:has(#client-preview:not([hidden])){width:100%;max-width:1120px;padding-top:clamp(18px,3.5vh,38px)}
+#client-preview{margin-bottom:20px}
+.client-bar,.client-bar [role=group],.client-bar label{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.client-bar{justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:12px}
+.client-bar button{padding:6px 14px;border-radius:8px}
+.client-bar button[aria-pressed=true]{color:var(--primary);background:var(--tint);font-weight:600}
+.client-bar label,.client-draft{color:var(--muted);font-size:13px}
+.client-bar select{padding:5px 9px;max-width:100%}
+#preview-question{width:fit-content;margin-top:18px;padding:9px 16px;font-size:14px}
+#preview-answer{color:var(--ink);margin:14px 0;line-height:1.65}
+.client-draft{display:block;margin-top:10px}
+.client-draft small{display:inline-block;margin-inline-start:10px}
+.client-draft textarea{display:block;margin-top:6px;width:100%;padding:10px 14px;resize:vertical;font-size:14px;color:var(--ink);border-radius:12px}
+.client-reading{max-width:680px;margin:clamp(32px,8vh,90px) auto;overflow-wrap:anywhere}
+.client-reading h2{font-size:20px;margin:8px 0 4px}
+.client-reading blockquote,.client-reading details{padding:16px 20px;border-radius:12px;background:var(--sheet);margin:16px 0}
+.client-reading blockquote{white-space:pre-line;line-height:2}
+.client-reading summary{cursor:pointer;color:var(--primary)}
+.client-reading details p{margin:10px 0 0}
 @media(max-width:820px){
   body{grid-template-columns:minmax(0,1fr);grid-template-rows:46px auto minmax(0,1fr)}
   .rail{position:static;display:flex;height:auto;width:100%;flex-direction:row;flex-wrap:wrap;
@@ -52,5 +71,10 @@ dd{margin:0;overflow-wrap:anywhere}
   h1{font-size:20px}
   #reset{font-size:13px;padding:5px}
   #controls button{padding:7px 10px}
+  .client-bar [role=group]{gap:3px;justify-content:space-between;width:100%}
+  .client-bar button{padding:6px 8px;font-size:13px}
+  .client-bar label{width:100%;justify-content:space-between}
+  .client-draft small{display:block;margin:3px 0}
+  #preview-question{max-width:94%}
 }
 @media(max-width:370px){.bar .brand>span:first-of-type{display:none}}

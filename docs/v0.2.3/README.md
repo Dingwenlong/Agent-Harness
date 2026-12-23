@@ -6,7 +6,7 @@
 
 用户可以在 VS Code 选中一段代码发起检查，授权后台继续后关闭编辑器，在本机浏览器查看进度，再在桌面驾驶舱核对同一份结果。只装 Rust Runtime 的用户也能在浏览器完成已开放的本机任务。其他 Harness 可以按授权查询知识、使用工具或委派一项有明确交付标准的工作。
 
-**离线走查。** 分别验证[关闭前台与逐任务许可](../ui/v0.2.3/pages/background.md)、[首包丢失与重新配对](../ui/v0.2.3/pages/recovery.md)、[只读、委派与撤权](../ui/v0.2.3/pages/delegation.md)。所有案例使用合成状态，不启动服务、不产生实际费用。
+**离线走查。** 分别验证[关闭前台与逐任务许可](../ui/v0.2.3/pages/background.md)、[首包丢失与重新配对](../ui/v0.2.3/pages/recovery.md)、[只读、委派与撤权](../ui/v0.2.3/pages/delegation.md)和[会话内交互预览](../ui/v0.2.3/index.html#preview)。所有案例使用合成状态，不启动服务、不产生实际费用。
 
 **首条浏览器验收路径。** [V0.2.1 R1-01](../v0.2.1/acceptance.md#r1-rust-runtime-独立化) 用隔离客户端验证[本机清单示例](../../README.md#在本机整理清单)，R3 再用浏览器复验同一流程。在没有 Electron、Node.js 和模型账号的电脑上，用户打开 Lite，配对浏览器，提交四行含一项重复的清单。结果应按首次出现的顺序保留三项。用户核对证据并在 Rust 提供的本机确认界面收下结果，重启后仍能找到同一任务和验收记录。
 
@@ -18,6 +18,12 @@
 | Centaurus for VS Code | 选区提问、代码检查、查看进度和差异、定位证据、核对原任务 | [AD40](architecture-v0.2.3.md#ad40-vs-code-插件) |
 | Centaurus MCP Server | 让获准的外部 Harness 使用单项能力或委派长任务，按引用查询结果 | [AD41](architecture-v0.2.3.md#ad41-mcp-server) |
 | 对外发布 TypeScript SDK | 第三方应用复用内部客户端的调用、错误与事件语义，仅使用受限子集 | [AD42](architecture-v0.2.3.md#ad42-typescript-sdk) |
+
+## 会话内交互预览
+
+沿用 [V0.2.2 B5 的 BOT-38](../v0.2.2/designer-learning.md#会话内交互预览)。用户可以在已配对的 Web 对话里调报告布局，把修改意见带回原对话草稿。在 VS Code 中可核对提交时的证据。MCP 与第三方 SDK 只能取得各自独立委派获准交付的内容。各端按 R3–R5 分批复验，沿用原有编号。
+
+[切换四个客户端](../ui/v0.2.3/index.html#preview) · [页面设计](../ui/v0.2.3/pages/preview.md) · [权限与回退](client-contract.md#会话内交互预览) · [联合检查](acceptance.md#会话内交互预览联查)
 
 ## 实施顺序
 

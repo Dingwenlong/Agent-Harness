@@ -1,6 +1,6 @@
 "use strict"
 
-// All three examples are independent in-memory views of synthetic data.
+// Independent in-memory views of synthetic data.
 const $ = selector => document.querySelector(selector)
 const root = document.documentElement
 const language = $("#locale")
@@ -11,7 +11,8 @@ const text = (key, locale = root.lang) => {
 const pages = {
   background: { render: background, cases: "R1-03 · INT-02" },
   recovery: { render: recovery, cases: "R2-02/03 · R3-03 · INT-01" },
-  delegation: { render: delegation, cases: "R5-03/04/05 · INT-08" }
+  delegation: { render: delegation, cases: "R5-03/04/05 · INT-08" },
+  preview: { render: clientPreview, cases: "BOT-38 · R3-03 · R4-03 · R5-05 · INT-04/05/07" }
 }
 const examples = new Map()
 let page
@@ -170,6 +171,11 @@ function render() {
   $("#intro").textContent = text(page + "Intro")
   $("#cases").textContent = pages[page].cases
   $("#guide").href = "pages/" + page + ".md"
+  const preview = page === "preview"
+  $("#client-preview").hidden = !preview
+  $(".card").hidden = $("#ledger").parentElement.hidden = preview
+  $("#client-preview").replaceChildren()
+  if (preview) return pages[page].render(state)
   $(".panel").lang = root.lang
   $("#decision").dataset.blocked = false
   $("#facts").replaceChildren()
@@ -180,6 +186,7 @@ function render() {
 
 function navigate() {
   const id = location.hash.slice(1)
+  if (page === "preview" && id !== page) examples.delete(page)
   page = Object.hasOwn(pages, id) ? id : "background"
   if (!examples.has(page)) examples.set(page, {})
   for (const link of document.querySelectorAll(".navitem")) {

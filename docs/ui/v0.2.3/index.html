@@ -7,8 +7,11 @@
   <title>多端交互 · Centaurus</title>
   <link rel="icon" href="../centaurus.svg">
   <link rel="stylesheet" href="../v0.1/desktop.css">
+  <link rel="stylesheet" href="../v0.2.2/work-preview.css">
   <link rel="stylesheet" href="runtime.css">
   <script defer src="messages.js"></script>
+  <script defer src="../v0.2.2/work-preview.js"></script>
+  <script defer src="preview.js"></script>
   <script defer src="runtime.js"></script>
 </head>
 <body>
@@ -43,6 +46,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6q0 5-8 9-8-4-8-9V6zM8 12l3 3 5-6"/></svg>
       <span data-text="delegation"></span>
     </a>
+    <a class="navitem" href="#preview">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20M15 9v11M6 13h5m-5 3h3"/></svg>
+      <span data-text="preview"></span>
+    </a>
   </nav>
   <main aria-labelledby="title">
     <div class="page">
@@ -54,6 +61,7 @@
         </button>
       </div>
       <p id="intro"></p>
+      <section id="client-preview" aria-labelledby="title" hidden></section>
       <section class="card" aria-labelledby="decision">
         <div class="map">
           <div id="left"><div class="glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg></div><b></b><small></small></div>

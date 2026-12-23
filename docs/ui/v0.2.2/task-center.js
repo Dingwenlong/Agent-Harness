@@ -2,7 +2,7 @@
 const taskCenter = (() => {
   const groups = {all:"全部",attention:"需关注",review:"待验收",active:"进行中",ended:"已结束"}
   const rows = [
-    {id:"plan", title:"检查发布分支的接口变更", project:"Centaurus", group:"attention", status:"待授权", mode:"coding",
+    {id:"plan", slot:0, title:"检查发布分支的接口变更", project:"Centaurus", group:"attention", status:"待授权", mode:"coding",
       meta:"技术架构师 · 已保存的计划", hint:"计划新增了一个源码快照，请核对读取范围。", time:"今天 10:35",
       action:"核对计划", heading:"核对本次读取范围", body:"原计划只包含接口说明。现在还需要读取发布分支的源码快照 S4，比对公开接口。未授权前保持暂停。",
       steps:["已保存只读检查计划","等待核对源码快照 S4","授权后才能开始比对"]},
@@ -11,7 +11,7 @@ const taskCenter = (() => {
       action:"查看成果", heading:"体验会反馈摘要 · v1", body:"参与者很快找到了新对话，但找回上周的成果花费了更多时间。",
       second:"请参与者筛选所属项目、查找一项已通过的任务并打开原成果，记录耗时与遇到的困难。",
       steps:["汇总访谈摘录","按使用场景归类","生成反馈摘要与验证清单"], evidence:"访谈摘录 v2 · 第 3、5 段。两份成果一起验收。"},
-    {id:"audit", title:"复查架构文档与代码的差异", project:"Centaurus", group:"active", status:"执行中", mode:"coding",
+    {id:"audit", slot:0, title:"复查架构文档与代码的差异", project:"Centaurus", group:"active", status:"执行中", mode:"coding",
       meta:"技术架构师 · 每周例行", hint:"技术架构师 · 已完成 2 / 4 步，正在比对依赖关系。", time:"今天 09:00", action:"查看进度",
       heading:"正在比对依赖关系", body:"本次使用文档 D3 和源码 S4。仅核对已授权的版本，未申请写入。",
       steps:["已核对文档版本","已读取源码索引","正在比对依赖关系","等待汇总差异与证据"]},
@@ -125,6 +125,8 @@ const taskCenter = (() => {
       const accepted = choice.dataset.decision==="accepted"
       r.group="ended"
       r.status=accepted?"已通过":"未采用"
+      if(accepted){r.flash=performance.now()+3000;setTimeout(paintBots,3005)}
+      paintBots()
       r.action="查看结论"
       r.steps.push("样例验收结果 · "+r.status)
       detail(root,r)
@@ -142,7 +144,7 @@ const taskCenter = (() => {
     if(existing)return existing.id
     const id="A-"+(18+rows.filter(r=>r.occurrence).length)
     rows.unshift({
-      id, occurrence:item.key, title:"比对资料更新 · "+id, project:"Centaurus", group:"review", status:"待验收", mode:"coding",
+      id, slot:0, occurrence:item.key, title:"比对资料更新 · "+id, project:"Centaurus", group:"review", status:"待验收", mode:"coding",
       meta:"技术架构师 v"+item.version+" · 例行 "+item.key, time:"本次模拟", action:"查看成果",
       hint:"例行 "+item.key+" · 已比对两份样例快照，请核对结果。",
       heading:"比对结果 · 样例", body:"源码 S4 与文档 D3 已对照。未修改文件或调用模型。",
@@ -151,5 +153,10 @@ const taskCenter = (() => {
     })
     return id
   }
-  return {view,mount,reset,claim}
+  function botWork(project){
+    return rows.filter(r=>r.project===project&&r.slot!==undefined&&(r.group!=="ended"||r.flash>performance.now()))
+      .map(r=>({slot:r.slot,state:r.group==="ended"?"done":r.group==="active"?"running":"review",
+        title:r.title,note:r.status+" · "+(r.group==="ended"?r.heading:r.hint),view:()=>{location.hash="tasks/"+r.id}}))
+  }
+  return {view,mount,reset,claim,botWork}
 })()
