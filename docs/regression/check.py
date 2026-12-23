@@ -25,14 +25,13 @@ SHEETS = {
     "v0.2": ("V0.2", ("v0.2/acceptance",),
              "D:11 C1-:9 C2-:7 C3-:5 C4-:3 RUN-:7 SEL-:11 PASTE-:4 DROP-:3 "
              "DIR1-:4 DIR2-:4 DIR3-:4 MT1-:3 MT2-:4 MT3-:4 MT4-:3"),
-    "v0.2.1": ("V0.2.1", ("v0.2.1/acceptance",), "TC-:16 BOT-:48 LAUNCH-:10"),
-    "v0.2.2": ("V0.2.2", ("v0.2.2/acceptance",), "LANG-:12"),
-    "v0.2.3": ("V0.2.3", ("v0.2.3/acceptance",),
-               "R1-:4 R2-:5 R3-:4 R4-:4 R5-:5 INT-:8"),
+    "v0.2.1": ("V0.2.1", ("v0.2.1/acceptance",), "R1-:4 R2-:5 LANG-:12"),
+    "v0.2.2": ("V0.2.2", ("v0.2.2/acceptance",), "TC-:16 BOT-:48 LAUNCH-:10"),
+    "v0.2.3": ("V0.2.3", ("v0.2.3/acceptance",), "R3-:4 R4-:4 R5-:5 INT-:8"),
     "cross-version": ("跨版本", (), "X-:10"),
 }
-PAGES = {"v0.1": ("interactions", 33), "v0.2.1": ("v0.2.1", 11),
-         "v0.2.2": ("v0.2.2", 4), "v0.2.3": ("v0.2.3", 3)}
+PAGES = {"v0.1": ("interactions", 33), "v0.2.1": ("v0.2.1", 4),
+         "v0.2.2": ("v0.2.2", 11), "v0.2.3": ("v0.2.3", 3)}
 
 
 def read(path):
@@ -162,11 +161,11 @@ def audit():
                 errors.append(at + " 缺桌面实现或测试")
             if name == "interactions" and not any("/test/" in r for r in refs):
                 errors.append(at + " 缺交互回归入口")
-            if name == "v0.2.3":
+            if name in ("v0.2.1", "v0.2.3") and key.startswith(("R", "INT-")):
                 fields = original.get(key, [])
                 if len(fields) != 2 or not all(fields) or expected != "。".join(fields) + "。":
                     errors.append(at + " 与原表场景或通过条件不一致")
-                if not any(r.partition("#")[0] == "../v0.2.3/acceptance.md" for r in refs):
+                if not any(r.partition("#")[0] == f"../{name}/acceptance.md" for r in refs):
                     errors.append(at + " 缺原验收表引用")
             cases.append((version, key, goal, state, evidence, expected, name))
         compare(errors, name, required, found)

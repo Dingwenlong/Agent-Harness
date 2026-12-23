@@ -1,6 +1,6 @@
 # 技能与工具
 
-[离线交互稿](../index.html#tools) · [设计目录](../README.md) · [V0.2.1 方案](../../../v0.2.1/README.md)
+[离线交互稿](../index.html#tools) · [设计目录](../README.md) · [V0.2.2 方案](../../../v0.2.2/README.md)
 
 ## 入口与任务
 

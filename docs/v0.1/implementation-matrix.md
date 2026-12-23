@@ -4,7 +4,7 @@
 
 跨版本核对请查[产品能力继承与回归矩阵](../regression/README.md)。以下保留各批次记录，原场景的当前处置见[早期基线](../regression/v0.1-base.md)与[统一任务](../regression/v0.1-tasks.md)。
 
-**后续设计**　[V0.2.1 的 Bot 验收场景](../v0.2.1/acceptance.md)单独追踪，暂不计入本矩阵的实测能力。离线原型只用于交互走查。
+**后续设计**　[V0.2.2 的 Bot 验收场景](../v0.2.2/acceptance.md)单独追踪，暂不计入本矩阵的实测能力。离线原型只用于交互走查。
 
 新任务遵循 [AD30](architecture-decisions.md#ad30-统一任务架构) 和 [AD31](architecture-decisions.md#ad31-统一运行时与学习边界)。[G0 六项离线契约](../v2/phase-2/g0-verification.md)和[本机验证](../v2/phase-2/local-verification.md)保留原范围。G1 暂缓，工程执行和原目录写回关闭。旧预览的运行方式见[历史归档](../archive/README.md)。
 

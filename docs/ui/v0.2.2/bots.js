@@ -25,7 +25,7 @@ const svg = name => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${icon
 document.body.innerHTML = `
   <header class="bar">
     <button data-action="fold" aria-label="切换侧栏">${svg("sidebar")}</button>
-    <a class="brand" href="#tasks"><img src="../centaurus.svg" alt=""><span>Centaurus</span><span class="shell-beta">设计稿 <span class="shell-version">v0.2.1</span></span></a>
+    <a class="brand" href="#tasks"><img src="../centaurus.svg" alt=""><span>Centaurus</span><span class="shell-beta">设计稿 <span class="shell-version">v0.2.2</span></span></a>
     <a class="btn find" href="../v0.1/pages/search.html">${svg("search")}<span>搜索工作区</span><kbd>Ctrl K</kbd></a>
     <span class="demo">合成样例 · 刷新重置</span>
     <button id="replay" aria-label="重播启航" title="重播启航">${svg("orbit")}<span>重播启航</span></button>
@@ -232,7 +232,7 @@ function render(){
   }
   bot = bots[id]
   rail()
-  document.title = (page==="designer"&&state.manual?"手工修订":titles[page])+" · Centaurus V0.2.1 离线设计"
+  document.title = (page==="designer"&&state.manual?"手工修订":titles[page])+" · Centaurus V0.2.2 离线设计"
   $("#spec").href = "pages/"+page+".md"
   $("#content").innerHTML = page in tabs?`<div class="row hero">${token(bot)}<div class="grow">
     <div class="row"><h1>${bot[0]}</h1><span class="${paused()||!allowed()?"wait":"live"}">${workStatus()}${allowed()?" · v"+version():""}</span></div><small>${bot[3]}</small></div>

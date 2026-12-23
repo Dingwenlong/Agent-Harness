@@ -4,17 +4,139 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
-  <title>驾驶舱与我的 Bot · Centaurus V0.2.1 离线设计</title>
+  <title>设置 · Centaurus</title>
   <link rel="icon" href="../centaurus.svg">
   <link rel="stylesheet" href="../v0.1/desktop.css">
-  <link rel="stylesheet" href="bots.css">
-  <link rel="stylesheet" href="task-center.css">
-  <link rel="stylesheet" href="launch.css">
-  <script defer src="task-center.js"></script>
-  <script defer src="bots.js"></script>
-  <script defer src="launch.js"></script>
+  <link rel="stylesheet" href="../v0.2.2/launch.css">
+  <link rel="stylesheet" href="language.css">
+  <script defer src="messages.js"></script>
+  <script defer src="language.js"></script>
+  <script defer src="../v0.2.2/launch.js"></script>
 </head>
-<body data-launch>
-  <noscript>离线交互稿需要浏览器启用 JavaScript。也可直接阅读<a href="README.md">设计说明</a>。</noscript>
+<body>
+  <noscript>请启用 JavaScript 或阅读<a href="README.md">设计说明</a>。</noscript>
+  <header class="bar">
+    <div class="brand"><img src="../centaurus.svg" alt=""><span>Centaurus</span>
+      <span class="shell-beta"><span data-text="prototype"></span><span class="shell-version">v0.2.1</span></span>
+    </div>
+    <label id="shortcut">
+      <span data-icon="globe"></span><select id="quick-language" data-hint="switchLanguage"></select>
+    </label>
+    <a class="btn" id="guide" href="pages/settings.md" data-hint="guide"><span data-icon="help"></span></a>
+  </header>
+  <nav class="rail" data-label="navigation">
+    <a class="navitem" href="#chat"><span data-icon="chat"></span><span data-text="chat"></span></a>
+    <a class="navitem" href="#cockpit"><span data-icon="cockpit"></span><span data-text="cockpit"></span></a>
+    <div class="recent">
+      <div class="group" data-text="recent"></div>
+      <a class="navitem" href="#cockpit/brief"><span data-icon="file"></span><span class="cut" lang="zh-CN">社区图书交换会清单</span></a>
+      <a class="navitem" href="#cockpit/logo"><span data-icon="file"></span><span class="cut" lang="en">Centaurus Brand Kit</span></a>
+    </div>
+    <div class="push">
+      <a class="navitem grow" href="#settings"><span data-icon="settings"></span><span data-text="settings"></span></a>
+    </div>
+  </nav>
+  <main>
+    <section id="settings" class="page" aria-labelledby="settings-title">
+      <h1 id="settings-title" data-text="settings"></h1>
+      <div class="split section-title">
+        <h2 data-text="appearance"></h2>
+        <button id="reset" class="text" data-text="reset"></button>
+      </div>
+      <div class="preference">
+        <span data-icon="globe"></span>
+        <div class="grow">
+          <label for="language" data-text="language"></label>
+          <small id="language-note" data-text="scope"></small>
+        </div>
+        <select id="language" aria-describedby="language-note">
+          <option lang="zh-CN" value="zh-CN" selected>简体中文</option>
+          <option lang="en" value="en">English</option>
+          <option lang="zh-TW" value="zh-TW">繁體中文（台灣）</option>
+        </select>
+      </div>
+      <div class="preference">
+        <span data-icon="palette"></span><b class="grow" data-text="mode"></b>
+        <div class="segment" role="group" id="theme" data-label="mode">
+          <button data-value="system" data-text="system" aria-pressed="true"></button>
+          <button data-value="light" data-text="light" aria-pressed="false"></button>
+          <button data-value="dark" data-text="dark" aria-pressed="false"></button>
+        </div>
+      </div>
+      <div class="preference">
+        <span data-icon="type"></span><b class="grow" data-text="size"></b>
+        <div class="segment" role="group" id="size" data-label="size">
+          <button data-value="small" data-text="small" aria-pressed="false"></button>
+          <button data-value="normal" data-text="normal" aria-pressed="true"></button>
+          <button data-value="large" data-text="large" aria-pressed="false"></button>
+        </div>
+      </div>
+      <div class="split section-title">
+        <h2 data-text="preview"></h2>
+        <button id="replay" class="text"><span data-icon="play"></span><span data-text="replay"></span></button>
+      </div>
+      <div class="sky-sample">
+        <img src="../centaurus.svg" alt="">
+        <p id="sample-message"></p>
+        <svg viewBox="0 0 240 120" aria-hidden="true">
+          <path d="M15 120Q140 118 170 39" stroke-dasharray="3 5"/>
+          <path d="M78 19L117 49L170 39L215 65M117 49L132 79" opacity=".46"/>
+          <g fill="currentColor"><circle cx="78" cy="19" r="1.5"/><circle cx="117" cy="49" r="2"/><circle cx="215" cy="65" r="1.5"/><circle cx="132" cy="79" r="1.5"/><path d="M170 26Q171 38 183 39Q171 40 170 52Q169 40 157 39Q169 38 170 26Z"/></g>
+        </svg>
+      </div>
+      <details id="checks">
+        <summary data-text="checks"></summary>
+        <small data-text="checksNote"></small>
+        <div class="sample-controls">
+          <label for="sample-fault" data-text="sampleCase"></label>
+          <select id="sample-fault">
+            <option value="none" data-text="sampleNormal"></option>
+            <option value="partial" data-text="samplePartial"></option>
+            <option value="missing" data-text="sampleMissing"></option>
+            <option value="fallback" data-text="sampleFallback"></option>
+            <option value="blocked" data-text="sampleBlocked"></option>
+            <option value="version" data-text="sampleVersion"></option>
+            <option value="unknown" data-text="sampleUnknown"></option>
+          </select>
+          <button id="sample-open" class="btn" data-text="sampleOpen"></button>
+        </div>
+        <section id="sample-review" hidden aria-labelledby="sample-title">
+          <h3 id="sample-title"></h3>
+          <small id="sample-warning"></small>
+          <div id="sample-copy" tabindex="0" role="region" aria-labelledby="sample-title">
+            <p id="sample-scope"></p>
+            <p id="sample-fee"></p>
+            <p id="sample-effect"></p>
+            <blockquote lang="zh-CN">整理一份社区图书交换会清单，包含场地、图书登记和分类摆放。</blockquote>
+          </div>
+          <div class="sample-controls">
+            <button id="sample-cancel"></button>
+            <button id="sample-confirm" class="primary" disabled></button>
+          </div>
+        </section>
+        <small id="sample-result" role="status"></small>
+        <small><a href="../v0.2.3/index.html#background" target="_blank" rel="noopener" data-text="runtimeChecks"></a></small>
+      </details>
+    </section>
+    <section id="cockpit" class="page" hidden aria-labelledby="cockpit-title">
+      <h1 id="cockpit-title" data-text="cockpit"></h1>
+      <div id="filters" role="group" data-label="filter">
+        <button data-value="all" aria-pressed="true" data-text="all"></button>
+        <button data-value="attention" aria-pressed="false" data-text="attention"></button>
+        <button data-value="review" aria-pressed="false" data-text="review"></button>
+        <button data-value="active" aria-pressed="false" data-text="active"></button>
+        <button data-value="done" aria-pressed="false" data-text="done"></button>
+      </div>
+      <div id="records"></div>
+      <small data-text="sampleNote"></small>
+    </section>
+    <section id="chat" class="page" hidden aria-labelledby="chat-title">
+      <img src="../centaurus.svg" alt="" width="52" height="52">
+      <h1 id="chat-title" data-text="ask"></h1>
+      <textarea rows="4" id="draft" data-label="draft" spellcheck="false" aria-describedby="draft-note"></textarea>
+      <small id="draft-note" data-text="noSend"></small>
+    </section>
+  </main>
+  <div id="feedback" hidden><span id="notice" role="status"></span><button class="text" data-text="retry" id="retry" hidden></button></div>
 </body>
 </html>

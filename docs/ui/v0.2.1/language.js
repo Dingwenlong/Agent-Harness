@@ -1,5 +1,5 @@
 "use strict"
-// 供标题栏、导航和复用的 V0.2.1 启航动画使用。
+// 供标题栏、导航和复用的 V0.2.2 启航动画使用。
 const icons = {
   arrow: "M4 12h16M13 5l7 7-7 7",
   globe: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2c-6 5-6 15 0 20 6-5 6-15 0-20Z",
@@ -20,7 +20,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const chooser = find("#language")
   const quick = find("#quick-language")
   quick.replaceChildren(...Array.from(chooser.options,option=>option.cloneNode(true)))
-  const key = "centaurus.prototype.v0.2.2.uiLocale"
+  const key = "centaurus.prototype.v0.2.1.uiLocale"
   const root = document.documentElement
   const systemDark = matchMedia("(prefers-color-scheme: dark)")
   const checks = find("#checks")
@@ -76,15 +76,18 @@ document.addEventListener("DOMContentLoaded", () => {
     const dates = new Intl.DateTimeFormat(root.lang,{dateStyle:"medium",timeStyle:"short"})
     for (const el of all("time")) el.textContent = dates.format(new Date(el.dateTime))
 
-    // 保留启航原型的两个动画节点，标点和空格随译文变化。
+    // V0.2.2 动画只用于预览。没有该演示资源时仍可走查三语和审批。
+    find("#sample-message").textContent = translate("fuel") + translate("flight")
     const line = find("#launch-message")
-    const fuel = line.firstElementChild, flight = line.lastElementChild
-    fuel.textContent = translate("fuel")
-    flight.textContent = translate("flight")
-    line.replaceChildren(fuel,flight)
-    find("#sample-message").textContent = line.textContent
-    find("#launch").setAttribute("aria-label",translate("launch"))
-    find("#launch button").firstChild.textContent = translate("skip")+" "
+    find("#replay").hidden = !line
+    if (line) {
+      const fuel = line.firstElementChild, flight = line.lastElementChild
+      fuel.textContent = translate("fuel")
+      flight.textContent = translate("flight")
+      line.replaceChildren(fuel,flight)
+      find("#launch").setAttribute("aria-label",translate("launch"))
+      find("#launch button").firstChild.textContent = translate("skip")+" "
+    }
     find("#sample-result").textContent = result ? translate(result) : ""
   }
 
@@ -230,8 +233,8 @@ document.addEventListener("DOMContentLoaded", () => {
     chooser.focus()
   }
   window.addEventListener("keydown",event=>{
-    if (event.key==="Escape" && !review.hidden && !find("#launch").open) closeSample("sampleCancelled")
-    if (event.ctrlKey && event.key==="," && !find("#launch").open) {
+    if (event.key==="Escape" && !review.hidden && !find("#launch")?.open) closeSample("sampleCancelled")
+    if (event.ctrlKey && event.key==="," && !find("#launch")?.open) {
       event.preventDefault()
       openLanguage()
     }
