@@ -84,6 +84,11 @@ enum Action {
     Search {
         query: String,
     },
+    Method {
+        slug: String,
+        version: i64,
+        digest: String,
+    },
     Load {
         slug: String,
         version: i64,
@@ -108,6 +113,22 @@ struct Snapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     checks: Vec<Check>,
 }
+fn portable_method(trace: &trace::Trace, checks: &[Check]) -> String {
+    let mut body = String::new();
+    for (i, step) in trace.steps.iter().enumerate() {
+        body.push_str(&format!("{}. {step}\n", i + 1));
+    }
+    if !checks.is_empty() {
+        body.push_str("\n额外核对项\n");
+        for check in checks {
+            body.push_str(&format!("- {}\n", check.instruction()));
+        }
+        body.push('\n');
+    }
+    body.push_str("交付前核对原始要求、证据与缺口，提交用户验收。\n");
+    body
+}
+
 impl Snapshot {
     fn preview(&self, full: bool) -> Value {
         let mut result = json!({"slug":self.slug,"version":self.version,"name":self.name,"digest":self.package_hash,"scripts":false});
@@ -132,17 +153,7 @@ impl Snapshot {
         let slug = slug(ctx, &name)?;
         let policy = ctx.policy(db)?;
         let mut body=format!("---\nname: {slug}\ndescription: {name}\n---\n# {name} · v{version}\n\n仅供当前项目在本机参考。每次重新确认输入和权限，禁止脚本和自动外发。\n\n");
-        for (i, step) in trace.steps.iter().enumerate() {
-            body.push_str(&format!("{}. {step}\n", i + 1));
-        }
-        if !checks.is_empty() {
-            body.push_str("\n额外核对项\n");
-            for check in &checks {
-                body.push_str(&format!("- {}\n", check.instruction()));
-            }
-            body.push('\n');
-        }
-        body.push_str("交付前核对原始要求、证据与缺口，提交用户验收。\n");
+        body.push_str(&portable_method(&trace, &checks));
         let seal = digest(&(&trace.seal, &policy, previous));
         body.push_str(&format!("\n来源验收与策略摘要 {seal}\n"));
         let package_hash = sha256(body.as_bytes());
@@ -294,7 +305,7 @@ pub fn handle(
 ) -> Result<Value> {
     let ctx = Context { owner, space, sid };
     let action: Action = serde_json::from_value(request).map_err(|_| INVALID)?;
-    let behavior = if matches!(action, Action::Search { .. }) {
+    let behavior = if matches!(action, Action::Search { .. } | Action::Method { .. }) {
         TransactionBehavior::Deferred
     } else {
         TransactionBehavior::Immediate
@@ -339,6 +350,21 @@ pub fn handle(
             return publish::complete(db, ctx, &slug, version, &digest);
         }
         Action::Search { query } => search(&tx, ctx, &query)?,
+        Action::Method {
+            slug,
+            version,
+            digest,
+        } => {
+            let skill = active(&tx, ctx, &slug, version, &digest)?;
+            // Only the generated checklist is portable. Keep the task title,
+            // origin, local instructions and approval seal in the archive.
+            let source = Context {
+                sid: &skill.session,
+                ..ctx
+            };
+            let trace = trace::extract(&tx, source, &skill.task)?;
+            json!({"method":portable_method(&trace, &skill.checks)})
+        }
         Action::Load {
             slug,
             version,

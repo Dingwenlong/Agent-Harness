@@ -4,12 +4,14 @@ import {basename,join} from "node:path"
 import {categories,rights,type DirectoryInput,type DirectoryPage,type DirectoryResult} from "../directory"
 import {check,decode,hash,portable,sealed,type Candidate,type Legacy,type Scan} from "./directoryPackages"
 import {transaction,type Registry} from "./directoryStore"
+import {boardStamp,canvasRows,type BoardStamp} from "./directoryCanvas"
+import {distributionHost,validateTransfer} from "./distributionHost"
 
 type Send=<T>(input:unknown)=>Promise<T>
 type Confirm=(v:number,title:string,message:string,body:string,action:string)=>Promise<boolean>
 type Scope={space:string;session:string;name:string;enabled:boolean;generation:number;revision:number}
 type Ref={key:string;digest:string}
-type View={space:string;revision:number;current:()=>boolean;stamp:string;expires:number;refs:Map<string,Ref>}
+type View={space:string;revision:number;current:()=>boolean;stamp:string;expires:number;refs:Map<string,Ref>;canvas?:BoardStamp}
 const token=()=>randomBytes(16).toString("hex")
 const valid=(v:unknown)=>typeof v==="string"&&/^[a-f0-9]{32}$/.test(v)
 const stale="ERR_APPROVAL_STALE"
@@ -20,8 +22,10 @@ const safeTitle=(s:string)=>s.replace(/[\p{Cc}\p{Cf}]/gu,"").slice(0,60)
 function validate(input:DirectoryInput){
   check(input&&typeof input==="object"&&valid(input.space))
   const {op}=input
-  check(["list","bind","remove","enable","disable","read","start","stop"].includes(op))
+  check(["list","bind","remove","enable","disable","read","start","stop","canvas","transfer"].includes(op))
   const fields=["op","space"]
+  if(op==="canvas")fields.push("board","revision","change")
+  if(op==="transfer"){fields.push("request");validateTransfer(input.request)}
   if(["remove","enable","disable","read"].includes(op)){
     check("ref" in input&&valid(input.ref))
     fields.push("ref")
@@ -37,13 +41,15 @@ function validate(input:DirectoryInput){
 // manifest text. The renderer can select an existing, expiring row only.
 export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
   let last:View|undefined,locked=false
-  return async(input:DirectoryInput,v:number,tag:string,current:()=>boolean):Promise<DirectoryResult>=>{
+  const transfer=distributionHost(win,send)
+  return async(input:DirectoryInput,v:number,tag:string,current:()=>boolean,distribution:boolean):Promise<DirectoryResult>=>{
     validate(input)
     check(sealed(tag)&&current(),"ERR_SCOPE_INVALID")
     check(!locked,"ERR_DIRECTORY_BUSY")
     locked=true
     try{
       const {space,op}=input
+      if(op==="canvas"||op==="transfer")check(distribution)
       const dir=join(app.getPath("userData"),"project-tasks")
       const localDB=<T>(fn:(db:Registry)=>T)=>{
         check(current(),stale)
@@ -60,15 +66,17 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
       const request=(path:string,mode:"probe"|"project"|"user",identity?:string)=>
         send<Scan>({op:"directory.scan",space,path,mode,...identity?{identity}:{}})
       const history=last
-      if(op!=="list"){
+      if(op!=="list"&&!(op==="canvas"&&input.change?.action==="list")){
         check(history&&history.current()&&history.space===space&&history.stamp===stamp&&
+          !!history.canvas===(op==="canvas")&&
           history.expires>performance.now()&&history.revision===localDB(db=>db.state().revision),stale)
       }
       last=undefined
       const ref="ref" in input?history?.refs.get(input.ref):undefined
       if("ref" in input)check(ref,stale)
       const ask=async(message:string,lines:string[],accept:string)=>{
-        const yes=await confirm(v,"扩展中心 · 项目授权",message,[project,...lines,local].join("\n"),accept)
+        const yes=await confirm(v,op==="transfer"?"扩展中心 · 保存与导出":"扩展中心 · 项目授权",
+          message,[project,...lines,...op==="transfer"?[]:[local]].join("\n"),accept)
         await verify()
         check(history&&history.expires>performance.now(),stale)
         return yes
@@ -82,6 +90,8 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
         const initial=localDB(db=>db.state())
         const items:Candidate[]=[],issues=new Set<string>(),lostRoots=new Set<string>()
         const learned:DirectoryPage["learned"]=[]
+        const paths=new Map<string,string>()
+        const methods=new Map<string,{name:string;slug:string;version:number;digest:string}>()
         async function scan(path:string,root?:typeof initial.roots[number]){
           const label=root?.label??"用户目录"
           try{
@@ -91,7 +101,9 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
             for(const code of data.issues)issues.add(label+" · "+(code==="ERR_DIRECTORY_LIMIT"?"有文件超过大小或数量限制":blocked))
             for(const pack of data.packages){
               try{
-                items.push(...decode(pack,{source,origin:root?"project":"personal",label}))
+                const entries=decode(pack,{source,origin:root?"project":"personal",label})
+                for(const item of entries)paths.set(item.key,join(path,root&&pack.kind==="skills"?".agents":".centaurus",pack.kind,pack.folder))
+                items.push(...entries)
               }catch{issues.add(label+" · 清单无效、标识受保护或内容受限")}
             }
           }catch{
@@ -110,10 +122,13 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
               items.push(...portable(row,{source:hash(["portable",library,row.origin]),origin:"portable",label:"个人导入库"}))
             }catch{issues.add("有旧包无法核验，请从原画布查看。")}
           }catch{issues.add("旧导入库暂不可用。")}
-          if(target.enabled)try{
-            const result=await send<{items:DirectoryPage["learned"]}>({op:"session.learning",space,session:target.session,
+          if(target.enabled&&op!=="canvas")try{
+            const result=await send<{items:{name:string;slug:string;version:number;digest:string}[]}>({op:"session.learning",space,session:target.session,
               kind:"learn",input:{op:"search",query:""}})
-            for(const item of result.items)if(sealed(item.digest))learned.push({name:item.name,version:item.version,digest:item.digest})
+            for(const item of result.items)if(sealed(item.digest)){
+              learned.push({name:item.name,version:item.version,digest:item.digest})
+              methods.set(item.digest,item)
+            }
           }catch{issues.add("项目提炼技能暂不可用。")}
         }
         await verify()
@@ -121,7 +136,7 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
           check(db.state().revision===initial.revision,stale)
           return db.inspect(items)
         })
-        return {...state,lostRoots,issues:[...issues],learned}
+        return {...state,lostRoots,issues:[...issues],learned,methods,paths}
       }
 
       function present(data:Awaited<ReturnType<typeof collect>>,message?:string,note?:string):DirectoryResult{
@@ -132,12 +147,14 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
           return id
         }
         const page:DirectoryPage={
-          name:target.name,enabled:target.enabled,discover:data.discover,issues:data.issues,learned:data.learned,log:data.log,
+          name:target.name,enabled:target.enabled,discover:data.discover,issues:data.issues,log:data.log,
+          distribution,drafts:distribution&&op!=="canvas"&&target.enabled?localDB(db=>db.drafts()):undefined,
+          learned:data.learned.map(m=>({...m,ref:distribution?issue(m.digest,m.digest):undefined})),
           roots:data.roots.map(r=>({ref:issue(r.source),label:r.label,lost:data.lostRoots.has(r.source)})),
           lost:data.lost.map(g=>({ref:issue(g.key,g.digest),kind:g.kind,digest:g.digest})),
           items:data.entries.map(({value,blocked,active,replace})=>{
-            const {kind,slug,name,origin,label,version,digest,provider,requirements}=value
-            return {ref:issue(value.key,digest),kind,slug,name,origin,label,version,digest,provider,requirements,
+            const {kind,slug,name,origin,label,version,digest,provider,requirements,effects}=value
+            return {ref:issue(value.key,digest),kind,slug,name,origin,label,version,digest,provider,requirements,effects,
               blocked,replace,access:active?.access,revision:active?.revision}
           })
         }
@@ -145,6 +162,41 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
         return {page,message,note}
       }
       if(op==="list")return present(await collect())
+      if(op==="canvas"){
+        check(target.enabled,stale)
+        const board=await boardStamp(send,input)
+        const data=await collect()
+        check(hash(board)===hash(await boardStamp(send,input)),stale)
+        const {library}=board
+        const result=localDB(db=>{
+          const layout=db.layout(library,input.board)
+          if(input.change.action!=="list")check(history?.canvas&&history.revision===data.revision&&
+            hash(history.canvas)===hash({...board,layout:layout.revision}),stale)
+          const rows=canvasRows(input,data.entries,layout,history?.refs)
+          if(input.change.action!=="list"){
+            check(data.discover&&db.state().revision===data.revision,stale)
+            db.saveLayout(library,input.board,rows.layout)
+            rows.layout.revision++
+          }
+          return rows
+        })
+        const {page}=present({...data,entries:result.entries,roots:[],log:[],lost:[],issues:[]})
+        const ids=new Map(result.entries.map((row,i)=>[row.value.key,page.items[i].ref]))
+        page.canvas={cards:result.layout.cards.map(c=>ids.get(c.key)!),folded:result.layout.folded}
+        last!.canvas={...board,layout:result.layout.revision}
+        return {page}
+      }
+      if(op==="transfer"){
+        check(target.enabled&&history,stale)
+        const fresh=async()=>{
+          const data=await collect()
+          check(data.discover&&history.current()&&history.expires>performance.now()&&history.revision===data.revision,stale)
+          return data
+        }
+        const data=await fresh()
+        const result=await transfer(input.request,{space,stamp,session:target.session,refs:history.refs,data,fresh,current,ask,db:localDB})
+        return {...present(await collect()),...result}
+      }
       if(op==="bind"){
         check(target.enabled&&localDB(db=>db.state().discover))
         const pick=await dialog.showOpenDialog(win,{title:"选择本项目的扩展目录根",properties:["openDirectory"]})

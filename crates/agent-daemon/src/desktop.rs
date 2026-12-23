@@ -325,8 +325,7 @@ fn connection(
                         .lock()
                         .map_err(|_| CLOSED)?
                         .store()?
-                        .directory_scope(space)?;
-                    Ok(())
+                        .directory_scope(space)
                 });
                 let reply = match result {
                     Ok(value) => json!({"ok":value}),
@@ -382,6 +381,8 @@ fn connection(
                         caps.push(json!("agent_dispatch_gate_v1"));
                         #[cfg(windows)]
                         caps.push(json!("extension_directory_v1"));
+                        #[cfg(windows)]
+                        caps.push(json!("extension_distribution_v1"));
                     }
                 }
             }

@@ -91,7 +91,7 @@ impl Store {
             )
             .map_err(db_error)?;
         Ok(
-            json!({"space":space,"name":name,"session":sid,"enabled":enabled,
+            json!({"space":space,"home":home(&db,&self.owner)?==space,"name":name,"session":sid,"enabled":enabled,
             "generation":generation,"revision":revision}),
         )
     }

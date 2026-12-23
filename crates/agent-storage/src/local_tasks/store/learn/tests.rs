@@ -147,6 +147,7 @@ fn approved_workflow_loads_on_demand_and_new_version_never_replaces_pinned_conte
     assert_eq!(sha256(&bytes), draft["digest"]);
     assert_eq!(call(&mut db, request).unwrap(), draft);
     assert!(call(&mut db, cmd("load", &draft)).is_err());
+    assert!(call(&mut db, cmd("method", &draft)).is_err());
     assert_eq!(
         call(&mut db, json!({"op":"search","query":""})).unwrap()["items"],
         json!([])
@@ -164,6 +165,10 @@ fn approved_workflow_loads_on_demand_and_new_version_never_replaces_pinned_conte
     let listed = call(&mut db, json!({"op":"search","query":"度清"})).unwrap();
     assert_eq!(listed["items"][0]["slug"], draft["slug"]);
     assert!(listed["items"][0].get("body").is_none());
+    let method = call(&mut db, cmd("method", &draft)).unwrap();
+    let body = method["method"].as_str().unwrap();
+    assert!(body.contains("交付前核对"));
+    assert!(!body.contains("来源验收") && !body.contains("仅供当前项目"));
     assert_eq!(selected(&db).unwrap(), None);
     assert_eq!(call(&mut db, cmd("load", &draft)).unwrap(), draft);
     assert_eq!(selected(&peer).unwrap(), Some(draft.clone()));

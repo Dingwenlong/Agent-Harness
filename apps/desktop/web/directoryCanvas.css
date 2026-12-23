@@ -1,0 +1,30 @@
+.canvas-catalog{margin:10px 0 15px;font-size:var(--read-meta,13px);overflow-wrap:anywhere}
+.canvas-catalog button{font:inherit;color:inherit}
+.canvas-catalog .cl-add{display:flex;align-items:center;gap:5px;color:var(--primary);padding:4px 0}
+.cl-header,.cl-line{display:flex;gap:5px;align-items:center;width:100%}
+.cl-header{padding:9px 2px;font-weight:600!important}
+.cl-header[aria-expanded=false] svg:last-child{transform:rotate(-90deg)}
+.cl-choose,.cl-card{border:1px solid var(--edge,var(--stroke));border-radius:10px;background:var(--paper);margin-bottom:6px}
+.cl-choose{padding:7px}
+.cl-line button,.cl-option{display:flex;align-items:center;padding:5px 3px;border-radius:5px}
+.cl-line button:hover,.cl-option:hover,.cl-line button[aria-pressed=true]{background:var(--tint);color:var(--primary)}
+.cl-line button:disabled{opacity:.35}
+.cl-card{padding:4px 6px}
+.cl-card .cl-line{gap:1px;color:var(--secondary)}
+.cl-card .cl-name{min-width:0;flex:1;text-align:left;display:block;color:var(--ink)}
+.cl-card[draggable=true]{cursor:grab}
+.cl-detail,.cl-choose p,.cl-option small{font-size:12px;line-height:1.6;color:var(--secondary)}
+.cl-detail{padding:8px;border-top:1px solid var(--edge,var(--stroke))}
+.cl-detail p,.cl-choose p{margin:4px 0}
+.cl-option{width:100%;flex-direction:column;align-items:flex-start;text-align:left}
+.transfer-actions,.package-editor{margin:12px 0}
+.transfer-actions details{flex-basis:100%}
+.transfer-actions summary,.package-editor summary{cursor:pointer;color:var(--secondary);font-size:var(--read-meta,13px)}
+.package-editor{min-inline-size:0;display:grid;gap:10px;background:var(--paper)}
+.package-editor .pkg-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.package-editor label{display:grid;gap:6px;min-width:0;font-size:var(--read-meta,13px);color:var(--secondary)}
+.package-editor .field{min-width:0;width:100%;color:var(--ink);background:var(--sheet);border:1px solid var(--edge);padding:9px 11px;border-radius:8px}
+.package-editor textarea.field{resize:vertical;min-height:105px;line-height:1.65}
+.package-editor h3,.package-editor p{margin:0}
+.package-editor .primary,.package-editor .outline,.transfer-actions .outline{display:inline-flex;align-items:center;gap:6px}
+.package-editor details{max-height:150px;overflow:auto}

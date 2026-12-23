@@ -50,7 +50,7 @@ export function registerPortable(win: BrowserWindow, handle: Handle, send: Send)
       const chosen = await dialog.showOpenDialog(win, {
         title: kind === "file" ? "选择 SKILL.md" : "选择本机插件目录",
         properties: [kind === "file" ? "openFile" : "openDirectory", "dontAddToRecent"],
-        ...(kind === "file" ? { filters: [{ name: "Skill", extensions: ["md"] }] } : {}),
+        ...(kind === "file" ? { filters: [{ name: "技能", extensions: ["md"] }] } : {}),
       })
       if (chosen.canceled || chosen.filePaths.length !== 1) return null
       const path = chosen.filePaths[0]

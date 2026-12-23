@@ -193,6 +193,14 @@ try{
     assert(directory.page.learned.some(s=>s.digest===digest&&s.version===version&&s.name===skill.name))
     assert(!JSON.stringify(directory.page.learned).includes(skill.body))
     assert.equal(directory.page.log.length,0)
+    const method=directory.page.learned.find(row=>row.digest===digest)
+    const copy=await page.evaluate(({space,ref})=>window.harness.projects.directory({
+      space,op:"transfer",request:{action:"copy",ref}
+    }),{space,ref:method.ref})
+    assert(copy.editor.draft.body.includes("交付前核对"))
+    assert(!copy.editor.draft.body.includes(digest))
+    assert.doesNotMatch(copy.editor.draft.body,/来源验收|当前项目|私有材料/)
+    assert.equal(copy.page.log.length,0)
     assert.equal(await readFile(archive,"utf8"),skill.body)
   }
   assert.equal((await turn()).skill,null)

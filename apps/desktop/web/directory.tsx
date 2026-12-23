@@ -1,12 +1,13 @@
-import {useEffect,useRef,useState} from "react"
+import {useEffect,useEffectEvent,useRef,useState} from "react"
 import {BookOpen,Boxes,ChevronDown,FolderPlus,History,Layers3,RefreshCw,Search,ShieldCheck,Wrench} from "lucide-react"
-import {categories,rights,type Category,type DirectoryInput,type DirectoryResult,type ResourceRow} from "../directory"
+import {categories,rights,type Category,type DirectoryInput,type DirectoryResult,type ResourceRow,type Editor,type Transfer} from "../directory"
+import {Distribution} from "./distribution"
 import "./directory.css"
 
 const labels={personal:"用户目录",project:"项目目录",portable:"个人导入库"}
 const guide={
-  plugins:"插件可以附带 Skill 和小工具。启用插件后，附带项仍需分别授权。",
-  skills:"Skill 说明工作步骤和验收方法。项目提炼的技能仍在原会话中审核与载入。",
+  plugins:"插件可以附带技能和小工具。启用插件后，附带项仍需分别授权。",
+  skills:"技能描述工作步骤和验收方法。项目提炼的技能可在原会话中审核和载入。",
   tools:"小工具描述一项可复用的操作。目前只开放版本登记和本机阅读。"
 }
 type Action=DirectoryInput extends infer I?I extends DirectoryInput?Omit<I,"space">:never:never
@@ -18,37 +19,55 @@ export function Directory({space,kind}:{space:string;kind:Category}){
   const [query,search]=useState("")
   const [source,filter]=useState("all")
   const [busy,wait]=useState(false)
+  const [renewing,renew]=useState(false)
   const [menu,toggle]=useState<"roots"|"log">()
   const [open,expand]=useState<string>()
   const [note,reading]=useState<string>()
+  const [editor,edit]=useState<Editor>()
   const lock=useRef(false),live=useRef(false)
   const page=result?.page
-  async function act(action:Action,row?:string){
+  async function act(action:Action,row?:string,soft=false){
     if(lock.current||!live.current)return
     lock.current=true
-    wait(true);warn("");reading(undefined)
+    wait(true);renew(soft);warn("");reading(undefined)
     try{
       const next=await api.directory({...action,space})
       if(live.current){
         set(next)
+        if(next?.editor)edit(next.editor)
         if(action.op==="read")reading(row)
         if(action.op==="remove"||action.op==="stop")expand(undefined)
       }
     }catch(error){
       if(live.current){
         const reason=error instanceof Error?error.message.split("Error: ").at(-1):undefined
-        warn((reason?.startsWith("无法确认该本机目录")?reason:"未能核对当前授权。")+"请刷新后重试。")
-        set(undefined);expand(undefined)
+        warn(action.op==="transfer"?(reason||"未能完成操作。")+" 草稿仍保留。":
+          (reason?.startsWith("无法确认该本机目录")?reason:"未能核对当前授权。")+"请刷新后重试。")
+        expand(undefined)
+        if(action.op==="transfer")try{
+          const next=await api.directory({op:"list",space})
+          if(live.current)set(next)
+        }catch{if(live.current)set(undefined)}
+        else set(undefined)
       }
-    }finally{lock.current=false;if(live.current)wait(false)}
+    }finally{lock.current=false;if(live.current){wait(false);renew(false)}}
   }
+  const recheck=useEffectEvent((expired:boolean)=>{
+    if(lock.current||!live.current)return
+    const editing=editor?.draft.kind===kind&&document.hasFocus()
+    if(!expired||editing){
+      void act({op:"list"},undefined,editing)
+      return
+    }
+    set(undefined);expand(undefined);reading(undefined);warn("本次目录核对已过期，请刷新。")
+  })
   useEffect(()=>{
     live.current=true
     void act({op:"list"})
     const lost=api.console.onDisconnect(()=>{
-      live.current=false;set(undefined);wait(false);warn("本机连接已断开，请重新打开应用。")
+      live.current=false;set(undefined);edit(undefined);wait(false);warn("本机连接已断开，请重新打开应用。")
     })
-    const focus=()=>{if(!lock.current)void act({op:"list"})}
+    const focus=()=>recheck(false)
     window.addEventListener("focus",focus)
     return ()=>{live.current=false;lost();window.removeEventListener("focus",focus)}
   },[space])
@@ -58,14 +77,12 @@ export function Directory({space,kind}:{space:string;kind:Category}){
   },[kind])
   useEffect(()=>{
     if(!page)return
-    // Expire local text and row references together. No periodic scan.
-    const timer=setTimeout(()=>{
-      if(lock.current||!live.current)return
-      set(undefined);expand(undefined);reading(undefined);warn("本次目录核对已过期，请刷新。")
-    },120000)
+    // Renew references in place while editing. Typing never extends a reference.
+    const timer=setTimeout(()=>recheck(true),120000)
     return ()=>clearTimeout(timer)
   },[page])
   const term=query.trim().toLowerCase()
+  const transfer=(request:Transfer)=>void act({op:"transfer",request})
   const match=(...values:string[])=>values.join(" ").toLowerCase().includes(term)
   const items=page?.items.filter(r=>r.kind===kind&&(source==="all"||source===r.origin||source==="on"&&r.access)
     &&match(r.name,r.slug,r.label,r.provider??"",r.version))??[]
@@ -98,6 +115,8 @@ export function Directory({space,kind}:{space:string;kind:Category}){
         {r.access&&<div className="dir-line">
           {r.access==="read"&&<button className="ct-minor" disabled={busy||!allowed}
             onClick={()=>void act({op:"read",ref:r.ref},key)}>查看说明</button>}
+          {page?.distribution&&r.access==="read"&&kind!=="plugins"&&<button className="ct-minor" disabled={busy||!allowed||!!editor}
+            onClick={()=>transfer({action:"copy",ref:r.ref})}>{kind==="skills"?"另存技能":"导出小工具"}</button>}
           <button className="ct-minor" disabled={busy||!allowed}
             onClick={()=>void act({op:"enable",ref:r.ref,access:r.access==="index"?"read":"index"})}>
             {r.access==="index"?"允许本机阅读":"改为仅登记版本"}</button>
@@ -146,6 +165,8 @@ export function Directory({space,kind}:{space:string;kind:Category}){
           <span>{r.action}</span><code title={r.digest}>{r.digest.slice(0,12)}</code>
         </div>)}
       </div>}
+      {page.distribution&&page.enabled&&page.discover&&kind!=="plugins"&&
+        <Distribution key={kind} {...{kind,page,editor,edit,busy,renewing,transfer}}/>}
       {result?.message&&<p role="status">{result.message}</p>}
       {!page.enabled&&<p>当前项目已停止新提交，仍可撤销许可。</p>}
       {page.issues.map(s=><p className="dir-alert" key={s}>{s}</p>)}
@@ -168,6 +189,7 @@ export function Directory({space,kind}:{space:string;kind:Category}){
           {learned.map(r=><li key={r.digest} className="dir-row">
             <strong>{r.name}</strong> <small>v{r.version} · 项目提炼</small>
             <p>原项目归档 · {r.digest.slice(0,12)} · 请在会话中载入</p>
+            {r.ref&&<button className="outline" disabled={busy||!!editor} onClick={()=>transfer({action:"copy",ref:r.ref!})}>另存通用步骤</button>}
           </li>)}
         </ul>:<div className="dir-empty">
           {term||source!=="all"?"没有符合条件的扩展":<>

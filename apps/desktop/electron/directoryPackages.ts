@@ -81,12 +81,13 @@ export function decode(pack:Package,location:Location):Candidate[]{
     const key=slug(data.id??id)
     check(!parent||key===id)
     const needs=[...requirements(data.permissions),...requirements(data.dependencies)]
-    if(data.effects!==undefined)needs.push(...requirements(data.effects))
+    const effects=requirements(data.effects)
+    needs.push(...effects)
     if(data.implementation!==undefined){
       check(typeof data.implementation==="string"&&data.implementation.split("/").every((s:string)=>!!slug(s)))
     }
-    return resource(location,"tools",key,label(data.name??key),version(data.version??parent?.version),
-      digest,text(data.description??data.name??key),needs,parent)
+    return {...resource(location,"tools",key,label(data.name??key),version(data.version??parent?.version),
+      digest,text(data.description??data.name??key),needs,parent),effects}
   }
   if(kind==="skills")return [skill("SKILL.md",folder)]
   if(kind==="tools")return [tool("tool.json",folder)]

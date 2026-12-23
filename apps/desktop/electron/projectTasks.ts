@@ -18,6 +18,7 @@ import {consoleReader,supportsConsole} from "./agentConsole"
 import {quoteBlock,type AttachmentRequest,type Execution,type ExecutionTarget,type ImportedFiles,type Excerpt} from "../conversation"
 import {privateMarks} from "./privateMarks"
 import {directoryHost} from "./directoryHost"
+import {transaction as directoryTransaction} from "./directoryStore"
 
 import {watchPage,type Watermark} from "./consoleWatch"
 import type {Subscription} from "./daemonFrames"
@@ -34,6 +35,14 @@ const errors:Record<string,string> = {
   ERR_DIRECTORY_ROOT:"无法确认该本机目录，或已绑定此位置。最多可添加 8 个项目目录。",
   ERR_DIRECTORY_LIMIT:"目录内容超过只读检查上限。",
   ERR_DIRECTORY_BUSY:"目录正在刷新，请稍后再试。",
+  ERR_PACKAGE_PRIVATE:"文件含路径、凭据或私有信息，请另做可分享版本。",
+  ERR_PACKAGE_FORMAT:"请核对包标识、版本、声明字段及文件类型。标识使用小写英文字母或数字开头。",
+  ERR_PACKAGE_PLUGIN:"请选择独立的可编辑插件源包，不能修改已安装目录。",
+  ERR_PACKAGE_CUSTOM:"这里是扩展发现目录。请改选独立导出位置，或明确选择用户级或项目级保存。",
+  ERR_PACKAGE_MISSING:"缺少引用文件，或无法验证可分发的完整依赖。自包含仅支持明确写明「依赖：无」的纯说明技能。",
+  ERR_PACKAGE_EXISTS:"同名条目已存在，请改名或更换位置。原件未覆盖。",
+  ERR_PACKAGE_LIMIT:"包文件数量、大小或草稿数量超过上限。",
+  ERR_PACKAGE_WRITE:"无法新建完整包，请核对目录写入权限和空间。",
   ERR_DISPATCH_HELD:"任务已暂停，请先核对派发状态。",
   ERR_DISPATCH_UNKNOWN:"操作结果待核对，请刷新任务进度。",
   ERR_POSTER_TITLE:"请用「海报」加 1 至 12 字的标题。",
@@ -107,7 +116,7 @@ async function identity(path:string){
 // A new app-local owner is bound once, separately from the personal model vault.
 // Neither an unbound database nor a lost active file may be adopted on a retry.
 type Attached = {space:string;session:string;id:string}
-async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enabled:boolean,conversation:boolean,tag:string,events:boolean,gates:boolean,directory:boolean)=>void):Promise<Send> {
+async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enabled:boolean,conversation:boolean,tag:string,events:boolean,gates:boolean,directory:boolean,distribution:boolean)=>void):Promise<Send> {
   const dir=join(app.getPath("userData"),"project-tasks")
   if(process.platform==="win32"){
     const prepared=await send<{ready:boolean}>({op:"profile.prepare"})
@@ -139,7 +148,7 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enab
     requireValid(ready&&exact(run,["space","session","id"])&&valid(run.space)&&valid(run.session)&&valid(run.id),"ERR_SCOPE_INVALID")
     resume(run)
   }
-  negotiated(supportsConsole(hello.capabilities),hello.capabilities?.includes("conversation_read_v1")===true,tag,hello.capabilities?.includes("agent_console_events_v1")===true,hello.capabilities?.includes("agent_dispatch_gate_v1")===true,hello.capabilities?.includes("extension_directory_v1")===true)
+  negotiated(supportsConsole(hello.capabilities),hello.capabilities?.includes("conversation_read_v1")===true,tag,hello.capabilities?.includes("agent_console_events_v1")===true,hello.capabilities?.includes("agent_dispatch_gate_v1")===true,hello.capabilities?.includes("extension_directory_v1")===true,hello.capabilities?.includes("extension_distribution_v1")===true)
   const verifyBinding=async()=>requireValid(await identity(db)===bound && (await readFile(active,"utf8"))===tag &&
       (await readFile(intent,"utf8"))===owner,"ERR_SCOPE_INVALID")
   return async <T>(cmd:unknown,subscription?:Subscription)=>{
@@ -160,10 +169,12 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let init:Promise<Send>|undefined
   let canObserve=false,canWatch=false,canDispatch=false,disconnected=false
   let conversationTag="",directoryTag=""
+  let canDistribute=false,deletingBoard=false
   let attached:{job:ProjectLoop;session:string}|undefined
   const ready=()=>init??=initialize(tasks,run=>{
     attached={session:run.session,job:ProjectLoop.attached(run.id,run.space,send)}
-  },(enabled,conversation,tag,events,gates,directory)=>{
+  },(enabled,conversation,tag,events,gates,directory,distribution)=>{
+    canDistribute=distribution&&directory
     canObserve=enabled;canDispatch=gates;canWatch=enabled&&events
     conversationTag=conversation?tag:""
     directoryTag=directory?tag:""
@@ -509,7 +520,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     await ready()
     if(!directoryTag)return null
     const session=sessionEpoch
-    return directory(input,v,directoryTag,()=>live(v)&&!disconnected&&sessionEpoch===session)
+    if(input?.op==="canvas"&&!canDistribute)return null
+    return directory(input,v,directoryTag,()=>live(v)&&!disconnected&&sessionEpoch===session&&!deletingBoard,canDistribute)
   })
   bind("profile",true,ext.settings)
   bind("projection",false,ext.projection)
@@ -999,6 +1011,26 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   // window can initiate a copy. It cannot supply a project or task key.
   return {
     list,
+    deleteBoard:async(board:number,revision:number)=>{
+      requireValid(studio&&!deletingBoard)
+      deletingBoard=true
+      try{
+        const remove=()=>studio({op:"delete_board",board,revision})
+        const dir=join(app.getPath("userData"),"project-tasks")
+        if(!await identity(join(dir,"extension-directory.sqlite3")))return await remove()
+        await ready()
+        if(!canDistribute)return await remove()
+        const state=await studio<import("../shared").Snapshot>({op:"state"})
+        const selected=state.boards.find(b=>b.id===board)
+        requireValid(selected&&selected.revision===revision,"ERR_APPROVAL_STALE")
+        const space=selected.space??(await list()).home
+        const stamp=await send<{library:string}>({op:"directory.board",space,board})
+        const result=await remove()
+        // Studio can reuse the largest numeric ID after deleting an empty board.
+        directoryTransaction(dir,directoryTag,space,db=>db.forgetBoard(stamp.library,board))
+        return result
+      }finally{deletingBoard=false}
+    },
     scope:async()=>{
       await ready()
       requireValid(!busy,"ERR_SCOPE_INVALID")
@@ -1040,5 +1072,5 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
         return await send<PlanRow>({op:"plan.save",plan,...scope})
       }finally{busy=false}
     },
-  } satisfies ProjectBridge & {list:()=>Promise<ProjectState>;background:()=>ProjectLoop|undefined;leave:(run:ProjectLoop,stop:boolean)=>Promise<boolean>;ensureLedger:()=>Promise<void>}
+  } satisfies ProjectBridge & {list:()=>Promise<ProjectState>;deleteBoard:(board:number,revision:number)=>Promise<unknown>;background:()=>ProjectLoop|undefined;leave:(run:ProjectLoop,stop:boolean)=>Promise<boolean>;ensureLedger:()=>Promise<void>}
 }

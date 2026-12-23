@@ -8,6 +8,7 @@ use std::fs::{self, File, OpenOptions};
 use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt};
 use std::path::{Component, Prefix};
 use windows_sys::Win32::Storage::FileSystem::*;
+mod distribution;
 
 const BLOCK: &str = "ERR_DIRECTORY_ROOT";
 const LIMIT: &str = "ERR_DIRECTORY_LIMIT";
@@ -37,8 +38,17 @@ pub(crate) fn matches(raw: &str) -> bool {
         op: &'a str,
     }
     raw.contains("directory.")
-        && serde_json::from_str::<Op>(raw)
-            .is_ok_and(|v| matches!(v.op, "directory.scan" | "directory.portable"))
+        && serde_json::from_str::<Op>(raw).is_ok_and(|v| {
+            matches!(
+                v.op,
+                "directory.scan"
+                    | "directory.portable"
+                    | "directory.board"
+                    | "directory.package"
+                    | "directory.target"
+                    | "directory.publish"
+            )
+        })
 }
 
 fn safe(name: &str) -> bool {
@@ -125,6 +135,7 @@ fn children(path: &Path, limit: usize) -> Result<Vec<(String, PathBuf)>> {
 
 #[derive(Default)]
 struct Package {
+    capture: bool,
     guards: Vec<File>,
     hashes: BTreeMap<String, String>,
     entries: BTreeMap<String, String>,
@@ -193,13 +204,20 @@ impl Package {
                 .insert(rel.clone(), format!("{:x}", Sha256::digest(&data)));
             // A private script is covered by the digest but never returned,
             // turned into a tool, loaded as code or passed to a subprocess.
-            if matches!(rel.as_str(), "plugin.json" | "SKILL.md" | "tool.json")
+            if self.capture
+                || matches!(
+                    rel.as_str(),
+                    "plugin.json" | "SKILL.md" | "skill/SKILL.md" | "tool.json"
+                )
                 || matches!(
                     rel.split('/').collect::<Vec<_>>().as_slice(),
                     ["skills", _, "SKILL.md"] | ["tools", _, "tool.json"]
                 )
             {
-                if data.is_empty() || data.len() > 65536 {
+                if data.is_empty()
+                    || data.len() > 65536
+                    || self.capture && !distribution::allowed(&rel)
+                {
                     return Err(LIMIT);
                 }
                 self.entries
@@ -261,6 +279,12 @@ fn folder(
             let _package = plain(&entry, Some(true)).map_err(|_| BLOCK)?;
             let mut package = Package::default();
             package.visit(&entry, "", 0, budget)?;
+            if kind == "skills" && package.entries.contains_key("skill/SKILL.md") {
+                let body = package.entries.remove("skill/SKILL.md").ok_or(BLOCK)?;
+                if package.entries.insert("SKILL.md".into(), body).is_some() {
+                    return Err(BLOCK);
+                }
+            }
             package.validate_entry(kind)?;
             budget.accepted += package.bytes;
             Ok(
@@ -279,24 +303,12 @@ fn folder(
 pub(crate) fn read(
     raw: &str,
     profile: &Path,
-    authorize: impl Fn(&str) -> Result<()>,
+    authorize: impl Fn(&str) -> Result<Value>,
 ) -> Result<Value> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Portable {
-        op: String,
-        space: String,
+    if serde_json::from_str::<Request>(raw).is_ok() {
+        return scan(raw, |space| authorize(space).map(|_| ()));
     }
-    if let Ok(req) = serde_json::from_str::<Portable>(raw) {
-        if req.op != "directory.portable" {
-            return Err(INVALID);
-        }
-        authorize(&req.space)?;
-        let result = agent_storage::studio::portable_directory(profile).map_err(|_| BLOCK)?;
-        authorize(&req.space)?;
-        return Ok(result);
-    }
-    scan(raw, authorize)
+    distribution::handle(raw, profile, authorize)
 }
 
 fn scan(raw: &str, authorize: impl Fn(&str) -> Result<()>) -> Result<Value> {

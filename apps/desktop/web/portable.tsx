@@ -14,7 +14,7 @@ const origin = {
   legacy: "Codex 兼容清单",
   native: "Harness 清单",
   dsh: "DSH 静态内容",
-  skill: "独立 Skill",
+  skill: "独立技能",
 }
 const title = (row: BundleRow) => row.slug + " · " + row.version
 function useAction() {
@@ -226,11 +226,11 @@ export function PortablePane({ board, boardName, section, imported }: { board: n
       {(!section || section === "skills") && (
       <section className="bundle-group" aria-labelledby="skill-list">
         <div className="extension-heading">
-          <h2 id="skill-list">个人导入库 · Skill</h2>
+          <h2 id="skill-list">个人导入库 · 技能</h2>
           <span className="bundle-count">{skillCount}</span>
           <div className="grow" />
           <button className="outline" disabled={busy} onClick={() => select("file")}>
-            <Upload size={16} />导入 Skill
+            <Upload size={16} />导入技能
           </button>
         </div>
         <p>此处启停只影响画布「{boardName}」，不改变项目授权。</p>
@@ -239,7 +239,7 @@ export function PortablePane({ board, boardName, section, imported }: { board: n
         ) : !busy && !warning && (
           <div className="extension-card bundle-empty">
             <span className="bundle-icon"><FileText size={22}/></span>
-            <div><h3>尚未导入 Skill</h3><p>可导入独立的 Skill 文件，或在「插件」中导入附带 Skill 的插件包。</p></div>
+            <div><h3>尚未导入技能</h3><p>可导入独立的技能文件，或在「插件」中导入附带技能的插件包。</p></div>
           </div>
         )}
       </section>

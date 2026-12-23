@@ -135,6 +135,7 @@ impl Desktop {
         ];
         if cfg!(windows) {
             capabilities.push("extension_directory_v1");
+            capabilities.push("extension_distribution_v1");
         }
         assert_eq!(
             self.task(json!({"op":OPEN,"owner":OWNER,"create":create})),

@@ -5,7 +5,7 @@ import "./plugins.css"
 import { PortablePane } from "./portable"
 import { Directory } from "./directory"
 
-const tabs = ["插件", "Skill", "迷你应用", "小工具"] as const
+const tabs = ["插件", "技能", "迷你应用", "小工具"] as const
 type Props = {
   space: string
   sameProject: boolean

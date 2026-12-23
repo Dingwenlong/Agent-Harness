@@ -247,7 +247,7 @@ async function open() {
     if (cmd.op === "delete_board") {
       if (!Number.isSafeInteger(cmd.board) || cmd.board <= 0 || !Number.isSafeInteger(cmd.revision) || cmd.revision <= 0)
         throw Error("画布参数无效")
-      return send(cmd)
+      return projects.deleteBoard(cmd.board,cmd.revision)
     }
     if (cmd.op === "mode_decide") {
       const state = await send<Snapshot>({ op: "state" })

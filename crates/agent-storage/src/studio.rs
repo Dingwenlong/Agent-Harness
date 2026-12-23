@@ -29,6 +29,17 @@ pub(super) const SPACES_SQL: &str = "CREATE TABLE IF NOT EXISTS board_spaces(
 const SCHEMA: &str = include_str!("../migrations/studio-001.sql");
 pub struct Studio(Connection);
 
+/// Read only the board binding. A directory request must never initialize
+/// Studio, enumerate assets or borrow an old board's portable grants.
+pub fn directory_board(profile: &Path, board: i64) -> Result<Value> {
+    let (c, library) = content::read(profile)?;
+    let (revision, space): (i64, Option<String>) = c.query_row(
+        "SELECT b.revision, s.space_id FROM boards b LEFT JOIN board_spaces s ON b.id=s.board WHERE b.id=?",
+        [board], |r| Ok((r.get(0)?,r.get(1)?))
+    ).map_err(db)?;
+    Ok(json!({"revision":revision,"space":space,"library":library}))
+}
+
 fn valid_name(s: &str) -> bool {
     !s.trim().is_empty()
         && s.chars().count() <= 180

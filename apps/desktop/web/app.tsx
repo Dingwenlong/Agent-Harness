@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
+import {CanvasLinks} from "./directoryCanvas"
 import {
   BookOpen,
   ChevronDown,
@@ -59,7 +60,8 @@ const displayDate = (ms: number) =>
 const textFile = (a: Asset) => a.mime.startsWith("text/") || a.mime === "application/json"
 const isRaster = (a: Asset) => ["image/png", "image/jpeg", "image/webp"].includes(a.mime)
 const errText = (e: unknown) => String(e).split("Error: ").at(-1) || "操作失败"
-function CanvasTask({selected,busy,clear,swap,initial,submit,projectName}:{
+function CanvasTask({selected,busy,clear,swap,initial,submit,projectName,links}:{
+  links?:React.ReactNode
   selected:Asset[];busy:boolean;clear:()=>void;swap:()=>void;initial:string;projectName:string
   submit:(goal:string)=>void
 }){
@@ -78,6 +80,7 @@ function CanvasTask({selected,busy,clear,swap,initial,submit,projectName}:{
         </div>
         {selected.length?<div className="picked">{selected.map((a,i)=><p className="ct-cut" key={a.id}>{i+1} · {clean(a)} · v{a.version}</p>)}</div>:
           <p className="ct-note">① 先在左边画布点选资料卡 → ② 在上方输入想做的事，或点下方快捷按钮。</p>}
+        {links}
         <button className="primary" disabled={busy||!goal.trim()||selected.length>8}>预览任务</button>
       </form>
       <div className="board-shortcuts">
@@ -780,6 +783,8 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
                 onEmptyChange={setCanvasEmpty}
               />
               <CanvasTask key={"task:"+board.id} selected={selectedAssets} busy={busy} initial={initialGoal}
+                links={activeSpace&&activeSpace===boardOwner&&canvasAllowed&&<CanvasLinks
+                  key={activeSpace+":"+board.id+":"+board.revision} space={activeSpace} board={board}/>}
                 projectName={boardProjectName}
                 submit={goal=>{
                   if(!canvasAllowed||boardOwner!==activeSpace){notify("请先切换到该画布所属项目，再从画布发起任务。");return}

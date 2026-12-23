@@ -3,6 +3,9 @@ import {join} from "node:path"
 import {lstatSync} from "node:fs"
 import type {Access,Category,DirectoryPage} from "../directory"
 import {type Candidate,check,hash} from "./directoryPackages"
+import type {PackageKind} from "../directory"
+
+export type Layout={revision:number;cards:{key:string;digest:string;grant:number}[];folded:PackageKind[]}
 
 type Root={source:string;path:string;identity:string;label:string}
 type Grant={slot:string;key:string;source:string;kind:Category;parent:string|null;digest:string;access:Access;revision:number;stale:number}
@@ -11,6 +14,10 @@ const schema=`
   PRAGMA trusted_schema=OFF;
   PRAGMA busy_timeout=2000;
   CREATE TABLE IF NOT EXISTS directory(scope TEXT PRIMARY KEY, discover INTEGER NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS package_drafts(scope TEXT,id TEXT,kind TEXT,slug TEXT,version TEXT,content TEXT,
+    PRIMARY KEY(scope,id)) STRICT;
+  CREATE TABLE IF NOT EXISTS board_links(scope TEXT,library TEXT,board INTEGER,revision INTEGER,layout TEXT,
+    PRIMARY KEY(scope,library,board)) STRICT;
   CREATE TABLE IF NOT EXISTS roots(scope TEXT,source TEXT,path TEXT,identity TEXT,label TEXT,
     PRIMARY KEY(scope,source), UNIQUE(scope,identity)) STRICT;
   CREATE TABLE IF NOT EXISTS versions(scope TEXT,key TEXT,digest TEXT,PRIMARY KEY(scope,key)) STRICT;
@@ -54,6 +61,38 @@ export function transaction<T>(dir:string,tag:string,space:string,fn:(db:Registr
 
 export class Registry {
   constructor(private db:DatabaseSync,private scope:string){}
+  drafts(){
+    return this.db.prepare("SELECT id,kind,slug,version FROM package_drafts WHERE scope=? ORDER BY rowid DESC")
+      .all(this.scope) as NonNullable<DirectoryPage["drafts"]>
+  }
+  draft(id:string){
+    const data=this.db.prepare("SELECT content FROM package_drafts WHERE scope=? AND id=?").get(this.scope,id)
+    check(typeof data?.content==="string","ERR_APPROVAL_STALE")
+    return data.content
+  }
+  retain(id:string,kind:PackageKind,slug:string,version:string,content:string){
+    check(this.drafts().length<32,"ERR_PACKAGE_LIMIT")
+    this.db.prepare("INSERT INTO package_drafts VALUES(?,?,?,?,?,?)").run(this.scope,id,kind,slug,version,content)
+  }
+  discard(id:string){
+    check(this.db.prepare("DELETE FROM package_drafts WHERE scope=? AND id=?").run(this.scope,id).changes===1,"ERR_APPROVAL_STALE")
+  }
+  layout(library:string,board:number):Layout{
+    const row=this.db.prepare("SELECT revision,layout FROM board_links WHERE scope=? AND library=? AND board=?")
+      .get(this.scope,library,board)
+    if(!row)return {revision:0,cards:[],folded:[]}
+    const {cards,folded}=JSON.parse(String(row.layout))
+    check(Array.isArray(cards)&&cards.length<=64&&Array.isArray(folded))
+    return {revision:Number(row.revision),cards,folded}
+  }
+  saveLayout(library:string,board:number,{cards,folded,revision}:Layout){
+    check(cards.length<=64&&revision===this.layout(library,board).revision,"ERR_REVISION_CONFLICT")
+    this.db.prepare("INSERT OR REPLACE INTO board_links VALUES(?,?,?,?,?)")
+      .run(this.scope,library,board,revision+1,JSON.stringify({cards,folded}))
+  }
+  forgetBoard(library:string,board:number){
+    this.db.prepare("DELETE FROM board_links WHERE scope=? AND library=? AND board=?").run(this.scope,library,board)
+  }
   state(){
     const s=this.scope
     const roots=this.db.prepare("SELECT source,path,identity,label FROM roots WHERE scope=? ORDER BY source").all(s) as Root[]

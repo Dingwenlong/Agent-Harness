@@ -92,7 +92,7 @@ export async function scan(path: string, kind: "file" | "folder"): Promise<Omit<
       ].some((k) => JSON.stringify(rootMeta[k]) !== JSON.stringify(legacy[k]))
     ) {
       blocked = true
-      notes.add("两份清单的标识、版本或能力声明冲突。请保留一份清单或单独导入 Skill。")
+      notes.add("两份清单的标识、版本或能力声明冲突。请保留一份清单或单独导入技能。")
     } else notes.add("两份清单一致，采用根清单。")
   }
   const ext = info?.extensions?.["com.openai"]
@@ -118,7 +118,7 @@ export async function scan(path: string, kind: "file" | "folder"): Promise<Omit<
   if (info?.permissions || info?.dependencies || info?.runtime || info?.contributes?.tools)
     notes.add("运行时、工具、权限和依赖均不会转移。只可单独使用审核过的说明。")
   if (info?.required || info?.requires || info?.requiredCapabilities || ext?.required || ext?.requires) {
-    notes.add("清单包含无法满足的必需项，请单独导入独立 Skill。")
+    notes.add("清单包含无法满足的必需项，请单独导入技能。")
     blocked = true
   }
   function reportCode(names: string[]) {
@@ -172,7 +172,7 @@ export async function scan(path: string, kind: "file" | "folder"): Promise<Omit<
       const slug = /^name:\s*["']?([a-z0-9_.+-]+)["']?\s*$/im.exec(m[1])?.[1]
       if (!firstName && slug && namePattern.test(slug)) firstName = slug
       if (/^(?:allowed-tools|hooks|permissions|requires|dependencies):/im.test(m[1]))
-        notes.add("Skill 中的工具与权限声明已忽略。")
+        notes.add("技能中的工具与权限声明已忽略。")
       body = body.slice(m[0].length).trim()
     }
     if (!body || unsafe.test(body) || secret.test(body) || secret.test(rel)) {
@@ -211,7 +211,7 @@ export async function scan(path: string, kind: "file" | "folder"): Promise<Omit<
       dir = declared.replace(/^\.\//, "").replace(/\/$/, "")
       if (!safeName(dir) || dir.startsWith(".")) throw Error("unsafe skill root")
     } else if (declared !== undefined) {
-      notes.add("不支持自定义技能路径列表。请单独选择 Skill 文件。")
+      notes.add("不支持自定义技能路径列表。请单独选择技能文件。")
       blocked = true
     }
     if (top.includes(dir)) {
