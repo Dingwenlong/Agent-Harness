@@ -1,4 +1,4 @@
-/* 任务中心沿用主窗口的主题与侧栏。 */
+/* 驾驶舱沿用主窗口的主题与侧栏。 */
 .tc{width:100%;max-width:946px;margin:15px auto 32px}
 .tc-title,.tc-filter,.tc-tabs,.tc-title label,.tc-back{display:flex;align-items:center}
 .tc-title{gap:12px;flex-wrap:wrap}
