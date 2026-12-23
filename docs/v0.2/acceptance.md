@@ -128,7 +128,7 @@
 
 ## 扩展目录验收
 
-对应 [AD33](architecture-v0.2.md#ad33-插件技能与小工具目录)、[目录契约](extension-directory-contract.md)和 [DIR1–DIR3](README.md#扩展目录实施顺序)。以下 12 项为待实施的桌面验收条件。使用隔离用户目录、两个项目和合成包验证。
+对应 [AD33](architecture-v0.2.md#ad33-插件技能与小工具目录)、[目录契约](extension-directory-contract.md)和 [DIR1–DIR3](README.md#扩展目录实施顺序)。[Alpha.4 分项复验](alpha.4.md#复验范围)使用隔离用户目录、两个项目和合成包。DIR2 的实际调用与任务重验留待执行能力接入后验证，DIR3 另验。
 
 | 编号 | 场景 | 必须观察到的事实 |
 |---|---|---|

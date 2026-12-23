@@ -4,7 +4,7 @@
 
 Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工具整理资料、检查代码，也可以让 ChatGPT 根据每一步的结果继续规划。**任务按项目（Space）组织，无需创建画布，最终成果由你验收。**
 
-**Windows x64 · [V0.2.0-alpha.3b 开发版](docs/v0.2/alpha.3b.md)**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
+**Windows x64 · [V0.2.0-alpha.4 开发版](docs/v0.2/alpha.4.md)**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
 
 本次重新编号，原 v2.9 对应 **[V0.1 Beta](docs/v0.1/README.md)**，原 v3.0 的规划归入 [V0.2](docs/v0.2/README.md)。旧预览的版本号与验收记录保留，协议和资料库格式不随产品改名。
 
@@ -19,9 +19,10 @@ Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工�
 | [让 ChatGPT 逐步规划](#用-chatgpt-规划资料报告) | 个人项目不选画布，从会话打开「ChatGPT 规划」，采纳并保存计划后，选择本机单步或多步自主执行 | Windows 个人 Beta 版、ChatGPT 套餐授权和已选模型 |
 | [使用 API Key](#使用-api-key) | 在「设置 → 模型与授权」配置 OpenAI、Claude、Gemini 或 DeepSeek，核对发送内容和工具回传 | 当前项目与会话许可、对应厂商的 API Key 和额度 |
 | [记住偏好或复用方法](#让会话记住偏好或提炼技能) | 左下角「个人空间」管理记忆和偏好，会话内用「会话偏好」或 `/learn` | 仅从已验收的记录提炼技能 |
-| [用项目技能和工具](docs/v0.1/contracts/task-space.md) | 在「项目规则」启用资料检查、摘要或海报。选定输入后可从首页或画布发起，交付后统一验收 | 各项目分别授权。内置工具无需登录 |
+| [使用内置任务能力](docs/v0.1/contracts/task-space.md) | 在「项目设置」启用资料检查、逐份摘要或排版海报。选定输入后可从首页或画布发起，交付后统一验收 | 各项目分别授权。内置能力无需登录 |
+| [管理项目扩展](docs/v0.2/alpha.4.md) | 「扩展中心」分为插件、Skill、迷你应用和小工具。点「管理目录」选择发现范围，核对版本后按项目启用 | 外部版本仅可登记和在本机阅读。迷你应用沿用原工作区开关 |
 
-**首次复验请使用[独立资料目录](docs/v0.2/alpha.3b.md)。** 本版本首次绑定会将任务库升级至 CTSK 8，旧程序无法直接打开。切换已有资料前请先停止所有写入并验证完整备份可恢复。首次连接时会核对旧模型账本和内容来源，保留历史与待结算动作。旧版自定义模型密钥需要在 Windows 安全输入窗口重新录入。[查看迁移和恢复边界](docs/v2/phase-1/storage.md)
+**首次复验请使用[独立资料目录](docs/v0.2/alpha.4.md)。** 从 Alpha.3b 升级沿用 CTSK 8。更早的任务库首次绑定会升级至 CTSK 8，旧程序无法直接打开。切换已有资料前请先停止所有写入并验证完整备份可恢复。首次连接时会核对旧模型账本和内容来源，保留历史与待结算动作。旧版自定义模型密钥需要在 Windows 安全输入窗口重新录入。[查看迁移和恢复边界](docs/v2/phase-1/storage.md)
 
 ## 快速开始
 
@@ -128,7 +129,7 @@ npm start
 
 `npm start` 和 `npm test` 会校验桌面构建与实际启动的守护进程。若版本、协议、CTSK 版本或文件摘要不一致，请在仓库根目录依次执行 `cargo build --release --locked -p agent-daemon` 和 `npm --prefix apps/desktop run build`。
 
-`npm start` 可体验本机任务。联网模型需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v0.2.0-alpha.3b/Centaurus.exe`。打包目录须尚不存在。此包未签名。
+`npm start` 可体验本机任务。联网模型需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v0.2.0-alpha.4/Centaurus.exe`。打包目录须尚不存在。此包未签名。
 
 Windows 个人版沿用原有的 `%LOCALAPPDATA%\Centaurus 2.9 Preview` 数据目录，保留已有项目、对话和授权。开发版及显式隔离的测试目录保持独立。
 
@@ -175,7 +176,7 @@ python -B docs/v2/phase-1/check_provider_auth.py
 | 账号与模型 | [工作区身份](docs/v2/phase-1/identity.md) · [模型授权与计费](docs/v2/phase-1/provider-auth.md) · [路由规则](docs/v2/phase-1/gateway.md) |
 | 接口与存储 | [Phase 1 契约](docs/v2/phase-1/README.md) · [Port 与 DTO](docs/v2/phase-1/ports.md) · [Rust 签名](docs/v2/phase-1/contracts.rs) · [事务契约](docs/v2/phase-1/storage.md) · [SQLite DDL](docs/v2/phase-1/schema.sql) |
 | 工程隔离 | [v2.8 蓝图](docs/archive/v2/architecture-v2.8.md) · [执行契约](docs/v2/phase-2/project-execution.md) · [安全评审](docs/v2/phase-2/security-review.md) · [验收 E01–E33](docs/v2/phase-2/acceptance.md) · [封存决议](docs/v2/phase-2/BASELINE.md) |
-| V0.2 开发版 | [范围与实施计划](docs/v0.2/README.md) · [控制台和扩展架构](docs/v0.2/architecture-v0.2.md) · [单项目只读控制台](docs/v0.2/alpha.1.md) · [会话和任务详情](docs/v0.2/alpha.2.md) · [Alpha.3 技术评审](docs/v0.2/alpha.3.md) · [增量与后台重连](docs/v0.2/alpha.3a.md) · [暂停与继续执行](docs/v0.2/alpha.3b.md) |
+| V0.2 开发版 | [范围与实施计划](docs/v0.2/README.md) · [控制台和扩展架构](docs/v0.2/architecture-v0.2.md) · [单项目只读控制台](docs/v0.2/alpha.1.md) · [会话和任务详情](docs/v0.2/alpha.2.md) · [Alpha.3 技术评审](docs/v0.2/alpha.3.md) · [增量与后台重连](docs/v0.2/alpha.3a.md) · [暂停与继续执行](docs/v0.2/alpha.3b.md) · [扩展目录与项目授权](docs/v0.2/alpha.4.md) |
 | V0.2.1 任务中心与 Bot 设计 | [实施计划](docs/v0.2.1/README.md) · [AD34–AD37](docs/v0.2.1/architecture-v0.2.1.md) · [任务中心契约](docs/v0.2.1/task-center-contract.md) · [离线交互与截图](docs/ui/v0.2.1/README.md) · [验收场景](docs/v0.2.1/acceptance.md) |
 | 界面设计 | [分页设计说明](docs/ui/v0.1/README.md) · [离线交互目录](docs/ui/v0.1/index.html) · [个人空间](docs/ui/v0.1/pages/personal-space.md) · [图标与初稿](docs/ui/README.md) |
 

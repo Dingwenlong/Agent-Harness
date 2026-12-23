@@ -1,5 +1,7 @@
 //! Private task_space_v1 pipe. The native picker guard returns identity only.
 #[cfg(windows)]
+pub(crate) mod directory;
+#[cfg(windows)]
 mod selection;
 use agent_proto::local_tasks::{hex, Draft, PlanCopy, Result, Source};
 use serde::Deserialize;
@@ -37,6 +39,8 @@ enum Request {
     },
     #[serde(rename = "space.list")]
     List {},
+    #[serde(rename = "directory.scope")]
+    DirectoryScope { space: String },
     #[serde(rename = "console.snapshot")]
     ConsoleSnapshot {
         space: String,
@@ -224,6 +228,7 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
         #[cfg(windows)]
         Prepare {} => Err(INVALID),
         List {} => db.list(),
+        DirectoryScope { space } => db.directory_scope(&space),
         ConsoleSnapshot {
             space,
             filter,

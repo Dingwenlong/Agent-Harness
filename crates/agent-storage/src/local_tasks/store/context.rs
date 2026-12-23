@@ -76,6 +76,26 @@ pub(super) fn profile(db: &Connection, owner: &str, space: &str) -> Result<(i64,
     Ok((revision, settings))
 }
 impl Store {
+    /// Bind the directory to an existing, visible project without loading
+    /// task goals, messages, board selections or the user's model policy.
+    pub fn directory_scope(&self, space: &str) -> Result<Value> {
+        let db = self.db.unchecked_transaction().map_err(db_error)?;
+        transition::authorize(&db, &self.owner, space)?;
+        let (enabled, generation) = transition::gate(&db, &self.owner, space)?;
+        let (revision, _) = profile(&db, &self.owner, space)?;
+        let (name, sid): (String, String) = db
+            .query_row(
+                "SELECT name,session_id FROM local_spaces WHERE owner_id=? AND space_id=?",
+                [&self.owner, space],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(db_error)?;
+        Ok(
+            json!({"space":space,"name":name,"session":sid,"enabled":enabled,
+            "generation":generation,"revision":revision}),
+        )
+    }
+
     pub fn context(&mut self, input: Value) -> Result<Value> {
         let Request {
             action,
@@ -115,7 +135,9 @@ impl Store {
                     &space,
                     None,
                     &format!("context.changed.{version}"),
-                    json!({"revision":version}),
+                    json!({"revision":version, "previous":current,
+                        "grants":{"inspector":next.inspector,"skill":next.skill,"poster":next.poster},
+                        "no_model":next.no_model}),
                 )?;
                 (version, next)
             }

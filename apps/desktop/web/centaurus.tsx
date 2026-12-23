@@ -91,7 +91,7 @@ export function Rail({ rows, boards, view, board, pending, detail, busy, candida
       </button>
       {(["tasks", "library", "apps"] as const).map(k => (
         <React.Fragment key={k}>
-        <button aria-label={labels[k]} title={{tasks:"查看历史与验收成果",library:"文件、成果与知识笔记",apps:"插件、Skill 与迷你应用"}[k]} className={view===k||(view==="knowledge"&&k==="library")?"active":""} onClick={() => go(k)}>
+        <button aria-label={labels[k]} title={{tasks:"查看历史与验收成果",library:"文件、成果与知识笔记",apps:"插件、Skill、迷你应用与小工具"}[k]} className={view===k||(view==="knowledge"&&k==="library")?"active":""} onClick={() => go(k)}>
           {React.createElement({tasks:ListChecks, library:FolderOpen, apps:Blocks}[k])}
           {labels[k]}
           {k === "library" && !!candidates && <em>{candidates}</em>}

@@ -8,7 +8,7 @@ use windows_sys::Win32::Storage::FileSystem::*;
 
 const BLOCK: &str = "ERR_TOOL_SELECTION";
 
-fn plain(path: &Path, directory: Option<bool>) -> Result<(File, String)> {
+pub(super) fn plain(path: &Path, directory: Option<bool>) -> Result<(File, String)> {
     // Pin each parent without FILE_SHARE_DELETE while checking the descendant.
     let file = OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)

@@ -11,6 +11,7 @@ mod portable;
 use super::db;
 use agent_proto::{digest, sha256, workspace::*, Error, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
+pub use portable::directory as portable_directory;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 use std::collections::HashSet;

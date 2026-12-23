@@ -17,6 +17,7 @@ import {dispatchController,type NativeGate} from "./dispatch"
 import {consoleReader,supportsConsole} from "./agentConsole"
 import {quoteBlock,type AttachmentRequest,type Execution,type ExecutionTarget,type ImportedFiles,type Excerpt} from "../conversation"
 import {privateMarks} from "./privateMarks"
+import {directoryHost} from "./directoryHost"
 
 import {watchPage,type Watermark} from "./consoleWatch"
 import type {Subscription} from "./daemonFrames"
@@ -30,6 +31,9 @@ const valid = (s:unknown)=>typeof s==="string" && /^[0-9a-f]{32}$/.test(s)
 const exact = (o:any,names:string[])=>o && typeof o==="object" && !Array.isArray(o) &&
   Object.keys(o).length===names.length && names.every(n=>Object.hasOwn(o,n))
 const errors:Record<string,string> = {
+  ERR_DIRECTORY_ROOT:"无法确认该本机目录，或已绑定此位置。最多可添加 8 个项目目录。",
+  ERR_DIRECTORY_LIMIT:"目录内容超过只读检查上限。",
+  ERR_DIRECTORY_BUSY:"目录正在刷新，请稍后再试。",
   ERR_DISPATCH_HELD:"任务已暂停，请先核对派发状态。",
   ERR_DISPATCH_UNKNOWN:"操作结果待核对，请刷新任务进度。",
   ERR_POSTER_TITLE:"请用「海报」加 1 至 12 字的标题。",
@@ -103,7 +107,7 @@ async function identity(path:string){
 // A new app-local owner is bound once, separately from the personal model vault.
 // Neither an unbound database nor a lost active file may be adopted on a retry.
 type Attached = {space:string;session:string;id:string}
-async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enabled:boolean,conversation:boolean,tag:string,events:boolean,gates:boolean)=>void):Promise<Send> {
+async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enabled:boolean,conversation:boolean,tag:string,events:boolean,gates:boolean,directory:boolean)=>void):Promise<Send> {
   const dir=join(app.getPath("userData"),"project-tasks")
   if(process.platform==="win32"){
     const prepared=await send<{ready:boolean}>({op:"profile.prepare"})
@@ -135,13 +139,13 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enab
     requireValid(ready&&exact(run,["space","session","id"])&&valid(run.space)&&valid(run.session)&&valid(run.id),"ERR_SCOPE_INVALID")
     resume(run)
   }
-  negotiated(supportsConsole(hello.capabilities),hello.capabilities?.includes("conversation_read_v1")===true,tag,hello.capabilities?.includes("agent_console_events_v1")===true,hello.capabilities?.includes("agent_dispatch_gate_v1")===true)
+  negotiated(supportsConsole(hello.capabilities),hello.capabilities?.includes("conversation_read_v1")===true,tag,hello.capabilities?.includes("agent_console_events_v1")===true,hello.capabilities?.includes("agent_dispatch_gate_v1")===true,hello.capabilities?.includes("extension_directory_v1")===true)
   const verifyBinding=async()=>requireValid(await identity(db)===bound && (await readFile(active,"utf8"))===tag &&
       (await readFile(intent,"utf8"))===owner,"ERR_SCOPE_INVALID")
   return async <T>(cmd:unknown,subscription?:Subscription)=>{
     await verifyBinding()
     const response=await send<T>(cmd,subscription)
-    if(/^(console\.|session\.|dispatch\.)/.test((cmd as {op:string}).op)){
+    if(/^(console\.|session\.|dispatch\.|directory\.)/.test((cmd as {op:string}).op)){
       try{await verifyBinding()}catch(error){
         if(subscription)void send({op:"console.unsubscribe",subscription:(response as {subscription:string}).subscription}).catch(()=>{})
         throw error
@@ -155,11 +159,15 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   importSelection?:(paths:string[],space?:string)=>Promise<ImportedFiles>){
   let init:Promise<Send>|undefined
   let canObserve=false,canWatch=false,canDispatch=false,disconnected=false
-  let conversationTag=""
+  let conversationTag="",directoryTag=""
   let attached:{job:ProjectLoop;session:string}|undefined
   const ready=()=>init??=initialize(tasks,run=>{
     attached={session:run.session,job:ProjectLoop.attached(run.id,run.space,send)}
-  },(enabled,conversation,tag,events,gates)=>{canObserve=enabled;canDispatch=gates;canWatch=enabled&&events;conversationTag=conversation?tag:""})
+  },(enabled,conversation,tag,events,gates,directory)=>{
+    canObserve=enabled;canDispatch=gates;canWatch=enabled&&events
+    conversationTag=conversation?tag:""
+    directoryTag=directory?tag:""
+  })
   const send:Send=async<T>(cmd:unknown,subscription?:Subscription)=> (await ready())<T>(cmd,subscription)
   const notify=(snapshot:string,reset:boolean)=>{
     if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send("project-console-update",snapshot,reset)
@@ -496,6 +504,13 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   })
   const sessionScope=(id:string)=>"session:"+id
   const ext=projectExtensions(send,confirm)
+  const directory=directoryHost(win,send,confirm)
+  bind("directory",false,async(input,v)=>{
+    await ready()
+    if(!directoryTag)return null
+    const session=sessionEpoch
+    return directory(input,v,directoryTag,()=>live(v)&&!disconnected&&sessionEpoch===session)
+  })
   bind("profile",true,ext.settings)
   bind("projection",false,ext.projection)
   bind("transition",true,ext.transition)

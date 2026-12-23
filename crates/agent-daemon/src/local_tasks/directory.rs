@@ -1,0 +1,334 @@
+//! Windows-only, private desktop discovery. Only fixed directory layouts and
+//! manifest text cross the pipe. No traversal of paths supplied by a manifest.
+use super::selection::plain;
+use super::*;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File, OpenOptions};
+use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt};
+use std::path::{Component, Prefix};
+use windows_sys::Win32::Storage::FileSystem::*;
+
+const BLOCK: &str = "ERR_DIRECTORY_ROOT";
+const LIMIT: &str = "ERR_DIRECTORY_LIMIT";
+const CHANGED: &str = "ERR_APPROVAL_STALE";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    op: String,
+    space: String,
+    path: String,
+    mode: String,
+    identity: Option<String>,
+}
+
+pub(crate) fn matches(raw: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Op<'a> {
+        op: &'a str,
+    }
+    raw.contains("directory.")
+        && serde_json::from_str::<Op>(raw)
+            .is_ok_and(|v| matches!(v.op, "directory.scan" | "directory.portable"))
+}
+
+fn safe(name: &str) -> bool {
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let base = base.trim_end();
+    !name.is_empty()
+        && name.len() <= 180
+        && !name.ends_with([' ', '.'])
+        && !name.contains([':', '\\', '/', '*', '?', '"', '|', '>', '<', '~'])
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+        && !matches!(base, "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        && !["COM", "LPT"].iter().any(|prefix| {
+            base.strip_prefix(prefix)
+                .is_some_and(|n| n.chars().count() == 1 && n.chars().all(char::is_numeric))
+        })
+}
+
+fn root(raw: &str) -> Result<(Vec<File>, String)> {
+    let path = Path::new(raw);
+    if raw.len() > 4096
+        || !path.is_absolute()
+        || path.parent().is_none()
+        || !matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)))
+        || !raw[3..].split('\\').all(safe)
+        || raw.as_bytes()[2] != b'\\'
+    {
+        return Err(BLOCK);
+    }
+    let mut parts = path.ancestors().take(65).collect::<Vec<_>>();
+    if parts.len() > 64 {
+        return Err(BLOCK);
+    }
+    parts.reverse();
+    let drive = parts[0]
+        .as_os_str()
+        .encode_wide()
+        .chain([0])
+        .collect::<Vec<_>>();
+    // SAFETY: NUL-terminated local drive root. Refuse mapped/network drives.
+    if unsafe { GetDriveTypeW(drive.as_ptr()) } != 3 {
+        return Err(BLOCK);
+    }
+    let mut held = Vec::new();
+    let mut identity = None;
+    for part in parts {
+        let (f, id) = plain(part, Some(true)).map_err(|_| BLOCK)?;
+        held.push(f);
+        identity = Some(id);
+    }
+    let real = fs::canonicalize(path).map_err(|_| BLOCK)?;
+    let actual = real
+        .to_str()
+        .and_then(|s| s.strip_prefix(r"\\?\"))
+        .ok_or(BLOCK)?;
+    if actual.to_lowercase() != raw.to_lowercase() {
+        return Err(BLOCK);
+    }
+    Ok((held, identity.ok_or(BLOCK)?))
+}
+
+fn children(path: &Path, limit: usize) -> Result<Vec<(String, PathBuf)>> {
+    let mut names = BTreeSet::new();
+    let mut values = Vec::new();
+    for item in fs::read_dir(path).map_err(|_| BLOCK)? {
+        if values.len() >= limit {
+            return Err(LIMIT);
+        }
+        let item = item.map_err(|_| BLOCK)?;
+        let name = item.file_name().into_string().map_err(|_| BLOCK)?;
+        if !names.insert(name.to_lowercase()) {
+            return Err(BLOCK);
+        }
+        values.push((name, item.path()));
+    }
+    values.sort();
+    Ok(values)
+}
+
+#[derive(Default)]
+struct Package {
+    guards: Vec<File>,
+    hashes: BTreeMap<String, String>,
+    entries: BTreeMap<String, String>,
+    bytes: usize,
+    nodes: usize,
+}
+
+impl Package {
+    fn visit(&mut self, path: &Path, prefix: &str, depth: usize, budget: &mut usize) -> Result<()> {
+        if depth > 6 {
+            return Err(LIMIT);
+        }
+        let children = children(path, 64)?;
+        self.nodes += children.len();
+        if self.nodes > 64 {
+            return Err(LIMIT);
+        }
+        for (name, child) in &children {
+            if !safe(name) {
+                return Err(BLOCK);
+            }
+            let rel = format!("{prefix}{name}");
+            if rel.len() > 260 {
+                return Err(LIMIT);
+            }
+            let (guard, _) = plain(child, None).map_err(|_| BLOCK)?;
+            let info = guard.metadata().map_err(|_| BLOCK)?;
+            self.guards.push(guard);
+            if info.is_dir() {
+                self.visit(child, &format!("{rel}/"), depth + 1, budget)?;
+                continue;
+            }
+            if !info.is_file() || info.len() > 262144 {
+                return Err(LIMIT);
+            }
+            let mut file = OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(child)
+                .map_err(|_| BLOCK)?;
+            let mut data = Vec::new();
+            (&mut file)
+                .take(262145)
+                .read_to_end(&mut data)
+                .map_err(|_| BLOCK)?;
+            if data.len() != info.len() as usize {
+                return Err(CHANGED);
+            }
+            self.guards.push(file);
+            self.bytes += data.len();
+            if self.bytes > 786432 || data.len() > *budget {
+                return Err(LIMIT);
+            }
+            *budget -= data.len();
+            self.hashes
+                .insert(rel.clone(), format!("{:x}", Sha256::digest(&data)));
+            // A private script is covered by the digest but never returned,
+            // turned into a tool, loaded as code or passed to a subprocess.
+            if matches!(rel.as_str(), "plugin.json" | "SKILL.md" | "tool.json")
+                || matches!(
+                    rel.split('/').collect::<Vec<_>>().as_slice(),
+                    ["skills", _, "SKILL.md"] | ["tools", _, "tool.json"]
+                )
+            {
+                if data.is_empty() || data.len() > 65536 {
+                    return Err(LIMIT);
+                }
+                self.entries
+                    .insert(rel, String::from_utf8(data).map_err(|_| BLOCK)?);
+            }
+        }
+        if children != self::children(path, 64)? {
+            return Err(CHANGED);
+        }
+        Ok(())
+    }
+}
+
+fn folder(
+    path: &Path,
+    components: &[&str],
+    kind: &str,
+    budget: &mut usize,
+    result: &mut Vec<Value>,
+    issues: &mut Vec<&'static str>,
+) -> Result<()> {
+    let mut dir = path.to_owned();
+    let mut guards = Vec::new();
+    for name in components {
+        dir.push(name);
+        match fs::symlink_metadata(&dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err(BLOCK),
+            Ok(_) => guards.push(plain(&dir, Some(true)).map_err(|_| BLOCK)?.0),
+        }
+    }
+    for (name, entry) in children(&dir, 64)? {
+        let mut read = || -> Result<Value> {
+            if !safe(&name) || name.starts_with('.') {
+                return Err(BLOCK);
+            }
+            let _package = plain(&entry, Some(true)).map_err(|_| BLOCK)?;
+            let mut package = Package::default();
+            package.visit(&entry, "", 0, budget)?;
+            Ok(
+                json!({"kind":kind,"folder":name,"hash":agent_proto::digest(&package.hashes),
+                "entries":package.entries}),
+            )
+        };
+        match read() {
+            Ok(value) => result.push(value),
+            Err(e) => issues.push(e),
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn read(
+    raw: &str,
+    profile: &Path,
+    authorize: impl Fn(&str) -> Result<()>,
+) -> Result<Value> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Portable {
+        op: String,
+        space: String,
+    }
+    if let Ok(req) = serde_json::from_str::<Portable>(raw) {
+        if req.op != "directory.portable" {
+            return Err(INVALID);
+        }
+        authorize(&req.space)?;
+        let result = agent_storage::studio::portable_directory(profile).map_err(|_| BLOCK)?;
+        authorize(&req.space)?;
+        return Ok(result);
+    }
+    scan(raw, authorize)
+}
+
+fn scan(raw: &str, authorize: impl Fn(&str) -> Result<()>) -> Result<Value> {
+    if raw.len() > 32768 {
+        return Err(INVALID);
+    }
+    let input: Request = serde_json::from_str(raw).map_err(|_| INVALID)?;
+    if input.op != "directory.scan"
+        || !matches!(input.mode.as_str(), "probe" | "project" | "user")
+        || (input.mode == "project") != input.identity.is_some()
+    {
+        return Err(INVALID);
+    }
+    authorize(&input.space)?;
+    let (_pins, id) = root(&input.path)?;
+    if input.mode == "probe" {
+        return Ok(json!({"identity":id}));
+    }
+    if input.identity.is_some_and(|expected| expected != id) {
+        return Err(CHANGED);
+    }
+    let mut rows = Vec::new();
+    let mut issues = Vec::new();
+    let mut bytes = 1024 * 1024;
+    for kind in ["plugins", "skills", "tools"] {
+        let base = if kind == "skills" && input.mode == "project" {
+            ".agents"
+        } else {
+            ".centaurus"
+        };
+        if let Err(e) = folder(
+            Path::new(&input.path),
+            &[base, kind],
+            kind,
+            &mut bytes,
+            &mut rows,
+            &mut issues,
+        ) {
+            issues.push(e);
+        }
+    }
+    authorize(&input.space)?;
+    let result = json!({"identity":id,"packages":rows,"issues":issues});
+    if result.to_string().len() > 2 * 1024 * 1024 {
+        return Err(LIMIT);
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strict_scope_and_nonlocal_roots_are_refused_before_traversal() {
+        for raw in [
+            r"\\server\share\apps",
+            r"\\?\C:\tmp",
+            r"C:\work\..\docs",
+            r"C:\work\X~1",
+            r"C:\work\run:name",
+            r"C:\work\NUL.txt",
+            r"C:\work\CON ",
+            r"C:\",
+        ] {
+            assert!(root(raw).is_err(), "{raw}");
+        }
+        let mut input =
+            json!({"op":"directory.scan","space":"a".repeat(32),"mode":"project","path":"bad"});
+        assert_eq!(scan(&input.to_string(), |_| panic!()), Err(INVALID));
+        input["identity"] = json!("a".repeat(64));
+        assert_eq!(scan(&input.to_string(), |_| Err("denied")), Err("denied"));
+        input["script"] = json!("run");
+        assert_eq!(scan(&input.to_string(), |_| panic!()), Err(INVALID));
+    }
+}

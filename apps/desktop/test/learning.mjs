@@ -188,6 +188,13 @@ try{
   const [published]=(await search()).items
   assert.equal(published.digest,digest)
   assert(!Object.hasOwn(published,"body"))
+  if(process.platform==="win32"){
+    const directory=await page.evaluate(space=>window.harness.projects.directory({space,op:"list"}),space)
+    assert(directory.page.learned.some(s=>s.digest===digest&&s.version===version&&s.name===skill.name))
+    assert(!JSON.stringify(directory.page.learned).includes(skill.body))
+    assert.equal(directory.page.log.length,0)
+    assert.equal(await readFile(archive,"utf8"),skill.body)
+  }
   assert.equal((await turn()).skill,null)
   const load={op:"load",slug,version,digest}
   assert.deepEqual(await learn(load),{cancelled:true})

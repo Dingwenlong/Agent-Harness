@@ -2,14 +2,14 @@
 
 [架构](architecture-v0.2.md) · [控制台契约](agent-console-contract.md) · [小工具契约](mini-tools-contract.md) · [扩展目录契约](extension-directory-contract.md) · [验收表](acceptance.md) · [V0.1 Beta 实施记录](../v0.1/contracts/unification-review.md)
 
-**[V0.2.0-alpha.3b 暂停与继续执行](alpha.3b.md) 已实现，待复核。** [alpha.1 单项目只读控制台](alpha.1.md)、[alpha.2 主窗口会话体验](alpha.2.md) 和 [alpha.3a 增量与重连](alpha.3a.md) 已复验通过。CTSK 7 冻结于 `7f011f1`。当前桌面和 daemon 配对版本为 `0.2.0-alpha.3b`，任务库为 CTSK 8。首次复验请使用独立资料目录。
+**[V0.2.0-alpha.4 扩展目录与项目授权](alpha.4.md) 已实现，待复核。** [alpha.1 单项目只读控制台](alpha.1.md)、[alpha.2 主窗口会话体验](alpha.2.md)、[alpha.3a 增量与重连](alpha.3a.md) 和 [alpha.3b 暂停与继续执行](alpha.3b.md) 已完成，上一批复验包对应 `50fab56`。任务库沿用 CTSK 8。首次复验请使用独立资料目录。
 
 | 批次 | 交付范围 | 优先级 |
 | --- | --- | --- |
 | alpha.1 | C1a 单项目只读控制台，仅在控制台展示任务状态、步骤和证据索引 | P0 |
 | alpha.2 | 首先接入会话内执行清单和常驻状态行，再做文件粘贴、拖放、引用与私人标记 | P0 |
 | [alpha.3](alpha.3.md) | Alpha.3a 使用 CTSK 7 实现 C1b 增量与重连，Alpha.3b 使用 CTSK 8 实现 C2 受控暂停和恢复。持久事件水位、派发开关迁库及回退、桌面管道推送帧分别验证 | P0 |
-| alpha.4 | 统一扩展目录与项目授权。进入本批前先统一用户可见词表，区分已落地的插件、Skill、迷你应用和新增的小工具（Mini Tools） | P1 |
+| [alpha.4](alpha.4.md) | DIR1、DIR2 统一扩展目录与项目授权。[用户可见词表](alpha.4.md#用户可见词表)区分插件、Skill、迷你应用和小工具（Mini Tools） | P1 |
 | alpha.5 | 小工具的画布交互、技能导入导出 | P1 |
 | alpha.6 | 多角色协作、独立复核、经验纠错与进化 | P1 |
 
@@ -21,7 +21,7 @@
 
 **[会话选区交互原型](../ui/v0.2/conversation-selection.html)** 支持引用、侧边提问与私人标记。打开后可直接操作预选的示例。将选段加入清单后，打开右上角「标记清单」，点击任一项的「添加到输入框」即可试用。原型只使用当前页面内存，不连接真实账号与模型。
 
-**Mini Tools 已纳入 V0.2 设计。** [AD32](architecture-v0.2.md#ad32-小工具与技能可移植性)确定了小工具的独立管理、画布交互和技能可移植性。控制台和小工具分别验收。小工具尚未实施。
+**小工具（Mini Tools）已接入扩展中心。** [AD32](architecture-v0.2.md#ad32-小工具与技能可移植性)确定了小工具的独立管理、画布交互和技能可移植性。Alpha.4 仅开放目录展示与项目只读许可，画布交互和执行另验。
 
 **插件、技能与小工具共用目录规则。** [AD33](architecture-v0.2.md#ad33-插件技能与小工具目录)规定用户级、项目级、插件内三种组织方式。技能可另选自定义目录导出。新任务按项目启用，旧画布许可保持原范围。扩展目录分批实施。
 

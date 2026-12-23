@@ -11,19 +11,19 @@ const toolRows=[
   {
     key:"inspector" as const,
     icon:FileSearch,
-    title:"资料检查工具",
+    title:"资料检查 · 内置插件",
     desc:"输入「资料查重」可找出多份资料中的重复内容",
   },
   {
     key:"poster" as const,
     icon:LayoutTemplate,
-    title:"排版海报工具",
+    title:"排版海报 · 内置插件",
     desc:"输入「海报」加标题即可制作文字海报",
   },
   {
     key:"skill" as const,
     icon:FileText,
-    title:"逐份摘要工具",
+    title:"逐份摘要 · 内置技能",
     desc:"输入「逐份摘要」可快速提取每份文件开头要点",
   },
 ]
@@ -97,10 +97,10 @@ export function ProjectRules({project,open,onClose}:{project:Project;open?:boole
           </label>
         </section>
 
-        <section className="pr-card" aria-label="项目小工具">
+        <section className="pr-card" aria-label="内置任务能力">
           <div className="pr-section-head">
-            <h3>项目小工具</h3>
-            <small>开启后可在对话中通过关键词直接调用</small>
+            <h3>内置任务能力</h3>
+            <small>仅在本项目可选，每次执行仍需确认</small>
           </div>
           <div className="pr-list">
             {toolRows.map(({key,icon:Icon,title,desc})=>(

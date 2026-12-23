@@ -70,7 +70,7 @@ function Contents({ bundle: b, skillsOnly = false }: { bundle: Bundle; skillsOnl
     </div>
   )
 }
-export function PortablePane({ board, boardName, section }: { board: number; boardName: string; section?: "plugins" | "skills" }) {
+export function PortablePane({ board, boardName, section, imported }: { board: number; boardName: string; section?: "plugins" | "skills"; imported?:()=>void }) {
   const { run, busy, warning } = useAction()
   const [rows, setRows] = useState<BundleRow[]>([])
   const [review, preview] = useState<ImportReview>()
@@ -192,6 +192,7 @@ export function PortablePane({ board, boardName, section }: { board: number; boa
                     preview(undefined)
                     setRows(result)
                     setNotice("导入成功。新版本默认停用，重复导入保留各画布原有设置。")
+                    imported?.()
                   }
                 })
               }
@@ -204,20 +205,20 @@ export function PortablePane({ board, boardName, section }: { board: number; boa
       {(!section || section === "plugins") && (
       <section className="bundle-group" aria-labelledby="plugin-list">
         <div className="extension-heading">
-          <h2 id="plugin-list">插件</h2>
+          <h2 id="plugin-list">个人导入库 · 插件</h2>
           <span className="bundle-count">{plugins.length}</span>
           <div className="grow" />
           <button className="outline" disabled={busy} onClick={() => select("folder")}>
             <Upload size={16} />导入插件目录
           </button>
         </div>
-        <p>导入外部插件包供各画布查看。只保存静态说明和素材，不会自动运行外部脚本。</p>
+        <p>导入静态说明和素材供各画布查看。导入后仍需单独确认项目授权。</p>
         {plugins.length ? (
           <ul>{plugins.map(r => row(r, "plugins"))}</ul>
         ) : !busy && !warning && (
           <div className="extension-card bundle-empty">
             <span className="bundle-icon"><PackageOpen size={22}/></span>
-            <div><h3>暂无插件</h3><p>需要额外扩展时，可从本机文件夹导入插件包并预览内容。</p></div>
+            <div><h3>尚未导入插件</h3><p>可从本机文件夹导入插件包并预览内容。</p></div>
           </div>
         )}
       </section>
@@ -225,20 +226,20 @@ export function PortablePane({ board, boardName, section }: { board: number; boa
       {(!section || section === "skills") && (
       <section className="bundle-group" aria-labelledby="skill-list">
         <div className="extension-heading">
-          <h2 id="skill-list">Skill</h2>
+          <h2 id="skill-list">个人导入库 · Skill</h2>
           <span className="bundle-count">{skillCount}</span>
           <div className="grow" />
           <button className="outline" disabled={busy} onClick={() => select("file")}>
             <Upload size={16} />导入 Skill
           </button>
         </div>
-        <p>这里存放外部导入或插件附带的 Skill 技能包（与会话中提炼的本机常用模板分开）。启停只影响画布「{boardName}」。</p>
+        <p>此处启停只影响画布「{boardName}」，不改变项目授权。</p>
         {skills.length ? (
           <ul>{skills.map(r => row(r, "skills"))}</ul>
         ) : !busy && !warning && (
           <div className="extension-card bundle-empty">
             <span className="bundle-icon"><FileText size={22}/></span>
-            <div><h3>暂无 Skill</h3><p>可点击右上角导入独立的 Skill 文件，或先在「插件」中导入附带 Skill 的插件包。</p></div>
+            <div><h3>尚未导入 Skill</h3><p>可导入独立的 Skill 文件，或在「插件」中导入附带 Skill 的插件包。</p></div>
           </div>
         )}
       </section>

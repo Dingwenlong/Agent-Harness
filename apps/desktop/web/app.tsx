@@ -817,7 +817,9 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
           )}
           {view === "apps" && (
             <PluginCenter
-              key={board.id}
+              key={activeSpace+":"+board.id}
+              space={activeSpace}
+              sameProject={activeSpace===boardOwner}
               boardName={board.name}
               registry={state.plugins}
               board={board.id}

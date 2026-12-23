@@ -20,8 +20,8 @@ const fields=(o:unknown,...names:string[])=>o!==null&&typeof o==="object"&&!Arra
 
 function describe(s:ProjectSettings){
   return [s.no_model?"禁止使用模型":"本机工具 · 不自动发送资料",
-    "资料摘要技能 v1.0.0 · "+(s.skill?"启用":"关闭"),"资料检查插件 v1.0.0 · "+(s.inspector?"启用":"关闭"),
-    "排版海报 v1.0.0 · "+(s.poster?"启用":"关闭"),"成果必含文字 · "+(s.required||"无"),"隔离验证用例 · "+JSON.stringify(s.cases)].join("\n")
+    "逐份摘要 · 内置技能 v1.0.0 · "+(s.skill?"启用":"关闭"),"资料检查 · 内置插件 v1.0.0 · "+(s.inspector?"启用":"关闭"),
+    "排版海报 · 内置插件 v1.0.0 · "+(s.poster?"启用":"关闭"),"成果必含文字 · "+(s.required||"无"),"隔离验证用例 · "+JSON.stringify(s.cases)].join("\n")
 }
 export function routeNotes(route:Routing){
   return [route.mode==="work"?"Work · 本机处理":"Coding · 本机快照",

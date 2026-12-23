@@ -266,6 +266,22 @@ try {
     await assert.rejects(p.evaluate((r) => window.harness.useSkill(1, r.id, r.revision, 0), row))
     assert.equal((await p.evaluate(() => window.harness.listBundles(2)))[0].enabled, true)
     assert.equal((await list(p))[0].enabled, false)
+    if (process.platform === "win32") {
+      const space = await p.evaluate(async () => (await window.harness.projects.list()).home)
+      const directory = input => p.evaluate(input => window.harness.projects.directory(input), { space, ...input })
+      const { page } = await directory({ op: "list" })
+      const previous = page.items.filter(r => r.origin === "portable" && r.digest === row.digest)
+      assert.equal(previous.length, 2)
+      assert(previous.every(r => !r.access))
+      const ref = previous.find(r => r.kind === "plugins").ref
+      await choose(sample, true)
+      const enabled = await directory({ op: "enable", ref, access: "index" })
+      assert.equal(enabled.page.items.filter(r => r.access).length, 1)
+      assert(!enabled.page.items.find(r => r.provider && r.digest === row.digest).access)
+      assert.equal((await p.evaluate(() => window.harness.listBundles(2)))[0].enabled, true)
+      assert.equal((await list(p))[0].enabled, false)
+      assert.equal((await list(p))[0].revision, row.revision + 1)
+    }
     const bundle = await p.evaluate((r) => window.harness.readBundle(1, r.id, r.revision + 1), row)
     assert.doesNotMatch(
       JSON.stringify(bundle),

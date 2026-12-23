@@ -5,14 +5,14 @@ import { bounded, child, entries, identity, safeName, utf8 } from "./staticFiles
 import type { Bundle, ImportReview, Resource } from "../shared"
 
 const namePattern = /^[a-z0-9][a-z0-9_.+-]{0,79}$/i
-const secret =
+export const secret =
   /(?:-----BEGIN [^-\r\n]*PRIVATE KEY-----|\b(?:bearer\s+[a-z0-9_.-]+|sk-[a-z0-9_-]{16,}|gh[pousr]_[a-z0-9]{20,})|(?:password|token|api[_-]?key|secret|authorization)\s*["']?\s*[:=]\s*["']?[^\s"']+)/i
 const unsafe = /[\0\u202a-\u202e\u2066-\u2069]/u
 function dimensions(width: number, height: number) {
   if (!width || !height || width > 4096 || height > 4096 || width * height > 4194304)
     throw Error("image too large")
 }
-function manifest(data: Buffer) {
+export function manifest(data: Buffer) {
   const raw = utf8(data)
   const value = JSON.parse(raw)
   if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("manifest")

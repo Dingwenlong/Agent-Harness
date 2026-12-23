@@ -1135,6 +1135,48 @@ fn enqueue(db: &mut Store, n: usize) -> (Draft, Value) {
 }
 
 #[test]
+fn directory_scope_is_project_bound_and_profile_changes_leave_local_audit() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let first = home(&db.db, OWNER).unwrap();
+    assert_eq!(db.directory_scope(OTHER), Err(DENIED));
+    db.create_space(OTHER, "另一个项目").unwrap();
+    let scope = db.directory_scope(OTHER).unwrap();
+    assert_eq!(scope["revision"], 1);
+    assert_eq!(scope["name"], "另一个项目");
+    assert!(scope.get("tasks").is_none());
+    let settings = db.context(json!({"action":"get","space":OTHER})).unwrap();
+    for name in ["skill", "inspector", "poster"] {
+        assert_eq!(settings["settings"][name], false);
+    }
+    for (revision, enabled) in [(1, true), (2, false)] {
+        let update = json!({"action":"set","space":first,"revision":revision,
+            "settings":{"no_model":false,"skill":enabled,"inspector":false,"poster":false,
+                "model":"off","required":"private test criterion"}});
+        db.context(update.clone()).unwrap();
+        assert_eq!(db.context(update), Err(STALE));
+        assert_eq!(
+            db.directory_scope(&first).unwrap()["revision"],
+            revision + 1
+        );
+        assert_eq!(db.directory_scope(OTHER).unwrap(), scope);
+        let raw: String = db
+            .db
+            .query_row(
+                "SELECT payload_json FROM audit_logs WHERE owner_id=? AND space_id=?
+             AND event_type=? AND privacy_mode='local_only'",
+                params![OWNER, first, format!("context.changed.{}", revision + 1)],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!raw.contains("private test criterion"));
+        let log: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(log["grants"]["skill"], enabled);
+        assert_eq!(log["previous"], revision);
+    }
+}
+
+#[test]
 fn planning_permit_checks_policy_and_detects_disable_then_reenable() {
     let path = Temp::new();
     let mut db = Store::open(&path.0, OWNER, true).unwrap();

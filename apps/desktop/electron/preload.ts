@@ -84,6 +84,7 @@ const api: Desktop = {
     personalMemory:input=>ipcRenderer.invoke("project-personal-memory",input),
     learning:input=>ipcRenderer.invoke("project-learning",input),
     profile: input=>ipcRenderer.invoke("project-profile",input),
+    directory: input=>ipcRenderer.invoke("project-directory",input),
     outcome: input=>ipcRenderer.invoke("project-outcome",input),
     reuse: input=>ipcRenderer.invoke("project-reuse",input),
     projection: input=>ipcRenderer.invoke("project-projection",input),

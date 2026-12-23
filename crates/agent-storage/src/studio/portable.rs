@@ -84,6 +84,58 @@ fn validate(bundle: &PortableBundle) -> Result<()> {
     }
     Ok(())
 }
+/// Owner-local portable snapshots only. Never initialize/migrate Studio or
+/// join the per-board grants when resolving candidates for a project.
+pub fn directory(profile: &Path) -> Result<Value> {
+    if ["content", "content.binding", "studio.sqlite3"]
+        .iter()
+        .all(|name| {
+            std::fs::symlink_metadata(profile.join(name))
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        })
+    {
+        return Ok(json!({"rows":[],"rejected":false}));
+    }
+    let (dbase, library) = content::read(profile)?;
+    let mut q=dbase.prepare(
+        "SELECT slug,version,digest,CASE WHEN length(CAST(bundle AS BLOB))<=2097152 THEN bundle END
+         FROM portable_bundles ORDER BY id LIMIT 65").map_err(db)?;
+    let mut rows = q.query([]).map_err(db)?;
+    let mut items = Vec::new();
+    let mut bytes = 0;
+    let mut rejected = false;
+    while let Some(row) = rows.next().map_err(db)? {
+        let read = || -> Result<Value> {
+            let raw: String = row.get(3).map_err(db)?;
+            let mut bundle: PortableBundle =
+                serde_json::from_str(&raw).map_err(|_| Error::Denied)?;
+            let hash: String = row.get(2).map_err(db)?;
+            if digest(&bundle) != hash
+                || row.get::<_, String>(0).map_err(db)? != bundle.slug
+                || row.get::<_, String>(1).map_err(db)? != bundle.version
+            {
+                return Err(Error::Denied);
+            }
+            validate(&bundle)?;
+            bundle.files.retain(|f| f.kind == ResourceKind::Skill);
+            Ok(
+                json!({"slug":bundle.slug,"version":bundle.version,"origin":bundle.origin,
+                "digest":hash,"connections":bundle.connections.len(),"files":bundle.files}),
+            )
+        };
+        if let Ok(value) = read() {
+            let size = value.to_string().len();
+            if items.len() < 64 && bytes + size <= 2 * 1024 * 1024 {
+                bytes += size;
+                items.push(value);
+                continue;
+            }
+        }
+        rejected = true;
+    }
+    Ok(json!({"library":library,"rows":items,"rejected":rejected}))
+}
+
 fn index(c: &Connection, board: i64) -> Result<Value> {
     // Use a covering index so opening a task never reads package bodies or images.
     let mut q = c

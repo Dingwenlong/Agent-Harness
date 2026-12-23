@@ -83,7 +83,7 @@ async function posters() {
     const rules = page.getByRole("dialog",{name:"项目设置 · 个人项目"})
     const poster = rules.getByRole("checkbox",{name:/排版海报/})
     assert.equal(await poster.isChecked(),false)
-    await rules.locator("label").filter({hasText:"排版海报工具"}).click()
+    await rules.locator("label").filter({hasText:"排版海报 · 内置插件"}).click()
     assert.equal(await poster.isChecked(),true)
     await click("核对并保存")
     await rules.waitFor({state:"detached"})

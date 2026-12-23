@@ -2,7 +2,7 @@
 
 [实施顺序](README.md) · [技术评审](alpha.3.md) · [控制台契约](agent-console-contract.md#4-操作契约) · [验收表](acceptance.md) · [上一版](alpha.3a.md)
 
-**本版开放单项目内的暂停与继续，待复核。** Alpha.3a 已通过复验，CTSK 7 冻结于 `7f011f1`。本版桌面与 daemon 同为 `0.2.0-alpha.3b`，协议为 `task_space_v1`，任务库为 CTSK 8。仍使用主窗口和原任务库。
+**本版开放单项目内的暂停与继续，复验包对应 `50fab56`。** [Alpha.4 扩展目录与项目授权](alpha.4.md) 沿用 CTSK 8。Alpha.3a 已通过复验，CTSK 7 冻结于 `7f011f1`。本版桌面与 daemon 同为 `0.2.0-alpha.3b`，协议为 `task_space_v1`，任务库为 CTSK 8。仍使用主窗口和原任务库。
 
 ## 复验入口
 

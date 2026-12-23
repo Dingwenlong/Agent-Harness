@@ -305,9 +305,38 @@ fn connection(
     let (studio_tx, studio_rx) = mpsc::sync_channel::<Frame>(32);
     let studio_sink = output.clone();
     let ready = bound.clone();
+    #[cfg(windows)]
+    let catalog = tasks.clone();
+    #[cfg(windows)]
+    let profile = root.to_owned();
     let library = thread::spawn(move || {
         let mut studio = None;
         for f in studio_rx {
+            // Only our private tasks lane can issue a directory probe. Share
+            // the I/O queue with Studio, never its public command parser.
+            #[cfg(windows)]
+            if f.lane == "tasks" {
+                let result = local_tasks::directory::read(f.payload.get(), &profile, |space| {
+                    if !ready.load(std::sync::atomic::Ordering::Acquire) {
+                        return Err("ERR_SCOPE_INVALID");
+                    }
+                    catalog
+                        .inner
+                        .lock()
+                        .map_err(|_| CLOSED)?
+                        .store()?
+                        .directory_scope(space)?;
+                    Ok(())
+                });
+                let reply = match result {
+                    Ok(value) => json!({"ok":value}),
+                    Err(code) => json!({"error":code}),
+                };
+                if studio_sink.reply(&f.lane, &f.id, reply).is_err() {
+                    break;
+                }
+                continue;
+            }
             let payload = if !ready.load(std::sync::atomic::Ordering::Acquire) {
                 json!({"error":"ERR_SCOPE_INVALID"})
             } else {
@@ -351,6 +380,8 @@ fn connection(
                     if let Some(caps) = v["capabilities"].as_array_mut() {
                         caps.push(json!("agent_console_events_v1"));
                         caps.push(json!("agent_dispatch_gate_v1"));
+                        #[cfg(windows)]
+                        caps.push(json!("extension_directory_v1"));
                     }
                 }
             }
@@ -395,7 +426,11 @@ fn connection(
                 break Err(CLOSED);
             }
         } else {
-            let lane = if f.lane == "studio" {
+            #[cfg(windows)]
+            let scan = f.lane == "tasks" && local_tasks::directory::matches(f.payload.get());
+            #[cfg(not(windows))]
+            let scan = false;
+            let lane = if f.lane == "studio" || scan {
                 &studio_tx
             } else {
                 &send

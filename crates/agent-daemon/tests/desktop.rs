@@ -127,9 +127,18 @@ impl Desktop {
     }
 
     fn bind(&mut self, create: bool) -> Value {
+        let mut capabilities = vec![
+            "agent_console_read_v1",
+            "conversation_read_v1",
+            "agent_console_events_v1",
+            "agent_dispatch_gate_v1",
+        ];
+        if cfg!(windows) {
+            capabilities.push("extension_directory_v1");
+        }
         assert_eq!(
             self.task(json!({"op":OPEN,"owner":OWNER,"create":create})),
-            json!({"ok":{"capability":OPEN,"capabilities":["agent_console_read_v1","conversation_read_v1","agent_console_events_v1","agent_dispatch_gate_v1"]}})
+            json!({"ok":{"capability":OPEN,"capabilities":capabilities}})
         );
         let list = self.task(json!({"op":"space.list"}));
         assert_eq!(list["ok"]["home"].as_str().unwrap().len(), 32);

@@ -105,6 +105,7 @@ export type ProjectAPI = OutcomeAPI & import("./conversation").ConversationAPI &
   personalMemory:(input:PersonalMemoryInput)=>Promise<PersonalMemory>
   learning:(request:{space:string;session:string;kind:"turn"|"memory"|"learn";input:object})=>Promise<any>
   profile:(request:ProfileRequest)=>Promise<Profile|null>
+  directory:import("./directory").DirectoryAPI
   projection:(input:ProjectionInput)=>Promise<ProjectionState>
   transition:TransitionAPI
   list:()=>Promise<ProjectState>

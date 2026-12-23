@@ -3,9 +3,12 @@ import { ChevronDown, ImagePlus, Power, ScanSearch, Search } from "lucide-react"
 import type { PluginRegistry, TaskMode, ToolDetails, ToolHit } from "../shared"
 import "./plugins.css"
 import { PortablePane } from "./portable"
+import { Directory } from "./directory"
 
-const tabs = ["插件", "Skill", "迷你应用"] as const
+const tabs = ["插件", "Skill", "迷你应用", "小工具"] as const
 type Props = {
+  space: string
+  sameProject: boolean
   registry: PluginRegistry
   board: number
   boardName: string
@@ -64,6 +67,8 @@ function ToolInfo({ hit }: { hit: ToolHit }) {
 }
 
 export function PluginCenter({
+  space,
+  sameProject,
   registry,
   board,
   boardName,
@@ -73,12 +78,13 @@ export function PluginCenter({
   open,
 }: Props) {
   const [tab, setTab] = useState(0)
+  const [imports, changed] = useState(0)
   const [mode, setMode] = useState<TaskMode>("work")
   const [query, setQuery] = useState("")
   const [results, setResults] = useState<ToolHit[]>()
   const [error, setError] = useState(false)
   useEffect(() => {
-    if (tab !== 2) return
+    if (tab !== 2 || !sameProject) return
     let current = true
     setResults(undefined)
     setError(false)
@@ -99,7 +105,7 @@ export function PluginCenter({
       current = false
       clearTimeout(id)
     }
-  }, [board, boardRevision, query, mode, registry.revision, tab])
+  }, [board, boardRevision, query, mode, registry.revision, tab, sameProject])
   return (
     <section className="apps plugin-center">
       <div className="extension-nav" role="tablist" aria-label="扩展分类">
@@ -118,17 +124,17 @@ export function PluginCenter({
           </button>
         ))}
       </div>
-      <div role="tabpanel" id="extension-panel-0" aria-labelledby="extension-tab-0" hidden={tab !== 0}>
-        {tab === 0 && <PortablePane board={board} boardName={boardName} section="plugins" />}
-      </div>
-      <div role="tabpanel" id="extension-panel-1" aria-labelledby="extension-tab-1" hidden={tab !== 1}>
-        {tab === 1 && <PortablePane board={board} boardName={boardName} section="skills" />}
-      </div>
+      {tab !== 2 && <div role="tabpanel" id={"extension-panel-"+tab} aria-labelledby={"extension-tab-"+tab}>
+        <Directory key={space+":"+imports} space={space} kind={tab===0?"plugins":tab===1?"skills":"tools"}/>
+        {tab!==3 && sameProject && <PortablePane key={tab} board={board} boardName={boardName}
+          section={tab===0?"plugins":"skills"} imported={()=>changed(n=>n+1)}/>}
+      </div>}
       <div role="tabpanel" id="extension-panel-2" aria-labelledby="extension-tab-2" hidden={tab !== 2}>
         {tab === 2 && (
         <>
           <h2>迷你应用</h2>
-          <p>开箱即用的本机迷你应用，可随时开启或关闭。关闭后，以前生成的文件仍保留在「资料库」。</p>
+          <p>本机内置的交互界面。开关沿用原工作区设置，项目任务须在「项目设置」中单独授权。</p>
+          {!sameProject&&<p>请先在本项目中创建或选择画布，才能使用迷你应用。</p>}
           {registry.items.map(({ card, enabled }) => (
             <article key={card.id}>
               <div className="app-icon">
@@ -158,7 +164,7 @@ export function PluginCenter({
                 </button>
                 <button
                   className="primary"
-                  disabled={busy || !enabled}
+                  disabled={busy || !enabled || !sameProject}
                   onClick={() => open(card.view.view === "poster" ? "poster" : "inspect")}
                 >
                   {card.view.action}
@@ -166,7 +172,7 @@ export function PluginCenter({
               </div>
             </article>
           ))}
-          <div className="tool-filter">
+          {sameProject&&<><div className="tool-filter">
             <h3>查找可用能力</h3>
             <div className="grow" />
             <div role="group" aria-label="迷你应用适用模式">
@@ -182,7 +188,7 @@ export function PluginCenter({
               <Search size={17} />
               <input
                 value={query}
-                aria-label="查找工具"
+                aria-label="查找迷你应用"
                 placeholder="输入用途，例如「查重」"
                 maxLength={60}
                 onChange={(e) => setQuery(e.target.value)}
@@ -203,7 +209,7 @@ export function PluginCenter({
                       : "当前没有已启用的迷你应用。"}
               </p>
             )}
-          </div>
+          </div></>}
         </>
         )}
       </div>
