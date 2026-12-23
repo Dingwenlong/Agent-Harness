@@ -174,6 +174,7 @@ python -B docs/v2/phase-1/check_provider_auth.py
 | 接口与存储 | [Phase 1 契约](docs/v2/phase-1/README.md) · [Port 与 DTO](docs/v2/phase-1/ports.md) · [Rust 签名](docs/v2/phase-1/contracts.rs) · [事务契约](docs/v2/phase-1/storage.md) · [SQLite DDL](docs/v2/phase-1/schema.sql) |
 | 工程隔离 | [v2.8 蓝图](docs/archive/v2/architecture-v2.8.md) · [执行契约](docs/v2/phase-2/project-execution.md) · [安全评审](docs/v2/phase-2/security-review.md) · [验收 E01–E33](docs/v2/phase-2/acceptance.md) · [封存决议](docs/v2/phase-2/BASELINE.md) |
 | 下一版设计 | [V0.2 范围与实施计划](docs/v0.2/README.md) · [控制台和扩展架构](docs/v0.2/architecture-v0.2.md) |
+| V0.2.3 独立 Runtime 与多客户端设计 | [版本范围](docs/v0.2.3/README.md) · [AD38–AD42](docs/v0.2.3/architecture-v0.2.3.md) · [Rust Runtime](docs/v0.2.3/runtime-contract.md) · [浏览器、VS Code、MCP 与 SDK](docs/v0.2.3/client-contract.md) · [验收清单](docs/v0.2.3/acceptance.md) |
 | 界面设计 | [分页设计说明](docs/ui/v0.1/README.md) · [离线交互目录](docs/ui/v0.1/index.html) · [个人空间](docs/ui/v0.1/pages/personal-space.md) · [图标与初稿](docs/ui/README.md) |
 
 <details>
