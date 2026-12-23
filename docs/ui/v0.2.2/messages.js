@@ -1,0 +1,55 @@
+"use strict"
+// 各列顺序与语言选择器一致。用户填写的标题、草稿与交付原文不进入词表。
+const locales = ["zh-CN", "en", "zh-TW"]
+const messages = {
+  prototype: ["设计稿", "Prototype", "設計稿"],
+  guide: ["页面说明（简体中文）", "Design notes (Simplified Chinese)", "頁面說明（簡體中文）"],
+  navigation: ["主导航", "Main navigation", "主導覽"],
+  chat: ["新对话", "New chat", "新增對話"],
+  cockpit: ["驾驶舱", "Cockpit", "駕駛艙"],
+  recent: ["最近任务", "Recent tasks", "最近的任務"],
+  settings: ["设置", "Settings", "設定"],
+  appearance: ["外观", "Appearance", "外觀"],
+  reset: ["重置外观", "Reset appearance", "重設外觀"],
+  language: ["软件语言", "App language", "軟體語言"],
+  switchLanguage: ["切换界面语言", "Switch language", "切換介面語言"],
+  scope: [
+    "立即更改这台电脑上的界面语言。已有内容和 AI 回复语言保持不变。",
+    "Changes the interface on this device. Your content and the language of AI replies stay the same.",
+    "立即變更這台電腦的介面語言。現有內容和 AI 回覆語言維持不變。"
+  ],
+  saved: ["已保存语言设置", "Language saved", "已儲存語言設定"],
+  readError: ["无法读取语言设置，本次使用简体中文。", "Couldn't load your language. Using Simplified Chinese.", "無法讀取語言設定，本次使用簡體中文。"],
+  retry: ["重新保存", "Retry save", "重新儲存"],
+  temporary: [
+    "无法保存语言设置，仅在本页生效。",
+    "Couldn't save the language. This change applies to this page only.",
+    "無法儲存語言設定，變更僅適用於此頁面。"
+  ],
+  mode: ["颜色模式", "Color mode", "色彩模式"],
+  system: ["跟随系统", "System", "跟隨系統"],
+  light: ["浅色", "Light", "淺色"],
+  dark: ["深色", "Dark", "深色"],
+  size: ["阅读字号", "Text size", "閱讀字級"],
+  small: ["紧凑", "Compact", "精簡"],
+  normal: ["标准", "Standard", "標準"],
+  large: ["大号", "Large", "大字"],
+  preview: ["启航预览", "Launch preview", "啟航預覽"],
+  replay: ["重播启航", "Replay launch", "重播啟航"],
+  launch: ["Centaurus 启航", "Centaurus launch", "Centaurus 啟航"],
+  fuel: ["正在加注燃料", "Fueling up", "正在加注燃料"],
+  flight: ["，准备前往半人马座…", " for the flight to Centaurus…", "，準備前往半人馬座…"],
+  skip: ["跳过", "Skip", "略過"],
+  filter: ["按任务状态筛选", "Filter by task status", "依任務狀態篩選"],
+  all: ["全部", "All", "全部"],
+  attention: ["需关注", "Needs attention", "需要注意"],
+  review: ["待验收", "Ready for review", "待驗收"],
+  active: ["进行中", "In progress", "進行中"],
+  done: ["已结束", "Finished", "已結束"],
+  created: ["创建时间", "Created", "建立時間"],
+  sampleNote: ["只读示例。任务标题保留原文。", "Read-only examples. Task titles keep their original wording.", "唯讀範例。任務標題保留原文。"],
+  ask: ["今天想完成什么？", "What would you like to get done today?", "今天想完成什麼？"],
+  draft: ["对话草稿", "Chat draft", "對話草稿"],
+  placeholder: ["描述想完成的工作…", "Describe your task…", "描述想完成的工作…"],
+  noSend: ["切换语言会保留草稿。示例不发送内容，刷新后清空。", "Switching languages keeps your draft. Nothing is sent. Refreshing clears the draft.", "切換語言時會保留草稿。範例不會傳送內容，重新整理後會清除草稿。"]
+}

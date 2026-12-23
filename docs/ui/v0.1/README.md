@@ -1,6 +1,6 @@
 # Centaurus V0.1 Beta 桌面页面设计
 
-当前桌面版本为 **V0.1 Beta**（`0.1.0-beta.1`）。标题栏左侧的 Centaurus 后显示 `Beta v0.1.0`，两段文字共用一个带 1 px 描边的标签。
+本目录固定 **V0.1 Beta**（`0.1.0-beta.1`）的交互基线。标题栏左侧的 Centaurus 后显示 `Beta v0.1.0`，两段文字共用一个带 1 px 描边的标签。后续桌面版本沿用标签结构，按当前渠道和构建版本显示。见[页面回归矩阵](../../regression/interactions.md)。
 
 **[打开交互目录](index.html)** · [个人空间](pages/personal-space.md) · [公共交互规格](workspace-spec.md) · [现行架构](../../v0.1/architecture-v0.1.md) · [返回界面设计](../README.md)
 

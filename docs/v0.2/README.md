@@ -2,7 +2,9 @@
 
 [架构](architecture-v0.2.md) · [控制台契约](agent-console-contract.md) · [小工具契约](mini-tools-contract.md) · [扩展目录契约](extension-directory-contract.md) · [验收表](acceptance.md) · [V0.1 Beta 实施记录](../v0.1/contracts/unification-review.md)
 
-**[V0.2.0-alpha.4 扩展目录与项目授权](alpha.4.md) 已实现，待复核。** [alpha.1 单项目只读控制台](alpha.1.md)、[alpha.2 主窗口会话体验](alpha.2.md)、[alpha.3a 增量与重连](alpha.3a.md) 和 [alpha.3b 暂停与继续执行](alpha.3b.md) 已完成，上一批复验包对应 `50fab56`。任务库沿用 CTSK 8。首次复验请使用独立资料目录。
+**[V0.2.0-alpha.5 技能分发与画布引用](alpha.5.md)** 延续 [alpha.4 扩展目录与项目授权](alpha.4.md)，小工具执行仍关闭。前序批次包括 [alpha.1 单项目只读控制台](alpha.1.md)、[alpha.2 主窗口会话体验](alpha.2.md)、[alpha.3a 增量与重连](alpha.3a.md) 和 [alpha.3b 暂停与继续执行](alpha.3b.md)。任务库沿用 CTSK 8。首次复验请使用独立资料目录。
+
+[本版逐项回归](../regression/v0.2.md) · [产品能力继承与回归矩阵](../regression/README.md)
 
 | 批次 | 交付范围 | 优先级 |
 | --- | --- | --- |
