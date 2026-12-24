@@ -1,18 +1,18 @@
 # V0.2.1 R1 实施前技术评审
 
-**独立复核修订稿，待最终签核。** 以下命令、字段、文件布局、时限和测试均为实施建议。本轮只核对现状并评审方案，未启动功能编码、迁库或 Beta 发布。
+**设计收口稿，待 R1.0 核对及分阶段实施。** 按[实施方案与 14 项对照](r1-implementation.md)执行。资源数值是首轮验证预算，调整须记录同等隔离和压力证据。文中的只读样本不能代替 Windows 实机、迁移或桌面验收。
 
 [AD38 与 AD42](architecture-v0.2.1.md) · [Runtime 契约](runtime-contract.md) · [语言契约](language-contract.md) · [验收原表](acceptance.md) · [历史来源](../v0.2/conversation-context.md) · [实施验证矩阵](#六实施验证矩阵)
 
 **对照基线。** `v0.2.0-internal.p21` 指向 `6363160`，包含[内部收口记录](../v0.2/beta.md#当前构建与回归)。Windows x64 成包来自 `815de6b`，版本 `0.2.0-alpha.6`，私有协议 `task_space_v1`，CTSK 8。回接须核对 p21 包摘要，不能只看版本号。三家 API 的实机缺口仍按原记录处理。
 
-| 待签核决定 | 本轮建议 | 无法满足时 |
+| 设计决定 | 实施边界 | 无法满足时 |
 | --- | --- | --- |
 | 1. 实例 | 沿用物理目录锁，按目录句柄身份发现实例，独立协商本机协议 | 拒绝连接，不另启写入方 |
-| 2. 认领 | 一个运行一份前台归属，后台另授。断线和认领共享控制代次 | 停止新认领，按原键结算 |
+| 2. 认领 | 一个运行一份前台归属，后台另授。两种入口共享控制代次，重连须本人接管 | 停止新认领，按原键结算 |
 | 3. 确认 | Runtime 内 Rust Win32 线程承担 Lite 确认，按动作冻结披露清单 | 信息不完整只可取消 |
 | 4. 语言 | 同一系统用户和配置共用一个 Application 写入方、一份偏好及回执 | 写失败仅本次生效，未知先查账 |
-| 5. 切换 | CTSK 8 原结构，独立本机清单、三语、只读找回分项切换 | 保留 p21 回接，持久续用另审 |
+| 5. 切换 | CTSK 8 原结构，独立本机清单、三语、只读找回分项切换。新回执由原协议和登记核验 | 保留 p21 回接，持久续用另审 |
 | 6. 取证 | 先证明无 Electron 可运行和可回接，再逐项开放 | 缺少下文任一对应证据，不宣告该能力通过 |
 
 ## 一、独立入口与唯一写入方
@@ -49,6 +49,17 @@
 3. 复核根与暂存目录身份，关闭会阻碍改名的暂存子树句柄。将暂存的 `project-tasks` 同卷改名到 `<root>/project-tasks`，禁止覆盖或跨卷复制。立即在正式路径重新持有防删句柄，核对目录和主库身份、ACL 及链接数。从正式主库句柄重新读取 `BY_HANDLE_FILE_INFORMATION`，逐项比对卷号及文件号高低位，用正式 `owner` 重算 `binding`。按 `ExistingV8` 重开并复验，移除本次空的 `.init-staging` 后才发布就绪。
 4. 检查点失败、句柄占用、发布冲突、校验不符或下次启动时发现初始化残留，均返回 `recovery_required`。保留现场，不替换目标、不补写绑定、不重建空库。
 
+**桌面首次启动分流。** [当前初始化](../../apps/desktop/electron/ipc/projectTasks.ts)由主进程写入 owner 和 binding。新版移交给 Rust 后，桌面不得同时创建这些文件。启动守卫先拿锁并在锁内分类，分类前禁发业务帧。所有入口共用同一套暂存、校验和发布流程。
+
+| 识别条件 | 允许的操作 |
+|---|---|
+| 本人选定空根，仅有合法根锁 | 显式 `--init`。探测、普通打开及重试都无权创建 |
+| 受信成包桌面首启，`userData` 已含宿主配置或缓存 | 仅在宿主能证明本次首启、已有项全部符合该包固定的非业务白名单、无历史资料标记且目标及暂存均不存在时，由原生窗口说明位置和影响，默认取消。本人同意后，锁内重新分类，使用专用内部初始化分支。保留宿主文件，禁止向通用协议开放。不能证明首启时允许显式选择全新空根，原目录原样保留 |
+| 已有完整 p21 或 R1 资料 | 只按 ExistingV8 复核原根与主体。已有实例按第五节附着，不再初始化 |
+| 旧资料痕迹、孤立伴随文件、残留暂存、身份不明、丢失绑定或未知内容 | `recovery_required` 或明确的身份、版本错误。禁止自动修复、认领旧库或回退空库。取消和失败不写业务数据 |
+
+桌面首启证明由受信主进程在创建全新专用用户目录时保留本次创建事实和实际目录身份，Rust 经原继承通道复核。白名单按成包验证的相对项、类型和目录身份匹配，不接受客户端自报的路径列表。预存目录仅凭缺少任务文件不能证明首启。已选新根须在下次启动显式解析为同一资料根，不能因路径丢失自动切换。
+
 **打开及写入方约束。**
 
 - **正常打开。** [Store::open_with](../../core/agent-storage/src/local_tasks/store.rs) 的 `create=false` 仍可执行旧版本分支。拟拆出 `ExistingV8`，不带 `CREATE`，在任何升级或恢复写入前核对 `application_id=0x4354534b`、`user_version=8`、WAL、完整模式定义、外键、完整性、主体与来源。非 8 返回 `schema_incompatible`。保留 `ctsk8_writer()`、递归触发器、`synchronous=FULL` 和现有提交检查。核对未结动作后才宣布就绪。锁冲突、损坏、无权和版本不符分别处理，禁止换库重试。
@@ -62,9 +73,11 @@
 2. 管道继承 `D:P(A;;GA;;;{sid})`、不可继承句柄、`FILE_FLAG_FIRST_PIPE_INSTANCE`、`PIPE_REJECT_REMOTE_CLIENTS` 与客户端 `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`。发现管道只接介绍，首个监听句柄持续持有，业务连接各用随机一次性端点。被抢注、验端失败不改名另起服务。[命名管道标志](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-createnamedpipew)和[访问控制](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)只提供入口隔离。
 3. 服务端查 `GetNamedPipeClientProcessId / GetNamedPipeClientSessionId`，客户端对称查 `GetNamedPipeServerProcessId / GetNamedPipeServerSessionId`。持有进程句柄，检查存活、创建时间、令牌 SID、登录会话和映像，数据管道再核同一对端及一次性随机证明。新入口以受信发行清单的角色和映像摘要白名单验证来源，可接受不同位置的同一已核验构建。测试构建固定隔离测试端摘要，正式构建不识别测试凭证。未知安装、PID 复用、同名程序、仅凭同 SID 一律拒绝。原 [personal::channel](../../core/agent-daemon/src/personal/channel.rs) 的整包路径和密钥门禁不放宽。
 4. 只有锁共享冲突才进入发现重试，起始 80 ms，退避上限 500 ms，总计 10 秒。等待期间只探测入口。原进程退出时，只有打开既有库的 `serve --open` 或第五节的桌面启动守卫可重新竞争根锁并从头复核。超时返回 `instance_busy`。权限错误、旧版占锁、不同会话、启动中无证明均不得删锁、杀进程、创建第二个库或向旧管道试写。
-5. 首次配对由 Lite 展示真实调用方、用途、拟授范围和到期时间。配对只在原申请连接内完成，客户端须证明持有申请公钥对应的私钥。拟将工作区登记公钥、资料实例与主体、作用域、撤销代次及有效期保存在第四节配置根下的 `runtime/<workspace_id>/registrations-v1.sqlite3`，只由该实例的持锁进程维护。此处不保存任务、执行资格或回执。测试登记库及其伴随文件随 `--test-app-root` 隔离。工作区私钥由 Windows 用户密钥存储保管，与 `app_clients` 的应用私钥及登记号分开。每次连接用新随机数、双方进程身份、实例代次和协商版本验证持有证明。撤销或资料身份变化清除旧登记的会话权限。不得复制旧交接的 `connect/proof`、模型凭据或跨域票据。
+5. 首次配对由 Lite 展示真实调用方、用途、拟授范围和到期时间。配对只在原申请连接内完成，客户端须证明持有申请公钥对应的私钥。将工作区登记公钥、资料实例与主体、作用域、撤销代次及有效期保存在第四节配置根下的 `runtime/<workspace_id>/registrations-v1.sqlite3`，只由该实例的持锁进程维护。此处不保存任务、执行资格或回执。测试登记库及其伴随文件随 `--test-app-root` 隔离。工作区私钥由 Windows 用户密钥存储保管，与 `app_clients` 的应用私钥及登记号分开。每次连接用新随机数、双方进程身份、实例代次和协商版本验证持有证明。撤销或资料身份变化清除旧登记的会话权限。不得复制旧交接的 `connect/proof`、模型凭据或跨域票据。
 
-**拟议帧。** 独立通道使用 UTF-8 单行 JSON，首帧限 4 KiB，5 秒内完成版本握手，配对后单帧限 1 MiB。超长、非法编码、重复键或越阶段字段立即拒绝。每连接至多 32 个未决请求、8 个订阅、4 MiB 输出积压，满额关闭慢流并要求重取快照，清理与结算使用独立队列。旧 [daemon.ts](../../apps/desktop/electron/runtime/daemon.ts) 的有界拆帧、单个 `personal` 租约及 `events` 分流继续只服务私有通道。
+工作区登记库另记当前写入方代次、是否正常结束及登记的撤销状态，不放入任务库。使用任何登记前先检查上次正常结束标记，再提交并回读本次使用标记。按[持久撤销顺序](runtime-contract.md#登记撤销与故障恢复)处理撤销与异常重启。回读失败留在受限状态。撤销已提交但回包丢失时由受信管理端核对原登记状态，不能让已撤权的业务端继续访问。应用登记由配置写入方按自身修订管理，不能跨库授予工作区权限。
+
+**帧与连接。** 独立通道使用 UTF-8 单行 JSON，首帧限 4 KiB，5 秒内完成版本握手，配对后单帧限 1 MiB。超长、非法编码、重复键或越阶段字段立即拒绝。每连接至多 32 个未决请求、8 个订阅、4 MiB 输出积压，满额关闭慢流并要求重取快照，清理与结算使用独立队列。旧 [daemon.ts](../../apps/desktop/electron/runtime/daemon.ts) 的有界拆帧、单个 `personal` 租约及 `events` 分流继续只服务私有通道。
 
 ```json
 {"type":"hello","protocol":"centaurus.runtime","min":1,"max":1}
@@ -79,6 +92,19 @@
 
 配对前除协商和随机证明不返回业务元数据。成功后 `session.describe` 才给会话号、授权代次、到期时间和可用动作交集。经核验的自有桌面另可读取 `host_mode=standalone|desktop`。请求须绑定该连接，不能提交可信 owner。协议、构建、CTSK 和确认说明版本分别核对，禁止降级重放。R1 的配对和观察端仅限自有桌面、原生确认路径与隔离验证端。R2 再验通用多连接、游标、流控和内部 SDK。
 
+### 实例资源上限
+
+R1 初始值用于有界负载验证。按实例合并统计独立入口和同进程私有入口占用的共享资源，私有入口自身更低的原限制继续有效。限制由 Rust 执行，分配前预留，完成或取消后归还，不能靠换连接重置。
+
+| 对象 | 初始上限与回收 |
+|---|---|
+| 客户端与查询 | 同时 16 条业务连接，其中未完成配对最多 4 条。普通只读工作线程最多 4 个，候查请求共 64 个。禁止每个请求各开新线程。闲置读连接 30 秒关闭 |
+| 交互和临时输入 | 每进程一个活动确认窗，最多 8 项排队，同一连接至多 2 项等待。未消费的输入、意图与临时引用最长 120 秒，断线立即作废 |
+| 内存 | 实例为新协议与共享队列设置 32 MiB 合计可变缓冲预算，覆盖接收、解析、暂存、等待和未发送响应。每连接输出另限 4 MiB。总预算中预留 4 MiB 和独立处理机会给撤权、断线、查账、取消与在途结算。另测进程工作集峰值和空闲回落，缓冲上限不充当整进程内存实测值 |
+| 饱和与闲置 | 普通请求超限先返回 `busy`，不签发挑战、不受理写入。慢端积压超限断开，释放其资源。无任务、无订阅、无待决的空闲业务连接 5 分钟后关闭。等待审批不占数据库事务。结算和撤销不得因普通队列满而丢弃 |
+
+记录同时连接数、读线程数、各队列峰值、分配与释放字节、拒绝数和控制请求延时。压力下必须仍可撤权、关闭、核对和结算。R1 用隔离消费者验证上下界，R2 再做多客户端流控和事件回放。
+
 ## 二、逐任务执行资格与断线清理
 
 [Tasks::approval](../../core/agent-daemon/src/desktop.rs) 是进程共享的 `Option<Value>`。[loop_host.rs](../../core/agent-daemon/src/personal/loop_host.rs) 在确认后登记 `space/session/id`，离开时清空。该槽位能支撑单次后台交接，缺少连接、运行与许可代次。[resident](../../core/agent-daemon/src/desktop.rs) 是否继续等待重连与某个动作是否可认领必须分别裁决。
@@ -90,10 +116,16 @@
 | `Connection` | `instance_epoch, connection_id, connection_epoch, registration_id, subject, workspace_id, project_id?, auth_epoch, expires_at, closed`。连接号由服务端随机分配，切项目撤掉原项目资格，断线将连接代次作废 |
 | `RunKey` | `workspace_id, owner_id, space_id, root_task_id, task_id, run_id`。清单映射到 `task_runs.attempt + execution_id`，计划映射原计划及实际派发键。返工新运行不得借用旧资格 |
 | `Control[RunKey]` | `control_epoch, foreground?, background?, policy_revision, gate_revision`。控制代次只在本进程有效，与持久的 `tasks.revision` 和 `dispatch_gates.gate_revision` 分开。按连接维护反向索引 |
-| `Foreground` | 完整 RunKey、发起连接及其代次、登记、主体、授权代次、准许动作、单调截止时间。只有本人明确发起或经确认接管才建立。建议 30 秒租期，仅原执行端每 10 秒携带运行专用续租证明续期，受会话与授权上限约束。过期不接受迟到续期 |
+| `Foreground` | 完整 RunKey、发起连接及其代次、登记、主体、授权代次、准许动作、单调截止时间。只有本人明确发起或经确认接管才建立。租期最长 30 秒，仅原执行端每 10 秒携带运行专用续租证明续期，受会话与授权上限约束。过期不接受迟到续期 |
 | `Background` | 完整 RunKey、本人批准凭据引用、登记及授权代次、允许步骤与输入范围、剩余预算上限、绝对期限及单调截止时间。仅经明确的后台决定建立，不从登录态、普通发起或窗口消失推断。R1 保留原多步计划上限，最多追加 6 次、10 分钟。独立清单默认无后台许可，协议测试用受控本机样本验证有效、缺失、到期三态 |
 
 新实例所有运行态从空开始。后台在原进程内有效，未证明可恢复的资格在重启后失效。只读端、确认端、MCP 替身、通用心跳和订阅均不能续租。保留 `task_space_v1` 的原交接回包形状，仅为原受信端投影属于它的单个已批准计划。R1 不开放额外并行模型通路。
+
+**宿主接线。** [主进程 release 与 reset](../../apps/desktop/electron/ipc/projectTasks.ts)先停止原执行端续期，经受信私有适配器向 Rust 释放对应运行，再完成会话和项目切换。渲染进程退出、窗口销毁、注销及 IPC 断开分别触发相同清理，不能只清空 Electron 缓存。运行证明仅在原执行端持有。独立端与桌面共同遵守 [ExecutionAuthority](runtime-contract.md#执行资格与接管)。断开单个只读订阅不释放别的执行端。
+
+**C2 迁移。** [现有主进程票据](../../apps/desktop/electron/tasks/dispatch.ts)只作现状对照。新桌面仍单独协商 `agent_dispatch_gate_v1`，并核验 Rust 挑战能力。暂停、继续分别冻结动作、任务与运行、任务及开关修订、控制代次、受信端和最长 120 秒期限。原生界面采集本人手势，Rust 核销后同事务更新开关并写原 `dispatch_receipts`。未协商时不得接受旧布尔决定替代。继续只解除对应派发开关。
+
+新桌面主进程在确认前保存[最小恢复记录](runtime-contract.md#客户端重启与查账)。Rust 以当前登记、项目、动作和原键派生新请求的 32 位操作 ID，预先返回与现有控制指令一致的指纹。原专用 `dispatch.receipt` 增加经协商的只读查单方式，按相同派生键和指纹核对原行、所属项目与运行。旧完整指令查单保持兼容。重启查账不依赖旧门票，不再产生新的暂停或继续决定。
 
 ### 同进程双入口的并发边界
 
@@ -110,6 +142,10 @@
 3. **断线。** 收到 EOF、进程退出、租期到点、撤权或切项目，先在同一锁下使对应连接或归属失效，递增受影响运行的控制代次并撤去前台。保留仍独立有效的后台许可，撤权覆盖后台范围时一并失效。标记未消费挑战作废。解锁后唤醒等待者，撤销订阅、游标、临时引用、输出及私有缓存，停止旧 WAL 读者，最后才允许交接。不能等旧队列排完才撤权。
 4. **竞争结果。** 断线先取得锁，已排队的旧代次请求即使刚取得写事务也须回滚。认领先提交，只允许该在途动作以原 `execution_id` 和步骤号或模型尝试键结算。结算走原状态条件更新，重复到达只读原结果，冲突或未知保留待核对。结算不再要求前台在线，也不自动开启下一步。控制代次改变后，仍有后台资格的运行须重新检查，不复用旧排队凭据。
 5. **恢复。** 断开不写取消、不抬升任务修订。重连只恢复有权快照。未认领的排队任务须本人接管，已派发而丢失结果的先查账，不能靠接管重做。停机先封新认领、结算或保留未决、收回连接和临时权限，再关写连接、释放目录锁。
+
+**接管的事务边界。** `task.takeover` 按[只读准备](runtime-contract.md#执行资格与接管)取摘要并确保恢复记录可用。首次写入前先按原登记查重，再核原 RunKey、运行与任务修订、控制代次、派发开关、执行器存活及未结子项。用 `TaskRun` 确认原任务和剩余步骤。取写事务及控制锁后重查，禁止抢占存活的执行端。以动作名 `task.takeover` 和独立原键按第五节作用域派生操作键，用原 `task_operations` 的 `kind=takeover`、请求摘要和受理时任务修订记录唯一决定。摘要绑定稳定运行身份和原请求预期值，不能用重连后的代次重新计算。提交成功后在释放锁前递增控制代次并安装资格。重启或再次断线令资格失效，重复请求只回原决定。新的接管须本人重新发起，不能据旧决定续租。
+
+**分开外层和单元。** `advance` 尚未提交时保留排队。外层已置 `dispatched` 而已证明原 worker 未启动或已退出的清单，只有同时证明原执行键、固定本机纯工具路由、全部单元仍为 `queued/used=0`、无子调用或其他未决效果、无活跃或排队 worker，才可投影为待接管。接管后沿用原执行键，从第一次单元认领继续，不重复 `begin`、消费审批或扣减尝试。用同一执行键的独占 worker 预留防止迟到竞争。任一证明缺失沿用 [unsettled_roots](../../core/agent-storage/src/local_tasks/store/lifecycle.sql) 的待核对状态。普通任务、模型、PTC 和外部工具不得借此例外恢复。不能等价交给 p21 的中间态先由 R1 核对完毕。
 
 | 必须接入裁决的既有位置 | 写入与阻断点 |
 | --- | --- |
@@ -134,11 +170,11 @@
 | 绑定 | 按顺序冻结的字段 |
 | --- | --- |
 | `request` | `instance_epoch, connection_id, connection_epoch, registration_id, subject_ref, workspace_ref, project_ref?, action, operation_digest, auth_epoch, policy_revision, control_epoch?, target_type, target_digest, input_digest, candidate_digest?` |
-| `target_digest` | `ClientPairing` 绑定申请号、对端证明、登记作用域、目标资料实例或应用配置与写入方代次、范围、期限及是否恢复旧登记，未登记时使用独立申请连接及证明替代原登记和主体，禁用空登记。`TaskIntent` 绑定新意图号、意图版本、目标项目、输入快照、验收条件和拟授前后台范围，建单前无任务号。`TaskRun` 绑定任务、原运行、预期修订和控制代次。其余类型不通告 |
+| `target_digest` | `ClientPairing` 绑定申请号、对端证明、登记作用域、目标资料实例或应用配置与写入方代次、范围、期限及是否恢复旧登记，未登记时使用独立申请连接及证明替代原登记和主体，禁用空登记。`TaskIntent` 绑定新意图号、意图版本、目标项目、SessionBinding、原操作键、输入快照、必要依赖摘要、验收条件和拟授前后台范围，建单前无任务号。`TaskRun` 绑定具体动作、任务、原运行、剩余步骤、预期修订、开关修订及控制代次。其余类型不通告 |
 | `manifest` | `action, explanation_version, required_field_ids[], parameter_schema_digest, originals_digest, requested_locale, effective_locale, fallback, resource_version, bundle_digest`。控制端从随包已核验资源独立计算，按钮、标题和说明同组 |
 | `challenge` | `challenge_id, nonce, confirmer_session, window_nonce, request, manifest, risk_digest, issued_at, expires_at`。随机数至少 128 位，最长 120 秒，取相关会话、审批和授权中最早截止点，另以单调时钟限时 |
 
-每个风险项为 `(field_id, type, value_digest)`，摘要绑定未翻译的原始值。`risk_digest=H("risk-v1",items)`，按说明清单固定顺序。必显项至少包括调用方、受益方、项目与作用范围、动作、原始输入或授权差异、目的地、外发内容、计费路径、费用与次数上限、写入和不可逆后果、后台范围及截止时间。配对须额外显示读取范围、可请求动作和登记有效期。清单须显示完整目标、验收条件及「仅本机、无外发、不计费、模型调用 0 次、写入本项目、不自动验收」。无费用和费用未知使用不同枚举，禁止省略必显行。
+每个风险项为 `(field_id, type, value_digest)`，摘要绑定未翻译的原始值。`risk_digest=H("risk-v1",items)`，按说明清单固定顺序。必显项至少包括调用方、受益方、项目与作用范围、动作、原始输入或授权差异、目的地、外发内容、计费路径、费用与次数上限、写入和不可逆后果、后台范围及截止时间。配对须额外显示读取范围、可请求动作和登记有效期。清单须显示来源会话或将新建会话、必要条件及已绑定上下文、完整目标、验收条件及「仅本机、无外发、不计费、模型调用 0 次、写入本项目、不自动验收」。接管另列原运行、已完成和待做步骤、剩余预算以及不会重做的部分。无费用和费用未知使用不同枚举，禁止省略必显行。
 
 ### 协商、展示和核销
 
@@ -147,13 +183,13 @@
 3. 确认器回读原文和清单，按实际布局产生 `shown[]=(field_id,type,value_digest,rendered_text_digest)`，逐个核对。使用纯文本、自动换行、不可编辑区。默认焦点在取消，禁止默认回车批准。仅当所有行布局完整、无横向裁切且 `lastVisibleLine >= lastContentLine` 才可启用。滚动、DPI、字体、尺寸变化时重算，点击时复查。切换软件语言不重建已开窗口，不改变说明、位置、费用或期限。
 4. 在前台、可见、当前输入桌面且焦点属于此窗口时，检查同一批准控件上的按下与释放，或该控件获焦后的非重复空格键按下与释放。用 [GetCurrentInputMessageSource](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getcurrentinputmessagesource) 检查来源及设备，拒绝不可识别、标记注入、单独 `WM_COMMAND`、程序触发或后台事件。首次有效输入立即禁用按钮。[IMO_HARDWARE](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ne-winuser-input_message_origin_id) 也可能来自具有 UIAccess 权限的进程。此方案信任 Windows 本机交互会话，不能单靠该位证明物理真人。若复核要求隔离受信辅助进程注入，须先补更强的本人验证。
 5. 私有回包字段为 `challenge_id, confirmer_session, window_nonce, decision, manifest, shown[], originals_digest, layout_complete, at_bottom, gesture_kind, gesture_seq, presentation_digest`。`decision` 仅允许本次同意或取消。`presentation_digest=H("presentation-v1",H("challenge-v1",challenge),decision,manifest,shown[],originals_digest,layout_complete,at_bottom,gesture_kind,gesture_seq)`。Runtime 以冻结资源和原文重建期望文本及摘要，要求字段一一对应、顺序相同、完整且无重复，检查确认通道归属、序号一次性及两端连接有效。取消始终可用且不需要滚底。
-6. 核对通过后，`task.submit` 先按第五节在提交事务内复查原回执。仅首次写入才在目标事务中再验原修订、费用、来源、资格与期限，挑战由 `pending` 条件占用，随目标提交一次。重复决定查原回执。事务失败销毁挑战，结果不明先查账。断线、过期、上下文变化或摘要错误使挑战作废，重开须新挑战。待确认期间不持 `Tasks.inner` 或写事务，不建根、不扣预算。
+6. 核对通过后，`task.submit` 先按第五节在提交事务内复查原回执。接管和 C2 在各自事务内复核原运行及动作回执。仅首次写入才在目标事务中再验原修订、费用、来源、资格与期限，挑战由 `pending` 条件占用，随目标提交一次。重复决定查原回执。事务失败销毁挑战，结果不明先查账。断线、过期、上下文变化或摘要错误使挑战作废，重开须新挑战。待确认期间不持 `Tasks.inner` 或写事务，不建根、不扣预算。
 
 ## 四、Application 三语配置与跨资料实例一致性
 
 ### 一个应用配置一个保存方
 
-拟定 `<app>=%LOCALAPPDATA%\Centaurus\Application\personal`，偏好库为 `<app>/preferences-v1.sqlite3`。Rust 按系统已知目录、本机 SID 和固定 `config_id=personal` 解析，校验受限 ACL，拒绝重解析点。配置独立于 Electron `userData`、资料实例、项目、模型账号和登录会话号。应用入口可在尚未打开项目时工作。
+采用 `<app>=%LOCALAPPDATA%\Centaurus\Application\personal`，偏好库为 `<app>/preferences-v1.sqlite3`。Rust 按系统已知目录、本机 SID 和固定 `config_id=personal` 解析，校验受限 ACL，拒绝重解析点。配置独立于 Electron `userData`、资料实例、项目、模型账号和登录会话号。应用入口可在尚未打开项目时工作。
 
 **测试隔离。** 仅隔离构建允许启动器追加 `--test-app-root <隔离目录>`，用该目录替换整个 `<app>`，首次使用空目录，后续重启复用。测试配置标识绑定测试域和该目录物理身份，拒绝别名指向正式配置。偏好库、`preferences.lock`、端点公告、应用私钥、`app_clients`、`runtime/<workspace_id>/registrations-v1.sqlite3` 及所有伴随文件都归该根，工作区密钥也使用测试命名空间。两个测试资料根只有显式共享同一测试应用根才共用应用登记和语言。缺失或不可用时不回退正式目录，正式构建拒绝此参数。业务帧不得传路径。
 
@@ -164,6 +200,8 @@
 3. 跟随端按固定前缀和合法后缀构造本机管道，双向复核进程、创建时间、用户、会话与发行身份。握手绑定配置、`writer_epoch` 和新随机数，复读公告确认代次未变，再验应用登记。换代或连接中断即废弃旧连接、证明及订阅，重新发现。公告缺失、过期或不可验时返回第 1 步竞争锁，未获锁则限时退避，不向未知端点发业务帧。
 4. 正常退出先停收、关连接和监听、撤下本代公告，最后释放锁。崩溃后旧客户端可能仍握有 NPFS 句柄，原名再建首实例可能报 `ERROR_ACCESS_DENIED`。继任者只在取得锁后使用**全新随机名**重新发布，不等待旧句柄关闭、不复用旧名、不去掉首实例标志。若新端点创建或发布失败，关闭本次资源并释放锁，只保留临时选择。重连先以原登记查未决操作、重新订阅并回读修订，不能盲重发或在资料根另写偏好。
 
+**不同登录会话。** 应用写入方与跟随端须在同一 Windows 登录会话。不同会话遇到已有写入方时按[语言隔离契约](language-contract.md#windows-登录会话)仅使用本次显示，不跨会话附着、申请批准、读写偏好库或另设写入方。
+
 ### 应用登记的首次置备与复用
 
 1. 从已核验的自有端发行角色取得稳定 `client_id`，不以 exe 路径、构建哈希、PID 或资料目录作身份。首次使用时由受信客户端在 `<app>/clients/<client_id>.dpapi` 置备独立密钥对，私钥只以用户级 [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) 密文落盘，沿用 [secure::dpapi](../../core/agent-daemon/src/personal/vault/secure.rs) 的禁止 UI 方式，禁用机器级保护。用途绑定应用登记、配置、用户和客户端角色。用私有 ACL、临时密文及同目录不覆盖改名发布。并发首启只用发布成功的一份，另一端丢弃候选并回读。私钥不交给写入方、渲染层或资料库。
@@ -172,7 +210,7 @@
 
 ### 应用配置库与导入
 
-**拟定独立 SQLite 格式。** `user_version=1`，WAL、`synchronous=FULL`，忙等待上限 2 秒。以下关系仅用于应用配置。项目库不附加配置库，不增加表、列、触发器或应用语言事件。`user_key` 由系统 SID 解析，所有修订为非负 64 位整数，语言列约束为 `zh-CN | en | zh-TW`。
+**独立 SQLite 格式。** `user_version=1`，WAL、`synchronous=FULL`，忙等待上限 2 秒。以下关系仅用于应用配置。项目库不附加配置库，不增加表、列、触发器或应用语言事件。`user_key` 由系统 SID 解析，所有修订为非负 64 位整数，语言列约束为 `zh-CN | en | zh-TW`。
 
 | 表及唯一约束 | 其他字段与含义 |
 | --- | --- |
@@ -187,7 +225,7 @@
 1. `settings.locale.get` 返回 `{uiLocale, revision}`。`set` 仅接受 `{uiLocale, expected_revision, op_key}`。先核验自有端的应用登记、当前授权及枚举。动作统一为 `settings.locale.set`，稳定操作键在首次发出前生成，摘要为 `H("locale-set-v1",action,uiLocale,expected_revision)`。切项目、换资料、换连接不改变此键与原登记。
 2. 应用写入方在 `BEGIN IMMEDIATE` 内重验登记，**先按五列主键查重**。同键同摘要返回原回执，哪怕当前修订已更高。同键异参拒绝 `idempotency_conflict`，不覆盖原行。新键按用户、配置及 `revision=expected_revision` 做条件更新。命中一行，写所选值、修订加一并记录成功回执。命中零行且状态存在，读取当时的值和修订并记录冲突回执。缺状态或任一步失败显式回滚，禁止单独提交偏好。
 3. `operation.get` 重新验权后按 `Application + op_ref` 或 `Application + action + op_key + request_digest` 查询。两种方式都限定系统用户、应用配置及原登记。只返回 `op_ref,status,result_revision,result_locale`。错摘要、其他登记、错配置或无可证记录统一不给存在性线索。超时或结果未知保持待核对，禁止换键或断线重放。拿到回执后再读当前值。
-4. 仅成功变更提交后向获准连接推送 `{"type":"settings.locale.changed","revision":2}`。不携带语言正文、项目、主体或调用方。通知失败不回滚也不补写。订阅后取快照，期间缓存最高通知修订。新修订或缺口回读，重复、迟到忽略。启动、重连、唤醒、窗口重新聚焦及打开新确认前均重新取值，覆盖最后一条通知丢失。
+4. 仅成功变更提交后向获准连接推送 `{"type":"settings.locale.changed","revision":2}`。不携带语言正文、项目、主体或调用方。通知失败不回滚也不补写。订阅后取快照，期间缓存最高通知修订。新修订或缺口回读，重复、迟到忽略。启动、重连、唤醒、窗口重新聚焦及打开新确认前均按已获应用权限重新取值，覆盖最后一条通知丢失。
 5. 当前端立即预览，串行保存，未发出的中间选择合并。以本端选择序号屏蔽迟到结果，上一写入成功后用新修订提交最后选择。冲突展示临时选择和已保存值，由本人决定是否再次提交。已知禁写提示仅本次并允许重试。切换时更新 `lang`、格式化器、导航、无障碍名、托盘与嵌入页，保留焦点、滚动、筛选和草稿。三个选项固定为简体中文、English、繁體中文（台灣）。首屏缓存不得反写，禁止联网翻译。
 
 **最小事务核对。** 用系统临时目录中 SQLite 3.49.1 的简化状态表与五列回执主键，两个连接共享 WAL。首个事务未提交时另一连接仍读旧值且抢写返回 `SQLITE_BUSY`。同一预期修订的两次条件更新分别命中 1、0 行，得到成功、冲突各一条。故意制造回执键冲突并回滚，偏好仍为 `en / 2`。临时样本已清理。这里只核对 SQLite 事务语义，尚未验证真实登记、进程选举、通知或桌面切语。
@@ -200,47 +238,51 @@
 
 | 动作 | R1 的唯一处理方 | 关闭或缺少能力时 |
 | --- | --- | --- |
-| 独立本机清单 | 新协议 `checklist.local.v1`，限定 `input.stage / task.prepare / task.submit / task.get / operation.get / artifact.get`，只含本人输入、本机清单及本次证据。执行由 Rust 推进 | 独立端显示不可用。原桌面新建清单继续原本机流程，不转发已受理请求 |
+| 独立本机清单 | 新协议 `checklist.local.v1`，限定 `input.stage / task.prepare / task.submit / task.get / task.takeover / operation.get / artifact.get`，执行端另有 `run.renew / run.release`，只含本人输入、本机清单及本次证据。执行由 Rust 推进 | 独立端显示不可用。原桌面新建清单继续原本机流程，不转发已受理请求 |
 | 三语 | 新协议 `settings.locale.get/set/changed` 与应用查账。仅对应 Application 登记 | p21 仍用其原界面，不能覆盖语言记录。R1 断线仅保留本次显示 |
 | 本机历史 | 新协议 `conversation.find` 及只读定位，受限于当前项目。抽取原选段校验 | 不支持时保留原有会话查看、显式引用和私人标记。声明需要历史的请求必须提示，不能悄悄少发 |
-| 项目与工作台 | 原 `task_space_v1` 私有任务通道保留会话写入、原任务预览和控制、验收、知识学习、扩展、投影、控制台及 `agent_dispatch_gate_v1`。新协议只给独立端必要的有权项目选择、清单和证据读取 | 不通告未迁移写动作。继续原有的修订、预算、确认和审计 |
+| 项目与工作台 | 原 `task_space_v1` 私有任务通道保留会话写入、原任务预览和控制、整组验收、知识学习、扩展、投影、控制台及 `agent_dispatch_gate_v1`。新协议只给独立端获权项目选择、原任务定位、清单操作和证据读取。执行资格与 C2 挑战统一由 Rust 裁决 | 不通告未迁移写动作。继续原有的修订、预算、确认和审计 |
 | 套餐、API、Studio | 原 `personal`、`studio` 私有通道及其对应的旧任务调用。沿用 p21 的逐次核权、协作返工边界、后台交接及原凭据管理 | 独立端无凭据、模型发送、后台调用或任意目录入口。禁止将私有帧包装成新协议通用转发 |
 
 ### `startDaemon()` 启动和锁冲突分流
 
 当前 [resident](../../core/agent-daemon/src/desktop.rs) 将取锁错误统一送到 [handoff::bootstrap](../../core/agent-daemon/src/desktop/handoff.rs)，[startDaemon](../../apps/desktop/electron/runtime/daemon.ts) 在首帧前还会缓存 `initial`。R1 为启动增加互斥结果 `owned / reattached / runtime_attached / unavailable`。握手前不受理业务写请求，不把 `initial` 搬到另一入口。启动守卫按下列时序裁决。
 
-1. **先试根锁。** Windows 成包仍由主进程启动受信 `desktop-resident` 子进程，在读首帧前核验继承管道的桌面对端。Rust 守卫保留系统错误分类。取锁成功则从头验库，同进程托管 Runtime 与原私有通道，共用一个已绑定的 `Tasks/Store`。收到 `{resident:true}` 后才进入 `owned`，按第二节隔离读写。`profile.prepare / task_space_v1` 仅等值核验，首次建库另需显式初始化。
+1. **先试根锁。** Windows 成包仍由主进程启动受信 `desktop-resident` 子进程，在读首帧前核验继承管道的桌面对端。Rust 守卫保留系统错误分类。取锁成功则按第一节分流，首次使用先完成受信初始化，已有资料从头验库，同进程托管 Runtime 与原私有通道，共用一个已绑定的 `Tasks/Store`。收到 `{resident:true}` 后才进入 `owned`，按第二节隔离读写。`profile.prepare / task_space_v1` 仅等值核验，不再由 Electron 创建或补写 owner、binding 和库。
 2. **只在 `ERROR_SHARING_VIOLATION` 时探测。** 子进程不打开项目库。每轮按 `RootKey` 只读探测新发现管道，存在时核对对端及协议，保存已验证的 PID、进程创建时间和 `instance_epoch`。再非阻塞检查本包同路径的 `broker(root)` 是否正接受后台交接。两者同时出现时必须证明为同一进程。协议不兼容、身份不符、拒绝访问或格式错误立即停止，不能以旧交接降级。端点尚未就绪才按第一节退避，不能先阻塞等待旧 `bootstrap` 超时。
 3. **已有 `desktop-resident` 等待交接。** 只有旧专用 broker 已就绪、原桌面已断开清理且同一受信桌面版本与对端匹配，才走 `check_daemon → pinned.reconnect → connect/proof`。票据只经继承的 stdout 交给原桌面主进程，数据管道验 PID 和首帧证明后才置 `reattached=true`。沿用 [ensureLedger](../../apps/desktop/electron/main.ts) 完成原绑定复核再放行私有调用。原进程持锁，辅助子进程退出。已有交接一旦开始，任何失败均不改投新入口。
-4. **仅发现新协议。** 辅助进程经继承通道返回独立分支标记和已验代次后退出。主进程收到标记即结束旧启动计时，解除辅助进程退出与新连接关闭的联动，以自己的进程身份直连并复核对端及代次，配对后读 `session.describe.host_mode`。独立服务走 `runtime_attached`，`reattached=false`，只按新协议开放协商出的能力。若实际是已有前台的桌面宿主，不能接管其私有通道。需要后台交接时须等原宿主明确就绪后按第 3 步重新探测。此分支在适配器处禁用所有旧通道，不发 `profile.prepare`、`task_space_v1` 或旧票据。
+4. **仅发现新协议。** 辅助进程经继承通道返回独立分支标记和已验代次后退出。主进程收到标记即结束旧启动计时，解除辅助进程退出与新连接关闭的联动，以自己的进程身份直连并复核对端及代次，配对后读 `session.describe.host_mode`。独立服务走 `runtime_attached`，`reattached=false`，只按新协议开放协商出的能力。可经获权的 `project.open` 取得该项目本机清单和可写会话的短期定位引用，按任务读取证据，不能复用另一登记的操作键。需要验收时提供「回到桌面验收」并按第 5 步安全换宿主。若实际是已有前台的桌面宿主，不能接管其私有通道。需要后台交接时须等原宿主明确就绪后按第 3 步重新探测。此分支在适配器处禁用所有旧通道，不发 `profile.prepare`、`task_space_v1` 或旧票据。
 5. **两端均未就绪。** 在同一 10 秒探测预算内重试，原进程已退出才重新竞争根锁并回到第 1 步。超时返回 `instance_busy`，关闭临时句柄，禁止删锁、强杀、初始化或重放。旧 p21 不具备 R1 发现能力，跨版本只能停写回接。独立服务缺少的旧宿主功能，须排空、停收并释放根锁后再切回桌面托管。
 
 ### 本机清单的持久边界
 
-**准备与摘要。** 用户显式选择获准项目，输入[四行样例](../../README.md#在本机整理清单)。仅接受 `mode=work, action=checklist, model=auto, sources=[]`，不带画布、文件、扩展或脚本。Runtime 核对纯本机路由、零模型预算，分配稳定的意图 ID 和版本。沿用 [Store::preview/submit](../../core/agent-storage/src/local_tasks/store/record.rs) 的会话约束，将 [write_session](../../core/agent-storage/src/local_tasks/store/sessions.rs) 拆出可传事务的内部步骤。在必回滚的暂存事务中构造轮次和预览，退出事务释放锁。确认前不保存会话、任务或事件，不嵌套事务、不走无 `generation` 的兼容分支。
+**准备与摘要。** 用户显式选择获准项目，输入[四行样例](../../README.md#在本机整理清单)。仅接受 `mode=work, action=checklist, model=auto, sources=[]`，不带画布、文件、扩展或脚本。按[会话与意图](runtime-contract.md#清单意图与会话)核对必要上下文、纯本机路由、零模型预算，分配稳定的意图 ID 和版本。预分配新会话身份，或锁定已有会话及尾轮。未选择附件不能省略项目必需规则和会话绑定检查。沿用 [Store::preview/submit](../../core/agent-storage/src/local_tasks/store/record.rs) 的会话约束，将 [write_session](../../core/agent-storage/src/local_tasks/store/sessions.rs) 拆出可传事务的内部步骤。在必回滚的暂存事务中构造轮次和预览，退出事务释放锁。确认前不保存会话、任务或事件，不嵌套事务、不走无 `generation` 的兼容分支。
+
+**依赖投影。** 读取 [context::resolve](../../core/agent-storage/src/local_tasks/store/context.rs) 已有的策略、偏好与技能版本，并独立核实全部适用强制规则及必要背景。按来源类型、稳定身份、版本和范围排序生成 `context_digest`，覆盖内容摘要、适用性及依赖修订。不能只依赖桌面前三条推荐。可证明无需外部资料的空项目允许离线运行。已有项目依赖本入口无法核实的知识或技能时阻断并提示在完整桌面核对。独立端不透传 Studio 文件路径。已有结构无法保存本次必需的依据时不开放该组合。
 
 | 稳定标识 | 计算和保存规则 |
 | --- | --- |
-| `operation_key` | 客户端首次提交前生成 `op_key`。服务端从当前获权的 `Project` 范围和工作区登记解析 `scope=(workspace_id,owner_id,space_id,registration_id,"task.submit",op_key)`。按第三节编码取 `H("r1-submit-v1",scope)` 前 128 位小写 hex，兼作清单 `task_id`。不得用应用登记、客户端自报主体或临时项目引用派生 |
-| `full_request_digest` | `task.prepare` 返回稳定的 `intent_summary=(intent_id,intent_version,input_digest,acceptance_digest,source_versions,expected_project_revision,expected_policy_revision,route_digest,cost_limit,model_limit,background_scope,background_limit)`。`task.submit` 随意图引用原样带回，服务端根据稳定字段计算 `H("r1-task-request-v1",scope,intent_summary)`。源为空也显式编码。按首次请求的预期修订与纯业务参数计算，不混入易变会话 `generation`、暂存轮次、连接或实例代次、会话票据、传输号、临时挑战号或展示语言。禁止间接散列含这些值的旧预览或挑战。当前权限与代次另验 |
-| 持久回执 | [task_operations](../../core/agent-storage/src/local_tasks/store/lifecycle.sql) 的主键为 `(owner_id,operation_key)`，外键要求任务已存在。仅新协议的 `kind=submit` 行以 `fingerprint` 保存 `full_request_digest`。[lifecycle::queue](../../core/agent-storage/src/local_tasks/store/lifecycle.rs) 目前共用 `hash`，须为写 `op` 单传回执摘要。`tasks.submit_hash`、`task_runs.request_hash`、工具账和审批仍用原绑定，旧桌面和其他操作的回执不变。若 p21 依赖 `fingerprint` 与 `submit_hash` 相等，停止切换，不加旁账 |
+| `operation_key` | 客户端在 `task.prepare` 前生成单一 `op_key`，据此预分配任务键作为旧预览的内部标识，不建立任务。服务端从当前获权的 `Project` 范围和工作区登记解析 `scope=(workspace_id,owner_id,space_id,registration_id,"task.submit",op_key)`。按第三节编码取 `H("r1-submit-v1",scope)` 前 128 位小写 hex，兼作清单 `task_id`。不得用应用登记、客户端自报主体或临时项目引用派生 |
+| `full_request_digest` | `task.prepare` 返回稳定的 `intent_summary=(intent_id,intent_version,session_binding,input_digest,acceptance_digest,source_versions,context_digest,expected_project_revision,expected_policy_revision,route_digest,cost_limit,model_limit,background_scope,background_limit)`。`session_binding` 按契约冻结稳定业务身份。`route_digest` 只覆盖稳定执行选项与限制，不使用含暂存 Draft 的执行指纹。`task.prepare` 一并返回 `request_digest=full_request_digest` 供首发前保存。`task.submit` 随原键和意图引用原样带回摘要字段，服务端根据稳定字段计算 `H("r1-task-request-v1",scope,intent_summary)`。源为空也显式编码。按首次请求的预期修订与纯业务参数计算，不混入易变会话 `generation`、暂存轮次、连接或实例代次、会话票据、传输号、临时挑战号或展示语言。禁止间接散列含这些值的旧预览或挑战。当前权限与代次另验 |
+| 持久回执 | [task_operations](../../core/agent-storage/src/local_tasks/store/lifecycle.sql) 的主键为 `(owner_id,operation_key)`，外键要求任务已存在。新协议的 `kind=submit` 行以 `fingerprint` 保存 `full_request_digest`。接管另用 `kind=takeover` 及独立的 `H("r1-takeover-v1",scope,RunKey,expected_task_revision,expected_control_epoch)`，操作键用 `H("r1-takeover-key-v1",scope)` 前 128 位。`scope` 内动作改为 `task.takeover`，不派生新任务。[lifecycle::queue](../../core/agent-storage/src/local_tasks/store/lifecycle.rs) 目前共用 `hash`，须为写 `op` 单传回执摘要。`tasks.submit_hash`、`task_runs.request_hash`、工具账和审批仍用原绑定，旧桌面和其他原有操作的回执不变。若 p21 依赖 `fingerprint` 与 `submit_hash` 相等，停止切换，不加旁账 |
 
-**`task.submit` 两阶段查重。** 两处共用同一查重判定，按主键读 `space_id,task_id,kind,fingerprint,revision`，不以 `fingerprint` 过滤查询。先验当前登记、项目权限和回执归属。失权或归属不可证不披露存在性。同一范围内任务键、动作或摘要不符报 `idempotency_conflict`。匹配只返回原提交回执（原任务、受理状态及当时修订，引用按当前权限重发），不续权、不触发 `advance` 或自动验收。
+**一次意图只认一个键。** 生成意图时将原登记、作用域、原操作键与 `intent_id` 一对一绑定。未决索引按意图和键双向核对，同一原连接对未过期意图的相同准备返回原冻结内容，异参冲突。相同意图改键在签发挑战前拒绝。事务内再次核对这份绑定和待消费状态，提交后该意图不能再创建根。重启后内存意图全部失效，仍可用原键和摘要查持久回执，无有效意图不能在未命中时写入。不同会话的独立目标即使同文也不合并。
+
+**`task.submit` 两阶段查重。** 两处共用同一查重判定，按主键读 `space_id,task_id,kind,fingerprint,revision`，不以 `fingerprint` 过滤查询。先验当前登记、项目权限和回执归属。失权或归属不可证不披露存在性。同一范围内任务键、动作或摘要不符报 `idempotency_conflict`。若本次请求中的意图与已绑定操作键不一致，首次写入一律拒绝。已提交且匹配只返回原提交回执（原任务、受理状态及当时修订，引用按当前权限重发），不续权、不触发 `advance` 或自动验收。
 
 1. **前置只读查重。** 完成身份、字段和作用域验证，按请求重算键与摘要，立即用第二节的 WAL 只读连接查 `task_operations`。这一步在校验内存意图、重建轮次以及签发 Lite 挑战**之前**。同键同摘要且仍获权直接返回，哪怕意图已消费、会话代次已变化或 Runtime 已重启。读失败或状态不明只查账，不按未命中继续。
-2. **仅明确未命中才确认。** 按 `(owner_id,operation_key)` 登记进程内唯一待处理请求，同参并发返回待确认状态，异参拒绝。取得处理权后再读一次原账，覆盖首读与登记之间另一请求刚提交并退出的窗口。仍无回执才校验原连接内未过期意图，逐项比较服务端冻结的输入、验收条件、预期修订和路由与 `intent_summary`，禁止仅凭客户端摘要建单。缺失或已过期不自动补建。按第三节签发一次 `TaskIntent` 挑战，`request.operation_digest=full_request_digest`，锁外等待。
-3. **提交事务内并发复查。** 收到可信决定后取得写入权并 `BEGIN IMMEDIATE`，重新核权，先按同一主键和判定复查 `task_operations`。若已有提交，结束事务、作废多余挑战，返回原回执或冲突。只有仍未命中才重建本次消息和会话代次，核对 `sessions::pending`、预览、审批、费用和控制代次。用事务中复核的业务字段重算完整摘要，一致才核销挑战。不能等到 `queue` 的重复键错误才处理竞争。
-4. **原子受理。** 按 `record::prepare → lifecycle::queue` 同事务写唯一根、运行、审批、原工具账与提交回执。按第二节持控制锁提交，成功才安装前台资格。失败全部回滚，所有出口释放待处理登记。提交结果未知先按原键查账。Rust 另行 `advance` 认领，两次提交间若断线，已建单保持排队。完成后仍由本人验收。
+2. **仅明确未命中才确认。** 核对意图与键的唯一绑定，按 `(owner_id,operation_key)` 登记进程内唯一待处理请求，同参并发返回待确认状态，异参拒绝。取得处理权后再读一次原账，覆盖首读与登记之间另一请求刚提交并退出的窗口。仍无回执才校验原连接内未过期意图，逐项比较服务端冻结的会话绑定、输入、必要依赖、验收条件、预期修订和路由与 `intent_summary`，禁止仅凭客户端摘要建单。缺失或已过期不自动补建。按第三节签发一次 `TaskIntent` 挑战，`request.operation_digest=full_request_digest`，锁外等待。
+3. **提交事务内并发复查。** 收到可信决定后取得写入权并 `BEGIN IMMEDIATE`，重新核权，先按同一主键和判定复查 `task_operations`。若已有提交，结束事务、作废多余挑战，返回原回执或冲突。只有仍未命中才先验新会话 ID 未占用，或原会话可写且准备时的代次、尾轮及版本仍相同。重核项目规则和全部必要依赖，随后在原绑定上重建本次消息和会话代次，核对 `sessions::pending`、预览、审批、费用和控制代次。用事务中复核的业务字段重算完整摘要，一致才核销挑战。不能等到 `queue` 的重复键错误才处理竞争。
+4. **原子受理。** 按 `record::prepare → lifecycle::queue` 同事务写唯一根、运行、审批、原工具账与提交回执。按第二节持控制锁提交，成功才安装前台资格。失败全部回滚，所有出口释放待处理登记。提交结果未知先按原键查账。Rust 另行 `advance` 认领，两次提交间若断线，已建单保持排队，按第二节接管。完成后仍由本人验收。
 
-首次回包丢失，客户端用 `operation.get` 凭原登记和 `Project` 作用域、动作、原键、完整摘要或同等绑定的受保护操作引用查账。不得换键或自动重交。查无确定结果保持待核对。内存意图和等待中的决定不跨重启恢复，提交回执与执行、验收分开计数。
+按[恢复记录契约](runtime-contract.md#客户端重启与查账)在首发前保存并回读最小信息。首次回包丢失或客户端重启后，客户端用 `operation.get` 凭原登记和 `Project` 作用域、动作、原键、完整摘要或同等绑定的受保护操作引用查账。不得换键或自动重交。查无确定结果保持待核对。内存意图和等待中的决定不跨重启恢复，提交回执与执行、验收分开计数。
 
 ### CTX-01、02、06 的只读范围
 
-R1 提前试验 [conversation.find](runtime-contract.md#对话历史) 的本机读取子集，不通告 `conversation.preview` 或历史派发。输入为 `project_ref, mode=previous|search|only_this, source_session_ref?, query?, cursor?, limit`，无目标会话也能检索。建议检索词最多 256 字节，每页最多 20 条，单次至多扫描 256 条有权候选，返回正文合计不超过 64 KiB。按会话最近活动、会话 ID、位置和版本做稳定键集分页。短期引用最长 120 秒。只在受信本人端显示原文，返回 `source_ref,role,version,range,local_only` 和允许的文本，无发送票据。
+R1 提前试验 [conversation.find](runtime-contract.md#对话历史) 的本机读取子集，不通告 `conversation.preview` 或历史派发。输入为 `project_ref, mode=previous|search|only_this, source_session_ref?, query?, cursor?, limit`，无目标会话也能检索。建议检索词最多 256 字节，每页最多 20 条，单次至多扫描 256 条有权候选，返回正文合计不超过 64 KiB。按会话最近活动、会话 ID、位置和版本做稳定键集分页。短期引用最长 120 秒。只在受信本人端显示原文，返回 `source_ref,role,version,range,local_only,provenance,availability,reason_code` 和允许的文本，无发送票据。[状态与缺失语义](runtime-contract.md#r1-本机读取与存储评审)按原文与问答分别核对，不能用本机可见替代可信关联。
 
 1. 在一个只读快照内先核验资料、登记、主体、项目、可见会话及未归档条件。按 [linked_turns](../../core/agent-storage/src/local_tasks/store/lifecycle.sql) 每个位置先取最新版本，再判断可读性。复核来源、撤回、失效、原文类型与依赖后才匹配、排序、分页。拒绝跨项目标题、计数和存在性泄露。排除草稿、私人标记、勾选状态、本机提示、工具输出、附件和画布，不以最后一次打开时间推断消息时间。
-2. `previous` 先锁定当前会话实际上一轮的位置，按该位置的最新可用版本核对成对提问与回复。上一轮缺失、已撤回或无法证明完整时提示不可用，不能先过滤再向前替补。`only_this` 清空暂选。空白页手选仅在当前连接保存引用，可定位、移除。搜索不调用 `session.save`，不创建新会话或更改草稿。
+2. `previous` 必须有已核权的当前 `source_session_ref`，空白页无此引用时不猜测会话。先锁定该会话实际上一轮的位置，按该位置的最新可用版本核对成对提问与回复。上一轮缺失、已撤回或无法证明完整时提示不可用，不能先过滤再向前替补。`only_this` 清空暂选。空白页手选仅在当前连接保存引用，可定位、移除。搜索不调用 `session.save`，不创建新会话或更改草稿。
 3. [conversation.rs](../../core/agent-storage/src/local_tasks/store/conversation.rs) 的 `excerpts` 需要目标会话。提取内部 `excerpt` 的来源复核，空白页以已核权的项目范围代替目标会话前置检查，不伪造占位会话。沿用 `(owner,space,session,position,version,role,start,end,body)` 的选段摘要，UTF-16 半开区间最多 4,096 单元，禁止拆开代理对。原文相同的不同轮分别保留。引用另绑登记、连接、实例、授权代次和查询条件。定位时重读原文并核验，失权、换版、归档或断线清空旧结果，过期重取。
 4. [CTSK 8 模型表](../../core/agent-storage/src/local_tasks/store/model.sql) 的 `personal_inference.scope_json` 约束为 `local_only`。[session_turns](../../core/agent-storage/src/local_tasks/store/sessions.sql) 中的 `goal/response` 可由旧界面提交，不能证明模型回执。无可信关联的旧消息最多定位到本人有权的本机原文，标为来源未核实，不自动认作完整问答。伪造、失败、停止、缺关联或同文不同轮不可补造绑定。旧回复、手选片段及衍生摘要均不得进入模型输入、长期学习或授权。R1 只读结果不进入现有发送路径。
 
@@ -251,23 +293,32 @@ R1 提前试验 [conversation.find](runtime-contract.md#对话历史) 的本机�
 1. 用空目录、p21 完整库、含已提交 WAL 和未决回执的隔离库各建一组。停旧写入方，在非生效位置验证可恢复副本。保留 [SQLite WAL](https://www.sqlite.org/wal.html) 及相关库的一致状态，禁止只复制主文件。[在线备份](https://www.sqlite.org/backup.html)可用于生成包含已提交数据的独立库，但文件身份会改变。演练在原位置保留原文件做回接，异地副本只能经已核准的恢复绑定流程，不手改 `owner/binding`。没有可验证恢复路径就停止该组切换。
 2. 记录 p21 的 schema 定义摘要、主体和文件绑定、项目与规则修订、任务和运行键、来源及成果版本、审批、用量、未决执行键与回执。打开 R1 后执行一条本机清单，演练提交前中断、提交后丢回包、已派发未结算、语言切换和只读找回。每次从原账本核对新增行与未决项。
 3. 禁止新意图和执行接管，冻结新认领。原连接只许查账和结算。未消费挑战失效，清订阅、关闭工作线程及 WAL 读者，保存未决状态。无可靠结算边界、仍有后台动作或 p21 无法表达的未决效果时保持新写入方受限运行，禁止换端抢写。确认进程不再持有写连接后释放锁，关闭新协议启动选项。
-4. 用已核验的原 p21 在同一隔离资料根重开。复核 `task_space_v1`、CTSK 8 和上述快照，差异只允许本次合法提交、执行和原键结算。重读三项清单、证据及原回执，再重启检查无重复派发、扣费或自动验收。p21 不接触应用语言库。模拟未知结构须在隔离副本拒写。结果不符立即停写，保留新账本和原回执前向修复，绝不用旧备份覆盖新增效果。
+4. 用已核验的原 p21 在同一隔离资料根重开。复核 `task_space_v1`、CTSK 8 和上述快照，差异只允许样本中明确批准的变化。按下表独立回读，再重启检查无重复派发、扣费或自动验收。p21 不接触应用语言库。模拟未知结构须在隔离副本拒写。结果不符立即停写，保留新账本和原回执前向修复，绝不用旧备份覆盖新增效果。
+
+| 对象 | 核对方和通过条件 |
+|---|---|
+| 原任务 | p21 按项目、来源会话和 TaskKey 定位同一根和原轮次。禁止复制任务、按标题合并或重建会话 |
+| 原成果 | p21 读回按序三项、原成果版本、摘要及本人决定。只读打开不改变用量或验收 |
+| 原执行证据 | 对照 p21 原运行键、批准、执行日志、预算、未决项与来源。原控制回执仍按原接口验证 |
+| 新协议回执 | 先确认 p21 回接前后原不可变行不变。停止 p21 后，再用 R1 原登记与原摘要查提交、接管回执。不能把 [p21 的 Control 查单](../../core/agent-storage/src/local_tasks/store/lifecycle.rs)当作新提交查单。无原登记只按当前权限核对任务事实 |
+
+另用新版完整桌面走[收下与拒收](acceptance.md#接回原任务)。独立附着只查证据，获得本人同意并确认无其他端使用、无未决切换风险后才排空独立服务，回到桌面托管。不能切换时说明原因并保留待验收入口。
 
 ## 六、实施验证矩阵
 
-以下均为**签核后拟新增或扩展**的测试，未作为本轮通过证据。编号沿用[原验收清单](acceptance.md)，不增加矩阵项。Rust 单测名称均为建议过滤名。无 Electron 组拟在 `core/agent-daemon/tests/runtime_r1.rs` 组织，使用单独编译的 Rust 测试客户端和隔离资料，桌面组脚本位于 `apps/desktop/test/`。
+以下均为**实施时新增或扩展**的测试，未作为本轮通过证据。编号沿用[原验收清单](acceptance.md)，不增加矩阵项。Rust 单测名称均为建议过滤名。无 Electron 组拟在 `core/agent-daemon/tests/runtime_r1.rs` 组织，使用单独编译的 Rust 测试客户端和隔离资料，桌面组脚本位于 `apps/desktop/test/`。
 
 | 原编号 | Rust 单测 | 无 Electron 隔离集成 | 桌面脚本及判据 |
 | --- | --- | --- | --- |
-| R1-01 | `checklist_submit_once` 核对回滚预览、两阶段查重、候选证据和原执行键 | `lite_checklist` 在未安装 Node/Electron、无账号的 Windows 上启动、配对、确认四行输入，断开并重启。结果依次为检查安装包、核对版本、准备发布清单。一根、一条提交回执、完整证据、零外发 | 拟增 `runtimeReconnect.mjs` 回读同一任务及证据摘要，再跑 [projectTasks](../../apps/desktop/test/projectTasks.mjs)。不得重建或自动验收 |
+| R1-01 | `checklist_submit_once` 核对回滚预览、两阶段查重、候选证据和原执行键 | `lite_checklist` 在未安装 Node/Electron、无账号的 Windows 上启动、配对、确认四行输入，断开并重启。结果依次为检查安装包、核对版本、准备发布清单。一根、一条提交回执、完整证据、零外发 | 拟增 `runtimeReconnect.mjs` 回读同一任务及证据摘要，再跑 [projectTasks](../../apps/desktop/test/projectTasks.mjs)。桌面在独立样本各做一次收下与拒收，不得重建或自动验收 |
 | R1-02 | `root_identity_and_binding` 校验卷号、高位文件号、重解析、硬链接、SID、代次及协商编码 | `launch_race` 用同步屏障同时启动两份受信路径副本，组合长名、别名、Junction、已启用的 8.3、另一资料、换目标、抢注、旧协议和错误会话。只出现一个持锁写入方，合法端同代次，拒绝帧无私有字段 | 扩展 [daemon](../../apps/desktop/test/daemon.mjs) 与 `runtimeReconnect.mjs`。双向验证绑定，无备用空库、重复启动或强杀。8.3 不可用须换已启用的测试卷取证 |
 | R1-03 | `claim_vs_disconnect` 在取锁前、提交前、提交后、结算前设屏障，用虚拟单调钟跑两种先后次序 | `lease_matrix` 交叉后台有效、缺失、到期与同项目观察、另一项目观察、MCP 替身、无人在线。注入断管、半开超时、切项目、撤权、重启。无权新增认领为零，已有键最多一次结算 | 扩展 [dispatch](../../apps/desktop/test/dispatch.mjs)、[projectPlanFlow](../../apps/desktop/test/projectPlanFlow.mjs)。确认旁观与重连不续权，无重复请求和开机项变化 |
-| R1-04 | `strict_open_v8` 校验空库、错误版本、模式差异、绑定缺失、孤立 WAL、初始化断点 | `cutover_recovery` 在入队、派发、结算时制造中断，逐项比对账本，未知效果禁止重跑 | `runtimeReconnect.mjs` 按上一节回接原包，复跑 [projectTransition](../../apps/desktop/test/projectTransition.mjs) 和 [个人版隔离](../../apps/desktop/test/personal.mjs) |
-| LANG-07 | `locale_import_once` 模拟有效旧值、无值、非法值、读失败及原型键 | `application_pair` 同一配置两个资料、另一个隔离配置，并发置备、无项目保存、切项目、重启、丢末条通知。核对应用登记复用、工作区登记隔离 | 拟增 `runtimeLocale.mjs` 验证回焦回读、外观重置、无项目事件 |
+| R1-04 | `strict_open_v8` 校验空库、错误版本、模式差异、绑定缺失、孤立 WAL、初始化断点 | `cutover_recovery` 在入队、派发、结算时制造中断，逐项比对账本，未知效果禁止重跑 | `runtimeReconnect.mjs` 按上一节回接原包再返回 R1 查单，复跑 [projectTransition](../../apps/desktop/test/projectTransition.mjs) 和 [个人版隔离](../../apps/desktop/test/personal.mjs) |
+| LANG-07 | `locale_import_once` 模拟有效旧值、无值、非法值、读失败及原型键 | R1 先验无项目保存、切项目、重启、换登录会话不跨端确认。R2 用 `application_pair` 验证两个资料共用一份配置、并发置备、隔离根和丢末条通知 | 拟增 `runtimeLocale.mjs` 验证回焦回读、外观重置、无项目事件 |
 | LANG-08 | `semantic_key_parity` 切语前后对照参数、状态码与格式化输入 | `locale_during_run` 三语轮换，比较任务、证据、输入、时区、用量及派发计数 | `runtimeLocale.mjs` 与 [workSurface](../../apps/desktop/test/workSurface.mjs) 检查托盘、嵌入页、焦点、筛选、滚动和无障碍名称 |
-| LANG-09 | `frozen_presentation` 测试换原文、换窗、过期、重复决定、未滚底和窗口回调 panic | `lite_confirmation` 两次请求单窗排队，三语长文，另一端切语、缩放后重新判底。冻结资源和期限，拒绝伪造摘要，可信批准一次 | 拟增 `runtimeConfirm.mjs`，复跑 [text](../../apps/desktop/test/text.mjs)。取消零执行，下一窗用新语言 |
+| LANG-09 | `frozen_presentation` 测试换原文、换窗、过期、重复决定、未滚底和窗口回调 panic | `lite_confirmation` 两次请求单窗排队，三语长文，本端切语，R2 再由另一端切语、缩放后重新判底。冻结资源和期限，拒绝伪造摘要，可信批准一次 | 拟增 `runtimeConfirm.mjs`，复跑 [text](../../apps/desktop/test/text.mjs)。取消零执行，下一窗用新语言 |
 | LANG-10 | `fallback_by_group` 区分单键、整键、整组，注入旧版本、参数错、未知风险项 | `lite_manifest` 三份资源逐一去译文、去简中、替换费用字段。只允许同版本完整回退 | `runtimeConfirm.mjs` 验证不露内部键名、不能跳过风险行，始终可取消 |
-| LANG-11 | `locale_cas_receipt` 检查查重顺序、冲突回执、非法值、回滚与旧响应 | `application_race` 两进程同修订提交，丢首包后更换资料凭原登记查账，再试错摘要、异参、换登记、禁写。`application_writer_failover` 保留旧管道句柄，写入方崩溃后接管并查原单 | `runtimeLocale.mjs` 验证只递增一次，冲突不重放，临时值可区分 |
+| LANG-11 | `locale_cas_receipt` 检查查重顺序、冲突回执、非法值、回滚与旧响应 | R1 本端保存中断后重启查原单。R2 `application_race` 两进程同修订提交，丢首包后更换资料凭原登记查账，再试错摘要、异参、换登记、禁写。`application_writer_failover` 保留旧管道句柄，写入方崩溃后接管并查原单 | `runtimeLocale.mjs` 验证只递增一次，冲突不重放，临时值可区分 |
 | LANG-12 | `manifest_parity` 对照三语资源键、必显字段、参数和语义版本 | `lite_compat` 旧确认器 + 新说明必须禁批。核对真实呈现摘要与授权原文 | `runtimeConfirm.mjs` 比较新旧窗口，任务及历史回执不变 |
 | CTX-01 | `previous_exact_turn` 覆盖上轮失效、同文异轮、编辑及撤回 | `history_previous` 核对上一轮位置、角色和完整性，仅本次结果为空 | 扩展 [conversation](../../apps/desktop/test/conversation.mjs)，只定位、不发送、不跳到更早轮次 |
 | CTX-02 | `local_excerpt_scope` 覆盖 UTF-16 边界、归档、项目隔离、失权与过期 | `history_blank` 空白目标跨会话定位、移除，仅本机旧答复不生成发送引用 | `conversation.mjs` 验证私标未参与、未创建空会话、跨项目无标题与数量 |
@@ -278,14 +329,21 @@ R1 提前试验 [conversation.find](runtime-contract.md#对话历史) 的本机�
 | 编号与样本 | 注入时点 | 必须观察到的结果 |
 | --- | --- | --- |
 | R1-01 · `checklist_submit_once` | 首次提交后丢回包、清内存意图并改变会话 `generation`，重启后先查原单，再显式送同键同参。分别改输入摘要、预期修订和撤权 | 摘要不随挑战和代次变化，获权重试只返原提交修订。异参冲突，失权不可见。新增弹窗、建单、派发均为零 |
-| R1-01 · `submit_race` | 两请求同时首查未命中。另在确认结束和 `BEGIN IMMEDIATE` 之间以测试屏障提交匹配或冲突回执 | 正常并发只出一个挑战。事务内复查分别返回原单或冲突，不核销第二份决定，不写第二个轮次、根、运行或审批 |
+| R1-01 · `submit_race` | 两请求同时首查未命中。另在确认结束和 `BEGIN IMMEDIATE` 之间以测试屏障提交匹配或冲突回执 | 同一意图另换操作键须在消耗前后均拒绝，同键正常并发只出一个挑战。事务内复查分别返回原单或冲突，不核销第二份决定，不写第二个轮次、根、运行或审批 |
 | R1-02、04 · `init_publish` | 已有根继承本人、SYSTEM 和管理员，另试 Everyone、Users 及非受信写权。持根锁时并发打开公共祖先请求删除访问。暂存库检查点繁忙、占用 WAL 或 SHM、发布前置入同名目标，改名后替换主库 | 公共祖先无防删占用，根及受管目录受保护。合法根可用，新目录仅本人。异常不覆盖、不就绪。成功时正式路径卷号、文件号和绑定都与暂存核验值一致 |
-| R1-02、04 · `runtimeReconnect.mjs` | 覆盖桌面先开、独立服务先开、驻留进程已可交接、两端同现、验端失败和启动中退出 | 分别核对 `owned`、`runtime_attached`、`reattached`。双端须同一进程才交接，拒绝不降级，重新取锁仍仅一个写入方，无旧帧误投 |
+| R1-02、04 · `runtimeReconnect.mjs` | 覆盖桌面先开、独立服务先开、驻留进程已可交接、两端同现、验端失败和启动中退出 | 分别核对 `owned`、`runtime_attached`、`reattached`、`unavailable`。双端须同一进程才交接，拒绝不降级，重新取锁仍仅一个写入方，无旧帧误投 |
 | R1-03、04 · `dual_entry_reads` | 1 个主窗口、1,000 条可见历史、2 个活动根，保持 Lite 窗等待并阻塞一条新管道的消费。另端并发执行三种只读查询和旧端写入，连续采集 100 次热态 50 条首屏 | 旧端可独立提交和处理断线，慢端无锁占用。只读连接拒写，结果失权清空。记录首屏 P95 ≤ 300 ms 及超时数，不剔除失败样本 |
-| LANG-07、11 · `application_pair` | 两个资料根共用一个 `--test-app-root`，并发首次置备后换根、换项目、重启。再换测试应用根、破坏密文、撤销或模拟第三方 | 同一自有端一份密钥、一个有效应用登记。工作区登记库按资料分开，正式目录零读写。隔离根和新登记无权查原单，第三方入表数为零 |
+| R2 联验 LANG-07、11 · `application_pair` | 两个资料根共用一个 `--test-app-root`，并发首次置备后换根、换项目、重启。再换测试应用根、破坏密文、撤销或模拟第三方 | 同一自有端一份密钥、一个有效应用登记。工作区登记库按资料分开，正式目录零读写。隔离根和新登记无权查原单，第三方入表数为零 |
 | LANG-09、12 · `lite_queue` | 单测桩在滚底前、回调异常、取消、排队过期与断线时交错两项请求。用非单测产物复查注入入口 | 同时最多一个窗口。异常不跨 FFI、不批准，旧决定不可复用，过期请求不弹窗。进程集成和正式版无确认桩，真实成功路径另做人工验收 |
-| LANG-11 · `application_writer_failover` | 写入方在配置事务提交后、回包及通知前崩溃。跟随端故意不关旧 NPFS 句柄，两个候选同时争锁，再试过期公告和原操作查账 | 仅持锁者以新后缀和新代次发布，旧句柄未释放也能接管。过期公告不可用。原登记经新管道查得一次成功，重订阅回读补齐丢通知，修订只增一、回执仅一行。提交前崩溃的对照组无半写、未知不重发 |
+| R2 联验 LANG-11 · `application_writer_failover` | 写入方在配置事务提交后、回包及通知前崩溃。跟随端故意不关旧 NPFS 句柄，两个候选同时争锁，再试过期公告和原操作查账 | 仅持锁者以新后缀和新代次发布，旧句柄未释放也能接管。过期公告不可用。原登记经新管道查得一次成功，重订阅回读补齐丢通知，修订只增一、回执仅一行。提交前崩溃的对照组无半写、未知不重发 |
+| R1-01 · 会话和上下文 | A、B 同文，互换意图和会话，预览后修改尾轮、改绑技能、撤回强制来源。再移除 Studio 试空项目与依赖项目 | 只在原会话建一根。不可核实的必需集合阻断，取消不留新会话。已提交后会话换代仍能按权查单 |
+| R1-02、04 · 桌面首启 | 仅有已核验宿主文件、空根、完整库、孤立绑定及暂存残留分别启动，测试取消和竞争 | 仅合格首启可按确认初始化。旧库不重绑，损坏不新建，保留宿主设置 |
+| R1-03 · 归属与接管 | 管道在线切项目、释放会话、关闭观察页、丢渲染进程。在提交后、外层已派发但单元未认领、单元效果不明三处中断 | 前两处经原账证明后仅一个接管者继续。第三处只核对。暂停、过期、并发接管、迟到续期不越权。新版桌面私有通道与独立端分别计数，原 p21 不参与新协议联机 |
+| R1-03、04 · 持久撤销 | 在封锁后持久化前、提交后回包前和清理期间模拟异常退出，再用原登记和另一个合法登记连接 | 不确定时先隔离。已撤销者零新增读取和认领，旧挑战、租期和输出失效。其他登记独立复核 |
+| R1-01、04、LANG-11 · 客户端丢失 | 首发前记录不可写、首包丢失后客户端与服务同时退出。再试原登记失效 | 记录不可写不发送。重启先核权查原单，未明不重发。新登记仅能核对当前获准事实 |
+| R1-02、03 · 实例限额 | 多连接同时占满查询、缓冲和确认队列，阻塞慢端，随后断开并推进空闲钟 | 拒绝新增普通工作，撤销及结算可完成。连接、线程、缓冲和临时引用按上限回收。R2-04 补验多端流 |
+| R1-04 · 继承 | 按[继承集](acceptance.md#继承与联合验收)复用 Alpha.6 测试样本，两次打开同一已验收成果，再撤回上游 | 原预算与返工次数、有效学习贡献、来源依赖及 C2 决定逐项可核对，无额外计费或自动学习 |
 
 **取证顺序。** 先在隔离构建运行 Rust 单测和 [desktop.rs](../../core/agent-daemon/tests/desktop.rs)、[handoff/tests.rs](../../core/agent-daemon/src/desktop/handoff/tests.rs) 原回归。再把纯 Rust 产物带到干净 Windows 环境，禁用外发并记录进程依赖、锁持有者、认领数和证据摘要。隔离客户端可以发起请求及模拟拒绝、并发和失败，不能生成批准决定。Lite 成功路径另需在解锁会话手工完成原生确认。最后在桌面环境核验 p21 包身份、回接和三语。仅保留脱敏状态与摘要。应用跨实例正式联验和 SDK 归 R2，真实 MCP、Web、编辑器与外部接入留到相应批次。
 
-**停止条件。** 出现第二写入方、失权后新认领、旧说明核销、切语改变业务账、p21 无法兼容或历史误外发，立即停止该能力切换并按原账核对。六项方案经独立复核签核后，才进入 R1 实施。
+**停止条件。** 出现第二写入方、失权后新认领、重复任务、旧说明核销、切语改变业务账、p21 无法兼容或历史误外发，立即停止该能力切换并按原账核对。按[分阶段退出条件](r1-implementation.md#阶段与退出条件)记录每项待验结果。
