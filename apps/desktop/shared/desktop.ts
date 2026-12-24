@@ -289,6 +289,8 @@ export type PersonalView = PlanModels & {
   notice?: string
   flow?: string
 }
+// Shared by the native window controls, the desktop header and embedded task views.
+export const captionHeight = 40
 export type WorkAppearanceColors = {accent:string; fill:string; paper:string; ink:string}
 export type WorkAppearance = {theme:"light"|"dark"; size:"compact"|"standard"|"large"; colors?:WorkAppearanceColors}
 export type WorkSurface = "work" | "history" | "project" | "custom" | "reflect"

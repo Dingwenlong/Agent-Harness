@@ -62,6 +62,7 @@ document.addEventListener("DOMContentLoaded", () => {
     return ["chat","cockpit"].includes(name) ? name : "settings"
   }
   let result
+  const historyDemo = historyPreview(translate)
   function translatePage(){
     root.lang = chooser.value
     document.title = translate(page())+" · Centaurus"
@@ -73,6 +74,7 @@ document.addEventListener("DOMContentLoaded", () => {
       el.setAttribute("aria-label",el.title)
     }
     find("#draft").placeholder = translate("placeholder")
+    historyDemo.translate()
     const dates = new Intl.DateTimeFormat(root.lang,{dateStyle:"medium",timeStyle:"short"})
     for (const el of all("time")) el.textContent = dates.format(new Date(el.dateTime))
 
@@ -220,6 +222,7 @@ document.addEventListener("DOMContentLoaded", () => {
     find("#guide").href = "pages/"+active+".md"
     find("main").scrollTop = 0
     const record = location.hash.split("/")[1]
+    historyDemo.navigate(active,record)
     if (active==="cockpit" && tasks.some(([id])=>id===record)) {
       select("filters","all")
       const row = document.getElementById(record)

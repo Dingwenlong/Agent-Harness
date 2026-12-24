@@ -139,7 +139,7 @@ async function checkSurface(page) {
         getComputedStyle(glyph.querySelector("path")).fill===getComputedStyle(label).color&&
         getComputedStyle(glyph.querySelector("path:last-child")).fill.includes("#shell-spark"),
       clear:["html","body",".shell-bar",".shell"].every(s=>getComputedStyle(document.querySelector(s)).backgroundColor===clear),
-      frame:sample(getComputedStyle(frame).backgroundColor),paper:sample(style.backgroundColor),
+      frame:sample(getComputedStyle(frame).backgroundColor),paper:sample(style.backgroundColor),light,
       corners:["TopLeft","TopRight","BottomLeft","BottomRight"].map(c=>parseFloat(style["border"+c+"Radius"])),
       clipped:style.overflow==="clip",reduced,top:box.top,
       right:innerWidth-box.right,bottom:innerHeight-box.bottom,left:box.left,
@@ -153,15 +153,17 @@ async function checkSurface(page) {
   assert(surface.clear&&surface.clipped)
   assert(surface.logo,"Light title bar uses the navigation text color and a gradient star. Dark keeps the original logo.")
   assert.deepEqual(surface.corners,[8,8,8,8])
-  assert.equal(surface.top,46)
+  assert.equal(surface.top,40)
   assert(surface.bots&&surface.right===surface.botWidth)
-  assert(surface.bottom>=8&&surface.bottom<=12)
-  assert(Math.abs(surface.left-(surface.rail||surface.bottom))<1)
+  assert.equal(surface.bottom,0)
+  assert.equal(surface.left,surface.rail)
   if(surface.reduced){
     assert.equal(surface.frame[3],255)
     assert.equal(surface.paper[3],255)
   }else{
-    assert(surface.frame[3]>0&&surface.frame[3]<surface.paper[3])
+    const opacity=surface.light?0.74:0.81
+    assert(Math.abs(surface.frame[3]-255*opacity)<=1,"The theme veil halves backdrop bleed")
+    assert(surface.frame[3]<surface.paper[3])
     assert(surface.paper[3]>225&&surface.paper[3]<255)
   }
   return surface
@@ -217,12 +219,21 @@ try {
       assert(await title.evaluate(el=>{
         const box=el.getBoundingClientRect()
         const version=document.querySelector(".shell-beta").getBoundingClientRect()
-        return Math.abs(box.left-version.right-12)<1&&Math.abs(box.top+box.height/2-23)<1
+        const canvas=document.querySelector(".shell>main").getBoundingClientRect()
+        return Math.abs(box.left-Math.max(canvas.left,version.right+12))<1&&Math.abs(box.top+box.height/2-canvas.top/2)<1
       }))
       assert.equal(await page.locator("main").getByRole("heading",{name,exact:true}).count(),0)
     }
     await pageTitle("新对话")
     await checkSurface(page)
+    const footer=rail.locator("footer")
+    assert.equal((await footer.innerText()).trim(),"")
+    assert.equal(await footer.locator("button").count(),2)
+    for(const name of ["个人空间","设置"]){
+      const control=footer.getByRole("button",{name,exact:true})
+      assert(await control.locator("svg").isVisible())
+      assert((await control.getAttribute("title")).includes(name))
+    }
     const assistants=page.locator(".bot-face")
     assert.deepEqual(await assistants.evaluateAll(nodes=>nodes.map(b=>b.dataset.state)),["idle","idle","idle"])
     await assistants.first().hover()
@@ -255,6 +266,7 @@ try {
       await page.mouse.move(canvas.x+offset,200)
       await page.mouse.down()
       await page.mouse.move(x+offset,200,{steps:8})
+      await pageTitle("新对话")
       const hint=await handle.evaluate(el=>{
         const bar=getComputedStyle(el,"::before")
         return {height:parseFloat(bar.height),width:parseFloat(bar.width),top:parseFloat(bar.top),
@@ -270,6 +282,7 @@ try {
     assert.equal((await rail.boundingBox()).width,304)
     await dragRail(230,true)
     assert.equal((await rail.boundingBox()).width,304)
+    await pageTitle("新对话")
     await checkBrand(page)
     const toggle=page.locator(".shell-toggle")
     const position=await toggle.boundingBox()
@@ -299,15 +312,17 @@ try {
     const peek=page.locator('.desktop[data-sidebar="peek"]')
     // Real mouse movements can interrupt the dwell in a headed Electron window.
     for(let attempt=0;attempt<3;attempt++){
-      await page.mouse.move(8,190)
+      await page.mouse.move(8,closed.y+2)
       try {await peek.waitFor({timeout:1200});break}
       catch (e) {
-        const stillAtEdge=await page.evaluate(()=>document.elementFromPoint(8,190)?.matches(":hover"))
+        const stillAtEdge=await page.evaluate(y=>document.elementFromPoint(8,y)?.matches(":hover"),closed.y+2)
         if(stillAtEdge || attempt===2) throw e
       }
     }
     const content=await page.locator("main").boundingBox()
     assert.deepEqual(content,closed)
+    await pageTitle("新对话")
+    assert(await rail.evaluate(el=>el.getBoundingClientRect().bottom===innerHeight))
     assert(await rail.evaluate(el=>matchMedia("(prefers-reduced-transparency: reduce), (forced-colors: active)").matches||
       getComputedStyle(el).backdropFilter.includes("blur(")))
     await page.mouse.move(620,190)
@@ -316,6 +331,7 @@ try {
     assert.equal((await rail.boundingBox()).width,304)
     await page.locator("[data-left-grip]").dblclick()
     assert.equal((await rail.boundingBox()).width,244)
+    await pageTitle("新对话")
     await click("选择画布")
     await click("启用画布")
     const expandBoards=async()=>{
@@ -360,6 +376,8 @@ try {
           const bell = document.querySelector(".shell-inbox").getBoundingClientRect()
           return rect.right < innerWidth && bell.right <= rect.right && bell.bottom <= rect.bottom
         })
+        const caption=await page.evaluate(()=>navigator.windowControlsOverlay.getTitlebarAreaRect().height)
+        assert.equal(caption,40)
         await checkSurface(page)
       }
     }

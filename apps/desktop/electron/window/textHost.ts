@@ -3,13 +3,12 @@ import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { isReflection,validReflectionInput } from "../../shared/reflection"
-import type { WorkSurface, WorkAppearance } from "../../shared/desktop"
+import { captionHeight, type WorkSurface, type WorkAppearance } from "../../shared/desktop"
 import {isProjectInput,projectGoal} from "../../shared/projectPlan"
 import {providerRequest} from "../../shared/provider"
 
 type Page = "text" | "review"
 const file = (name:Page) => join(__dirname, name+".html")
-export const captionHeight = 46
 
 const safeHex=(value:unknown)=>typeof value==="string"&&/^#[0-9a-f]{6}$/i.test(value)?value.toUpperCase():undefined
 

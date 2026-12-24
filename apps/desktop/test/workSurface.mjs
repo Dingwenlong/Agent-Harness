@@ -182,6 +182,7 @@ try{
   }
   const first=await open("work")
   assert.equal(await view(()=>getComputedStyle(document.querySelector(".text-surface>main")).borderRadius),"8px")
+  assert(await view(()=>document.querySelector(".text-surface>main").getBoundingClientRect().bottom===innerHeight))
   assert.equal(await view(()=>document.querySelector("textarea").value),"")
   assert.equal(await app.evaluate(({app})=>{
     const {parent,host}=app.fixture
@@ -193,14 +194,14 @@ try{
     const [width,height]=parent.getContentSize()
     const box=child.getBounds()
     return parent.contentView.children.length===1&&child.webContents.session!==parent.webContents.session&&
-      !child.webContents.session.isPersistent()&&box.y>=36&&box.y<=60&&box.x===0&&box.width===width&&box.y+box.height===height
+      !child.webContents.session.isPersistent()&&box.y===40&&box.x===0&&box.width===width&&box.y+box.height===height
   }))
   await app.evaluate(({app})=>{app.fixture.parent.setContentSize(960,720)})
   await until(()=>app.evaluate(({app})=>{
     const {parent}=app.fixture
     const [width,height]=parent.getContentSize()
     const box=parent.contentView.children[0].getBounds()
-    return width===960&&height===720&&box.width===width&&box.y+box.height===height
+    return width===960&&height===720&&box.y===40&&box.width===width&&box.y+box.height===height
   }),"work surface resize")
   const fake={id:"a".repeat(32),text:"unauthorized",expected_config_revision:7}
   for(const [method,p] of [["send",fake],["history",{}],["review",{id:fake.id,accept:true}],["save",{id:fake.id}],["back",{}]]){

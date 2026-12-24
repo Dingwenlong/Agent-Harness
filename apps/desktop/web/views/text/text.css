@@ -123,7 +123,6 @@ main>footer button{background:var(--soft);white-space:nowrap}
 }
 @media(max-width:500px){
   #root{display:flex;flex-direction:column}
-  #root.text-surface>main{margin-left:var(--surface-inset)}
   nav{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;flex:none;padding:8px 12px;border:0;border-bottom:1px solid var(--line)}
   nav .back,nav .new{margin:0;padding-block:5px}
   nav section{display:flex;gap:4px;grid-column:1/-1;margin:0;max-height:66px}

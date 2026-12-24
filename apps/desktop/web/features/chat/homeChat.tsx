@@ -110,16 +110,17 @@ export function ChatHint({body,ready,problem,rules,retry,options}:{body:string;r
   const hasExtra=kind==="team"&&Object.values(extra).some(Boolean)
   const error=problem||(ready?.error&&chatError(ready.error))
   const delivery=ready?.delivery
+  if(!body&&!error)return null
   return <div className="home-chat-hint">
     {error?<span role="alert">{error} {ready?.error==="ERR_PROJECT_RULE"?
       <button onClick={rules}>项目规则</button>:ready?.error&&<button onClick={retry}>重新核对</button>}</span>:
-      !delivery?<span>{body?"正在核对项目与模型…":"输入后自动判断文本、规划或协作。仅发送本次文字。"}</span>:
+      !delivery?<span>正在核对项目与模型…</span>:
       <details open={expanded} onToggle={e=>expand(e.currentTarget.open)}>
         <summary>自动 · {kindLabel[kind]}　{!delivery.granted?"发送即授权当前项目与会话。":""}
-          {kind==="team"?"双模型将连续生成和复核，可随时停止。":"仅发送本次输入与附带指令。"}
+          {kind==="team"&&"双模型将连续生成和复核，可随时停止。"}
           {hasExtra&&"本次含附加内容。"}</summary>
         <div>{delivery.name} · {delivery.session} · ChatGPT 套餐。用量由 ChatGPT 管理。历史、附件和画布留在本机。</div>
-        {kind==="text"?<div>{delivery.instructions}</div>:kind==="plan"?
+        {kind==="text"?<div>本次输入会和以下指令一起发送给 OpenAI。{"\n"}{delivery.instructions}</div>:kind==="plan"?
           <details><summary>核对规划指令 · 本机执行另需授权</summary><div>{projectInput(body)}</div></details>:
           <>
             <div>由 Astra 规划和复核，Sol 生成候选。后续请求会使用本次目标、标准、候选及本轮核验信息，最终由你验收。</div>

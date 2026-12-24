@@ -1,0 +1,34 @@
+#try-history{float:right;margin-left:12px;font-size:13px}
+#chat.history-demo{padding-top:clamp(26px,7vh,72px)}
+.history-demo>img{display:none}
+.history-demo #chat-title{margin-bottom:18px}
+.history-demo #draft{min-height:108px;margin-bottom:4px}
+#history-examples,#history-reference{font-size:14px;color:var(--secondary);text-align:left}
+.history-line,.history-options{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap}
+.history-line,.history-options button{font-size:13px}
+.history-options{justify-content:center;margin:22px auto;gap:4px}
+.history-options [aria-pressed=true]{color:var(--primary);background:var(--tint);font-weight:600}
+#history-examples>.history-line{padding:0 0 10px;color:var(--muted);border-bottom:1px solid var(--line)}
+#history-reference{margin-bottom:16px}
+#history-reference label{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#history-reference select{font-size:13px;padding:5px 8px}
+#history-sources,#history-picker,#history-state:not(:empty){
+  margin-top:10px;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--paper)}
+#history-sources summary{color:var(--primary);font-weight:600}
+#history-sources[open] summary{padding-bottom:6px}
+#history-sources>.history-line{color:var(--muted);padding-top:8px;border-top:1px solid var(--line)}
+.history-row{padding:4px 0 10px}
+.history-row+.history-row{border-top:1px solid var(--line)}
+.history-row p{color:var(--ink);line-height:1.6}
+.history-row button{color:var(--primary)}
+#history-origin{width:min(520px,92vw);border-radius:12px;color:var(--ink);background:var(--paper);border:1px solid var(--edge);padding:18px}
+#history-origin .history-line{padding-bottom:10px;border-bottom:1px solid var(--line)}
+#history-origin p{margin-top:4px;padding:8px 12px;border-radius:8px}
+#history-origin>div+div b{display:block;margin-top:14px}
+#history-origin .highlight{background:var(--tint);color:var(--ink)}
+#history-origin::backdrop{background:rgba(12,18,35,.22)}
+@media(max-width:540px){
+  #history-reference>.history-line{align-items:flex-start;flex-direction:column}
+  #history-reference label{padding-left:10px}
+  .history-options{margin:12px auto}
+}

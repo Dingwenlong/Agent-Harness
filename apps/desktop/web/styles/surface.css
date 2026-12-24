@@ -2,7 +2,6 @@
 /* The window and its embedded task view share one system backdrop. Only the
    reading surface is tinted here. Controls and popovers keep opaque colors. */
 :root{
-  --surface-inset:clamp(8px,1vw,12px);
   --bot-rail-width:44px;
   --surface-radius:8px;
   --surface-paper:color-mix(in srgb,var(--paper) 76%,#fff9ed);
@@ -19,7 +18,7 @@
 }
 .desktop .shell>main,.text-surface>main{
   min-height:0;
-  margin:0 var(--bot-rail-width) var(--surface-inset) 0;
+  margin:0 var(--bot-rail-width) 0 0;
   overflow:clip;
   border-radius:var(--surface-radius);
   background:var(--surface-fill);
@@ -85,7 +84,7 @@
 @media (forced-colors:active){.bot-signal{forced-color-adjust:none}}
 @media(max-width:1100px){:root{--bot-rail-width:36px}}
 @media(max-width:720px){
-  :root{--bot-rail-width:var(--surface-inset)}
+  :root{--bot-rail-width:8px}
   .bot-rail{display:none}
 }
 @media (prefers-reduced-transparency:reduce),(forced-colors:active){

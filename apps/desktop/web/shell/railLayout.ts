@@ -1,5 +1,6 @@
 // The same interactions are exercised in the standalone design preview.
 export function mountRail(root: HTMLElement, persist = true) {
+  const bar = root.querySelector<HTMLElement>(".shell-bar")!
   const nav = root.querySelector<HTMLElement>("[data-left-rail]")!
   const grip = root.querySelector<HTMLElement>("[data-left-grip]")!
   const toggle = root.querySelector<HTMLButtonElement>("[data-left-restore]")!
@@ -116,7 +117,7 @@ export function mountRail(root: HTMLElement, persist = true) {
       if (nav.contains(e.target as Node) || toggle.contains(e.target as Node)) {
         window.clearTimeout(leave); leave = 0
       } else scheduleClose()
-    } else if (root.dataset.sidebar === "closed" && e.clientX >= root.offsetLeft && e.clientX <= root.offsetLeft+12 && e.clientY > root.offsetTop+46) {
+    } else if (root.dataset.sidebar === "closed" && e.clientX >= root.offsetLeft && e.clientX <= root.offsetLeft+12 && e.clientY >= bar.getBoundingClientRect().bottom) {
       if (!enter) enter = window.setTimeout(()=>{
         enter = 0
         if (!blocked() && root.dataset.sidebar === "closed") {temporary = true; render()}

@@ -9,7 +9,9 @@
   <link rel="stylesheet" href="../v0.2/desktop.css">
   <link rel="stylesheet" href="../v0.2.2/launch.css">
   <link rel="stylesheet" href="language.css">
+  <link rel="stylesheet" href="history.css">
   <script defer src="messages.js"></script>
+  <script defer src="history.js"></script>
   <script defer src="language.js"></script>
   <script defer src="../v0.2.2/launch.js"></script>
 </head>
@@ -132,8 +134,52 @@
     </section>
     <section id="chat" class="page" hidden aria-labelledby="chat-title">
       <img src="../centaurus.svg" alt="" width="52" height="52">
+      <div id="history-examples" hidden>
+        <div class="history-line">
+          <span data-text="historyDemo"></span>
+          <a href="#chat" data-text="backToDraft"></a>
+        </div>
+        <div class="history-options" role="group" data-label="historyDemo">
+          <button data-example="project" data-text="firstQuestion"></button>
+          <button data-example="thread" data-text="followUp"></button>
+          <button data-example="choice" data-text="multipleMatches"></button>
+          <button data-example="legacy" data-text="oldRecord"></button>
+        </div>
+      </div>
       <h1 id="chat-title" data-text="ask"></h1>
       <textarea rows="4" id="draft" data-label="draft" spellcheck="false" aria-describedby="draft-note"></textarea>
+      <div id="history-reference" hidden>
+        <div class="history-line">
+          <button id="pick-history" aria-expanded="false" aria-controls="history-picker">
+            <span aria-hidden="true">＋</span><span data-text="pickHistory"></span>
+          </button>
+          <label><span data-text="historyScope"></span>
+            <select id="history-scope">
+              <option value="off" data-text="oneMessage"></option>
+              <option value="thread" data-text="thisChat"></option>
+              <option value="project" data-text="thisProject"></option>
+            </select>
+          </label>
+        </div>
+        <div id="history-picker" hidden></div>
+        <div id="history-state" aria-live="polite"></div>
+        <details id="history-sources" open hidden>
+          <summary></summary>
+          <div id="history-list"></div>
+          <div class="history-line">
+            <span data-text="recipient"></span>
+            <button id="skip-history" data-text="skipHistory"></button>
+          </div>
+        </details>
+        <dialog id="history-origin" aria-labelledby="history-title">
+          <div class="history-line">
+            <b id="history-title" lang="zh-CN"></b>
+            <button data-text="backToQuestion"></button>
+          </div>
+          <div lang="zh-CN"></div>
+        </dialog>
+      </div>
+      <a id="try-history" href="#chat/history" data-text="tryHistory"></a>
       <small id="draft-note" data-text="noSend"></small>
     </section>
   </main>

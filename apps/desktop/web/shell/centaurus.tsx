@@ -123,13 +123,12 @@ export function Rail({ rows, boards, view, board, pending, detail, busy, candida
       </>}
     </div>
     <footer>
-      <button className="personal-space-entry" aria-label="个人空间" title="管理个人记忆和回答偏好"
+      <button className="personal-space-entry" aria-label="个人空间" title="个人空间 · 管理本机记忆和回答偏好"
         aria-current={view==="profile"?"page":undefined} disabled={busy} onClick={()=>go("profile")}>
-        <span className="personal-avatar"><UserRound/></span>
-        <span><b>个人空间</b><small>仅在本机</small></span>
+        <span className="personal-avatar" aria-hidden="true"><UserRound/></span>
       </button>
       <button className="settings-entry" aria-label="设置" title="设置 (Ctrl + ,)"
-        aria-current={view==="settings"?"page":undefined} onClick={()=>go("settings")}><Settings/><span>设置</span></button>
+        aria-current={view==="settings"?"page":undefined} onClick={()=>go("settings")}><Settings aria-hidden="true"/></button>
     </footer>
   </>
 }

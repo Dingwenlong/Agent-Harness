@@ -1,5 +1,5 @@
-.ct-sheet:has(.workspace-finder){width:min(786px,94vw);max-height:min(90vh,calc(100dvh - 2 * var(--bar-height,46px) - 16px))}
-.ct-sheet:has(.workspace-finder)::backdrop{top:var(--bar-height,46px)}
+.ct-sheet:has(.workspace-finder){width:min(786px,94vw);max-height:min(90vh,calc(100dvh - 2 * var(--bar-height) - 16px))}
+.ct-sheet:has(.workspace-finder)::backdrop{top:var(--bar-height)}
 .ct-sheet:has(.workspace-finder) .ct-sheet-body{padding:17px 20px 10px}
 .ct-sheet:has(.workspace-finder) h2{font-size:var(--read-body);margin:0}
 .workspace-finder{font-size:var(--read-label);line-height:1.5}

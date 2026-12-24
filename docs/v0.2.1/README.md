@@ -1,10 +1,12 @@
 # Centaurus V0.2.1 · 独立 Runtime、内部 SDK 与三语基线
 
-[本版 21 项回归](../regression/v0.2.1.md) · [产品能力继承与回归矩阵](../regression/README.md)
+[本版 27 项回归](../regression/v0.2.1.md) · [产品能力继承与回归矩阵](../regression/README.md)
 
 [架构与决策](architecture-v0.2.1.md) · [Runtime 契约](runtime-contract.md) · [内部 SDK](runtime-contract.md#typescript-sdk) · [语言契约](language-contract.md) · [验收清单](acceptance.md) · [界面设计](../ui/v0.2.1/README.md) · [体验离线原型](../ui/v0.2.1/index.html)
 
 **版本状态**　本版设计已纳入[三版冻结基线](../regression/design-freeze.md)，独立运行、内部 SDK 和桌面三语均待实施。先完成 R1 与 R2，再开发 [V0.2.2 驾驶舱与 Bot](../v0.2.2/README.md)。[V0.2.3 多端接入](../v0.2.3/README.md)沿用前两版交付。
+
+**会话历史增补。** [新对话示例](../ui/v0.2.1/index.html#chat/history)演示从空白对话直接询问上次的结论。R1 先提供本机找回、来源复核和存储评审。R2 在普通套餐对话中提供连续追问、从历史消息继续和可选的项目自动参考。无需 Bot 或画布。见[运行约束](runtime-contract.md#对话历史)与 [CTX-01–06](acceptance.md#会话历史)。
 
 ## 实施顺序
 
@@ -15,7 +17,7 @@
 | R1 · 核心独立 | 从现有桌面路径提取 Rust 应用服务和最小原生启动、配对、确认能力。完成无 Electron 的本机任务和原桌面回接 | R1-01–04。未完成迁移的操作保留原桌面入口。无法证明唯一写入方时停止连接 |
 | R2 · 多客户端与 SDK | 完成协议协商、会话隔离、幂等、断线恢复及内部 TypeScript SDK。React 先用桌面适配器跑通 | R2-01–05。只对已协商的客户端开放。关闭新连接后先结算在途请求 |
 
-R1 同步交付本机语言偏好、语义键与确认文案。R2 验证跨实例修订、受信确认器、断线查单及桌面适配。验收保留 R1、R2 的 9 项与 LANG 的 12 项。独立测试消费者仅用于仓库内取证。未实施的 Bot 操作及外部入口不通告、不执行、不对外发行。
+R1 同步交付本机语言偏好、语义键与确认文案。R2 验证跨实例修订、受信确认器、断线查单及桌面适配。验收保留 R1、R2 的 9 项与 LANG 的 12 项，新增 CTX 的 6 项。独立测试消费者仅用于仓库内取证。未实施的 Bot 操作及外部入口不通告、不执行、不对外发行。
 
 ## 软件语言
 

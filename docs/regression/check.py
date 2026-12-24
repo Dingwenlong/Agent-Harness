@@ -25,9 +25,9 @@ SHEETS = {
     "v0.2": ("V0.2", ("v0.2/acceptance",),
              "D:11 C1-:9 C2-:7 C3-:5 C4-:3 RUN-:7 SEL-:11 PASTE-:4 DROP-:3 "
              "DIR1-:4 DIR2-:4 DIR3-:4 MT1-:3 MT2-:4 MT3-:4 MT4-:3"),
-    "v0.2.1": ("V0.2.1", ("v0.2.1/acceptance",), "R1-:4 R2-:5 LANG-:12"),
-    "v0.2.2": ("V0.2.2", ("v0.2.2/acceptance",), "TC-:16 BOT-:48 LAUNCH-:10"),
-    "v0.2.3": ("V0.2.3", ("v0.2.3/acceptance",), "R3-:4 R4-:4 R5-:5 INT-:8"),
+    "v0.2.1": ("V0.2.1", ("v0.2.1/acceptance",), "R1-:4 R2-:5 LANG-:12 CTX-:6"),
+    "v0.2.2": ("V0.2.2", ("v0.2.2/acceptance",), "TC-:16 BOT-:48 LAUNCH-:10 CTX-:7-8"),
+    "v0.2.3": ("V0.2.3", ("v0.2.3/acceptance",), "R3-:4 R4-:4 R5-:5 INT-:8 CTX-:9-10"),
     "cross-version": ("跨版本", (), "X-:10"),
 }
 PAGES = {"v0.2": ("interactions", 33), "v0.2.1": ("v0.2.1", 4),
@@ -40,8 +40,9 @@ def read(path):
 
 def baseline(ranges):
     for pair in ranges.split():
-        prefix, last = pair.split(":")
-        for i in range(1, int(last) + 1):
+        prefix, span = pair.split(":")
+        first, _, last = span.rpartition("-")
+        for i in range(int(first or 1), int(last) + 1):
             yield f"{prefix}{i:02}"
 
 
@@ -166,7 +167,7 @@ def audit():
                 errors.append(at + " 缺桌面实现或测试")
             if name == "interactions" and not any("/test/" in r for r in refs):
                 errors.append(at + " 缺交互回归入口")
-            if name in ("v0.2.1", "v0.2.3") and key.startswith(("R", "INT-")):
+            if key.startswith("CTX-") or (name in ("v0.2.1", "v0.2.3") and key.startswith(("R", "INT-"))):
                 fields = original.get(key, [])
                 if len(fields) != 2 or not all(fields) or expected != "。".join(fields) + "。":
                     errors.append(at + " 与原表场景或通过条件不一致")

@@ -1,6 +1,6 @@
 import React, {useLayoutEffect, useRef, useState} from "react"
 import {Bell, PanelLeftClose, PanelLeftOpen, Search} from "lucide-react"
-import type {InboxState,WorkSurface} from "../../shared/desktop"
+import {captionHeight, type InboxState, type WorkSurface} from "../../shared/desktop"
 import {Sheet} from "./centaurus"
 import {watchText} from "../features/extensions/portable"
 import {mountRail} from "./railLayout"
@@ -99,7 +99,7 @@ export function DesktopFrame({title,inbox,openFolder,find,blocked,children}:Fram
   const overlayTitle=React.useContext(OverlayTitle)
   const available=!!find
   useLayoutEffect(()=>{if(available) return mountRail(root.current!)},[available])
-  return <div className="desktop" ref={root}>
+  return <div className="desktop" ref={root} style={{"--bar-height":captionHeight+"px"} as React.CSSProperties}>
     <div className="shell-bar" role="banner">
       <div className="shell-location" inert={blocked}>
         <ShellLogo/>

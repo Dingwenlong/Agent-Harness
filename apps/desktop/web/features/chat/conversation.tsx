@@ -319,7 +319,12 @@ export function Composer({draft,change,send,project,projects,switchProject,board
         <div className="choice">
           <button className="model-trigger" aria-label="选择模型" aria-expanded={menu==="models"}
             onClick={()=>{if(menu==="models")close();else{toggle("models");void refreshModels()}}}>
-            {selectedEntry?<><ProviderGlyph provider={selectedEntry.provider}/><span className="ct-cut" title={selectedEntry.slug??selectedEntry.title}>{selectedEntry.title}</span>{selectedEntry.badge&&<span className="model-row-badge">{selectedEntry.badge}</span>}<small className="model-pill-effort">{effortLabel[effortOf(selectedEntry.key)]}</small></>:<span>选择模型</span>}
+            {selectedEntry?<>
+              <ProviderGlyph provider={selectedEntry.provider}/>
+              <span className="ct-cut" title={selectedEntry.slug??selectedEntry.title}>{selectedEntry.title}</span>
+              {customChoice&&selectedEntry.badge&&<span className="model-row-badge">{selectedEntry.badge}</span>}
+              <small className="model-pill-effort">{effortLabel[effortOf(selectedEntry.key)]}</small>
+            </>:<span>选择模型</span>}
             <ChevronDown size={13}/>
           </button>
           {menu==="models"&&<div className="choice-menu model-choices" ref={modelMenuRef} onMouseLeave={()=>setHoveredKey(undefined)}>

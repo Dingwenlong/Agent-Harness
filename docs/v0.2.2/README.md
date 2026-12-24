@@ -6,6 +6,8 @@
 
 **状态**　AD34–AD37 已纳入[三版冻结基线](../regression/design-freeze.md)，仍待实施。按[跨版本实施总纲](../regression/integration.md)，[V0.2.1](../v0.2.1/architecture-v0.2.1.md) 先完成 R1 独立 Runtime、R2 内部 SDK 与三语基线。V0.2.2 按 B1–B6 交付驾驶舱、启航与 Bot，各批同步接入三语。[V0.2.3](../v0.2.3/README.md) 再接入 R3–R5 外部客户端并完成 INT 联合验收。桌面实现、数据库迁移、后台调度、真实模型和计费均需单独验收。
 
+**会话历史增补。** B1 保留[普通对话的历史入口](../v0.2.1/runtime-contract.md#对话历史)。B3 增加[长会话检索与更正](designer-learning.md#长会话与历史更正)，B6 验证 Bot 交接、独立复核与例行隔离。范围见 [CTX-07–08](acceptance.md#会话历史)。
+
 [架构与决策](architecture-v0.2.2.md) · [例行任务](routine-contract.md) · [创建与学习](designer-learning.md) · [逐项验收](acceptance.md) · [分页设计](../ui/v0.2.2/README.md) · [打开离线原型](../ui/v0.2.2/index.html)
 
 **[AD37 驾驶舱](architecture-v0.2.2.md#ad37-驾驶舱与原任务详情)**　「任务记录」与「Agent 控制台」合并为一个左栏入口。找任务、看进度和查结果共用一份列表，审批与验收回到原对象。[契约](task-center-contract.md) · [页面设计](../ui/v0.2.2/pages/tasks.md) · [交互稿](../ui/v0.2.2/task-center.html) · [专项验收](acceptance.md#驾驶舱专项验收)

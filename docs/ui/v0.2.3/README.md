@@ -2,6 +2,8 @@
 
 [打开离线原型](index.html) · [架构](../../v0.2.3/architecture-v0.2.3.md) · [V0.2.1 Runtime 契约](../../v0.2.1/runtime-contract.md) · [客户端契约](../../v0.2.3/client-contract.md) · [验收清单](../../v0.2.3/acceptance.md)
 
+[查单与继续对话](pages/recovery.md#继续对话)区分只读查单、配对后重新预览和外部调用。可先在[桌面历史样例](../v0.2.1/index.html#chat/history)核对原片段，再按 [CTX-09–10](../../v0.2.3/acceptance.md#会话历史)验收客户端边界。
+
 V0.2.3 的 R3–R5 在既有核心上接入 Web、VS Code、MCP 和外部 SDK，INT 联验前两版行为。此原型复用 [V0.2.1 的 R1、R2 约束](../../v0.2.1/acceptance.md)，演示后台资格、Web 查单和 MCP 委派。新增的[会话内交互预览](index.html#preview)承接 [B5 报告布局](../v0.2.2/index.html#mention/design)，可切换四种客户端视图。另见[三语与审批示例](../v0.2.1/index.html#settings)和[驾驶舱与 Bot](../v0.2.2/index.html)。
 
 用浏览器直接打开 `index.html`。导航区选场景，前三页在中央查看三个端点的状态，下方核对本人可见的本机记录。预览页按入口对照可用操作和可读内容。所有输入、连接和决定均为合成样例。网页不连接服务、不读写用户资料或凭据、不调用模型、不产生授权或费用。

@@ -182,7 +182,7 @@ python -B docs/v0.2/contracts/check_provider_auth.py
 
 ## 文档导航
 
-跨版本开发及验收请先查[三版设计基线](docs/regression/design-freeze.md)、[跨版本实施总纲](docs/regression/integration.md)、[产品能力继承与回归矩阵](docs/regression/README.md)和[版本演进规范](docs/regression/evolution.md)。执行 `python docs/regression/check.py` 自动核对八张表的 506 项场景，按 [V0.2.1 核心](docs/regression/v0.2.1.md)、[V0.2.2 驾驶舱与 Bot](docs/regression/v0.2.2.md)、[V0.2.3 多端与联合验收](docs/regression/v0.2.3.md)依次开发，三语贯穿各版。矩阵检查只核对设计与证据索引，运行验收另行取证。
+跨版本开发及验收请先查[三版设计基线](docs/regression/design-freeze.md)、[跨版本实施总纲](docs/regression/integration.md)、[产品能力继承与回归矩阵](docs/regression/README.md)和[版本演进规范](docs/regression/evolution.md)。执行 `python docs/regression/check.py` 自动核对八张表的 516 项场景，含[会话历史与连续追问](docs/regression/integration.md#会话历史)，按 [V0.2.1 核心](docs/regression/v0.2.1.md)、[V0.2.2 驾驶舱与 Bot](docs/regression/v0.2.2.md)、[V0.2.3 多端与联合验收](docs/regression/v0.2.3.md)依次开发，三语贯穿各版。矩阵检查只核对设计与证据索引，运行验收另行取证。
 
 | 主题 | 阅读入口 |
 | --- | --- |

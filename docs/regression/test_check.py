@@ -49,9 +49,9 @@ class MatrixTests(unittest.TestCase):
         rows, errors = check.audit()
         self.assertEqual(errors, [])
         self.assertEqual(len(check.SHEETS), 8)
-        self.assertEqual(len(rows), 506)
+        self.assertEqual(len(rows), 516)
         self.assertEqual(len({(r[0], r[1]) for r in rows}), len(rows))
-        for v, size in [("V0.2.1", 21), ("V0.2.2", 74), ("V0.2.3", 21)]:
+        for v, size in [("V0.2.1", 27), ("V0.2.2", 76), ("V0.2.3", 23)]:
             self.assertEqual(sum(r[0] == v for r in rows), size)
         page = check.render(rows)
         parsed = ExportRows()
@@ -94,6 +94,16 @@ class MatrixTests(unittest.TestCase):
         changed = re.sub("/blob/[a-f0-9]{40}/", "/blob/main/", check.read(source))
         self.assert_rejected({source: changed}, "原表来源须指向固定提交")
 
+    def test_history_coverage_by_version(self):
+        for minor, ids in [(1, range(1, 7)), (2, range(7, 9)), (3, range(9, 11))]:
+            name = f"v0.2.{minor}"
+            matrix = check.HERE / (name + ".md")
+            original = check.DOCS / name / "acceptance.md"
+            keys = re.findall(r"(?m)^\| (CTX-\d+) \|", check.read(matrix))
+            self.assertEqual(keys, [f"CTX-{i:02}" for i in ids])
+            self.assert_rejected({p: re.sub(r"(?m)^\| CTX-.*$", "", check.read(p))
+                                  for p in (matrix, original)}, "原表 缺失 " + keys[0])
+
     def test_duplicate_source(self):
         source = check.read(self.original)
         row = next(s for s in source.splitlines() if s.startswith("| R5-03 |"))
@@ -112,7 +122,7 @@ class MatrixTests(unittest.TestCase):
         matrix = check.read(self.matrix).replace("| 设计 |", "| 未知 |", 1)
         self.assert_rejected({self.matrix: matrix}, "未知状态")
         index = check.HERE / "README.md"
-        self.assert_rejected({index: check.read(index).replace("| 506 |", "| 476 |")},
+        self.assert_rejected({index: check.read(index).replace("| 516 |", "| 506 |")},
                              "合计应为")
 
     def test_missing_page_and_section(self):
