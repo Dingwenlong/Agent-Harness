@@ -152,3 +152,36 @@ impl Drop for Readers {
         }
     }
 }
+
+#[test]
+fn read_saturation_preserves_control_and_drains() {
+    use std::{sync::Barrier, time::Duration};
+    let readers = Readers::new().unwrap();
+    let waiting = Arc::new(Barrier::new(5));
+    let release = Arc::new(Barrier::new(5));
+    let q = readers.send.as_ref().unwrap();
+    for _ in 0..4 {
+        let (arrived, gate) = (waiting.clone(), release.clone());
+        q.try_send(Box::new(move || {
+            arrived.wait();
+            gate.wait();
+        }))
+        .unwrap();
+    }
+    waiting.wait();
+    let (done, finished) = mpsc::channel();
+    for _ in 0..64 {
+        let tx = done.clone();
+        q.try_send(Box::new(move || {
+            tx.send(()).unwrap();
+        }))
+        .unwrap();
+    }
+    let saturated = readers.read(|| Ok(()));
+    release.wait();
+    assert_eq!(saturated, Err("busy"));
+    for _ in 0..64 {
+        finished.recv_timeout(Duration::from_secs(2)).unwrap();
+    }
+    assert_eq!(readers.read(|| Ok(17)), Ok(17));
+}

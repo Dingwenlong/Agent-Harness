@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import {build} from "esbuild"
 
-const fixture=`
+const fixture=String.raw`
 import {EventEmitter} from "node:events"
 import {Duplex,PassThrough} from "node:stream"
 export const app=Object.assign(new EventEmitter(),{
@@ -21,7 +21,10 @@ export function spawn(...args){
   const {calls,frames}=globalThis.transportTest
   calls.push(args)
   const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),unref(){}})
-  child.stdin.on("data",data=>frames.push(JSON.parse(data.toString())))
+  child.stdin.on("data",data=>{
+    if (/^[0-9]+-[0-9]+\n$/.test(data.toString())) globalThis.transportTest.proof=data.toString()
+    else frames.push(JSON.parse(data.toString()))
+  })
   globalThis.transportTest.child=child
   return child
 }
@@ -91,15 +94,18 @@ const {startDaemon:launch}=await bundle(true)
 const flush=()=>new Promise(resolve=>setImmediate(resolve))
 const offer={connect:"c".repeat(64),proof:"a".repeat(64)}
 const line=value=>JSON.stringify(value)+"\n"
-for(const scenario of ["fresh","reattach","forged"]){
+for(const scenario of ["first","fresh","reattach","forged"]){
   state.frames.length=0
-  const daemon=launch()
+  state.proof=undefined
+  const first=scenario==="first"
+  const daemon=launch(first?"4294967295-9099999999999999":undefined)
   const child=state.child
   assert.equal(state.calls.at(-1)[2].detached,true)
-  assert.deepEqual(state.calls.at(-1)[1],["desktop-resident","isolated-profile"])
+  assert.deepEqual(state.calls.at(-1)[1],["desktop-resident","isolated-profile",...(first?["--first-profile"]:[])])
+  assert.equal(state.proof,first?"4294967295-9099999999999999\n":undefined)
   const reply=daemon.tasks({op:"profile.prepare"})
   assert.equal(state.frames.length,0)
-  if(scenario==="fresh"){
+  if(first||scenario==="fresh"){
     child.stdout.write(line({resident:true}))
     await flush()
     assert.equal(state.frames.length,1)
@@ -129,6 +135,6 @@ for(const scenario of ["fresh","reattach","forged"]){
   await assert.rejects(lost)
   assert.equal(state.frames.length,2)
 }
-assert.equal(state.calls.length,3)
+assert.equal(state.calls.length,4)
 delete globalThis.transportTest
 console.log("Windows resident bootstrap, proof-before-write, helper exit and no replay passed")

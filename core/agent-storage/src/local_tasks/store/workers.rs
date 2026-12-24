@@ -32,6 +32,9 @@ impl Drop for Pool {
         for job in &self.jobs {
             job.stop.store(true, Ordering::Release);
         }
+        // The surrounding host still owns centaurus.lock. A cancelled worker
+        // may have an open write transaction, so do not detach its handle.
+        let _ = self.join();
     }
 }
 
@@ -160,13 +163,50 @@ impl Pool {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn join(&mut self) -> Result<()> {
+        let mut result = Ok(());
         for job in self.jobs.drain(..) {
-            job.thread.join().map_err(|_| UNAVAILABLE)??;
+            // A stale result or panic must not leave later workers detached.
+            result = result.and(job.thread.join().unwrap_or(Err(UNAVAILABLE)));
         }
-        Ok(())
+        result
     }
+}
+
+#[test]
+fn shutdown_drains_all_workers_even_after_a_stale_dispatch() {
+    let mut pool = Pool::default();
+    let stops = [
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    ];
+    let (done, replies) = std::sync::mpsc::channel();
+    for (index, stop) in stops.iter().enumerate() {
+        let all = stops.clone();
+        let done = done.clone();
+        let thread = thread::spawn(move || {
+            let until = std::time::Instant::now() + Duration::from_secs(5);
+            while !all.iter().all(|x| x.load(Ordering::Acquire)) {
+                if std::time::Instant::now() >= until {
+                    return Err(UNAVAILABLE);
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            done.send(index).unwrap();
+            Err(STALE)
+        });
+        pool.jobs.push(Job {
+            execution: index.to_string(),
+            stop: stop.clone(),
+            thread,
+            space: String::new(),
+            live: Arc::new(AtomicBool::new(true)),
+        });
+    }
+    drop(done);
+    drop(pool);
+    assert_eq!(replies.try_iter().count(), 2);
+    assert!(stops.iter().all(|s| Arc::strong_count(s) == 1));
 }
 
 // Only *new* units wait on a dispatch hold. Keep the original edit/cancel

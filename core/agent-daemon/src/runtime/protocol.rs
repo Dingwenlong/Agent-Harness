@@ -162,7 +162,7 @@ impl State {
             };
             // Restore never relies on a signature for a generic request. Bind a
             // second proof to the exact frozen record and its original expiration.
-            if let Some(g) = &old {
+            let pairing_proof = if let Some(g) = &old {
                 let challenge = agent_proto::digest(&(
                     "restore-v1",
                     &challenge,
@@ -184,46 +184,67 @@ impl State {
                         &B64.decode(response.signature).map_err(|_| DENIED)?,
                     )
                     .map_err(|_| DENIED)?;
-            }
-            let detail=match &old{
- Some(g)=>format!("上次异常退出，撤销可能未保存。仅恢复原登记 {}（授权代次 {}）。如不确定，请取消并撤销。",g.id,g.epoch),
- None=>"首次配对。若已有同角色登记，将撤销旧登记。".into()
- };
-            let text=format!("Centaurus 本机客户端 · PID {}\r\n\r\n{}\r\n\r\n用途：核对本机服务状态。资料实例 {}。\r\n授权范围：查看本登记状态、撤销本登记。无项目读取、模型、任务执行、外发或后台权限。费用为零。\r\n公钥标识：{}\r\n有效期至 UTC 毫秒 {}。",identity(peer).0,detail,self.workspace,agent_proto::sha256(key.as_bytes()),until);
+                challenge
+            } else {
+                challenge
+            };
             let active = Arc::new(AtomicBool::new(true));
-            let deadline = Instant::now() + Duration::from_secs(120);
-            let reply = self.lite.submit(lite::Question {
-                text,
-                live: active.clone(),
-                until: deadline,
-            })?;
-            let approved = loop {
+            let remaining = until.saturating_sub(registry::now()?).clamp(0, 120_000);
+            if remaining == 0 {
+                return Err("cancelled");
+            }
+            let deadline = Instant::now() + Duration::from_millis(remaining as u64);
+            let reply = self.lite.pairing(
+                lite::Pairing {
+                    instance_epoch: &self.epoch,
+                    connection_id: &nonce,
+                    proof: &pairing_proof,
+                    workspace: &self.workspace,
+                    pid: identity(peer).0,
+                    public_key: &key,
+                    restore: old.as_ref(),
+                    current: current.as_ref(),
+                    valid_until: until,
+                },
+                active.clone(),
+                deadline,
+            )?;
+            let receipt = loop {
                 if !live()
                     || disconnected(f)
                     || Instant::now() >= deadline
+                    || registry::now().map_or(true, |now| now >= until)
                     || self.grant(&key).ok().as_ref() != Some(&old)
                 {
-                    break false;
+                    break None;
                 }
                 match reply.recv_timeout(Duration::from_millis(80)) {
-                    Ok(x) => break x,
+                    Ok(x) => break Some(x),
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                    _ => break false,
+                    _ => break None,
                 }
             };
-            active.store(false, Ordering::Release);
-            if !approved || Instant::now() >= deadline || !live() || disconnected(f) {
+            if receipt.is_none() || Instant::now() >= deadline || !live() || disconnected(f) {
+                active.store(false, Ordering::Release);
                 return Err("cancelled");
             }
             let mut db = self.registry.lock().map_err(|_| DENIED)?;
-            if !live() || disconnected(f) || Instant::now() >= deadline {
-                return Err("cancelled");
-            }
             self.pins.verify()?;
-            if db.current()? != current {
+            if db.current()? != current || !live() || Instant::now() >= deadline {
                 return Err("cancelled");
             }
-            let g = db.pair(&key, old.as_ref(), until)?;
+            let g = db.commit_pair(
+                &key,
+                old.as_ref(),
+                until,
+                registry::Decision::Native {
+                    receipt: receipt.ok_or("cancelled")?,
+                    peer,
+                    stopping: &self.stop,
+                },
+            )?;
+            active.store(false, Ordering::Release);
+            drop(db);
             return send(
                 f,
                 &json!({"type":"paired","registration_id":g.id,"auth_epoch":g.epoch}),
@@ -237,6 +258,7 @@ impl State {
             let mut db = self.registry.lock().map_err(|_| DENIED)?;
             let g = db.lookup(&key)?.ok_or("pairing_required")?;
             db.revoke(&key, &g)?;
+            drop(db);
             return send(f, &json!({"type":"revoked"}));
         }
         let registry = self.registry.clone();
@@ -257,6 +279,7 @@ impl State {
         if current != *expected || !self.open() {
             return Err(DENIED);
         }
+        drop(db);
         send(
             f,
             &json!({"type":"session.describe","host_mode":self.mode,"session_id":random(16)?,"registration_id":current.id,"auth_epoch":current.epoch,"valid_until":current.until,"capabilities":["session.describe","client.revoke"]}),
@@ -309,7 +332,11 @@ impl Host {
                 let mut workers: Vec<thread::JoinHandle<()>> = vec![];
                 let result = (|| -> Result<()> {
                     while s.open() {
-                        workers.retain(|w| !w.is_finished());
+                        for i in (0..workers.len()).rev() {
+                            if workers[i].is_finished() {
+                                workers.swap_remove(i).join().map_err(|_| DENIED)?;
+                            }
+                        }
                         match pipe::wait(&listener, || s.open()) {
                             Ok(false) => break,
                             // A client may exit before ConnectNamedPipe observes it. Reset only
@@ -350,10 +377,10 @@ impl Host {
                     Ok(())
                 })();
                 s.stop.store(true, Ordering::Release);
-                for worker in workers {
-                    worker.join().map_err(|_| DENIED)?
-                }
-                result
+                // A failed join must not detach the other sessions.
+                workers.into_iter().fold(result, |outcome, worker| {
+                    outcome.and(worker.join().map_err(|_| DENIED))
+                })
             })
             .map_err(|_| BUSY)?;
         Ok(Self {
@@ -364,8 +391,11 @@ impl Host {
     pub fn epoch(&self) -> &str {
         &self.shared.epoch
     }
-    pub fn stop(&mut self) -> Result<()> {
+    pub fn close_admission(&self) {
         self.shared.stop.store(true, Ordering::Release);
+    }
+    pub fn stop(&mut self) -> Result<()> {
+        self.close_admission();
         if let Some(h) = self.join.take() {
             h.join().map_err(|_| DENIED)??;
             self.shared.registry.lock().map_err(|_| DENIED)?.finish()?;
@@ -533,8 +563,26 @@ mod tests {
             serde_json::from_str::<Request>(r#"{"op":"ClientPairing","approve":true}"#).is_err()
         );
     }
-    // The child is the unmodified native client. Only the parent unit test
-    // substitutes an in-memory decision at the private UI thread boundary.
+    fn unauthenticated(root: &Root, old: bool) -> Result<Value> {
+        let (mut pipe, peer) = dial(root, false)?;
+        let protocol = if old {
+            "task_space_v1"
+        } else {
+            "centaurus.runtime"
+        };
+        send(
+            &mut pipe,
+            &json!({"type":"hello","protocol":protocol,"min":1,"max":1}),
+        )?;
+        if !old {
+            // Welcome denies unknown fields, including any private metadata.
+            let _: Welcome = recv(&mut pipe, SHORT, || peer.alive())?;
+            send(&mut pipe, &json!({"op":"space.list"}))?;
+        }
+        recv(&mut pipe, SHORT, || peer.alive())
+    }
+    // The parent test drives only its own synthetic profile's native window.
+    // The child goes through the ordinary pipe, peer and registration checks.
     #[test]
     fn native_pairing() {
         const CHILD: &str = "runtime::protocol::tests::native_pairing";
@@ -543,8 +591,12 @@ mod tests {
             let root = Root::resolve(Path::new(&line(&mut stdin, 32768).unwrap())).unwrap();
             let app = PathBuf::from(line(&mut stdin, 32768).unwrap());
             let action = line(&mut stdin, 32).unwrap();
-            let reply = client(&root, Some(&app), &action)
-                .unwrap_or_else(|code| json!({"type":"error","code":code}));
+            let reply = match action.as_str() {
+                "old" => unauthenticated(&root, true),
+                "unpaired" => unauthenticated(&root, false),
+                _ => client(&root, Some(&app), &action),
+            }
+            .unwrap_or_else(|code| json!({"type":"error","code":code}));
             println!("NATIVE={reply}");
             return;
         }
@@ -561,8 +613,7 @@ mod tests {
                 config(),
                 "standalone",
                 Default::default(),
-                lite::Lite::spawn(|q| q.text.contains("本机客户端") && q.text.contains("公钥标识"))
-                    .unwrap(),
+                lite::Lite::automated().unwrap(),
             )
             .unwrap()
         };
@@ -598,7 +649,21 @@ mod tests {
                 .unwrap();
             serde_json::from_str::<Value>(result).unwrap()
         };
+        let occupied = pipe::server(&tag(&root).unwrap()).unwrap();
+        assert_eq!(
+            Host::start(&root, &ledger, config(), "standalone", Default::default()).err(),
+            Some(BUSY)
+        );
+        drop(occupied);
         let mut first = launch();
+        assert_eq!(
+            run("old"),
+            json!({"type":"error","code":"protocol_incompatible","min":1,"max":1})
+        );
+        assert_eq!(
+            run("unpaired"),
+            json!({"type":"error","code":"pairing_required"})
+        );
         let grant = run("pair");
         assert_eq!(grant["type"], "paired", "{grant}");
         assert_eq!(run("status")["registration_id"], grant["registration_id"]);
@@ -623,7 +688,19 @@ mod tests {
         let restored = run("restore");
         assert_eq!(restored["registration_id"], grant["registration_id"]);
         assert_eq!(restored["auth_epoch"], 3);
+        let mut tickets = Vec::new();
+        for _ in 0..15 {
+            let mut t = third
+                .shared
+                .limits
+                .admit(limits::SESSION, false, true)
+                .unwrap();
+            t.authenticated();
+            tickets.push(t);
+        }
+        assert_eq!(run("status")["code"], "busy");
         assert_eq!(run("revoke")["type"], "revoked");
+        drop(tickets);
         third.stop().unwrap();
         drop(third);
         let mut fourth = launch();

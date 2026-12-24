@@ -4,7 +4,7 @@ import { basename, extname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { startDaemon } from "./runtime/daemon"
 import { lstat, writeFile } from "node:fs/promises"
-import { lstatSync, mkdirSync } from "node:fs"
+import { desktopProfile } from "./runtime/profile"
 import { captionHeight, type Command, type Snapshot, type WorkAppearance } from "../shared/desktop"
 import { registerPortable } from "./extensions/portable"
 import { registerInbox } from "./native/inbox"
@@ -36,19 +36,9 @@ if (
   process.env.LOCALAPPDATA &&
   !app.commandLine.hasSwitch("user-data-dir")
 ) {
-  // Stable profile identifiers. Renumbering the app must not create a blank
-  // workspace or reopen the incompatible 2.7.2 packaged ledger.
-  const dir = join(
-    process.env.LOCALAPPDATA,
-    app.isPackaged ? "Centaurus 2.9 Preview" : "Agent Harness Dev 2.7.2",
-  )
-  const created = mkdirSync(dir, { recursive: true })
-  if (created && app.isPackaged) {
-    const info = lstatSync(dir, { bigint: true })
-    if (!info.isDirectory() || info.isSymbolicLink()) throw Error("ERR_SCOPE_INVALID")
-    firstProfile = info.dev + "-" + info.ino
-  }
-  app.setPath("userData", dir)
+  const profile = desktopProfile(process.env.LOCALAPPDATA, app.isPackaged)
+  firstProfile = profile.proof
+  app.setPath("userData", profile.dir)
 }
 // Source imports become UTF-8 snapshots. Their extensions never grant execution.
 const sourceTypes = new Set([

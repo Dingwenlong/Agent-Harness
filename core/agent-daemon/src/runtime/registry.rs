@@ -108,6 +108,15 @@ pub struct Registry {
     _pin: File,
     blocked: AtomicBool,
 }
+pub(super) enum Decision<'a> {
+    Native {
+        receipt: lite::Receipt,
+        peer: &'a transport::Peer,
+        stopping: &'a AtomicBool,
+    },
+    #[cfg(test)]
+    Fixture,
+}
 fn definition(db: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
     let mut q =
         db.prepare("SELECT name,sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name")?;
@@ -230,7 +239,17 @@ impl Registry {
         }
         Ok(g)
     }
+    #[cfg(test)]
     pub fn pair(&mut self, key: &str, before: Option<&Grant>, until: i64) -> Result<Grant> {
+        self.commit_pair(key, before, until, Decision::Fixture)
+    }
+    pub(super) fn commit_pair(
+        &mut self,
+        key: &str,
+        before: Option<&Grant>,
+        until: i64,
+        decision: Decision<'_>,
+    ) -> Result<Grant> {
         if self.blocked.load(Ordering::Acquire) || until <= now()? || until > now()? + TTL {
             return Err(DENIED);
         }
@@ -247,16 +266,53 @@ impl Registry {
         if get(&tx, key).map_err(|_| FAILED)?.as_ref() != before {
             return Err(DENIED);
         }
-        match before{
- Some(g) if g.state=="frozen"&&g.until==until=>{
- if tx.execute("UPDATE registrations SET state='active',auth_epoch=auth_epoch+1 WHERE registration_id=? AND auth_epoch=? AND state='frozen' AND public_key=?",params![g.id,g.epoch,key]).map_err(|_|FAILED)?!=1{return Err(DENIED)}
- }
- Some(_)=>return Err(DENIED),
- None=>{
- tx.execute("UPDATE registrations SET state='revoked',auth_epoch=auth_epoch+1 WHERE client_id=? AND state<>'revoked'",[ROLE]).map_err(|_|FAILED)?;
- tx.execute("INSERT INTO registrations SELECT user_key,workspace_id,owner_id,?,?,?,'[]','session.describe,client.revoke',1,?,'active' FROM workspace_state WHERE instance_epoch=? AND clean_shutdown=0",params![random(16)?,ROLE,key,until,self.epoch]).map_err(|_|FAILED)?;
- }}
+        let changed = match before {
+            Some(g) if g.state == "frozen" && g.until == until => tx.execute(
+                "UPDATE registrations SET state='active',auth_epoch=auth_epoch+1
+                 WHERE registration_id=? AND auth_epoch=? AND state='frozen'
+                 AND public_key=? AND valid_until=?",
+                params![g.id, g.epoch, key, until],
+            ),
+            Some(_) => return Err(DENIED),
+            None => {
+                tx.execute(
+                    "UPDATE registrations SET state='revoked',auth_epoch=auth_epoch+1
+                     WHERE client_id=? AND state<>'revoked'",
+                    [ROLE],
+                )
+                .map_err(|_| FAILED)?;
+                tx.execute(
+                    "INSERT INTO registrations SELECT user_key,workspace_id,owner_id,
+                     ?,?,?,'[]','session.describe,client.revoke',1,?,'active'
+                     FROM workspace_state WHERE instance_epoch=? AND clean_shutdown=0",
+                    params![random(16)?, ROLE, key, until, self.epoch],
+                )
+            }
+        }
+        .map_err(|_| FAILED)?;
+        if changed != 1 {
+            return Err(DENIED);
+        }
         let grant = get(&tx, key).map_err(|_| FAILED)?.ok_or(FAILED)?;
+        // BEGIN IMMEDIATE may have waited past the deadline. Consume the
+        // private envelope once, without any UI or pipe I/O in this transaction.
+        match decision {
+            Decision::Native {
+                receipt,
+                peer,
+                stopping,
+            } => {
+                if !receipt.approved()
+                    || !peer.alive()
+                    || stopping.load(Ordering::Acquire)
+                    || until <= now()?
+                {
+                    return Err("cancelled");
+                }
+            }
+            #[cfg(test)]
+            Decision::Fixture => {}
+        }
         self.blocked.store(true, Ordering::Release);
         tx.commit().map_err(|_| FAILED)?;
         if get(&self.reader()?, key).map_err(|_| FAILED)? != Some(grant.clone()) {

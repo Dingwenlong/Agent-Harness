@@ -61,6 +61,44 @@ fn root_identity_and_binding() {
     );
 }
 #[test]
+fn root_entry_retarget_stops_admission_without_unlocking_original() {
+    let tmp = Temp::new();
+    for name in ["one", "two"] {
+        secure::create_new_private(&tmp.0.join(name)).unwrap();
+    }
+    // Only fixed, test-private relative names enter cmd. Junctions work
+    // without enabling Developer Mode or granting symlink privileges.
+    let junction = |target: &str| {
+        let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32")
+            .join("cmd.exe");
+        let result = std::process::Command::new(shell)
+            .current_dir(&tmp.0)
+            .args(["/d", "/c", "mklink", "/J", "entry", target])
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+    };
+    junction("one");
+    let entry = tmp.0.join("entry");
+    let root = Root::resolve(&entry).unwrap();
+    let original = Root::resolve(&tmp.0.join("one")).unwrap();
+    assert_eq!(original.id, root.id);
+    let _guard = root.lock().unwrap();
+    let ledger = root::init(&root, None).unwrap();
+    fs::remove_dir(&entry).unwrap();
+    junction("two");
+    assert!(ledger.pins.verify().is_err());
+    assert_eq!(original.lock().unwrap_err(), BUSY);
+    assert!(!tmp.0.join("two/project-tasks").exists());
+    fs::remove_dir(&entry).unwrap();
+    junction("one");
+    root.verify().unwrap();
+    assert!(ledger.pins.verify().is_err());
+    fs::remove_dir(entry).unwrap();
+}
+
+#[test]
 fn first_profile_whitelist() {
     let tmp = Temp::new();
     let r = tmp.root();
@@ -95,6 +133,42 @@ fn init_publish() {
     fs::hard_link(dir.join("tasks.sqlite3"), tmp.0.join("other")).unwrap();
     assert!(Ledger::open(&r).is_err());
 }
+#[test]
+fn init_publish_rechecks_root_staging_and_exclusive_sidecars() {
+    let tmp = Temp::new();
+    let r = tmp.root();
+    let _guard = r.lock().unwrap();
+    let before = root::first_layout(&r, false).unwrap();
+    let stage = tmp.0.join(".init-staging");
+    let ledger = stage.join("project-tasks");
+    secure::create_new_private(&stage).unwrap();
+    secure::create_new_private(&ledger).unwrap();
+    let pin = root::directory(&stage).unwrap();
+    let check = || root::before_publish(&r, false, &before, &pin);
+    fs::write(ledger.join("tasks.sqlite3"), "staged").unwrap();
+    check().unwrap();
+    for path in [
+        tmp.0.join("project-tasks"),
+        stage.join("another"),
+        ledger.join("unexpected"),
+    ] {
+        fs::write(&path, "keep").unwrap();
+        assert_eq!(check(), Err(RECOVER));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "keep");
+        fs::remove_file(path).unwrap();
+    }
+    for name in ["tasks.sqlite3", "tasks.sqlite3-wal", "tasks.sqlite3-shm"] {
+        let path = ledger.join(name);
+        fs::write(&path, "busy").unwrap();
+        let held = File::open(&path).unwrap();
+        assert_eq!(check(), Err(RECOVER));
+        drop(held);
+        check().unwrap();
+    }
+    assert_eq!(Ledger::open(&r).err(), Some(RECOVER));
+    assert!(!tmp.0.join("project-tasks").exists());
+}
+
 #[test]
 fn strict_open_v8() {
     let tmp = Temp::new();

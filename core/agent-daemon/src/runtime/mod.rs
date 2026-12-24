@@ -1,4 +1,6 @@
 //! R1.1 local startup, identity and observation. No task execution here.
+#[cfg(test)]
+mod desktop_init_tests;
 pub(crate) mod limits;
 mod lite;
 mod protocol;

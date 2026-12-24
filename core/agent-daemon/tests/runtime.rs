@@ -31,6 +31,9 @@ impl Fixture {
         self.launch(Path::new(env!("CARGO_BIN_EXE_agent-daemon")), cmd)
     }
     fn launch(&self, exe: &Path, cmd: &[&str]) -> Proc {
+        self.launch_at(exe, cmd, &self.root)
+    }
+    fn launch_at(&self, exe: &Path, cmd: &[&str], profile: &Path) -> Proc {
         let mut child = Command::new(exe)
             .arg("runtime")
             .args(cmd)
@@ -41,7 +44,7 @@ impl Fixture {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        writeln!(child.stdin.as_mut().unwrap(), "{}", self.root.display()).unwrap();
+        writeln!(child.stdin.as_mut().unwrap(), "{}", profile.display()).unwrap();
         let mut line = String::new();
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut line)
@@ -83,6 +86,37 @@ impl Drop for Proc {
         let _ = self.0.wait();
     }
 }
+#[test]
+fn two_initializers_publish_exactly_one_workspace() {
+    let f = Fixture::new();
+    let ready = Barrier::new(2);
+    let open = || {
+        ready.wait();
+        f.run(&["serve", "--init"])
+    };
+    let (mut a, mut b) = thread::scope(|s| {
+        let left = s.spawn(open);
+        let right = open();
+        (left.join().unwrap(), right)
+    });
+    if b.1["type"] == "ready" {
+        std::mem::swap(&mut a, &mut b);
+    }
+    assert_eq!(a.1["type"], "ready");
+    assert_eq!(
+        b.1,
+        serde_json::json!({"type":"error","code":"instance_busy"})
+    );
+    assert_eq!(
+        f.run(&["connect"]).1["instance_epoch"],
+        a.1["instance_epoch"]
+    );
+    assert_eq!(f.marker(), 0);
+    assert!(!f.root.join(".init-staging").exists());
+    a.stop();
+    assert_eq!(f.marker(), 1);
+}
+
 #[test]
 fn launch_race() {
     let f = Fixture::new();
@@ -173,4 +207,123 @@ fn init_publish_and_strict_open_v8() {
     fs::remove_file(dir.join("binding")).unwrap();
     assert_eq!(f.run(&["serve", "--open"]).1["code"], "recovery_required");
     assert!(!dir.join("binding").exists());
+}
+
+fn schema(profile: &Path) -> String {
+    let db = Connection::open_with_flags(
+        profile.join("project-tasks/tasks.sqlite3"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )
+    .unwrap();
+    db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF")
+        .unwrap();
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        8
+    );
+    let mut q = db.prepare("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").unwrap();
+    let rows = q
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(rows.len(), 385);
+    agent_proto::sha256(&serde_json::to_vec(&rows).unwrap())
+}
+
+#[test]
+fn physical_aliases_share_one_epoch_and_p21_schema() {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+    let f = Fixture::new();
+    let mut server = f.run(&["serve", "--init"]);
+    assert_eq!(server.1["type"], "ready");
+    let reference = "46cac02b0c71d22bc9718ba4121cb64ecb6ee01d96ac3ec473234fd4b7b1ed19";
+    assert_eq!(schema(&f.root), reference);
+    let entry: Vec<u16> = f.root.as_os_str().encode_wide().chain([0]).collect();
+    let mut short = vec![0u16; 32768];
+    // SAFETY: entry is NUL-terminated and the supplied size matches the output buffer.
+    let n = unsafe { GetShortPathNameW(entry.as_ptr(), short.as_mut_ptr(), short.len() as u32) }
+        as usize;
+    assert!(n > 0 && n < short.len());
+    let alias = PathBuf::from(std::ffi::OsString::from_wide(&short[..n]));
+    assert_ne!(
+        alias.file_name(),
+        f.root.file_name(),
+        "use an NTFS test volume with short names enabled"
+    );
+    let exe = Path::new(env!("CARGO_BIN_EXE_agent-daemon"));
+    for entry in [
+        alias,
+        PathBuf::from(f.root.to_string_lossy().to_uppercase()),
+    ] {
+        let seen = f.launch_at(exe, &["serve", "--open"], &entry);
+        assert_eq!(
+            seen.1,
+            serde_json::json!({"type":"already_running","instance_epoch":server.1["instance_epoch"]})
+        );
+    }
+    let other = Fixture::new();
+    let mut independent = other.run(&["serve", "--init"]);
+    assert_eq!(independent.1["type"], "ready");
+    assert_ne!(independent.1["instance_epoch"], server.1["instance_epoch"]);
+    independent.stop();
+    server.stop();
+    assert_eq!(schema(&f.root), reference);
+}
+
+#[test]
+fn altered_schema_and_incomplete_publish_do_not_self_heal() {
+    let f = Fixture::new();
+    let stage = f.root.join(".init-staging");
+    fs::create_dir(&stage).unwrap();
+    for command in ["--init", "--open"] {
+        assert_eq!(f.run(&["serve", command]).1["code"], "recovery_required");
+        assert!(stage.is_dir());
+        assert!(!f.root.join("project-tasks").exists());
+    }
+    fs::remove_dir(stage).unwrap();
+    f.run(&["serve", "--init"]).stop();
+    let file = f.root.join("project-tasks/tasks.sqlite3");
+    // Fault injection on the isolated fixture. Never touch an installed database.
+    let db = Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+    db.execute_batch("CREATE TABLE unexpected_fixture(x)")
+        .unwrap();
+    drop(db);
+    let original = fs::read(&file).unwrap();
+    let refused = f.run(&["serve", "--open"]);
+    assert_eq!(refused.1["type"], "error");
+    assert_eq!(fs::read(&file).unwrap(), original);
+}
+
+#[test]
+#[ignore = "requires manual ClientPairing through the Windows input desktop"]
+fn native_pairing_and_status_on_the_original_registration() {
+    let f = Fixture::new();
+    let mut first = f.run(&["serve", "--init"]);
+    assert_eq!(first.1["type"], "ready");
+    let grant = f.run(&["client", "pair"]).1.clone();
+    assert_eq!(grant["type"], "paired", "{}", grant["code"]);
+    first.stop();
+    let mut second = f.run(&["serve", "--open"]);
+    assert_eq!(second.1["type"], "ready");
+    let status = f.run(&["client", "status"]).1.clone();
+    assert_eq!(status["type"], "session.describe");
+    assert_eq!(status["registration_id"], grant["registration_id"]);
+    assert_eq!(status["auth_epoch"], grant["auth_epoch"]);
+    assert_eq!(
+        status["capabilities"],
+        serde_json::json!(["session.describe", "client.revoke"])
+    );
+    assert_eq!(f.run(&["client", "revoke"]).1["type"], "revoked");
+    assert_eq!(f.run(&["client", "status"]).1["code"], "pairing_required");
+    second.stop();
 }

@@ -7,6 +7,10 @@ use std::{
     io::{Read, Write},
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::{Component, Prefix},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
 use windows_sys::Win32::{Foundation::ERROR_SHARING_VIOLATION, Storage::FileSystem::*};
 
@@ -114,11 +118,12 @@ pub fn fresh(p: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone)]
 pub struct Root {
     pub path: PathBuf,
     pub id: RootKey,
     entry: PathBuf,
-    dir: File,
+    dir: Arc<File>,
 }
 impl Root {
     pub fn resolve(entry: &Path) -> Result<Self> {
@@ -159,7 +164,7 @@ impl Root {
             path,
             id,
             entry: entry.into(),
-            dir,
+            dir: Arc::new(dir),
         };
         root.verify()?;
         Ok(root)
@@ -229,9 +234,11 @@ pub struct Ledger {
     pub owner: String,
     pub workspace: String,
     pub store: Option<Store>,
-    pub pins: std::sync::Arc<Pins>,
+    pub pins: Arc<Pins>,
 }
 pub struct Pins {
+    root: Root,
+    invalid: AtomicBool,
     dir: File,
     db: File,
     path: PathBuf,
@@ -240,6 +247,20 @@ pub struct Pins {
 }
 impl Pins {
     pub fn verify(&self) -> Result<()> {
+        // A junction can be redirected while the original target is still
+        // pinned. Once drift was observed this host must not resume accepting.
+        if self.invalid.load(Ordering::Acquire) {
+            return Err(BIND);
+        }
+        self.verify_bound()
+            .inspect_err(|_| self.invalid.store(true, Ordering::Release))?;
+        if self.invalid.load(Ordering::Acquire) {
+            return Err(BIND);
+        }
+        Ok(())
+    }
+    fn verify_bound(&self) -> Result<()> {
+        self.root.verify()?;
         check_db(&self.path, DB)?;
         if key(&directory(&self.path)?)? != key(&self.dir)?
             || key(&checked(&self.path.join(DB))?)? != key(&self.db)?
@@ -278,6 +299,8 @@ impl Ledger {
         }
         let binding = agent_proto::sha256(format!("{owner}:{legacy}").as_bytes());
         let pins = Pins {
+            root: root.clone(),
+            invalid: AtomicBool::new(false),
             dir,
             db: f,
             path: p.clone(),
@@ -300,17 +323,25 @@ impl Ledger {
             owner,
             workspace,
             store: Some(store),
-            pins: std::sync::Arc::new(pins),
+            pins: Arc::new(pins),
         })
     }
 }
 
 pub(super) fn first_layout(root: &Root, host: bool) -> Result<Vec<(String, RootKey)>> {
+    layout(root, host, None)
+}
+fn layout(root: &Root, host: bool, stage: Option<RootKey>) -> Result<Vec<(String, RootKey)>> {
     let mut entries = vec![];
+    let mut staging = None;
     for row in fs::read_dir(&root.path).map_err(|_| RECOVER)? {
         let row = row.map_err(|_| RECOVER)?;
         let n = row.file_name().into_string().map_err(|_| RECOVER)?;
         if n == LOCK {
+            continue;
+        }
+        if n == STAGING {
+            staging = Some(key(&directory(&row.path())?)?);
             continue;
         }
         if !host {
@@ -331,10 +362,55 @@ pub(super) fn first_layout(root: &Root, host: bool) -> Result<Vec<(String, RootK
         };
         entries.push((n, key(&f)?))
     }
+    if staging != stage {
+        return Err(RECOVER);
+    }
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(entries)
 }
+pub(super) fn before_publish(
+    root: &Root,
+    host: bool,
+    before: &[(String, RootKey)],
+    stage_pin: &File,
+) -> Result<()> {
+    root.verify()?;
+    if layout(root, host, Some(key(stage_pin)?))? != before {
+        return Err(RECOVER);
+    }
+    // Never rename an unrecognized staging tree into the application.
+    let stage = root.path.join(STAGING);
+    for row in fs::read_dir(&stage).map_err(|_| RECOVER)? {
+        if row.map_err(|_| RECOVER)?.file_name() != LEDGER {
+            return Err(RECOVER);
+        }
+    }
+    let p = stage.join(LEDGER);
+    for row in fs::read_dir(&p).map_err(|_| RECOVER)? {
+        if !matches!(
+            row.map_err(|_| RECOVER)?.file_name().to_str(),
+            Some("owner" | "binding" | DB | "tasks.sqlite3-wal" | "tasks.sqlite3-shm")
+        ) {
+            return Err(RECOVER);
+        }
+    }
+    sidecars(&p, DB, true)
+}
 pub fn init(root: &Root, desktop_proof: Option<&str>) -> Result<Ledger> {
+    init_checked(
+        root,
+        desktop_proof,
+        #[cfg(test)]
+        super::lite::first,
+    )
+}
+pub(super) fn init_checked(
+    root: &Root,
+    desktop_proof: Option<&str>,
+    #[cfg(test)] approve: impl FnOnce(&Path) -> Result<()>,
+) -> Result<Ledger> {
+    #[cfg(not(test))]
+    let approve = super::lite::first;
     if exists(&root.path.join(STAGING))? {
         return Err(RECOVER);
     }
@@ -347,7 +423,7 @@ pub fn init(root: &Root, desktop_proof: Option<&str>) -> Result<Ledger> {
         if legacy_id(&root.dir)? != proof {
             return Err(DENIED);
         }
-        super::lite::first(&root.path)?;
+        approve(&root.path)?;
         if before != first_layout(root, true)? {
             return Err(RECOVER);
         }
@@ -371,16 +447,19 @@ pub fn init(root: &Root, desktop_proof: Option<&str>) -> Result<Ledger> {
     sidecars(&p, DB, true)?;
     let db = checked(&p.join(DB))?;
     let old = legacy_id(&db)?;
-    let ids = (key(&d)?, key(&db)?, old.clone());
-    fresh(
-        &p.join("binding"),
-        agent_proto::sha256(format!("{owner}:{old}").as_bytes()).as_bytes(),
-    )?;
-    root.verify()?;
-    if key(&directory(&stage)?)? != key(&stage_pin)? || key(&directory(&p)?)? != ids.0 {
+    let binding = agent_proto::sha256(format!("{owner}:{old}").as_bytes());
+    let ids = (key(&d)?, key(&db)?, old);
+    fresh(&p.join("binding"), binding.as_bytes())?;
+    drop(db);
+    before_publish(root, desktop_proof.is_some(), &before, &stage_pin)?;
+    if key(&directory(&p)?)? != ids.0
+        || key(&checked(&p.join(DB))?)? != ids.1
+        || read(&p.join("owner"), 32)? != owner.as_bytes()
+        || read(&p.join("binding"), 64)? != binding.as_bytes()
+    {
         return Err(RECOVER);
     }
-    drop((db, d));
+    drop(d);
     secure::publish(&p, &root.path.join(LEDGER), false).map_err(|_| RECOVER)?;
     let ledger = Ledger::existing(root, Some(ids)).map_err(|_| RECOVER)?;
     if ledger.owner != owner {

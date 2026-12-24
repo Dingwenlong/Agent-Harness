@@ -2,7 +2,7 @@
 
 [版本入口](README.md) · [架构](architecture-v0.2.1.md) · [Runtime 契约](runtime-contract.md) · [技术评审](r1-tech-review.md) · [逐项验收](acceptance.md) · [回归矩阵](../regression/v0.2.1.md)
 
-**R1.0 已通过独立复核签核（`bf1226a`）。R1.1 已启动，范围限独立启动与唯一写入。** R1.0–R1.5 表示实施顺序，R1-01–04 表示已有验收场景。下表沿用原 14 项编号。本次独立复核另加「复核」前缀，不覆盖同号原项，不新增回归编号。用[产品纲要](../PRODUCT.md)判断是否值得做，用[领域模型](../DOMAIN.md)核对同一份工作，用[使用体验](../EXPERIENCE.md)检查用户能否继续，用[架构](../ARCHITECTURE.md)限制执行权，用[能力与证据](../CAPABILITY-MATRIX.md)决定能否宣告交付。
+**R1.0 已通过独立复核签核（`bf1226a`）。R1.1 的启动与配对已完成隔离验证。R1 各阶段在 R1.5 后统一独立复核。** R1.0–R1.5 表示实施顺序，R1-01–04 表示已有验收场景。下表沿用原 14 项编号。本次独立复核另加「复核」前缀，不覆盖同号原项，不新增回归编号。用[产品纲要](../PRODUCT.md)判断是否值得做，用[领域模型](../DOMAIN.md)核对同一份工作，用[使用体验](../EXPERIENCE.md)检查用户能否继续，用[架构](../ARCHITECTURE.md)限制执行权，用[能力与证据](../CAPABILITY-MATRIX.md)决定能否宣告交付。
 
 **贯穿样例。** 从[四行输入](../../README.md#在本机整理清单)开始，不配置账号、模型、目录或画布。独立端提交一次，在断线点恢复同一任务，得到按首次出现顺序保留的三项 Markdown 清单。用具备完整能力的桌面查看输入和证据，在两个独立样本中分别收下、拒收，再重启核对。每个样本始终一条已提交轮次、一个根、一次有效执行、一次本人决定，外发和模型调用均为零。中断样本单独核对未执行或未知状态，不能用正常样本代替。
 
@@ -56,8 +56,18 @@
 - **启动与关闭。** Windows x64 的 `agent-daemon runtime serve --init --profile-stdin` 初始化已存在的私有空目录，`--open` 只打开既有 CTSK 8。标准输入首行写 UTF-8 绝对路径，收到 `ready` 后保持管道打开。发送 `shutdown` 一行或关闭输入可正常退出。`runtime connect --profile-stdin` 仅探测，不配对、不建库。
 - **工作区配对。** `runtime client pair --profile-stdin` 申请原生确认。同一位置可换为 `status`、`restore` 或 `revoke`。只有当前二进制同摘要的本机端进入握手，登记有效期 24 小时。崩溃后原密钥、原登记、原期限经确认才恢复。撤销后重新配对发新号。新协议只开放登记状态和撤销，清单、执行与桌面接管均未开放。
 - **隔离复验。** `cargo test --locked -p agent-daemon --features runtime-isolation --test runtime` 在独立进程使用测试专用配置根。`cargo test --locked -p agent-daemon --bin agent-daemon runtime::` 覆盖权限、限额、原生滚动控件和配对。仅单测注入确认决定，进程集成测试不代批。连接上限 16、未配对上限 4，各留 1 个名额给撤销。新协议单次交互只接收一个请求，帧上限 4 KiB。
-- **本轮证据。** Windows x64 上 [12 项 Runtime 单测](../../core/agent-daemon/src/runtime/)（含协议与原生控件用例）及 [2 项无 Electron 进程测试](../../core/agent-daemon/tests/runtime.rs)通过。独立核对 Node bigint 绑定与 Rust 一致，目录和 Junction 别名取得同一代次，不同摘要构建被拒绝且后续正常探测成功。默认构建拒绝测试参数，未创建根锁或资料库。
-- **仍需本人复核。** 成包桌面新目录首启、实际鼠标和键盘确认、锁屏与会话切换，以及原 p21 成包回接分别取证。保留旧资料，既有无绑定目录不能据缺少任务库自动初始化。应用偏好库的退出标记与撤销按 R1.5 实施。此处不签核 R1.1，不变更 R1-01–04 整体验收状态。
+- **取证起点。** 保留已推送的 `65b6b3e`。以下记录为该提交之上的 R1.1 收口。Windows x64、Rust 1.88、NTFS、协议 v1。进程测试的 `TEMP` 和 `TMP` 仅对测试子进程指向本人独占的随机目录。系统临时目录继承了其他主体写权限，直接使用时返回 `access_denied`。未更改系统 ACL。串行运行 Rust 测试，避免本机并发启动子进程偶发拒绝访问。
+
+| 命令或入口 | 实测结果 |
+| --- | --- |
+| `cargo test --locked -p agent-daemon --bin agent-daemon runtime:: -- --test-threads=1` | 21 项自动通过。Junction 换目标后持续拒绝，原根锁未释放。占用伴随文件、未知首启内容、撤销失败、登记库丢失均未补库。已占用发现端点拒绝启动。旧协议和未配对请求只返回固定错误。15 个普通连接占满时仍可撤销。4 名读线程及 64 个排队请求满后下一请求报忙，排空后可读。另核对 32 MiB 总预算、4 MiB 预留和 8 项确认队列 |
+| `cargo test --locked -p agent-daemon --features runtime-isolation --test runtime -- --test-threads=1` | 5 项自动通过。两个初始化者中一个就绪、一个忙。两个打开者只出现一个写入方。8.3 短名、大小写和相同映像的其他位置同代次，另一资料独立。半初始化、异常模式和版本冲突不修复。开关前后 CTSK 8 均为上述 385 项和同一摘要 |
+| `cargo test --locked -p agent-storage shutdown_drains_all_workers_even_after_a_stale_dispatch` 与 `cargo test --locked -p agent-daemon --test desktop -- --test-threads=1` | 1 项排空及 5 项桌面进程用例通过。首个线程返回过期也等待其他线程。千条压测另按性能场景运行 |
+| 在 `apps/desktop` 用隔离构建执行 `node test/runtimeProfile.mjs ../../target/debug/agent-daemon.exe`、`node test/daemon.mjs`、`node node_modules/typescript/bin/tsc --noEmit` | 均通过。首启只接受本次独占新建的目录证明。非受信宿主不能初始化。Rust 和 Node bigint 双向验证绑定，桌面重新打开同一默认项目，模式摘要一致 |
+
+**确认取证分开记录。** 上述两组 Rust 测试各有一个交互用例，另行以 `--ignored --exact` 执行。`runtime::desktop_init_tests::first_profile_confirm_in_native_window` 在临时宿主目录用真实窗口初始化后重开同一项目。`native_pairing_and_status_on_the_original_registration` 在独立进程经真实窗口配对，正常重启后同号查状态，撤销后拒绝。两次均通过。随后按自动化要求补测[隔离原生窗口](../../core/agent-daemon/src/runtime/lite/automated.rs)，首启、配对、冻结恢复和换号均可由单测自动驱动。仅 `#[cfg(test)]` 的私有桌面允许向该线程自己的控件发送输入。未滚底、单独释放、焦点改变、旧版说明及错窗回包均拒绝。正式构建及 `runtime-isolation` 的进程产物均不含该驱动。
+
+本阶段核对的是桌面首启守卫、真实 Win32 窗口和独立进程。成包 Electron 及原 p21 同根回接留在 R1.4，锁屏、会话切换与三语披露留在 R1.5。当前主机有 Node，不能作为干净 Windows 的验收结论。
 
 ### 独立复核跟踪
 

@@ -319,6 +319,10 @@ pub(crate) fn resident(entry: &Path, first: bool) -> Result<()> {
         }
     }
     tasks.control.disconnect();
+    // Drain the private workers under the root lock before marking clean.
+    host.close_admission();
+    drop(private);
+    drop(tasks);
     host.stop()?;
     result
 }
@@ -516,8 +520,10 @@ fn connection(
     drop(send);
     drop(studio_tx);
     output.close();
-    library.join().map_err(|_| CLOSED)?;
-    ordinary.join().map_err(|_| CLOSED)?;
+    let library_result = library.join();
+    let ordinary_result = ordinary.join();
+    library_result.map_err(|_| CLOSED)?;
+    ordinary_result.map_err(|_| CLOSED)?;
     result
 }
 #[cfg(test)]
