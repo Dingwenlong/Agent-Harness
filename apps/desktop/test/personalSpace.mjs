@@ -1,4 +1,5 @@
 // Isolated desktop + real tasks daemon. Only the native confirmation response is stubbed.
+import {fixtureExecutable} from "./runtimeFixture.mjs"
 import assert from "node:assert/strict"
 import {mkdtemp,rm} from "node:fs/promises"
 import {createRequire} from "node:module"
@@ -9,7 +10,7 @@ import {_electron} from "playwright-core"
 const root=resolve(tmpdir())
 const temp=await mkdtemp(join(root,"centaurus-personal-space-"))
 const profile=join(temp,"profile")
-const packed=process.argv[2]
+const packed=await fixtureExecutable(temp,profile)
 const snapshots=process.env.CENTAURUS_SNAPSHOTS
 let app
 try{

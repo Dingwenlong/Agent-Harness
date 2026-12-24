@@ -162,6 +162,13 @@ fn interrupted_queue_requires_owner_confirmation_and_only_one_takeover_wins() {
     let file = r.artifact_get(&space, id, 1, hash).unwrap();
     assert_eq!(sha256(file["output"].as_str().unwrap().as_bytes()), hash);
     assert!(file["evidence"].is_string());
+    let desktop = db.detail(&space, id).unwrap();
+    assert_eq!(desktop["runtimeRun"], row["run_ref"]);
+    assert_eq!(desktop["session"], row["session_id"]);
+    assert_eq!(desktop["revision"], row["task_revision"]);
+    assert_eq!(desktop["artifacts"][0]["version"], file["version"]);
+    assert_eq!(desktop["artifacts"][0]["hash"], file["hash"]);
+    assert_eq!(desktop["runs"][0]["evidence"], file["evidence"]);
     assert_eq!(
         r.operation_get(&space, "task.takeover", TAKE, &input.request_digest)
             .unwrap(),
@@ -394,6 +401,7 @@ fn loss_after_claim_can_settle_once_but_an_unsettled_unit_cannot_be_replayed() {
             }
         );
         assert!(a.check().is_err());
+        assert_eq!(db.checklist_transfer_ready().unwrap(), !interrupted);
         db.bind_authority(b.clone());
         let view = r.task_get(&space, id, Some(TAKE)).unwrap();
         assert_eq!(

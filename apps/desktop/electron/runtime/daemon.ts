@@ -5,6 +5,8 @@ import {join} from "node:path"
 import {readFrames,subscriptions,type Subscription} from "./daemonFrames"
 import {createConnection,type Socket} from "node:net"
 import {executionAuthority} from "./executionAuthority"
+import {desktopChannel,exact,hex,type RuntimeChannel} from "./desktopChannel"
+import type {RuntimeMode} from "../../shared/runtime"
 
 type Lane="tasks"|"studio"
 type Request={lane:Lane;generation:number;op?:string;subscription?:Subscription;resolve:(value:any)=>void;reject:(error:Error)=>void}
@@ -15,7 +17,7 @@ const unavailable=()=>Error("本机服务已断开，请重新打开应用并核
 // A packaged Windows launch either owns the original stdio pair or receives
 // a one-shot local pipe introduction from its own verified native child.
 // No renderer can choose a pipe, lease, envelope id or profile.
-export function startDaemon(firstProfile?:string){
+export function startDaemon(firstProfile?:string,requireOwned=false){
   const binary=process.platform==="win32"?"agent-daemon.exe":"agent-daemon"
   const file=app.isPackaged?join(process.resourcesPath,binary):join(app.getAppPath(),"../../target/release",binary)
   const resident=process.platform==="win32"&&app.isPackaged
@@ -26,11 +28,11 @@ export function startDaemon(firstProfile?:string){
   if(resident&&firstProfile)child.stdin.write(firstProfile+"\n")
   if(resident)child.unref()
   let pipe:Socket|undefined,ready=!resident
-  let negotiated!:(attached:boolean)=>void
-  const reattached=new Promise<boolean>(resolve=>{negotiated=resolve})
-  if(!resident)negotiated(false)
-  const initial:string[]=[]
-  let bytes=0
+  let independent:RuntimeChannel|undefined
+  let negotiated!:(result:RuntimeMode)=>void
+  const mode=new Promise<RuntimeMode>(resolve=>{negotiated=resolve})
+  const reattached=mode.then(result=>result==="reattached")
+  if(!resident)negotiated("owned")
   const timeout=resident?setTimeout(shutdown,firstProfile?135_000:25_000):undefined
   const events=subscriptions()
   const requests=new Map<string,Request>()
@@ -45,9 +47,9 @@ export function startDaemon(firstProfile?:string){
     stopped=true
     runs.disconnect()
     disconnected()
-    negotiated(false)
+    negotiated("unavailable")
     clearTimeout(timeout)
-    initial.length=0
+    independent?.close()
     const listener=personal
     personal=undefined
     listener?.close()
@@ -62,24 +64,18 @@ export function startDaemon(firstProfile?:string){
     if(stopped||ready)return shutdown()
     clearTimeout(timeout)
     ready=true
-    negotiated(!!pipe)
-    const output=pipe??child.stdin
-    for(const frame of initial)output.write(frame)
-    initial.length=0
-    bytes=0
+    negotiated(pipe?"reattached":"owned")
   }
   function write(lane:Lane|"personal",id:string,payload:unknown,limit:number){
     const output=pipe??child.stdin
-    if(stopped||(ready&&!output.writable))throw unavailable()
+    if(stopped||!ready||!output.writable)throw unavailable()
     const body=JSON.stringify(payload)
     if(!body||Buffer.byteLength(body)+1>limit)throw Error("资料或请求过大。")
-    if(output.writableLength+bytes>32*MiB)throw Error("本机服务正忙，请稍后核对。")
+    if(output.writableLength>32*MiB)throw Error("本机服务正忙，请稍后核对。")
     const frame='{"lane":"'+lane+'","id":"'+id+'","payload":'+body+'}\n'
-    if(ready)output.write(frame)
-    else{initial.push(frame);bytes+=Buffer.byteLength(frame)}
+    output.write(frame)
   }
-  // Serialize only brand new requests during bootstrap. A disconnect never
-  // triggers a transport retry or transfers a previous document's queue.
+  // No queue before negotiation and no retries across transport changes.
   function route(line:string){
     if(stopped)return
     try{
@@ -114,19 +110,26 @@ export function startDaemon(firstProfile?:string){
       requests.delete(id)
     }catch{shutdown()}
   }
-  function childEnded(){if(!pipe)shutdown()}
+  function childEnded(){if(!pipe&&!independent)shutdown()}
   child.on("error",childEnded)
   child.on("close",childEnded)
   child.stdin.on("error",childEnded)
   child.stdout.on("error",childEnded)
   child.stdout.on("end",childEnded)
   readFrames(child.stdout,line=>{
-    if(stopped||pipe)return
+    if(stopped||pipe||independent)return
     if(ready)return route(line)
     try{
-      const {resident:own,connect,proof}=JSON.parse(line)
-      if(own===true)return release()
-      if(![connect,proof].every(v=>typeof v==="string"&&/^[0-9a-f]{64}$/.test(v)))return shutdown()
+      const offer=JSON.parse(line)
+      if(exact(offer,["resident"])&&offer.resident===true)return release()
+      if(requireOwned||firstProfile)return shutdown()
+      if(offer?.runtime_attached===true){
+        clearTimeout(timeout)
+        independent=desktopChannel(offer,()=>negotiated("runtime_attached"),shutdown)
+        return
+      }
+      const {connect,proof}=offer
+      if(!exact(offer,["connect","proof"])||!hex(connect,64)||!hex(proof,64))return shutdown()
       pipe=createConnection("\\\\.\\pipe\\centaurus-desktop-"+connect)
       pipe.on("error",shutdown)
       pipe.on("close",shutdown)
@@ -146,7 +149,7 @@ export function startDaemon(firstProfile?:string){
       const commandHead=command as {op?:string;subscription?:string}
       if(lane==="tasks"&&commandHead?.op==="console.unsubscribe"&&commandHead.subscription)events.remove(commandHead.subscription)
       const urgent=lane==="tasks"&&["run.release","run.release_all","run.renew","dispatch.receipt","dispatch.cancel"].includes(commandHead?.op??"")
-      if(stopped||requests.size>=(urgent?256:240))return Promise.reject(unavailable())
+      if(stopped||!ready||requests.size>=(urgent?256:240))return Promise.reject(unavailable())
       if(!urgent&&runs.wait())return Promise.reject(Error("ERR_SCOPE_INVALID"))
       const id=randomUUID()
       return new Promise<T>((resolve,reject)=>{
@@ -156,7 +159,7 @@ export function startDaemon(firstProfile?:string){
     }
   }
   function lease(binary:string,receive:Listener["receive"],close:Listener["close"]){
-    if(personal||stopped||runs.wait()||binary!==file)throw unavailable()
+    if(personal||stopped||!ready||runs.wait()||binary!==file)throw unavailable()
     const id=randomUUID()
     write("personal",id,{lease:"open"},MiB)
     personal={id,receive,close,generation:runs.generation()}
@@ -179,6 +182,6 @@ export function startDaemon(firstProfile?:string){
     personal?.close()
     return result
   }
-  return {tasks,studio:bind("studio"),lease,reattached,closed,releaseRuns}
+  return {tasks,studio:bind("studio"),lease,mode,reattached,closed,releaseRuns,independent:()=>independent,shutdown}
 }
 export type DesktopDaemon=ReturnType<typeof startDaemon>

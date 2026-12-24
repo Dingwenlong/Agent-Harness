@@ -1,6 +1,8 @@
 //! End-to-end test through the native, paired pipe caller. The only UI driver
 //! runs on the test host's isolated Win32 desktop, never in the caller.
 use super::*;
+#[path = "p21_tests.rs"]
+mod p21_tests;
 use crate::runtime::tests::Temp;
 use std::process::{Command, Stdio};
 

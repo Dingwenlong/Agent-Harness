@@ -1,47 +1,9 @@
 // Exercise the actual transport with memory pipes. No credential store,
 // machine profile, operating system window, or subprocess is needed.
 import assert from "node:assert/strict"
-import {build} from "esbuild"
+import {bundle} from "./daemonFixture.mjs"
 
-const fixture=String.raw`
-import {EventEmitter} from "node:events"
-import {Duplex,PassThrough} from "node:stream"
-export const app=Object.assign(new EventEmitter(),{
-  getPath:()=>"isolated-profile",getAppPath:()=>"app",isPackaged:!!globalThis.transportTest.packaged,
-})
-globalThis.transportTest.app=app
-export function createConnection(path){
-  const state=globalThis.transportTest
-  state.pipe=Object.assign(new Duplex({read(){},write(data,encoding,callback){
-    state.frames.push(JSON.parse(data.toString()));callback()
-  }}),{path,unref(){}})
-  return state.pipe
-}
-export function spawn(...args){
-  const {calls,frames}=globalThis.transportTest
-  calls.push(args)
-  const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),unref(){}})
-  child.stdin.on("data",data=>{
-    if (/^[0-9]+-[0-9]+\n$/.test(data.toString())) globalThis.transportTest.proof=data.toString()
-    else frames.push(JSON.parse(data.toString()))
-  })
-  globalThis.transportTest.child=child
-  return child
-}
-`
 globalThis.transportTest={calls:[],frames:[]}
-async function bundle(packaged){
-const {outputFiles}=await build({
-  entryPoints:["electron/runtime/daemon.ts"],platform:"node",bundle:true,format:"esm",write:false,
-  define:packaged?{"process.platform":'"win32"',"process.resourcesPath":'"resources"'}:{},
-  plugins:[{name:"memory-pipes",setup(builder){
-    builder.onResolve({filter:/^(electron|node:child_process|node:net)$/},args=>({path:args.path,namespace:"fixture"}))
-    builder.onLoad({filter:/.*/,namespace:"fixture"},()=>({contents:fixture,loader:"js",resolveDir:process.cwd()}))
-  }}],
-})
-
-return import("data:text/javascript;base64,"+Buffer.from(outputFiles[0].contents).toString("base64"))
-}
 const {startDaemon}=await bundle(false)
 const service=startDaemon()
 const {calls,child,frames}=globalThis.transportTest
@@ -139,11 +101,13 @@ for(const scenario of ["first","fresh","reattach","forged"]){
   assert.equal(state.calls.at(-1)[2].detached,true)
   assert.deepEqual(state.calls.at(-1)[1],["desktop-resident","isolated-profile",...(first?["--first-profile"]:[])])
   assert.equal(state.proof,first?"4294967295-9099999999999999\n":undefined)
-  const reply=daemon.tasks({op:"profile.prepare"})
+  await assert.rejects(daemon.tasks({op:"profile.prepare"}))
   assert.equal(state.frames.length,0)
   if(first||scenario==="fresh"){
     child.stdout.write(line({resident:true}))
     await flush()
+    assert.equal(await daemon.mode,"owned")
+    const reply=daemon.tasks({op:"profile.prepare"})
     assert.equal(state.frames.length,1)
     child.stdout.write(line({...state.frames[0],payload:{ok:"ready"}}))
     assert.equal(await reply,"ready")
@@ -157,12 +121,14 @@ for(const scenario of ["first","fresh","reattach","forged"]){
   assert(state.pipe.path.endsWith("centaurus-desktop-"+offer.connect))
   if(scenario==="forged"){
     state.pipe.push(line({proof:"b".repeat(64)}))
-    await assert.rejects(reply)
+    assert.equal(await daemon.mode,"unavailable")
     assert.equal(state.frames.length,0)
     continue
   }
   state.pipe.push(line({proof:offer.proof}))
   await flush()
+  assert.equal(await daemon.mode,"reattached")
+  const reply=daemon.tasks({op:"profile.prepare"})
   assert.equal(state.frames.length,1)
   state.pipe.push(line({...state.frames[0],payload:{ok:"attached"}}))
   assert.equal(await reply,"attached")

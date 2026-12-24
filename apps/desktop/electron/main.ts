@@ -3,6 +3,7 @@ import { release } from "node:os"
 import { basename, extname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { startDaemon } from "./runtime/daemon"
+import { desktopWindow } from "./runtime/desktopWindow"
 import { lstat, writeFile } from "node:fs/promises"
 import { desktopProfile } from "./runtime/profile"
 import { captionHeight, type Command, type Snapshot, type WorkAppearance } from "../shared/desktop"
@@ -104,14 +105,17 @@ async function open() {
   // Opening the application or completing a project task must not initialize Studio.
   const daemon=startDaemon(firstProfile)
   firstProfile=undefined
+  let active=daemon
   const send = async <T>(cmd:unknown):Promise<T> => {
     checkStudio(cmd)
-    if(await daemon.reattached)await projects.ensureLedger()
-    return daemon.studio<T>(cmd)
+    if(await active.reattached)await projects.ensureLedger()
+    return active.studio<T>(cmd)
   }
+  let workspaceReady=false
   const handle = (channel: string, fn: (input: any) => Promise<unknown>) => {
     ipcMain.handle(channel, (event, value) => {
       if (
+        (!workspaceReady&&channel!=="runtime"&&channel!=="shell-caption-theme") ||
         event.sender !== win.webContents ||
         event.senderFrame !== win.webContents.mainFrame ||
         event.senderFrame.url !== pathToFileURL(page).href
@@ -160,8 +164,13 @@ async function open() {
       syncWorkAppearance(appearance)
     })
   }
-  const projects=registerProjectTasks(win, handle, daemon.tasks, send, daemon.closed,importSelection,
-    {releaseRuns:daemon.releaseRuns,storage:safeStorage})
+  win.once("ready-to-show", () => win.show())
+  const host=await desktopWindow(win,daemon,handle,()=>win.loadFile(page))
+  if(!host)return
+  active=host.daemon
+  const projects=registerProjectTasks(win, handle, active.tasks, send, active.closed,importSelection,
+    {releaseRuns:active.releaseRuns,storage:safeStorage})
+  if(active!==daemon||await active.reattached)await projects.ensureLedger()
   if(app.isPackaged && process.platform==="win32"){
     // Only the already-confirmed project loop can outlive this process. The
     // ordinary document lease is revoked on both exits, including background.
@@ -209,7 +218,7 @@ async function open() {
     win.once("closed",clearTray)
   }
   registerLibrary(win, handle, send, projects.list)
-  syncWorkAppearance=registerPersonal(win, handle, send, ()=>appearance, projects, daemon).syncAppearance
+  syncWorkAppearance=registerPersonal(win, handle, send, ()=>appearance, projects, active).syncAppearance
   const workFocused=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()&&!win.contentView.children.length
   handle("tool-loop-start",retiredStart)
   handle("tool-loop-status",retiredStart)
@@ -395,8 +404,8 @@ async function open() {
     }
     return true
   })
-  win.once("ready-to-show", () => win.show())
-  await win.loadFile(page)
+  workspaceReady=true
+  await host.ready()
 }
 if (!app.requestSingleInstanceLock()) app.quit()
 else {

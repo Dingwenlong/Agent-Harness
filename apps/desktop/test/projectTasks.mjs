@@ -1,4 +1,5 @@
 // Real Electron, Rust and SQLite. Only native confirmations and the file picker are simulated.
+import {fixtureExecutable} from "./runtimeFixture.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
@@ -20,7 +21,7 @@ const goal = "核对资料；发送邀请；核对资料"
 const change = "对比两份价格快照"
 const checklist = "# 待办清单\n\n- [ ] 核对资料\n- [ ] 发送邀请\n"
 const patch = "--- a/price.ts\n+++ b/price.ts\n@@ -1,1 +1,1 @@\n-" + before + "+" + after
-const packaged = process.argv[2]
+const packaged = await fixtureExecutable(scratch,profile)
 const hash = text => createHash("sha256").update(text).digest("hex")
 
 async function noStudio() {

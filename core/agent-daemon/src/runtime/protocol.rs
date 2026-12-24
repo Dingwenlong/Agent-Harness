@@ -1,3 +1,5 @@
+#[path = "attach.rs"]
+pub(crate) mod attach;
 mod checklist;
 #[cfg(test)]
 mod flow_tests;
@@ -37,6 +39,7 @@ fn compatible(h: &Hello) -> bool {
 #[serde(deny_unknown_fields)]
 struct Request {
     op: String,
+    desktop: Option<attach::Desktop>,
     public_key: Option<String>,
     signature: Option<String>,
     restore: Option<bool>,
@@ -114,6 +117,16 @@ impl State {
         let req: Request = recv(f, SHORT, live)?;
         if ticket.control() != (req.op == "client.revoke") {
             return Err(INVALID);
+        }
+        if let Some(desktop) = req.desktop {
+            if req.op != "desktop.attach"
+                || req.public_key.is_some()
+                || req.signature.is_some()
+                || req.restore.is_some()
+            {
+                return Err(INVALID);
+            }
+            return self.attach_desktop(f, peer, ticket, desktop, &nonce);
         }
         if req.op == "probe" {
             return Ok(());
@@ -417,6 +430,9 @@ impl Host {
     }
     pub fn epoch(&self) -> &str {
         &self.shared.epoch
+    }
+    pub(super) fn open(&self) -> bool {
+        self.shared.open()
     }
     pub fn close_admission(&self) {
         self.shared.stop.store(true, Ordering::Release);

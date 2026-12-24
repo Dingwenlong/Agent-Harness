@@ -15,6 +15,7 @@ import type {OutcomeBinding,OutcomeDetail,ReuseInput} from "../../shared/outcome
 import type {PersonalMemory,Routing} from "../../shared/projectTasks"
 import {dispatchController,type NativeGate} from "../tasks/dispatch"
 import {consoleReader,supportsConsole} from "../tasks/agentConsole"
+import {runtimeReviewSeal} from "../tasks/runtimeReview"
 import {quoteBlock,type AttachmentRequest,type Execution,type ExecutionTarget,type ImportedFiles,type Excerpt} from "../../shared/conversation"
 import {pendingJournal,type PendingJournal,type DPAPI,type Client} from "../security/pendingOperation"
 import {privateMarks} from "../security/privateMarks"
@@ -335,6 +336,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     requireValid(valid(ref?.id)&&valid(ref.space))
     const task=await send<TaskDetail>({op:"task.detail",space:ref.space,id:ref.id})
     verifyTask(task,ref)
+    if(task.runtimeRun&&task.outcome==="pending"&&!task.invalidated&&!task.withdrawn)
+      task.reviewSeal=runtimeReviewSeal(task)
     return task
   }
   bind("list",false,async input=>{requireValid(input===undefined);return list()})
@@ -1049,8 +1052,11 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   })
   bind("detail",false,async ref=>{requireValid(exact(ref,["space","id"]));return detail(ref)})
   bind("review",true,async(ref:ReviewIntent,v)=>{
-    requireValid(exact(ref,["space","id","hash","revision","decision"])&&["accept","reject"].includes(ref.decision))
+    const fields=["space","id","hash","revision","decision"]
+    requireValid((exact(ref,fields)||exact(ref,[...fields,"reviewSeal"])&&typeof ref.reviewSeal==="string")&&
+      ["accept","reject"].includes(ref.decision))
     const current=await detail(ref)
+    requireValid(current.reviewSeal===ref.reviewSeal&&(!current.runtimeRun||!!current.reviewSeal),"ERR_APPROVAL_STALE")
     requireValid(current.state==="completed"&&!current.paused&&current.revision===ref.revision&&current.hash===ref.hash&&current.outcome==="pending","ERR_APPROVAL_STALE")
     // Every page contains the complete authorized project directory. A
     // decision on one task must not queue reads of every page of history.
@@ -1062,9 +1068,15 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     const count=current.artifacts?.length||1
     const effect=accept?"确认后，这次交付的全部成果将一并通过验收。":"确认后，这次交付的全部成果都将标记为未采用，历史记录保留。"
     if(!await confirm(v,"任务验收",action+" · "+project.name,
-      [effect+"共 "+count+" 项。","任务目标　"+current.goal,"验收条件　"+current.criterion,"执行证据　"+current.evidence,...(current.artifacts?.length?
+      [effect+"共 "+count+" 项。",...(current.runtimeRun?["原会话　"+current.session.slice(0,8)+" · 执行 #"+current.attempt+
+        "\n执行标识　"+current.runtimeRun+"\n证据摘要　"+current.artifacts![0].proof]:[]),
+        "任务目标　"+current.goal,"验收条件　"+current.criterion,"执行证据　"+current.evidence,...(current.artifacts?.length?
         current.artifacts.map(a=>(a.filename||"消息")+" · v"+a.version+"\nSHA-256  "+a.hash):
         [current.filename+"\nSHA-256  "+current.hash])].join("\n\n"),action))return null
+    if(current.runtimeRun){
+      const latest=await detail(ref)
+      requireValid(live(v)&&latest.reviewSeal===current.reviewSeal,"ERR_APPROVAL_STALE")
+    }
     return send({op:"task.review",space:ref.space,id:ref.id,revision:ref.revision,hash:ref.hash,accept})
   })
   bind("export",true,async(ref,v)=>{

@@ -19,11 +19,13 @@ mod tests;
 mod write;
 pub(super) struct Work {
     service: Service,
-    readers: Readers,
-    owner: String,
+    pub(super) readers: Readers,
+    pub(super) owner: String,
     pending: Mutex<HashMap<String, String>>,
     #[cfg(test)]
     pub(super) lose_reply: AtomicBool,
+    #[cfg(test)]
+    pub(super) accepted: Mutex<Vec<(String, String, String, String)>>,
 }
 impl Work {
     pub(super) fn new(ledger: &Ledger, service: Service) -> Result<Self> {
@@ -34,6 +36,8 @@ impl Work {
             pending: Default::default(),
             #[cfg(test)]
             lose_reply: AtomicBool::new(false),
+            #[cfg(test)]
+            accepted: Default::default(),
         })
     }
     fn write<T>(
@@ -51,6 +55,16 @@ impl Work {
         let mut service = self.service.lock().map_err(|_| DENIED)?;
         if let Ok(db) = service.checklist() {
             db.checklist_drain()?;
+        }
+        Ok(())
+    }
+    pub(super) fn transfer_ready(&self) -> Result<()> {
+        if !self.pending.lock().map_err(|_| DENIED)?.is_empty() {
+            return Err(BUSY);
+        }
+        let mut service = self.service.lock().map_err(|_| DENIED)?;
+        if !service.checklist()?.checklist_transfer_ready()? {
+            return Err(BUSY);
         }
         Ok(())
     }

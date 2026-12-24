@@ -2,7 +2,9 @@
 //! only introduces its verified Electron PID over a local control pipe, then
 //! exits. The two live endpoints use a fresh, single-use duplex pipe. No name,
 //! proof, credentials or secret are written to a file or process arguments.
-use super::{exclusive, Result, CLOSED};
+#[cfg(test)]
+use super::exclusive;
+use super::{Result, CLOSED};
 use crate::personal::channel::{image, Peer};
 use std::{
     fs::{File, OpenOptions},
@@ -263,13 +265,65 @@ impl Write for Link {
 
 // The helper never opens the workspace. In the race where work has already
 // finished and the old daemon has gone, start normally under a new lock.
-pub(super) fn bootstrap(root: &Path, desktop: Peer) -> Result<Option<File>> {
-    introduce(root, desktop.pid(), io::stdout())
+pub(super) fn bootstrap(root: &crate::runtime::Root, desktop: Peer) -> Result<Option<File>> {
+    use crate::runtime::{attach, BUSY};
+    let name = broker(&root.path)?;
+    let end = Instant::now() + LIMIT;
+    let mut previous: Option<attach::Probe> = None;
+    let mut retry = 80;
+    loop {
+        if Instant::now() >= end {
+            return Err(BUSY);
+        }
+        root.verify()?;
+        if previous.as_ref().is_none_or(|p| !p.alive()) {
+            previous = None;
+            match root.lock() {
+                Ok(lock) => return Ok(Some(lock)),
+                Err(BUSY) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        match attach::probe(root, end) {
+            Ok(mut probe) => {
+                if previous
+                    .as_ref()
+                    .is_some_and(|p| p.alive() && !probe.same(p))
+                {
+                    return Err(CLOSED);
+                }
+                match connect(&name) {
+                    Ok(file) => {
+                        probe.check_broker(&file)?;
+                        probe.finish()?;
+                        return transfer(file, desktop.pid(), io::stdout());
+                    }
+                    Err(e) if e.raw_os_error() == Some(2) => {
+                        match probe.request(desktop.pid(), end)? {
+                            Some(offer) => {
+                                writeln!(io::stdout(), "{offer}").map_err(|_| CLOSED)?;
+                                return Ok(None);
+                            }
+                            None => {}
+                        }
+                    }
+                    Err(e) if e.raw_os_error() == Some(231) => probe.finish()?,
+                    Err(_) => return Err(CLOSED),
+                }
+                previous = Some(probe)
+            }
+            Err("not_running" | BUSY | "busy") => {}
+            Err(e) => return Err(e),
+        }
+        sleep(Duration::from_millis(retry).min(end.saturating_duration_since(Instant::now())));
+        retry = (retry * 2).min(500);
+    }
 }
-fn introduce(root: &Path, pid: u32, mut output: impl Write) -> Result<Option<File>> {
+#[cfg(test)]
+fn introduce(root: &Path, pid: u32, output: impl Write) -> Result<Option<File>> {
     let name = broker(root)?;
     let end = Instant::now() + LIMIT;
-    let mut file = loop {
+    let file = loop {
         if let Ok(file) = connect(&name) {
             break file;
         }
@@ -281,6 +335,9 @@ fn introduce(root: &Path, pid: u32, mut output: impl Write) -> Result<Option<Fil
         }
         sleep(Duration::from_millis(80));
     };
+    transfer(file, pid, output)
+}
+fn transfer(mut file: File, pid: u32, mut output: impl Write) -> Result<Option<File>> {
     check_daemon(&file, false)?;
     file.write_all(&pid.to_le_bytes()).map_err(|_| CLOSED)?;
     let guard = receive::<128>(&mut file)?;

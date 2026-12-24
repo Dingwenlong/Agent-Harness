@@ -83,7 +83,31 @@ function captureChat(event:MouseEvent|KeyboardEvent){
 }
 window.addEventListener("click",captureChat,true)
 window.addEventListener("keydown",captureChat,true)
+// Drain the independent host only from the visible, focused handoff button.
+// No renderer can pass a free-form desktop action or a profile through here.
+let transfer:string|undefined
+window.addEventListener("click",event=>{
+  transfer=undefined
+  if(!event.isTrusted||!document.hasFocus()||!(event.target instanceof Element))return
+  const button=event.target.closest<HTMLButtonElement>("button[data-runtime-handoff]:enabled")
+  if(!button||!button.getClientRects().length||button.closest("[inert]"))return
+  const key=transfer=button.dataset.runtimeHandoff
+  setTimeout(()=>{if(transfer===key)transfer=undefined},0)
+},true)
 const api: Desktop = {
+  runtime:request=>{
+    if(request?.action==="handoff"){
+      const key=transfer
+      transfer=undefined
+      if(!key||key!==(request.row??"desktop"))return Promise.resolve({error:"cancelled"})
+    }
+    return ipcRenderer.invoke("runtime",request)
+  },
+  onRuntimeClosed:receive=>{
+    const clear=()=>receive()
+    ipcRenderer.on("runtime-closed",clear)
+    return ()=>ipcRenderer.removeListener("runtime-closed",clear)
+  },
   homeChat: request=>!request||!["prepare","poll","stop","review","save"].includes(request.action)
     ?Promise.resolve({error:"ERR_INVALID_REQUEST"}):ipcRenderer.invoke("personal-chat",request),
   claimChat:(ticket,body,fields)=>{

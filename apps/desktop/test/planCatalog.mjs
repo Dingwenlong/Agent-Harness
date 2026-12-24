@@ -8,6 +8,7 @@ import {tmpdir} from "node:os"
 import {join,resolve} from "node:path"
 import {build} from "esbuild"
 import {_electron} from "playwright-core"
+import {isolated,pairedDesktop} from "./runtimeFixture.mjs"
 
 function mockLease(app,receive,daemon){
   const state=app.planFixture??={rev:7,reads:0,selected:undefined,models:[],calls:[],prompts:[],confirm:true}
@@ -148,11 +149,15 @@ function mockLease(app,receive,daemon){
 }
 
 const root=await mkdtemp(join(tmpdir(),"centaurus-catalog-"))
-const profile=join(root,"profile"),dir=join(root,"apps","desktop")
-const packaged=process.argv[2]
+const profile=join(root,"profile")
+// A supplied product executable still probes the real isolation gate. The
+// disposable --isolated pair exercises the full offline catalog and chat flow.
+const packaged=isolated?undefined:process.argv[2]
 let app
 try{
-  if(!packaged){
+  const pair=isolated?await pairedDesktop(root,profile):undefined
+  const dir=pair?.app??join(root,"apps","desktop")
+  if(!packaged&&!pair){
     const release=join(root,"target","release")
     await mkdir(release,{recursive:true})
     const bin=process.platform==="win32"?"agent-daemon.exe":"agent-daemon"
@@ -160,6 +165,9 @@ try{
     await mkdir(dir,{recursive:true})
     await cp("dist",join(dir,"dist"),{recursive:true})
     await writeFile(join(dir,"package.json"),JSON.stringify({name:"plan-offline",version:"1.0.0",main:"dist/main.cjs"}))
+  }
+  if(!packaged){
+    let substituted=false
     await build({entryPoints:["electron/main.ts"],bundle:true,platform:"node",external:["electron"],
       outfile:join(dir,"dist","main.cjs"),plugins:[{name:"offline-catalog",setup(build){
         build.onLoad({filter:/[\\/]personal\.ts$/},async({path})=>{
@@ -169,29 +177,32 @@ try{
           assert(start>0&&end>start)
           const body=source.slice(end).replace("daemon.lease(file,receive,close)","mockLease(app,receive,daemon)")
           assert(body.includes("mockLease(app,receive,daemon)"))
+          substituted=true
           return {contents:source.slice(0,start)+mockLease.toString()+
-            '\nasync function packageBinary(){if(app.isPackaged||!app.commandLine.hasSwitch("user-data-dir"))throw Error("not isolated");return "fixture"}\n'+body,loader:"ts"}
+            '\nasync function packageBinary(){if(app.isPackaged!=='+!!pair+'||!app.commandLine.hasSwitch("user-data-dir"))throw Error("not isolated");return "fixture"}\n'+body,loader:"ts"}
         })
       }}]})
+    assert(substituted)
+    await pair?.seal()
   }
-  app=await _electron.launch({executablePath:packaged?resolve(packaged):createRequire(import.meta.url)("electron"),
-    args:[...(packaged?[]:[dir]),"--user-data-dir="+profile,"--disable-gpu"],timeout:30000})
+  app=await _electron.launch({executablePath:packaged?resolve(packaged):pair?.exe??createRequire(import.meta.url)("electron"),
+    args:[...(packaged||pair?[]:[dir]),"--user-data-dir="+profile,"--disable-gpu"],timeout:30000})
   const page=await app.firstWindow()
   page.setDefaultTimeout(12000)
   const errors=[]
   page.on("pageerror",e=>errors.push(e.message))
   page.on("request",r=>{if(/^https?:/.test(r.url()))errors.push("unexpected network")})
-  await app.evaluate(({app,BrowserWindow,dialog,screen},p)=>{
+  await app.evaluate(({app,BrowserWindow,dialog,screen},{p,offline})=>{
     if(app.getPath("userData")!==p)throw Error("wrong profile")
     const win=BrowserWindow.getAllWindows()[0]
     win.setPosition(Math.min(...screen.getAllDisplays().map(d=>d.bounds.x))-1800,20)
     win.focus()
-    if(!app.isPackaged)dialog.showMessageBox=async(owner,options)=>{
+    if(offline)dialog.showMessageBox=async(owner,options)=>{
       if(owner!==win)throw Error("wrong owner")
       app.planFixture.prompts.push(options.message)
       return {response:app.planFixture.confirm?1:0}
     }
-  },profile)
+  },{p:profile,offline:!packaged})
   const button=name=>page.getByRole("button",{name,exact:true})
   const settings=page.getByRole("dialog",{name:"ChatGPT 账号与模型"})
   await button("设置").click()

@@ -457,4 +457,14 @@ impl Store {
     pub fn checklist_drain(&mut self) -> Result<()> {
         self.workers.join()
     }
+    pub fn checklist_transfer_ready(&self) -> Result<bool> {
+        if self.active.is_some() || !self.workers.live_keys().is_empty() {
+            return Ok(false);
+        }
+        self.db.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM tool_journal j
+             WHERE j.owner_id=? AND (j.state IN ('dispatched','suspended','needs_review','partial')
+               OR (j.parent_execution_id IS NOT NULL AND j.state IN ('planned','pending_approval'))))",
+            [&self.owner], |r|r.get(0)).map_err(db_error)
+    }
 }

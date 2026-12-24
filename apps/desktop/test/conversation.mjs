@@ -8,12 +8,13 @@ import {join,resolve} from "node:path"
 import {runInNewContext} from "node:vm"
 import {DatabaseSync} from "node:sqlite"
 import {_electron} from "playwright-core"
+import {fixtureExecutable} from "./runtimeFixture.mjs"
 
 const root=await mkdtemp(join(tmpdir(),"centaurus-turn-"))
 const profile=join(root,"profile")
 const files=[join(root,"first.txt"),join(root,"second.txt")]
 const indexPath=join(profile,"project-tasks","conversation-private.sqlite3")
-const packed=process.argv[2]
+let packed
 const first="旧规则🙂 旧规则"
 // Dispatch directly to the bundled isolated-world handler with a clipboard
 // fixture. A renderer-created event in the real window is checked separately.
@@ -120,6 +121,7 @@ async function session(test){
   }finally{await app.close()}
 }
 try{
+  packed=await fixtureExecutable(root,profile)
   await clipboardFixture()
   await Promise.all(files.map((f,i)=>writeFile(f,"本机样本 "+i)))
   await session(async({page,app,click,composer,allow,list,drag,select,resize})=>{

@@ -494,6 +494,21 @@ impl Store {
         let active = self.workers.live_keys();
         let tx = self.db.unchecked_transaction().map_err(db_error)?;
         let mut result = lifecycle::detail(&tx, &self.owner, space, id)?;
+        // A new desktop can match the exact run selected in an independent
+        // read-only view. Ordinary desktop tasks keep their original shape.
+        if let Some(a) = &self.authority {
+            if result["managed"] == 1
+                && result["attempt"] == 1
+                && result["action"] == "checklist"
+                && result["state"] == "completed"
+            {
+                let (d, execution, _) = lifecycle::current(&tx, &self.owner, space, id)?;
+                if checklist::original(&tx, &self.owner, &d, &execution)? {
+                    result["runtimeRun"] =
+                        json!(lifecycle::local_key(a, &self.owner, &d, 1, &execution).run_ref);
+                }
+            }
+        }
         self.project_progress(&mut result, &active);
         tx.commit().map_err(db_error)?;
         Ok(result)

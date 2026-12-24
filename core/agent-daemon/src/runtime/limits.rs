@@ -13,6 +13,7 @@ pub const SESSION: usize = 256 * 1024;
 // remains available to the revoke-only lane at ordinary saturation.
 #[derive(Default)]
 struct Usage {
+    transferring: bool,
     connections: usize,
     pending: usize,
     ordinary: usize,
@@ -44,7 +45,8 @@ impl Limits {
     fn charge(&self, bytes: usize, control: bool, connection: bool) -> Result<Ticket> {
         let mut s = self.0.lock().map_err(|_| DENIED)?;
         let reserved = usize::from(!control);
-        if connection && (s.connections >= 16 - reserved || s.pending >= 4 - reserved)
+        if connection
+            && (s.transferring || s.connections >= 16 - reserved || s.pending >= 4 - reserved)
             || (!control && bytes > TOTAL - RESERVED - s.ordinary)
             || bytes > TOTAL - s.ordinary - s.control
         {
@@ -70,7 +72,30 @@ impl Limits {
         })
     }
 }
+pub(super) struct AdmissionPause(Arc<Mutex<Usage>>);
+impl Drop for AdmissionPause {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .transferring = false;
+    }
+}
 impl Ticket {
+    pub(super) fn pause_if_alone(&self) -> Result<AdmissionPause> {
+        let mut s = self.limits.0.lock().map_err(|_| DENIED)?;
+        if s.transferring
+            || self.pending
+            || self.control
+            || !self.connection
+            || s.connections != 1
+            || s.pending != 0
+        {
+            return Err(BUSY);
+        }
+        s.transferring = true;
+        Ok(AdmissionPause(self.limits.0.clone()))
+    }
     pub fn control(&self) -> bool {
         self.control
     }
@@ -151,6 +176,26 @@ impl Drop for Readers {
             let _ = h.join();
         }
     }
+}
+
+#[test]
+fn handoff_excludes_pending_authenticated_and_control_connections() {
+    let limits = Limits::default();
+    let mut desktop = limits.admit(SESSION, false, true).unwrap();
+    assert!(matches!(desktop.pause_if_alone(), Err(BUSY)));
+    desktop.authenticated();
+    for control in [false, true] {
+        let mut other = limits.admit(SESSION, control, true).unwrap();
+        assert!(matches!(desktop.pause_if_alone(), Err(BUSY)));
+        other.authenticated();
+        assert!(matches!(desktop.pause_if_alone(), Err(BUSY)));
+    }
+    let guard = desktop.pause_if_alone().unwrap();
+    for control in [false, true] {
+        assert!(limits.admit(SESSION, control, true).is_err());
+    }
+    drop(guard);
+    assert!(limits.admit(SESSION, false, true).is_ok());
 }
 
 #[test]

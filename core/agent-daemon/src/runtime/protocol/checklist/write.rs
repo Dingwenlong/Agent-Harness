@@ -230,6 +230,15 @@ impl Session<'_> {
         })?;
         drop(waiting);
         #[cfg(test)]
+        if lease.is_some() {
+            work.accepted.lock().unwrap().push((
+                space.into(),
+                action.into(),
+                key.into(),
+                digest.into(),
+            ));
+        }
+        #[cfg(test)]
         if work.lose_reply.swap(false, Ordering::AcqRel) {
             a.disconnect();
             return Err(DENIED);

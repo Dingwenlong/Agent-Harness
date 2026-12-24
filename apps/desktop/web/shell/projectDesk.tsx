@@ -1,6 +1,6 @@
 import React, {useEffect,useRef,useState} from "react"
 import {ArrowLeft,Check,ChevronDown,ChevronRight,ClipboardCheck,CodeXml,Download,FileText,Folder,Sparkles,ArrowUpDown,PanelRight,Clock3} from "lucide-react"
-import {localLabels,taskStatus,type ProjectState,type TaskDetail,type TaskRow,type LocalAction,type Executor} from "../../shared/projectTasks"
+import {localLabels,matchesRuntimeReview,sessionContextLocked,taskStatus,type ProjectState,type RuntimeReview,type TaskDetail,type TaskRow,type LocalAction,type Executor} from "../../shared/projectTasks"
 import type {Board,ConfiguredModels,CustomProviderId,InboxState,Snapshot,WorkSurface} from "../../shared/desktop"
 import {DesktopFrame,RailSplitter,useOpenWork} from "./shell"
 import {ProjectBots} from "../features/bots/projectBots"
@@ -44,7 +44,7 @@ export type StudioBridge={
   openRow:(key:string)=>void;openSearch:()=>void;openInbox:()=>void;disconnect:()=>Promise<void>
 }
 export type Leave=(page:"home"|"tasks"|"library"|"learning"|"profile",goal?:string,board?:number,ids?:number[],target?:LibraryTarget)=>void
-type Props={studio:(entry:StudioEntry,leave:Leave,appearance:ReturnType<typeof useAppearance>,projects:ProjectNavigation,
+type Props={runtimeReview?:RuntimeReview;studio:(entry:StudioEntry,leave:Leave,appearance:ReturnType<typeof useAppearance>,projects:ProjectNavigation,
   onShell:(shell:StudioShellState)=>void,bridge:React.RefObject<StudioBridge|null>,
   preparePersonal:()=>Promise<void>,canvasAllowed:boolean,navigating:boolean)=>React.ReactNode}
 const api=window.harness.projects
@@ -131,7 +131,7 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
           </strong>
           {task.outcome==="pending"&&(task.artifacts?.length??0)>1&&<small>{task.artifacts!.length} 项成果将一并确认</small>}
           <span className="grow"/>
-          {task.outcome==="pending"&&!!task.hash&&!task.paused&&<>
+          {task.outcome==="pending"&&!!task.hash&&!task.paused&&(!task.runtimeRun||task.reviewSeal)&&<>
             <button className="outline" onClick={()=>review(false)}>不满意</button>
             <button className="primary" disabled={task.invalidated} onClick={()=>review(true)}><Check size={16}/>满意，收下结果</button>
           </>}
@@ -168,7 +168,7 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
   </section>
 }
 
-export function ProjectDesk({studio}:Props){
+export function ProjectDesk({studio,runtimeReview}:Props){
   const appearance=useAppearance()
   const openWork=useOpenWork()
   const [entry,setEntry]=useState<StudioEntry>()
@@ -401,6 +401,28 @@ export function ProjectDesk({studio}:Props){
   useEffect(()=>{void run(async()=>{
     const state=await api.list()
     const rail=readProjectRail(state.home,state.spaces)
+    if(runtimeReview){
+      // A host switch carries a read-only locator. Reopen the same task and
+      // session with desktop permissions before offering a decision.
+      const {space,id,session}=runtimeReview
+      try{
+        const original=await api.detail({space,id})
+        if(!state.spaces.some(p=>p.id===space)||!matchesRuntimeReview(original,runtimeReview))throw Error()
+        await sessions.open({space,id:session})
+        rail.expanded.add(space)
+        setInitialRail({...rail,space,session,board:undefined})
+        setData(state)
+        delivered(original)
+      }catch{
+        setInitialRail(rail)
+        setData(state)
+        choose(state.home)
+        go("tasks")
+        fail("原任务的会话、成果版本或执行依据已变化。请从任务记录重新核对。")
+      }
+      await existing()
+      return
+    }
     const {space,session,board}=rail
     // Resolve the saved selection through the same scoped reads as a click, before mounting the composer.
     if(session){
@@ -791,7 +813,8 @@ export function ProjectDesk({studio}:Props){
   }
   const review=(accept:boolean)=>run(async()=>{
     if(!detail)return
-    const task=await api.review({...refOf(detail),revision:detail.revision,hash:detail.hash,decision:accept?"accept":"reject"})
+    const task=await api.review({...refOf(detail),revision:detail.revision,hash:detail.hash,decision:accept?"accept":"reject",
+      ...(detail.reviewSeal?{reviewSeal:detail.reviewSeal}:{})})
     if(task){inspect(task);await refresh()}
   })
   const save=()=>run(async()=>{if(detail&&await api.export(refOf(detail)))tell("已导出成果副本")})
@@ -836,11 +859,21 @@ export function ProjectDesk({studio}:Props){
   const inConversation=!!draft.sent||!!pendingChat
   const pageTitle=settings?labels.settings:page==="home"&&inConversation?"任务对话":page==="plan"?"已保存的计划":labels[page]
   // A saved draft can be empty again. Check its session preferences before allowing a fresh start elsewhere.
-  const hasSessionContext=learningBound&&(!preview.turn||!!preview.turn.skill||preview.turn.memory.local.length>0)
+  const hasSessionContext=learningBound&&sessionContextLocked(preview.turn)
   const canSwitchProject=!inConversation&&!thread.turns.length&&!draft.goal.trim()&&!draft.ticket&&!draft.invalidated&&
     !hasMaterials&&!hasSessionContext&&(!thread.space||thread.space===id)
   const switchBlankProject=(space:string)=>void run(async()=>{
     if(!canSwitchProject||sessions.latest()!==thread)return
+    if(learningBound){
+      // Re-read the exact bound scope, even if the open menu captured an
+      // earlier empty projection. A delayed reply cannot move a new draft.
+      const live=await api.learning({space:id,session:thread.id,kind:"turn",input:{}}).catch(()=>null)
+      if(sessions.latest()!==thread)return
+      if(sessionContextLocked(live)){
+        preview.refresh()
+        throw Error("请先核对当前会话的偏好与技能。要切换项目，请另建对话。")
+      }
+    }
     await switchTo(space)
   })
   const ticket=usingPlan?(chatBlock||chat.invalid?"":chat.ready?.delivery?.ticket??""):undefined
@@ -937,7 +970,7 @@ export function ProjectDesk({studio}:Props){
   // Constructing every task row here also stalls unrelated console updates.
   const items=[
     ...tasks.filter(t=>background?.id!==t.id||background.space!==t.space).map(t=>({boards:t.boards??[],detached:!!t.detached,scope:"p/"+t.space,status:taskStatus(t),mode:t.mode,created:t.created,element:()=>
-      <button key={"p/"+t.space+"/"+t.id} className="ct-line project-row" onClick={()=>open(t)}>
+      <button key={"p/"+t.space+"/"+t.id} className="ct-line project-row" data-space={t.space} data-task={t.id} onClick={()=>open(t)}>
         <span className="ct-glyph">{t.mode==="coding"?<CodeXml/>:<FileText/>}</span><span className="ct-cut">{titleOf(t)}</span>
         <small className="ct-cut" title={locationOf(t)}>{locationOf(t)}</small><span className="grow"/>
         <span className={"ct-status "+(t.invalidated?"invalidated":t.outcome)}>{taskStatus(t)}</span><time>{time(t.created)}</time></button>})),

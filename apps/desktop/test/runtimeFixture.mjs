@@ -9,6 +9,13 @@ import {copyFile,cp,mkdir,readFile,writeFile} from "node:fs/promises"
 import {dirname,join,resolve} from "node:path"
 
 export const isolated=process.argv[2]==="--isolated"?resolve(process.argv[3]):undefined
+export async function fixtureExecutable(base,profile){
+  if(!isolated)return process.argv[2]
+  const desktop=await pairedDesktop(base,profile)
+  await desktop.seal()
+  return desktop.exe
+}
+
 export async function initializeFixture(base,profile,config=join(base,"application")){
   if(!isolated)return
   await mkdir(config,{recursive:true})

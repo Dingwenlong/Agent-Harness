@@ -159,6 +159,18 @@ pub(super) fn visible(
 }
 
 impl Reader {
+    pub fn desktop_projects(&self) -> Result<Value> {
+        let home = project_id(&self.store.owner);
+        self.read(&home,|s,db,_|{
+            let mut q=db.prepare("SELECT space_id,name FROM local_spaces JOIN visible_sessions
+                USING(owner_id,space_id,session_id) WHERE owner_id=?1 AND first_session=1 AND archived=0
+                ORDER BY space_id=?2 DESC,name,space_id LIMIT 64").map_err(db_error)?;
+            let list=q.query_map([&s.owner,&home],|r|Ok(json!({"space":r.get::<_,String>(0)?,
+                "name":r.get::<_,String>(1)?}))).map_err(db_error)?
+                .collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)?;
+            Ok(Value::Array(list))
+        })
+    }
     pub(super) fn read<T>(
         &self,
         space: &str,

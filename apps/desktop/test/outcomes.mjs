@@ -1,5 +1,6 @@
 // Real desktop, project daemon and isolated SQLite. Only the two native dialogs
 // are simulated. This suite must work without a Studio database or model account.
+import {fixtureExecutable} from "./runtimeFixture.mjs"
 import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
 import { _electron } from "playwright-core"
@@ -8,11 +9,12 @@ import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 
-const packaged=process.argv[2]&&resolve(process.argv[2])
-const executablePath=packaged||createRequire(import.meta.url)("electron")
 const root=resolve(tmpdir())
 const temp=await mkdtemp(join(root,"centaurus-outcomes-"))
 const profile=join(temp,"profile")
+const executable=await fixtureExecutable(temp,profile)
+const packaged=executable&&resolve(executable)
+const executablePath=packaged||createRequire(import.meta.url)("electron")
 const paths=["price.ts","candidate.ts"].map(name=>join(temp,name))
 
 async function session(run){

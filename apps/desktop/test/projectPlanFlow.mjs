@@ -658,9 +658,23 @@ try{
     await page.getByRole("button",{name:"继续执行",exact:true}).waitFor()
     assert.equal((await progress(page,stopped)).stage,"paused")
     assert(await page.getByRole("button",{name:"编辑消息",exact:true}).isDisabled())
-    // Closing the visible window after approval keeps the same native owner
-    // and daemon. Reopening must not redispatch or consume another grant.
+    // Development hides to tray. The Windows package asks about background
+    // authority first. Cancel must keep this exact owner and paused job.
     await ctx.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].close())
+    if(paired){
+      await until(async()=>(await trace()).prompts.at(-1)?.title==="退出 Centaurus","background choice")
+      const prompt=(await trace()).prompts.at(-1)
+      assert.deepEqual(prompt.buttons,["取消","继续任务并退出","停止任务并退出"])
+      assert.match(prompt.detail,/暂停中的任务不会自行恢复/)
+      assert.equal((await progress(page,stopped)).stage,"paused")
+      assert.equal(loopRuns(await trace()).length,1)
+      assert(await ctx.app.evaluate(({BrowserWindow})=>{
+        const win=BrowserWindow.getAllWindows()[0]
+        if(!win.isVisible()||win.isMinimized())return false
+        win.hide()
+        return true
+      }))
+    }
     await until(()=>ctx.app.evaluate(({BrowserWindow})=>{
       const win=BrowserWindow.getAllWindows()[0]
       return !!win&&!win.isDestroyed()&&(!win.isVisible()||win.isMinimized())

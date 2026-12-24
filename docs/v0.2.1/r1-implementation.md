@@ -2,7 +2,7 @@
 
 [版本入口](README.md) · [架构](architecture-v0.2.1.md) · [Runtime 契约](runtime-contract.md) · [技术评审](r1-tech-review.md) · [逐项验收](acceptance.md) · [回归矩阵](../regression/v0.2.1.md)
 
-**R1.0 已通过独立复核签核（`bf1226a`）。R1.1 启动配对、R1.2 执行资格与 R1.3 本机清单已在当前主机隔离验证。R1 各阶段在 R1.5 后统一独立复核。** R1.0–R1.5 表示实施顺序，R1-01–04 表示已有验收场景。下表沿用原 14 项编号。本次独立复核另加「复核」前缀，不覆盖同号原项，不新增回归编号。用[产品纲要](../PRODUCT.md)判断是否值得做，用[领域模型](../DOMAIN.md)核对同一份工作，用[使用体验](../EXPERIENCE.md)检查用户能否继续，用[架构](../ARCHITECTURE.md)限制执行权，用[能力与证据](../CAPABILITY-MATRIX.md)决定能否宣告交付。
+**R1.0 已通过独立复核签核（`bf1226a`）。R1.1 启动配对、R1.2 执行资格、R1.3 本机清单与 R1.4 桌面回接已在当前主机隔离验证。R1 各阶段在 R1.5 后统一独立复核。** R1.0–R1.5 表示实施顺序，R1-01–04 表示已有验收场景。下表沿用原 14 项编号。本次独立复核另加「复核」前缀，不覆盖同号原项，不新增回归编号。用[产品纲要](../PRODUCT.md)判断是否值得做，用[领域模型](../DOMAIN.md)核对同一份工作，用[使用体验](../EXPERIENCE.md)检查用户能否继续，用[架构](../ARCHITECTURE.md)限制执行权，用[能力与证据](../CAPABILITY-MATRIX.md)决定能否宣告交付。
 
 **贯穿样例。** 从[四行输入](../../README.md#在本机整理清单)开始，不配置账号、模型、目录或画布。独立端提交一次，在断线点恢复同一任务，得到按首次出现顺序保留的三项 Markdown 清单。用具备完整能力的桌面查看输入和证据，在两个独立样本中分别收下、拒收，再重启核对。每个样本始终一条已提交轮次、一个根、一次有效执行、一次本人决定，外发和模型调用均为零。中断样本单独核对未执行或未知状态，不能用正常样本代替。
 
@@ -118,6 +118,34 @@
 | `cargo test --locked -p agent-daemon --bin agent-daemon runtime:: -- --test-threads=3` | 34 项通过，原交互桌面首启手测 1 项忽略。独立进程使用真实管道与 DPAPI。确认取消后零任务、零未决。同文双会话各自唯一，换键拒绝，重查不增加窗口或租期。丢回包分别正常重开和异常退出，后者先冻结再恢复，仍是一个排队单元且 `used=0`。原运行经确认接管后得到待验收成果 |
 | `cargo test --locked -p agent-daemon --features runtime-isolation --test runtime -- --test-threads=1` | 5 项通过，原交互桌面配对手测 1 项忽略。核对并发启动、物理别名、CTSK 8 和原 385 项摘要 |
 
+### R1.4 复核入口
+
+**同根回接。** 用 [runtimeP21.mjs](../../apps/desktop/test/runtimeP21.mjs) 和 [same_root](../../core/agent-daemon/src/runtime/protocol/p21_tests.rs) 重现。只接受新建的合成资料，先校验[基线包](../v0.2/beta.md) ZIP、清单、桌面、daemon 及 11 个资源文件。保留同一物理任务库，临时副本只用于验证可恢复性。旧端不读工作区登记库。每次切换先等上一个宿主退出，失败保留现场。
+
+| 阶段 | 实测结果 |
+|---|---|
+| 建立旧账 | p21 实际桌面初始化，原包 daemon 完成一份旧清单。保存原控制回执摘要和任务库在线副本。副本逐表核对，完整性检查通过，外键错误为零 |
+| 新端决定 | 独立 Rust 端另建两份四行清单。第二份提交后丢回包，按原键恢复并接管。两份同正文、不同会话和任务，在新版桌面各一次收下或拒收。用真实窗口与本机库，按预期按钮和全部证据模拟两次 Electron 原生决定。缺失、对调、迟到或反向复用选择均拒绝。拒收版本不可复用、不可学习。三条根保持不变，再验一份可读副本 |
+| 原包重开 | p21 连续两次按原项目和会话定位，每份一轮、一个完成单元。三项顺序、版本、摘要、验收决定、来源、执行证据和旧控制回执均相符。每轮比较所有业务表行摘要，审批、预算、用量、学习、执行日志和新回执零差异，无未决根 |
+| 再回 R1 | 原登记重查两份提交和一次接管，原键、摘要、任务、会话和决定均一致，不返回前台权。最后再次全表比对，物理绑定和 CTSK 8 的 385 项摘要保持不变 |
+
+**重现方法。** 用本人私有的临时目录作为 `TEMP` 和 `TMP`。先在 `apps/desktop` 运行 `node build.mjs`。仓库根执行 `cargo build --locked -p agent-daemon --features runtime-isolation`，将生成的调试程序复制到临时目录，绝对路径记作 `$env:R1_TEST_DAEMON`。原包及 ZIP 位置见脚本。用 `cargo test --locked -p agent-daemon --bin agent-daemon runtime::protocol::flow_tests::p21_tests::same_root -- --exact --ignored --nocapture --test-threads=1` 运行以上四段，已通过。
+
+**独立附着和排空。** `owned` 与 `reattached` 使用现有桌面能力。`runtime_attached` 先核对独立服务代次、直连进程及本次配对，只打开本机清单和证据页。临时登记有效期 30 分钟，项目内页面引用有效期 120 秒。未就绪、失权或协议不合时返回 `unavailable`，不换协议补发。按「回到桌面验收」时复读选中版本并重算正文摘要。握手中的连接、仍连接的其他客户端、活跃执行、未决效果或后台权任一存在时拒绝交接。服务排空后新进程必须真实取得锁，完整桌面再核对原运行、版本和证据，切换本身不做验收。
+
+用 `cargo test --locked -p agent-daemon --bin agent-daemon --features runtime-isolation --no-run` 得到单测程序。在 `apps/desktop` 执行 `node test/runtimeAttach.mjs --isolated $env:R1_TEST_DAEMON $driver`，其中 `$driver` 是此测试程序的完整路径。真实 Electron、直连命名管道和独立 Win32 桌面通过。临时包只适配测试进程参数和输出，Lite 代点仅存在于单测程序。保持启动器标准输入在线，旧宿主正常退出，完整桌面回到同一清单待验收页。
+
+**继承验证。** 所有模型步骤均用本机替身。已获权的动作、真实模型渠道和清洁系统是不同的取证范围。
+
+| 运行方式 | 实测 |
+|---|---|
+| `cargo test --locked -p agent-storage --lib --test project_approval --test project_ledger -- --test-threads=3` | 169、6、11 项通过。另复跑失联认领用例，外部效果未决时禁止交接 |
+| `cargo test --locked -p agent-daemon --bin agent-daemon --test desktop --test review -- --test-threads=2` | 167、5、15 项通过。原生首启、同根回接、联网和 QuickJS 默认忽略，桌面发布版压测另列。另跑 `runtime::limits::` 2 项，验证交接与等待配对、观察、撤销连接互斥 |
+| `cargo test --locked -p agent-daemon --bin agent-daemon chatgpt_team -- --include-ignored --test-threads=1` | 5 项通过，包含实际 QuickJS。与上述常规用例有重叠。核对候选换版、独立复核、执行及返工请求上限和旧账兼容 |
+| `apps/desktop` 下执行 TypeScript 检查和构建，`node test/<名称>.mjs` | `daemon`、`runtimeReconnect`、`runtimeReview`、`runtimeAuthority`、`consoleEvents`、`projectPlan` 和 `dispatch --boundary` 均通过。另以调试程序路径执行 `runtimeProfile`，再次核对同根绑定 |
+| `node test/<名称>.mjs --isolated $env:R1_TEST_DAEMON` | `projectTasks`、`conversation`、`dispatch`、`agentConsole`、`distribution`、`learning`、`personalSpace`、`outcomes`、`projectRouting`、`planCatalog`、`workSurface` 通过。覆盖审批与重启、偏好和技能草稿、旧协作、来源撤回与原有证据边界 |
+| `node test/projectPlanFlow.mjs --isolated $env:R1_TEST_DAEMON` | 整批通过。成包退出选择取消时保留已暂停原任务，再隐藏和唤回，核对零重派。开发版继续检验关闭到托盘。覆盖进度、返工、停止、重启和复盘 |
+
 ### 独立复核跟踪
 
 | 独立复核 | 收口决定 | 后续实测 |
@@ -131,9 +159,9 @@
 
 ### 空白会话的项目切换
 
-**复核 P2-03，桌面体验待修。** `ac24c16` 的 [projectDesk.tsx](../../apps/desktop/web/shell/projectDesk.tsx) 在已绑定会话上检查预览未就绪、已选技能与 `memory.local`。[projectLearning.tsx](../../apps/desktop/web/features/learning/projectLearning.tsx) 另有 `memory.remote` 和 `memory.prompts`。在其余切换条件都满足时，单独给出云端提示、偏好草稿或技能草稿的三组合成投影，现有 `hasSessionContext` 均为假。`switchTo` 会在目标项目启动新会话并清除画布和自定义选择。此分支的风险是误离开原会话，未发现把原提示带入新项目的路径。
+**复核 P2-03，R1.4 已修正。** `ac24c16` 的 [projectDesk.tsx](../../apps/desktop/web/shell/projectDesk.tsx) 在已绑定会话上检查预览未就绪、已选技能与 `memory.local`。[projectLearning.tsx](../../apps/desktop/web/features/learning/projectLearning.tsx) 另有 `memory.remote` 和 `memory.prompts`。在其余切换条件都满足时，单独给出云端提示、偏好草稿或技能草稿的三组合成投影，现有 `hasSessionContext` 均为假。`switchTo` 会在目标项目启动新会话并清除画布和自定义选择。此分支的风险是误离开原会话，未发现把原提示带入新项目的路径。
 
-[现有投影](../../core/agent-storage/src/local_tasks/store/memory/prompt.rs) 的获准条目通常也在[本机集合](../../core/agent-storage/src/local_tasks/store/memory.rs)中，偏好提示依赖显式指令，技能提示依赖已载入技能。仅云端字段非空的独立形态已用合成输入核对，真实桌面是否可单独产生该形态待验。R1.4 用原投影与合成投影分别验证，不能把此次走查记作已修复。
+[现有投影](../../core/agent-storage/src/local_tasks/store/memory/prompt.rs) 的获准条目通常也在[本机集合](../../core/agent-storage/src/local_tasks/store/memory.rs)中，偏好提示依赖显式指令，技能提示依赖已载入技能。仅云端字段非空的独立形态已用合成输入核对，R1.4 的 `runtimeReview.mjs` 单独验证仅有 `remote`、两种持久草稿及空模板。`learning.mjs` 实际操作偏好、提示草稿和另建会话。仅云端字段非空仍按合成样本记录。
 
 - 保留原有约束。绑定会话中 `memory.remote.length > 0`，或 `memory.prompts.preference / skill` 任一有已保存的 `id` 且 `state=draft` 时，当前输入框锁定项目。预览加载中、失败或已过期先复核。已授权提示由 `remote` 判定。
 - 只有 `source/version/prefix` 的模板不算已保存草稿。编辑器尚未保存的 `promptDrafts` 走原编辑保护。真正空白且无其他绑定时仍可切换。另建目标项目对话不得继承原会话提示、附件或执行资格。

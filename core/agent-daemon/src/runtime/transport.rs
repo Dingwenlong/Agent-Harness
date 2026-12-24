@@ -44,22 +44,15 @@ fn image(pid: u32) -> Result<([u8; 32], File)> {
         .share_mode(1)
         .open(path)
         .map_err(|_| DENIED)?;
-    let mut h = ring::digest::Context::new(&ring::digest::SHA256);
-    let mut chunk = [0u8; 32 * 1024];
-    loop {
-        let n = file.read(&mut chunk).map_err(|_| DENIED)?;
-        if n == 0 {
-            break;
-        }
-        h.update(&chunk[..n]);
-    }
-    Ok((h.finish().as_ref().try_into().map_err(|_| DENIED)?, file))
+    let hash = crate::personal::channel::image_digest(&mut file).map_err(|_| DENIED)?;
+    Ok((hash, file))
 }
 pub struct Peer {
     pid: u32,
     created: u64,
     process: OwnedHandle,
     _image: File,
+    digest: [u8; 32],
 }
 impl Peer {
     pub fn alive(&self) -> bool {
@@ -82,6 +75,16 @@ impl Trust {
     }
     pub fn verify(&self, file: &File, client: bool) -> Result<Peer> {
         let pid = pipe::process(file, client).map_err(|_| DENIED)?;
+        let peer = Peer::pin(pid)?;
+        if peer.digest != self.hash || !peer.alive() || pipe::process(file, client)? != pid {
+            return Err(DENIED);
+        }
+        Ok(peer)
+    }
+}
+
+impl Peer {
+    pub(super) fn pin(pid: u32) -> Result<Self> {
         if pid == std::process::id() {
             return Err(DENIED);
         }
@@ -106,12 +109,9 @@ impl Trust {
             created,
             process,
             _image: img,
+            digest: hash,
         };
-        if hash != self.hash
-            || !peer.alive()
-            || pipe::process(file, client)? != pid
-            || creation(p)? != created
-        {
+        if !peer.alive() || creation(p)? != created {
             return Err(DENIED);
         }
         Ok(peer)
@@ -233,17 +233,25 @@ fn connect(name: &str) -> Result<File> {
     Ok(file)
 }
 pub fn dial(r: &Root, control: bool) -> Result<(File, Peer)> {
+    dial_until(r, control, None)
+}
+pub(super) fn dial_until(r: &Root, control: bool, until: Option<Instant>) -> Result<(File, Peer)> {
+    let remaining = || {
+        until.map_or(SHORT, |d| {
+            SHORT.min(d.saturating_duration_since(Instant::now()))
+        })
+    };
     let trust = Trust::new()?;
     let mut f = connect(&tag(r)?)?;
     let original = trust.verify(&f, false)?;
-    let intro: Intro = recv(&mut f, SHORT, || original.alive())?;
+    let intro: Intro = recv(&mut f, remaining(), || original.alive())?;
     let mut data = connect(&address(&intro.suffix)?)?;
     let next = trust.verify(&data, false)?;
     if !original.same(&next) || !agent_proto::local_tasks::hex(&intro.proof, 64) {
         return Err(DENIED);
     }
     send(&mut data, &json!({"proof":intro.proof,"control":control}))?;
-    let result = recv::<Value>(&mut data, SHORT, || next.alive())?;
+    let result = recv::<Value>(&mut data, remaining(), || next.alive())?;
     if result == json!({"type":"error","code":"busy"}) {
         return Err("busy");
     }

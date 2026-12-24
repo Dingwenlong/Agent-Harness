@@ -5,7 +5,8 @@ use super::Result;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read},
     os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
 };
@@ -42,9 +43,20 @@ fn digest(path: &Path) -> Result<String> {
         return Err(DENIED);
     }
     let mut file = fs::File::open(path).map_err(|_| DENIED)?;
-    let mut hash = Sha256::new();
-    io::copy(&mut file, &mut hash).map_err(|_| DENIED)?;
-    Ok(format!("{:x}", hash.finalize()))
+    let hash = image_digest(&mut file)?;
+    Ok(hash.iter().map(|v| format!("{v:02x}")).collect())
+}
+pub(crate) fn image_digest(file: &mut fs::File) -> Result<[u8; 32]> {
+    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut chunk = [0u8; 32 * 1024];
+    loop {
+        let n = file.read(&mut chunk).map_err(|_| DENIED)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&chunk[..n]);
+    }
+    hash.finish().as_ref().try_into().map_err(|_| DENIED)
 }
 fn peer(known: Option<u32>) -> Result<(u32, PathBuf)> {
     // The stdin thread holds a synchronous read after startup. Querying the
@@ -170,6 +182,9 @@ fn package(desktop: Option<PathBuf>) -> Result<[u8; 32]> {
     let bin = std::env::current_exe()
         .and_then(|f| f.canonicalize())
         .map_err(|_| DENIED)?;
+    package_from(bin, desktop)
+}
+pub(crate) fn package_from(bin: PathBuf, desktop: Option<PathBuf>) -> Result<[u8; 32]> {
     let resources = bin.parent().ok_or(DENIED)?;
     let exe = resources.parent().ok_or(DENIED)?.join("Centaurus.exe");
     if desktop.is_some_and(|image| image != exe) || bin != resources.join("agent-daemon.exe") {

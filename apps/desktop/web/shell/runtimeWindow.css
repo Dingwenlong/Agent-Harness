@@ -1,0 +1,17 @@
+.runtime-browser{flex:1;min-height:0;display:flex;flex-direction:column;gap:18px;background:var(--sheet);padding:28px clamp(28px,6vw,124px);font:14px/1.6 var(--ui-font);border-radius:8px 8px 0 0}
+.runtime-browser header,.runtime-browser footer,.runtime-browser button{display:flex;align-items:center;gap:10px}
+.runtime-browser header h2,.runtime-browser article h2{margin:0;font-size:20px}
+.runtime-browser header select{margin-left:auto;max-width:260px}
+.runtime-browser header span,.runtime-browser footer span,.runtime-browser small,.runtime-browser nav p{color:var(--secondary);font-size:13px}
+.runtime-browser footer{justify-content:space-between}
+.runtime-browser footer button{flex:none}
+.runtime-columns{flex:1;min-height:0;display:grid;grid-template-columns:minmax(260px,32%) 1fr;border-block:1px solid var(--line)}
+.runtime-columns nav,.runtime-columns article{min-width:0;overflow:auto;padding:20px 16px 20px 0}
+.runtime-columns nav button{text-align:left;width:100%;padding:12px;border-radius:8px;background:none;border:0}
+.runtime-columns nav button:is(:hover,[aria-pressed=true]){background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--accent)}
+.runtime-columns nav span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.runtime-columns article{padding-left:28px;border-left:1px solid var(--line);overflow-wrap:anywhere}
+.runtime-columns article h3{margin:20px 0 6px;font-size:14px}
+.runtime-columns article p,.runtime-columns pre{margin:0;white-space:pre-wrap}
+.runtime-columns pre{font:inherit;padding:15px 18px;border:1px solid var(--line);border-radius:8px}
+.runtime-empty{margin:auto;text-align:center}

@@ -1,5 +1,6 @@
 // Real isolated profile, preload, main-process authorization and daemon. Only
 // native confirmation clicks are simulated. No model or Studio is needed.
+import {fixtureExecutable} from "./runtimeFixture.mjs"
 import assert from "node:assert/strict"
 import {createHash} from "node:crypto"
 import {mkdtemp,readFile,readdir,rm} from "node:fs/promises"
@@ -7,11 +8,12 @@ import {createRequire} from "node:module"
 import {tmpdir} from "node:os"
 import {basename,dirname,join,resolve} from "node:path"
 import {_electron} from "playwright-core"
+import {sessionContextLocked} from "./runtimeReview.mjs"
 
 const root=resolve(tmpdir())
 const temp=await mkdtemp(join(root,"centaurus-learning-"))
 const profile=join(temp,"profile")
-const packed=process.argv[2]
+const packed=await fixtureExecutable(temp,profile)
 let app
 try{
   app=await _electron.launch({
@@ -49,12 +51,15 @@ try{
   // The quick panel saves a session setting. Denial must leave the earlier
   // choice active, and a fresh session must not inherit it.
   const quick=page.locator(".learning-popover")
+  const projectSwitch=page.getByRole("button",{name:"切换当前项目",exact:true})
+  await projectSwitch.waitFor()
   const activeStyle=quick.locator('.learning-pills [aria-pressed="true"]')
   await click("会话偏好")
   await allow("确认")
   await click("简洁回答，先给结论")
   await quick.getByText("已应用到当前会话").waitFor()
   await activeStyle.waitFor()
+  await projectSwitch.waitFor({state:"detached"})
   assert.match((await prompts()).at(-1).detail,/仅用于当前会话的本机任务/)
   await click("详细说明步骤与依据")
   await quick.getByText("已取消变更").waitFor()
@@ -69,6 +74,7 @@ try{
   await page.locator(".learning-trigger .learning-count").waitFor()
   await click("新对话")
   await page.locator(".learning-trigger .learning-count").waitFor({state:"detached"})
+  await projectSwitch.waitFor()
   await click("会话偏好")
   await quick.waitFor()
   assert.equal(await activeStyle.count(),0)
@@ -137,6 +143,7 @@ try{
   assert.deepEqual(note.local,["请先核实负责人，再列出里程碑"])
   assert.deepEqual(note.remote,[])
   assert.equal(note.prompts.preference.state,"draft")
+  assert(sessionContextLocked(await turn()))
   assert.equal(note.prompts.preference.text,"优先按阶段排序并列出风险")
   const grant={target:"preference",draft:note.prompts.preference.id,revision:note.revision}
   await assert.rejects(memory({...grant,action:"approve_prompt"}))
@@ -234,6 +241,7 @@ try{
   await assert.rejects(memory({...writeSkill,text:"活动清单"}))
   const saved=await memory({...writeSkill,text:"相同事项合并后按优先级列出"})
   assert.equal(saved.prompts.skill.state,"draft")
+  assert(sessionContextLocked(await turn()))
   assert.deepEqual(saved.remote,[])
   await learn({op:"unload"})
   assert.equal((await turn()).skill,null)

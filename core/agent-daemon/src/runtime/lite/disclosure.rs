@@ -676,6 +676,70 @@ impl Pending {
 }
 
 impl Lite {
+    pub(crate) fn desktop_pairing(
+        &self,
+        pair: Pairing<'_>,
+        registration: &str,
+        live: Arc<AtomicBool>,
+        until: Instant,
+    ) -> Result<Receiver<Receipt>> {
+        if pair.current.is_some()
+            || pair.restore.is_some()
+            || !agent_proto::local_tasks::hex(registration, 32)
+        {
+            return Err(DENIED);
+        }
+        let mut item = pair.freeze()?;
+        let mut target = Hash::new("desktop-pairing-v1");
+        target
+            .text(&item.request.target_digest)
+            .text(registration)
+            .text("owned.local.checklists.read")
+            .text("desktop.handoff");
+        item.request.target_digest = target.finish();
+        item.request.registration_or_application = registration.to_owned();
+        for (key, value) in [
+            (
+                "caller",
+                format!("Centaurus 桌面主进程 · {}", item.rows[0].value),
+            ),
+            ("beneficiary", "当前 Windows 用户的桌面应用".to_owned()),
+            ("project", "本人在此资料实例中获权的本机清单项目".to_owned()),
+            (
+                "action",
+                "本次连接配对，允许只读查看和明确请求切回桌面。".to_owned(),
+            ),
+            (
+                "authorization_delta",
+                "只对本次连接生效，断开立即失效。保留原生客户端登记。".to_owned(),
+            ),
+            (
+                "consequence",
+                "仅在内存保存本次许可。无其他连接和未结操作时，可停止独立服务并切回桌面。"
+                    .to_owned(),
+            ),
+            (
+                "read_scope",
+                "项目名、可写会话标识、本机清单、状态、证据和结果。".to_owned(),
+            ),
+            (
+                "capabilities",
+                "只读查看。选择「回到桌面验收」或「切换到桌面工作台」才切换宿主。不能建单、执行、接管或代为验收。".to_owned(),
+            ),
+        ] {
+            let row = item
+                .rows
+                .iter_mut()
+                .find(|row| row.risk.id == key)
+                .ok_or(DENIED)?;
+            let mut h = Hash::new("value-v1");
+            h.text(key).text(&value);
+            row.risk.value_digest = h.finish();
+            row.value = value;
+        }
+        self.request(item, live, until)
+    }
+
     pub fn pairing(
         &self,
         pair: Pairing<'_>,

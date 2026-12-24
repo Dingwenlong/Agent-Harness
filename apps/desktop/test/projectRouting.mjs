@@ -5,6 +5,7 @@ import {tmpdir} from "node:os"
 import {resolve,join} from "node:path"
 import {createRequire} from "node:module"
 import {_electron} from "playwright-core"
+import {fixtureExecutable} from "./runtimeFixture.mjs"
 
 const root=await mkdtemp(join(tmpdir(),"centaurus-routing-"))
 const profile=join(root,"profile")
@@ -13,9 +14,9 @@ const base="export function price(x?: number) { return x ?? 0 }\n"
 const broken="export function price(x: number) { return x * 2 }\n"
 const fixed="export function price(x?: number) { return (x ?? 0) * 2 }\n"
 const cases=[{symbol:"price",args:[],expected:0,keep:true},{symbol:"price",args:[3],expected:6,keep:false}]
-const packed=process.argv[2]
 let app
 try{
+  const packed=await fixtureExecutable(root,profile)
   await writeFile(files[0],base)
   await writeFile(files[1],broken)
   app=await _electron.launch({executablePath:packed?resolve(packed):createRequire(import.meta.url)("electron"),

@@ -10,6 +10,7 @@ pub(crate) mod root;
 #[cfg(test)]
 mod tests;
 mod transport;
+pub(crate) use protocol::attach;
 pub use protocol::Host;
 pub use registry::Config;
 pub use root::{Ledger, Root};
@@ -178,15 +179,8 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         &json!({"type":"ready","protocol":"centaurus.runtime","version":1,"instance_epoch":host.epoch()}),
     )?;
     // The launcher owns the lifecycle pipe. EOF is an orderly shutdown.
-    let mut stop = vec![];
-    let count = input
-        .by_ref()
-        .take(16)
-        .read_until(b'\n', &mut stop)
-        .map_err(|_| DENIED)?;
+    drop(input);
+    let signal = attach::wait_launcher(&host);
     host.stop()?;
-    if count != 0 && stop != b"shutdown\n" && stop != b"shutdown\r\n" {
-        return Err(INVALID);
-    }
-    Ok(())
+    signal
 }

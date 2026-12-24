@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
+import {RuntimeWindow} from "./shell/runtimeWindow"
 import {CanvasLinks} from "./features/extensions/directoryCanvas"
 import {
   BookOpen,
@@ -1090,7 +1091,7 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
   )
 }
 createRoot(document.getElementById("root")!).render(
-  <ShellTitles>
-    <ProjectDesk studio={(entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating)=><Studio {...{entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating}}/>}/>
-  </ShellTitles>
+  <RuntimeWindow>{review=><ShellTitles>
+    <ProjectDesk runtimeReview={review} studio={(entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating)=><Studio {...{entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating}}/>}/>
+  </ShellTitles>}</RuntimeWindow>
 )

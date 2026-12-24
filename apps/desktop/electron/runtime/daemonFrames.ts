@@ -2,11 +2,12 @@ import type {Readable} from "node:stream"
 
 // The native writer serializes lane and id before payload. Bound the prefix
 // before buffering a partial frame, including when the peer never sends LF.
-export function readFrames(input:Readable,receive:(line:string)=>void,fail:()=>void){
+export function readFrames(input:Readable,receive:(line:string)=>void,fail:()=>void,frameSize?:()=>4095|65535){
   const decoder=new TextDecoder("utf-8",{fatal:true})
-  let used=0,limit=1024,buf=Buffer.allocUnsafe(1024)
+  let used=0,limit=frameSize?.()??1024,buf=Buffer.allocUnsafe(limit)
   function append(chunk:Buffer,start:number,end:number){
     while(start<end){
+      if(!used&&frameSize)limit=frameSize()
       if(used===1024&&limit===1024){
         const prefix=buf.toString("ascii",0,160)
         if(!/^\{(?:"id":"[a-f0-9-]{36}",)?"lane":"(tasks|studio|personal)",/.test(prefix))throw Error()
@@ -30,7 +31,7 @@ export function readFrames(input:Readable,receive:(line:string)=>void,fail:()=>v
         append(chunk,start,lf<0?chunk.length:lf)
         if(lf<0)return
         const line=decoder.decode(buf.subarray(0,used))
-        used=0;limit=1024
+        used=0;limit=frameSize?.()??1024
         if(buf.length>65536)buf=Buffer.allocUnsafe(1024)
         receive(line)
         start=lf+1

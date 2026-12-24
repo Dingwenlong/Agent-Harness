@@ -203,7 +203,7 @@ impl Tasks {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 fn exclusive(root: &Path) -> Result<std::fs::File> {
     crate::runtime::Root::resolve(root)?.lock()
 }
@@ -290,7 +290,8 @@ pub(crate) fn resident(entry: &Path, first: bool) -> Result<()> {
     crate::runtime::Config::test_root(root)?;
     let _writer = match physical.lock() {
         Ok(lock) => lock,
-        Err(e) if e == crate::runtime::BUSY && !first => match handoff::bootstrap(root, peer)? {
+        Err(e) if e == crate::runtime::BUSY && !first => match handoff::bootstrap(&physical, peer)?
+        {
             Some(lock) => lock,
             None => return Ok(()),
         },

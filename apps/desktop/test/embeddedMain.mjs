@@ -6,19 +6,23 @@ import {createRequire} from "node:module"
 import {join,resolve} from "node:path"
 import {build} from "esbuild"
 import {_electron} from "playwright-core"
+import {isolated,pairedDesktop} from "./runtimeFixture.mjs"
 
 export async function launchMain(scratch,backend,data={},probe=false){
   const profile=join(scratch,"profile")
-  const dir=join(scratch,"apps","desktop")
+  const pair=isolated?await pairedDesktop(scratch,profile):undefined
+  const dir=pair?.app??join(scratch,"apps","desktop")
   const dist=join(dir,"dist")
-  const release=join(scratch,"target","release")
-  const bin=process.platform==="win32"?"agent-daemon.exe":"agent-daemon"
-  await mkdir(profile)
-  await mkdir(release,{recursive:true})
-  await copyFile(resolve("../../target/release",bin),join(release,bin))
-  await cp("dist",dist,{recursive:true})
-  const {name,version,main}=JSON.parse(await readFile("package.json","utf8"))
-  await writeFile(join(dir,"package.json"),JSON.stringify({name,version,main,productName:"Centaurus"}))
+  if(!pair){
+    const release=join(scratch,"target","release")
+    const bin=process.platform==="win32"?"agent-daemon.exe":"agent-daemon"
+    await mkdir(profile)
+    await mkdir(release,{recursive:true})
+    await copyFile(resolve("../../target/release",bin),join(release,bin))
+    await cp("dist",dist,{recursive:true})
+    const {name,version,main}=JSON.parse(await readFile("package.json","utf8"))
+    await writeFile(join(dir,"package.json"),JSON.stringify({name,version,main,productName:"Centaurus"}))
+  }
   if(probe){
     // Exercise wrong-sender rejection from the actual workspace's webContents.
     await appendFile(join(dist,"preload.cjs"),`
@@ -40,7 +44,8 @@ export async function launchMain(scratch,backend,data={},probe=false){
             import {app} from "electron"
             import {planningInput} from "../shared/workPlan"
             export function textHost(){
-              if(app.isPackaged||!app.commandLine.hasSwitch("user-data-dir"))throw Error("isolated profile required")
+              if(app.isPackaged!==${!!pair}||!app.commandLine.hasSwitch("user-data-dir")||
+                app.getPath("userData")!==${JSON.stringify(profile)})throw Error("isolated profile required")
               let receive
               const host=createTextHost((...args)=>receive(...args))
               app.setupEmbedded=(parent,data)=>{
@@ -56,10 +61,12 @@ export async function launchMain(scratch,backend,data={},probe=false){
         })
       }
     }]})
-  const app=await _electron.launch({executablePath:createRequire(import.meta.url)("electron"),
-    args:[dir,"--user-data-dir="+profile,"--disable-gpu"],timeout:30000})
+  await pair?.seal()
+  const app=await _electron.launch({executablePath:pair?.exe??createRequire(import.meta.url)("electron"),
+    args:[...(pair?[]:[dir]),"--user-data-dir="+profile,"--disable-gpu"],timeout:30000})
   try{
     const page=await app.firstWindow()
+    await page.getByRole("banner").waitFor()
     await app.evaluate(({app,BrowserWindow,screen},{profile,data})=>{
       const [parent]=BrowserWindow.getAllWindows()
       if(app.getPath("userData")!==profile||!parent||BrowserWindow.getAllWindows().length!==1)
@@ -71,7 +78,6 @@ export async function launchMain(scratch,backend,data={},probe=false){
       parent.focus()
       app.setupEmbedded(parent,data)
     },{profile,data})
-    await page.getByRole("banner").waitFor()
     await page.getByLabel("任务目标",{exact:true}).waitFor()
     assert.equal(new URL(page.url()).pathname.split("/").at(-1),"index.html")
     assert.equal(await page.evaluate(()=>typeof window.personalText),"undefined")

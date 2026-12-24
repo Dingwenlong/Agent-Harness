@@ -19,8 +19,24 @@ export const localLabels:Record<LocalAction,string> = {
   checklist:"整理清单", report:"资料覆盖报告", review:"源码检查", patch:"生成补丁",
 }
 export type TaskRef = {space:string; id:string}
+// Ephemeral hand-off from the read-only Runtime view. Never used as a grant.
+export type RuntimeReview = TaskRef & {
+  session:string;run_ref:string;attempt:number;revision:number;version:1
+  hash:string;evidence:string;state:"completed";outcome:"pending"
+}
 export type TaskFiles = TaskRef & {filename:string; sources:string[]}
 export type SessionKey={space:string; id:string}
+type PromptState={id?:string;state?:string}
+type SessionProjection={skill:unknown;memory:{local:string[];remote:string[];prompts:{preference?:PromptState;skill?:PromptState}}}
+// Only a *bound* conversation needs this check. A prompt template has a
+// source/version/prefix before the user saves any text, and is not a draft.
+export function sessionContextLocked(turn:SessionProjection|null|undefined){
+  const memory=turn?.memory
+  if(!memory||!Array.isArray(memory.local)||!Array.isArray(memory.remote)||!memory.prompts)return true
+  const saved=(p?:PromptState)=>p?.state==="draft"&&!!p.id
+  return !!turn.skill||memory.local.length>0||memory.remote.length>0||
+    saved(memory.prompts.preference)||saved(memory.prompts.skill)
+}
 export type SessionRow=SessionKey & {
   generation:number; first:boolean; title:string; summary:string; draft:boolean
 }
@@ -80,6 +96,7 @@ export type LoopProgress = {
 }
 export type ProjectState = {home:string; spaces:Project[]; tasks:TaskRow[]; plans:PlanRow[]}
 export type TaskDetail = TaskRow & {
+  runtimeRun?:string;reviewSeal?:string
   artifacts?:OutcomeEntry[];routing?:Routing;canCorrect?:boolean
   units?:{step:number;state:string;used:number;inputHash:string|null;outputHash:string|null;evidence:string|null}[]
   session:string
@@ -91,7 +108,17 @@ export type TaskDetail = TaskRow & {
   plan?:PlanRow
   sources:{name:string;text:string;hash:string}[]
 }
-export type ReviewIntent = TaskRef & { revision:number; hash:string; decision:"accept"|"reject" }
+export type ReviewIntent = TaskRef & { revision:number; hash:string; decision:"accept"|"reject";reviewSeal?:string }
+export function matchesRuntimeReview(task:TaskDetail,expected:RuntimeReview){
+  const primary=task.artifacts?.[0]
+  return expected.state==="completed"&&expected.outcome==="pending"&&expected.version===1&&expected.attempt===1&&
+    task.state===expected.state&&task.outcome===expected.outcome&&task.action==="checklist"&&!task.parent&&
+    task.id===expected.id&&task.space===expected.space&&task.session===expected.session&&task.attempt===expected.attempt&&
+    task.revision===expected.revision&&task.hash===expected.hash&&task.runtimeRun===expected.run_ref&&
+    !!task.reviewSeal&&task.evidence===expected.evidence&&!task.withdrawn&&!task.invalidated&&!task.paused&&
+    task.artifacts?.length===1&&primary?.version===expected.version&&primary.hash===expected.hash&&
+    primary.attempt===expected.attempt&&primary.status==="pending"&&primary.complete&&!primary.invalidated
+}
 export type PersonalMemory = {
   revision:number
   verbosity:"concise"|"detailed"|null
