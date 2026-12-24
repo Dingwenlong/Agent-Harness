@@ -120,7 +120,7 @@ def audit():
     lock = json.loads(read(ROOT / "apps/desktop/package-lock.json"))
     if lock["version"] != version or lock["packages"][""]["version"] != version:
         errors.append("桌面包与锁文件版本不同")
-    daemon = read(ROOT / "crates/agent-daemon/Cargo.toml")
+    daemon = read(ROOT / "core/agent-daemon/Cargo.toml")
     if not re.search(r'(?m)^version\s*=\s*"' + re.escape(version) + r'"\s*$', daemon):
         errors.append("桌面包与 agent-daemon 版本不同")
     overview = read(ROOT / "README.md")
@@ -162,7 +162,7 @@ def audit():
             refs = [link for _, link in LINK.findall(evidence)]
             if not refs:
                 errors.append(at + " 缺证据路径")
-            if state == "桌面" and not any(r.startswith(("../../apps/", "../../crates/")) for r in refs):
+            if state == "桌面" and not any(r.startswith(("../../apps/", "../../core/")) for r in refs):
                 errors.append(at + " 缺桌面实现或测试")
             if name == "interactions" and not any("/test/" in r for r in refs):
                 errors.append(at + " 缺交互回归入口")

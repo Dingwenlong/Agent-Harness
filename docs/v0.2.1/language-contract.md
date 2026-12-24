@@ -51,6 +51,6 @@ R1 统一应用语言、语义键和受信确认的呈现。R2 通过内部 SDK 
 
 以下路径相对 `apps/desktop/`，列出后续接入位置。
 
-- **设置与主窗口**　从 `web/settings.tsx`、`web/appearancePanel.tsx` 接入选择器。由 `web/projectDesk.tsx` 上层共享语言状态，让导航、驾驶舱、对话和画布一起更新。
-- **主进程与原生界面**　`electron/main.ts` 在首屏读取已核对的偏好缓存，连接后向 Runtime 回读。主进程只适配原生显示和旧偏好迁移，不另存第二份权威设置。通过 `shared.ts`、`electron/preload.ts` 的受限接口同步枚举值，验证调用来源，拒绝任意路径、脚本、翻译文本和未知值。托盘菜单随切换更新，新开的原生提示使用当前语言。
-- **嵌入页与审批**　`electron/textHost.ts`、`electron/textPreload.ts` 同步文本页。由 `electron/reviewPreload.ts` 控制的审批及原生确认在打开时固定语言，直至本次关闭。保留原文、滚动到底、可信点击及一次性审批规则。切换语言不触发确认、重发或重新授权。
+- **设置与主窗口**　从 `web/features/settings/settings.tsx`、`web/features/settings/appearancePanel.tsx` 接入选择器。由 `web/shell/projectDesk.tsx` 上层共享语言状态，让导航、驾驶舱、对话和画布一起更新。
+- **主进程与原生界面**　`electron/main.ts` 在首屏读取已核对的偏好缓存，连接后向 Runtime 回读。主进程只适配原生显示和旧偏好迁移，不另存第二份权威设置。通过 `shared/desktop.ts`、`electron/preload.ts` 的受限接口同步枚举值，验证调用来源，拒绝任意路径、脚本、翻译文本和未知值。托盘菜单随切换更新，新开的原生提示使用当前语言。
+- **嵌入页与审批**　`electron/window/textHost.ts`、`electron/window/textPreload.ts` 同步文本页。由 `electron/window/reviewPreload.ts` 控制的审批及原生确认在打开时固定语言，直至本次关闭。保留原文、滚动到底、可信点击及一次性审批规则。切换语言不触发确认、重发或重新授权。

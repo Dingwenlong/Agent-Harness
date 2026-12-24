@@ -22,7 +22,7 @@
 
 两组各选一项，撤销一组。切换到常用模板再返回。桌面端核对取消确认仍保留原偏好，返回会话后目标草稿未丢失。
 
-桌面对照　[projectLearning.tsx](../../../../apps/desktop/web/projectLearning.tsx) · [projectLearning.css](../../../../apps/desktop/web/projectLearning.css)
+桌面对照　[projectLearning.tsx](../../../../apps/desktop/web/features/learning/projectLearning.tsx) · [projectLearning.css](../../../../apps/desktop/web/features/learning/projectLearning.css)
 
 相关测试　[learning.mjs](../../../../apps/desktop/test/learning.mjs) · [personalSpace.mjs](../../../../apps/desktop/test/personalSpace.mjs)
 

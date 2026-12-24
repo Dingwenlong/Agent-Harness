@@ -38,8 +38,8 @@ const interrupted = {
 const sha = text => createHash("sha256").update(text).digest("hex")
 
 const channel = `
-import { projectInput as fixtureInput } from "../projectPlan"
-import {reflectionInput} from "../reflection"
+import { projectInput as fixtureInput } from "../../shared/projectPlan"
+import {reflectionInput} from "../../shared/reflection"
 async function packageBinary(){
   if(app.isPackaged||!app.commandLine.hasSwitch("user-data-dir"))throw Error("not isolated")
   if(!app.trace)throw Error("fixture not ready")

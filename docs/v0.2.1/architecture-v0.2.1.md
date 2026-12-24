@@ -40,12 +40,12 @@ flowchart TB
 
 | 当前可核对的实现 | V0.2.1 目标归属 | 保留的约束 |
 |---|---|---|
-| [桌面启动与独占锁](../../crates/agent-daemon/src/desktop.rs)、[Windows 交接](../../crates/agent-daemon/src/desktop/handoff.rs) | Rust 统一选择资料实例、取得独占锁、验证客户端、管理并发连接与后台租期 | 保留现有受限后台交接。旧私有协议不直接暴露给新客户端 |
-| [主进程连接](../../apps/desktop/electron/daemon.ts)、[项目指令](../../apps/desktop/electron/projectTasks.ts)、派发确认 `dispatch.ts` | Rust 统一校验目标、版本、费用、授权、动作认领与回执。宿主仅传递选择和可信交互事实 | 客户端不能自行断言授权成功。桌面专有能力未迁移时显式不可用 |
-| [个人计划](../../apps/desktop/electron/projectLoop.ts)、[编排核心](../../crates/agent-kernel/src/orchestration.rs) | 已批准的执行与恢复脱离页面定时器。模型凭据仍由原受信保管机制托管 | 登录态、套餐许可、API Key 和实际计费路径分别核对。迁移不解锁新模型或外发 |
-| 目录宿主 `directoryHost.ts`、[文件读取](../../apps/desktop/electron/documents.ts) | 宿主选定文件，Rust 复核范围与快照。依赖特定解析器的能力通过按需工作进程单独协商 | 不要求第一批移植全部解析器。不支持就列明缺口，禁止透传本机路径或执行脚本 |
+| [桌面启动与独占锁](../../core/agent-daemon/src/desktop.rs)、[Windows 交接](../../core/agent-daemon/src/desktop/handoff.rs) | Rust 统一选择资料实例、取得独占锁、验证客户端、管理并发连接与后台租期 | 保留现有受限后台交接。旧私有协议不直接暴露给新客户端 |
+| [主进程连接](../../apps/desktop/electron/runtime/daemon.ts)、[项目指令](../../apps/desktop/electron/ipc/projectTasks.ts)、派发确认 [dispatch.ts](../../apps/desktop/electron/tasks/dispatch.ts) | Rust 统一校验目标、版本、费用、授权、动作认领与回执。宿主仅传递选择和可信交互事实 | 客户端不能自行断言授权成功。桌面专有能力未迁移时显式不可用 |
+| [个人计划](../../apps/desktop/electron/tasks/projectLoop.ts)、[编排核心](../../core/agent-kernel/src/orchestration.rs) | 已批准的执行与恢复脱离页面定时器。模型凭据仍由原受信保管机制托管 | 登录态、套餐许可、API Key 和实际计费路径分别核对。迁移不解锁新模型或外发 |
+| 目录宿主 [directoryHost.ts](../../apps/desktop/electron/extensions/directoryHost.ts)、[文件读取](../../apps/desktop/electron/native/documents.ts) | 宿主选定文件，Rust 复核范围与快照。依赖特定解析器的能力通过按需工作进程单独协商 | 不要求第一批移植全部解析器。不支持就列明缺口，禁止透传本机路径或执行脚本 |
 | 任务观察 `store/console/live.rs`、任务事件 `desktop/events.rs` | 复用权威读模型，每个连接持有独立的订阅、游标、流量限制与失权清理 | 沿用原任务、原授权和原证据。跨库事实分别核对，不假设原子提交 |
-| [React 工作区](../../apps/desktop/web/projectDesk.tsx)、[桌面桥接](../../apps/desktop/electron/preload.ts) | React 通过注入的客户端访问业务。Electron 保留窗口、托盘、原生文件选择和桌面确认 | 核心不依赖 DOM、WebView 或某一渲染器。前端无权写数据库、调用任意 IPC 或访问密钥 |
+| [React 工作区](../../apps/desktop/web/shell/projectDesk.tsx)、[桌面桥接](../../apps/desktop/electron/preload.ts) | React 通过注入的客户端访问业务。Electron 保留窗口、托盘、原生文件选择和桌面确认 | 核心不依赖 DOM、WebView 或某一渲染器。前端无权写数据库、调用任意 IPC 或访问密钥 |
 
 复用现有五个 crate 的职责。协议类型归 `agent-proto`，连接与宿主适配归 `agent-daemon`，业务编排归 `agent-kernel`，权威状态与恢复归 `agent-storage`，受控实现归 `agent-local-tools`。适配器不得持有第二套任务队列或领域状态机。
 

@@ -2,9 +2,9 @@
 
 > **[V0.2.0 适用范围](../README.md)**　本页保留本版依赖的基础约束。下文的离线用例与目标设计均不表示桌面已开放。
 
-[contracts.rs](../../../crates/agent-kernel/tests/phase1_contracts.rs) 通过 Cargo 目标 `phase1_contracts` 编译。身份、路由和推理用途取自 [agent-proto](../../../crates/agent-proto/src/lib.rs)，审查与预算类型取自 [review.rs](../../../crates/agent-proto/src/review.rs)。其余签名按下表描述各 crate 的目标归属。UI 只消费授权投影，不得导出进程内授权、查询结果、审计或存储记录。
+[contracts.rs](../../../core/agent-kernel/tests/phase1_contracts.rs) 通过 Cargo 目标 `phase1_contracts` 编译。身份、路由和推理用途取自 [agent-proto](../../../core/agent-proto/src/lib.rs)，审查与预算类型取自 [review.rs](../../../core/agent-proto/src/review.rs)。其余签名按下表描述各 crate 的目标归属。UI 只消费授权投影，不得导出进程内授权、查询结果、审计或存储记录。
 
-**V0.1 Beta 实际归属**　任务 DTO 在 `agent-proto::local_tasks`，纯本机工具在 `agent-local-tools`。`agent-storage::local_tasks::store` 持有任务事务、会话记忆与技能发布。`agent-kernel` 通过 `orchestration` 推进项目计划，通过 `tool_calling` 校验有参工具调用。daemon 处理受信交互、凭据和厂商协议，通过 [`ModelPort::send(self, Dispatch)`](../../../crates/agent-kernel/src/model.rs) 消费单次发送许可。下表的通用异步接口是目标契约。
+**V0.1 Beta 实际归属**　任务 DTO 在 `agent-proto::local_tasks`，纯本机工具在 `agent-local-tools`。`agent-storage::local_tasks::store` 持有任务事务、会话记忆与技能发布。`agent-kernel` 通过 `orchestration` 推进项目计划，通过 `tool_calling` 校验有参工具调用。daemon 处理受信交互、凭据和厂商协议，通过 [`ModelPort::send(self, Dispatch)`](../../../core/agent-kernel/src/model.rs) 消费单次发送许可。下表的通用异步接口是目标契约。
 
 ## 1. 边界与共同约束
 
@@ -37,7 +37,7 @@
 | `AuthMethod` | `api_key / chatgpt_oauth / enterprise_sso / none` | 如何验证本次模型使用权限。`none` 只用于合规本机后端，企业身份校验仍执行。 |
 | `BillingSource` | `chatgpt_plan / api_project / enterprise / local_compute` | 用量归属。费率、促销抵扣和可用余额以服务方账单为准。 |
 
-显式映射 `OpenAi → openai`、`DeepSeek → deepseek`、`OpenAiCompatible → openai_compatible`、`ChatGptOAuth → chatgpt_oauth`、`ChatGptPlan → chatgpt_plan`，避免缩写被自动拆词。`RouteBinding::supported_combination` 只校验[类型允许的组合](../../../crates/agent-proto/src/lib.rs)，不会签发访问许可。应用还须验证配置中的服务商实际身份、模型映射、账户或项目、工作区、用途和来源限制。示例中两个 OpenAI 路径可以复用同一端点 ID，不能共享授权、凭据、缓存或账单。
+显式映射 `OpenAi → openai`、`DeepSeek → deepseek`、`OpenAiCompatible → openai_compatible`、`ChatGptOAuth → chatgpt_oauth`、`ChatGptPlan → chatgpt_plan`，避免缩写被自动拆词。`RouteBinding::supported_combination` 只校验[类型允许的组合](../../../core/agent-proto/src/lib.rs)，不会签发访问许可。应用还须验证配置中的服务商实际身份、模型映射、账户或项目、工作区、用途和来源限制。示例中两个 OpenAI 路径可以复用同一端点 ID，不能共享授权、凭据、缓存或账单。
 
 `InferenceGrant` 绑定 `owner_id, source_spaces, purpose, backend, endpoint_id, provider, auth_method, billing_source, config_revision`。每次发送、复用、续办及提交结果时核对原始路由。常规 OAuth 续期仅更新受保护凭据代次，涉及授权或计费变化的操作必须推进配置修订。`ModelRequest.route` 不能原样发往服务商。
 
@@ -73,7 +73,7 @@
 | `agent-ptc` | 定义 `HostCall`。Kernel 实现回调，持有执行上下文，逐次授权和认领。VM 无数据库和模型凭据。 |
 | `agent-skills` | `SkillProvider.lookup / propose / publish`。草案从不可变内容引用生成，发布需核对发布意图与专用批准。Memory 与 Skills 仅消费各自事件。 |
 | `agent-bus` | `Transport.wake` 按账户、空间、事件和受众唤醒本地消费者。通道只负责通知，持久记录来自 `destination=local` 的 outbox。 |
-| `agent-storage` | 提供短事务、审计、去重、版本快照与回放水位。基线 DDL 见 [schema.sql](../../../crates/agent-storage/migrations/001-base.sql)，桌面迁移见[存储契约](storage.md)。 |
+| `agent-storage` | 提供短事务、审计、去重、版本快照与回放水位。基线 DDL 见 [schema.sql](../../../core/agent-storage/migrations/001-base.sql)，桌面迁移见[存储契约](storage.md)。 |
 | `agent-kernel` | 负责模型编排和 `Validator`。`TaskAcceptance` 为冻结输入，`ExecutionEvidence` 为可复核依据，`OutcomeEvaluation` 是带版本的独立结论。v2.3 的 [ReviewLoop](review-runtime.md) 独立发起只读审查，Validator 仍不访问模型。 |
 | `agent-daemon` | 装配上述端口、受信请求上下文和可用端点。注册确定性检查器、处理超时、订阅、恢复及待投事件。 |
 

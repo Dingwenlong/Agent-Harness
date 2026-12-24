@@ -17,6 +17,6 @@
 
 从无画布项目导入资料，提炼、核对、确认并回查原文。检查跨项目切换、旧版失效、批量选择、无结果和取消审核。用左栏、项目旁加号或 Alt + N 新建对话，确认不会误带旧附件或提示操作占用。
 
-桌面对照　[projectDesk.tsx](../../../../apps/desktop/web/projectDesk.tsx) · [knowledgeHub.tsx](../../../../apps/desktop/web/knowledgeHub.tsx) · [knowledge.tsx](../../../../apps/desktop/web/knowledge.tsx)
+桌面对照　[projectDesk.tsx](../../../../apps/desktop/web/shell/projectDesk.tsx) · [knowledgeHub.tsx](../../../../apps/desktop/web/features/knowledge/knowledgeHub.tsx) · [knowledge.tsx](../../../../apps/desktop/web/features/knowledge/knowledge.tsx)
 
 相关测试　[projectKnowledge.mjs](../../../../apps/desktop/test/projectKnowledge.mjs) · [knowledge.mjs](../../../../apps/desktop/test/knowledge.mjs)

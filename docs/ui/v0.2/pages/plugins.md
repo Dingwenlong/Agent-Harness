@@ -22,7 +22,7 @@
 
 输入「查重」，切换到代码检查确认不会返回同一组工具。停用后检查列表仍保留工具说明。
 
-桌面对照　[plugins.tsx](../../../../apps/desktop/web/plugins.tsx) · [plugins.css](../../../../apps/desktop/web/plugins.css)
+桌面对照　[plugins.tsx](../../../../apps/desktop/web/features/extensions/plugins.tsx) · [plugins.css](../../../../apps/desktop/web/features/extensions/plugins.css)
 
 相关测试　[plugins.mjs](../../../../apps/desktop/test/plugins.mjs) · [directory.mjs](../../../../apps/desktop/test/directory.mjs)
 

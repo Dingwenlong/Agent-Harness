@@ -120,7 +120,7 @@ def bind_connection(db, profile, root_owner):
 
 
 def init(db):
-    db.executescript((Path(__file__).resolve().parents[3] / "crates/agent-storage/migrations/001-base.sql").read_text(encoding="utf-8"))
+    db.executescript((Path(__file__).resolve().parents[3] / "core/agent-storage/migrations/001-base.sql").read_text(encoding="utf-8"))
     assert one(db, "PRAGMA foreign_keys") == 1
     assert one(db, "SELECT count(*) FROM pragma_table_list WHERE strict=1") == 15
     assert one(db, "SELECT count(*) FROM pragma_table_list WHERE type='virtual'") == 2
@@ -501,7 +501,7 @@ def legacy_isolation():
 
 
 def review_migration():
-    migration = (Path(__file__).resolve().parents[3] / "crates" / "agent-storage"
+    migration = (Path(__file__).resolve().parents[3] / "core" / "agent-storage"
                  / "migrations" / "002-review.sql").read_text(encoding="utf-8")
     with closing(sqlite3.connect(":memory:")) as db:
         bootstrap(db)

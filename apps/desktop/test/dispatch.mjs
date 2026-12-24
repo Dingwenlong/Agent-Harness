@@ -17,7 +17,7 @@ async function load(entry){
   const result=await build({entryPoints:["electron/"+entry+".ts"],bundle:true,write:false,format:"esm",platform:"node"})
   return import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].contents).toString("base64"))
 }
-const {dispatchController}=await load("dispatch")
+const {dispatchController}=await load("tasks/dispatch")
 const gate={action:"hold",run_id:"1".repeat(64),expected_revision:1,expected_gate_revision:1,guard:"2".repeat(64)}
 async function boundary(){
   const commands=[]
@@ -54,8 +54,8 @@ await boundary()
 // Feed the real frame router, subscription and console reader while the
 // confirmation callback is pending. Only a scope change cancels the intent.
 async function duringPrompt(change){
-  const {consoleReader}=await load("agentConsole")
-  const {subscriptions}=await load("daemonFrames")
+  const {consoleReader}=await load("tasks/agentConsole")
+  const {subscriptions}=await load("runtime/daemonFrames")
   const routes=subscriptions(),subscription=randomUUID(),stream="f".repeat(32),epoch="1"
   const space="a".repeat(32),row={id:"b".repeat(32),group:"active"}
   const query={space,filter:{group:"all",mode:"all",query:""},cursor:null}

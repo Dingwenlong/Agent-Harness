@@ -22,7 +22,7 @@
 
 点选两张卡再取消其中一张，检查数量。打开「更多」，进入目录或收件箱。空白任务仍能从左栏独立发起。
 
-桌面对照　[app.tsx](../../../../apps/desktop/web/app.tsx) · [board.tsx](../../../../apps/desktop/web/board.tsx) · [folderCards.tsx](../../../../apps/desktop/web/folderCards.tsx) · [ProjectionCards.tsx](../../../../apps/desktop/web/ProjectionCards.tsx)
+桌面对照　[app.tsx](../../../../apps/desktop/web/app.tsx) · [board.tsx](../../../../apps/desktop/web/features/canvas/board.tsx) · [folderCards.tsx](../../../../apps/desktop/web/features/canvas/folderCards.tsx) · [ProjectionCards.tsx](../../../../apps/desktop/web/features/canvas/ProjectionCards.tsx)
 
 相关测试　[centaurus.mjs](../../../../apps/desktop/test/centaurus.mjs) · [projections.mjs](../../../../apps/desktop/test/projections.mjs) · [folders.mjs](../../../../apps/desktop/test/folders.mjs)
 

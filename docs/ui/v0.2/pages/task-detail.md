@@ -22,7 +22,7 @@
 
 切换排版和原文，展开依据。分别预览采纳与不采纳。模板入口只在可复用的样例结果上出现。
 
-桌面对照　[projectDesk.tsx](../../../../apps/desktop/web/projectDesk.tsx) · [markdown.tsx](../../../../apps/desktop/web/markdown.tsx) · [taskLifecycle.tsx](../../../../apps/desktop/web/taskLifecycle.tsx)
+桌面对照　[projectDesk.tsx](../../../../apps/desktop/web/shell/projectDesk.tsx) · [markdown.tsx](../../../../apps/desktop/web/components/markdown.tsx) · [taskLifecycle.tsx](../../../../apps/desktop/web/features/tasks/taskLifecycle.tsx)
 
 相关测试　[projectTasks.mjs](../../../../apps/desktop/test/projectTasks.mjs) · [markdown.mjs](../../../../apps/desktop/test/markdown.mjs) · [learning.mjs](../../../../apps/desktop/test/learning.mjs)
 

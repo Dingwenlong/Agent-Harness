@@ -10,7 +10,7 @@ function buildCompiler() {
   const dir = mkdtempSync(join(tmpdir(), "harness-compiler-"))
   const outfile = join(dir, "compiler.cjs")
   try {
-    buildSync({ entryPoints: [fileURLToPath(new URL("../electron/compileProject.ts", import.meta.url))],
+    buildSync({ entryPoints: [fileURLToPath(new URL("../electron/workers/compileProject.ts", import.meta.url))],
       outfile, bundle: true, platform: "node", target: "node22", logLevel: "silent" })
     return createRequire(import.meta.url)(outfile).compileProject
   } finally {

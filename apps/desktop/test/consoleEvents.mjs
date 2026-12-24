@@ -9,8 +9,8 @@ async function load(entry){
   const result=await build({entryPoints:["electron/"+entry+".ts"],bundle:true,write:false,format:"esm",platform:"node"})
   return import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].contents).toString("base64"))
 }
-const {readFrames,subscriptions,counter}=await load("daemonFrames")
-const {watchPage}=await load("consoleWatch")
+const {readFrames,subscriptions,counter}=await load("runtime/daemonFrames")
+const {watchPage}=await load("tasks/consoleWatch")
 const id=randomUUID(),stream="a".repeat(32),epoch="3",after="9007199254740992"
 const ack={subscription:id,v:1,stream,epoch,after}
 const packet=(seq,patch={})=>({lane:"events",id,payload:{v:1,kind:"changed",stream,epoch,seq:String(BigInt(after)+BigInt(seq)),class:"attention",...patch}})
@@ -82,7 +82,7 @@ assert.deepEqual(signals,[false,true])
 assert.deepEqual(commands,["console.subscribe","console.changes","console.unsubscribe"])
 // Advance the 120 s clock without sleeping. Keep heartbeats healthy, then
 // race renewal against a queued change. Only the full snapshot can renew.
-const {consoleReader}=await load("agentConsole")
+const {consoleReader}=await load("tasks/agentConsole")
 mock.timers.enable({apis:["Date","setTimeout"],now:1000000})
 try{
   let sub,ttl=120000

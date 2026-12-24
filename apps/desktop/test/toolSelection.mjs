@@ -6,7 +6,7 @@ import {build} from "esbuild"
 
 const desktop=resolve(import.meta.dirname,"..")
 const {outputFiles}=await build({
-  stdin:{contents:'export {selectTools,SelectionError} from "./electron/toolSelection"; export {customRequest} from "./electron/customModels"',
+  stdin:{contents:'export {selectTools,SelectionError} from "./electron/native/toolSelection"; export {customRequest} from "./electron/models/customModels"',
     resolveDir:desktop},platform:"node",format:"esm",bundle:true,write:false,
 })
 const {selectTools,SelectionError,customRequest}=await import("data:text/javascript;base64,"+Buffer.from(outputFiles[0].contents).toString("base64"))

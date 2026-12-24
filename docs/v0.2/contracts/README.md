@@ -9,10 +9,10 @@
 | 项目与会话 | 画布可选。每项任务独立执行、记录、验收。在线网页和真实 Fork 仍关闭 | [任务身份](task-space.md) · [任务模式](task-modes.md) · [会话面板](workspace-contracts.md) |
 | 模型与身份 | 本机身份和模型账号分离。出站复核项目、会话、驻留、计费与授权。普通文本页内发送，不替代规划或工具批准 | [身份](identity.md) · [个人模型](personal-models.md) · [服务商授权](provider-auth.md) · [路由](gateway.md) · [交互](../../ui/v0.2/desktop-shell.md) |
 | 执行与验收 | 保留权限拒绝优先、一次性审批、动作防重放和人工验收。派发与续订受控 | [角色与验收](task.md) · [执行与恢复](execution.md) · [独立复核](review-runtime.md) · [控制台](../agent-console-contract.md) |
-| 数据与升级 | 当前任务库 CTSK 8。保留旧库查阅和未决动作结算。Rust 从存储模块加载同一份基础 SQL | [事务](storage.md) · [基础 SQL](../../../crates/agent-storage/migrations/001-base.sql) · [升级至 CTSK 8](../alpha.3b.md) · [兼容测试](legacy-tests.md) |
+| 数据与升级 | 当前任务库 CTSK 8。保留旧库查阅和未决动作结算。Rust 从存储模块加载同一份基础 SQL | [事务](storage.md) · [基础 SQL](../../../core/agent-storage/migrations/001-base.sql) · [升级至 CTSK 8](../alpha.3b.md) · [兼容测试](legacy-tests.md) |
 | 资料与学习 | 原件、摘录和已确认知识分开授权。强制规则放不下时阻断，个人偏好与技能可撤销 | [文件与知识](folders-and-knowledge.md) · [知识原子](knowledge-atoms.md) · [任务知识](task-knowledge.md) · [经验治理](learning.md) |
 | 工具与隔离 | 项目授权、目录发现和工具执行分离。真实工程执行与原目录写回仍关闭 | [插件](plugins.md) · [扩展目录](../extension-directory-contract.md) · [小工具](../mini-tools-contract.md) · [工程执行边界](engineering.md) |
-| 接口与回归 | 运行接口以对应 crate 的实现为准。签名示例和测试夹具仅用于检查 | [Port 与 DTO](ports.md) · [Rust 契约测试](../../../crates/agent-kernel/tests/phase1_contracts.rs) · [验收来源](../../regression/sources/base.md) |
+| 接口与回归 | 运行接口以对应 crate 的实现为准。签名示例和测试夹具仅用于检查 | [Port 与 DTO](ports.md) · [Rust 契约测试](../../../core/agent-kernel/tests/phase1_contracts.rs) · [验收来源](../../regression/sources/base.md) |
 
 ## 离线检查
 

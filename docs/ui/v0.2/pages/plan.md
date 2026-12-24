@@ -22,7 +22,7 @@
 
 在两种方式之间切换，检查主按钮文案和用量说明同时变化。离线稿只展示范围。
 
-桌面对照　[projectPlanView.tsx](../../../../apps/desktop/web/projectPlanView.tsx) · [projectDesk.tsx](../../../../apps/desktop/web/projectDesk.tsx)
+桌面对照　[projectPlanView.tsx](../../../../apps/desktop/web/features/tasks/projectPlanView.tsx) · [projectDesk.tsx](../../../../apps/desktop/web/shell/projectDesk.tsx)
 
 相关测试　[projectPlan.mjs](../../../../apps/desktop/test/projectPlan.mjs) · [projectPlanFlow.mjs](../../../../apps/desktop/test/projectPlanFlow.mjs)
 

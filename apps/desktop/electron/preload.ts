@@ -1,8 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron"
-import type { Desktop } from "../shared"
-import type {FileOffer} from "../conversation"
-import type {ProfileRequest} from "../projectTasks"
-import type {TeamFields} from "../homeChat"
+import type { Desktop } from "../shared/desktop"
+import type {FileOffer} from "../shared/conversation"
+import type {ProfileRequest} from "../shared/projectTasks"
+import type {TeamFields} from "../shared/homeChat"
 
 // The workspace can read a profile, but cannot supply a new permission
 // payload. Capture the displayed controls before the page handles the click.
@@ -126,7 +126,7 @@ const api: Desktop = {
     dispatch:token=>ipcRenderer.invoke("project-dispatch",token),
     execution:target=>ipcRenderer.invoke("project-execution",target),
     onPlan:notify=>{
-      const listener=(_:unknown,preview:import("../conversation").ExecutionPreview)=>notify(preview)
+      const listener=(_:unknown,preview:import("../shared/conversation").ExecutionPreview)=>notify(preview)
       ipcRenderer.on("project-execution-plan",listener)
       return ()=>{ipcRenderer.off("project-execution-plan",listener)}
     },

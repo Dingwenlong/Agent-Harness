@@ -22,7 +22,7 @@
 
 切换旧记录的依据区域，查看原始版本。返回任务记录后应仍可区分旧任务与新计划。
 
-桌面对照　[centaurus.tsx](../../../../apps/desktop/web/centaurus.tsx) · [app.tsx](../../../../apps/desktop/web/app.tsx) · [writing.tsx](../../../../apps/desktop/web/writing.tsx) · [taskModes.tsx](../../../../apps/desktop/web/taskModes.tsx)
+桌面对照　[centaurus.tsx](../../../../apps/desktop/web/shell/centaurus.tsx) · [app.tsx](../../../../apps/desktop/web/app.tsx) · [writing.tsx](../../../../apps/desktop/web/features/tasks/writing.tsx) · [taskModes.tsx](../../../../apps/desktop/web/features/tasks/taskModes.tsx)
 
 相关测试　[legacySuite.mjs](../../../../apps/desktop/test/legacySuite.mjs) · [modes.mjs](../../../../apps/desktop/test/modes.mjs)
 

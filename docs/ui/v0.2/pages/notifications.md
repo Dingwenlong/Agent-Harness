@@ -22,7 +22,7 @@
 
 在离线稿中切换已连接与断开示例，验证空态仍可进入收件箱。
 
-桌面对照　[shell.tsx](../../../../apps/desktop/web/shell.tsx) · [folders.tsx](../../../../apps/desktop/web/folders.tsx)
+桌面对照　[shell.tsx](../../../../apps/desktop/web/shell/shell.tsx) · [folders.tsx](../../../../apps/desktop/web/features/canvas/folders.tsx)
 
 相关测试　[folders.mjs](../../../../apps/desktop/test/folders.mjs) · [centaurus.mjs](../../../../apps/desktop/test/centaurus.mjs)
 

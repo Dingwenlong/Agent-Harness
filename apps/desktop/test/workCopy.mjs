@@ -21,7 +21,7 @@ let app
 try{
   await mkdir(profile)
   const file=join(scratch,"copy.mjs")
-  await build({entryPoints:["electron/workCopy.ts"],platform:"node",format:"esm",bundle:true,outfile:file})
+  await build({entryPoints:["electron/tasks/workCopy.ts"],platform:"node",format:"esm",bundle:true,outfile:file})
   const {copyWorkAnswer:copy}=await import(pathToFileURL(file).href)
   let imports=0
   async function studio(cmd){

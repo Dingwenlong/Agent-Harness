@@ -85,11 +85,11 @@
 | 依据 | 已有可复用事实 | 控制台仍需补齐 |
 |---|---|---|
 | [项目与会话](contracts/task-space.md) | 同一项目可有多个会话，任务可脱离画布执行。一次工作可以被多处引用 | 只投影可核权根任务，按项目分页，按完整键定位。未绑定的草稿、咨询和计划单独保留 |
-| [任务生命周期](../../crates/agent-storage/src/local_tasks/store/lifecycle.rs) | 任务修订、执行尝试、编辑暂停、消耗、未决动作与原回执可查 | 跨窗口权限代次、快照一致性、运行中可观测性和根任务派发开关 |
-| [项目规则与执行器](../../crates/agent-storage/src/local_tasks/store/context.rs) | 按获准版本使用工具、技能与插件，已知步骤可按依赖核对 | 独立角色实例、单次模型票据、并发调度和可核实费用。步骤名不能证明独立 Agent 正在运行 |
+| [任务生命周期](../../core/agent-storage/src/local_tasks/store/lifecycle.rs) | 任务修订、执行尝试、编辑暂停、消耗、未决动作与原回执可查 | 跨窗口权限代次、快照一致性、运行中可观测性和根任务派发开关 |
+| [项目规则与执行器](../../core/agent-storage/src/local_tasks/store/context.rs) | 按获准版本使用工具、技能与插件，已知步骤可按依赖核对 | 独立角色实例、单次模型票据、并发调度和可核实费用。步骤名不能证明独立 Agent 正在运行 |
 | [工具与插件](contracts/plugins.md) | 可沿用能力发现、输入约束、项目核权和原动作回执 | 小工具独立版本、项目启用、画布引用、依赖匹配和可移植分发。旧工具记录不自动升级为个人资产 |
-| [外部包](../../crates/agent-storage/src/studio/portable.rs)与[提炼技能](../../crates/agent-storage/src/local_tasks/store/learn/package.rs) | 外部导入包在个人库保存静态快照，旧授权按画布记录。会话提炼技能另有项目版本和只读归档 | 按 AD33 发现文件包，统一核对来源、版本和项目授权。历史任务保留原引用，不从当前磁盘内容推断当时使用的版本 |
-| [版本成果](../../crates/agent-storage/src/local_tasks/store/outcomes.rs) · [画布与旧库](contracts/legacy-tests.md) | 整组验收、消息交付、固定版本交接、撤回、引用卡及待投恢复。旧 Studio 只结算既有任务 | 对照不同候选、来源失权后的缓存失效、多个来源的授权水位。不得按标题、同号或文件摘要自动拼接 |
+| [外部包](../../core/agent-storage/src/studio/portable.rs)与[提炼技能](../../core/agent-storage/src/local_tasks/store/learn/package.rs) | 外部导入包在个人库保存静态快照，旧授权按画布记录。会话提炼技能另有项目版本和只读归档 | 按 AD33 发现文件包，统一核对来源、版本和项目授权。历史任务保留原引用，不从当前磁盘内容推断当时使用的版本 |
+| [版本成果](../../core/agent-storage/src/local_tasks/store/outcomes.rs) · [画布与旧库](contracts/legacy-tests.md) | 整组验收、消息交付、固定版本交接、撤回、引用卡及待投恢复。旧 Studio 只结算既有任务 | 对照不同候选、来源失权后的缓存失效、多个来源的授权水位。不得按标题、同号或文件摘要自动拼接 |
 | [个人单步](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/v2.9/chatgpt-project-preview.md) · [多步协议](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/v2.9/chatgpt-loop-preview.md) | 已授权项目和会话按独立许可规划、保存、选材和执行。单步授权不能移给多步 | 只读展示实际动作和统计披露范围。中断计划不可重启。真实套餐行为待单独验收 |
 | [审查内核](contracts/review-runtime.md) | 冻结标准、证据、预算和复验已有隔离验证 | 持久的跨角色认领、逐项审查和自动返工尚待接入。进程内结果不能证明工程执行已放行 |
 

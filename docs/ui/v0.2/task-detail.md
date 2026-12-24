@@ -26,4 +26,4 @@
 
 窄窗沿用同一条阅读路径。长标题可换行和滚动，文件名可收缩，操作保留可读文字。示例在窄窗内直接显示决定按钮。切换排版只改变阅读方式，保留原始文本、导出内容和摘要。
 
-[桌面实现](../../../apps/desktop/web/projectDesk.tsx) · [执行清单](../../../apps/desktop/web/execution.tsx) · [交互回归](../../../apps/desktop/test/conversation.mjs)
+[桌面实现](../../../apps/desktop/web/shell/projectDesk.tsx) · [执行清单](../../../apps/desktop/web/features/tasks/execution.tsx) · [交互回归](../../../apps/desktop/test/conversation.mjs)

@@ -42,10 +42,10 @@
 
 | 范围 | 实测依据与条件 |
 | --- | --- |
-| C3-01、C3-03 | [协作账本](../../crates/agent-daemon/src/personal/ledger/tests.rs)注入合成模型回答，检查完整条件、相同正文跨轮回执拒绝、用户终审和返工次数。另用桌面 QuickJS 实际运行 TypeScript 兼容性用例，首轮将可选参数改成必填被拒，修正后重验通过。 |
-| C3-02、C3-05 | [根预算竞争](../../crates/agent-daemon/tests/review.rs)与[主窗口交接](../../apps/desktop/test/workSurface.mjs)分别测试。桌面协作按同一套餐的总请求次数限制，费用与 Token 未知时保持未知。[旧计划](../../apps/desktop/test/projectPlanFlow.mjs)使用离线模型回执，实测停止、重启和重放限制。 |
-| C4-01 | [会话记忆](../../crates/agent-storage/src/local_tasks/store/memory/tests.rs)与[主窗口学习](../../apps/desktop/test/learning.mjs)覆盖拒绝、去重、伪造采纳内容、关闭建议、技能反馈与撤回。使用隔离资料和自动应答的原生确认框。 |
-| C4-03 | [技能来源](../../crates/agent-storage/src/local_tasks/store/learn/tests.rs)验证协作前序许可、串轮拒绝、同名版本区分、两级下游撤回和重启后阻断。[成果](../../apps/desktop/test/outcomes.mjs)另测资料引用和撤回。 |
+| C3-01、C3-03 | [协作账本](../../core/agent-daemon/src/personal/ledger/tests.rs)注入合成模型回答，检查完整条件、相同正文跨轮回执拒绝、用户终审和返工次数。另用桌面 QuickJS 实际运行 TypeScript 兼容性用例，首轮将可选参数改成必填被拒，修正后重验通过。 |
+| C3-02、C3-05 | [根预算竞争](../../core/agent-daemon/tests/review.rs)与[主窗口交接](../../apps/desktop/test/workSurface.mjs)分别测试。桌面协作按同一套餐的总请求次数限制，费用与 Token 未知时保持未知。[旧计划](../../apps/desktop/test/projectPlanFlow.mjs)使用离线模型回执，实测停止、重启和重放限制。 |
+| C4-01 | [会话记忆](../../core/agent-storage/src/local_tasks/store/memory/tests.rs)与[主窗口学习](../../apps/desktop/test/learning.mjs)覆盖拒绝、去重、伪造采纳内容、关闭建议、技能反馈与撤回。使用隔离资料和自动应答的原生确认框。 |
+| C4-03 | [技能来源](../../core/agent-storage/src/local_tasks/store/learn/tests.rs)验证协作前序许可、串轮拒绝、同名版本区分、两级下游撤回和重启后阻断。[成果](../../apps/desktop/test/outcomes.mjs)另测资料引用和撤回。 |
 
 首版 Rust 工作区常规用例合计 464 项通过。两轮整批运行时 Windows 分别拒绝启动 `project_approval` 和 `desktop`、`studio` 测试进程，分组重跑分别通过 6、5、6 项。合计数已去重。默认忽略的 3 项中，QuickJS 单独运行通过，联网发现和千任务压测本批未跑。
 

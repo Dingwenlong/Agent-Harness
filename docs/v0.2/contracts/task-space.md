@@ -38,9 +38,9 @@
 
 ## 2 无画布入口
 
-**桌面现行入口。** 左栏「新对话」沿用当前项目。展开项目只筛选列表，点项目行的「＋」在该项目开始对话。首次进入使用默认个人项目。单纯打开空白页或选模型不保存会话，输入目标、添加附件、进入需要绑定的模型或学习视图时可先保存草稿。切换前等待写入完成，重新打开时核对会话代次和失效引用。项目列表和「最近对话」分别管理筛选，归档后从列表选项恢复。详见[会话实现](../../../apps/desktop/web/projectSessions.tsx)。
+**桌面现行入口。** 左栏「新对话」沿用当前项目。展开项目只筛选列表，点项目行的「＋」在该项目开始对话。首次进入使用默认个人项目。单纯打开空白页或选模型不保存会话，输入目标、添加附件、进入需要绑定的模型或学习视图时可先保存草稿。切换前等待写入完成，重新打开时核对会话代次和失效引用。项目列表和「最近对话」分别管理筛选，归档后从列表选项恢复。详见[会话实现](../../../apps/desktop/web/features/projects/projectSessions.tsx)。
 
-[项目桌面](../../../apps/desktop/web/projectDesk.tsx)把本机任务、计划与旧画布记录按来源汇总到「任务记录」，筛选后每页最多 20 项。普通云端文本与规划在主窗口隔离视图另行核对，首页输入不会自动传入。早期[ChatGPT 项目规划预览](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/v2.9/chatgpt-project-preview.md)的默认项目与独立窗口限制只适用于当时版本。
+[项目桌面](../../../apps/desktop/web/shell/projectDesk.tsx)把本机任务、计划与旧画布记录按来源汇总到「任务记录」，筛选后每页最多 20 项。普通云端文本与规划在主窗口隔离视图另行核对，首页输入不会自动传入。早期[ChatGPT 项目规划预览](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/v2.9/chatgpt-project-preview.md)的默认项目与独立窗口限制只适用于当时版本。
 
 新端在 [`task_modes_v1`](task-modes.md#3-提交冲突与切换) 上协商候选能力 `task_space_v1`。画布另行协商 `canvas_refs_v1`，依赖方向单向。沿用[本机控制面](execution.md#42-ipc-白名单与-rpc)的身份绑定、字段白名单与版本拒绝规则。以下操作不加入现有 P0-A/B 控制通道。
 
@@ -81,7 +81,7 @@
 ### 调度与可见性
 
 - **一条派发路径。** 所有新任务经核心提交。Kernel 解析来源、调度与核账，Chief 按需拆解并汇总，执行器只报告结果。模型、PTC、插件和本机工具均需逐步核权。任务中心从获准任务集起查，未生成消息或成果的运行中任务仍可见。计划单列，画布投影失败单独提示。
-- **两种状态。** 沿用 [TaskState 与 Outcome](../../../crates/agent-proto/src/lib.rs)。执行状态为 `queued / running / waiting_approval / blocked / needs_review / completed / failed / cancelled`。验收结论为 `pending / accepted / partial / rejected / inconclusive / cancelled`。完成待验表示 `completed + pending`。暂停按任务修订及执行代次持久化原因、请求与确认，不扩展现有状态枚举。
+- **两种状态。** 沿用 [TaskState 与 Outcome](../../../core/agent-proto/src/lib.rs)。执行状态为 `queued / running / waiting_approval / blocked / needs_review / completed / failed / cancelled`。验收结论为 `pending / accepted / partial / rejected / inconclusive / cancelled`。完成待验表示 `completed + pending`。暂停按任务修订及执行代次持久化原因、请求与确认，不扩展现有状态枚举。
 - **多 Agent。** 一个根预算约束规划、执行、返工和复验。可用获准的高能力模型规划、关键裁决与逐项审查，合适的执行模型负责实现和修正。每次返工保留问题、候选和证据，按原标准完整复验，达到次数或预算上限时停止并报告缺口。验证器核验证据，用户裁定主观条件，模型无权自行签发通过结论。
 
 ### 消息编辑与任务修订
@@ -99,7 +99,7 @@
 
 ### 成果版本与验收
 
-以 `ArtifactRef(owner_id, space_id, artifact_id, version)` 定位版本。优先复用 [deliverables](../../../crates/agent-storage/migrations/001-base.sql) 的 `deliverable_id` 作为同域成果标识，历史对象通过受信映射解析。每版绑定生产任务与验收修订、Run、内容引用、哈希、来源、证据和驻留。新版本只追加。旧记录缺失尝试或证据时标为来源不完整，禁止伪造。
+以 `ArtifactRef(owner_id, space_id, artifact_id, version)` 定位版本。优先复用 [deliverables](../../../core/agent-storage/migrations/001-base.sql) 的 `deliverable_id` 作为同域成果标识，历史对象通过受信映射解析。每版绑定生产任务与验收修订、Run、内容引用、哈希、来源、证据和驻留。新版本只追加。旧记录缺失尝试或证据时标为来源不完整，禁止伪造。
 
 资料空间按当前项目统一展示任务成果与本机导入资料／笔记（经 `asset_spaces` 按项目隔离，支持按全部、成果、文档、图片、收藏与全部版本筛选，并支持一键加入同项目画布），同时保持无画布时不提前创建内容库。任务可直接以消息版本交付，无需制造空文件。成果就绪只表示内容可用。按任务修订、验收修订和候选摘要提交验收决定，并发决定只接受一个有效写入。后续采用新版本须显式更新引用。仅有效验收可作为成功经验，撤回后清理相应学习贡献。
 

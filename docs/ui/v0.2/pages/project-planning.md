@@ -22,7 +22,7 @@
 
 对照普通规划，确认当前项目标签可见。通过结果示例进入已保存计划，检查尚未开始执行。
 
-桌面对照　[text.tsx](../../../../apps/desktop/web/text.tsx) · [text.css](../../../../apps/desktop/web/text.css)
+桌面对照　[text.tsx](../../../../apps/desktop/web/views/text/text.tsx) · [text.css](../../../../apps/desktop/web/views/text/text.css)
 
 相关测试　[projectPlanFlow.mjs](../../../../apps/desktop/test/projectPlanFlow.mjs) · [projectRouting.mjs](../../../../apps/desktop/test/projectRouting.mjs)
 

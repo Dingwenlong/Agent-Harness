@@ -23,7 +23,7 @@
 
 从首页进入本页。核对附件和模型入口仍在、画布选择已消失。打开任务卡与会话偏好，检查对象正确。
 
-桌面对照　[conversation.tsx](../../../../apps/desktop/web/conversation.tsx) · [projectDesk.tsx](../../../../apps/desktop/web/projectDesk.tsx) · [projectSessions.tsx](../../../../apps/desktop/web/projectSessions.tsx)
+桌面对照　[conversation.tsx](../../../../apps/desktop/web/features/chat/conversation.tsx) · [projectDesk.tsx](../../../../apps/desktop/web/shell/projectDesk.tsx) · [projectSessions.tsx](../../../../apps/desktop/web/features/projects/projectSessions.tsx)
 
 相关测试　[centaurus.mjs](../../../../apps/desktop/test/centaurus.mjs) · [projectTasks.mjs](../../../../apps/desktop/test/projectTasks.mjs)
 

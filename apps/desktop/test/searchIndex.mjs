@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import {build} from "esbuild"
 
 const {outputFiles}=await build({
-  entryPoints:["web/searchIndex.ts"],bundle:true,format:"esm",platform:"node",write:false
+  entryPoints:["web/features/search/searchIndex.ts"],bundle:true,format:"esm",platform:"node",write:false
 })
 const {buildIndex,searchIndex}=await import("data:text/javascript;base64,"+Buffer.from(outputFiles[0].contents).toString("base64"))
 const input=[

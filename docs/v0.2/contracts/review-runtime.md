@@ -1,6 +1,6 @@
 # 独立复核与返工
 
-[架构蓝图](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/architecture-v2.3.md#47-多模型协同与迭代验收) · [共享类型](../../../crates/agent-proto/src/review.rs) · [离线集成测试](../../../crates/agent-daemon/tests/review.rs)
+[架构蓝图](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/architecture-v2.3.md#47-多模型协同与迭代验收) · [共享类型](../../../core/agent-proto/src/review.rs) · [离线集成测试](../../../core/agent-daemon/tests/review.rs)
 
 ## 运行与复现
 
@@ -25,15 +25,15 @@ cargo run --locked -p agent-daemon -- review-demo --repeat-bug --max-rework 2
 
 | 组成 | 已实现的职责 |
 |---|---|
-| [agent-proto](../../../crates/agent-proto/src/lib.rs) | 序列化身份、用途、路由、策略和审查快照。`ReviewSpec` 是迭代任务的冻结输入。`Rule` 当前支持必测用例、报告通过和主观确认。 |
-| [agent-kernel](../../../crates/agent-kernel/src/runtime.rs) | `start` 校验任务与策略，`step` 执行一步，`run` 推进到停止或受阻。`begin` 和 `complete` 分离持久认领与结果提交。每轮按授权重新选择推理模型。 |
-| [agent-storage](../../../crates/agent-storage/src/lib.rs) | 用短事务更新任务、根预算、版本、审计和本地事件。`Store::memory` 用于演示，`Store::open` 用于独立的文件库。持久化只面向调用方已验证归属的本地数据根。 |
-| [agent-daemon](../../../crates/agent-daemon/src/lib.rs) | 命令行入口和可复现的 `Host` 实现。当前进程运行案例后退出，不注册服务，不监听端口。 |
+| [agent-proto](../../../core/agent-proto/src/lib.rs) | 序列化身份、用途、路由、策略和审查快照。`ReviewSpec` 是迭代任务的冻结输入。`Rule` 当前支持必测用例、报告通过和主观确认。 |
+| [agent-kernel](../../../core/agent-kernel/src/runtime.rs) | `start` 校验任务与策略，`step` 执行一步，`run` 推进到停止或受阻。`begin` 和 `complete` 分离持久认领与结果提交。每轮按授权重新选择推理模型。 |
+| [agent-storage](../../../core/agent-storage/src/lib.rs) | 用短事务更新任务、根预算、版本、审计和本地事件。`Store::memory` 用于演示，`Store::open` 用于独立的文件库。持久化只面向调用方已验证归属的本地数据根。 |
+| [agent-daemon](../../../core/agent-daemon/src/lib.rs) | 命令行入口和可复现的 `Host` 实现。当前进程运行案例后退出，不注册服务，不监听端口。 |
 
-1. **提供方接入**。`Host` 是可信宿主接口。`authority` 从当前已验证配置加载身份、来源和逐用途授权，`now_ms` 给出受信时间，`infer` 接收本次选模结果与分阶段输入，`verify_tests` 独立产生测试事实。接入真实模型时应通过受信适配器将各阶段投影到 [ModelPort](../../../crates/agent-kernel/tests/phase1_contracts.rs)，应用[出站规则](gateway.md)，核对发送前和终态授权，禁止将整个 `Ticket`、路由凭据或内部快照直接发送给模型。
+1. **提供方接入**。`Host` 是可信宿主接口。`authority` 从当前已验证配置加载身份、来源和逐用途授权，`now_ms` 给出受信时间，`infer` 接收本次选模结果与分阶段输入，`verify_tests` 独立产生测试事实。接入真实模型时应通过受信适配器将各阶段投影到 [ModelPort](../../../core/agent-kernel/tests/phase1_contracts.rs)，应用[出站规则](gateway.md)，核对发送前和终态授权，禁止将整个 `Ticket`、路由凭据或内部快照直接发送给模型。
 2. **只读审查**。执行和审查输入分别构造。审查只有冻结目标、条件、候选、测试事实、检查结果和仍适用的整改清单。`Output::Review` 只能提供逐项意见，不能提交授权、用量、测试事实或用户决定。`assess` 检查顺序、证据归属、必需项及阻断问题，Kernel 绑定请求和证据摘要。`required_cases@1` 比对受信清单与真实执行记录，`tests_passed@1` 检查报告统计。
 3. **计费与续办**。按根任务累加次数、Token 和各计费来源的费用（以货币单位的百万分之一计）。每种来源须统一计价币种。适配器必须能强制执行 `ModelTarget.limit`，无法保证时拒绝配置。未返回用量时保留上界。`resume` 只处理明确受阻且无未决动作的任务，增加根预算需可信确认。`amend` 只替换冻结条件并推进验收修订，保留旧轮次、证据和消耗。`human_decision` 绑定当前修订、报告和条件。以上均为进程内受信接口，客户端调用前仍需[原生确认与防重放](execution.md)。
-4. **恢复**。版本 1 的[空库 DDL](../../../crates/agent-storage/migrations/001-base.sql)经[事务迁移](../../../crates/agent-storage/migrations/002-review.sql)升至版本 2。旧任务两列均为空。`review_json` 保存策略、阶段、当前候选、已审查轮次、修正和未决票据。`budget_json` 仅位于根行。`BEGIN IMMEDIATE` 串行处理同根预算竞争，以任务修订和当前票据拒绝迟到写入。重开文件库后，已提交的修正阶段可继续。有未结算票据时返回 `NeedsReview`，不得自动重发。只有与原票据一致的可信响应可结算该次推理，外部副作用未知时保持阻断。
+4. **恢复**。版本 1 的[空库 DDL](../../../core/agent-storage/migrations/001-base.sql)经[事务迁移](../../../core/agent-storage/migrations/002-review.sql)升至版本 2。旧任务两列均为空。`review_json` 保存策略、阶段、当前候选、已审查轮次、修正和未决票据。`budget_json` 仅位于根行。`BEGIN IMMEDIATE` 串行处理同根预算竞争，以任务修订和当前票据拒绝迟到写入。重开文件库后，已提交的修正阶段可继续。有未结算票据时返回 `NeedsReview`，不得自动重发。只有与原票据一致的可信响应可结算该次推理，外部副作用未知时保持阻断。
 
 ## 验证范围
 

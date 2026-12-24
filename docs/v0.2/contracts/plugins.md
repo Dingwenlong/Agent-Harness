@@ -4,7 +4,7 @@
 
 [九项决策](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/architecture-v2.7.md#13-插件架构的九项决策) · [职责边界](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/architecture-v2.7.md#414-核心与插件的职责) · [运行方式](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/architecture-v2.7.md#415-能力发现与按需运行) · [P01–P20](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/architecture-v2.7.md#811-插件建设顺序与验收) · [性能验证](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/architecture-v2.7.md#812-轻量发行与性能验证)
 
-**V0.1 Beta 桌面范围。** [扩展中心](../../../apps/desktop/web/plugins.tsx)有「插件」「Skill」「迷你应用」三个页签。[静态导入](../../../apps/desktop/web/portable.tsx)只保留说明和素材。外部 Skill 启停只影响当前画布。迷你应用展示内置资料检查与排版海报，可启停、查找和查看能力说明。[项目设置](../../../apps/desktop/web/projectRules.tsx)另行管理内置工具，会话提炼的技能按[学习契约](learning.md)审核与发布。导入包不安装外部代码，旧本机模型包已停用。
+**V0.1 Beta 桌面范围。** [扩展中心](../../../apps/desktop/web/features/extensions/plugins.tsx)有「插件」「Skill」「迷你应用」三个页签。[静态导入](../../../apps/desktop/web/features/extensions/portable.tsx)只保留说明和素材。外部 Skill 启停只影响当前画布。迷你应用展示内置资料检查与排版海报，可启停、查找和查看能力说明。[项目设置](../../../apps/desktop/web/features/projects/projectRules.tsx)另行管理内置工具，会话提炼的技能按[学习契约](learning.md)审核与发布。导入包不安装外部代码，旧本机模型包已停用。
 
 **分批实现。** [v2.7.0 桌面预览](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/phase-1/plugin-preview.md)已接通内置资料检查、按需工具发现、授权校验、来源记录与进度查询。[v2.7.1 桌面预览](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/phase-1/plugin-preview-271.md)接入第二个静态包、受限 Wasm 计算、启停状态迁移和本机模型包管理。[v2.7.2](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/phase-1/plugin-preview-272.md)支持个人技能库、静态包导入和本机文件夹监听。下文描述完整目标。外部代码安装、独立后台服务和通用 RPC 仍处于设计阶段。沿用[工作模式](task-modes.md)、[任务知识](task-knowledge.md)、[执行](execution.md)与[任务验收](task.md)的现有边界。
 
@@ -143,7 +143,7 @@ asset-inspector/
 ## 6. 迁移与验证顺序
 
 1. **先保留可比基线。** 在隔离资料库记录真实体积、启动、空闲、进度查询、工具上下文、资源峰值与故障数据。沿用既有任务测试，不将环境差异算作优化。
-2. **验证一个只读插件。** 以[资料检查](../../../crates/agent-local-tools/src/studio/plugins/asset_inspector.rs)为对照，将入口、能力发现与授权迁入统一目录。只比较选中版本的元数据。禁用后从所有路径拒绝执行，但打开旧报告不依赖插件。
+2. **验证一个只读插件。** 以[资料检查](../../../core/agent-local-tools/src/studio/plugins/asset_inspector.rs)为对照，将入口、能力发现与授权迁入统一目录。只比较选中版本的元数据。禁用后从所有路径拒绝执行，但打开旧报告不依赖插件。
 3. **验证一个不同权限的插件。** 海报使用明确选择的图片，增加读取原图、导出及敏感元数据提示。验证两个插件不能互用句柄。保留原有文件和画布版本。
 4. **分离模型包与负载。** 先验证缺模型、取消安装、缓存命中、升级失败与回收。验证任务增量后再引入跨调用复用。基础包按需安装与完整离线包共享校验流程。
 5. **最后开放外部扩展。** 仅在隔离、资源预留、撤权、升级与未知副作用对账具备可复现测试后逐项开放。浏览器控制、凭据适配、外部工具服务、工程执行与常驻连接分别验收。企业服务继续独立排期。

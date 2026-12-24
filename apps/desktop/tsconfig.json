@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["electron", "web", "shared.ts"]
+  "include": ["electron", "web", "shared"]
 }

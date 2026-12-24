@@ -22,7 +22,7 @@
 
 核对标题中的画布名称与返回入口。展开依据，确认看得出版本与旧作用域。
 
-桌面对照　[knowledge.tsx](../../../../apps/desktop/web/knowledge.tsx) · [app.tsx](../../../../apps/desktop/web/app.tsx)
+桌面对照　[knowledge.tsx](../../../../apps/desktop/web/features/knowledge/knowledge.tsx) · [app.tsx](../../../../apps/desktop/web/app.tsx)
 
 相关测试　[knowledge.mjs](../../../../apps/desktop/test/knowledge.mjs)
 

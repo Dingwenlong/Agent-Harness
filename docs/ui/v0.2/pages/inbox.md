@@ -22,7 +22,7 @@
 
 选择两份文件，检查数量。打开监听样例再关闭，没有新增导入项。断开后显示未连接提示。
 
-桌面对照　[folders.tsx](../../../../apps/desktop/web/folders.tsx) · [folderCards.tsx](../../../../apps/desktop/web/folderCards.tsx) · [shell.tsx](../../../../apps/desktop/web/shell.tsx)
+桌面对照　[folders.tsx](../../../../apps/desktop/web/features/canvas/folders.tsx) · [folderCards.tsx](../../../../apps/desktop/web/features/canvas/folderCards.tsx) · [shell.tsx](../../../../apps/desktop/web/shell/shell.tsx)
 
 相关测试　[folders.mjs](../../../../apps/desktop/test/folders.mjs) · [workspace.mjs](../../../../apps/desktop/test/workspace.mjs)
 

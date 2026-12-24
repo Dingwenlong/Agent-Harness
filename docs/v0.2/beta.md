@@ -33,9 +33,9 @@
 
 | 范围 | 已核对的行为 | 尚未覆盖 |
 |---|---|---|
-| C2-01–03、07 | [生命周期](../../crates/agent-storage/src/local_tasks/store/tests.rs)核对过期、竞争、暂停和未知结果。[派发](../../apps/desktop/test/dispatch.mjs)核对在途结算、恢复后不开新任务及丢回执查询 | 真实双窗口同时审批、所有跨类型挑战和独立项目停派组合 |
+| C2-01–03、07 | [生命周期](../../core/agent-storage/src/local_tasks/store/tests.rs)核对过期、竞争、暂停和未知结果。[派发](../../apps/desktop/test/dispatch.mjs)核对在途结算、恢复后不开新任务及丢回执查询 | 真实双窗口同时审批、所有跨类型挑战和独立项目停派组合 |
 | C3-01–03、05、C4-01、03 | [协作与纠错](alpha.6.md)限定单根串行、独立复核和人工验收。保留候选换版、根预算、来源撤回及[历史计划](../../apps/desktop/test/projectPlanFlow.mjs)的原权限 | 真实多模型协作费用、并行子任务归并、跨渠道重新授权 |
-| X-01、02、04、07、10 | [版本匹配](../../apps/desktop/verify-build.mjs)、[交接和不重放](../../apps/desktop/test/daemon.mjs)、[崩溃恢复](../../crates/agent-daemon/tests/desktop.rs)、[授权和分发](../../apps/desktop/test/distribution.mjs)。单主窗口验证订阅和任务状态 | 实机长任务跨进程重连、三窗口压力、长期驻留、真实小工具执行 |
+| X-01、02、04、07、10 | [版本匹配](../../apps/desktop/verify-build.mjs)、[交接和不重放](../../apps/desktop/test/daemon.mjs)、[崩溃恢复](../../core/agent-daemon/tests/desktop.rs)、[授权和分发](../../apps/desktop/test/distribution.mjs)。单主窗口验证订阅和任务状态 | 实机长任务跨进程重连、三窗口压力、长期驻留、真实小工具执行 |
 | X-03、05、06、08、09 | 禁用旧模型来源，文档解析失败与清理、索引到期、目录与分发限额、分发失败恢复按[跨版本明细](../regression/cross-version.md)保留 | 未扩大旧渠道、目录、工具的权限 |
 
 [文本任务](../../apps/desktop/test/text.mjs)与[工作台](../../apps/desktop/test/workSurface.mjs)通过[共用入口](../../apps/desktop/test/embeddedMain.mjs)启动隔离资料目录下的真实 Centaurus 主窗口。两者不再自行创建测试窗体。嵌入视图使用离线模型回执，验证原会话草稿隔离、普通文本直发、规划授权滚动门禁和退出后返回同一窗口。
@@ -79,7 +79,7 @@
 - **单次发送。** 主窗口的 ChatGPT 文本页直接进入发送或生成状态，未出现「项目权限」或「发送前最后确认」窗口。重新授权后再建任务显示「已授权」和「发送」。普通文本以外的规划、协作、工具执行与结果验收仍各自核对。
 - **渠道核对。** 三次均记录 `chatgpt_oauth` 和 HTTP 200，API Key 轮次均为 0。两次完成请求的流标记为 `validated_sse`。停止项已收到 SSE 响应，未保存为有效回答。这是实际生成中的停止，不是发送前取消。
 - **持久回执。** 各任务模型预算均为 1 次，已用次数从 0 到 1。预期修订 1 → 2 → 3，三个终态实读均为 3。每个任务各有 1 条 `personal.claimed` 和 1 条 `personal.settled`。两次完成的 `tokens_known` 为真。已知用量共输入 79、输出 10。停止项的三个维度均为空，未自动重发。p1 的旧任务 `2d18e5a9…` 已有 45 Token，未重复发送，未计入 p2 合计。
-- **结算边界。** 界面和持久化 Token 一致。[账本](../../crates/agent-daemon/src/personal/ledger.rs)对套餐记录保留 `usage_pending=true`，三次的 `cost_micros` 均为空。已核实本机结算事件，未取得平台最终扣费凭证。无法从停止时间推算费用，未知值不按零处理。
+- **结算边界。** 界面和持久化 Token 一致。[账本](../../core/agent-daemon/src/personal/ledger.rs)对套餐记录保留 `usage_pending=true`，三次的 `cost_micros` 均为空。已核实本机结算事件，未取得平台最终扣费凭证。无法从停止时间推算费用，未知值不按零处理。
 - **撤回与恢复。** 项目规则从 v1 变为 v2，禁止调用模型。填写新的合成文本后按钮仍禁用，Ctrl+Enter 也被拒绝。含 p1 在内的认领与结算数均停在 3。恢复按需联网后为 v3，两个规则修订各有 1 条审计。新旧许可按规则修订隔离，旧授权没有复活。此时授权审计仍为 1，只有点「授权并发送」后才增至 2，认领与结算分别增至 4。退出后回读活动推理为 0。
 
 #### 项目设置单次保存

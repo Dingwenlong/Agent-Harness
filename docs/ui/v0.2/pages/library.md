@@ -18,6 +18,6 @@
 
 新建笔记后立即预览并提炼，确认后从相关知识打开该条，返回同版原文。切换版本、项目、收藏、搜索无结果，验证详情与选择一致。空项目只浏览时不新建内容库。
 
-桌面对照　[ProjectOutcomes.tsx](../../../../apps/desktop/web/ProjectOutcomes.tsx) · [projectOutcomes.css](../../../../apps/desktop/web/projectOutcomes.css)
+桌面对照　[ProjectOutcomes.tsx](../../../../apps/desktop/web/features/library/ProjectOutcomes.tsx) · [projectOutcomes.css](../../../../apps/desktop/web/features/library/projectOutcomes.css)
 
 相关测试　[resourceLibrary.mjs](../../../../apps/desktop/test/resourceLibrary.mjs) · [projectKnowledge.mjs](../../../../apps/desktop/test/projectKnowledge.mjs) · [outcomes.mjs](../../../../apps/desktop/test/outcomes.mjs) · [projections.mjs](../../../../apps/desktop/test/projections.mjs)

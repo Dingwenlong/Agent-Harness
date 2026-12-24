@@ -22,7 +22,7 @@
 
 展开本机条件，点「发送」后停留在当前页。切换到规划任务可打开受信核对示例。离线稿只演示界面，真实按键和授权在主窗口测试验证。
 
-桌面对照　[text.tsx](../../../../apps/desktop/web/text.tsx) · [text.css](../../../../apps/desktop/web/text.css)
+桌面对照　[text.tsx](../../../../apps/desktop/web/views/text/text.tsx) · [text.css](../../../../apps/desktop/web/views/text/text.css)
 
 相关测试　[text.mjs](../../../../apps/desktop/test/text.mjs) · [personalSurface.mjs](../../../../apps/desktop/test/personalSurface.mjs)
 

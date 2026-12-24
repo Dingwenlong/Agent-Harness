@@ -22,7 +22,7 @@
 
 切换到查询示例，输入函数名，检查无命中与恢复。目录查看与收件箱的用途应能区分。
 
-桌面对照　[projectIndex.tsx](../../../../apps/desktop/web/projectIndex.tsx) · [codeSource.tsx](../../../../apps/desktop/web/codeSource.tsx)
+桌面对照　[projectIndex.tsx](../../../../apps/desktop/web/features/coding/projectIndex.tsx) · [codeSource.tsx](../../../../apps/desktop/web/features/coding/codeSource.tsx)
 
 相关测试　[compileProject.mjs](../../../../apps/desktop/test/compileProject.mjs) · [indexIdle.mjs](../../../../apps/desktop/test/indexIdle.mjs) · [symbols.mjs](../../../../apps/desktop/test/symbols.mjs)
 

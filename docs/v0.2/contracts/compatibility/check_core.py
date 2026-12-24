@@ -7,7 +7,7 @@ from pathlib import Path
 import sqlite3
 
 HERE = Path(__file__).resolve().parent
-MIGRATIONS = HERE.parents[3] / 'crates' / 'agent-storage' / 'migrations'
+MIGRATIONS = HERE.parents[3] / 'core' / 'agent-storage' / 'migrations'
 V2, CORE = (0, 2), (0x43545041, 4)
 SQL = (HERE / 'core.sql').read_text('utf-8')
 MODE = dict(task_mode='work', revision=1, prompt_ref='plain@1', context_rule='one-human',

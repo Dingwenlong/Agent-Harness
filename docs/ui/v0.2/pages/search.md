@@ -22,7 +22,7 @@
 
 输入 *.md，核对只剩文档。清空后选任务并回车，到达相应详情。试一个无结果词后恢复。
 
-桌面对照　[workspaceSearch.tsx](../../../../apps/desktop/web/workspaceSearch.tsx) · [workspaceEntries.tsx](../../../../apps/desktop/web/workspaceEntries.tsx) · [searchIndex.ts](../../../../apps/desktop/web/searchIndex.ts)
+桌面对照　[workspaceSearch.tsx](../../../../apps/desktop/web/features/search/workspaceSearch.tsx) · [workspaceEntries.tsx](../../../../apps/desktop/web/features/search/workspaceEntries.tsx) · [searchIndex.ts](../../../../apps/desktop/web/features/search/searchIndex.ts)
 
 相关测试　[searchIndex.mjs](../../../../apps/desktop/test/searchIndex.mjs) · [centaurus.mjs](../../../../apps/desktop/test/centaurus.mjs)
 

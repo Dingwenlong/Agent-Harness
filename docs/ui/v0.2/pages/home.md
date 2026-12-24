@@ -23,7 +23,7 @@
 
 输入一句目标，检查未显示计划或示例结果。选 ChatGPT 后检查草稿仍在。添加资料后尝试提交，确认本机材料被拦住。重新进入未选模型的新对话，按 Enter 进入样例对话。
 
-桌面对照　[projectDesk.tsx](../../../../apps/desktop/web/projectDesk.tsx) · [conversation.tsx](../../../../apps/desktop/web/conversation.tsx) · [centaurus.tsx](../../../../apps/desktop/web/centaurus.tsx)
+桌面对照　[projectDesk.tsx](../../../../apps/desktop/web/shell/projectDesk.tsx) · [conversation.tsx](../../../../apps/desktop/web/features/chat/conversation.tsx) · [centaurus.tsx](../../../../apps/desktop/web/shell/centaurus.tsx)
 
 相关测试　[centaurus.mjs](../../../../apps/desktop/test/centaurus.mjs) · [projectRouting.mjs](../../../../apps/desktop/test/projectRouting.mjs)
 

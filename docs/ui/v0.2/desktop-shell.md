@@ -16,11 +16,11 @@
 - **调整宽度**　画布左边缘中央显示圆角短柄，悬停、聚焦或拖动时高亮。沿整条边缘的 14 px 宽区域都能拖动。拖动时显示当前宽度，按 Esc 取消，向左拖到 144 px 以内松开即可收起。聚焦短柄后，左右方向键每次调整 10 px，按住 Shift 调整 40 px。Home 收起，End 调至可用上限，双击或 Enter 复位。重开窗口沿用保存的宽度和收起状态。
 - **全局搜索**　点击放大镜或按 Ctrl+K，光标进入「搜索目标」。只检索工作区已获准的元数据。上下键选择，Enter 打开，Esc 关闭。侧栏收起时也能搜索，退出后仍收起。
 
-[标题栏](../../../apps/desktop/web/shell.tsx) · [侧栏](../../../apps/desktop/web/railLayout.ts) · [搜索](../../../apps/desktop/web/workspaceSearch.tsx) · [主窗口回归](../../../apps/desktop/test/centaurus.mjs)
+[标题栏](../../../apps/desktop/web/shell/shell.tsx) · [侧栏](../../../apps/desktop/web/shell/railLayout.ts) · [搜索](../../../apps/desktop/web/features/search/workspaceSearch.tsx) · [主窗口回归](../../../apps/desktop/test/centaurus.mjs)
 
 ## 滚动条
 
-主页面、侧栏、会话、资料预览、内嵌任务页和弹窗共用[滚动条样式](../../../apps/desktop/web/scrollbars.css)。轨道透明，滑块宽 7 px，保留圆角。浅色沿用 `#ced7e6`，深色跟随主题边线色。
+主页面、侧栏、会话、资料预览、内嵌任务页和弹窗共用[滚动条样式](../../../apps/desktop/web/styles/scrollbars.css)。轨道透明，滑块宽 7 px，保留圆角。浅色沿用 `#ced7e6`，深色跟随主题边线色。
 
 纵向滚动条的顶端和底端各显示一个同色小三角。单击向上或向下滚动一步，按住可连续滚动，松开或到达边界时停止。两个按钮等高，每个占窗口高度的 2%，最小 12 px，最大 20 px。三角在按钮内居中，拖动滑块时两端留白不变。紧凑输入控件使用 10 px 高的按钮。横向滚动条保持简洁，不加角标。系统强制配色模式沿用原生滚动条。
 
@@ -54,7 +54,7 @@
 - 内嵌模型页显示「协作助手、规划助手、文本助手」，仅反映本页正在处理的请求或所选回执。右栏不复制输入正文、模型回复、文件路径或凭据。
 - 复用现有任务和回执，不单独轮询、不落库、不发起模型请求。切换项目清除旧详情，所有审批、暂停、恢复和验收仍在原页面操作。
 
-[桌面实现](../../../apps/desktop/web/botRail.tsx) · [状态映射](../../../apps/desktop/web/botStatus.ts) · [会话原型](conversation-selection.html) · [控制台原型](agent-console.html) · [后续 Bot 设计](../v0.2.2/pages/bots.md)
+[桌面实现](../../../apps/desktop/web/features/bots/botRail.tsx) · [状态映射](../../../apps/desktop/web/features/bots/botStatus.ts) · [会话原型](conversation-selection.html) · [控制台原型](agent-console.html) · [后续 Bot 设计](../v0.2.2/pages/bots.md)
 
 **离线走查**　在会话原型中切换「等待授权」「运行测试」「等待验收」，核对菱形、呼吸点和菱形的变化。在控制台原型中点耳机头像，进入筹备清单并通过模拟验收，观察绿勾 3 秒后消失。原型中的跨项目列表与协作路径只演示交互，桌面仍受当前项目范围限制。
 
@@ -70,7 +70,7 @@
 
 本机导航记录只保存标识和开合状态。会话、已保存的草稿和画布按当前权限重新读取。不会重新发送消息、启动任务或恢复审批弹窗。
 
-[项目树](../../../apps/desktop/web/projectSessions.tsx) · [多项目与归档](../../../apps/desktop/test/projectTasks.mjs) · [草稿](../../../apps/desktop/test/planCatalog.mjs) · [画布归属](../../../apps/desktop/test/projections.mjs)
+[项目树](../../../apps/desktop/web/features/projects/projectSessions.tsx) · [多项目与归档](../../../apps/desktop/test/projectTasks.mjs) · [草稿](../../../apps/desktop/test/planCatalog.mjs) · [画布归属](../../../apps/desktop/test/projections.mjs)
 
 ## 项目规则
 
@@ -78,7 +78,7 @@
 
 点击一次「保存规则」即提交当前表单，无第二个确认框。主进程复核前台窗口、项目和规则版本。模拟点击、直接提交权限字段或旧版本均不能写入。保存后只更新该项目，旧任务预览需重新核对。执行任务、导出成果仍分别确认。
 
-[设置页](../../../apps/desktop/web/projectRules.tsx) · [表单读取](../../../apps/desktop/electron/preload.ts) · [版本复核](../../../apps/desktop/electron/projectExtensions.ts) · [规则回归](../../../apps/desktop/test/projectRouting.mjs) · [规划限制](../../../apps/desktop/test/projectPlanFlow.mjs)
+[设置页](../../../apps/desktop/web/features/projects/projectRules.tsx) · [表单读取](../../../apps/desktop/electron/preload.ts) · [版本复核](../../../apps/desktop/electron/extensions/projectExtensions.ts) · [规则回归](../../../apps/desktop/test/projectRouting.mjs) · [规划限制](../../../apps/desktop/test/projectPlanFlow.mjs)
 
 ## 新对话中的 ChatGPT 套餐
 
@@ -90,4 +90,4 @@
 6. 套餐额度由 ChatGPT 管理。上次请求受限只作记录，用户下次主动发送时重新交给服务端判断。停止、失败和限额均不自动重发或切换到 API Key，未知用量保留为未知。单次普通文本最多 16,384 字节，最长 120 秒，最多接收 64 KiB。
 7. 「设置 → 模型与授权 → 查看本机文本记录」保留旧记录的核对入口。复盘、自定义 API、本机工具执行和成果验收保持各自的授权流程。
 
-[工作台](../../../apps/desktop/web/projectDesk.tsx) · [本机判断](../../../apps/desktop/homeChat.ts) · [会话交互](../../../apps/desktop/web/homeChat.tsx) · [可信操作](../../../apps/desktop/electron/preload.ts) · [请求核验](../../../apps/desktop/electron/homeChat.ts) · [直发回归](../../../apps/desktop/test/planCatalog.mjs) · [规划回归](../../../apps/desktop/test/projectPlanFlow.mjs)
+[工作台](../../../apps/desktop/web/shell/projectDesk.tsx) · [本机判断](../../../apps/desktop/shared/homeChat.ts) · [会话交互](../../../apps/desktop/web/features/chat/homeChat.tsx) · [可信操作](../../../apps/desktop/electron/preload.ts) · [请求核验](../../../apps/desktop/electron/models/homeChat.ts) · [直发回归](../../../apps/desktop/test/planCatalog.mjs) · [规划回归](../../../apps/desktop/test/projectPlanFlow.mjs)

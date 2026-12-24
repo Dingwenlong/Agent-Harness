@@ -22,7 +22,7 @@
 
 从会话记忆打开，检查输入为空，输入案例后退出。原偏好与已保存的模板不变。
 
-桌面对照　[text.tsx](../../../../apps/desktop/web/text.tsx) · [text.css](../../../../apps/desktop/web/text.css)
+桌面对照　[text.tsx](../../../../apps/desktop/web/views/text/text.tsx) · [text.css](../../../../apps/desktop/web/views/text/text.css)
 
 相关测试　[learning.mjs](../../../../apps/desktop/test/learning.mjs) · [projectPlanFlow.mjs](../../../../apps/desktop/test/projectPlanFlow.mjs)
 

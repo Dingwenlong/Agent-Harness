@@ -55,7 +55,7 @@ function pdf(text) {
 const scratch = await mkdtemp(join(tmpdir(), "centaurus-documents-"))
 try {
   const outfile = join(scratch, "documents.cjs")
-  await build({ entryPoints: ["electron/documents.ts"], outfile, bundle: true, platform: "node", target: "node22" })
+  await build({ entryPoints: ["electron/native/documents.ts"], outfile, bundle: true, platform: "node", target: "node22" })
   await copyFile(process.argv[2] ?? "dist/documentWorker.mjs", join(scratch, "documentWorker.mjs"))
   const { isDocument, parseDocument, importDocument, readOriginal, isImageOnlyPdfError } = createRequire(import.meta.url)(outfile)
   for (const ext of ["zip", "docm", "xlsm", "exe", "constructor"]) assert.equal(isDocument("a." + ext), false)

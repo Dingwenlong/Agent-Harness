@@ -7,7 +7,7 @@ import sqlite3
 import tempfile
 import unittest
 
-DDL = (Path(__file__).resolve().parents[3] / "crates/agent-storage/migrations/001-base.sql").read_text(encoding="utf-8")
+DDL = (Path(__file__).resolve().parents[3] / "core/agent-storage/migrations/001-base.sql").read_text(encoding="utf-8")
 KEY = ("owner", "finance", "collection")
 SOURCE = dict(space_id=KEY[1], resource_ref="manifest", revision=1, policy_revision=1)
 SCOPE = dict(owner_id=KEY[0], source_spaces=[KEY[1]], source_refs=[SOURCE],

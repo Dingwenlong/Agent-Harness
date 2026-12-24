@@ -26,7 +26,7 @@
 
 展开左栏的个人项目和画布，再切换归档。在空白页切换模型，检查项目中没有新增行。输入文字后只在最近对话显示草稿，首次发送后项目出现一条对话。
 
-桌面对照　[projectSessions.tsx](../../../../apps/desktop/web/projectSessions.tsx) · [projectDesk.tsx](../../../../apps/desktop/web/projectDesk.tsx) · [shell.tsx](../../../../apps/desktop/web/shell.tsx)
+桌面对照　[projectSessions.tsx](../../../../apps/desktop/web/features/projects/projectSessions.tsx) · [projectDesk.tsx](../../../../apps/desktop/web/shell/projectDesk.tsx) · [shell.tsx](../../../../apps/desktop/web/shell/shell.tsx)
 
 相关测试　[选模与项目会话](../../../../apps/desktop/test/planCatalog.mjs) · [centaurus.mjs](../../../../apps/desktop/test/centaurus.mjs) · [projectTasks.mjs](../../../../apps/desktop/test/projectTasks.mjs)
 

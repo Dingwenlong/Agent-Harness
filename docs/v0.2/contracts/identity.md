@@ -4,7 +4,7 @@
 
 **V0.1 Beta 适用范围。** [当前个人版](personal-models.md)使用本机属主，支持 ChatGPT 套餐，以及 OpenAI、Claude、Gemini、DeepSeek 的独立 API Key。以下通用身份、企业与自选端点设计保留原范围，桌面没有企业登录或自定义服务地址入口。
 
-[架构 v2.2](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/architecture-v2.2.md) 把个人使用设为完整入口。本文定义数据属于谁、谁可以访问及何时需要重新确认。模型请求见 [gateway.md](gateway.md)，控制面见 [execution.md](execution.md)，连接守卫见 [storage.md](storage.md)，Rust 签名见 [contracts.rs](../../../crates/agent-kernel/tests/phase1_contracts.rs)。 服务商授权和对外投影见 [provider-auth.md](provider-auth.md)。
+[架构 v2.2](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/architecture-v2.2.md) 把个人使用设为完整入口。本文定义数据属于谁、谁可以访问及何时需要重新确认。模型请求见 [gateway.md](gateway.md)，控制面见 [execution.md](execution.md)，连接守卫见 [storage.md](storage.md)，Rust 签名见 [contracts.rs](../../../core/agent-kernel/tests/phase1_contracts.rs)。 服务商授权和对外投影见 [provider-auth.md](provider-auth.md)。
 
 ## 1. 用户看到的首次启动
 

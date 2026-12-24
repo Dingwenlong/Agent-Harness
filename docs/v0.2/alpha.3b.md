@@ -26,19 +26,19 @@ Windows x64 个人预览包 `target/Centaurus-v0.2.0-alpha.3b-p1-win-x64.zip` �
 
 ## 生效条件
 
-- [桌面主进程](../../apps/desktop/electron/dispatch.ts) 独立协商 `agent_dispatch_gate_v1`。渲染端只收到动作名和单次令牌，提交时只能传回令牌。本窗口的令牌最长有效 120 秒。主进程通过 `dispatch.inspect` 核对当前目标和动作，用清洗后的标题发起原生确认。切换作用域、断线和过期会使凭据失效。确认框归还焦点时暂缓被动刷新，权限变更和断线仍即时处理。
-- [私有管道](../../crates/agent-daemon/src/local_tasks.rs) 的两个写命令为 `dispatch.hold`、`dispatch.release`。`input` 包含 `space_id`、`task_id`、`run_id`、`expected_revision`、`expected_gate_revision`、`operation_id` 和 `guard`。后者绑定主体、项目代次、写入方代次、执行身份、开关修订、事件流、授权代次和任务提交摘要。操作键由主进程生成。回包不明时仅以原参数和操作方向查询 `dispatch.receipt`，不自动重发写命令。
-- [存储事务](../../crates/agent-storage/src/local_tasks/store/dispatch.rs) 在 `BEGIN IMMEDIATE` 内先核权，再查原决定。同键同参返回已提交决定与当前状态，异参拒绝。新决定核对任务修订、开关修订、执行身份与当前资格，只递增 `gate_revision`。决定回执、审计、开关以及控制台变更同事务提交。决定只证明开关已更新。任务修订仍按交付、验收、撤回依次为 1、2、3。
-- [CTSK 8](../../crates/agent-storage/src/local_tasks/store/dispatch.sql) 单独增加 `dispatch_gates` 和 `dispatch_receipts`，不改 1–7 的结构定义。迁移只接管具有当前执行记录、路由、核心写入权与待批准日志的本机排队根任务，保留原批准及执行键。新本机执行和受控计划随原始登记建开关。换轮次保留关闭状态，旧轮次凭据失效。业务表写触发器要求连接登记 `ctsk8_writer()`，使已驻留的旧版连接也无法继续写入。该检查用于隔离旧客户端，不能代替操作系统的文件权限或正式迁移前的停写。
-- [本机工作线程](../../crates/agent-storage/src/local_tasks/store/workers.rs) 在新认领前检查开关，等待时释放事务。原票据仍可结算。暂停的执行占用原工作槽，四槽都暂停时第五项返回忙碌，空出工作槽后需再启动。项目停派、编辑暂停和派发开关各自独立。继续时重新核对权限、输入、预算、时限与执行者。
-- [多步计划](../../crates/agent-kernel/src/orchestration.rs) 在模型预留、发送前、工具动作和交付前检查。仅明确尚未认领的拒绝可等待放行，继续时复用原决定。已发请求保持原来的回执处理和十分钟上限。受控执行拒绝旧的内存暂停、恢复旁路。主进程重连需由仍在运行的原执行者接管，进程消失后不靠摘要重建执行。
+- [桌面主进程](../../apps/desktop/electron/tasks/dispatch.ts) 独立协商 `agent_dispatch_gate_v1`。渲染端只收到动作名和单次令牌，提交时只能传回令牌。本窗口的令牌最长有效 120 秒。主进程通过 `dispatch.inspect` 核对当前目标和动作，用清洗后的标题发起原生确认。切换作用域、断线和过期会使凭据失效。确认框归还焦点时暂缓被动刷新，权限变更和断线仍即时处理。
+- [私有管道](../../core/agent-daemon/src/local_tasks.rs) 的两个写命令为 `dispatch.hold`、`dispatch.release`。`input` 包含 `space_id`、`task_id`、`run_id`、`expected_revision`、`expected_gate_revision`、`operation_id` 和 `guard`。后者绑定主体、项目代次、写入方代次、执行身份、开关修订、事件流、授权代次和任务提交摘要。操作键由主进程生成。回包不明时仅以原参数和操作方向查询 `dispatch.receipt`，不自动重发写命令。
+- [存储事务](../../core/agent-storage/src/local_tasks/store/dispatch.rs) 在 `BEGIN IMMEDIATE` 内先核权，再查原决定。同键同参返回已提交决定与当前状态，异参拒绝。新决定核对任务修订、开关修订、执行身份与当前资格，只递增 `gate_revision`。决定回执、审计、开关以及控制台变更同事务提交。决定只证明开关已更新。任务修订仍按交付、验收、撤回依次为 1、2、3。
+- [CTSK 8](../../core/agent-storage/src/local_tasks/store/dispatch.sql) 单独增加 `dispatch_gates` 和 `dispatch_receipts`，不改 1–7 的结构定义。迁移只接管具有当前执行记录、路由、核心写入权与待批准日志的本机排队根任务，保留原批准及执行键。新本机执行和受控计划随原始登记建开关。换轮次保留关闭状态，旧轮次凭据失效。业务表写触发器要求连接登记 `ctsk8_writer()`，使已驻留的旧版连接也无法继续写入。该检查用于隔离旧客户端，不能代替操作系统的文件权限或正式迁移前的停写。
+- [本机工作线程](../../core/agent-storage/src/local_tasks/store/workers.rs) 在新认领前检查开关，等待时释放事务。原票据仍可结算。暂停的执行占用原工作槽，四槽都暂停时第五项返回忙碌，空出工作槽后需再启动。项目停派、编辑暂停和派发开关各自独立。继续时重新核对权限、输入、预算、时限与执行者。
+- [多步计划](../../core/agent-kernel/src/orchestration.rs) 在模型预留、发送前、工具动作和交付前检查。仅明确尚未认领的拒绝可等待放行，继续时复用原决定。已发请求保持原来的回执处理和十分钟上限。受控执行拒绝旧的内存暂停、恢复旁路。主进程重连需由仍在运行的原执行者接管，进程消失后不靠摘要重建执行。
 
 ## 验证记录
 
 ### 暂停与编辑复验包（`-p1`）
 
 - [控制台与任务详情](../../apps/desktop/test/dispatch.mjs) 在原生确认框打开期间收到进度推送或更换执行记录订阅，仍可确认原操作。按钮保持「核对中」，按原目标提交一次。关闭控制台、切项目、切会话或断线会使对应作用域的确认失效，令牌有效期仍为 120 秒。
-- [暂停与编辑](../../crates/agent-storage/src/local_tasks/store/tests/dispatch_tests.rs) 覆盖排队任务已暂停、运行中任务正在暂停两种情况。任务详情和会话隐藏编辑入口，主进程在申请编辑锁前核对开关。派发开关关闭时，除 `completed` 和 `failed` 外，存储事务对 `amend` 返回 `ERR_DISPATCH_HELD`，保留原批准和修订。末步已交付仍可返工，新轮次沿用关闭的开关。
+- [暂停与编辑](../../core/agent-storage/src/local_tasks/store/tests/dispatch_tests.rs) 覆盖排队任务已暂停、运行中任务正在暂停两种情况。任务详情和会话隐藏编辑入口，主进程在申请编辑锁前核对开关。派发开关关闭时，除 `completed` 和 `failed` 外，存储事务对 `amend` 返回 `ERR_DISPATCH_HELD`，保留原批准和修订。末步已交付仍可返工，新轮次沿用关闭的开关。
 - [多步计划](../../apps/desktop/test/projectPlanFlow.mjs) 从暂停或编辑入口打开确认框后点「取消」，执行清单和展开状态保持不变。确认框打开时原计划推进一轮，随后确认暂停并继续，六轮共用一次执行。
 
 本轮通过 `agent-storage` 的 134 项库测试，补充在途断言后复跑 8 项派发测试通过。桌面构建、4 项预检和 6 个定向脚本通过（`dispatch`、`projectTasks`、`projectPlanFlow`、`consoleEvents`、`agentConsole`、`conversation`）。会话脚本首次在拖放后等待输入框焦点超时，单独复跑和解压包复测均通过。解压包另通过派发和控制台复测，已核对 125 个文件和个人预览清单。ZIP 的 SHA-256 为 `0C8307F45E4AABCF4B7CAFDC072A153FDB975B7E0CC4E4CD83A430DAFC612A1D`。
@@ -48,15 +48,15 @@ Windows x64 个人预览包 `target/Centaurus-v0.2.0-alpha.3b-p1-win-x64.zip` �
 以下为 Alpha.3b 首版的全量回归、原包校验值和千条历史性能样本。本次定向复验未重跑全量回归和压测。
 
 - Rust 工作区默认回归通过 455 项，默认忽略 3 项。其中千条历史压测已另行运行。桌面 TypeScript 编译、4 个预检命令与 37 个回归脚本通过。补充确认框焦点保护后，再次验证了构建配对、项目任务、多步计划、事件、派发、控制台和会话。
-- [派发专项](../../crates/agent-storage/src/local_tasks/store/tests/dispatch_tests.rs) 覆盖事务回滚、升级前已预编译语句拒写、两个连接同时使用同一操作键、旧确认失效、来源撤回、四槽暂停与停止、末步交付、编辑与授权续期。四轮计划累计八次开关决定，仍可完成、验收、撤回与重启核对。
-- [内核回归](../../crates/agent-kernel/src/orchestration.rs) 在预留、发送、工具动作和保存前分别关闭开关，六轮计划只开启一次决策会话，六份请求分别结算。等待保存时可以停止。实际保存返回不明仍只读核对。
-- [Windows 后台交接](../../crates/agent-daemon/src/desktop/handoff/tests.rs) 通过独立进程和真实管道重新绑定。受控计划拒绝旧暂停入口，同键继续两次只提交一次，原计划四轮后可验收。在途停止保留待核对记录。[主窗口多步计划](../../apps/desktop/test/projectPlanFlow.mjs) 使用离线模型，验证会话中暂停、控制台继续及原执行交付。
+- [派发专项](../../core/agent-storage/src/local_tasks/store/tests/dispatch_tests.rs) 覆盖事务回滚、升级前已预编译语句拒写、两个连接同时使用同一操作键、旧确认失效、来源撤回、四槽暂停与停止、末步交付、编辑与授权续期。四轮计划累计八次开关决定，仍可完成、验收、撤回与重启核对。
+- [内核回归](../../core/agent-kernel/src/orchestration.rs) 在预留、发送、工具动作和保存前分别关闭开关，六轮计划只开启一次决策会话，六份请求分别结算。等待保存时可以停止。实际保存返回不明仍只读核对。
+- [Windows 后台交接](../../core/agent-daemon/src/desktop/handoff/tests.rs) 通过独立进程和真实管道重新绑定。受控计划拒绝旧暂停入口，同键继续两次只提交一次，原计划四轮后可验收。在途停止保留待核对记录。[主窗口多步计划](../../apps/desktop/test/projectPlanFlow.mjs) 使用离线模型，验证会话中暂停、控制台继续及原执行交付。
 - [桌面派发](../../apps/desktop/test/dispatch.mjs) 使用上版程序创建独立资料，SQLite 在线备份由旧 daemon 独立重开。原位升级保持任务库文件身份、批准键、期限与执行键。取消零写入，模拟确认框提前归还焦点、暂停、重启、旧版拒入、继续、明确启动与原批准消费一次。另测伪造令牌、失效引用、能力关闭与丢回复后原键只读核对。
 - 解压包通过派发、控制台和会话测试。复核 125 个文件与个人预览清单，ZIP 的 SHA-256 为 `C6E867905A2A48FC19348E28967A6F76E97121A4ED0ADC6289479347F3668193`。
 
 ### 千条历史复测
 
-单项目内 1,000 条已完成待验收的清单与 2 条未认领的排队任务，每页 50 条。[私有管道](../../crates/agent-daemon/tests/desktop/console_load.rs) 预热 5 次，外部验收在另一进程提交。从验收返回开始计算通知与新版快照耗时。以下单位均为毫秒，分位数采用升序第 ⌈样本数 × 分位⌉ 项。
+单项目内 1,000 条已完成待验收的清单与 2 条未认领的排队任务，每页 50 条。[私有管道](../../core/agent-daemon/tests/desktop/console_load.rs) 预热 5 次，外部验收在另一进程提交。从验收返回开始计算通知与新版快照耗时。以下单位均为毫秒，分位数采用升序第 ⌈样本数 × 分位⌉ 项。
 
 | 场景 | 次数 | P50 | P95 | 最大值 |
 | --- | ---: | ---: | ---: | ---: |

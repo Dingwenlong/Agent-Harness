@@ -22,7 +22,7 @@
 
 切换厂商应回到其输入页。展开记录检查明确的厂商标记和用量状态。
 
-桌面对照　[customModels.tsx](../../../../apps/desktop/web/customModels.tsx) · [text.css](../../../../apps/desktop/web/text.css)
+桌面对照　[customModels.tsx](../../../../apps/desktop/web/features/models/customModels.tsx) · [text.css](../../../../apps/desktop/web/views/text/text.css)
 
 相关测试　[providers.mjs](../../../../apps/desktop/test/providers.mjs)
 

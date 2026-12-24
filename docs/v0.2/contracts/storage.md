@@ -2,15 +2,15 @@
 
 > **[V0.2.0 适用范围](../README.md)**　当前任务库为 CTSK 8。CTSK 6、7 用于升级和兼容验证。离线基表不代表桌面任务库的完整结构。
 
-[架构 v2.2](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/architecture-v2.2.md) 与[身份契约](identity.md)规定工作区和持久化的目标边界。[schema.sql](../../../crates/agent-storage/migrations/001-base.sql) 是离线基线版本 1 的空库初始化 DDL，包含 15 张 STRICT 普通表、2 张 FTS5 虚表及约束。身份索引独立于业务库。本文规定调用方必须完成的验证、事务边界与恢复操作。
+[架构 v2.2](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/architecture-v2.2.md) 与[身份契约](identity.md)规定工作区和持久化的目标边界。[schema.sql](../../../core/agent-storage/migrations/001-base.sql) 是离线基线版本 1 的空库初始化 DDL，包含 15 张 STRICT 普通表、2 张 FTS5 虚表及约束。身份索引独立于业务库。本文规定调用方必须完成的验证、事务边界与恢复操作。
 
-v2.3 的 [002-review.sql](../../../crates/agent-storage/migrations/002-review.sql) 在版本 1 上增加 `tasks.review_json` 与仅根任务持有的 `tasks.budget_json`，保留原有 15+2 表。旧任务两列均为 NULL。新建离线库按版本 1、2 顺序建库。已存在的版本 1 库须先核对归属和结构，再在 `BEGIN IMMEDIATE` 事务内迁移，失败时回滚。详见[运行时存储边界](review-runtime.md)。
+v2.3 的 [002-review.sql](../../../core/agent-storage/migrations/002-review.sql) 在版本 1 上增加 `tasks.review_json` 与仅根任务持有的 `tasks.budget_json`，保留原有 15+2 表。旧任务两列均为 NULL。新建离线库按版本 1、2 顺序建库。已存在的版本 1 库须先核对归属和结构，再在 `BEGIN IMMEDIATE` 事务内迁移，失败时回滚。详见[运行时存储边界](review-runtime.md)。
 
 **V0.1 Beta 桌面版存储**　下文的离线基线版本、目标工作区路径与桌面库版本分开解释。
 
-- [`project-tasks/tasks.sqlite3`](../../../crates/agent-storage/src/local_tasks/store.rs) 是唯一权威任务库。CTSK 4 → 5 合入 `personal_text`、`personal_inference`、来源绑定和会话授权。5 → 6 增加记忆索引、技能选择与 `api_rounds`，仅允许合格 API 任务预留多轮请求。升级在同一事务比对标准结构并检查外键。唯一 `personal_home` 只定位默认项目与会话。
-- [个人旧库迁移](../../../crates/agent-storage/src/local_tasks/store/cloud.rs)只读打开 CTPA `agent_local.db`。先核对身份和物理文件，再按快照导入，保留旧标识及未决结算，禁止从旧记录发起新请求。导入与 `model_origin` 回执同事务提交。受保护绑定中断时先核对回执，不重复导入。
-- [内容库](../../../crates/agent-storage/src/studio/content.rs)从只读 `studio.sqlite3` 校验复制到 `content/content.sqlite3`。画布、资料、知识笔记与旧记录留在内容库。`board_spaces` 和 `asset_spaces` 分别保存画布与资料的项目归属，历史未标注对象归默认个人项目。个人通用知识的引用范围与原件归属分别校验。历史任务仅供查阅与未决结算，不创建第二套新任务。
+- [`project-tasks/tasks.sqlite3`](../../../core/agent-storage/src/local_tasks/store.rs) 是唯一权威任务库。CTSK 4 → 5 合入 `personal_text`、`personal_inference`、来源绑定和会话授权。5 → 6 增加记忆索引、技能选择与 `api_rounds`，仅允许合格 API 任务预留多轮请求。升级在同一事务比对标准结构并检查外键。唯一 `personal_home` 只定位默认项目与会话。
+- [个人旧库迁移](../../../core/agent-storage/src/local_tasks/store/cloud.rs)只读打开 CTPA `agent_local.db`。先核对身份和物理文件，再按快照导入，保留旧标识及未决结算，禁止从旧记录发起新请求。导入与 `model_origin` 回执同事务提交。受保护绑定中断时先核对回执，不重复导入。
+- [内容库](../../../core/agent-storage/src/studio/content.rs)从只读 `studio.sqlite3` 校验复制到 `content/content.sqlite3`。画布、资料、知识笔记与旧记录留在内容库。`board_spaces` 和 `asset_spaces` 分别保存画布与资料的项目归属，历史未标注对象归默认个人项目。个人通用知识的引用范围与原件归属分别校验。历史任务仅供查阅与未决结算，不创建第二套新任务。
 
 ## 1. 连接与编码
 
@@ -56,7 +56,7 @@ v2.3 的 [002-review.sql](../../../crates/agent-storage/migrations/002-review.sq
 
 **V0.1 Beta 多会话与交付演进。** [统一任务契约](task-space.md) 在现有 Space 和 TaskKey 上增加逻辑关联。以下迁移不改变 Phase 1 离线基线 DDL。
 
-- [早期项目库](../../../crates/agent-storage/src/local_tasks/store/tasks.sql) 的 `local_session` 曾限制每项目一个会话。[多会话迁移](../../../crates/agent-storage/src/local_tasks/store/sessions.sql) 已解除该限制。迁移须验证首会话绑定，分别提供每项目一行的项目查询与按会话键分页的会话查询。不得仅移除索引而保留会复制项目行的连接。只读旧库或未迁移库保持原约束，不能把首会话兼作所有新会话的身份。
+- [早期项目库](../../../core/agent-storage/src/local_tasks/store/tasks.sql) 的 `local_session` 曾限制每项目一个会话。[多会话迁移](../../../core/agent-storage/src/local_tasks/store/sessions.sql) 已解除该限制。迁移须验证首会话绑定，分别提供每项目一行的项目查询与按会话键分页的会话查询。不得仅移除索引而保留会复制项目行的连接。只读旧库或未迁移库保持原约束，不能把首会话兼作所有新会话的身份。
 - 新任务列表直接从已授权任务集起查。交付、消息、验收和画布关联独立查询或按任务键聚合。旧 `local_entries` 只读已完成且满足首版消息和成果约束的记录，不能据其判断新任务是否存在。无成果任务、受阻任务和新版本不得漏计。
 - 保存消息版本与触发关系、暂停代次、任务尝试、步骤回执及成果版本来源。复用 `deliverables` 不可变版本语义，按任务修订核验引用，保留内容驻留。核心事务写入交付和可选回填待办，布局及插入回执由视图库在独立事务中提交。
 - 迁移前对旧项目库、Studio、个人模型库和离线审查库分别核验类型、主体、版本及结构。按[迁移边界](workspace-contracts.md#61-核心记录与-studio)在可恢复副本验证。跨库只按唯一映射交接，保留原始事件和未决动作。已有新写入时禁止用旧快照覆盖。

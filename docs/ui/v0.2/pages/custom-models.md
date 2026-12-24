@@ -22,7 +22,7 @@
 
 切换四家厂商，核对标题和计费说明。关闭全部工具后本机资料选项不可用，重新开启时不带回先前勾选。
 
-桌面对照　[customModels.tsx](../../../../apps/desktop/web/customModels.tsx) · [text.css](../../../../apps/desktop/web/text.css)
+桌面对照　[customModels.tsx](../../../../apps/desktop/web/features/models/customModels.tsx) · [text.css](../../../../apps/desktop/web/views/text/text.css)
 
 相关测试　[providers.mjs](../../../../apps/desktop/test/providers.mjs)
 

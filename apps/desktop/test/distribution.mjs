@@ -26,7 +26,7 @@ let one,two,board1,board2
 // usually sends a project list first, which would hide a missing handshake.
 async function coldDelete(){
   const {outputFiles}=await build({
-    entryPoints:["electron/projectTasks.ts"],bundle:true,format:"esm",platform:"node",write:false,
+    entryPoints:["electron/ipc/projectTasks.ts"],bundle:true,format:"esm",platform:"node",write:false,
     plugins:[{name:"isolated-profile",setup(builder){
       builder.onResolve({filter:/^electron$/},()=>({path:"electron",namespace:"fixture"}))
       builder.onLoad({filter:/.*/,namespace:"fixture"},()=>({

@@ -22,7 +22,7 @@
 
 展开未登录和已授权状态，检查授权不会直接发送。连续切换两个模型，确认名称和勾选同步变化，选择期间没有弹窗。打开文本任务，核对历史与正文分区。
 
-桌面对照　[personal.tsx](../../../../apps/desktop/web/personal.tsx) · [settings.tsx](../../../../apps/desktop/web/settings.tsx)
+桌面对照　[personal.tsx](../../../../apps/desktop/web/features/models/personal.tsx) · [settings.tsx](../../../../apps/desktop/web/features/settings/settings.tsx)
 
 相关测试　[套餐选模](../../../../apps/desktop/test/planCatalog.mjs) · [personalSurface.mjs](../../../../apps/desktop/test/personalSurface.mjs) · [personal.mjs](../../../../apps/desktop/test/personal.mjs)
 

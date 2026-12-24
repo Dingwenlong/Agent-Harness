@@ -11,7 +11,7 @@ function compileIndex() {
   const dir = mkdtempSync(join(tmpdir(), "harness-symbols-"))
   const outfile = join(dir, "symbols.cjs")
   try {
-    buildSync({ entryPoints: [fileURLToPath(new URL("../electron/symbols.ts", import.meta.url))],
+    buildSync({ entryPoints: [fileURLToPath(new URL("../electron/workers/symbols.ts", import.meta.url))],
       outfile, bundle: true, platform: "node", target: "node20", logLevel: "silent" })
     return createRequire(import.meta.url)(outfile).CodeIndex
   } finally {

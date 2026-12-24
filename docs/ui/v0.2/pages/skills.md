@@ -22,7 +22,7 @@
 
 查找「体验会」，切换加载状态。检查草案核对页可取消，取消后先前加载状态不变。
 
-桌面对照　[projectLearning.tsx](../../../../apps/desktop/web/projectLearning.tsx) · [projectDesk.tsx](../../../../apps/desktop/web/projectDesk.tsx)
+桌面对照　[projectLearning.tsx](../../../../apps/desktop/web/features/learning/projectLearning.tsx) · [projectDesk.tsx](../../../../apps/desktop/web/shell/projectDesk.tsx)
 
 相关测试　[learning.mjs](../../../../apps/desktop/test/learning.mjs) · [projectPlanFlow.mjs](../../../../apps/desktop/test/projectPlanFlow.mjs)
 

@@ -28,7 +28,7 @@
 
 ## 2. 冻结 TaskAcceptance
 
-`task.submit` 传入目标和不含服务端身份字段的条件草案，见 [执行协议](execution.md)。daemon 校验来源、账户和当前授权，生成下列逻辑对象。对象字段对应 [Rust 契约](../../../crates/agent-kernel/tests/phase1_contracts.rs)。所有 ID 为非空不透明字符串，版本从 1 起，时间为 UTC 毫秒，摘要为小写 SHA-256 十六进制。跨端整数不超过 2^53−1。
+`task.submit` 传入目标和不含服务端身份字段的条件草案，见 [执行协议](execution.md)。daemon 校验来源、账户和当前授权，生成下列逻辑对象。对象字段对应 [Rust 契约](../../../core/agent-kernel/tests/phase1_contracts.rs)。所有 ID 为非空不透明字符串，版本从 1 起，时间为 UTC 毫秒，摘要为小写 SHA-256 十六进制。跨端整数不超过 2^53−1。
 
 | 对象 | 必填字段与不变量 |
 |---|---|

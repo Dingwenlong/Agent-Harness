@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { transform } from "esbuild"
 
-const source = await readFile(new URL("../web/progress.ts", import.meta.url), "utf8")
+const source = await readFile(new URL("../web/features/tasks/progress.ts", import.meta.url), "utf8")
 const { code } = await transform(source, { loader: "ts", format: "esm", target: "node22" })
 const { mergeProgress } = await import(
   "data:text/javascript;base64," + Buffer.from(code).toString("base64")
@@ -57,7 +57,7 @@ console.log(
 )
 
 // E33. Only synthetic authorized summaries. No subscription, IPC or VM.
-const projection = await readFile(new URL("../web/projectProgress.ts", import.meta.url), "utf8")
+const projection = await readFile(new URL("../web/features/tasks/projectProgress.ts", import.meta.url), "utf8")
 const compiled = await transform(projection, { loader: "ts", format: "esm", target: "node22" })
 const { resetProject, projectProgress, projectSummary } = await import(
   "data:text/javascript;base64," + Buffer.from(compiled.code).toString("base64")

@@ -23,7 +23,7 @@
 
 分别打开首次使用和已有会话两种状态，核对「带入会话」的可见性。添加、编辑、取消移除。分别切换两组偏好，检查互不影响。桌面端另测空白页不产生会话、取消带入、跨项目和草稿恢复。
 
-桌面对照　[personalSpace.tsx](../../../../apps/desktop/web/personalSpace.tsx) · [personalSpace.css](../../../../apps/desktop/web/personalSpace.css) · [projectDesk.tsx](../../../../apps/desktop/web/projectDesk.tsx)
+桌面对照　[personalSpace.tsx](../../../../apps/desktop/web/features/personal/personalSpace.tsx) · [personalSpace.css](../../../../apps/desktop/web/features/personal/personalSpace.css) · [projectDesk.tsx](../../../../apps/desktop/web/shell/projectDesk.tsx)
 
 相关测试　[personalSpace.mjs](../../../../apps/desktop/test/personalSpace.mjs) · [centaurus.mjs](../../../../apps/desktop/test/centaurus.mjs)
 

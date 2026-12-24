@@ -22,7 +22,7 @@
 
 切换纯本机模式，核对并取消。回到编辑区时仍能核对当前项目，页面不能更改真实设置。
 
-桌面对照　[projectRules.tsx](../../../../apps/desktop/web/projectRules.tsx) · [projectDesk.tsx](../../../../apps/desktop/web/projectDesk.tsx)
+桌面对照　[projectRules.tsx](../../../../apps/desktop/web/features/projects/projectRules.tsx) · [projectDesk.tsx](../../../../apps/desktop/web/shell/projectDesk.tsx)
 
 相关测试　[projectRouting.mjs](../../../../apps/desktop/test/projectRouting.mjs) · [projectPlanFlow.mjs](../../../../apps/desktop/test/projectPlanFlow.mjs)
 

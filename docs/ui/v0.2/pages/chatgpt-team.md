@@ -22,7 +22,7 @@
 
 展开示例验证材料，确认文案明确其会随任务发送。核对页只显示合成数据，无真实协作请求。
 
-桌面对照　[text.tsx](../../../../apps/desktop/web/text.tsx) · [text.css](../../../../apps/desktop/web/text.css)
+桌面对照　[text.tsx](../../../../apps/desktop/web/views/text/text.tsx) · [text.css](../../../../apps/desktop/web/views/text/text.css)
 
 相关测试　[text.mjs](../../../../apps/desktop/test/text.mjs) · [workSurface.mjs](../../../../apps/desktop/test/workSurface.mjs)
 

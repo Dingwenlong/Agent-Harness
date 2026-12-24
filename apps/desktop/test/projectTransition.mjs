@@ -47,7 +47,7 @@ function prepare(){
   const db=new DatabaseSync(legacy)
   try{
     db.exec("PRAGMA journal_mode=WAL;")
-    db.exec(readFileSync(new URL("../../../crates/agent-storage/migrations/studio-001.sql",import.meta.url),"utf8"))
+    db.exec(readFileSync(new URL("../../../core/agent-storage/migrations/studio-001.sql",import.meta.url),"utf8"))
     const source="旧版发布清单"
     db.prepare("INSERT INTO assets(id,series,version,name,mime,hash,bytes,body,origin) "+
       "VALUES(1,1,1,'plan.md','text/markdown',?,?,?,'import')").run(

@@ -87,8 +87,8 @@ order-quality/
 
 | 现有来源 | 升级与复用 |
 |---|---|
-| [内置插件](../../crates/agent-local-tools/src/studio/plugins.rs) | 保留受信实现、原启停状态和历史。磁盘同名目录不能替换内置实现 |
-| [外部插件与独立技能](../../crates/agent-storage/src/studio/portable.rs) | 保留 `studio.sqlite3` 中的 `portable_bundles` 和 `portable_grants`。旧许可只适用于原画布。用户在目标项目选择复用时，核验原摘要、预览静态内容和依赖，确认后另建项目绑定。不得把多个画布的许可取并集 |
-| [会话提炼技能](../../crates/agent-storage/src/local_tasks/store/learn/package.rs) | 保留项目库 `project-tasks/tasks.sqlite3` 的审批与版本记录，以及 `skills/drafts/<标识>/vN/SKILL.md` 与 `skills/<标识>/archive/vN/SKILL.md`。按原项目登记引用，旧归档不搬迁、不覆盖、不作为全局扫描根 |
+| [内置插件](../../core/agent-local-tools/src/studio/plugins.rs) | 保留受信实现、原启停状态和历史。磁盘同名目录不能替换内置实现 |
+| [外部插件与独立技能](../../core/agent-storage/src/studio/portable.rs) | 保留 `studio.sqlite3` 中的 `portable_bundles` 和 `portable_grants`。旧许可只适用于原画布。用户在目标项目选择复用时，核验原摘要、预览静态内容和依赖，确认后另建项目绑定。不得把多个画布的许可取并集 |
+| [会话提炼技能](../../core/agent-storage/src/local_tasks/store/learn/package.rs) | 保留项目库 `project-tasks/tasks.sqlite3` 的审批与版本记录，以及 `skills/drafts/<标识>/vN/SKILL.md` 与 `skills/<标识>/archive/vN/SKILL.md`。按原项目登记引用，旧归档不搬迁、不覆盖、不作为全局扫描根 |
 
 首次升级先只读核对来源、摘要和项目归属。无法证明来源的条目留在旧库并说明原因。迁移按原身份、版本、摘要与目标项目去重，记录完成结果。中断重试只补未完成项，不重复创建、授权或执行。关闭新目录功能后停止新发现和绑定，保留已确认记录及历史核对能力。旧客户端遇到无法理解的绑定时只读或拒绝。

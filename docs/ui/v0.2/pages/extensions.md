@@ -22,7 +22,7 @@
 
 检查两类导入不混用。打开样例预览，取消后回到列表，核对没有新增启用项。
 
-桌面对照　[portable.tsx](../../../../apps/desktop/web/portable.tsx) · [plugins.tsx](../../../../apps/desktop/web/plugins.tsx)
+桌面对照　[portable.tsx](../../../../apps/desktop/web/features/extensions/portable.tsx) · [plugins.tsx](../../../../apps/desktop/web/features/extensions/plugins.tsx)
 
 相关测试　[portable.mjs](../../../../apps/desktop/test/portable.mjs) · [plugins.mjs](../../../../apps/desktop/test/plugins.mjs)
 

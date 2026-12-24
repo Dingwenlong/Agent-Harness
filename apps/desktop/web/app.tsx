@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
-import {CanvasLinks} from "./directoryCanvas"
+import {CanvasLinks} from "./features/extensions/directoryCanvas"
 import {
   BookOpen,
   ChevronDown,
@@ -15,7 +15,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react"
-import { Canvas, Picture, isImage, format, size, fitScene, clean } from "./board"
+import { Canvas, Picture, isImage, format, size, fitScene, clean } from "./features/canvas/board"
 import type {
   Command,
   Scene,
@@ -23,32 +23,32 @@ import type {
   Asset,
   Snapshot,
   IndexInfo,
-} from "../shared"
-import { RunDetails, isActive, stage } from "./writing"
-import "./style.css"
-import { SettingsPage } from "./settings"
-import { useAppearance } from "./appearancePanel"
-import { ProjectDesk, type StudioBridge, type StudioEntry, type StudioShellState } from "./projectDesk"
-import {ShellTitles,useOpenWork} from "./shell"
-import { PluginCenter } from "./plugins"
-import { FolderPane, useInbox, type FolderImport } from "./portable"
-import { folderPositions } from "./folderCards"
-import type { Leave } from "./projectDesk"
-import { visibleKnowledge, type LibraryAtom } from "../library"
-import { mergeProgress } from "./progress"
-import { ProjectIndex } from "./projectIndex"
+} from "../shared/desktop"
+import { RunDetails, isActive, stage } from "./features/tasks/writing"
+import "./styles/style.css"
+import { SettingsPage } from "./features/settings/settings"
+import { useAppearance } from "./features/settings/appearancePanel"
+import { ProjectDesk, type StudioBridge, type StudioEntry, type StudioShellState } from "./shell/projectDesk"
+import {ShellTitles,useOpenWork} from "./shell/shell"
+import { PluginCenter } from "./features/extensions/plugins"
+import { FolderPane, useInbox, type FolderImport } from "./features/extensions/portable"
+import { folderPositions } from "./features/canvas/folderCards"
+import type { Leave } from "./shell/projectDesk"
+import { visibleKnowledge, type LibraryAtom } from "../shared/library"
+import { mergeProgress } from "./features/tasks/progress"
+import { ProjectIndex } from "./features/coding/projectIndex"
 import {
   ModeEvidence,
   ModeDecisions,
   PatchViewer,
   type ModeDecision,
-} from "./taskModes"
-import { AtomEditor, Knowledge, Citations, type Editor } from "./knowledge"
+} from "./features/tasks/taskModes"
+import { AtomEditor, Knowledge, Citations, type Editor } from "./features/knowledge/knowledge"
 
 const api = window.harness
-import { invalidRoundJobs } from "../rounds"
-import { TaskDetail, labels, Mark, taskRows, type Page } from "./centaurus"
-import { WorkspaceSearch, type ProjectNavigation, type SearchHit } from "./workspaceEntries"
+import { invalidRoundJobs } from "../shared/rounds"
+import { TaskDetail, labels, Mark, taskRows, type Page } from "./shell/centaurus"
+import { WorkspaceSearch, type ProjectNavigation, type SearchHit } from "./features/search/workspaceEntries"
 
 const displayDate = (ms: number) =>
   new Date(ms).toLocaleString("zh-CN", {

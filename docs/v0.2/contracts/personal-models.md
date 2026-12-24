@@ -10,22 +10,22 @@
 
 ## V0.1 Beta 个人版可用范围
 
-以下是 Windows 个人版（`0.1.0-beta.1`）的实现范围。[设置 → 模型与授权](../../../apps/desktop/web/settings.tsx)提供四家厂商、五条独立计费路径。开发版可离线启动，真实凭据操作使用合资格的 Windows 包。§1 记录原始分阶段验收目标，§2–4 的 OAuth 与 Responses 约束仅适用于 ChatGPT 套餐。实际账号资格、供应商端能力及计费仍须独立验证。
+以下是 Windows 个人版（`0.1.0-beta.1`）的实现范围。[设置 → 模型与授权](../../../apps/desktop/web/features/settings/settings.tsx)提供四家厂商、五条独立计费路径。开发版可离线启动，真实凭据操作使用合资格的 Windows 包。§1 记录原始分阶段验收目标，§2–4 的 OAuth 与 Responses 约束仅适用于 ChatGPT 套餐。实际账号资格、供应商端能力及计费仍须独立验证。
 
 | 设置入口 | 认证与计费 | 调用范围 |
 | --- | --- | --- |
 | OpenAI → Token Plan 授权 | ChatGPT 授权和套餐额度 | 普通文本和项目规划可从当前账号的全部可见模型中选择。新建协作任务单独核验同一注册目录，按步骤使用 Astra 和 Sol |
-| OpenAI → 配置 API Key | 独立 API Key | [Chat Completions](../../../crates/agent-daemon/src/personal/provider_wire.rs)，文本与受控函数调用。与 ChatGPT 套餐分开授权、记账和断开 |
+| OpenAI → 配置 API Key | 独立 API Key | [Chat Completions](../../../core/agent-daemon/src/personal/provider_wire.rs)，文本与受控函数调用。与 ChatGPT 套餐分开授权、记账和断开 |
 | Claude → 配置 API Key | 独立 API Key | [Messages](https://platform.claude.com/docs/en/api/messages/create)，文本与受控函数调用 |
 | Gemini → 配置 API Key | 独立 API Key | [Google 兼容接口](https://ai.google.dev/gemini-api/docs/openai)，文本与受控函数调用 |
 | DeepSeek → 配置 API Key | 独立 API Key | [Chat Completions](https://api-docs.deepseek.com/)，文本与受控函数调用 |
 
-- **关联与选模**　套餐目录最多 256 项，可多选关联并切换默认模型。四家 Key 共用[自定义模型视图](../../../apps/desktop/web/customModels.tsx)，在视图内确认厂商。每家一个 Key 关联 1–32 个不重复的模型 ID，增减模型无需重录密钥。更新时核对配置修订，手动录入 ID 不证明账号能调用该模型。
-- **新对话**　[模型菜单](../../../apps/desktop/web/conversation.tsx)区分 OpenAI 的 Token Plan 和 API Key。思考深度只保存在本机，调用使用厂商默认深度。选择云端模型后，首页仅提示打开相应任务视图。普通文本须在视图内重填并核对模型，首页正文、画布和本机附件不自动带入。发送前再核对当前项目、会话、禁止联网规则和实际计费来源。
+- **关联与选模**　套餐目录最多 256 项，可多选关联并切换默认模型。四家 Key 共用[自定义模型视图](../../../apps/desktop/web/features/models/customModels.tsx)，在视图内确认厂商。每家一个 Key 关联 1–32 个不重复的模型 ID，增减模型无需重录密钥。更新时核对配置修订，手动录入 ID 不证明账号能调用该模型。
+- **新对话**　[模型菜单](../../../apps/desktop/web/features/chat/conversation.tsx)区分 OpenAI 的 Token Plan 和 API Key。思考深度只保存在本机，调用使用厂商默认深度。选择云端模型后，首页仅提示打开相应任务视图。普通文本须在视图内重填并核对模型，首页正文、画布和本机附件不自动带入。发送前再核对当前项目、会话、禁止联网规则和实际计费来源。
 - **共用出站边界**　Rust 按当前项目、会话和策略修订复核授权，经 `ModelPort` 发送并在统一任务库记账。普通文本请求可附加本会话单独授权的偏好及另写的脱敏技能提示，作为系统指令与正文分开核对。项目规划与协作不附加这些提示。会话摘要、自动推断、旧记录及 `local_only` 来源留在本机。禁止自动重试、换厂商、套餐转 API 或恢复本机模型包。
-- **独立 API Key**　每个厂商单独配置。daemon 用 Windows 原生窗口接收或删除密钥，以用户级 DPAPI 保护。Electron 只传厂商、模型、修订与操作意图，不能读取 Key 或直接请求模型。旧版 Electron 密钥文件不作为凭据源。发送只走对应[固定端点](../../../crates/agent-daemon/src/personal/provider_wire.rs)，拒绝重定向。
+- **独立 API Key**　每个厂商单独配置。daemon 用 Windows 原生窗口接收或删除密钥，以用户级 DPAPI 保护。Electron 只传厂商、模型、修订与操作意图，不能读取 Key 或直接请求模型。旧版 Electron 密钥文件不作为凭据源。发送只走对应[固定端点](../../../core/agent-daemon/src/personal/provider_wire.rs)，拒绝重定向。
 - **有参数的函数调用**　输入与提示合计最多 16 KiB，限时 120 秒，最多 6 次请求。前 5 轮每轮最多一次调用，末轮只收答复。`calculate`、`text_stats`、`group_items` 和 `tool_search` 默认逐次确认，可在本次任务中授权自动运行，或关闭全部工具。任何拒绝优先，审批与结果逐项记账。
-- **选择资料**　通过[原生选择器](../../../apps/desktop/electron/toolSelection.ts)指定本次范围。最多 8 个 UTF-8 文本文件（TXT、MD、Markdown、CSV、TSV），一个只列首层的目录（最多 32 项），8 条当前项目已生效且来源有效的知识。每条正文不超过 4 KiB，整个选择序列化后不超过 16 KiB。禁止路径参数、递归、链接、私有数据目录、网络盘与脚本。
+- **选择资料**　通过[原生选择器](../../../apps/desktop/electron/native/toolSelection.ts)指定本次范围。最多 8 个 UTF-8 文本文件（TXT、MD、Markdown、CSV、TSV），一个只列首层的目录（最多 32 项），8 条当前项目已生效且来源有效的知识。每条正文不超过 4 KiB，整个选择序列化后不超过 16 KiB。禁止路径参数、递归、链接、私有数据目录、网络盘与脚本。
 - **外发复核**　`file_excerpt`、`list_directory`、`knowledge_search` 一律逐次核对。模型首次只接收工具定义。授权后的文件片段或目录名称可进入同一任务后续请求。知识检索的命中、数量和正文只在本机展示，外发固定回执。范围、项目、会话或许可变化时停止，不自动重试。见[执行契约](execution.md)。
 - **ChatGPT 协作**　Rust 核验同一注册可用的 Astra 与 Sol。Astra 规划与复核，Sol 执行与返工。15 分钟内最多 4 轮、9 次请求，每次另行确认。视图失焦后暂缓下一次确认，关闭视图或权限失效则停止。最终候选通过本机与逐项复核后仍须用户采纳。
 
@@ -83,7 +83,7 @@ sequenceDiagram
 
 - **渲染器**只能表达意图，显示遮盖别名、来源范围、实际模型、用量来源和阻断原因。设置页的“Continue with ChatGPT”、重新授权、管理用量、断开各有独立入口。模型、认证方式和计费来源分别核对。
 - **项目规划授权**由主进程按当前项目与会话读取 `plan.permission`。daemon 核对同一 owner、项目提交开关、会话状态和项目规则。用户确认后及写入发送记录时再验授权快照，规则版本或开关代次变化则拒绝。该快照只在本机核对。多步执行另行授权并逐轮复核。
-- **主窗口内的任务视图**从 preview.14 起统一使用隔离的 `WebContentsView`。普通入口只请求 `work`、`history`、`project` 或 `custom`，不能传入正文、文件或授权决定。另有 `reflect` 用于手动输入脱敏案例的 AI 复盘。每次打开使用新的内存会话，返回时销毁视图并恢复焦点。未配置模型或断开账号时仍可查看本人本机记录。发送核对由主进程单独创建受信对话框，默认取消。[视图实现](../../../apps/desktop/electron/textHost.ts) · [设置入口测试](../../../apps/desktop/test/personalSurface.mjs)
+- **主窗口内的任务视图**从 preview.14 起统一使用隔离的 `WebContentsView`。普通入口只请求 `work`、`history`、`project` 或 `custom`，不能传入正文、文件或授权决定。另有 `reflect` 用于手动输入脱敏案例的 AI 复盘。每次打开使用新的内存会话，返回时销毁视图并恢复焦点。未配置模型或断开账号时仍可查看本人本机记录。发送核对由主进程单独创建受信对话框，默认取消。[视图实现](../../../apps/desktop/electron/window/textHost.ts) · [设置入口测试](../../../apps/desktop/test/personalSurface.mjs)
 - **主进程**核验发起窗口、主帧、文档代次和频道。受信确认从 daemon 重新取值，取消为默认。首发界面逐项显示所属项目、目标任务、分支、实际提供方、账户别名、模型、正文与引用、用途、预算和是否可能消耗点数。项目名和标识只作本机核对，不自动拼入提示。状态查询只读本地。用量管理仅显式打开[官方设置](https://developers.openai.com/siwc/ui-ux-guidelines)所指入口，不接受来自模型的链接。
 - **daemon** 独占回调监听、选定账户和受保护凭据。通过受限平台接口调用默认系统浏览器，目标仅为内建授权端点，不走 Shell 字符串、不向渲染器返回授权地址。OAuth 与应用 IPC、右栏网页、插件及本机模型进程隔离。首版不传可选身份提示，保留重新选账号流程。临时监听器只处理回调，禁止承担应用 API、状态查询或任意跳转。
 - **Kernel** 只操作用途、路由、任务和账本。`ModelPort` 只能执行已冻结的请求。联网适配器在最后一步注入短期凭据。Vault 用受支持的系统用户级保护机制和专用访问控制，拒绝明文降级、云漫游、通用导出和插件读取。防护边界不含已完全控制本机账户或操作系统的攻击者。
@@ -130,9 +130,9 @@ sequenceDiagram
 
 [T13](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/v0.1/contracts/acceptance.md#项目与任务) 沿用[首次多步试用](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/v2.9/chatgpt-loop-preview.md)的专用授权，运行边界以当前实现为准。用户从已采纳且未执行的计划另行选择多步模式，核对账号、模型、任务类型、输入顺序与摘要、允许回传的统计、时限、请求上限和关窗行为。
 
-1. 主进程提交一次 `text.loop_run`。Rust [编排器](../../../crates/agent-kernel/src/orchestration.rs)从同一任务库回读原规划和答复，校验采纳证据、会话、模型、精确的 v1 前缀及项目权限。内部 `text.loop_open / loop_step / loop_result` 不向渲染器开放。
+1. 主进程提交一次 `text.loop_run`。Rust [编排器](../../../core/agent-kernel/src/orchestration.rs)从同一任务库回读原规划和答复，校验采纳证据、会话、模型、精确的 v1 前缀及项目权限。内部 `text.loop_open / loop_step / loop_result` 不向渲染器开放。
 2. 确认后冻结选材并消费与单步流程共享的交付意图。每轮仅发送原目标、任务类型、固定指令、可选动作和获准的数值统计。Rust 复核可选动作、追加记录和权限，每次推理先记账，每步工具进入 `tool_journal`。可用 `measure:N` 选取本次清单中的单份输入，按序号统计行数和字数。不得提交路径或正文参数。只有 `finish` 可交付待验成果。
-3. 最多追加 6 次推理，总时限 10 分钟。Windows 试用包仅延续本次获准的项目循环。选择「继续任务并退出」时，[主进程](../../../apps/desktop/electron/projectLoop.ts)要先核对原任务的 `agent.progress`。若 Rust 仍在验证授权，最多等待 2 秒，只查询进度。进入规划、执行、暂停或保存阶段才允许交接。已暂停的任务保持暂停。选择「停止任务并退出」时需确认停止或任务已结束。
+3. 最多追加 6 次推理，总时限 10 分钟。Windows 试用包仅延续本次获准的项目循环。选择「继续任务并退出」时，[主进程](../../../apps/desktop/electron/tasks/projectLoop.ts)要先核对原任务的 `agent.progress`。若 Rust 仍在验证授权，最多等待 2 秒，只查询进度。进入规划、执行、暂停或保存阶段才允许交接。已暂停的任务保持暂停。选择「停止任务并退出」时需确认停止或任务已结束。
 4. 窗口关闭与应用退出共用一次选择。超时、回复异常或任务被替换时保留窗口，提示用户核对。已重连的任务在弹窗期间结束，守护进程明确返回 `null` 时允许退出。重启同一应用后在任务中心接管，暂停不延长时限。前端断线不扩权，daemon 崩溃或用量未知时不重发。文件名、路径、正文和成果原文留在本机。
 5. 首次运行和重连后均可在执行页暂停或继续。暂停期间不派发下一步，已发出的请求仍可能结算。手动暂停后先继续才能编辑目标。编辑目标触发的临时暂停只能通过编辑流程解除，避免在修改期间恢复执行。[桌面回归](../../../apps/desktop/test/projectPlanFlow.mjs)覆盖暂停、关闭后唤回、继续和编辑互斥。
 
@@ -143,7 +143,7 @@ sequenceDiagram
 | 场景 | 实测结果 | 判定 |
 |---|---|---|
 | 两个合成目标分别生成清单 | ChatGPT 套餐完成两次规划与九次决策。成果按原顺序覆盖 5/5、6/6 项。第二个任务另执行了文字统计。两份成果在重开后逐项核对并验收，工具账本未见重复调用 | 通过 |
-| 多显示器核对 | [发送预览](../../../apps/desktop/electron/textHost.ts)随主窗口定位到左侧副屏，滚至末尾后才可确认。[离线回归](../../../apps/desktop/test/text.mjs)检查所属窗口与显示器 | 通过 |
+| 多显示器核对 | [发送预览](../../../apps/desktop/electron/window/textHost.ts)随主窗口定位到左侧副屏，滚至末尾后才可确认。[离线回归](../../../apps/desktop/test/text.mjs)检查所属窗口与显示器 | 通过 |
 | 运行中退出与重连 | 第二个任务打开退出弹窗时仍在运行，前端进程实际退出前已完成。两次均验证了完成后冷启动读取 | 真实后台续跑待验 |
 
 后台续跑的验收要求同时记录前端进程、守护进程、推理回执和工具账本。确认前端进程数已归零、原守护进程仍存活，并在无前端时观察到新步骤。若要验证运行中重连，先在执行页暂停，选择「继续任务并退出」，重开后应连接同一守护进程、保持暂停且没有新请求。继续后再核对每一步只执行一次。

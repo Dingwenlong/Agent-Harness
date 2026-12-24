@@ -69,7 +69,7 @@ SourceKey      = storage_domain × library_instance × owner_id × space_id
 
 ### C1a　只读接入范围
 
-当前 [task_space_v1](../../crates/agent-daemon/src/local_tasks.rs) 是私有标准输入输出管道。已有 `space.list` 返回多个项目、任务和计划，`task.detail` 可含输入正文。两者只提供语义依据，控制台不直接透传返回体。旧端未协商 `agent_console_read_v1` 时，仅显示原任务记录。下列名称均为拟议的主进程与核心接口。
+当前 [task_space_v1](../../core/agent-daemon/src/local_tasks.rs) 是私有标准输入输出管道。已有 `space.list` 返回多个项目、任务和计划，`task.detail` 可含输入正文。两者只提供语义依据，控制台不直接透传返回体。旧端未协商 `agent_console_read_v1` 时，仅显示原任务记录。下列名称均为拟议的主进程与核心接口。
 
 | 操作 | 视图可提交 | 可信端必须核验 | 返回 |
 |---|---|---|---|
@@ -79,7 +79,7 @@ SourceKey      = storage_domain × library_instance × owner_id × space_id
 
 白名单拒绝未知字段、外部路径、任意 IPC 方法、调用者声称的权限、费用及角色。主进程保管内部键和引用映射，引用绑定窗口、工作区、连接代次、项目和权限范围。核权失败时不返回标题、键、计数或对象存在性差异。
 
-- **行的来源。** 同一短事务应用 [项目可见性与未决投影](../../crates/agent-storage/src/local_tasks/store/lifecycle.sql)，仅统计可见根任务。先核权再过滤、计数和分页。子项、会话引用、画布卡、历史版本及未执行计划不增加行。缺来源授权的记录先剔除，再计算总数。
+- **行的来源。** 同一短事务应用 [项目可见性与未决投影](../../core/agent-storage/src/local_tasks/store/lifecycle.sql)，仅统计可见根任务。先核权再过滤、计数和分页。子项、会话引用、画布卡、历史版本及未执行计划不增加行。缺来源授权的记录先剔除，再计算总数。
 - **历史键的解释。** CTSK 4 中 `task_runs.attempt` 是一次任务尝试，`execution_id` 标识具体执行，`task_units.ordinal` 只在该执行内唯一。用 `TaskKey × execution_id × ordinal` 定位现有步骤。没有正式 assignment 或独立票据时不生成虚拟角色、模型尝试、心跳或耗时。旧单步计划按真实生产记录展示。
 - **预算的解释。** CTSK 4 历史记录中的 `spent / limit` 是根任务的尝试计数，`model_spent / max_model_attempts` 是先行占用的本机模型调用次数。三步模型流程可占用三次额度，不能据此推算三笔实际费用。新记录以 [AD31](architecture-decisions.md#ad31-统一运行时与学习边界) 的实际回执区分推理与工具调用。不可用、未报告、已核实为零分别表示。
 - **时点与失效。** 首批按打开、手动刷新和重新聚焦取快照。请求序号只管理到达顺序，不是事件水位。短事务内固定首屏排序与摘要集合，后页须重新核权并比对同一快照指纹。无法证明时丢弃分页并回到首屏。不得长期占用 SQLite 读事务。
@@ -96,7 +96,7 @@ SourceKey      = storage_domain × library_instance × owner_id × space_id
 
 ## 3　状态机与显示
 
-保持 `tasks.state`、`tasks.outcome` 两个独立维度和[既有枚举](../../crates/agent-storage/migrations/001-base.sql)。运行阶段、用户关注原因和暂停开关单独表示。先判可见性，失权时不入队。可见任务先判未结清动作，再判已结算终态、待用户处理及排队执行。下表为派生显示，不向旧库追加状态。一个根任务恰好属于一个队列分组。
+保持 `tasks.state`、`tasks.outcome` 两个独立维度和[既有枚举](../../core/agent-storage/migrations/001-base.sql)。运行阶段、用户关注原因和暂停开关单独表示。先判可见性，失权时不入队。可见任务先判未结清动作，再判已结算终态、待用户处理及排队执行。下表为派生显示，不向旧库追加状态。一个根任务恰好属于一个队列分组。
 
 | 权威事实 | 控制台 | 操作边界 |
 |---|---|---|

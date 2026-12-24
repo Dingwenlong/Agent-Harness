@@ -16,7 +16,7 @@
 | 分支会话 | Kernel 管理，Storage 持久化，独立于具体窗口 | 可恢复、暂停和归档。关闭标签不删除会话，停止回答不取消主任务 |
 | 网页实例 | 受信主进程持有视图及短期会话，插件只提供获准能力 | 标签关闭或权限失效时终止加载、释放会话。重新打开需要重新核权，默认不重放网络请求 |
 
-沿用 [TaskKey、DataScope](../../../crates/agent-proto/src/lib.rs)、[TaskBudget](../../../crates/agent-proto/src/review.rs) 和[执行协议](execution.md)。用 `TaskKey(owner_id, space_id, task_id)` 标识父任务，另存根任务键与会话代次。父任务、分支与回传目标始终同项目。画布 ID、标签 ID、URL、消息序号均不能作为授权依据。原生任务不要求存在 Studio 记录。旧 Studio 作业缺乏正式绑定时仅沿用获准的旧路径，不能直接开启真实 Fork。
+沿用 [TaskKey、DataScope](../../../core/agent-proto/src/lib.rs)、[TaskBudget](../../../core/agent-proto/src/review.rs) 和[执行协议](execution.md)。用 `TaskKey(owner_id, space_id, task_id)` 标识父任务，另存根任务键与会话代次。父任务、分支与回传目标始终同项目。画布 ID、标签 ID、URL、消息序号均不能作为授权依据。原生任务不要求存在 Studio 记录。旧 Studio 作业缺乏正式绑定时仅沿用获准的旧路径，不能直接开启真实 Fork。
 
 每次读取、装配、模型派发、消费结果、同步和回传都重新求交。有效范围受创建快照、当前主体、来源版本、工作线、策略、目标会话及本次用户选择共同限制。权限收紧立即停止新读取，权限扩大需显式同步。派生文本保留全部实际依赖的最严驻留，无法证明更小依赖集时继承该轮完整输入范围。摘要、摘录、复制、模型改写和改名均不能解锁 `local_only`。缺合规本机路线时明确受阻。
 
@@ -122,12 +122,12 @@
 | 建议与草稿 | `ReturnProposal` 单独保存来源轮次、依据和接收版本。`DetachedDraft` 不占用 `tasks` 状态或执行队列。来源确认与后续转任务各有唯一回执 | 确认丢失读回原回执。未选来源时连同默认标题、来源别名和预览都排除。未选草稿不得复制 |
 | 依赖与事件 | 受控内容版本保存有序来源边、反向依赖索引、有效 DataScope、外部不可信标记。投影只持可撤销引用与水位 | 事务内写事实、审计和本机 outbox，提交后唤醒。无跨库同步写。事件中无正文、凭据、文件路径和完整 URL |
 
-**迁移边界。** 现有[任务库](../../../crates/agent-storage/src/local_tasks/store.rs)对核心表结构有明确校验，[G0 的 v3](../../../crates/agent-storage/src/project/copy.rs) 是专用隔离副本。分支账本随任务库按版本迁移，不能仅凭 `user_version` 自动升级。先在可恢复副本核对库类型、owner、原签名、任务数、待核对动作、外键及完整性。短事务迁移，重开回读，失败保留原库。新数据已写入后不得用旧库覆盖，缺乏无损回退证据时停止新写入，保留核账和只读恢复。旧版客户端不能忽略新账本继续派发。
+**迁移边界。** 现有[任务库](../../../core/agent-storage/src/local_tasks/store.rs)对核心表结构有明确校验，[G0 的 v3](../../../core/agent-storage/src/project/copy.rs) 是专用隔离副本。分支账本随任务库按版本迁移，不能仅凭 `user_version` 自动升级。先在可恢复副本核对库类型、owner、原签名、任务数、待核对动作、外键及完整性。短事务迁移，重开回读，失败保留原库。新数据已写入后不得用旧库覆盖，缺乏无损回退证据时停止新写入，保留核账和只读恢复。旧版客户端不能忽略新账本继续派发。
 
 ### 6.2 可信确认与传输
 
 - 能力分别协商 `task_space_v1 / canvas_refs_v1 / panel_v1 / plan_connect_v1 / personal_text_v1 / branch_consult_v1 / branch_return_v1 / proposal_adopt_v1 / branch_review_v1 / draft_detach_v1 / view_move_v1 / web_browse_v1 / web_excerpt_v1 / web_capture_v1`。任务和分支不要求 `canvas_refs_v1`。连接不包含推理，投递不包含采纳，浏览不包含摘录或保存。能力来自受信端，每次操作再求权限。旧端看不到新能力，未知字段、重复键、越界长度、非安全整数、无效枚举及跨主体引用均拒绝。沿用[协议编码](execution.md)和现有六个 Turn 端口。
-- 现有[桌面服务](../../../crates/agent-daemon/src/desktop.rs)由一个常驻 `agent-daemon` 承载，通过 JSONL 帧 `{lane,id,payload}` 复用 `tasks`、`studio`、`personal` 三条逻辑通道。私人模型通道使用配对租约。拟新增的分支与事件能力须单独协商，响应绑定连接代次与请求，受限事件按 `stream_id + seq` 分发。禁止借用 `project_start`、通用透传或工程序号。应用帧、窗口和文档代次均由主进程检查。远程视图、子框架、重载前 frame 和失效窗口不可调用这些接口。
+- 现有[桌面服务](../../../core/agent-daemon/src/desktop.rs)由一个常驻 `agent-daemon` 承载，通过 JSONL 帧 `{lane,id,payload}` 复用 `tasks`、`studio`、`personal` 三条逻辑通道。私人模型通道使用配对租约。拟新增的分支与事件能力须单独协商，响应绑定连接代次与请求，受限事件按 `stream_id + seq` 分发。禁止借用 `project_start`、通用透传或工程序号。应用帧、窗口和文档代次均由主进程检查。远程视图、子框架、重载前 frame 和失效窗口不可调用这些接口。
 - 可信端从权威版本重建预览。对创建、同步、回传、采纳、脱离和模型外发分别签发不可互换的单次确认。`branch.ask.preview` 生成本轮的冻结输入与发送预览，`branch.ask` 只引用它，不能在确认后追加材料。绑定操作、主体、会话与配置修订、窗口/文档/宿主代次、任务和分支、语义版本、接收方、逐字内容及有序来源摘要、策略、模型与计费（如适用）和到期时间。摘要按版本分域规范化。受信窗口独立回读内容，渲染器不得传 `approved`。修改文字、顺序、目标、来源或条件后重看，旧挑战失效。取消和失效不产生业务写入。停止、断开和撤权不能依赖剩余推理预算。
 - `operation_key` 是投递去重键。先核验当前读取权，再按 owner、操作类型、键回读并核对请求摘要。新请求在同一事务条件消费确认、写变更和回执。另以一次性预览意图 ID 保证换键重复确认也不能重复执行。相同文字可在独立新预览和新确认后再次提交。无权查询时统一返回不可用，不透露目标是否存在。
 

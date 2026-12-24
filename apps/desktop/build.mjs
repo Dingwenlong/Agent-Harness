@@ -15,7 +15,7 @@ const label = "Centaurus " + version + " · " + info.protocol + " · CTSK " + in
 // ESM keeps PDF.js import.meta intact. The legacy Word reader and SAX parser
 // still use CommonJS built-ins. Bundle them into the offline worker.
 await build({
-  entryPoints: ["electron/documentWorker.ts"],
+  entryPoints: ["electron/workers/documentWorker.ts"],
   outfile: "dist/documentWorker.mjs",
   bundle: true,
   platform: "node",
@@ -24,9 +24,18 @@ await build({
   banner: { js: 'import { createRequire as makeRequire } from "node:module"; const require = makeRequire(import.meta.url);' },
 })
 
-for (const name of ["main", "preload", "textPreload", "reviewPreload", "indexWorker", "verify"]) {
+// Runtime lookups and packaging use stable filenames in dist.
+const entries = {
+  main: "electron/main.ts",
+  preload: "electron/preload.ts",
+  textPreload: "electron/window/textPreload.ts",
+  reviewPreload: "electron/window/reviewPreload.ts",
+  indexWorker: "electron/workers/indexWorker.ts",
+  verify: "electron/workers/verify.ts",
+}
+for (const [name, entry] of Object.entries(entries)) {
   await build({
-    entryPoints: ["electron/" + name + ".ts"],
+    entryPoints: [entry],
     bundle: true,
     platform: "node",
     target: "node22",
@@ -51,13 +60,14 @@ await build({
   },
 })
 await build({
-  entryPoints:["web/text.tsx"],bundle:true,minify:true,target:"chrome136",
+  entryPoints:["web/views/text/text.tsx"],bundle:true,minify:true,target:"chrome136",
   outfile:"dist/text.js",define:{ "process.env.NODE_ENV": '"production"' },
 })
-await build({entryPoints:["web/review.css"],bundle:true,minify:true,target:"chrome136",outfile:"dist/review.css"})
-for(const file of ["text.html","review.html","index.html"])
-  await copyFile("web/"+file,"dist/"+file)
-await copyFile("web/centaurus.ico", "dist/centaurus.ico")
+await build({entryPoints:["web/views/review/review.css"],bundle:true,minify:true,target:"chrome136",outfile:"dist/review.css"})
+await copyFile("web/index.html", "dist/index.html")
+await copyFile("web/views/text/text.html", "dist/text.html")
+await copyFile("web/views/review/review.html", "dist/review.html")
+await copyFile("web/assets/centaurus.ico", "dist/centaurus.ico")
 
 // The verifier uses only the pinned compiler's ECMAScript declarations.
 // Follow references at build time so the compiler never searches the user's disk.

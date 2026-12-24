@@ -22,7 +22,7 @@
 
 切换两个来源。旧记录显示版本和可处理状态，空列表不显示可执行项。
 
-桌面对照　[ProjectTransition.tsx](../../../../apps/desktop/web/ProjectTransition.tsx) · [projectRules.tsx](../../../../apps/desktop/web/projectRules.tsx)
+桌面对照　[ProjectTransition.tsx](../../../../apps/desktop/web/features/settings/ProjectTransition.tsx) · [projectRules.tsx](../../../../apps/desktop/web/features/projects/projectRules.tsx)
 
 相关测试　[projectTransition.mjs](../../../../apps/desktop/test/projectTransition.mjs)
 

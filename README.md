@@ -117,6 +117,19 @@ Windows 个人 Beta 版退出时，可为已授权的多步计划选择「继续
 
 桌面端使用 Electron、React 和 TypeScript。一个常驻 Rust `agent-daemon` 承接任务、内容和模型请求，内核负责步骤推进，`project-tasks/tasks.sqlite3` 统一记录任务与模型账本。内容库保存资料、画布与旧任务结算。[桌面入口](apps/desktop/web/app.tsx) · [Rust 工作区](Cargo.toml)
 
+### 仓库结构
+
+| 目录 | 维护内容 |
+| --- | --- |
+| [桌面界面](apps/desktop/web/) | `shell/` 管窗口布局与导航，`features/` 按业务存放页面、组件和样式。文本页和审批页在 `views/` 下各有独立入口 |
+| [Electron 主进程](apps/desktop/electron/) | 窗口、受限通信、原生交互和审批。`workers/` 放后台处理代码，包括文档解析、代码索引与隔离验证 |
+| [桌面共享模块](apps/desktop/shared/) | 主进程与界面共用的类型、消息结构和纯函数 |
+| [桌面测试](apps/desktop/test/) | 离线回归、主窗口交互与升级兼容 |
+| [Rust 核心](core/) | 沿用五个包，分别负责常驻服务、执行内核、协议、存储和本机工具。根目录 `Cargo.toml` 定义工作区，`Cargo.lock` 固定依赖版本 |
+| [设计与回归](docs/) | 当前架构、后续版本契约、页面原型和回归矩阵 |
+
+移动源码时同步更新[构建入口](apps/desktop/build.mjs)、测试和[回归矩阵](docs/regression/README.md)中的路径。桌面构建仍将窗口入口、预加载脚本和后台处理程序输出到 `dist/` 根目录。
+
 ### 从源码启动
 
 在 Windows x64 上安装 Rust、MSVC C++ 构建工具、Node.js 和 npm。用 PowerShell 打开仓库根目录，依次执行以下命令。

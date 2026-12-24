@@ -16,13 +16,13 @@
 
 ## 边界与异常
 
-静态稿只演示阅读与解锁，不产生授权。真实规则由[确认预加载脚本](../../../../apps/desktop/electron/reviewPreload.ts)与主进程核对。滚动不等于批准，批准不能复用。
+静态稿只演示阅读与解锁，不产生授权。真实规则由[确认预加载脚本](../../../../apps/desktop/electron/window/reviewPreload.ts)与主进程核对。滚动不等于批准，批准不能复用。
 
 ## 走查
 
 打开固定示例，确认按钮在未读完时禁用。聚焦正文按 End，核对按钮启用，点击后不产生真实发送。
 
-桌面对照　[review.html](../../../../apps/desktop/web/review.html) · [review.css](../../../../apps/desktop/web/review.css)
+桌面对照　[review.html](../../../../apps/desktop/web/views/review/review.html) · [review.css](../../../../apps/desktop/web/views/review/review.css)
 
 相关测试　[text.mjs](../../../../apps/desktop/test/text.mjs) · [providers.mjs](../../../../apps/desktop/test/providers.mjs) · [projectPlanFlow.mjs](../../../../apps/desktop/test/projectPlanFlow.mjs)
 

@@ -5,7 +5,7 @@ import { build } from "esbuild"
 // Test the same parser used by the isolated UI and the main process, without
 // opening a model session or touching a personal library.
 const {outputFiles}=await build({
-  stdin:{resolveDir:process.cwd(),contents:'export * from "./projectPlan"; export * from "./workPlan"; export * from "./electron/projectCopy"; export * from "./electron/workCopy"; export * from "./electron/projectLoop"'},
+  stdin:{resolveDir:process.cwd(),contents:'export * from "./shared/projectPlan"; export * from "./shared/workPlan"; export * from "./electron/tasks/projectCopy"; export * from "./electron/tasks/workCopy"; export * from "./electron/tasks/projectLoop"'},
   bundle:true,format:"esm",platform:"node",write:false
 })
 const {projectInput,projectGoal,isProjectInput,parseProjectPlan:parse,planningInput,planningGoal,parseWorkPlan,

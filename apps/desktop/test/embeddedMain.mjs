@@ -30,15 +30,15 @@ export async function launchMain(scratch,backend,data={},probe=false){
   await build({entryPoints:["electron/main.ts"],outfile:join(dist,"main.cjs"),
     bundle:true,platform:"node",external:["electron"],plugins:[{
       name:"offline-text-backend",setup(builder){
-        builder.onResolve({filter:/^\.\/textHost$/},({importer})=>{
+        builder.onResolve({filter:/^\.\.\/window\/textHost$/},({importer})=>{
           if(importer.endsWith("personal.ts"))return {path:"host",namespace:"test-text"}
         })
         builder.onLoad({filter:/^host$/,namespace:"test-text"},()=>{
           return {loader:"ts",resolveDir:resolve("electron"),contents:`
-            import {textHost as createTextHost,confirmText} from "./textHost"
+            import {textHost as createTextHost,confirmText} from "./window/textHost"
             export {confirmText}
             import {app} from "electron"
-            import {planningInput} from "../workPlan"
+            import {planningInput} from "../shared/workPlan"
             export function textHost(){
               if(app.isPackaged||!app.commandLine.hasSwitch("user-data-dir"))throw Error("isolated profile required")
               let receive

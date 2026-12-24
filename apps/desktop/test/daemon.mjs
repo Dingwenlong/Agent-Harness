@@ -29,7 +29,7 @@ export function spawn(...args){
 globalThis.transportTest={calls:[],frames:[]}
 async function bundle(packaged){
 const {outputFiles}=await build({
-  entryPoints:["electron/daemon.ts"],platform:"node",bundle:true,format:"esm",write:false,
+  entryPoints:["electron/runtime/daemon.ts"],platform:"node",bundle:true,format:"esm",write:false,
   define:packaged?{"process.platform":'"win32"',"process.resourcesPath":'"resources"'}:{},
   plugins:[{name:"memory-pipes",setup(builder){
     builder.onResolve({filter:/^(electron|node:child_process|node:net)$/},args=>({path:args.path,namespace:"fixture"}))

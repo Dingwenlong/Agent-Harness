@@ -10,8 +10,8 @@
 
 | 原型假设 | CTSK 6 实际依据 | 首批决定 |
 | --- | --- | --- |
-| 一个管道会被模型占满 | [桌面连接](../../crates/agent-daemon/src/desktop.rs)将 personal 请求与 tasks、studio 分开，后两者串行。本机工作线程和计划的活动许可由原 Store 持有 | 只走已绑定连接。普通请求仍可排队，显示核对时点、刷新中和超时。不得靠另开进程判活 |
-| 所有运行都可从库中直接识别 | [未结动作](../../crates/agent-storage/src/local_tasks/store/lifecycle.sql)包含已派发的模型请求。本机工作线程有执行键，多步计划另有内存许可 | 仅凭原执行方和匹配的唯一在途请求认定等待模型回执。失去许可、额外未决效果或中断仍待核对。读取不续办 |
+| 一个管道会被模型占满 | [桌面连接](../../core/agent-daemon/src/desktop.rs)将 personal 请求与 tasks、studio 分开，后两者串行。本机工作线程和计划的活动许可由原 Store 持有 | 只走已绑定连接。普通请求仍可排队，显示核对时点、刷新中和超时。不得靠另开进程判活 |
+| 所有运行都可从库中直接识别 | [未结动作](../../core/agent-storage/src/local_tasks/store/lifecycle.sql)包含已派发的模型请求。本机工作线程有执行键，多步计划另有内存许可 | 仅凭原执行方和匹配的唯一在途请求认定等待模型回执。失去许可、额外未决效果或中断仍待核对。读取不续办 |
 | 可以汇总多个项目和多个角色 | 现有根任务按主体、项目和任务定位，任务记录还展示未执行计划与旧域。单独的模型账本不一定映射到项目根任务 | 仅当前项目的可见根任务入队。未执行计划、画布引用、旧域和无映射的文本调用不计数。无角色分派时显示未提供 |
 | 队列可以展示任务目标和最近活动 | 任务目标可能含完整输入或路径，创建时间不能证明最后活动 | 先核权，按目标首行清洗出至多 48 字短标题，搜索只匹配可见标题。无可展示标题时用动作与短编号，失去任务读取权后整行移除。按创建时间倒序、任务键升序 |
 | 一个进度条可描述所有执行 | 本机步骤由执行键和序号定位，多步计划按实际动作和请求回执追加。编辑暂停和计划暂停的凭据不同 | 仅固定步骤展示完成数与总数，多步只列已记录事实。详情单独核权，列出当前交付组的各版本，判定与引用有效性分开 |
@@ -26,15 +26,15 @@
 
 ## 列表查询与阻塞
 
-[`desktop.rs`](../../crates/agent-daemon/src/desktop.rs) 的 personal 与 ordinary 各有自己的线程。tasks 和 studio 共用 ordinary，前序 Studio 工作、项目服务互斥锁和锁内的数据库工作都会影响响应。长任务基线只证明请求未回执时管道仍可用。
+[`desktop.rs`](../../core/agent-daemon/src/desktop.rs) 的 personal 与 ordinary 各有自己的线程。tasks 和 studio 共用 ordinary，前序 Studio 工作、项目服务互斥锁和锁内的数据库工作都会影响响应。长任务基线只证明请求未回执时管道仍可用。
 
-- [列表查询](../../crates/agent-storage/src/local_tasks/store/console.sql)按主体和项目批量汇总当前尝试的步骤数、最近可证实动作及成果版本。一次短读事务内核对来源、计算分组和快照，只保留当页 50 条。翻页和刷新不再为每个根任务执行 `steps()`，也不保留逐任务摘要数组。只有[详情](../../crates/agent-storage/src/local_tasks/store/console.rs)才枚举所选任务的步骤和证据。
+- [列表查询](../../core/agent-storage/src/local_tasks/store/console.sql)按主体和项目批量汇总当前尝试的步骤数、最近可证实动作及成果版本。一次短读事务内核对来源、计算分组和快照，只保留当页 50 条。翻页和刷新不再为每个根任务执行 `steps()`，也不保留逐任务摘要数组。只有[详情](../../core/agent-storage/src/local_tasks/store/console.rs)才枚举所选任务的步骤和证据。
 - 计数与快照一致性仍需遍历项目摘要，边读边更新同一个指纹。画布、继承来源及撤回记录仍按原规则复核。没有变更水位前，翻页遇到授权或结果变化会废弃游标，重新加载首屏。未新增连接、缓存授权或绕开项目锁。
-- [主进程](../../apps/desktop/electron/agentConsole.ts)在原有项目绑定下协商 `agent_console_read_v1`。窗口仅持有当前页的短期引用，期限 120 秒。8 秒超时只作读取失败处理，不关闭共享管道。窗口退出、项目切换或断线时丢弃旧响应。打开原任务复用原有详情入口，返回前再核对快照。
+- [主进程](../../apps/desktop/electron/tasks/agentConsole.ts)在原有项目绑定下协商 `agent_console_read_v1`。窗口仅持有当前页的短期引用，期限 120 秒。8 秒超时只作读取失败处理，不关闭共享管道。窗口退出、项目切换或断线时丢弃旧响应。打开原任务复用原有详情入口，返回前再核对快照。
 
 ### 千条历史实测（初版 `e760338`）
 
-Windows x64，Intel Core i5-12400F，12 个逻辑处理器，32 GB 内存，Rust 1.88.0，`0.2.0-alpha.1` release，CTSK 6。用[隔离压测](../../crates/agent-daemon/tests/desktop/console_load.rs)在同一个主体、一个项目内建立 1,000 个独立会话和 1,000 个可见根任务。每个清单都经过本机执行并生成成果，初始均待验收。一个桌面协议客户端通过真实私有管道发送 `console.snapshot`，计时到解析回包为止。预热 5 次，每组 40 次，P50 和 P95 分别取升序第 20 和 38 个样本，单位为毫秒。
+Windows x64，Intel Core i5-12400F，12 个逻辑处理器，32 GB 内存，Rust 1.88.0，`0.2.0-alpha.1` release，CTSK 6。用[隔离压测](../../core/agent-daemon/tests/desktop/console_load.rs)在同一个主体、一个项目内建立 1,000 个独立会话和 1,000 个可见根任务。每个清单都经过本机执行并生成成果，初始均待验收。一个桌面协议客户端通过真实私有管道发送 `console.snapshot`，计时到解析回包为止。预热 5 次，每组 40 次，P50 和 P95 分别取升序第 20 和 38 个样本，单位为毫秒。
 
 | 场景 | 逐条读步骤 P95 | 批量汇总初测 P95 | 最终构建 P50 | 最终构建 P95 | 最终构建最大值 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -182,10 +182,10 @@ cargo test --offline --locked --release --workspace --test desktop console_laten
 
 | 核对项 | 实际结果 |
 | --- | --- |
-| [标题与分页](../../crates/agent-storage/src/local_tasks/store/tests/console_tests.rs) | 同项目 51 条按 50 + 1 翻页，不重复。异项目同名任务互不影响。目标第二行、绝对路径与附件正文不参与搜索。更换项目或筛选、验收后复用旧游标均被拒绝 |
-| [四个根任务](../../crates/agent-storage/src/local_tasks/store/tests/console_tests.rs) | 已验收、待验收、已知失败、回执未明各 1 条。未执行的计划不增加计数。前后数据库写入计数不变，重启后结论与详情一致 |
-| [多画布与来源撤权](../../crates/agent-storage/src/local_tasks/store/projections/tests.rs) · [撤回验收](../../crates/agent-storage/src/local_tasks/store/outcomes/tests.rs) | 三处引用只计一条根任务。撤掉来源后四条可见记录只剩独立的一条。撤回验收时，即使下游任务修订没变，旧详情仍失效，新快照标记引用失效 |
-| [真实管道](../../crates/agent-daemon/tests/desktop.rs) · [运行中计划](../../apps/desktop/test/projectPlanFlow.mjs) | 第二次请求等待回执时能查看两次请求、一次本机动作。返回执行页后请求数不变。中断后重启为待核对，旧快照失效，未重放请求 |
+| [标题与分页](../../core/agent-storage/src/local_tasks/store/tests/console_tests.rs) | 同项目 51 条按 50 + 1 翻页，不重复。异项目同名任务互不影响。目标第二行、绝对路径与附件正文不参与搜索。更换项目或筛选、验收后复用旧游标均被拒绝 |
+| [四个根任务](../../core/agent-storage/src/local_tasks/store/tests/console_tests.rs) | 已验收、待验收、已知失败、回执未明各 1 条。未执行的计划不增加计数。前后数据库写入计数不变，重启后结论与详情一致 |
+| [多画布与来源撤权](../../core/agent-storage/src/local_tasks/store/projections/tests.rs) · [撤回验收](../../core/agent-storage/src/local_tasks/store/outcomes/tests.rs) | 三处引用只计一条根任务。撤掉来源后四条可见记录只剩独立的一条。撤回验收时，即使下游任务修订没变，旧详情仍失效，新快照标记引用失效 |
+| [真实管道](../../core/agent-daemon/tests/desktop.rs) · [运行中计划](../../apps/desktop/test/projectPlanFlow.mjs) | 第二次请求等待回执时能查看两次请求、一次本机动作。返回执行页后请求数不变。中断后重启为待核对，旧快照失效，未重放请求 |
 | [主进程与窗口](../../apps/desktop/test/agentConsole.mjs) | 旧握手、伪造参数、跨窗和过期引用均不能读。项目 A → B → A 后迟到响应被丢弃。检查标题搜索、分组、模式、重新聚焦、手动刷新、断线清空、1440 × 900 双栏和 960 × 700 单栏。正常查看不触发额外确认 |
 | [失败和复验](../../apps/desktop/test/projectRouting.mjs) | 兼容用例失败时，后续说明步骤受阻。返回原任务修正并复验，仍为同一根任务，显示三个已完成步骤、补丁和报告两份证据。列表不含源码 |
 

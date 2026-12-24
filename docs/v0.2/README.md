@@ -33,12 +33,12 @@
 
 | 用户问题 | 可复用的事实 | C1 需要补什么 |
 |---|---|---|
-| 这件事属于哪个项目 | [项目和会话](../../crates/agent-storage/src/local_tasks/store/sessions.rs)有独立身份、消息版本和附件来源 | 依据主体、项目和根任务定位。会话、画布与材料仅作来源或跳转目标，关闭视图不改任务 |
-| 为什么任务看起来停止了 | [执行生命周期](../../crates/agent-storage/src/local_tasks/store/lifecycle.rs)记录排队、尝试、批准及回执。[项目状态](../../crates/agent-storage/src/local_tasks/store/lifecycle.sql)标识未结效果 | 分清等待授权、编辑暂停、失败待处理、执行结果待核对。无法证明执行者在线时不给出实时结论 |
-| 谁做到了哪一步 | [路线与步骤](../../crates/agent-storage/src/local_tasks/store/context.rs)固定项目规则、模式、依赖、调用上限与输入输出摘要 | 展示已记录的步骤和责任类型。没有角色分派记录时显示“未提供”。例行计数由核心计算，模型不读总览 |
-| 消耗了什么 | [任务尝试](../../crates/agent-storage/src/local_tasks/store/context/run.rs)和[个人计划](../../apps/desktop/electron/projectLoop.ts)分别保留原有计数语义 | 区分尝试次数、历史模型占用、实际推理和工具调用。没有凭据的 Token、金额、计费状态和余额均显示未知 |
-| 能采用哪一版 | [整组验收](../../crates/agent-storage/src/local_tasks/store/outcomes/review.rs)与[来源有效性](../../crates/agent-storage/src/local_tasks/store/outcomes/inputs.rs)可独立核实 | 关联生产尝试和全部成果版本，区分历史结论与当前可用性。拒绝未授权的证据展开及失效复用 |
-| 旧任务会重复出现吗 | [画布引用](../../crates/agent-storage/src/local_tasks/store/projections.rs)和[旧库切换](../../crates/agent-storage/src/local_tasks/store/transition.rs)已有各自回执 | 原任务只计一次。授权关联旧素材不会生成新任务。未合并的旧作业由原入口结算 |
+| 这件事属于哪个项目 | [项目和会话](../../core/agent-storage/src/local_tasks/store/sessions.rs)有独立身份、消息版本和附件来源 | 依据主体、项目和根任务定位。会话、画布与材料仅作来源或跳转目标，关闭视图不改任务 |
+| 为什么任务看起来停止了 | [执行生命周期](../../core/agent-storage/src/local_tasks/store/lifecycle.rs)记录排队、尝试、批准及回执。[项目状态](../../core/agent-storage/src/local_tasks/store/lifecycle.sql)标识未结效果 | 分清等待授权、编辑暂停、失败待处理、执行结果待核对。无法证明执行者在线时不给出实时结论 |
+| 谁做到了哪一步 | [路线与步骤](../../core/agent-storage/src/local_tasks/store/context.rs)固定项目规则、模式、依赖、调用上限与输入输出摘要 | 展示已记录的步骤和责任类型。没有角色分派记录时显示“未提供”。例行计数由核心计算，模型不读总览 |
+| 消耗了什么 | [任务尝试](../../core/agent-storage/src/local_tasks/store/context/run.rs)和[个人计划](../../apps/desktop/electron/tasks/projectLoop.ts)分别保留原有计数语义 | 区分尝试次数、历史模型占用、实际推理和工具调用。没有凭据的 Token、金额、计费状态和余额均显示未知 |
+| 能采用哪一版 | [整组验收](../../core/agent-storage/src/local_tasks/store/outcomes/review.rs)与[来源有效性](../../core/agent-storage/src/local_tasks/store/outcomes/inputs.rs)可独立核实 | 关联生产尝试和全部成果版本，区分历史结论与当前可用性。拒绝未授权的证据展开及失效复用 |
+| 旧任务会重复出现吗 | [画布引用](../../core/agent-storage/src/local_tasks/store/projections.rs)和[旧库切换](../../core/agent-storage/src/local_tasks/store/transition.rs)已有各自回执 | 原任务只计一次。授权关联旧素材不会生成新任务。未合并的旧作业由原入口结算 |
 
 ## 二　实施批次
 
@@ -63,7 +63,7 @@ C1a 在 alpha.1 交付，C1b 在 [alpha.3a](alpha.3a.md) 接入主窗口。C1a �
 
 ### 输入框快捷操作
 
-- [x] [共用输入框](../../apps/desktop/web/conversation.tsx)已接入 Ctrl+V 和拖放文件。保留文本粘贴及「＋」入口，复用[附件分流](../../apps/desktop/web/projectDesk.tsx)和[主进程文件校验](../../apps/desktop/electron/projectTasks.ts)。
+- [x] [共用输入框](../../apps/desktop/web/features/chat/conversation.tsx)已接入 Ctrl+V 和拖放文件。保留文本粘贴及「＋」入口，复用[附件分流](../../apps/desktop/web/shell/projectDesk.tsx)和[主进程文件校验](../../apps/desktop/electron/ipc/projectTasks.ts)。
 - [x] 在 Windows 资源管理器中复制单文件和多文件，切回主窗口按 Ctrl+V，核对附件数量和顺序。见[本批验证](alpha.2.md#验证范围)。
 - [ ] 补测从资源管理器拖入再拖出、窗口失焦及画布组合操作。
 
@@ -102,17 +102,17 @@ C1a 在 alpha.1 交付，C1b 在 [alpha.3a](alpha.3a.md) 接入主窗口。C1a �
 
 ### 1. 核心只读查询
 
-- [x] 在[本机管道](../../crates/agent-daemon/src/local_tasks.rs)增加受限读能力的显式协商。使用现有已绑定的项目连接，旧 daemon 不认识该能力时隐藏入口。不得把旧握手成功当作新能力已获准。
-- [x] 从[项目存储](../../crates/agent-storage/src/local_tasks/store.rs)提取可复用的可见性判定。限定单一项目，先核权再筛选、排序、计数。采用与任务记录一致的根任务范围和个人计划未决判定。只返回必要列，禁止先把全量会话或任务正文发给前端再过滤。
+- [x] 在[本机管道](../../core/agent-daemon/src/local_tasks.rs)增加受限读能力的显式协商。使用现有已绑定的项目连接，旧 daemon 不认识该能力时隐藏入口。不得把旧握手成功当作新能力已获准。
+- [x] 从[项目存储](../../core/agent-storage/src/local_tasks/store.rs)提取可复用的可见性判定。限定单一项目，先核权再筛选、排序、计数。采用与任务记录一致的根任务范围和个人计划未决判定。只返回必要列，禁止先把全量会话或任务正文发给前端再过滤。
 - [x] 在同一短读事务内取得首屏、计数和快照绑定。按创建时间倒序、根任务键稳定排序。没有可验证更新时间时不标作“最近活动”。证明不了同一快照就使分页失效并刷新首屏，不跨页拼接两个时点。
 - [x] 单独读取详情，复核访问权、原始来源和交付代次。仅把步骤、已确认事实、费用状态和可授权的证据引用投影给主进程。源码、会话草稿、原始提示、私有推理和凭据都不进队列。
 
-**管道与阻塞。** [桌面连接](../../crates/agent-daemon/src/desktop.rs)已把 personal 与 ordinary 分到不同线程。模型回执未到时仍能查状态。tasks 与 studio 在 ordinary 串行，排在重操作之后的读取仍要等待，项目服务锁内的读事务也会影响其他任务。首版用原连接按项目批量汇总，详情才逐步读取。超时显示无法核对，不据此重启或续办。
+**管道与阻塞。** [桌面连接](../../core/agent-daemon/src/desktop.rs)已把 personal 与 ordinary 分到不同线程。模型回执未到时仍能查状态。tasks 与 studio 在 ordinary 串行，排在重操作之后的读取仍要等待，项目服务锁内的读事务也会影响其他任务。首版用原连接按项目批量汇总，详情才逐步读取。超时显示无法核对，不据此重启或续办。
 
 ### 2. 主进程与界面
 
-- [x] 在[项目主进程](../../apps/desktop/electron/projectTasks.ts)单独装配只读白名单。绑定窗口、工作区、项目、连接代次与来源范围，签发短期不透明引用。过期或跨窗口的引用拒绝解析。禁止通用透传或借控制台唤起审批。
-- [x] 在[桌面主壳](../../apps/desktop/web/projectDesk.tsx)增加并列入口。显示项目名、记录时点、分组计数和最近一次可证实步骤。空列表、未授权、读失败、等待刷新分别呈现。点击仅定位原任务，不提交控制操作。
+- [x] 在[项目主进程](../../apps/desktop/electron/ipc/projectTasks.ts)单独装配只读白名单。绑定窗口、工作区、项目、连接代次与来源范围，签发短期不透明引用。过期或跨窗口的引用拒绝解析。禁止通用透传或借控制台唤起审批。
+- [x] 在[桌面主壳](../../apps/desktop/web/shell/projectDesk.tsx)增加并列入口。显示项目名、记录时点、分组计数和最近一次可证实步骤。空列表、未授权、读失败、等待刷新分别呈现。点击仅定位原任务，不提交控制操作。
 - [x] 切换项目、退出身份、撤权或断线时，先清空标签、列表、计数、搜索和原文缓存，再接纳新响应。每个响应校验请求代次，防止先切走再切回时迟到内容重新出现。
 - [x] 项目切换未成功时，重新核权并恢复原项目列表。手动刷新或重新聚焦时保留当前页和已展开详情，核验失败后清除过期内容。前台和已重连的后台计划都可进入控制台。
 

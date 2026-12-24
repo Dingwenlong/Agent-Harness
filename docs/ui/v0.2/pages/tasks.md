@@ -22,7 +22,7 @@
 
 选择待确认，再只看对话任务。清空条件后打开计划。
 
-桌面对照　[projectDesk.tsx](../../../../apps/desktop/web/projectDesk.tsx) · [taskLifecycle.tsx](../../../../apps/desktop/web/taskLifecycle.tsx)
+桌面对照　[projectDesk.tsx](../../../../apps/desktop/web/shell/projectDesk.tsx) · [taskLifecycle.tsx](../../../../apps/desktop/web/features/tasks/taskLifecycle.tsx)
 
 相关测试　[centaurus.mjs](../../../../apps/desktop/test/centaurus.mjs) · [projectTasks.mjs](../../../../apps/desktop/test/projectTasks.mjs) · [projectPlanFlow.mjs](../../../../apps/desktop/test/projectPlanFlow.mjs)
 

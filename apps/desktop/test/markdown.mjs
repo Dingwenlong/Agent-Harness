@@ -5,7 +5,7 @@ import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { fileURLToPath } from "node:url"
 
-const entry = fileURLToPath(new URL("../web/markdown.tsx", import.meta.url))
+const entry = fileURLToPath(new URL("../web/components/markdown.tsx", import.meta.url))
 const bundled = await build({
   entryPoints: [entry],
   bundle: true,

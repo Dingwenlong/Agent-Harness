@@ -10,10 +10,10 @@
 
 | 对象 | 既有含义 | v2.5 的处理 |
 |---|---|---|
-| [WorkspaceMode](../../../crates/agent-proto/src/lib.rs) 与 `RouteBinding.mode` | 个人或企业身份域 | 保持原值，九字段路由不变。工作方式不参与计费回退 |
-| [workspace::Work](../../../crates/agent-proto/src/workspace.rs) 与 [Kind](../../../apps/desktop/shared.ts) | 本地作业操作 `brief / poster / inspect / todo` | 保留 `kind`。不能给旧枚举加 `coding` 来切换工具权限 |
-| [ChiefTask](../../../crates/agent-proto/src/workspace.rs) 与 `Job` | 本机写作请求和画布作业，有各自的限制与状态 | 保留原命令和文本限制。不得把写作长度限制套到补丁上，也不把 `delivered` 当作 `accepted` |
-| [ReviewSpec](../../../crates/agent-proto/src/review.rs) 与 `ReviewLoop` | 迭代验收的输入和处理循环 | 保留旧快照解码。新版请求将模式绑定与迭代输入分开保存，沿用同一内核。当前 `Rule` 只覆盖必测用例、通过报告和人工判断 |
+| [WorkspaceMode](../../../core/agent-proto/src/lib.rs) 与 `RouteBinding.mode` | 个人或企业身份域 | 保持原值，九字段路由不变。工作方式不参与计费回退 |
+| [workspace::Work](../../../core/agent-proto/src/workspace.rs) 与 [Kind](../../../apps/desktop/shared/desktop.ts) | 本地作业操作 `brief / poster / inspect / todo` | 保留 `kind`。不能给旧枚举加 `coding` 来切换工具权限 |
+| [ChiefTask](../../../core/agent-proto/src/workspace.rs) 与 `Job` | 本机写作请求和画布作业，有各自的限制与状态 | 保留原命令和文本限制。不得把写作长度限制套到补丁上，也不把 `delivered` 当作 `accepted` |
+| [ReviewSpec](../../../core/agent-proto/src/review.rs) 与 `ReviewLoop` | 迭代验收的输入和处理循环 | 保留旧快照解码。新版请求将模式绑定与迭代输入分开保存，沿用同一内核。当前 `Rule` 只覆盖必测用例、通过报告和人工判断 |
 
 新增枚举为 `TaskMode = work | coding`。混合目标用多个任务表达。内置工作方式与 `hybrid / deep_dialectic` 记忆策略、模型调用的 `purpose`、本地或远端执行位置互相独立。
 
@@ -67,7 +67,7 @@
 
 **证据。** 现有 `evidence_digest` 计算和 `RouteBinding` 保持原定义。新执行快照绑定模式、配置、输入与验收修订，提交阶段以快照及候选摘要拒绝错版。项目变更按基线与文件清单核验，报告须关联实际候选、用例、环境与可信来源。Work 任务的来源覆盖与交付版本使用已有条件类型。缺少对应检查器时不得合成通过结果。主观偏好另走 `task.review`。
 
-**迁移。** [核心库](../../../crates/agent-storage/src/lib.rs)按原版本识别 15+2 基线和 [v2.3 升级脚本](../../../crates/agent-storage/migrations/002-review.sql)。[Studio 库](../../../crates/agent-storage/src/studio.rs)独立识别应用和扩展版本，保留本地 `boards / jobs / chief_runs` 关联。新增任务采用按完整键约束的一对一绑定，原历史缺少绑定时保留旧协议语义。只有明确识别为旧记录时才允许缺少绑定。新版记录损坏、模式未知或配置摘要失配一律拒绝执行。
+**迁移。** [核心库](../../../core/agent-storage/src/lib.rs)按原版本识别 15+2 基线和 [v2.3 升级脚本](../../../core/agent-storage/migrations/002-review.sql)。[Studio 库](../../../core/agent-storage/src/studio.rs)独立识别应用和扩展版本，保留本地 `boards / jobs / chief_runs` 关联。新增任务采用按完整键约束的一对一绑定，原历史缺少绑定时保留旧协议语义。只有明确识别为旧记录时才允许缺少绑定。新版记录损坏、模式未知或配置摘要失配一律拒绝执行。
 
 两库不做隐式跨库事务。核心任务库先提交权威结果与待投记录，Studio 以同一操作键幂等更新作业和画布投影。两步间中断时回读核心库，只补投影，不重跑已完成任务。未映射的历史作业继续走原读取路径。正式迁移须分别验证升级、失败回滚、旧程序拒写、断点恢复与旧审查报告回读。
 

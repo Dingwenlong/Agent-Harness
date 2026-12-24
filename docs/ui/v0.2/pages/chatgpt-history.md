@@ -22,7 +22,7 @@
 
 查看已采纳示例和网络详情，再点新建任务，检查上次回答未出现在输入区。
 
-桌面对照　[text.tsx](../../../../apps/desktop/web/text.tsx) · [text.css](../../../../apps/desktop/web/text.css)
+桌面对照　[text.tsx](../../../../apps/desktop/web/views/text/text.tsx) · [text.css](../../../../apps/desktop/web/views/text/text.css)
 
 相关测试　[text.mjs](../../../../apps/desktop/test/text.mjs) · [personalSurface.mjs](../../../../apps/desktop/test/personalSurface.mjs)
 

@@ -13,7 +13,7 @@ const query=space=>({space,filter,cursor:null})
 const target=page=>({snapshot:page.snapshot,ref:page.rows[0].ref})
 
 async function boundary(){
-  const {outputFiles}=await build({entryPoints:["electron/agentConsole.ts"],platform:"node",bundle:true,
+  const {outputFiles}=await build({entryPoints:["electron/tasks/agentConsole.ts"],platform:"node",bundle:true,
     format:"esm",write:false,define:{"performance.now":"globalThis.consoleClock"}})
   let now=0
   globalThis.consoleClock=()=>now

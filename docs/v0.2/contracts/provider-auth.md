@@ -2,7 +2,7 @@
 
 > **[V0.2.0 适用范围](../README.md)**　本页保留本版依赖的基础约束。下文的离线用例与目标设计均不表示桌面已开放。
 
-V0.1 Beta 的[个人模型接入](personal-models.md)覆盖 ChatGPT 套餐和 OpenAI、Claude、Gemini、DeepSeek 四家 API Key。各家使用[固定端点](../../../crates/agent-daemon/src/personal/provider_wire.rs)，套餐与 OpenAI API Key 独立管理。以下保留 Phase 1 的接入目标和验收条件。
+V0.1 Beta 的[个人模型接入](personal-models.md)覆盖 ChatGPT 套餐和 OpenAI、Claude、Gemini、DeepSeek 四家 API Key。各家使用[固定端点](../../../core/agent-daemon/src/personal/provider_wire.rs)，套餐与 OpenAI API Key 独立管理。以下保留 Phase 1 的接入目标和验收条件。
 
 本页细化 [v2.2 §2.5](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/architecture-v2.2.md) 的 ChatGPT 套餐和 Google Gemini API Key 路径。适配器只对已通过[工作区身份](identity.md)与[路由准入](gateway.md)的请求生效。OAuth 协议以 2026-12-15 核对的官方公开文档为依据。接口仍在预览，发布前须复核实际发行渠道、账户、地区与模型资格。
 

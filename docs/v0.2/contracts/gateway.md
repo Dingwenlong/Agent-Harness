@@ -2,9 +2,9 @@
 
 > **[V0.2.0 适用范围](../README.md)**　本页保留本版依赖的基础约束。下文的离线用例与目标设计均不表示桌面已开放。
 
-**V0.1 Beta 适用范围。** 桌面使用[套餐 Responses](../../../crates/agent-daemon/src/personal/oauth/inference.rs)与[四家固定 API 端点](../../../crates/agent-daemon/src/personal/provider_wire.rs)。现行认证、计费与工具范围见[个人模型](personal-models.md)。下文为通用协议与离线基线，企业 Gateway、本机模型包和自选服务地址均未开放。
+**V0.1 Beta 适用范围。** 桌面使用[套餐 Responses](../../../core/agent-daemon/src/personal/oauth/inference.rs)与[四家固定 API 端点](../../../core/agent-daemon/src/personal/provider_wire.rs)。现行认证、计费与工具范围见[个人模型](personal-models.md)。下文为通用协议与离线基线，企业 Gateway、本机模型包和自选服务地址均未开放。
 
-本文细化[架构 v2.2](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/architecture-v2.2.md)与[工作区身份](identity.md)中的推理和审计边界。[Rust 类型](../../../crates/agent-kernel/tests/phase1_contracts.rs)定义内部对象，[服务商授权与适配](provider-auth.md)定义 OAuth、模型目录和厂商线协议。本文确定一个请求在何种授权下可以发送、如何归一响应及何时能执行工具。企业底座正式协议独立确认。
+本文细化[架构 v2.2](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/architecture-v2.2.md)与[工作区身份](identity.md)中的推理和审计边界。[Rust 类型](../../../core/agent-kernel/tests/phase1_contracts.rs)定义内部对象，[服务商授权与适配](provider-auth.md)定义 OAuth、模型目录和厂商线协议。本文确定一个请求在何种授权下可以发送、如何归一响应及何时能执行工具。企业底座正式协议独立确认。
 
 ## 1. 身份、后端与七种准入组合
 
@@ -149,7 +149,7 @@ ChatGPT 套餐只有收到合法 `response.completed` 才可转为 `finished`。
 | `duration_bucket` | `lt_100ms / ms_100_999 / s_1_9 / ge_10s`，分别表示小于 100 毫秒、100 至 999 毫秒、1 至不足 10 秒、10 秒及以上 |
 | `error_code` | 可选，仅限企业适用的稳定错误码，套餐专用及未知错误省略 |
 
-在 [SQLite 契约](../../../crates/agent-storage/migrations/001-base.sql) 中使用 `destination=platform_audit`、`seq=NULL`。本地投递键由 `owner_id, space_id, event_id, destination, audience` 组成。投影专用随机 ID 保存在 `payload_json.event_id`，与本地投递键分开。出队时重新校验白名单和枚举，禁止透传整行。
+在 [SQLite 契约](../../../core/agent-storage/migrations/001-base.sql) 中使用 `destination=platform_audit`、`seq=NULL`。本地投递键由 `owner_id, space_id, event_id, destination, audience` 组成。投影专用随机 ID 保存在 `payload_json.event_id`，与本地投递键分开。出队时重新校验白名单和枚举，禁止透传整行。
 
 发送前重新检查原始来源、模式、企业所有者、当前登录、上报授权及受信接收方。切换到个人模式或其他企业所有者时，不启动旧队列的发送流程。原所有者恢复企业登录后逐项复核。来源变为敏感或授权撤销时置 `cancelled`。仅在确认平台支持以同一投影 ID 幂等接收并确定 ACK 语义后启用自动重试。首版建议延迟 1、5、30、120、600 秒，最多追加五次尝试。超限、登录失效或 ACK 语义不明时置 `blocked`，恢复前须重新检查。有效回执按完整投递键条件更新为 `acked`，同一事务写 `acknowledged_at_ms`。重复回执幂等，迟到回执不得恢复已取消项。回执不能删除 UI 事件或代表任务已验收。
 

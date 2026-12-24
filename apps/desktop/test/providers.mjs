@@ -337,7 +337,7 @@ try{
 
   // If the project policy changes while confirmation is open, revoke the
   // permit. A genuine click must not turn a stale snapshot into permission.
-  const {outputFiles}=await build({entryPoints:["electron/customModels.ts"],bundle:true,
+  const {outputFiles}=await build({entryPoints:["electron/models/customModels.ts"],bundle:true,
     platform:"node",format:"esm",write:false})
   const {customRequest,projectionRecheck}=await import("data:text/javascript;base64,"+Buffer.from(outputFiles[0].contents).toString("base64"))
   let token="a".repeat(64)

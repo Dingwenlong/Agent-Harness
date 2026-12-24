@@ -36,13 +36,13 @@
 
 | 部位 | 本次行为 |
 | --- | --- |
-| [任务库](../../crates/agent-storage/src/local_tasks/store.rs)与[统一账本](../../crates/agent-storage/src/local_tasks/store/cloud.rs) | 保留 1–6 的原 DDL，比对历史结构后在原事务安装 [CTSK 7](../../crates/agent-storage/src/local_tasks/store/events.sql)。只加 `console_heads`、`console_changes` 和[受控触发器](../../crates/agent-storage/src/local_tasks/store/events.rs)。新旧库逐字核对结构及已提交前缀。原审计和本机投递不变 |
+| [任务库](../../core/agent-storage/src/local_tasks/store.rs)与[统一账本](../../core/agent-storage/src/local_tasks/store/cloud.rs) | 保留 1–6 的原 DDL，比对历史结构后在原事务安装 [CTSK 7](../../core/agent-storage/src/local_tasks/store/events.sql)。只加 `console_heads`、`console_changes` 和[受控触发器](../../core/agent-storage/src/local_tasks/store/events.rs)。新旧库逐字核对结构及已提交前缀。原审计和本机投递不变 |
 | 变更范围 | 项目头从空水位开始。每项目保留最近 10,000 条。递归触发器开启，步骤通过 `task_runs` 查根任务。新建、可见范围、来源、成果和决策变化保守失效。只记序号、种类与可判定的内部根键。CTPA 4/5 历史个人文本不进入项目队列，不补发历史事件 |
-| [读模型](../../crates/agent-storage/src/local_tasks/store/console/live.rs) | 快照在同一事务取列表、水位、授权代次和期限。按已签发的原页任务键复查来源、执行、未结日志及证据。用任务树和日志索引核对未决效果。连续变更最多 128 条，单次局部更新最多 12 个本页根。成员、排序、分组或权限无法证明一致时清空再取快照 |
-| [观察线程](../../crates/agent-storage/src/local_tasks/store/events/reader.rs) | 独立只读 WAL 连接，不取 `Tasks.inner`。事务结束后才写管道。[工作线程](../../crates/agent-storage/src/local_tasks/store/workers.rs)、[个人账本](../../crates/agent-daemon/src/personal/ledger.rs)与任务服务共用进程内唤醒器，活动订阅最长每 250 ms 复核一次。到期时间受最早排队批准期限和 120 秒上限约束。执行者退出时撤销旧许可 |
-| [桌面服务](../../crates/agent-daemon/src/desktop.rs)与[订阅](../../crates/agent-daemon/src/desktop/events.rs) | `tasks` 和 `studio` 各有 32 个排队位置，满时明确拒绝。每连接最多 8 个锚点。先确认并刷出 LF，再从 H 之后补发。每 5 秒空闲心跳。关闭时回收旧连接的订阅、锚点和读线程，再接受交接。重新绑定要求原主体与 `create:false` |
-| [主进程](../../apps/desktop/electron/daemon.ts)与[拆帧器](../../apps/desktop/electron/daemonFrames.ts) | 显式协商 `agent_console_read_v1` 和 `agent_console_events_v1`。标准输出与交接管道使用有界 Buffer。事件帧上限 1 KiB，普通回复上限 32 MiB。确认与首事件同批到达时同步登记。用十进制字符串与 BigInt 检查顺序。事件帧不带用户正文、任务键、路径或计数 |
-| [页面](../../apps/desktop/web/agentConsole.tsx)与[会话](../../apps/desktop/web/execution.tsx) | 先安装快照或绑定执行记录，再按本窗口不透明引用订阅。主进程等连续通知到齐后才应用增量。心跳失联 15 秒清除旧观察。读请求 8 秒超时不关闭共享管道。旧端或含画布选择的项目维持 C1a 快照和原会话读取方式。已登记的旧连接数据不会转投新窗口 |
+| [读模型](../../core/agent-storage/src/local_tasks/store/console/live.rs) | 快照在同一事务取列表、水位、授权代次和期限。按已签发的原页任务键复查来源、执行、未结日志及证据。用任务树和日志索引核对未决效果。连续变更最多 128 条，单次局部更新最多 12 个本页根。成员、排序、分组或权限无法证明一致时清空再取快照 |
+| [观察线程](../../core/agent-storage/src/local_tasks/store/events/reader.rs) | 独立只读 WAL 连接，不取 `Tasks.inner`。事务结束后才写管道。[工作线程](../../core/agent-storage/src/local_tasks/store/workers.rs)、[个人账本](../../core/agent-daemon/src/personal/ledger.rs)与任务服务共用进程内唤醒器，活动订阅最长每 250 ms 复核一次。到期时间受最早排队批准期限和 120 秒上限约束。执行者退出时撤销旧许可 |
+| [桌面服务](../../core/agent-daemon/src/desktop.rs)与[订阅](../../core/agent-daemon/src/desktop/events.rs) | `tasks` 和 `studio` 各有 32 个排队位置，满时明确拒绝。每连接最多 8 个锚点。先确认并刷出 LF，再从 H 之后补发。每 5 秒空闲心跳。关闭时回收旧连接的订阅、锚点和读线程，再接受交接。重新绑定要求原主体与 `create:false` |
+| [主进程](../../apps/desktop/electron/runtime/daemon.ts)与[拆帧器](../../apps/desktop/electron/runtime/daemonFrames.ts) | 显式协商 `agent_console_read_v1` 和 `agent_console_events_v1`。标准输出与交接管道使用有界 Buffer。事件帧上限 1 KiB，普通回复上限 32 MiB。确认与首事件同批到达时同步登记。用十进制字符串与 BigInt 检查顺序。事件帧不带用户正文、任务键、路径或计数 |
+| [页面](../../apps/desktop/web/features/tasks/agentConsole.tsx)与[会话](../../apps/desktop/web/features/tasks/execution.tsx) | 先安装快照或绑定执行记录，再按本窗口不透明引用订阅。主进程等连续通知到齐后才应用增量。心跳失联 15 秒清除旧观察。读请求 8 秒超时不关闭共享管道。旧端或含画布选择的项目维持 C1a 快照和原会话读取方式。已登记的旧连接数据不会转投新窗口 |
 
 **派发控制单独在 [Alpha.3b](alpha.3b.md) 实施。** CTSK 8 才引入 `dispatch_gates` 和 `dispatch_receipts`。按[双修订契约](agent-console-contract.md#4-操作契约)在一个事务校验任务和开关修订，仅推进 `gate_revision`，并通过变更序列和指纹失效。原计划的完成、验收、撤回修订语义不变。
 
@@ -50,8 +50,8 @@
 
 以下工作区全量结果与性能样本来自 Alpha.3a 首版。P1 的定向复验结果见文首。
 
-- Rust release 工作区 444 项通过，3 项按默认配置跳过。另独立运行其中的千条压测。覆盖[升级、回滚、缺口、裁剪、批准自然到期和执行者退出](../../crates/agent-storage/src/local_tasks/store/tests/event_tests.rs)、[Studio 降级](../../crates/agent-storage/src/local_tasks/store/projections/tests.rs)、[真实管道、快照与订阅之间的提交、Studio 写锁和队列饱和](../../crates/agent-daemon/tests/desktop.rs)。
-- [Windows 驻留交接](../../crates/agent-daemon/src/desktop/handoff/tests.rs)使用真实本机管道和离线计划执行夹具。重新绑定后读取原计划、订阅、按键查看详情、取消订阅，并核对原任务结算。另测跨连接旧锚点拒绝。没有请求真实模型。
+- Rust release 工作区 444 项通过，3 项按默认配置跳过。另独立运行其中的千条压测。覆盖[升级、回滚、缺口、裁剪、批准自然到期和执行者退出](../../core/agent-storage/src/local_tasks/store/tests/event_tests.rs)、[Studio 降级](../../core/agent-storage/src/local_tasks/store/projections/tests.rs)、[真实管道、快照与订阅之间的提交、Studio 写锁和队列饱和](../../core/agent-daemon/tests/desktop.rs)。
+- [Windows 驻留交接](../../core/agent-daemon/src/desktop/handoff/tests.rs)使用真实本机管道和离线计划执行夹具。重新绑定后读取原计划、订阅、按键查看详情、取消订阅，并核对原任务结算。另测跨连接旧锚点拒绝。没有请求真实模型。
 - 桌面 `npm test` 包含 4 个前置检查和 36 个测试脚本。[事件协议](../../apps/desktop/test/consoleEvents.mjs)覆盖拆包、超长无换行、同批确认、重复、缺口、错代和释放。[主窗口控制台](../../apps/desktop/test/agentConsole.mjs)覆盖连续加入 49 个任务、翻页、异页决策、切项目失败和断线清空。解压包内 125 个文件逐一核对 SHA-256，复查个人版清单和构建配对，使用解压出的程序运行控制台及会话测试。
 - 隔离 daemon 完成 50 次订阅和取消，随后空闲观察 601.5 秒。收到 115 次心跳，5 次期限重建。前后同为 1 个任务、5 条审计、1 条工具记录、0 条个人推理、0 条 API 轮次，项目水位均为 22。此项使用开发期构建，独立于千条主窗口样本。
 
@@ -59,7 +59,7 @@
 
 Windows 11 x64，Intel Core i5-12400F，12 个逻辑处理器，32 GB 内存。单主体、单项目，1,000 个已完成待验收的本机清单和 2 个排队根任务，每页 50 条。两个活动根尚未认领，不代表两个同时推理的模型。以下均为毫秒，分位数按升序第 ⌈样本数 × 分位⌉ 项计算。
 
-[真实私有管道](../../crates/agent-daemon/tests/desktop/console_load.rs)预热 5 次。外部写入在另一个进程执行，计时从验收事务返回开始，覆盖没有进程内唤醒的情形。
+[真实私有管道](../../core/agent-daemon/tests/desktop/console_load.rs)预热 5 次。外部写入在另一个进程执行，计时从验收事务返回开始，覆盖没有进程内唤醒的情形。
 
 | 场景 | 次数 | P50 | P95 | 最大值 |
 | --- | ---: | ---: | ---: | ---: |

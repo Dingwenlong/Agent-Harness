@@ -34,4 +34,4 @@
 
 ## Centaurus 应用图标
 
-[SVG 母版](centaurus.svg) · [透明 PNG](centaurus.png) · [Windows 图标](../../apps/desktop/web/centaurus.ico) · [图标尺寸对照](screens/icon-sizes.png)
+[SVG 母版](centaurus.svg) · [透明 PNG](centaurus.png) · [Windows 图标](../../apps/desktop/web/assets/centaurus.ico) · [图标尺寸对照](screens/icon-sizes.png)

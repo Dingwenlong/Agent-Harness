@@ -25,7 +25,7 @@
 
 切换颜色与字号，检查预览行和明暗对比。打开两个模型入口，确认离线稿不访问账号。
 
-桌面对照　[settings.tsx](../../../../apps/desktop/web/settings.tsx) · [appearancePanel.tsx](../../../../apps/desktop/web/appearancePanel.tsx) · [appearance.ts](../../../../apps/desktop/web/appearance.ts)
+桌面对照　[settings.tsx](../../../../apps/desktop/web/features/settings/settings.tsx) · [appearancePanel.tsx](../../../../apps/desktop/web/features/settings/appearancePanel.tsx) · [appearance.ts](../../../../apps/desktop/web/features/settings/appearance.ts)
 
 相关测试　[centaurus.mjs](../../../../apps/desktop/test/centaurus.mjs) · [personalSurface.mjs](../../../../apps/desktop/test/personalSurface.mjs)
 
