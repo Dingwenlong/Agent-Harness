@@ -1,0 +1,392 @@
+//! Physical identity and the sole lock shared by every managed writer.
+use super::*;
+use crate::personal::vault::secure;
+use agent_storage::local_tasks::store::Store;
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+    path::{Component, Prefix},
+};
+use windows_sys::Win32::{Foundation::ERROR_SHARING_VIOLATION, Storage::FileSystem::*};
+
+const LEDGER: &str = "project-tasks";
+const STAGING: &str = ".init-staging";
+const DB: &str = "tasks.sqlite3";
+const BIND: &str = "binding_mismatch";
+const LOCK: &str = "centaurus.lock";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RootKey(pub u64, pub [u8; 16]);
+pub fn key(f: &File) -> Result<RootKey> {
+    let mut i: FILE_ID_INFO = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle is live, the buffer exactly matches FileIdInfo.
+    if unsafe {
+        GetFileInformationByHandleEx(
+            f.as_raw_handle(),
+            FileIdInfo,
+            (&mut i as *mut FILE_ID_INFO).cast(),
+            std::mem::size_of_val(&i) as u32,
+        )
+    } == 0
+        || i.VolumeSerialNumber == 0
+        || i.FileId.Identifier == [0; 16]
+    {
+        return Err(DENIED);
+    }
+    Ok(RootKey(i.VolumeSerialNumber, i.FileId.Identifier))
+}
+fn legacy_id(f: &File) -> Result<String> {
+    let i = secure::info(f).map_err(|_| DENIED)?;
+    let ino = (u64::from(i.nFileIndexHigh) << 32) | u64::from(i.nFileIndexLow);
+    if i.dwVolumeSerialNumber == 0 || ino == 0 {
+        return Err(BIND);
+    }
+    Ok(format!("{}-{ino}", i.dwVolumeSerialNumber))
+}
+fn local(p: &Path) -> Result<()> {
+    let Some(Component::Prefix(prefix)) = p.components().next() else {
+        return Err(DENIED);
+    };
+    let drive = match prefix.kind() {
+        Prefix::Disk(x) | Prefix::VerbatimDisk(x) => x,
+        _ => return Err(DENIED),
+    };
+    let root = [drive as u16, 58, 92, 0];
+    if !p.is_absolute() || unsafe { GetDriveTypeW(root.as_ptr()) } != 3 {
+        return Err(DENIED);
+    }
+    Ok(())
+}
+pub fn directory(p: &Path) -> Result<File> {
+    let f = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(p)
+        .map_err(|_| RECOVER)?;
+    if secure::info(&f).map_err(|_| DENIED)?.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+        return Err(DENIED);
+    }
+    secure::project_acl(&f).map_err(|_| DENIED)?;
+    Ok(f)
+}
+pub fn exists(p: &Path) -> Result<bool> {
+    match p.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(DENIED),
+    }
+}
+pub fn private(p: &Path) -> Result<File> {
+    if !exists(p)? && secure::create_new_private(p).is_err() && !exists(p)? {
+        return Err(RECOVER);
+    }
+    directory(p)
+}
+pub fn checked(p: &Path) -> Result<File> {
+    secure::project_file(p).map(|(f, _)| f).map_err(|_| RECOVER)
+}
+pub fn read(p: &Path, max: usize) -> Result<Vec<u8>> {
+    let mut b = vec![];
+    checked(p)?
+        .take((max + 1) as u64)
+        .read_to_end(&mut b)
+        .map_err(|_| RECOVER)?;
+    if b.len() > max {
+        return Err(RECOVER);
+    }
+    Ok(b)
+}
+pub fn fresh(p: &Path, data: &[u8]) -> Result<()> {
+    let mut f = OpenOptions::new()
+        .share_mode(0)
+        .create_new(true)
+        .write(true)
+        .open(p)
+        .map_err(|_| RECOVER)?;
+    f.write_all(data)
+        .and_then(|_| f.sync_all())
+        .map_err(|_| RECOVER)?;
+    drop(f);
+    if read(p, data.len())? != data {
+        return Err(RECOVER);
+    }
+    Ok(())
+}
+
+pub struct Root {
+    pub path: PathBuf,
+    pub id: RootKey,
+    entry: PathBuf,
+    dir: File,
+}
+impl Root {
+    pub fn resolve(entry: &Path) -> Result<Self> {
+        local(entry)?;
+        let path = entry.canonicalize().map_err(|_| DENIED)?;
+        local(&path)?;
+        // Only the resolved root is pinned. Never deny delete on public ancestors.
+        for p in path.ancestors().skip(1) {
+            let a = OpenOptions::new()
+                .access_mode(FILE_READ_ATTRIBUTES)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(p)
+                .map_err(|_| DENIED)?;
+            secure::info(&a).map_err(|_| DENIED)?;
+        }
+        let dir = directory(&path)?;
+        let mut name = [0u16; 32];
+        let nil = std::ptr::null_mut();
+        if unsafe {
+            GetVolumeInformationByHandleW(
+                dir.as_raw_handle(),
+                nil,
+                0,
+                nil.cast(),
+                nil.cast(),
+                nil.cast(),
+                name.as_mut_ptr(),
+                32,
+            )
+        } == 0
+            || !name.starts_with(&[78, 84, 70, 83, 0])
+        {
+            return Err(DENIED);
+        }
+        let id = key(&dir)?;
+        let root = Self {
+            path,
+            id,
+            entry: entry.into(),
+            dir,
+        };
+        root.verify()?;
+        Ok(root)
+    }
+    pub fn verify(&self) -> Result<()> {
+        let p = self.entry.canonicalize().map_err(|_| DENIED)?;
+        if p != self.path || key(&directory(&p)?)? != self.id || key(&self.dir)? != self.id {
+            return Err(DENIED);
+        }
+        Ok(())
+    }
+    pub fn lock(&self) -> Result<File> {
+        self.verify()?;
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(self.path.join(LOCK))
+            .map_err(|e| {
+                if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) {
+                    BUSY
+                } else {
+                    DENIED
+                }
+            })?;
+        let info = secure::info(&file).map_err(|_| DENIED)?;
+        if info.nNumberOfLinks != 1 || info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            return Err(DENIED);
+        }
+        secure::project_acl(&file).map_err(|_| DENIED)?;
+        self.verify()?;
+        Ok(file)
+    }
+}
+
+fn executors() -> agent_proto::local_tasks::Executors {
+    agent_kernel::local_tasks::executors(crate::chief::project_cases)
+}
+fn sidecars(p: &Path, name: &str, exclusive: bool) -> Result<()> {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let file = p.join(format!("{name}{suffix}"));
+        if !exists(&file)? {
+            if suffix.is_empty() {
+                return Err(RECOVER);
+            }
+            continue;
+        }
+        drop(checked(&file)?);
+        if exclusive {
+            OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(file)
+                .map_err(|_| RECOVER)?;
+        }
+    }
+    Ok(())
+}
+pub fn check_db(p: &Path, name: &str) -> Result<()> {
+    sidecars(p, name, false)
+}
+pub struct Ledger {
+    pub owner: String,
+    pub workspace: String,
+    pub store: Option<Store>,
+    pub pins: std::sync::Arc<Pins>,
+}
+pub struct Pins {
+    dir: File,
+    db: File,
+    path: PathBuf,
+    owner: String,
+    binding: String,
+}
+impl Pins {
+    pub fn verify(&self) -> Result<()> {
+        check_db(&self.path, DB)?;
+        if key(&directory(&self.path)?)? != key(&self.dir)?
+            || key(&checked(&self.path.join(DB))?)? != key(&self.db)?
+            || read(&self.path.join("owner"), 32)? != self.owner.as_bytes()
+            || read(&self.path.join("binding"), 64)? != self.binding.as_bytes()
+        {
+            return Err(BIND);
+        }
+        Ok(())
+    }
+}
+impl Ledger {
+    pub fn open(root: &Root) -> Result<Self> {
+        if exists(&root.path.join(STAGING))? {
+            return Err(RECOVER);
+        }
+        Self::existing(root, None)
+    }
+    fn existing(root: &Root, published: Option<(RootKey, RootKey, String)>) -> Result<Self> {
+        root.verify()?;
+        let p = root.path.join(LEDGER);
+        let dir = directory(&p)?;
+        let f = checked(&p.join(DB))?;
+        let id = key(&f)?;
+        let directory_id = key(&dir)?;
+        let legacy = legacy_id(&f)?;
+        if id.0 != root.id.0
+            || directory_id.0 != root.id.0
+            || published.is_some_and(|x| x != (directory_id, id, legacy.clone()))
+        {
+            return Err(RECOVER);
+        }
+        let owner = String::from_utf8(read(&p.join("owner"), 32)?).map_err(|_| BIND)?;
+        if !agent_proto::local_tasks::hex(&owner, 32) {
+            return Err(BIND);
+        }
+        let binding = agent_proto::sha256(format!("{owner}:{legacy}").as_bytes());
+        let pins = Pins {
+            dir,
+            db: f,
+            path: p.clone(),
+            owner: owner.clone(),
+            binding: binding.clone(),
+        };
+        pins.verify()?;
+        let store = Store::existing_v8(&p.join(DB), &owner, executors()).map_err(|e| {
+            if e == "schema_incompatible" {
+                e
+            } else {
+                RECOVER
+            }
+        })?;
+        pins.verify()?;
+        root.verify()?;
+        let workspace =
+            agent_proto::digest(&("workspace-v1", root.id.0, root.id.1, id.0, id.1, binding));
+        Ok(Self {
+            owner,
+            workspace,
+            store: Some(store),
+            pins: std::sync::Arc::new(pins),
+        })
+    }
+}
+
+pub(super) fn first_layout(root: &Root, host: bool) -> Result<Vec<(String, RootKey)>> {
+    let mut entries = vec![];
+    for row in fs::read_dir(&root.path).map_err(|_| RECOVER)? {
+        let row = row.map_err(|_| RECOVER)?;
+        let n = row.file_name().into_string().map_err(|_| RECOVER)?;
+        if n == LOCK {
+            continue;
+        }
+        if !host {
+            return Err(RECOVER);
+        }
+        let f = match n.as_str() {
+            "Local State"
+            | "Preferences"
+            | "Last Version"
+            | "DIPS"
+            | "DIPS-wal"
+            | "Network Persistent State" => checked(&row.path())?,
+            "Crashpad" | "Cache" | "Code Cache" | "GPUCache" | "DawnGraphiteCache"
+            | "DawnWebGPUCache" | "ShaderCache" | "GraphiteDawnCache" | "Local Storage"
+            | "Session Storage" | "Network" | "Shared Dictionary" | "blob_storage"
+            | "WebStorage" => directory(&row.path())?,
+            _ => return Err(RECOVER),
+        };
+        entries.push((n, key(&f)?))
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(entries)
+}
+pub fn init(root: &Root, desktop_proof: Option<&str>) -> Result<Ledger> {
+    if exists(&root.path.join(STAGING))? {
+        return Err(RECOVER);
+    }
+    if exists(&root.path.join(LEDGER))? {
+        Ledger::open(root)?;
+        return Err("already_initialized");
+    }
+    let before = first_layout(root, desktop_proof.is_some())?;
+    if let Some(proof) = desktop_proof {
+        if legacy_id(&root.dir)? != proof {
+            return Err(DENIED);
+        }
+        super::lite::first(&root.path)?;
+        if before != first_layout(root, true)? {
+            return Err(RECOVER);
+        }
+    }
+    root.verify()?;
+    let stage = root.path.join(STAGING);
+    secure::create_new_private(&stage).map_err(|_| RECOVER)?;
+    let stage_pin = directory(&stage)?;
+    if key(&stage_pin)?.0 != root.id.0 {
+        return Err(RECOVER);
+    }
+    let p = stage.join(LEDGER);
+    secure::create_new_private(&p).map_err(|_| RECOVER)?;
+    let d = directory(&p)?;
+    let owner = random(16)?;
+    fresh(&p.join("owner"), owner.as_bytes())?;
+    fresh(&p.join(DB), &[])?;
+    Store::open_with(&p.join(DB), &owner, true, executors())
+        .and_then(Store::finish_initialization)
+        .map_err(|_| RECOVER)?;
+    sidecars(&p, DB, true)?;
+    let db = checked(&p.join(DB))?;
+    let old = legacy_id(&db)?;
+    let ids = (key(&d)?, key(&db)?, old.clone());
+    fresh(
+        &p.join("binding"),
+        agent_proto::sha256(format!("{owner}:{old}").as_bytes()).as_bytes(),
+    )?;
+    root.verify()?;
+    if key(&directory(&stage)?)? != key(&stage_pin)? || key(&directory(&p)?)? != ids.0 {
+        return Err(RECOVER);
+    }
+    drop((db, d));
+    secure::publish(&p, &root.path.join(LEDGER), false).map_err(|_| RECOVER)?;
+    let ledger = Ledger::existing(root, Some(ids)).map_err(|_| RECOVER)?;
+    if ledger.owner != owner {
+        return Err(RECOVER);
+    }
+    drop(stage_pin);
+    fs::remove_dir(&stage).map_err(|_| RECOVER)?;
+    Ok(ledger)
+}

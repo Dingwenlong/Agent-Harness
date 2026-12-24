@@ -4,6 +4,8 @@ mod desktop;
 mod local_tasks;
 #[cfg(windows)]
 mod personal;
+#[cfg(windows)]
+mod runtime;
 mod workspace;
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -22,9 +24,19 @@ fn main() {
         ));
     }
     #[cfg(windows)]
-    if args.len() == 2 && args[0] == "desktop-resident" {
+    if args.first().is_some_and(|s| s == "runtime") {
+        if let Err(code) = runtime::cli(&args[1..]) {
+            println!("{}", serde_json::json!({"type":"error","code":code}));
+            std::process::exit(1);
+        }
+        return;
+    }
+    #[cfg(windows)]
+    if (args.len() == 2 || args.len() == 3 && args[2] == "--first-profile")
+        && args[0] == "desktop-resident"
+    {
         std::process::exit(i32::from(
-            desktop::resident(std::path::Path::new(&args[1])).is_err(),
+            desktop::resident(std::path::Path::new(&args[1]), args.len() == 3).is_err(),
         ));
     }
     if args.len() == 2 && args[0] == "local-tasks" {

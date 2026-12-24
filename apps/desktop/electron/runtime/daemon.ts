@@ -14,12 +14,15 @@ const unavailable=()=>Error("本机服务已断开，请重新打开应用并核
 // A packaged Windows launch either owns the original stdio pair or receives
 // a one-shot local pipe introduction from its own verified native child.
 // No renderer can choose a pipe, lease, envelope id or profile.
-export function startDaemon(){
+export function startDaemon(firstProfile?:string){
   const binary=process.platform==="win32"?"agent-daemon.exe":"agent-daemon"
   const file=app.isPackaged?join(process.resourcesPath,binary):join(app.getAppPath(),"../../target/release",binary)
   const resident=process.platform==="win32"&&app.isPackaged
-  const child=spawn(file,[resident?"desktop-resident":"desktop",app.getPath("userData")],{
+  const args=[resident?"desktop-resident":"desktop",app.getPath("userData")]
+  if(resident&&firstProfile)args.push("--first-profile")
+  const child=spawn(file,args,{
     windowsHide:true,shell:false,detached:resident,stdio:["pipe","pipe","ignore"]})
+  if(resident&&firstProfile)child.stdin.write(firstProfile+"\n")
   if(resident)child.unref()
   let pipe:Socket|undefined,ready=!resident
   let negotiated!:(attached:boolean)=>void
@@ -27,7 +30,7 @@ export function startDaemon(){
   if(!resident)negotiated(false)
   const initial:string[]=[]
   let bytes=0
-  const timeout=resident?setTimeout(shutdown,25_000):undefined
+  const timeout=resident?setTimeout(shutdown,firstProfile?135_000:25_000):undefined
   const events=subscriptions()
   const requests=new Map<string,Request>()
   let personal:Listener|undefined

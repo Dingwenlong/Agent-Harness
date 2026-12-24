@@ -1,0 +1,298 @@
+//! Workspace authorization only. No credentials, tasks or execution leases live here.
+use super::*;
+use crate::personal::vault::secure;
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
+use std::{
+    fs::File,
+    sync::atomic::{AtomicBool, Ordering},
+};
+const SCHEMA: &str = include_str!("registrations.sql");
+const FAILED: &str = "registry_unavailable";
+const REQUIRED: &str = "pairing_required";
+const ROLE: &str = "runtime.native.v1";
+pub const TTL: i64 = 24 * 3600 * 1000;
+pub fn now() -> Result<i64> {
+    Ok(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| FAILED)?
+        .as_millis() as i64)
+}
+pub struct Config {
+    pub path: PathBuf,
+    _held: Vec<File>,
+}
+impl Config {
+    pub fn test_root(p: &Path) -> Result<Root> {
+        if !cfg!(any(
+            test,
+            all(debug_assertions, feature = "runtime-isolation")
+        )) {
+            return Err(DENIED);
+        }
+        let resolved = Root::resolve(p)?;
+        let official = secure::local_data()
+            .map_err(|_| DENIED)?
+            .canonicalize()
+            .map_err(|_| DENIED)?
+            .join("Centaurus");
+        let a = PathBuf::from(resolved.path.to_string_lossy().to_lowercase());
+        let b = PathBuf::from(official.to_string_lossy().to_lowercase());
+        if a.starts_with(&b) || b.starts_with(&a) {
+            return Err(DENIED);
+        }
+        Ok(resolved)
+    }
+    pub fn open(test: Option<&Path>) -> Result<Self> {
+        let mut held = vec![];
+        let path = if let Some(p) = test {
+            let resolved = Self::test_root(p)?;
+            held.push(root::directory(&resolved.path)?);
+            let marker = resolved.path.join(".runtime-isolated");
+            let seal = agent_proto::digest(&("isolated-v1", resolved.id.0, resolved.id.1));
+            if !root::exists(&marker)? {
+                if resolved
+                    .path
+                    .read_dir()
+                    .map_err(|_| DENIED)?
+                    .next()
+                    .is_some()
+                {
+                    return Err(DENIED);
+                }
+                root::fresh(&marker, seal.as_bytes())?;
+            }
+            if root::read(&marker, 64)? != seal.as_bytes() {
+                return Err(DENIED);
+            }
+            resolved.path
+        } else {
+            if cfg!(all(debug_assertions, feature = "runtime-isolation")) {
+                return Err(DENIED);
+            }
+            let mut p = secure::local_data().map_err(|_| DENIED)?;
+            for name in ["Centaurus", "Application", "personal"] {
+                p.push(name);
+                held.push(root::private(&p)?)
+            }
+            p
+        };
+        Ok(Self { path, _held: held })
+    }
+    pub fn namespace(&mut self, workspace: &str) -> Result<PathBuf> {
+        if !agent_proto::local_tasks::hex(workspace, 64) {
+            return Err(DENIED);
+        }
+        let dir = self.path.join("runtime");
+        self._held.push(root::private(&dir)?);
+        let p = dir.join(workspace);
+        self._held.push(root::private(&p)?);
+        Ok(p)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Grant {
+    pub id: String,
+    pub epoch: i64,
+    pub until: i64,
+    pub state: String,
+}
+fn get(db: &Connection, key: &str) -> rusqlite::Result<Option<Grant>> {
+    db.query_row("SELECT registration_id,auth_epoch,valid_until,state FROM registrations WHERE client_id=? AND public_key=?",params![ROLE,key],|r| Ok(Grant{id:r.get(0)?,epoch:r.get(1)?,until:r.get(2)?,state:r.get(3)?})).optional()
+}
+pub struct Registry {
+    db: Connection,
+    path: PathBuf,
+    epoch: String,
+    _config: Config,
+    _pin: File,
+    blocked: AtomicBool,
+}
+fn definition(db: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut q =
+        db.prepare("SELECT name,sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name")?;
+    let rows = q.query_map([], |r| {
+        Ok((r.get(0)?, r.get::<_, String>(1)?.replace("\r\n", "\n")))
+    })?;
+    rows.collect()
+}
+impl Registry {
+    pub fn start(mut config: Config, workspace: &str, owner: &str, epoch: &str) -> Result<Self> {
+        let sid = crate::desktop::handoff::identity()?.0;
+        let base = config.namespace(workspace)?;
+        let name = "registrations-v1.sqlite3";
+        let path = base.join(name);
+        // Keep a durable witness. A missing established registry must not be recreated.
+        let witnesses = config.path.join("registries");
+        config._held.push(root::private(&witnesses)?);
+        let marker = witnesses.join(format!("{workspace}.bound"));
+        let first = !root::exists(&marker)?;
+        if first {
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                if root::exists(&base.join(format!("{name}{suffix}")))? {
+                    return Err(FAILED);
+                }
+            }
+            root::fresh(&marker, workspace.as_bytes())?;
+            root::fresh(&path, &[])?;
+        } else if root::read(&marker, 64)? != workspace.as_bytes() {
+            return Err(FAILED);
+        }
+        root::check_db(&base, name)?;
+        let pin = root::checked(&path)?;
+        let mut db = Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(|_| FAILED)?;
+        db.busy_timeout(std::time::Duration::from_secs(2))
+            .map_err(|_| FAILED)?;
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL;",
+        )
+        .map_err(|_| FAILED)?;
+        if first {
+            db.execute_batch("PRAGMA journal_mode=WAL;")
+                .map_err(|_| FAILED)?
+        }
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| FAILED)?;
+        if first {
+            tx.execute_batch(SCHEMA).map_err(|_| FAILED)?;
+            tx.execute(
+                "INSERT INTO workspace_state VALUES(?,?,?,?,0)",
+                params![sid, workspace, owner, epoch],
+            )
+            .map_err(|_| FAILED)?;
+        } else {
+            let reference = Connection::open_in_memory().map_err(|_| FAILED)?;
+            reference.execute_batch(SCHEMA).map_err(|_| FAILED)?;
+            if definition(&reference).map_err(|_| FAILED)? != definition(&tx).map_err(|_| FAILED)? {
+                return Err(FAILED);
+            }
+            let clean:i64=tx.query_row("SELECT clean_shutdown FROM workspace_state WHERE user_key=? AND workspace_id=? AND owner_id=? AND (SELECT count(*) FROM workspace_state)=1 AND (SELECT user_version FROM pragma_user_version)=1 AND (SELECT journal_mode FROM pragma_journal_mode)='wal' AND (SELECT integrity_check FROM pragma_integrity_check LIMIT 1)='ok' AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",params![sid,workspace,owner],|r|r.get(0)).map_err(|_|FAILED)?;
+            if clean == 0 {
+                tx.execute("UPDATE registrations SET state='frozen',auth_epoch=auth_epoch+1 WHERE state='active'",[]).map_err(|_|FAILED)?;
+            }
+            tx.execute(
+                "UPDATE workspace_state SET instance_epoch=?,clean_shutdown=0",
+                [epoch],
+            )
+            .map_err(|_| FAILED)?;
+        }
+        tx.commit().map_err(|_| FAILED)?;
+        let s = Self {
+            db,
+            path,
+            epoch: epoch.into(),
+            _config: config,
+            _pin: pin,
+            blocked: AtomicBool::new(false),
+        };
+        s.check(false)?;
+        Ok(s)
+    }
+    fn reader(&self) -> Result<Connection> {
+        if root::key(&root::checked(&self.path)?)? != root::key(&self._pin)? {
+            return Err(FAILED);
+        }
+        let db = Connection::open_with_flags(
+            &self.path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(|_| FAILED)?;
+        db.execute_batch(
+            "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=100",
+        )
+        .map_err(|_| FAILED)?;
+        Ok(db)
+    }
+    fn check(&self, clean: bool) -> Result<()> {
+        self.reader()?
+            .query_row(
+                "SELECT 1 FROM workspace_state WHERE instance_epoch=? AND clean_shutdown=?",
+                params![self.epoch, clean],
+                |_| Ok(()),
+            )
+            .map_err(|_| FAILED)
+    }
+    pub fn lookup(&self, key: &str) -> Result<Option<Grant>> {
+        if self.blocked.load(Ordering::Acquire) {
+            return Err(FAILED);
+        }
+        get(&self.db, key).map_err(|_| FAILED)
+    }
+    pub fn active(&self, key: &str) -> Result<Grant> {
+        let g = self.lookup(key)?.ok_or(REQUIRED)?;
+        if g.state != "active" || g.until <= now()? {
+            return Err(REQUIRED);
+        }
+        Ok(g)
+    }
+    pub fn pair(&mut self, key: &str, before: Option<&Grant>, until: i64) -> Result<Grant> {
+        if self.blocked.load(Ordering::Acquire) || until <= now()? || until > now()? + TTL {
+            return Err(DENIED);
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| FAILED)?;
+        tx.query_row(
+            "SELECT 1 FROM workspace_state WHERE instance_epoch=? AND clean_shutdown=0",
+            [&self.epoch],
+            |_| Ok(()),
+        )
+        .map_err(|_| FAILED)?;
+        if get(&tx, key).map_err(|_| FAILED)?.as_ref() != before {
+            return Err(DENIED);
+        }
+        match before{
+ Some(g) if g.state=="frozen"&&g.until==until=>{
+ if tx.execute("UPDATE registrations SET state='active',auth_epoch=auth_epoch+1 WHERE registration_id=? AND auth_epoch=? AND state='frozen' AND public_key=?",params![g.id,g.epoch,key]).map_err(|_|FAILED)?!=1{return Err(DENIED)}
+ }
+ Some(_)=>return Err(DENIED),
+ None=>{
+ tx.execute("UPDATE registrations SET state='revoked',auth_epoch=auth_epoch+1 WHERE client_id=? AND state<>'revoked'",[ROLE]).map_err(|_|FAILED)?;
+ tx.execute("INSERT INTO registrations SELECT user_key,workspace_id,owner_id,?,?,?,'[]','session.describe,client.revoke',1,?,'active' FROM workspace_state WHERE instance_epoch=? AND clean_shutdown=0",params![random(16)?,ROLE,key,until,self.epoch]).map_err(|_|FAILED)?;
+ }}
+        let grant = get(&tx, key).map_err(|_| FAILED)?.ok_or(FAILED)?;
+        self.blocked.store(true, Ordering::Release);
+        tx.commit().map_err(|_| FAILED)?;
+        if get(&self.reader()?, key).map_err(|_| FAILED)? != Some(grant.clone()) {
+            return Err(FAILED);
+        }
+        self.blocked.store(false, Ordering::Release);
+        Ok(grant)
+    }
+    pub fn current(&self) -> Result<Option<Grant>> {
+        if self.blocked.load(Ordering::Acquire) {
+            return Err(FAILED);
+        }
+        self.db.query_row("SELECT registration_id,auth_epoch,valid_until,state FROM registrations WHERE client_id=? AND state<>'revoked'",[ROLE],|r|Ok(Grant{id:r.get(0)?,epoch:r.get(1)?,until:r.get(2)?,state:r.get(3)?})).optional().map_err(|_|FAILED)
+    }
+    pub fn revoke(&mut self, key: &str, grant: &Grant) -> Result<()> {
+        // All reads, confirmations and outbound status frames pass the same fence.
+        if self.lookup(key)?.as_ref() != Some(grant) || grant.state == "revoked" {
+            return Err(DENIED);
+        }
+        self.blocked.store(true, Ordering::Release);
+        if self.db.execute("UPDATE registrations SET state='revoked',auth_epoch=auth_epoch+1 WHERE registration_id=? AND auth_epoch=? AND public_key=? AND state IN ('active','frozen')",params![grant.id,grant.epoch,key]).map_err(|_|FAILED)?!=1{return Err(FAILED)}
+        let g = get(&self.reader()?, key)
+            .map_err(|_| FAILED)?
+            .ok_or(FAILED)?;
+        if g.state != "revoked" || g.epoch != grant.epoch + 1 || g.id != grant.id {
+            return Err(FAILED);
+        }
+        self.blocked.store(false, Ordering::Release);
+        Ok(())
+    }
+    pub fn finish(&mut self) -> Result<()> {
+        if self.blocked.load(Ordering::Acquire) {
+            return Err(FAILED);
+        }
+        self.blocked.store(true, Ordering::Release);
+        if self.db.execute("UPDATE workspace_state SET clean_shutdown=1 WHERE instance_epoch=? AND clean_shutdown=0",[&self.epoch]).map_err(|_|FAILED)?!=1{return Err(FAILED)}
+        self.check(true)
+    }
+}

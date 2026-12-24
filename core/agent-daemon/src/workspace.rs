@@ -70,6 +70,18 @@ fn legacy_submission(cmd: &Command) -> bool {
 
 /// Only the launching main process owns the pipes. No ports, browser tokens or shell.
 pub fn serve(path: &Path) -> Result<()> {
+    #[cfg(windows)]
+    let _managed = if path == Path::new(":memory:") {
+        None
+    } else {
+        Some(crate::runtime::managed(path, true).map_err(|_| Error::Denied)?)
+    };
+    #[cfg(windows)]
+    let canonical = _managed
+        .as_ref()
+        .map(|(r, _, _)| r.path.join("studio.sqlite3"));
+    #[cfg(windows)]
+    let path = canonical.as_deref().unwrap_or(path);
     let mut service = Service::open(path)?;
     let mut stdout = io::stdout().lock();
     let mut input = io::stdin().lock();

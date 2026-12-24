@@ -42,12 +42,15 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
-fn identity() -> Result<(String, u32)> {
+pub(crate) fn identity() -> Result<(String, u32)> {
+    process_identity(unsafe { GetCurrentProcess() })
+}
+pub(crate) fn process_identity(handle: std::os::windows::io::RawHandle) -> Result<(String, u32)> {
     // SAFETY: all handles are scoped, the aligned token buffer outlives the
     // borrowed SID, and conversion results are LocalFree'd immediately.
     unsafe {
         let mut token = null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+        if OpenProcessToken(handle, TOKEN_QUERY, &mut token) == 0 {
             return Err(CLOSED);
         }
         let token = OwnedHandle::from_raw_handle(token);
@@ -105,7 +108,7 @@ fn broker(root: &Path) -> Result<String> {
 fn data(tag: &str) -> String {
     format!(r"\\.\pipe\centaurus-desktop-{tag}")
 }
-fn server(name: &str) -> Result<File> {
+pub(crate) fn server(name: &str) -> Result<File> {
     let (sid, _) = identity()?;
     let descriptor = wide(&format!("D:P(A;;GA;;;{sid})"));
     let name = wide(name);
@@ -144,14 +147,14 @@ fn server(name: &str) -> Result<File> {
         Ok(File::from_raw_handle(h))
     }
 }
-fn connect(name: &str) -> io::Result<File> {
+pub(crate) fn connect(name: &str) -> io::Result<File> {
     OpenOptions::new()
         .read(true)
         .write(true)
         .security_qos_flags(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)
         .open(name)
 }
-fn wait(file: &File, alive: impl Fn() -> bool) -> Result<bool> {
+pub(crate) fn wait(file: &File, alive: impl Fn() -> bool) -> Result<bool> {
     loop {
         // SAFETY: PIPE_NOWAIT, synchronous handle. No overlapped state.
         if unsafe { ConnectNamedPipe(file.as_raw_handle(), null_mut()) } != 0 {
@@ -165,7 +168,7 @@ fn wait(file: &File, alive: impl Fn() -> bool) -> Result<bool> {
         }
     }
 }
-fn process(file: &File, client: bool) -> Result<u32> {
+pub(crate) fn process(file: &File, client: bool) -> Result<u32> {
     let (mut pid, mut session) = (0, 0);
     let h = file.as_raw_handle();
     // SAFETY: file remains open for both identity queries.
@@ -190,7 +193,7 @@ fn check_daemon(file: &File, client: bool) -> Result<()> {
     }
     Ok(())
 }
-fn available(file: &File) -> io::Result<usize> {
+pub(crate) fn available(file: &File) -> io::Result<usize> {
     let mut n = 0;
     // SAFETY: no payload pointers are provided, only available byte count.
     if unsafe {

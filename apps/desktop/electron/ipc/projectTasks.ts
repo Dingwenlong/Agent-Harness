@@ -129,7 +129,8 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enab
   for (const ext of ["-wal","-shm","-journal"]){
     if(await identity(db+ext))requireValid(file,"ERR_SCOPE_INVALID")
   }
-  if(!await identity(intent)){
+  if(process.platform==="win32") requireValid(file&&ready&&await identity(intent),"ERR_SCOPE_INVALID")
+  else if(!await identity(intent)){
     requireValid(!file&&!ready,"ERR_SCOPE_INVALID")
     await writeFile(intent,key(),{flag:"wx",mode:0o600,flush:true})
   }
@@ -141,7 +142,7 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enab
   const bound=await identity(db)
   requireValid(bound && (!file||file===bound),"ERR_SCOPE_INVALID")
   const tag=sha(owner+":"+bound)
-  if(!ready)await writeFile(active,tag,{flag:"wx",mode:0o600,flush:true})
+  if(process.platform!=="win32"&&!ready)await writeFile(active,tag,{flag:"wx",mode:0o600,flush:true})
   requireValid((await readFile(active,"utf8"))===tag,"ERR_SCOPE_INVALID")
   if(hello.active){
     const run=hello.active

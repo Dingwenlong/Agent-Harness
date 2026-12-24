@@ -173,6 +173,13 @@ fn initialize(db: &mut Connection, owner: &str) -> Result<()> {
     tx.commit().map_err(db_error)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum OpenMode {
+    Initialize,
+    Upgrade,
+    ExistingV8,
+}
+
 pub struct Store {
     db: Connection,
     owner: String,
@@ -192,6 +199,62 @@ impl Store {
     }
 
     pub fn open_with(path: &Path, owner: &str, create: bool, executors: Executors) -> Result<Self> {
+        Self::open_mode(
+            path,
+            owner,
+            if create {
+                OpenMode::Initialize
+            } else {
+                OpenMode::Upgrade
+            },
+            executors,
+        )
+    }
+
+    pub fn existing_v8(path: &Path, owner: &str, executors: Executors) -> Result<Self> {
+        // Reject incompatible headers on a read-only handle before an
+        // immediate transaction can attempt recovery. Check again under lock.
+        let reader = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(db_error)?;
+        reader
+            .execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")
+            .map_err(db_error)?;
+        let version: i64 = reader
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(db_error)?;
+        if version != 8 {
+            return Err("schema_incompatible");
+        }
+        let valid:bool=reader.query_row("SELECT (SELECT application_id FROM pragma_application_id)=0x4354534b AND (SELECT journal_mode FROM pragma_journal_mode)='wal'",[],|r|r.get(0)).map_err(db_error)?;
+        if !valid {
+            return Err(DENIED);
+        }
+        drop(reader);
+        Self::open_mode(path, owner, OpenMode::ExistingV8, executors)
+    }
+
+    pub fn resume_verified_desktop(&mut self) -> Result<()> {
+        learn::recover(&mut self.db, &self.owner)
+    }
+
+    pub fn finish_initialization(self) -> Result<()> {
+        let (busy, total, done): (i64, i64, i64) = self
+            .db
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .map_err(db_error)?;
+        if busy != 0 || total != done || total < 0 {
+            return Err(UNAVAILABLE);
+        }
+        self.db.close().map_err(|_| UNAVAILABLE)
+    }
+
+    fn open_mode(path: &Path, owner: &str, mode: OpenMode, executors: Executors) -> Result<Self> {
+        let create = mode == OpenMode::Initialize;
         if !valid_id(owner) {
             return Err(DENIED);
         }
@@ -226,6 +289,9 @@ impl Store {
         let version: i64 = tx
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(db_error)?;
+        if mode == OpenMode::ExistingV8 && version != 8 {
+            return Err("schema_incompatible");
+        }
         if matches!(version, 2..=8) {
             reference.execute_batch(SESSIONS).map_err(db_error)?;
         } else if version != 1 {
@@ -369,7 +435,9 @@ impl Store {
         }
         dispatch::check(&tx, owner)?;
         tx.commit().map_err(db_error)?;
-        learn::recover(&mut db, owner)?;
+        if mode != OpenMode::ExistingV8 {
+            learn::recover(&mut db, owner)?;
+        }
         Ok(Self {
             db,
             owner: owner.to_owned(),

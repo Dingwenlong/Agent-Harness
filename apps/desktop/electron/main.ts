@@ -4,7 +4,7 @@ import { basename, extname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { startDaemon } from "./runtime/daemon"
 import { lstat, writeFile } from "node:fs/promises"
-import { mkdirSync } from "node:fs"
+import { lstatSync, mkdirSync } from "node:fs"
 import { captionHeight, type Command, type Snapshot, type WorkAppearance } from "../shared/desktop"
 import { registerPortable } from "./extensions/portable"
 import { registerInbox } from "./native/inbox"
@@ -29,6 +29,7 @@ function checkStudio(cmd:unknown){
     throw Error(retiredTaskMessage)
 }
 async function retiredStart():Promise<never>{ throw Error(retiredTaskMessage) }
+let firstProfile: string | undefined
 // Keep personal assets out of the Windows roaming profile. Preserve explicitly isolated test profiles.
 if (
   process.platform === "win32" &&
@@ -41,7 +42,12 @@ if (
     process.env.LOCALAPPDATA,
     app.isPackaged ? "Centaurus 2.9 Preview" : "Agent Harness Dev 2.7.2",
   )
-  mkdirSync(dir, { recursive: true })
+  const created = mkdirSync(dir, { recursive: true })
+  if (created && app.isPackaged) {
+    const info = lstatSync(dir, { bigint: true })
+    if (!info.isDirectory() || info.isSymbolicLink()) throw Error("ERR_SCOPE_INVALID")
+    firstProfile = info.dev + "-" + info.ino
+  }
   app.setPath("userData", dir)
 }
 // Source imports become UTF-8 snapshots. Their extensions never grant execution.
@@ -106,7 +112,8 @@ async function open() {
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
   win.webContents.on("will-navigate", (e) => e.preventDefault())
   // Opening the application or completing a project task must not initialize Studio.
-  const daemon=startDaemon()
+  const daemon=startDaemon(firstProfile)
+  firstProfile=undefined
   const send = async <T>(cmd:unknown):Promise<T> => {
     checkStudio(cmd)
     if(await daemon.reattached)await projects.ensureLedger()

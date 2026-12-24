@@ -13,6 +13,7 @@ dependencies = [
  "getrandom 0.2.17",
  "jsonwebtoken",
  "reqwest",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

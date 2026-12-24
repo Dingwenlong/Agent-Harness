@@ -1,0 +1,639 @@
+use super::{
+    registry::{Grant, Registry},
+    transport::*,
+    *,
+};
+use crate::{desktop::handoff as pipe, personal::vault::secure};
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey, ED25519};
+use serde::Deserialize;
+use std::{
+    fs::File,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use zeroize::Zeroizing;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Hello {
+    #[serde(rename = "type")]
+    kind: String,
+    protocol: String,
+    min: u32,
+    max: u32,
+}
+fn compatible(h: &Hello) -> bool {
+    h.kind == "hello" && h.protocol == "centaurus.runtime" && h.min <= 1 && h.max >= 1
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    op: String,
+    public_key: Option<String>,
+    signature: Option<String>,
+    restore: Option<bool>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Welcome {
+    #[serde(rename = "type")]
+    kind: String,
+    protocol: String,
+    version: u32,
+    instance_epoch: String,
+    nonce: String,
+    pairing: Vec<String>,
+}
+fn proof(
+    epoch: &str,
+    nonce: &str,
+    op: &str,
+    restore: bool,
+    client: (u32, u64),
+    server: (u32, u64),
+    tag: &str,
+    key: &str,
+) -> String {
+    agent_proto::digest(&(
+        "centaurus.runtime.v1",
+        epoch,
+        nonce,
+        op,
+        restore,
+        client,
+        server,
+        tag,
+        key,
+    ))
+}
+struct State {
+    pins: Arc<root::Pins>,
+    epoch: String,
+    tag: String,
+    workspace: String,
+    stop: AtomicBool,
+    registry: Arc<Mutex<Registry>>,
+    limits: limits::Limits,
+    reads: limits::Readers,
+    lite: lite::Lite,
+    mode: &'static str,
+}
+impl State {
+    fn open(&self) -> bool {
+        !self.stop.load(Ordering::Acquire)
+    }
+    fn grant(&self, key: &str) -> Result<Option<Grant>> {
+        self.registry.lock().map_err(|_| DENIED)?.lookup(key)
+    }
+    fn session(&self, f: &mut File, peer: &Peer, mut ticket: limits::Ticket) -> Result<()> {
+        let live = || self.open() && peer.alive();
+        let hello = recv::<Hello>(f, SHORT, live);
+        if !hello.as_ref().is_ok_and(compatible) {
+            return send(
+                f,
+                &json!({"type":"error","code":"protocol_incompatible","min":1,"max":1}),
+            );
+        }
+        let nonce = random(32)?;
+        send(
+            f,
+            &json!({"type":"hello.ok","protocol":"centaurus.runtime","version":1,"instance_epoch":self.epoch,"nonce":nonce,"pairing":["native"]}),
+        )?;
+        // Each native invocation has a single signed intent. No multiplexing,
+        // subscriptions or delegated execution until their own phases.
+        let req: Request = recv(f, SHORT, live)?;
+        if ticket.control() != (req.op == "client.revoke") {
+            return Err(INVALID);
+        }
+        if req.op == "probe" {
+            return Ok(());
+        }
+        let (Some(key), Some(sig)) = (req.public_key, req.signature) else {
+            return Err("pairing_required");
+        };
+        let restore = req.restore.unwrap_or(false);
+        let challenge = proof(
+            &self.epoch,
+            &nonce,
+            &req.op,
+            restore,
+            identity(peer),
+            own()?,
+            &self.tag,
+            &key,
+        );
+        let pk = B64.decode(&key).map_err(|_| DENIED)?;
+        if B64.encode(&pk) != key {
+            return Err(DENIED);
+        }
+        UnparsedPublicKey::new(&ED25519, pk)
+            .verify(challenge.as_bytes(), &B64.decode(sig).map_err(|_| DENIED)?)
+            .map_err(|_| DENIED)?;
+        if !live() {
+            return Err(DENIED);
+        }
+        if req.op == "ClientPairing" {
+            let (old, current) = {
+                let db = self.registry.lock().map_err(|_| DENIED)?;
+                (db.lookup(&key)?, db.current()?)
+            };
+            if !restore
+                && old.as_ref().is_some_and(|g| {
+                    g.state == "revoked" || g.until <= registry::now().unwrap_or(0)
+                })
+            {
+                return send(
+                    f,
+                    &json!({"type":"error","code":"pairing_required","replace_key":true}),
+                );
+            }
+            let until = match old.as_ref() {
+                Some(g) if restore && g.state == "frozen" && g.until > registry::now()? => g.until,
+                Some(g) if !restore && g.state == "active" && g.until > registry::now()? => {
+                    return self.describe(f, &key, g)
+                }
+                None if !restore => registry::now()? + registry::TTL,
+                _ => return Err("pairing_required"),
+            };
+            // Restore never relies on a signature for a generic request. Bind a
+            // second proof to the exact frozen record and its original expiration.
+            if let Some(g) = &old {
+                let challenge = agent_proto::digest(&(
+                    "restore-v1",
+                    &challenge,
+                    random(32)?,
+                    &self.workspace,
+                    &g.id,
+                    g.epoch,
+                    g.until,
+                    "session.describe,client.revoke",
+                ));
+                send(
+                    f,
+                    &json!({"type":"restore.challenge","challenge":challenge}),
+                )?;
+                let response: RestoreProof = recv(f, SHORT, live)?;
+                UnparsedPublicKey::new(&ED25519, B64.decode(&key).map_err(|_| DENIED)?)
+                    .verify(
+                        challenge.as_bytes(),
+                        &B64.decode(response.signature).map_err(|_| DENIED)?,
+                    )
+                    .map_err(|_| DENIED)?;
+            }
+            let detail=match &old{
+ Some(g)=>format!("上次异常退出，撤销可能未保存。仅恢复原登记 {}（授权代次 {}）。如不确定，请取消并撤销。",g.id,g.epoch),
+ None=>"首次配对。若已有同角色登记，将撤销旧登记。".into()
+ };
+            let text=format!("Centaurus 本机客户端 · PID {}\r\n\r\n{}\r\n\r\n用途：核对本机服务状态。资料实例 {}。\r\n授权范围：查看本登记状态、撤销本登记。无项目读取、模型、任务执行、外发或后台权限。费用为零。\r\n公钥标识：{}\r\n有效期至 UTC 毫秒 {}。",identity(peer).0,detail,self.workspace,agent_proto::sha256(key.as_bytes()),until);
+            let active = Arc::new(AtomicBool::new(true));
+            let deadline = Instant::now() + Duration::from_secs(120);
+            let reply = self.lite.submit(lite::Question {
+                text,
+                live: active.clone(),
+                until: deadline,
+            })?;
+            let approved = loop {
+                if !live()
+                    || disconnected(f)
+                    || Instant::now() >= deadline
+                    || self.grant(&key).ok().as_ref() != Some(&old)
+                {
+                    break false;
+                }
+                match reply.recv_timeout(Duration::from_millis(80)) {
+                    Ok(x) => break x,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    _ => break false,
+                }
+            };
+            active.store(false, Ordering::Release);
+            if !approved || Instant::now() >= deadline || !live() || disconnected(f) {
+                return Err("cancelled");
+            }
+            let mut db = self.registry.lock().map_err(|_| DENIED)?;
+            if !live() || disconnected(f) || Instant::now() >= deadline {
+                return Err("cancelled");
+            }
+            self.pins.verify()?;
+            if db.current()? != current {
+                return Err("cancelled");
+            }
+            let g = db.pair(&key, old.as_ref(), until)?;
+            return send(
+                f,
+                &json!({"type":"paired","registration_id":g.id,"auth_epoch":g.epoch}),
+            );
+        }
+        if restore {
+            return Err(INVALID);
+        }
+        if req.op == "client.revoke" {
+            // Reserved at admission, independent of ordinary read workers.
+            let mut db = self.registry.lock().map_err(|_| DENIED)?;
+            let g = db.lookup(&key)?.ok_or("pairing_required")?;
+            db.revoke(&key, &g)?;
+            return send(f, &json!({"type":"revoked"}));
+        }
+        let registry = self.registry.clone();
+        let k = key.clone();
+        let grant = self
+            .reads
+            .read(move || registry.lock().map_err(|_| DENIED)?.active(&k))?;
+        ticket.authenticated();
+        if req.op != "session.describe" {
+            return Err("capability_unavailable");
+        }
+        self.describe(f, &key, &grant)
+    }
+    fn describe(&self, f: &mut File, key: &str, expected: &Grant) -> Result<()> {
+        let db = self.registry.lock().map_err(|_| DENIED)?;
+        self.pins.verify()?;
+        let current = db.active(key)?;
+        if current != *expected || !self.open() {
+            return Err(DENIED);
+        }
+        send(
+            f,
+            &json!({"type":"session.describe","host_mode":self.mode,"session_id":random(16)?,"registration_id":current.id,"auth_epoch":current.epoch,"valid_until":current.until,"capabilities":["session.describe","client.revoke"]}),
+        )
+    }
+}
+pub struct Host {
+    shared: Arc<State>,
+    join: Option<thread::JoinHandle<Result<()>>>,
+}
+impl Host {
+    pub fn start(
+        r: &Root,
+        ledger: &Ledger,
+        config: Config,
+        mode: &'static str,
+        limits: limits::Limits,
+    ) -> Result<Self> {
+        Self::with_ui(r, ledger, config, mode, limits, lite::Lite::start()?)
+    }
+    fn with_ui(
+        r: &Root,
+        ledger: &Ledger,
+        config: Config,
+        mode: &'static str,
+        limits: limits::Limits,
+        lite: lite::Lite,
+    ) -> Result<Self> {
+        let tag = tag(r)?;
+        let mut listener = pipe::server(&tag).map_err(|_| BUSY)?;
+        let trust = Trust::new()?;
+        let epoch = random(16)?;
+        let db = Registry::start(config, &ledger.workspace, &ledger.owner, &epoch)?;
+        let shared = Arc::new(State {
+            pins: ledger.pins.clone(),
+            epoch,
+            tag,
+            workspace: ledger.workspace.clone(),
+            stop: AtomicBool::new(false),
+            registry: Arc::new(Mutex::new(db)),
+            limits,
+            reads: limits::Readers::new()?,
+            lite,
+            mode,
+        });
+        let s = shared.clone();
+        let join = thread::Builder::new()
+            .name("runtime-discovery".into())
+            .spawn(move || {
+                let mut workers: Vec<thread::JoinHandle<()>> = vec![];
+                let result = (|| -> Result<()> {
+                    while s.open() {
+                        workers.retain(|w| !w.is_finished());
+                        match pipe::wait(&listener, || s.open()) {
+                            Ok(false) => break,
+                            // A client may exit before ConnectNamedPipe observes it. Reset only
+                            // this introduction. The first-instance handle must stay reserved.
+                            Err(_) if s.open() => {
+                                disconnect(&listener);
+                                thread::sleep(TICK);
+                                continue;
+                            }
+                            Err(_) => break,
+                            Ok(true) => {}
+                        }
+                        s.pins.verify()?;
+                        let intro = offer(&mut listener, &trust, || s.open());
+                        disconnect(&listener);
+                        if let Ok((mut f, peer, control)) = intro {
+                            let Ok(ticket) = s.limits.admit(limits::SESSION, control, true) else {
+                                let _ = send(&mut f, &json!({"type":"error","code":"busy"}));
+                                continue;
+                            };
+                            if send(&mut f, &json!({"type":"connected"})).is_err() {
+                                continue;
+                            }
+                            let state = s.clone();
+                            workers.push(
+                                thread::Builder::new()
+                                    .name("runtime-connection".into())
+                                    .spawn(move || {
+                                        if let Err(code) = state.session(&mut f, &peer, ticket) {
+                                            let _ =
+                                                send(&mut f, &json!({"type":"error","code":code}));
+                                        }
+                                    })
+                                    .map_err(|_| BUSY)?,
+                            );
+                        }
+                    }
+                    Ok(())
+                })();
+                s.stop.store(true, Ordering::Release);
+                for worker in workers {
+                    worker.join().map_err(|_| DENIED)?
+                }
+                result
+            })
+            .map_err(|_| BUSY)?;
+        Ok(Self {
+            shared,
+            join: Some(join),
+        })
+    }
+    pub fn epoch(&self) -> &str {
+        &self.shared.epoch
+    }
+    pub fn stop(&mut self) -> Result<()> {
+        self.shared.stop.store(true, Ordering::Release);
+        if let Some(h) = self.join.take() {
+            h.join().map_err(|_| DENIED)??;
+            self.shared.registry.lock().map_err(|_| DENIED)?.finish()?;
+        }
+        Ok(())
+    }
+}
+impl Drop for Host {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreProof {
+    signature: String,
+}
+fn keypair(
+    config: &mut Config,
+    r: &Root,
+    create: bool,
+    replace: Option<&[u8]>,
+) -> Result<Ed25519KeyPair> {
+    // Only discovery is scoped to the interactive Windows session. A later
+    // logon by the same SID must still be able to prove the original key.
+    let app = root::key(&root::directory(&config.path)?)?;
+    let id = agent_proto::digest(&(
+        "workspace-key-v1",
+        pipe::identity()?.0,
+        app.0,
+        app.1,
+        r.id.0,
+        r.id.1,
+    ));
+    let dir = config.path.join("clients");
+    let _guard = root::private(&dir)?;
+    let path = dir.join(format!("{id}.dpapi"));
+    if let Some(expected) = replace {
+        let previous = keypair(config, r, false, None)?;
+        if !create || previous.public_key().as_ref() != expected {
+            return Err(DENIED);
+        }
+    }
+    if create && (replace.is_some() || !root::exists(&path)?) {
+        let rng = ring::rand::SystemRandom::new();
+        let key = Ed25519KeyPair::generate_pkcs8(&rng).map_err(|_| DENIED)?;
+        let bytes = secure::dpapi(key.as_ref(), id.as_bytes(), true).map_err(|_| DENIED)?;
+        let tmp = dir.join(random(16)?);
+        root::fresh(&tmp, &bytes)?;
+        if secure::publish(&tmp, &path, replace.is_some()).is_err() {
+            std::fs::remove_file(tmp).map_err(|_| DENIED)?;
+            return Err(BUSY);
+        }
+    }
+    if !root::exists(&path)? {
+        return Err("pairing_required");
+    }
+    let bytes = Zeroizing::new(
+        secure::dpapi(&root::read(&path, 16384)?, id.as_bytes(), false).map_err(|_| DENIED)?,
+    );
+    Ed25519KeyPair::from_pkcs8(&bytes).map_err(|_| DENIED)
+}
+pub fn client(root: &Root, app: Option<&Path>, action: &str) -> Result<Value> {
+    invoke(root, app, action, None)
+}
+fn invoke(root: &Root, app: Option<&Path>, action: &str, replace: Option<&[u8]>) -> Result<Value> {
+    let (mut f, peer) = dial(root, action == "revoke")?;
+    send(
+        &mut f,
+        &json!({"type":"hello","protocol":"centaurus.runtime","min":1,"max":1}),
+    )?;
+    let hello: Welcome = recv(&mut f, SHORT, || peer.alive()).map_err(|e| {
+        if e == INVALID {
+            "protocol_incompatible"
+        } else {
+            e
+        }
+    })?;
+    if hello.kind != "hello.ok"
+        || hello.protocol != "centaurus.runtime"
+        || hello.version != 1
+        || hello.pairing != ["native"]
+        || !agent_proto::local_tasks::hex(&hello.nonce, 64)
+        || !agent_proto::local_tasks::hex(&hello.instance_epoch, 32)
+    {
+        return Err("protocol_incompatible");
+    }
+    if action == "connect" {
+        send(&mut f, &json!({"op":"probe"}))?;
+        return Ok(
+            json!({"type":"hello.ok","protocol":hello.protocol,"version":1,"instance_epoch":hello.instance_epoch,"pairing":hello.pairing}),
+        );
+    }
+    let op = match action {
+        "pair" | "restore" => "ClientPairing",
+        "status" => "session.describe",
+        "revoke" => "client.revoke",
+        _ => return Err(INVALID),
+    };
+    let restore = action == "restore";
+    let mut config = Config::open(app)?;
+    let signing = keypair(&mut config, root, action == "pair", replace)?;
+    let key = B64.encode(signing.public_key().as_ref());
+    let hash = proof(
+        &hello.instance_epoch,
+        &hello.nonce,
+        op,
+        restore,
+        own()?,
+        identity(&peer),
+        &tag(root)?,
+        &key,
+    );
+    let signature = B64.encode(signing.sign(hash.as_bytes()).as_ref());
+    send(
+        &mut f,
+        &json!({"op":op,"public_key":key,"restore":restore,"signature":signature}),
+    )?;
+    let result: Value = recv(&mut f, Duration::from_secs(125), || peer.alive())?;
+    if restore && result["type"] == "restore.challenge" {
+        let digest = result["challenge"]
+            .as_str()
+            .filter(|s| agent_proto::local_tasks::hex(s, 64))
+            .ok_or(DENIED)?;
+        send(
+            &mut f,
+            &json!({"signature":B64.encode(signing.sign(digest.as_bytes()).as_ref())}),
+        )?;
+        return recv(&mut f, Duration::from_secs(125), || peer.alive());
+    }
+    if action == "pair"
+        && replace.is_none()
+        && result == json!({"type":"error","code":"pairing_required","replace_key":true})
+    {
+        drop(f);
+        return invoke(root, app, action, Some(signing.public_key().as_ref()));
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        process::{Command, Stdio},
+    };
+    #[test]
+    fn negotiation() {
+        let hello = |min, max| {
+            serde_json::from_value::<Hello>(
+                json!({"type":"hello","protocol":"centaurus.runtime","min":min,"max":max}),
+            )
+            .unwrap()
+        };
+        assert!(compatible(&hello(1, 1)));
+        assert!(!compatible(&hello(2, 3)));
+        assert!(!compatible(&hello(0, 0)));
+        assert!(serde_json::from_str::<Hello>(
+            r#"{"type":"hello","protocol":"centaurus.runtime","min":1,"min":2,"max":3}"#
+        )
+        .is_err());
+        assert!(
+            serde_json::from_str::<Request>(r#"{"op":"ClientPairing","approve":true}"#).is_err()
+        );
+    }
+    // The child is the unmodified native client. Only the parent unit test
+    // substitutes an in-memory decision at the private UI thread boundary.
+    #[test]
+    fn native_pairing() {
+        const CHILD: &str = "runtime::protocol::tests::native_pairing";
+        if std::env::args().any(|s| s == "client-only-fixture") {
+            let mut stdin = io::stdin().lock();
+            let root = Root::resolve(Path::new(&line(&mut stdin, 32768).unwrap())).unwrap();
+            let app = PathBuf::from(line(&mut stdin, 32768).unwrap());
+            let action = line(&mut stdin, 32).unwrap();
+            let reply = client(&root, Some(&app), &action)
+                .unwrap_or_else(|code| json!({"type":"error","code":code}));
+            println!("NATIVE={reply}");
+            return;
+        }
+        let tmp = super::super::tests::Temp::new();
+        let app = super::super::tests::Temp::new();
+        let root = tmp.root();
+        let _lock = root.lock().unwrap();
+        let ledger = root::init(&root, None).unwrap();
+        let config = || Config::open(Some(&app.0)).unwrap();
+        let launch = || {
+            Host::with_ui(
+                &root,
+                &ledger,
+                config(),
+                "standalone",
+                Default::default(),
+                lite::Lite::spawn(|q| q.text.contains("本机客户端") && q.text.contains("公钥标识"))
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        let run = |action: &str| {
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    CHILD,
+                    "client-only-fixture",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            writeln!(
+                child.stdin.take().unwrap(),
+                "{}\n{}\n{action}",
+                tmp.0.display(),
+                app.0.display()
+            )
+            .unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success());
+            let body = String::from_utf8(out.stdout).unwrap();
+            let result = body
+                .split_once("NATIVE=")
+                .unwrap()
+                .1
+                .lines()
+                .next()
+                .unwrap();
+            serde_json::from_str::<Value>(result).unwrap()
+        };
+        let mut first = launch();
+        let grant = run("pair");
+        assert_eq!(grant["type"], "paired", "{grant}");
+        assert_eq!(run("status")["registration_id"], grant["registration_id"]);
+        first.stop().unwrap();
+        drop(first);
+        let mut second = launch();
+        assert_eq!(run("status")["registration_id"], grant["registration_id"]);
+        second.stop().unwrap();
+        drop(second);
+        // Simulate an unclean writer exit without issuing a clean shutdown.
+        drop(
+            Registry::start(
+                config(),
+                &ledger.workspace,
+                &ledger.owner,
+                &random(16).unwrap(),
+            )
+            .unwrap(),
+        );
+        let mut third = launch();
+        assert_eq!(run("status")["code"], "pairing_required");
+        let restored = run("restore");
+        assert_eq!(restored["registration_id"], grant["registration_id"]);
+        assert_eq!(restored["auth_epoch"], 3);
+        assert_eq!(run("revoke")["type"], "revoked");
+        third.stop().unwrap();
+        drop(third);
+        let mut fourth = launch();
+        assert_eq!(run("status")["code"], "pairing_required");
+        assert_eq!(run("restore")["code"], "pairing_required");
+        let replacement = run("pair");
+        assert_eq!(replacement["type"], "paired");
+        assert_ne!(replacement["registration_id"], grant["registration_id"]);
+        fourth.stop().unwrap();
+        drop(fourth);
+        assert_eq!(fs::read_dir(app.0.join("clients")).unwrap().count(), 1);
+    }
+}

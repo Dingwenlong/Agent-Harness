@@ -2,7 +2,7 @@
 
 [版本入口](README.md) · [架构](architecture-v0.2.1.md) · [Runtime 契约](runtime-contract.md) · [技术评审](r1-tech-review.md) · [逐项验收](acceptance.md) · [回归矩阵](../regression/v0.2.1.md)
 
-**R1.0 已完成基线核对，待快速复核签核。R1.1 业务编码未启动。** R1.0–R1.5 表示实施顺序，R1-01–04 表示已有验收场景。下表沿用原 14 项编号。本次独立复核另加「复核」前缀，不覆盖同号原项，不新增回归编号。用[产品纲要](../PRODUCT.md)判断是否值得做，用[领域模型](../DOMAIN.md)核对同一份工作，用[使用体验](../EXPERIENCE.md)检查用户能否继续，用[架构](../ARCHITECTURE.md)限制执行权，用[能力与证据](../CAPABILITY-MATRIX.md)决定能否宣告交付。
+**R1.0 已通过独立复核签核（`bf1226a`）。R1.1 已启动，范围限独立启动与唯一写入。** R1.0–R1.5 表示实施顺序，R1-01–04 表示已有验收场景。下表沿用原 14 项编号。本次独立复核另加「复核」前缀，不覆盖同号原项，不新增回归编号。用[产品纲要](../PRODUCT.md)判断是否值得做，用[领域模型](../DOMAIN.md)核对同一份工作，用[使用体验](../EXPERIENCE.md)检查用户能否继续，用[架构](../ARCHITECTURE.md)限制执行权，用[能力与证据](../CAPABILITY-MATRIX.md)决定能否宣告交付。
 
 **贯穿样例。** 从[四行输入](../../README.md#在本机整理清单)开始，不配置账号、模型、目录或画布。独立端提交一次，在断线点恢复同一任务，得到按首次出现顺序保留的三项 Markdown 清单。用具备完整能力的桌面查看输入和证据，在两个独立样本中分别收下、拒收，再重启核对。每个样本始终一条已提交轮次、一个根、一次有效执行、一次本人决定，外发和模型调用均为零。中断样本单独核对未执行或未知状态，不能用正常样本代替。
 
@@ -49,7 +49,17 @@
 - [x] **命令、作用域和失败语义。** 固定[启动和协商](r1-tech-review.md#进程和目录)的 `runtime serve --init / --open` 与 `runtime connect`，均要求 `--profile-stdin`。`centaurus.runtime` 版本 1 分别协商 `checklist.local.v1` 与 `agent_dispatch_gate_v1`。仅探测不得初始化，无实例、忙、版本不交、未配对和缺能力分别按 `not_running / instance_busy / protocol_incompatible / pairing_required / capability_unavailable` 处理。按 [Application、Workspace、Project](runtime-contract.md#单次确认与并发决定) 核权，绝不自动换协议。以上是拟实施接口，p21 没有这些新命令。
 - [x] **原 14 项及故障走查。** 对照上表 3 项 P0、7 项 P1、4 项 P2 的契约、落地阶段及原验收编号。按[贯穿样例](../../README.md#在本机整理清单)走查首次提交、同键回执、同意图异键争用、失权、异常恢复、接管、拒收与停写回接。首次写入必须双查重，过期或失权不能靠旧挑战恢复。执行效果不明保留原账。确认器、单写入、连接上限及回退选择的依据见[技术评审](r1-tech-review.md)。
 - [x] **文档一致性。** `check.py`、`test_check.py`、`check-pages.mjs` 分别核对 519 项、通过 15 个测试、核对 33 组页面及两个目录。保持 [V0.2.1 原 27 项](../regression/v0.2.1.md)编号和运行状态。
-- [ ] **快速复核签核。** 重点复核下表与 p21 兼容边界。签核后才能启动 R1.1。
+- [x] **快速复核签核。** `bf1226a` 已通过独立复核，准予进入 R1.1。清单提交与任务执行不在本阶段开放。
+
+### R1.1 复核入口
+
+- **启动与关闭。** Windows x64 的 `agent-daemon runtime serve --init --profile-stdin` 初始化已存在的私有空目录，`--open` 只打开既有 CTSK 8。标准输入首行写 UTF-8 绝对路径，收到 `ready` 后保持管道打开。发送 `shutdown` 一行或关闭输入可正常退出。`runtime connect --profile-stdin` 仅探测，不配对、不建库。
+- **工作区配对。** `runtime client pair --profile-stdin` 申请原生确认。同一位置可换为 `status`、`restore` 或 `revoke`。只有当前二进制同摘要的本机端进入握手，登记有效期 24 小时。崩溃后原密钥、原登记、原期限经确认才恢复。撤销后重新配对发新号。新协议只开放登记状态和撤销，清单、执行与桌面接管均未开放。
+- **隔离复验。** `cargo test --locked -p agent-daemon --features runtime-isolation --test runtime` 在独立进程使用测试专用配置根。`cargo test --locked -p agent-daemon --bin agent-daemon runtime::` 覆盖权限、限额、原生滚动控件和配对。仅单测注入确认决定，进程集成测试不代批。连接上限 16、未配对上限 4，各留 1 个名额给撤销。新协议单次交互只接收一个请求，帧上限 4 KiB。
+- **本轮证据。** Windows x64 上 [12 项 Runtime 单测](../../core/agent-daemon/src/runtime/)（含协议与原生控件用例）及 [2 项无 Electron 进程测试](../../core/agent-daemon/tests/runtime.rs)通过。独立核对 Node bigint 绑定与 Rust 一致，目录和 Junction 别名取得同一代次，不同摘要构建被拒绝且后续正常探测成功。默认构建拒绝测试参数，未创建根锁或资料库。
+- **仍需本人复核。** 成包桌面新目录首启、实际鼠标和键盘确认、锁屏与会话切换，以及原 p21 成包回接分别取证。保留旧资料，既有无绑定目录不能据缺少任务库自动初始化。应用偏好库的退出标记与撤销按 R1.5 实施。此处不签核 R1.1，不变更 R1-01–04 整体验收状态。
+
+### 独立复核跟踪
 
 | 独立复核 | 收口决定 | 后续实测 |
 |---|---|---|

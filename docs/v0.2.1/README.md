@@ -4,7 +4,7 @@
 
 [架构与决策](architecture-v0.2.1.md) · [Runtime 契约](runtime-contract.md) · [内部 SDK](runtime-contract.md#typescript-sdk) · [语言契约](language-contract.md) · [验收清单](acceptance.md) · [界面设计](../ui/v0.2.1/README.md) · [体验离线原型](../ui/v0.2.1/index.html)
 
-**版本状态**　[R1.0 契约与兼容基线](r1-implementation.md#基线核对清单)已核对，待快速复核签核。R1.1 尚未启动。版本范围沿用[三版冻结基线](../regression/design-freeze.md)，独立运行、内部 SDK 和桌面三语均待实施。先完成 R1 与 R2，再开发 [V0.2.2 驾驶舱与 Bot](../v0.2.2/README.md)。[V0.2.3 多端接入](../v0.2.3/README.md)沿用前两版交付。
+**版本状态**　[R1.0 契约与兼容基线](r1-implementation.md#基线核对清单)已签核（`bf1226a`）。R1.1 独立启动与唯一写入待复核。版本范围沿用[三版冻结基线](../regression/design-freeze.md)，独立清单执行、内部 SDK 和桌面三语均待实施。先完成 R1 与 R2，再开发 [V0.2.2 驾驶舱与 Bot](../v0.2.2/README.md)。[V0.2.3 多端接入](../v0.2.3/README.md)沿用前两版交付。
 
 **会话历史增补。** [新对话示例](../ui/v0.2.1/index.html#chat/history)演示从空白对话直接询问上次的结论。R1 先提供本机找回、来源复核和存储评审。R2 在普通套餐对话中提供连续追问、从历史消息继续和可选的项目自动参考。无需 Bot 或画布。见[运行约束](runtime-contract.md#对话历史)与 [CTX-01–06](acceptance.md#会话历史)。
 

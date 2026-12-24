@@ -39,6 +39,9 @@ unsafe fn from_wide(p: *const u16) -> OsString {
 }
 
 pub(super) fn location() -> Outcome<PathBuf> {
+    Ok(local_data()?.join("Centaurus Personal Preview"))
+}
+pub(crate) fn local_data() -> Outcome<PathBuf> {
     // SAFETY: shell supplies a NUL-terminated buffer on success. Release once.
     unsafe {
         let mut path = null_mut();
@@ -50,7 +53,7 @@ pub(super) fn location() -> Outcome<PathBuf> {
         }
         let base = PathBuf::from(from_wide(path));
         CoTaskMemFree(path.cast());
-        Ok(base.join("Centaurus Personal Preview"))
+        Ok(base)
     }
 }
 
@@ -102,6 +105,12 @@ pub(crate) fn prepare_tasks(path: &Path) -> Outcome<()> {
     }
 }
 fn create_private(path: &Path) -> Outcome<()> {
+    create_dir(path, false)
+}
+pub(crate) fn create_new_private(path: &Path) -> Outcome<()> {
+    create_dir(path, true)
+}
+fn create_dir(path: &Path, exclusive: bool) -> Outcome<()> {
     // SAFETY: SID belongs to the current token, SDDL is compiled from it and
     // applied on creation. We never change ACLs on pre-existing directories.
     with_sid(|sid| unsafe {
@@ -129,7 +138,7 @@ fn create_private(path: &Path) -> Outcome<()> {
             bInheritHandle: 0,
         };
         if CreateDirectoryW(wide(path.as_os_str()).as_ptr(), &sa) == 0
-            && std::io::Error::last_os_error().kind() != ErrorKind::AlreadyExists
+            && (exclusive || std::io::Error::last_os_error().kind() != ErrorKind::AlreadyExists)
         {
             return Err(FAIL);
         }
@@ -184,7 +193,7 @@ fn acl(file: &File, dir: bool) -> Outcome<()> {
     })
 }
 
-fn info(file: &File) -> Outcome<BY_HANDLE_FILE_INFORMATION> {
+pub(crate) fn info(file: &File) -> Outcome<BY_HANDLE_FILE_INFORMATION> {
     // SAFETY: file is open, info is filled by Windows before use.
     unsafe {
         let mut info = zeroed();
@@ -267,7 +276,7 @@ fn checked(file: File) -> Outcome<File> {
 // The existing tasks ledger inherits the Windows profile DACL. In contrast
 // to the credential vault, SYSTEM and local administrators may also appear.
 // Never modify ACLs or adopt a file accessible by any other principal.
-pub(in crate::personal) fn project_file(path: &Path) -> Outcome<(File, String)> {
+pub(crate) fn project_file(path: &Path) -> Outcome<(File, String)> {
     let f = OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
@@ -278,6 +287,11 @@ pub(in crate::personal) fn project_file(path: &Path) -> Outcome<(File, String)> 
     if i.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 || i.nNumberOfLinks != 1 {
         return Err(FAIL);
     }
+    project_acl(&f)?;
+    let id = file_id(&f)?;
+    Ok((f, id))
+}
+pub(crate) fn project_acl(f: &File) -> Outcome<()> {
     // SAFETY: each ACE pointer is borrowed from the live security descriptor.
     with_sid(|sid| unsafe {
         let (mut owner, mut acl, mut desc) = (null_mut(), null_mut(), null_mut());
@@ -324,8 +338,7 @@ pub(in crate::personal) fn project_file(path: &Path) -> Outcome<(File, String)> 
             Err(FAIL)
         }
     })?;
-    let id = file_id(&f)?;
-    Ok((f, id))
+    Ok(())
 }
 
 pub(super) fn lock(path: &Path) -> Outcome<File> {
@@ -376,7 +389,7 @@ pub(super) fn remove(path: &Path) -> Outcome<()> {
     Ok(())
 }
 
-pub(super) fn publish(source: &Path, target: &Path, replace: bool) -> Outcome<()> {
+pub(crate) fn publish(source: &Path, target: &Path, replace: bool) -> Outcome<()> {
     let flags = MOVEFILE_WRITE_THROUGH
         | if replace {
             MOVEFILE_REPLACE_EXISTING
@@ -397,7 +410,7 @@ pub(super) fn publish(source: &Path, target: &Path, replace: bool) -> Outcome<()
     Ok(())
 }
 
-pub(super) fn dpapi(bytes: &[u8], purpose: &[u8], seal: bool) -> Outcome<Vec<u8>> {
+pub(crate) fn dpapi(bytes: &[u8], purpose: &[u8], seal: bool) -> Outcome<Vec<u8>> {
     let blob = |b: &[u8]| CRYPT_INTEGER_BLOB {
         cbData: b.len() as u32,
         pbData: b.as_ptr().cast_mut(),

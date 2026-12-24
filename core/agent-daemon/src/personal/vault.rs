@@ -1,7 +1,7 @@
 //! Private Windows personal profile. The only public inputs used in paths are
 //! opaque 128-bit slot IDs. Keep the lock alive for this profile's lifetime.
 mod core;
-mod secure;
+pub(crate) mod secure;
 pub(crate) use secure::prepare_tasks;
 pub(super) use secure::project_file;
 

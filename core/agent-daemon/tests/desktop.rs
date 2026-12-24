@@ -29,6 +29,38 @@ impl Profile {
         fs::create_dir(&path).unwrap();
         let profile = Self(path);
         fs::create_dir(profile.0.join("project-tasks")).unwrap();
+        // Windows launch now accepts only a fully bound profile. Construct
+        // the exact p21 fixture rather than authorizing creation via task IPC.
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle;
+            let dir = profile.0.join("project-tasks");
+            let path = dir.join("tasks.sqlite3");
+            agent_storage::local_tasks::store::Store::open_with(
+                &path,
+                OWNER,
+                true,
+                agent_kernel::local_tasks::executors(|_, _, _, _, _| {
+                    Err(agent_proto::Error::Denied)
+                }),
+            )
+            .unwrap()
+            .finish_initialization()
+            .unwrap();
+            let file = fs::File::open(path).unwrap();
+            let mut info = unsafe { std::mem::zeroed() };
+            assert_ne!(
+                unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) },
+                0
+            );
+            let ino = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+            let binding = agent_proto::sha256(
+                format!("{OWNER}:{}-{ino}", info.dwVolumeSerialNumber).as_bytes(),
+            );
+            fs::write(dir.join("owner"), OWNER).unwrap();
+            fs::write(dir.join("binding"), binding).unwrap();
+        }
         profile
     }
 
@@ -127,6 +159,14 @@ impl Desktop {
     }
 
     fn bind(&mut self, create: bool) -> Value {
+        #[cfg(windows)]
+        if create {
+            assert_eq!(
+                self.task(json!({"op":OPEN,"owner":OWNER,"create":true}))["error"],
+                "ERR_SCOPE_INVALID"
+            );
+        }
+        let create = create && !cfg!(windows);
         let mut capabilities = vec![
             "agent_console_read_v1",
             "conversation_read_v1",

@@ -22,6 +22,9 @@ struct Frame {
     lane: String,
     id: String,
     payload: Box<RawValue>,
+    #[cfg(windows)]
+    #[serde(skip)]
+    _charge: Option<crate::runtime::limits::Ticket>,
 }
 fn parse(line: &[u8]) -> Result<Frame> {
     let f: Frame = serde_json::from_slice(line).map_err(|_| CLOSED)?;
@@ -46,7 +49,7 @@ fn parse(line: &[u8]) -> Result<Frame> {
 }
 mod events;
 #[cfg(windows)]
-mod handoff;
+pub(crate) mod handoff;
 
 // Old leases retain only their original, revocable sink. Even a late error
 // from a detached run cannot be addressed to a newly connected document.
@@ -75,6 +78,8 @@ impl Output {
 #[derive(Clone)]
 pub(crate) struct Tasks {
     pub path: PathBuf,
+    #[cfg(windows)]
+    limits: crate::runtime::limits::Limits,
     inner: Arc<Mutex<local_tasks::Service>>,
     pub control: Control,
     approval: Arc<Mutex<Option<Value>>>,
@@ -83,6 +88,8 @@ impl Tasks {
     fn new(root: &Path) -> Self {
         let path = root.join("project-tasks/tasks.sqlite3");
         Self {
+            #[cfg(windows)]
+            limits: Default::default(),
             inner: Arc::new(Mutex::new(local_tasks::Service::new(path.clone()))),
             path,
             control: Control::default(),
@@ -184,6 +191,11 @@ impl Tasks {
     }
 }
 
+#[cfg(windows)]
+fn exclusive(root: &Path) -> Result<std::fs::File> {
+    crate::runtime::Root::resolve(root)?.lock()
+}
+#[cfg(not(windows))]
 fn exclusive(root: &Path) -> Result<std::fs::File> {
     if !root.is_absolute()
         || !root
@@ -224,8 +236,21 @@ fn exclusive(root: &Path) -> Result<std::fs::File> {
 }
 
 pub(crate) fn serve(root: &Path) -> Result<()> {
+    #[cfg(not(windows))]
     let _writer = exclusive(root)?;
+    #[cfg(windows)]
+    let physical = crate::runtime::Root::resolve(root)?;
+    #[cfg(windows)]
+    let _writer = physical.lock()?;
+    #[cfg(windows)]
+    let root = physical.path.as_path();
     let tasks = Tasks::new(root);
+    #[cfg(windows)]
+    tasks
+        .inner
+        .lock()
+        .map_err(|_| CLOSED)?
+        .attach(crate::runtime::Ledger::open(&physical)?);
     #[cfg(windows)]
     let mut private =
         crate::personal::Leases::new(tasks.clone(), crate::personal::channel::open().ok());
@@ -243,18 +268,35 @@ pub(crate) fn serve(root: &Path) -> Result<()> {
 }
 
 #[cfg(windows)]
-pub(crate) fn resident(root: &Path) -> Result<()> {
+pub(crate) fn resident(entry: &Path, first: bool) -> Result<()> {
     // Query both stdio pipe peers before the first blocking read.
-    let peer = crate::personal::channel::open().ok();
-    let _writer = match exclusive(root) {
+    let peer = crate::personal::channel::open().map_err(|_| CLOSED)?;
+    let physical = crate::runtime::Root::resolve(entry)?;
+    let root = physical.path.as_path();
+    let _writer = match physical.lock() {
         Ok(lock) => lock,
-        Err(_) => match handoff::bootstrap(root, peer.ok_or(CLOSED)?)? {
+        Err(e) if e == crate::runtime::BUSY && !first => match handoff::bootstrap(root, peer)? {
             Some(lock) => lock,
             None => return Ok(()),
         },
+        Err(e) => return Err(e),
+    };
+    let ledger = if first {
+        let proof = crate::runtime::line(&mut io::stdin().lock(), 96)?;
+        crate::runtime::root::init(&physical, Some(&proof))?
+    } else {
+        crate::runtime::Ledger::open(&physical)?
     };
     let tasks = Tasks::new(root);
-    let mut private = crate::personal::Leases::new(tasks.clone(), peer);
+    let mut host = crate::runtime::Host::start(
+        &physical,
+        &ledger,
+        crate::runtime::Config::open(None)?,
+        "desktop",
+        tasks.limits.clone(),
+    )?;
+    tasks.inner.lock().map_err(|_| CLOSED)?.attach(ledger);
+    let mut private = crate::personal::Leases::new(tasks.clone(), Some(peer));
     writeln!(io::stdout(), "{{\"resident\":true}}").map_err(|_| CLOSED)?;
     let mut result = connection(
         root,
@@ -264,21 +306,20 @@ pub(crate) fn resident(root: &Path) -> Result<()> {
         false,
         &mut private,
     );
-    if let Some(pinned) = peer {
-        while tasks.background().is_some() {
-            match handoff::accept(root, pinned, || tasks.background().is_some()) {
-                Ok(Some((io, client))) => {
-                    private.attach(client);
-                    let out = Output::new(io.try_clone().map_err(|_| CLOSED)?);
-                    result = connection(root, &tasks, io, out, true, &mut private);
-                }
-                Ok(None) => break,
-                // A rejected connection must not cancel a valid run.
-                Err(_) => thread::sleep(std::time::Duration::from_millis(80)),
+    while tasks.background().is_some() {
+        match handoff::accept(root, peer, || tasks.background().is_some()) {
+            Ok(Some((io, client))) => {
+                private.attach(client);
+                let out = Output::new(io.try_clone().map_err(|_| CLOSED)?);
+                result = connection(root, &tasks, io, out, true, &mut private);
             }
+            Ok(None) => break,
+            // A rejected connection must not cancel a valid run.
+            Err(_) => thread::sleep(std::time::Duration::from_millis(80)),
         }
     }
     tasks.control.disconnect();
+    host.stop()?;
     result
 }
 
@@ -412,6 +453,26 @@ fn connection(
         let Ok(f) = parse(&raw) else {
             break Err(CLOSED);
         };
+        #[cfg(windows)]
+        let f = {
+            let mut charged = f;
+            let Ok(ticket) = tasks.limits.queued(raw.len() + 512) else {
+                if output
+                    .reply(
+                        &charged.lane,
+                        &charged.id,
+                        json!({"error":"ERR_SERVICE_BUSY"}),
+                    )
+                    .is_err()
+                {
+                    break Err(CLOSED);
+                }
+                continue;
+            };
+            charged._charge = Some(ticket);
+            charged
+        };
+        drop(raw);
         if f.lane == "personal" {
             #[cfg(windows)]
             if !authorized.load(std::sync::atomic::Ordering::Acquire)

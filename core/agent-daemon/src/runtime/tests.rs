@@ -1,0 +1,299 @@
+use super::*;
+use crate::personal::vault::secure;
+use rusqlite::Connection;
+use std::{
+    fs,
+    os::windows::fs::OpenOptionsExt,
+    sync::{atomic::AtomicBool, Arc},
+    time::{Duration, Instant},
+};
+pub(super) struct Temp(pub(super) PathBuf);
+impl Temp {
+    pub(super) fn new() -> Self {
+        let p = std::env::temp_dir().join(format!("r11-{}", random(16).unwrap()));
+        secure::create_new_private(&p).unwrap();
+        Self(p)
+    }
+    pub(super) fn root(&self) -> Root {
+        Root::resolve(&self.0).unwrap()
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        assert_eq!(self.0.parent(), Some(std::env::temp_dir().as_path()));
+        fs::remove_dir_all(&self.0).unwrap()
+    }
+}
+#[test]
+fn root_identity_and_binding() {
+    use windows_sys::Win32::Storage::FileSystem::*;
+    let tmp = Temp::new();
+    let child = tmp.0.join("独立 资料");
+    secure::create_new_private(&child).unwrap();
+    let r = Root::resolve(&child).unwrap();
+    let _guard = r.lock().unwrap();
+    let access = |p: &Path| {
+        fs::OpenOptions::new()
+            .access_mode(DELETE)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(p)
+    };
+    assert!(access(&tmp.0).is_ok());
+    assert!(access(&child).is_err());
+    assert_eq!(Root::resolve(&child.join(".")).unwrap().id, r.id);
+    assert_eq!(r.lock().unwrap_err(), BUSY);
+    let db = root::init(&r, None).unwrap();
+    let dir = child.join("project-tasks");
+    let info = secure::info(&File::open(dir.join("tasks.sqlite3")).unwrap()).unwrap();
+    let ino = u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow);
+    assert_eq!(
+        fs::read_to_string(dir.join("binding")).unwrap(),
+        agent_proto::sha256(format!("{}:{}-{ino}", db.owner, info.dwVolumeSerialNumber).as_bytes())
+    );
+    assert!(access(&dir).is_err());
+    drop(db);
+    fs::write(dir.join("binding"), "0".repeat(64)).unwrap();
+    assert_eq!(Ledger::open(&r).err(), Some("binding_mismatch"));
+    assert_eq!(
+        fs::read_to_string(dir.join("binding")).unwrap(),
+        "0".repeat(64)
+    );
+}
+#[test]
+fn first_profile_whitelist() {
+    let tmp = Temp::new();
+    let r = tmp.root();
+    let _guard = r.lock().unwrap();
+    fs::write(tmp.0.join("Local State"), "{}").unwrap();
+    secure::create_new_private(&tmp.0.join("Cache")).unwrap();
+    let before = root::first_layout(&r, true).unwrap();
+    assert_eq!(before.len(), 2);
+    assert!(root::first_layout(&r, false).is_err());
+    assert_eq!(root::init(&r, Some("incorrect")).err(), Some(DENIED));
+    fs::write(tmp.0.join("studio.sqlite3"), "old").unwrap();
+    assert!(root::first_layout(&r, true).is_err());
+    assert!(!tmp.0.join("project-tasks").exists());
+}
+#[test]
+fn init_publish() {
+    let tmp = Temp::new();
+    let r = tmp.root();
+    let _guard = r.lock().unwrap();
+    assert_eq!(Ledger::open(&r).err(), Some(RECOVER));
+    fs::create_dir(tmp.0.join(".init-staging")).unwrap();
+    assert_eq!(root::init(&r, None).err(), Some(RECOVER));
+    assert!(!tmp.0.join("project-tasks").exists());
+    fs::remove_dir(tmp.0.join(".init-staging")).unwrap();
+    let ledger = root::init(&r, None).unwrap();
+    let expected = ledger.workspace.clone();
+    drop(ledger);
+    assert!(!tmp.0.join(".init-staging").exists());
+    assert_eq!(Ledger::open(&r).unwrap().workspace, expected);
+    assert_eq!(root::init(&r, None).err(), Some("already_initialized"));
+    let dir = tmp.0.join("project-tasks");
+    fs::hard_link(dir.join("tasks.sqlite3"), tmp.0.join("other")).unwrap();
+    assert!(Ledger::open(&r).is_err());
+}
+#[test]
+fn strict_open_v8() {
+    let tmp = Temp::new();
+    let r = tmp.root();
+    let _lock = r.lock().unwrap();
+    drop(root::init(&r, None).unwrap());
+    let p = tmp.0.join("project-tasks/tasks.sqlite3");
+    let db = Connection::open(&p).unwrap();
+    db.execute_batch("PRAGMA user_version=7").unwrap();
+    assert_eq!(Ledger::open(&r).err(), Some("schema_incompatible"));
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        7
+    );
+    db.execute_batch("PRAGMA user_version=8; CREATE TABLE unexpected(x INTEGER)")
+        .unwrap();
+    assert!(Ledger::open(&r).is_err());
+    assert!(db.prepare("SELECT * FROM unexpected").is_ok());
+}
+#[test]
+fn workspace_shutdown_recovery_and_revocation() {
+    use registry::*;
+    let tmp = Temp::new();
+    let id = "e".repeat(64);
+    let start = || {
+        Registry::start(
+            Config::open(Some(&tmp.0)).unwrap(),
+            &id,
+            &"b".repeat(32),
+            &random(16).unwrap(),
+        )
+        .unwrap()
+    };
+    let mut db = start();
+    let key = "native";
+    let first = db.pair(key, None, now().unwrap() + TTL).unwrap();
+    db.finish().unwrap();
+    drop(db);
+    let db = start();
+    assert_eq!(db.active(key).unwrap(), first);
+    drop(db); // Unclean writer exit, no shutdown marker.
+    let mut db = start();
+    let frozen = db.lookup(key).unwrap().unwrap();
+    assert_eq!(frozen.state, "frozen");
+    assert!(db.active(key).is_err());
+    assert!(db.pair(key, None, frozen.until).is_err());
+    assert!(db.pair(key, Some(&first), first.until).is_err());
+    db.finish().unwrap();
+    drop(db);
+    let mut db = start();
+    assert_eq!(db.lookup(key).unwrap().unwrap(), frozen);
+    let restored = db.pair(key, Some(&frozen), frozen.until).unwrap();
+    assert_eq!(restored.id, first.id);
+    assert_eq!(restored.epoch, first.epoch + 2);
+    assert!(db.revoke(key, &first).is_err());
+    db.revoke(key, &restored).unwrap();
+    drop(db);
+    let mut db = start();
+    assert_eq!(db.lookup(key).unwrap().unwrap().state, "revoked");
+    assert!(db.pair(key, Some(&frozen), first.until).is_err());
+    assert!(db.pair(key, None, first.until).is_err());
+    let replacement = db.pair("new", None, now().unwrap() + TTL).unwrap();
+    assert_ne!(replacement.id, first.id);
+    db.finish().unwrap();
+}
+#[test]
+fn lost_registry_is_not_recreated() {
+    use registry::*;
+    let tmp = Temp::new();
+    let id = "1".repeat(64);
+    let start = || {
+        Registry::start(
+            Config::open(Some(&tmp.0)).unwrap(),
+            &id,
+            &"c".repeat(32),
+            &random(16).unwrap(),
+        )
+    };
+    let mut db = start().unwrap();
+    db.finish().unwrap();
+    drop(db);
+    let dir = tmp.0.join("runtime").join(&id);
+    fs::rename(&dir, tmp.0.join("detached")).unwrap();
+    assert!(start().is_err());
+    assert!(!dir.join("registrations-v1.sqlite3").exists());
+}
+#[test]
+fn revoke_failure_fences_access_before_commit() {
+    use registry::*;
+    let tmp = Temp::new();
+    let id = "a".repeat(64);
+    let start = || {
+        Registry::start(
+            Config::open(Some(&tmp.0)).unwrap(),
+            &id,
+            &"c".repeat(32),
+            &random(16).unwrap(),
+        )
+        .unwrap()
+    };
+    let mut db = start();
+    let grant = db.pair("key", None, now().unwrap() + TTL).unwrap();
+    let other = Connection::open(
+        tmp.0
+            .join("runtime")
+            .join(&id)
+            .join("registrations-v1.sqlite3"),
+    )
+    .unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(db.revoke("key", &grant).is_err());
+    assert!(db.active("key").is_err());
+    assert!(db.finish().is_err());
+    other.execute_batch("ROLLBACK").unwrap();
+    drop(other);
+    drop(db);
+    let mut db = start();
+    assert_eq!(db.lookup("key").unwrap().unwrap().state, "frozen");
+    db.finish().unwrap();
+}
+#[test]
+fn instance_limits() {
+    let l = limits::Limits::default();
+    let mut tickets = (0..3)
+        .map(|_| l.admit(limits::SESSION, false, true).unwrap())
+        .collect::<Vec<_>>();
+    assert!(l.admit(1, false, true).is_err());
+    let control = l.admit(limits::SESSION, true, true).unwrap();
+    assert!(l.admit(1, true, true).is_err());
+    drop(control);
+    for t in &mut tickets {
+        t.authenticated()
+    }
+    for _ in 3..15 {
+        let mut t = l.admit(limits::SESSION, false, true).unwrap();
+        t.authenticated();
+        tickets.push(t)
+    }
+    assert!(l.admit(1, false, true).is_err());
+    let control = l.admit(limits::SESSION, true, true).unwrap();
+    assert!(l.admit(1, true, true).is_err());
+    drop((control, tickets));
+    let chunk = 4 * 1024 * 1024;
+    let queued = l.queued(12 * 1024 * 1024).unwrap();
+    assert!(l.queued(17 * 1024 * 1024).is_err());
+    drop(queued);
+    let pool = (0..7)
+        .map(|_| l.admit(chunk, false, false).unwrap())
+        .collect::<Vec<_>>();
+    assert!(l.admit(1, false, false).is_err());
+    let reserved = l.admit(chunk, true, false).unwrap();
+    assert!(l.admit(1, true, false).is_err());
+    drop((reserved, pool));
+    assert!(l.admit(chunk, false, false).is_ok())
+}
+#[test]
+fn lite_queue() {
+    use std::sync::{atomic::Ordering, Mutex};
+    static START: AtomicBool = AtomicBool::new(false);
+    static GO: AtomicBool = AtomicBool::new(false);
+    static ORDER: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    fn fake(q: &lite::Question) -> bool {
+        ORDER.lock().unwrap().push(q.text.clone());
+        if q.text == "first" {
+            START.store(true, Ordering::Release);
+            while !GO.load(Ordering::Acquire) {
+                std::thread::yield_now()
+            }
+        }
+        if q.text == "panic" {
+            panic!("test callback")
+        }
+        true
+    }
+    let ui = lite::Lite::spawn(fake).unwrap();
+    let q = |s: &str| lite::Question {
+        text: s.into(),
+        live: Arc::new(AtomicBool::new(true)),
+        until: Instant::now() + Duration::from_secs(3),
+    };
+    let first = ui.submit(q("first")).unwrap();
+    while !START.load(Ordering::Acquire) {
+        std::thread::yield_now()
+    }
+    let cancelled = q("cancelled");
+    cancelled.live.store(false, Ordering::Release);
+    let skip = ui.submit(cancelled).unwrap();
+    let fails = ui.submit(q("panic")).unwrap();
+    let rest = (0..6)
+        .map(|i| ui.submit(q(&i.to_string())).unwrap())
+        .collect::<Vec<_>>();
+    let full = ui.submit(q("overflow")).is_err();
+    GO.store(true, Ordering::Release);
+    assert!(full && first.recv().unwrap());
+    assert!(!skip.recv().unwrap() && !fails.recv().unwrap());
+    for r in rest {
+        assert!(!r.recv().unwrap())
+    }
+    assert!(ui.submit(q("disabled")).is_err());
+    assert_eq!(*ORDER.lock().unwrap(), ["first", "panic"]);
+}

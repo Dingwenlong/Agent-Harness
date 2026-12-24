@@ -375,10 +375,21 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
 pub(crate) struct Service {
     path: PathBuf,
     db: Option<Store>,
+    #[cfg(windows)]
+    linked: Option<crate::runtime::Ledger>,
 }
 impl Service {
     pub(crate) fn new(path: PathBuf) -> Self {
-        Self { path, db: None }
+        Self {
+            path,
+            db: None,
+            #[cfg(windows)]
+            linked: None,
+        }
+    }
+    #[cfg(windows)]
+    pub fn attach(&mut self, ledger: crate::runtime::Ledger) {
+        self.linked = Some(ledger)
     }
     pub(crate) fn store(&self) -> Result<&Store> {
         self.db.as_ref().ok_or("ERR_SCOPE_INVALID")
@@ -391,6 +402,26 @@ impl Service {
             return Err(INVALID);
         }
         let command = serde_json::from_slice(input).map_err(|_| INVALID)?;
+        #[cfg(windows)]
+        if let Some(ledger) = self.linked.as_mut() {
+            ledger.pins.verify().map_err(|_| "ERR_SCOPE_INVALID")?;
+            match &command {
+                Request::Prepare {} => return Ok(json!({"ready":true})),
+                Request::Open { owner, create } => {
+                    if self.db.is_some() {
+                        return Err(INVALID);
+                    }
+                    if *create || *owner != ledger.owner {
+                        return Err("ERR_SCOPE_INVALID");
+                    }
+                    let store = ledger.store.as_mut().ok_or(INVALID)?;
+                    store.resume_verified_desktop()?;
+                    self.db = ledger.store.take();
+                    return Ok(capabilities());
+                }
+                _ => {}
+            }
+        }
         let result = request(&mut self.db, &self.path, command);
         if result.is_ok() {
             store::events::notify();
@@ -400,7 +431,13 @@ impl Service {
 }
 
 pub(super) fn serve(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    let (root, _guard, ledger) = crate::runtime::managed(path, false).map_err(io::Error::other)?;
+    #[cfg(windows)]
+    let path = root.path.join("project-tasks/tasks.sqlite3");
     let mut service = Service::new(path.to_owned());
+    #[cfg(windows)]
+    service.attach(ledger);
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     loop {
