@@ -8,6 +8,7 @@ import type {Preview} from "./botStatus"
 import {WorkspaceSearch,type ProjectNavigation,type ProjectHit,type SearchHit} from "./workspaceEntries"
 import {labels,Mark,Sheet,Rail,Line,taskRows,type Page,type Row} from "./centaurus"
 import {Composer,GoalBubble,fresh,inferGoal,type CustomSelection,type RequestDraft} from "./conversation"
+import {ChatHint,ChatProgress,ChatReceipt,useHomeChat} from "./homeChat"
 import {clean} from "./board"
 import {visibleKnowledge} from "../library"
 import {ProjectOutcomes,TaskOutcomes,type LibraryTarget} from "./ProjectOutcomes"
@@ -585,9 +586,7 @@ export function ProjectDesk({studio}:Props){
       return {note:"打开 "+customChoice.id+"（"+customChoice.model+"）后请输入要发送的文字。当前草稿与本机文件不会自动上传，发前逐字确认。",customRemote:customChoice.id}
     }
     if(d.model==="chatgpt"){
-      if(names.length)return {note:"所选资料仅供本机使用。请取消选择 ChatGPT，或移除附件后在 ChatGPT 任务页核对文字。"}
-      if(boardId!=null)return {note:"请先移除画布，再在当前会话中打开 ChatGPT。画布资料留在本机。"}
-      return {note:"在主窗口打开 ChatGPT，输入文字即可发送。首次发送会一并授权当前项目和会话。此处的草稿、历史和文件不会带入。",remote:true}
+      return {note:"请在下方输入框核对本次文字后发送。",remote:true}
     }
     if(!text)return {note:"请先输入目标。"}
     if([...(d.sent??"")].length>500)return {note:"目标超过 500 字，请点消息下方的笔缩短后再提交。"}
@@ -599,7 +598,7 @@ export function ProjectDesk({studio}:Props){
     const repair=intent==="code"
     const specific=intent==="report"&&/查重|重复分组|资料检查|检查重复|摘要技能|逐份摘要/.test(text)
     const writing=!specific&&!repair&&intent==="write"
-    if((repair||writing)&&!/^(制作|排版|生成)?海报/.test(text))return {note:"可选择 ChatGPT 协作任务，逐次核对发送内容。本机资料不会带入。"}
+    if((repair||writing)&&!/^(制作|排版|生成)?海报/.test(text))return {note:"如需云端生成，请在输入框选择 ChatGPT 套餐模型后发送。本机资料不会带入。"}
     const action:LocalAction=repair?"review":writing?names.length?"report":"checklist":intent==="brief"?"report":intent
     const executor:Executor=/^(制作|排版|生成)?海报/.test(text)?"poster":repair?"repair":writing?"write":
       action==="report"&&/查重|重复分组|资料检查|检查重复/.test(text)?"inspect":
@@ -732,8 +731,8 @@ export function ProjectDesk({studio}:Props){
   })
   const revisePlan=async(text:string)=>{
     await switchTo(id)
-    const next:RequestDraft={...fresh(),model:"chatgpt",sent:text}
-    await sessions.record(id,next,route(next).note,false)
+    sessions.change(id,{...fresh(),model:"chatgpt",goal:text})
+    await sessions.flush()
   }
   const reviseProject=(text:string,separate=false)=>run(async()=>{
     if(!detail)return
@@ -826,6 +825,41 @@ export function ProjectDesk({studio}:Props){
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
   const pageTitle=settings?labels.settings:page==="home"&&draft.sent?"任务对话":page==="plan"?"已保存的计划":labels[page]
   const action=route(draft,canvas)
+  const usingPlan=draft.model==="chatgpt"&&!customChoice&&!/^\/learn(?:\s|$)/i.test(draft.goal.trim())
+  const chatBlock=canvas!=null||draft.ids.length||draft.sources.length||selection.refs.length?
+    "画布、附件和引用仅供本机使用。请移除它们，或在模型菜单选择「仅用本机处理」。":
+    !models.plan?.selected?"请在模型菜单选择已授权的 ChatGPT 套餐模型。":undefined
+  const chat=useHomeChat(id,thread.id,models.plan,usingPlan&&!chatBlock&&!!thread.generation&&thread.space===id&&
+    page==="home"&&!entry&&!settings&&!modal&&!draft.invalidated,draft.goal.trim())
+  const pendingChat=chat.pending
+  const ticket=usingPlan?(chatBlock||chat.invalid?"":chat.ready?.delivery?.ticket??""):undefined
+  const receipt=last&&chat.receipt?.key===draftKey+":"+last.position+":"+last.version?chat.receipt:undefined
+  useEffect(()=>{
+    const el=scroll.current
+    if(el&&pendingChat&&(!pendingChat.partial||el.scrollHeight-el.clientHeight-el.scrollTop<200))el.scrollTop=el.scrollHeight
+  },[pendingChat?.body,pendingChat?.partial])
+  function submit(body:string){
+    if(!usingPlan)return send(body)
+    if(!ticket||lock.current||body!==draft.goal.trim())return
+    const submit=desktop.claimChat(ticket,body,chat.fields)
+    if(!submit){fail("请在当前输入框按回车或点击发送。");return}
+    return run(async()=>{
+      const current=sessions.latest()
+      if(current.id!==thread.id||current.space!==id||current.draft!==draft||!current.generation)
+        throw Error("会话已变化，请重新核对。")
+      await chat.execute(ticket,body,submit,async response=>{
+        if(sessions.latest()!==current)throw Error("会话已变化，请在模型任务记录核对原回复。")
+        await sessions.record(id,{...draft,sent:body,goal:"",ticket:undefined},response,false)
+        const turn=sessions.latest().turns.at(-1)!
+        return draftKey+":"+turn.position+":"+turn.version
+      })
+    })
+  }
+  const decide=(action:"save"|"review",accept=false)=>run(async()=>{
+    const result=await chat.decide(action,accept)
+    if(result?.projectPlan)await resume(result.projectPlan)
+    if(result?.asset!==undefined){await loadBoard();openLibrary({tab:"files",asset:result.asset,saved:true})}
+  })
   const guidance=canvas==null&&action.intent?"目标已保存，继续执行前会再次确认。":action.note
   const composer=draft.invalidated?<div className="ct-ref-warning" role="alert">
     <b>草稿中的成果引用已失效</b>
@@ -833,7 +867,7 @@ export function ProjectDesk({studio}:Props){
     <button className="outline" disabled={busy} onClick={()=>change({...draft,invalidated:false,ticket:undefined})}>确认移除失效引用</button>
   </div>:<>
     <DiscoveryBanner key={"disc:"+draftKey} space={id} session={thread.id} preview={preview}/>
-    <Composer key={draftKey} draft={draft} change={change} send={send}
+    <Composer key={draftKey} draft={draft} change={change} send={submit} chatTicket={ticket}
       project={project} projects={spaces} switchProject={space=>void run(()=>switchTo(space))}
       board={board} boards={projectBoards}
       choose={chooseCanvas} initialize={()=>void run(async()=>{
@@ -855,11 +889,12 @@ export function ProjectDesk({studio}:Props){
       busy={busy} add={add} files={files} models={models} customChoice={customChoice}
       selectCustom={setCustomChoice} manageModels={()=>configure("models")} refreshModels={refreshModels} choosePlan={choosePlan}
       trailing={project&&<>
-        {draft.model==="chatgpt"&&!customChoice&&canvas==null&&!files.length&&!draft.sent&&
-          <button className="meta-pill" onClick={()=>openPersonal("work")} title="在主窗口撰写新消息，保留本机草稿">写给 ChatGPT</button>}
         <LearningEntry key={draftKey} space={id} session={thread.id} bound={learningBound} preview={preview}
           ensureSession={ensureLearningSession} openManager={tab=>void run(()=>openLearningPage(tab))}/>
       </>}/>
+    {usingPlan&&<ChatHint body={draft.goal.trim()} ready={chat.ready} problem={chatBlock} options={chat.options}
+      rules={()=>setRulesProjectId(id)} retry={chat.refresh}/>}
+    {usingPlan&&!models.plan?.selected&&<button className="ct-minor" onClick={()=>configure("personal")}>连接或配置模型</button>}
   </>
   function openHit(hit:SearchHit){
     close()
@@ -1004,8 +1039,8 @@ export function ProjectDesk({studio}:Props){
           projects={data?.spaces} currentSpace={id} transition={api.transition}
           busy={busy}/>:
           !project?<div className="start"><Mark/>{!problem?"正在打开本机项目…":<button onClick={()=>location.reload()}>重新载入</button>}</div>:
-          <div className="workspace" inert={busy&&page!=="plan"||modal}>
-            {page==="home"&&(!draft.sent?<section className="ct-start">
+          <div className="workspace" inert={busy&&!pendingChat&&page!=="plan"||modal}>
+            {page==="home"&&(!draft.sent&&!pendingChat?<section className="ct-start">
               <div className="ct-home single-home">
                 <div className="ct-hero"><h1>今天想完成什么？</h1></div>
                 {composer}
@@ -1013,7 +1048,7 @@ export function ProjectDesk({studio}:Props){
             </section>:<section className="turn-page" data-session={thread.id}>
               <header className="turn-header">
                 <span className="turn-header-project" title={"归属项目 · "+project.name}><Folder size={13}/><span className="ct-cut">{project.name}</span></span>
-                <span className="turn-header-title ct-cut">{(thread.turns[0]?.goal??draft.sent??"").replace(/\s+/g," ")}</span>
+                <span className="turn-header-title ct-cut">{(thread.turns[0]?.goal??draft.sent??pendingChat?.body??"").replace(/\s+/g," ")}</span>
                 <span className="grow"/>
                 {thread.turns.length>1&&<span className="turn-header-count">{thread.turns.length} 轮对话</span>}
                 {selection.toolbar}
@@ -1021,25 +1056,23 @@ export function ProjectDesk({studio}:Props){
               <div className="turn-scroll" ref={scroll}>
                 <History session={thread.id} turns={thread.turns} tasks={tasks.filter(t=>t.space===id)} more={!!thread.before} older={()=>void run(sessions.older)}
                   detail={key=>void run(async()=>delivered(await api.detail({space:id,id:key})))}/>
-                <div data-position={last?.position} className="chat-current-turn">
+                {draft.sent&&<div data-position={last?.position} className="chat-current-turn" inert={!!pendingChat}>
                   {lastTask?<TaskGoal key={draftKey+lastTask.id} task={lastTask}
                     disabled={!!last?.linked||busy||draft.invalidated||dispatchPaused(lastTask,lastStage)}
                     changed={taskChanged} fallback={(text,separate)=>send(text,true,separate)}/>:
-                    <GoalBubble key={draftKey} text={draft.sent} busy={busy} apply={last?.task||last?.restricted||draft.invalidated?undefined:text=>send(text,true)}/>}
+                    <GoalBubble key={draftKey} text={draft.sent} busy={busy} apply={last?.task||last?.restricted||draft.invalidated?undefined:
+                      action.remote||receipt?text=>change({...draft,goal:text}):text=>send(text,true)}/>}
                   <div className="chat-reply">
                     <div className="row ct-sender"><Mark/><b>Centaurus</b></div>
                     <div className="chat-reply-body">
                       {last?.task?<TaskResultCard hasProgress={!!lastTask&&!last.restricted} task={lastTask} onOpen={()=>void run(async()=>delivered(await api.detail({space:id,id:last.task!})))}/>:
                         <p className="chat-reply-note">{last?.response}</p>}
-                      {last&&!last.task&&!last.restricted&&!busy&&guidance!==last.response&&
+                      {receipt&&<ChatReceipt entry={receipt} act={decide}/>}
+                      {last&&!last.task&&!last.restricted&&!busy&&!action.remote&&!receipt&&guidance!==last.response&&
                         <small className="chat-reply-guidance">{guidance}</small>}
                       <div className="row">
                         {!last?.task&&!last?.restricted&&!draft.invalidated&&action.customRemote&&
                           <button className="outline" onClick={()=>openPersonal("custom")}>打开 {action.customRemote}</button>}
-                        {!last?.task&&!last?.restricted&&!draft.invalidated&&action.remote&&<>
-                          <button className="outline" onClick={()=>openPersonal("work")}>打开 ChatGPT</button>
-                          <button className="outline" onClick={()=>openPersonal("project")}>ChatGPT 规划</button>
-                        </>}
                         {!last?.task&&!last?.restricted&&!draft.invalidated&&action.intent&&!busy&&<button className="outline" onClick={()=>run(()=>dispatch(draft))}>继续执行</button>}
                         {!last?.task&&!last?.restricted&&!draft.invalidated&&action.knowledge&&!busy&&<button className="outline" onClick={files.length?()=>run(()=>dispatch(draft)):()=>add()}>
                           {files.length?"前往资料库提炼":"添加提炼资料"}</button>}
@@ -1048,14 +1081,21 @@ export function ProjectDesk({studio}:Props){
                       </div>
                     </div>
                   </div>
-                </div>
+                </div>}
+                {pendingChat&&<div className="chat-current-turn">
+                  <GoalBubble text={pendingChat.body} busy/>
+                  <div className="chat-reply">
+                    <div className="row ct-sender"><Mark/><b>ChatGPT</b></div>
+                    <div className="chat-reply-body"><ChatProgress active={pendingChat} space={id} stop={chat.stop}/></div>
+                  </div>
+                </div>}
               </div>
               {proposal&&proposal.session===thread.id&&proposal.id===draft.ticket&&proposal.generation===thread.generation?
                 <ProposedExecution plan={proposal}/>:pinned?
                 <TaskExecution pinned key={draftKey+pinned.task.id+":"+pinned.turn.version} task={pinned.task} session={thread.id} turn={pinned.turn}/>:
                 lastTask&&last&&!last.restricted&&
                 <TaskExecution key={lastKey} onStage={onLastStage} task={lastTask} session={thread.id} turn={last}/>}
-              <div className="turn-dock">{selection.quotes}{composer}</div>
+              <div className="turn-dock" inert={!!pendingChat}>{!pendingChat&&<>{selection.quotes}{composer}</>}</div>
               {selection.menu}
             </section>)}
             {page==="home"&&draft.sent&&selection.sidebar}

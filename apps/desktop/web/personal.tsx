@@ -111,7 +111,6 @@ function PlanDialog({state,update,dismiss,launch}:{state?:PersonalView;update:(v
     const timer=setInterval(()=>void perform("status"),900)
     return ()=>clearInterval(timer)
   },[waiting,fault,loading])
-  const canCompose=auth==="authorized"&&state?.configured===true&&enabledModels.length>0
   async function close(){
     if(locked||busy.current)return
     if(waiting)await perform("cancel")
@@ -132,7 +131,7 @@ function PlanDialog({state,update,dismiss,launch}:{state?:PersonalView;update:(v
         {linked&&<dl>
           <div><dt>计费来源</dt><dd>ChatGPT 套餐</dd></div>
           <div><dt>已关联模型</dt><dd>{enabledModels.length>1?<>已关联 {enabledModels.length} 个<small>默认 · {state?.selected?.display_name??enabledModels[0].display_name}</small></>:state?.selected?<><bdi>{state.selected.display_name}</bdi><small>{state.selected.slug}</small></>:"尚未关联"}</dd></div>
-          <div><dt>用量</dt><dd>{state?.quota_state==="limit_reached"?"已达限制":
+          <div><dt>用量</dt><dd>{state?.quota_state==="limit_reached"?"上次请求受限，可重新发送":
             state?.quota_state==="unavailable"?"暂不可用":"以 ChatGPT 为准"}</dd></div>
         </dl>}
       </>}
@@ -185,8 +184,7 @@ function PlanDialog({state,update,dismiss,launch}:{state?:PersonalView;update:(v
       {fault?<p role="alert">无法读取本机服务，请重试。</p>:!loading&&notice&&
         <p className="ct-plan-note" role="status">{planNotice(notice)}</p>}
       {!loading&&!fault&&!unavailable&&!waiting&&<div className="ct-plan-actions">
-        <button className={canCompose?"ct-save":""} disabled={!!pending} onClick={()=>void launch(canCompose?"work":"history")}>
-          {canCompose?"ChatGPT 文本任务":"查看本机文本记录"}</button>
+        <button disabled={!!pending} onClick={()=>void launch("history")}>查看本机文本记录</button>
       </div>}
       <div className="ct-plan-actions">
         {loading||(!fault&&!unavailable&&auth==="authorized")?null:fault||unavailable?

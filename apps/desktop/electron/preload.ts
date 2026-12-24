@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron"
 import type { Desktop } from "../shared"
 import type {FileOffer} from "../conversation"
 import type {ProfileRequest} from "../projectTasks"
+import type {TeamFields} from "../homeChat"
 
 // The workspace can read a profile, but cannot supply a new permission
 // payload. Capture the displayed controls before the page handles the click.
@@ -58,7 +59,46 @@ window.addEventListener("dragover",event=>{
 ipcRenderer.on("work-surface-visible",(_event,visible)=>{
   document.documentElement.toggleAttribute("data-work-surface",visible===true)
 })
+// A send must start on the visible composer, before awaiting a pending draft
+// save. The returned closure can only consume that exact gesture once.
+let chatGesture:{ticket:string;body:string;fields?:TeamFields}|undefined
+function captureChat(event:MouseEvent|KeyboardEvent){
+  chatGesture=undefined
+  if(!event.isTrusted||!document.hasFocus()||!(event.target instanceof Element))return
+  const box=event.target.closest(".ct-composer")
+  const button=box?.querySelector<HTMLButtonElement>("button.ct-send[data-chat-ticket]:enabled")
+  const field=box?.querySelector<HTMLTextAreaElement>("textarea:enabled")
+  if(!button?.dataset.chatTicket||!field||!button.getClientRects().length||!field.getClientRects().length||box?.closest("[inert]"))return
+  if(event instanceof KeyboardEvent){
+    if(event.target!==field||event.key!=="Enter"||event.shiftKey||event.repeat||event.isComposing||event.keyCode===229)return
+  }else if(!button.contains(event.target))return
+  const inputs=box?.closest(".composer-stage")?.nextElementSibling?.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>(".home-team-fields :is(input,textarea)")
+  let fields:TeamFields|undefined
+  if(inputs?.length&&Array.from(inputs).some(el=>el.value)){
+    if(inputs.length!==3||!Array.from(inputs).every(el=>el.getClientRects().length&&!el.disabled))return
+    fields={required:inputs[0].value,source:inputs[1].value,examples:inputs[2].value}
+  }
+  const bound=chatGesture={ticket:button.dataset.chatTicket,body:field.value.trim(),...(fields&&{fields})}
+  setTimeout(()=>{if(chatGesture===bound)chatGesture=undefined},0)
+}
+window.addEventListener("click",captureChat,true)
+window.addEventListener("keydown",captureChat,true)
 const api: Desktop = {
+  homeChat: request=>!request||!["prepare","poll","stop","review","save"].includes(request.action)
+    ?Promise.resolve({error:"ERR_INVALID_REQUEST"}):ipcRenderer.invoke("personal-chat",request),
+  claimChat:(ticket,body,fields)=>{
+    const gesture=chatGesture
+    chatGesture=undefined
+    if(!gesture||gesture.ticket!==ticket||gesture.body!==body||gesture.fields?.required!==fields?.required||
+      gesture.fields?.source!==fields?.source||gesture.fields?.examples!==fields?.examples)return
+    const expires=performance.now()+10_000
+    let consumed=false
+    return ()=>{
+      if(consumed||!document.hasFocus()||performance.now()>=expires)return Promise.resolve({error:"ERR_POLICY_CHANGED"})
+      consumed=true
+      return ipcRenderer.invoke("personal-chat",{action:"send",...gesture})
+    }
+  },
   library: {
     list: scope => ipcRenderer.invoke("library-list", scope),
     extract: (scope,ids,space) => ipcRenderer.invoke("library-extract",{scope,ids,space}),

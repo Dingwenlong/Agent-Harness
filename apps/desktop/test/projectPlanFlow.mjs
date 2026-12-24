@@ -65,7 +65,7 @@ function attach(win,file,valid,textOwner,confirmLoop,daemon) {
       if(action!=="status")throw "ERR_INVALID_REQUEST"
       return {auth_state:"authorized",configured:true,config_revision:2}
     },
-    rpc:async(method,p={},permit)=>{
+    rpc:async(method,p={},permit,decide)=>{
       if(["plan.status","model.status","provider.list"].includes(method)){
         trace.metadata.push({method,p:structuredClone(p)})
         if(method==="plan.status")return {auth_state:state.auth,config_revision:state.config}
@@ -121,13 +121,20 @@ function attach(win,file,valid,textOwner,confirmLoop,daemon) {
         }finally{app.control=undefined}
       }
       if(method==="text.status")return state
+      if(method==="text.delivery"){
+        let permission
+        try{permission=await daemon.tasks({op:"plan.permission",...context})}catch{throw "ERR_PROJECT_RULE"}
+        return {...state,name:"合成项目",session:context.session.slice(0,8),granted:true,
+          permit:permission,binding:"f".repeat(64),instructions:"只返回文本",seconds:120,maxBytes:65536}
+      }
       if(method==="text.history")return {items:scenario.reflection?[...items,{id:"c".repeat(32),text:"ordinary message"}]:items}
       if(method==="text.send"){
         if(p.text!==expected||p.expected_config_revision!==state.config||items.length)throw "ERR_INVALID_REQUEST"
-        const consent=await confirmText(textOwner(),{account:state.account,model:state.model,
-          text:p.text,instructions:"只返回文本",seconds:120,maxBytes:65536},live)
+        const challenge={account:state.account,model:state.model,text:p.text,instructions:"只返回文本",seconds:120,maxBytes:65536}
+        const consent=decide?decide("send",trace.mismatch?{...challenge,text:p.text+"!"}:challenge):await confirmText(textOwner(),challenge,live)
         if(!consent||!permit||!await permit())throw "ERR_PLAN_CANCELLED"
         trace.sent.push(p)
+        trace.sendScopes.push(context)
         items.push({id:p.id,text:p.text,answer:scenario.answer,created_at_ms:1000,
           model:state.model,account:state.account,status:"completed",outcome:"pending",input:3,output:5,total:8})
         return state
@@ -200,7 +207,7 @@ async function session(scenario,test){
     await app.evaluate(({app,dialog,BrowserWindow},args)=>{
       const win=BrowserWindow.getAllWindows()[0]
       app.scenario=args.scenario
-      app.trace={metadata:[],scopes:[],grants:[],feedback:[],stopped:[],sent:[],calls:[],prompts:[],picks:0,opened:0,closed:0}
+      app.trace={metadata:[],scopes:[],grants:[],feedback:[],stopped:[],sent:[],sendScopes:[],calls:[],prompts:[],picks:0,opened:0,closed:0}
       dialog.showOpenDialog=async owner=>{
         if(owner!==win)throw Error("invalid picker")
         app.trace.picks++
@@ -222,7 +229,7 @@ async function session(scenario,test){
     const click=async name=>{
       // The trusted host checks foreground ownership at both entry points.
       // A previous Electron test may still be relinquishing native focus.
-      if(name==="授权并开始"||name==="ChatGPT 规划"){
+      if(name==="授权并开始"||name==="发送"){
         await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
         await page.waitForFunction(()=>document.hasFocus())
       }
@@ -253,79 +260,40 @@ async function plan({app,page,home,click,trace,list,allow},scenario,checkCancel=
   // Initial draft restoration can focus the composer and dismiss this menu.
   // Only reopen a dismissed picker. Never repeat a send or approval.
   await until(async()=>{
-    if(await model.isVisible())return true
+    if(await model.isVisible()){
+      try{await model.click({timeout:600});return true}
+      catch(error){if(error.name!=="TimeoutError")throw error}
+    }
     if(await trigger.getAttribute("aria-expanded")==="false")await trigger.click()
     return false
   },"offline model picker")
-  await model.click()
-  await click("发送")
-  await click("ChatGPT 规划")
-  await until(()=>app.evaluate(({BrowserWindow})=>{
-    const win=BrowserWindow.getAllWindows()[0]
-    const child=win.contentView.children[0]?.webContents
-    return child&&!child.isLoadingMainFrame()&&child.session!==win.webContents.session&&!child.session.isPersistent()
-  }),"isolated project planner")
-  const view=(fn,...args)=>app.evaluate(({BrowserWindow},js)=>{
-    const win=BrowserWindow.getAllWindows().find(w=>!w.isModal())
-    const wc=win.contentView.children[0].webContents
-    win.focus()
-    wc.focus()
-    return wc.executeJavaScript(js)
-  },"("+fn.toString()+")(..."+JSON.stringify(args)+")")
-  const press=name=>until(()=>view(label=>{
-    const button=[...document.querySelectorAll("button")].find(b=>b.textContent===label&&!b.disabled)
-    if(!button)return false
-    button.click()
-    return true
-  },name),name)
-  await until(()=>view(()=>document.querySelector('textarea[aria-label="本次输入"]')?.disabled===false),"project goal")
-  assert.deepEqual(await view(()=>[window.personalText.surface,typeof window.harness,typeof window.require,
-    document.querySelector("textarea").value]),["project","undefined","undefined",""])
-  assert(!await view(draft=>document.body.innerText.includes(draft),localDraft))
-  for(const [method,p] of [["send",{id:"d".repeat(32),text:localDraft,expected_config_revision:2}],
-      ["loop_open",{}],["loop_step",{allowed:["finish"],facts:[]}],["loop_result",{}],
-      ["saveProject",{id:"a".repeat(32),answer:scenario.answer}],["project_copy",{id:"b".repeat(32)}]]){
-    assert.equal(await view(async(m,args)=>(await window.personalText.request(m,args)).error,method,p),"ERR_INVALID_REQUEST")
-  }
-  await view(goal=>{
-    const field=document.querySelector("textarea")
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(field,goal)
-    field.dispatchEvent(new Event("input",{bubbles:true}))
-  },scenario.goal)
-  const disclosed=await view(()=>document.querySelector(".compose .plan-raw pre").textContent)
-  assert(disclosed.startsWith("Centaurus Project Plan v1\n")&&disclosed.endsWith(scenario.goal))
-  assert(![localDraft,contents,basename(material)].some(value=>disclosed.includes(value)))
+  assert.equal((await trace()).sent.length,0)
+  await home.fill(scenario.goal)
   if(scenario.noModel){
-    const error=await view(async text=>(await window.personalText.request("send",{
-      id:crypto.randomUUID().replaceAll("-",""),text,expected_config_revision:2
-    })).error,disclosed)
-    assert.equal(error,"ERR_PROJECT_RULE")
+    await page.locator(".home-chat-hint").getByText(/此项目禁止/).waitFor()
+    assert(await page.getByRole("button",{name:"发送",exact:true}).isDisabled())
     assert.equal((await trace()).calls.some(c=>c.method==="text.send"),false)
     return
   }
-  async function send(accept){
-    const next=app.waitForEvent("window",{timeout:10000})
-    await press("核对并发送")
-    const review=await next
-    await review.waitForFunction(()=>document.getElementById("text")?.textContent)
-    assert.equal(await review.locator("#text").textContent(),disclosed)
-    assert.equal(await review.evaluate(()=>typeof window.personalText),"undefined")
-    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.isModal()).focus())
-    await review.locator("#disclosure").evaluate(el=>{el.scrollTop=el.scrollHeight})
-    await review.getByRole("button",{name:accept?"确认发送一次":"取消",exact:true}).click()
-  }
+  await page.locator(".home-chat-hint").getByText(/自动 · 规划/).waitFor()
   if(checkCancel){
-    await send(false)
-    await until(()=>view(()=>document.body.innerText.includes("已取消，未发送")),"cancelled disclosure")
+    await app.evaluate(({app})=>{app.trace.mismatch=true})
+    await click("发送")
+    await page.getByText(/已取消发送/).waitFor()
     assert.equal((await trace()).sent.length,0)
-    assert.equal(await view(()=>document.querySelector("textarea").value),scenario.goal)
+    assert.equal(await home.inputValue(),scenario.goal)
+    await app.evaluate(({app})=>{app.trace.mismatch=false})
   }
-  await send(true)
-  await until(()=>view(()=>document.body.innerText.includes("采纳回答")),"completed plan")
-  assert(!await view(()=>document.body.innerText.includes("保存到当前项目")))
-  await press("采纳回答")
+  await click("发送")
+  await page.getByRole("button",{name:"采纳回答",exact:true}).waitFor()
+  assert.equal(await page.locator("html[data-work-surface]").count(),0)
+  const disclosed=(await trace()).sent[0].text
+  assert(disclosed.startsWith("Centaurus Project Plan v1\n")&&disclosed.endsWith(scenario.goal))
+  assert(![localDraft,contents,basename(material)].some(value=>disclosed.includes(value)))
+  assert.equal(await page.getByRole("button",{name:"保存计划",exact:true}).count(),0)
+  await click("采纳回答")
   await allow("保存计划")
-  await press("保存到当前项目")
+  await click("保存计划")
   await page.locator(".project-plan").waitFor()
   const {calls,sent,prompts,metadata}=await trace()
   const [{id}]=sent
@@ -333,7 +301,7 @@ async function plan({app,page,home,click,trace,list,allow},scenario,checkCancel=
   const catalog=["plan.status","model.status","provider.list"].map(method=>({method,p:{}}))
   assert.ok(metadata.length>=catalog.length)
   for(let i=0;i<metadata.length;i+=catalog.length)assert.deepEqual(metadata.slice(i,i+catalog.length),catalog)
-  const operations=calls.filter(c=>!["text.status","text.history","text.send"].includes(c.method))
+  const operations=calls.filter(c=>!["text.status","text.history","text.send","text.delivery"].includes(c.method))
   assert.deepEqual(operations,[{method:"text.review",p:{id,accept:true}},
     {method:"text.project_copy",p:{id}},{method:"text.project_copy",p:{id}}])
   assert.equal(calls.filter(c=>c.method==="text.send").length,checkCancel?2:1)
@@ -342,7 +310,8 @@ async function plan({app,page,home,click,trace,list,allow},scenario,checkCancel=
   const state=await list()
   const saved=state.plans.find(p=>p.goal===scenario.goal)
   assert(saved&&!saved.delivered&&saved.space===(scenario.space??state.home))
-  assert.deepEqual((await trace()).scopes,[{space:saved.space,session:saved.session}])
+  // Reopening a draft may read its scope. Only this project's gesture sends.
+  assert.deepEqual((await trace()).sendScopes,[{space:saved.space,session:saved.session}])
   assert.equal(saved.hash,sha(scenario.answer))
   assert.equal(saved.answer,scenario.answer)
   assert(!("origin" in saved))
@@ -724,8 +693,8 @@ try{
     const next="修改后只统计资料数量"
     await page.getByLabel("编辑最后一条消息").fill(next)
     await click("提交修改并重新执行")
-    await page.locator(".turn-page .goal-body").filter({hasText:next}).waitFor()
-    await page.getByRole("button",{name:"ChatGPT 规划",exact:true}).waitFor()
+    await until(async()=>await ctx.home.inputValue()===next,"edited plan draft")
+    assert.equal(await page.getByRole("button",{name:"ChatGPT 规划",exact:true}).count(),0)
     assert.equal((await list()).plans.find(p=>p.id===active.id).interruption,"cancelled")
     assert.equal(await progress(page,active),null)
     const audited=await list()
@@ -739,7 +708,7 @@ try{
   const scoped={...checklist,goal:"请帮忙为另一个项目制定产品测试清单。"}
   await session(scoped,async ctx=>{
     const {click,page,allow,list}=ctx
-    await page.locator(".turn-page .goal-body").filter({hasText:"修改后只统计资料数量"}).waitFor()
+    await until(async()=>await ctx.home.inputValue()==="修改后只统计资料数量","restored plan draft")
     assert.deepEqual((await ctx.trace()).sent,[])
     await click("添加项目")
     await page.getByLabel("项目名称",{exact:true}).fill("独立规划")

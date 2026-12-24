@@ -277,7 +277,14 @@ impl Store {
             )
             .map_err(db_error)?;
         let mut rows = q
-            .query(params![self.owner, space, archived, before, PAGE + 1, turns_only])
+            .query(params![
+                self.owner,
+                space,
+                archived,
+                before,
+                PAGE + 1,
+                turns_only
+            ])
             .map_err(db_error)?;
         let mut entries = vec![];
         let mut cursor = None;
@@ -416,7 +423,12 @@ impl Store {
                     || f.text.trim().is_empty()
             })
             || input.message.as_ref().is_some_and(|m| {
-                m.goal.trim().is_empty() || m.goal.len() > 32768 || m.response.len() > 2048
+                let max_reply = if input.model == "chatgpt" {
+                    65536
+                } else {
+                    2048
+                };
+                m.goal.trim().is_empty() || m.goal.len() > 32768 || m.response.len() > max_reply
             })
         {
             return Err(INVALID);

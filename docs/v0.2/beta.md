@@ -4,6 +4,13 @@
 
 **V0.2.0 内部收口 · Windows x64**　固定 `0.2.0-alpha.6` 的 p6 构建，协议 `task_space_v1`、任务库 CTSK 8。保留 Alpha 渠道和既有数据库格式。未发布公开 Beta，未设置 `v0.2.0-beta.1` 标签。
 
+## p14 新对话套餐补测
+
+- [新对话](../ui/v0.2/desktop-shell.md#新对话中的-chatgpt-套餐)在当前会话完成文本、规划与双模型协作。旧入口只用于查看本机记录。额度以 ChatGPT 为准，上次受限后允许下一次手动发送。项目联网限制、工具授权、单任务返工边界与用户验收保留。
+- 定向离线验证通过。Rust 会话、套餐文本和协作账本去重共 19 项，包含真实 QuickJS 本机检查。桌面运行 `planCatalog`、`conversation`、`workCopy`、`projectPlanFlow`、`personalSurface`、`text`、`workSurface`，另在 Windows 包中运行 `personal` 和 `planCatalog` 隔离验证。覆盖直接发送、取消、恢复草稿、拒绝伪造操作、协作接续、限额后手动重试和本机计划授权。
+- 套餐通道使用模拟回执，未重新调用真实模型，未做全量回归。以下 p6 内部基线与 p2 实机证据保持原范围。
+- `Centaurus-v0.2.0-alpha.6-p14-win-x64.zip` 的 SHA-256 为 `dd023721ea018fd17a1d9409c1d966a91a11e5e47683c6afabcfa32dc0a2fcaa`。已逐项比对 125 个归档文件和个人版清单中的 13 个摘要。
+
 ## p6 内部基线
 
 - [桌面交互](../ui/v0.2/desktop-shell.md)覆盖标题栏、侧栏、项目会话、工作区搜索、项目规则与普通文本直发。项目规则在页内列明变更，一次保存。ChatGPT 普通文本首次「授权并发送」或已授权时「发送」，均不另弹核对窗。只接受匹配当前正文和票据的可信操作。规划、工具、协作、验收继续独立确认。

@@ -5,6 +5,7 @@ import {isProjectInput,parseProjectPlan,projectGoal,projectInput,type ProjectPla
 import type {WorkSurface} from "../shared"
 import {isReflection,reflectionTitle,reflectionInput,parseReflection,checkLabels} from "../reflection"
 import {CustomModels} from "./customModels"
+import {CriteriaFields,LocalChecks,emptyCriteria,invalidLength,type Criteria} from "./localChecks"
 import {BotRail} from "./botRail"
 import {modelWork,type Work} from "./botStatus"
 import "./text.css"
@@ -48,7 +49,7 @@ const notes:Record<string,string>={
   ERR_INVALID_REQUEST:"请检查输入长度，去掉隐藏的控制字符。",
   ERR_PLAN_TEMPORARY:"暂时无法完成请求。请检查网络及 ChatGPT 服务状态。",
   ERR_PLAN_UNAVAILABLE:"当前账号或工作区不符合套餐共享条件。",
-  ERR_PLAN_LIMIT:"已达到套餐用量限制。请在 ChatGPT 中管理用量，此账号已暂停发送。",
+  ERR_PLAN_LIMIT:"ChatGPT 返回用量限制。请在 ChatGPT 管理用量，恢复后可直接重新发送。",
   ERR_PLAN_BUSY:"正在处理另一项操作。",
   ERR_PLAN_REAUTH_REQUIRED:"授权已过期。请"+exit+"，在「管理 ChatGPT」中重新授权。",
   ERR_PLAN_CONSENT_REQUIRED:"缺少套餐用量许可。请在「管理 ChatGPT」中重新授权。",
@@ -169,28 +170,6 @@ function ResponseDetails({info}:{info:ResponseInfo}){
   </details>
 }
 
-type Criteria={contains:string;ending:string;limit:string}
-const emptyCriteria:Criteria={contains:"",ending:"",limit:""}
-function LocalChecks({criteria,answer}:{criteria:Criteria;answer:string}){
-  const {contains,ending,limit}=criteria
-  const checks:{label:string;pass:boolean}[]=[]
-  if(contains)checks.push({label:"必含文字「"+contains+"」",pass:answer.includes(contains)})
-  if(ending)checks.push({label:"指定结尾「"+ending+"」",pass:answer.trimEnd().endsWith(ending)})
-  if(limit){
-    const count=Array.from(answer).length
-    checks.push({label:"最多 "+limit+" 字，本次 "+count+" 字",pass:count<=Number(limit)})
-  }
-  if(!checks.length)return null
-  return <section className="checks" aria-label="本机验收结果">
-    <h3>本机验收结果</h3>
-    <ul>{checks.map(c=><li key={c.label}>
-      <strong className={c.pass?"pass":"warn"}>{c.pass?"通过":"未通过"}</strong>
-      <bdi>{c.label}</bdi>
-    </li>)}</ul>
-    <small>只检查文字和长度。内容是否准确、是否采纳由你决定。</small>
-  </section>
-}
-
 function TeamTrace({team}:{team:NonNullable<Item["team"]>}){
   return <section className="plan-preview" aria-label="协作记录">
     <h3>协作记录 · {team.steps.length} / {team.limit??9} 次</h3>
@@ -237,7 +216,7 @@ function TextWork(){
   const article=useRef<HTMLElement>(null)
   const run=state?.run
   const entry=items.find(i=>i.id===id)
-  const restricted=state?.quota==="limit_reached"?"ERR_PLAN_LIMIT":state?.quota==="unavailable"?"ERR_PLAN_UNAVAILABLE":null
+  const restricted=state?.quota==="unavailable"?"ERR_PLAN_UNAVAILABLE":null
   const ready=state?.auth==="authorized"&&state.model&&!restricted
   const goal=project?text.trim():""
   const outgoing=reflecting?reflectionInput(text):project?projectInput(goal):planning?planningInput(text):text
@@ -249,7 +228,7 @@ function TextWork(){
   const planningAnswer=requestedPlan&&!run&&entry?.status==="completed"&&entry.answer
   const plan=!projectRequest&&planningAnswer?parseWorkPlan(planningAnswer,entry?.text):undefined
   const proposal=projectRequest&&planningAnswer?parseProjectPlan(planningAnswer):undefined
-  const invalidLimit=criteria.limit!==""&&(!/^[0-9]+$/.test(criteria.limit)||Number(criteria.limit)<1||Number(criteria.limit)>65536)
+  const invalidLimit=invalidLength(criteria)
   const plain=!project&&!reflecting&&!planning&&!teamMode
   const delivery=plain?state?.delivery:undefined
   const canSend=delivery!==null&&!state?.next&&!!ready&&!busy&&!run&&!invalidLimit&&!invalidGoal&&bytes<=(teamMode?4000:16384)&&!!text.trim()
@@ -399,7 +378,7 @@ function TextWork(){
   return <>
     <nav>
       <button className="back" disabled={!!run||!!busy} onClick={()=>sync("back")}>{exit}</button>
-      <button className="new" disabled={!!run||!!busy||!state} onClick={()=>open()}>新建任务</button>
+      {surface!=="history"&&<button className="new" disabled={!!run||!!busy||!state} onClick={()=>open()}>新建任务</button>}
       <small>{reflecting?"最近复盘":project?"最近规划":"最近任务"} · 仅在本机</small>
       <section>
         {items.length===0&&<p>发送后可在这里查看</p>}
@@ -424,7 +403,7 @@ function TextWork(){
       <article ref={article}>
         {notice&&<p role="alert">{notice}</p>}
         {restricted&&<p role="alert">{describe(restricted)}</p>}
-        {!entry&&!run?<section className="compose">
+        {surface==="history"&&!entry&&!run?<p>{busy?"正在读取本机记录…":"暂无模型任务记录。请回到新对话发送消息。"}</p>:!entry&&!run?<section className="compose">
           {reflecting?<small>记忆与技能 · ChatGPT 复盘</small>:project?<small>当前项目 · ChatGPT 规划</small>:<div className="task-kind" role="group" aria-label="任务类型">
             <button disabled={!!busy} aria-pressed={!planning&&!teamMode} onClick={()=>{switchTeam(false);setPlanning(false)}}>文本任务</button>
             <button disabled={!!busy} aria-pressed={planning} onClick={()=>{switchTeam(false);setPlanning(true)}}>规划任务</button>
@@ -487,20 +466,7 @@ function TextWork(){
                 placeholder={'[{"symbol":"price","args":[],"expected":0,"keep":true},{"symbol":"price","args":[3],"expected":6,"keep":false}]'}/></label>
             </fieldset></details>}
           {!project&&!teamMode&&!reflecting&&<>
-            <details className="criteria">
-              <summary>本机验收条件</summary>
-              <small>可选，仅用于{planning?"模型返回的计划原文":"本次回答"}。条件不发给模型，返回工作台后清除。</small>
-              <fieldset disabled={!!busy||!ready}>
-                <label>必含文字<input autoComplete="off" spellCheck={false} placeholder="例如　周五"
-                  maxLength={256} value={criteria.contains} onChange={e=>setCriteria({...criteria,contains:e.target.value})}/></label>
-                <label>指定结尾<input autoComplete="off" spellCheck={false} placeholder="例如　谢谢。"
-                  maxLength={256} value={criteria.ending} onChange={e=>setCriteria({...criteria,ending:e.target.value})}/></label>
-                <label>最多字数<input autoComplete="off" inputMode="numeric" placeholder="例如　100"
-                  aria-invalid={invalidLimit} maxLength={6} value={criteria.limit} onChange={e=>setCriteria({...criteria,limit:e.target.value})}/></label>
-              </fieldset>
-              <small>逐字匹配，检查结尾时忽略末尾空白。字数包含空格和标点。</small>
-            </details>
-            {invalidLimit&&<p role="alert">最多字数请填写 1 到 65,536 之间的整数，或留空。</p>}
+            <CriteriaFields criteria={criteria} setCriteria={setCriteria} disabled={!!busy||!ready} planning={planning}/>
           </>}
           {!project&&!reflecting&&<button className="example" disabled={!ready||!!busy||!!text} onClick={()=>{edit(example);input.current?.focus()}}>试一句　{example}</button>}
         </section>:<section className="result" key={id}>
@@ -541,10 +507,10 @@ function TextWork(){
         </div>
           {entry.status==="completed"&&entry.outcome==="pending"?<div>
             <button disabled={!!busy} onClick={()=>sync("review",{id:entry.id,accept:false})}>不采纳</button>
-            {projectRequest&&!proposal?<button className="primary" disabled={!!busy} onClick={()=>open()}>开始新任务</button>:
+            {projectRequest&&!proposal?surface!=="history"&&<button className="primary" disabled={!!busy} onClick={()=>open()}>开始新任务</button>:
               <button className="primary" disabled={!!busy} onClick={()=>sync("review",{id:entry.id,accept:true})}>采纳回答</button>}
           </div>:<div>
-            <button disabled={!!busy} onClick={()=>open()}>开始新任务</button>
+            {surface!=="history"&&<button disabled={!!busy} onClick={()=>open()}>开始新任务</button>}
             {canSave&&<button className="primary" disabled={!!busy||alreadySaved} onClick={()=>sync("save")}>
               {busy==="save"?"正在核对…":reflecting?"带回建议":projectRequest?(alreadySaved?"已保存到当前项目":"保存到当前项目"):
                 alreadySaved?"已保存到资料库":"保存到资料库"}

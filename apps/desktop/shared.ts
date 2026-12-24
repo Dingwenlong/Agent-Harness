@@ -307,6 +307,8 @@ export type Desktop = {
   projects: import("./projectTasks").ProjectAPI
   setCaptionTheme: (theme: WorkAppearance["theme"],size:WorkAppearance["size"],colors?:WorkAppearanceColors,followSystem?:boolean) => Promise<void>
   openWork: (surface:WorkSurface)=>Promise<WorkExit>
+  homeChat: (request:import("./homeChat").ChatRequest)=>Promise<import("./homeChat").ChatResult>
+  claimChat: (ticket:string,body:string,fields?:import("./homeChat").TeamFields)=>(()=>Promise<import("./homeChat").ChatResult>)|undefined
   configuredModels: () => Promise<ConfiguredModels>
   loopStart:(request:LoopRequest)=>Promise<LoopView>
   loopStatus:(source:LoopRef)=>Promise<LoopView>

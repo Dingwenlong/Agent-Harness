@@ -1,5 +1,5 @@
 // Offline: real preload, main-process challenge handling, settings, composer
-// and embedded text view. Only the private plan transport and native clicks
+// and home conversation. Only the private plan transport and native clicks
 // are simulated. With an executable argument probe its isolated-profile gate.
 import assert from "node:assert/strict"
 import {copyFile,cp,mkdir,mkdtemp,readFile,rm,writeFile} from "node:fs/promises"
@@ -33,15 +33,49 @@ function mockLease(app,receive,daemon){
     if(method==="plan.status")return reply({auth_state:"authorized",config_revision:state.rev,account_label:"Fixture"})
     if(method==="model.status")return reply({config_revision:state.rev,selected:state.selected,models:state.models,catalog,configured:!!state.selected,private:"never-expose"})
     if(method==="provider.list")return reply({profiles:[{id:"OpenAI",model:"model:2",models:["model:2","model:9"]}]})
-    if(method==="text.status")return reply({config:state.rev,account:"Fixture",auth:"authorized",model:state.selected?.slug,model_name:state.selected?.display_name,models:state.models,run:null})
+    if(method==="text.status")return reply({config:state.rev,account:"Fixture",auth:"authorized",quota:state.quota??"unknown",model:state.selected?.slug,model_name:state.selected?.display_name,models:state.models,run:state.worker??null})
     if(method==="text.history")return reply({items})
     const name="测试项目",session=scope?.session?.slice(0,8)??"abcdef12"
     const review={account:"Fixture",model:state.selected?.slug,seconds:120,maxBytes:65536,instructions:"仅输出文本"}
+    const team={planner:"planner",executor:"executor",brief:"brief",propose:"propose",review:"review"}
     if(method==="text.delivery"){
       return void daemon.tasks({op:"plan.permission",...scope}).then(permit=>reply({
-        ...review,name,session,permit,granted:!!state.granted,config:state.rev,
+        ...review,name,session,permit,granted:!!state.granted,config:state.rev,team,fixed:review.instructions,
         binding:state.granted?"b".repeat(64):""
       }))
+    }
+    if(method==="text.stop"){
+      if(state.worker?.id!==params.id)throw Error("wrong stop target")
+      items.find(item=>item.id===params.id).status="stopped"
+      state.worker=null
+      return reply({run:null})
+    }
+    if(method==="text.team_start"){
+      const {id,goal}=params
+      const steps=[]
+      function request(step){
+        const kind=step===0?"catalog":step===1?"send":"team_send"
+        const model=step%2?team.planner:team.executor
+        const data=step===1?goal:{goal,criteria:["完整"],candidate:step===2?null:"通知",verification:null,feedback:null}
+        const text=(step===1?team.brief:step===2?team.propose:team.review)+"\n"+JSON.stringify(data)
+        const role={...review,model,text}
+        const details=step===0?{account:review.account,selection:review.model}:step===1?role:{id,step,review:role}
+        const key=String(step+1).repeat(32)
+        challenge={key,choose(choice){
+          state.decisions.push([kind,choice])
+          if(choice!==1)throw Error("valid handoff denied")
+          if(step===1){
+            state.worker={id,partial:"",stopping:false}
+            reply({run:state.worker})
+          }
+          if(step)steps.push({step,model,status:"completed"})
+          if(step<3)return setTimeout(()=>request(step+1),40)
+          items.unshift({id,text:goal.text,model:"Astra · Sol",team:{steps},total:45,status:"completed",outcome:"pending",answer:"协作已完成"})
+          state.worker=null
+        }}
+        send({kind,challenge:key,details})
+      }
+      return request(0)
     }
     if(method==="text.send"){
       const ask=(kind,details,ok)=>{
@@ -55,6 +89,11 @@ function mockLease(app,receive,daemon){
       }
       const submit=()=>ask("send",{...review,text:params.text+(state.tamper?"!":"")},()=>{
         items.unshift({...params,...review,created_at_ms:1000,status:"completed",outcome:"pending",answer:"fixture reply"})
+        if(params.text==="synthetic quota"){
+          Object.assign(items[0],{status:"failed",error:"ERR_PLAN_LIMIT",answer:null})
+          state.quota="limit_reached"
+        }else state.quota="available"
+        if(params.text==="synthetic stop")state.worker={id:params.id,partial:"流式回复",stopping:false}
         reply({config:state.rev,auth:"authorized",...review,run:{id:params.id,partial:"",stopping:false}})
       })
       return state.granted?submit():ask("project_access",{name,session},()=>{state.granted=true;submit()})
@@ -279,71 +318,40 @@ try{
     assert.deepEqual(state.prompts,[])
     assert.equal(state.selected.slug,"model:11")
     assert(!JSON.stringify(state.calls).includes("测试草稿"))
-    await button("写给 ChatGPT").waitFor()
-    await button("发送").click()
-    await history.getByRole("button",{name:"打开会话 · 仅保留在本机的测试草稿",exact:true}).click({button:"right"})
-    await item("归档对话").waitFor()
-    await project.click()
-    await commands.waitFor({state:"hidden"})
+    const delivery=page.locator(".home-chat-hint")
+    const turn=page.locator(".chat-current-turn")
+    const ask=page.locator(".ct-composer textarea")
+    await delivery.getByText(/自动 · 文本/).waitFor()
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
     await page.waitForFunction(()=>document.hasFocus())
-    await button("打开 ChatGPT").click()
-    await app.evaluate(async({BrowserWindow})=>{
-      const win=BrowserWindow.getAllWindows()[0]
-      for(let i=0;i<240;i++){
-        const view=win.contentView.children[0]?.webContents
-        if(view&&await view.executeJavaScript('document.body?.innerText.includes("model:11")'))return
-        await new Promise(done=>setTimeout(done,50))
-      }
-      throw Error("saved model not shown on the embedded task surface")
-    })
-    await page.locator("html[data-work-surface]").waitFor()
-    assert.equal(await page.locator(".shell").isVisible(),false)
-    assert.equal(await page.locator(".shell-bar").isVisible(),true)
-    assert(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].contentView.children[0].webContents.executeJavaScript(`(()=>{
-      const main=getComputedStyle(document.querySelector("main"))
-      return main.borderRadius==="8px"&&main.overflow==="clip"&&getComputedStyle(document.body).backgroundColor==="rgba(0, 0, 0, 0)"
-    })()`)))
-    assert(!(await trace()).calls.some(c=>/send|connect|credential/.test(c.method)))
-    const plain=async(mode,body)=>app.evaluate(async({BrowserWindow,app},[mode,body])=>{
-      const owner=BrowserWindow.getAllWindows()[0]
-      const view=owner.contentView.children[0].webContents
-      owner.focus()
-      view.focus()
-      const wait=async expr=>{
-        for(let n=0;n<160;n++){
-          if(BrowserWindow.getAllWindows().length!==1||app.planFixture.prompts.length)throw Error("unexpected dialog")
-          if(await view.executeJavaScript(expr))return
-          await new Promise(done=>setTimeout(done,50))
-        }
-        throw Error("missing "+expr+" in "+await view.executeJavaScript("document.body.innerText.slice(0,450)"))
-      }
-      const button='document.querySelector("button[data-plain-ticket]")'
-      if(mode!=="first")await view.executeJavaScript('document.querySelector("button.new").click()')
-      await wait(button+'?.innerText==="'+(mode==="first"?"授权并发送":"发送")+'"')
-      await wait('document.querySelector(".delivery")?.textContent.includes("测试项目")')
-      const input='document.querySelector("textarea[data-plain-input]")'
-      await view.executeJavaScript(input+'.focus()')
-      await view.insertText(body)
-      await wait('!'+button+'.disabled')
-      // Simulate translated accessible names for both trusted send gestures.
-      if(mode==="first")await view.executeJavaScript(input+'.setAttribute("aria-label","Current input")')
-      if(mode==="key")await view.executeJavaScript(input+'.setAttribute("aria-label","本次輸入")')
-      const forged=await view.executeJavaScript('window.personalText.request("send_plain",{ticket:'+button+'.dataset.plainTicket,id:"a".repeat(32),text:'+input+'.value,expected_config_revision:'+app.planFixture.rev+'})')
-      if(forged.error!=="ERR_INVALID_REQUEST")throw Error("untrusted send")
-      if(mode==="key"){
-        for(const type of ["keyDown","keyUp"])view.sendInputEvent({type,keyCode:"Enter",modifiers:["control"]})
-      }else{
-        await view.executeJavaScript(button+'.scrollIntoView({block:"center"})')
-        const point=await view.executeJavaScript('(()=>{const r='+button+'.getBoundingClientRect();return {x:Math.floor(r.x+r.width/2),y:Math.floor(r.y+r.height/2)}})()')
-        for(const type of ["mouseDown","mouseUp"])view.sendInputEvent({...point,type,button:"left",clickCount:1})
-      }
-      await wait(mode==="tamper"?'document.body.innerText.includes("已取消，未发送")':'document.body.innerText.includes("fixture reply")')
-    },[mode,body])
-    await plain("first","synthetic first")
-    await plain("key","synthetic next")
+    await goal.fill("synthetic first")
+    await delivery.getByText(/自动 · 文本/).click()
+    await delivery.getByText("本机验收条件",{exact:true}).click()
+    await delivery.getByLabel("必含文字").fill("local check only")
+    await delivery.getByLabel("最多字数").fill("0")
+    assert(await button("发送").isDisabled())
+    await delivery.getByLabel("最多字数").fill("100")
+    assert.equal(await page.evaluate(()=>window.harness.claimChat(document.querySelector(".ct-send").dataset.chatTicket,"synthetic first")===undefined),true)
+    assert.equal((await page.evaluate(()=>window.harness.homeChat({action:"send",body:"synthetic first",ticket:"a".repeat(32)}))).error,"ERR_INVALID_REQUEST")
+    await page.locator(".ct-send").evaluate(button=>button.click())
+    assert(!(await trace()).calls.some(c=>c.method==="text.send"))
+    await button("发送").click()
+    await turn.getByText("fixture reply",{exact:true}).waitFor()
+    await turn.getByText("未通过",{exact:true}).waitFor()
+    assert(!JSON.stringify((await trace()).calls).includes("local check only"))
+    assert.equal(await page.locator("html[data-work-surface]").count(),0)
+    assert.equal(await page.locator(".shell").isVisible(),true)
+    await delivery.getByText(/自动 · 文本/).waitFor()
+    assert(!await delivery.getByText(/发送即授权/).count())
+    await ask.fill("synthetic next")
+    await ask.press("Enter")
+    await page.locator(".chat-history-turn").getByText("fixture reply",{exact:true}).waitFor()
+    await turn.getByText("fixture reply",{exact:true}).waitFor()
     await app.evaluate(({app})=>{app.planFixture.tamper=true})
-    await plain("tamper","synthetic blocked")
+    await ask.fill("synthetic blocked")
+    await button("发送").click()
+    await page.getByText(/已取消发送/).waitFor()
+    assert.equal(await ask.inputValue(),"synthetic blocked")
     const after=await trace()
     assert.deepEqual(after.decisions,[["project_access",1],["send",1],["send",1],["send",0]])
     assert.deepEqual(after.prompts,[])
@@ -351,12 +359,60 @@ try{
     assert.deepEqual(submissions.map(c=>c.params.text),["synthetic first","synthetic next","synthetic blocked"])
     assert(submissions.every(c=>Object.keys(c.params).sort().join(",")==="expected_config_revision,id,text"))
     assert(!JSON.stringify(after.calls).includes("测试草稿"))
-    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].contentView.children[0].webContents.executeJavaScript('document.querySelector("button.back").click()'))
-    await page.locator("html:not([data-work-surface]) .shell .turn-page").waitFor()
-    await page.locator(".turn-page .goal-body").filter({hasText:"仅保留在本机的测试草稿"}).waitFor()
+    await app.evaluate(({app})=>{app.planFixture.tamper=false})
+    await ask.fill("安排一场发布会，列出准备步骤")
+    await delivery.getByText(/自动 · 规划/).waitFor()
+    await button("发送").click()
+    await turn.getByText(/未生成可执行/).waitFor()
+    assert.match((await trace()).calls.filter(c=>c.method==="text.send").at(-1).params.text,/^Centaurus Project Plan v1\n[\s\S]*列出准备步骤$/)
+    await ask.fill("请双模型协作完成通知并独立复核")
+    await delivery.getByText(/自动 · 协作/).waitFor()
+    await button("新对话").click()
+    await history.getByRole("button",{name:/打开会话 · synthetic first/}).first().click()
+    await page.locator(".chat-history-turn").getByText("fixture reply",{exact:true}).first().waitFor()
+    assert.equal(await ask.inputValue(),"请双模型协作完成通知并独立复核")
+    assert.equal((await trace()).calls.filter(c=>c.method==="text.send").length,4)
+    await delivery.getByText(/自动 · 协作/).click()
+    await delivery.getByLabel("原始源码").fill("synthetic")
+    assert(await button("发送").isDisabled())
+    await delivery.getByLabel("原始源码").fill("")
+    await delivery.getByLabel("必含文字").fill("通知")
+    await delivery.getByText(/自动 · 协作/).click()
+    await delivery.getByText("展开核对附加内容后再发送。",{exact:true}).waitFor()
+    assert(await button("发送").isDisabled())
+    await delivery.getByText(/自动 · 协作/).click()
+    await button("发送").click()
+    await turn.getByText("协作已完成",{exact:true}).waitFor()
+    await turn.getByText(/协作记录 · 3 步/).waitFor()
+    const completed=await trace()
+    assert.deepEqual(completed.decisions.slice(-4),[["catalog",1],["send",1],["team_send",1],["team_send",1]])
+    assert.deepEqual(completed.calls.find(c=>c.method==="text.team_start").params.goal,
+      {text:"请双模型协作完成通知并独立复核",source:"",required:"通知",cases:[],max_repairs:2})
+    assert.deepEqual(completed.prompts,[])
+    await ask.fill("synthetic stop")
+    await button("发送").click()
+    await page.getByText("流式回复",{exact:true}).waitFor()
+    await button("停止生成").click()
+    await turn.getByText("已停止生成。",{exact:true}).waitFor()
+    assert.equal((await trace()).calls.filter(c=>c.method==="text.stop").length,1)
+    for(const [message,label] of [["帮我做一份项目计划","规划"],["写通知并复核","协作"],
+      ["文本：请独立复核这句话","文本"],["不要使用双模型协作，写一封邮件","文本"],["解释这句话\n> 独立复核","文本"]]){
+      await ask.fill(message)
+      await delivery.getByText(new RegExp("自动 · "+label)).waitFor()
+    }
+    await ask.fill("synthetic quota")
+    await button("发送").click()
+    await turn.getByText(/ChatGPT 返回用量限制/).waitFor()
+    await delivery.getByText(/自动 · 文本/).waitFor()
+    assert.equal((await trace()).quota,"limit_reached")
+    await ask.fill("synthetic retry")
+    await button("发送").click()
+    await turn.getByText("fixture reply",{exact:true}).waitFor()
+    assert.deepEqual((await trace()).calls.filter(c=>c.method==="text.send").slice(-3).map(c=>c.params.text),
+      ["synthetic stop","synthetic quota","synthetic retry"])
   }
   assert.deepEqual(errors,[])
-  console.log(packaged?"Packaged plan isolation passed":"Catalog, project conversations, archive, local drafts, embedded single-click sends and challenge rejection passed")
+  console.log(packaged?"Packaged plan isolation passed":"Catalog, home chat, drafts, routing, role handoffs, stop and challenge rejection passed")
 }finally{
   if(app)await app.close()
   await rm(root,{recursive:true,maxRetries:5})

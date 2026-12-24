@@ -229,7 +229,8 @@ fn delivery(s: &Store) -> Result<Value> {
             "name":name,"session":sid.get(..8).ok_or(STALE)?,"granted":granted,
             "permit":permit,"binding":binding,"config":s.index.config,
             "account":account,"model":model.slug,"instructions":instructions_for("", &labels)?,
-            "seconds":inference::TIMEOUT_SECS,"maxBytes":inference::MAX_OUTPUT
+            "seconds":inference::TIMEOUT_SECS,"maxBytes":inference::MAX_OUTPUT,
+            "fixed":inference::INSTRUCTIONS,"team":team::disclosure()
         }))
     })
 }
@@ -251,13 +252,17 @@ pub(super) struct Runtime {
 fn target(s: &Store) -> Result<(String, super::store::Choice)> {
     channel::text_enabled()?;
     let reg = s.registration().ok_or(CONSENT)?;
-    match reg.quota.as_str() {
-        "limit_reached" => return Err("ERR_PLAN_LIMIT"),
-        "unavailable" => return Err("ERR_PLAN_UNAVAILABLE"),
-        "available" | "unknown" => {}
-        _ => return Err(STALE),
-    }
+    check_quota(&reg.quota)?;
     Ok((reg.alias.clone(), s.text_model()?.clone()))
+}
+fn check_quota(last: &str) -> Result<()> {
+    match last {
+        // A previous 429 is a receipt, not a durable client-side spending cap.
+        // The next user-initiated request checks the current provider allowance.
+        "limit_reached" | "available" | "unknown" => Ok(()),
+        "unavailable" => Err("ERR_PLAN_UNAVAILABLE"),
+        _ => Err(STALE),
+    }
 }
 impl Runtime {
     pub fn active(&self) -> bool {
@@ -497,6 +502,8 @@ impl Runtime {
         }
         if err == Some("ERR_PLAN_LIMIT") {
             s.restrict("limit_reached")?;
+        } else if err.is_none() && s.registration().is_some_and(|r| r.quota == "limit_reached") {
+            s.restrict("available")?;
         }
         if err == Some("ERR_PLAN_UNAVAILABLE") {
             s.restrict("unavailable")?;
@@ -748,6 +755,15 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn provider_limit_is_a_last_result_not_a_persistent_lock() {
+        for previous in ["unknown", "available", "limit_reached"] {
+            assert_eq!(check_quota(previous), Ok(()));
+        }
+        assert_eq!(check_quota("unavailable"), Err("ERR_PLAN_UNAVAILABLE"));
+        assert_eq!(check_quota("invalid"), Err(STALE));
+    }
+
     #[test]
     fn plain_text_preferences_are_disclosed_verbatim_and_count_toward_the_limit() {
         assert!(!ordinary_text("Centaurus Project Plan v1\n..."));

@@ -63,7 +63,7 @@ try{
     await panel.waitFor({state:"hidden"})
     await page.keyboard.press("Escape")
   }
-  const work="ChatGPT 文本任务",history="查看本机文本记录"
+  const history="查看本机文本记录"
   const launch=async(label,auth,exit={status:"closed"})=>{
     await app.evaluate(({app},next)=>{app.personalFixture.next=next},{auth,exit})
     await click(label)
@@ -72,7 +72,8 @@ try{
   const goal=page.getByLabel("任务目标",{exact:true})
   await goal.fill("留在个人项目中的草稿")
   await start()
-  await launch(work,"disconnected")
+  assert.equal(await button("ChatGPT 文本任务").count(),0)
+  await launch(history,"disconnected")
   await panel.getByText("未连接",{exact:true}).waitFor()
   await launch(history,"ready")
   await panel.locator("dl").getByText("本机测试模型",{exact:true}).waitFor()
@@ -84,13 +85,13 @@ try{
   const title=page.getByLabel("画布任务目标",{exact:true})
   await title.fill("留在画布的标题")
   await start()
-  await launch(work,"unconfigured",{status:"setup"})
+  await launch(history,"unconfigured",{status:"setup"})
   await panel.getByText("尚未关联",{exact:true}).waitFor()
   await launch(history,"authorizing")
   await panel.getByText("等待授权",{exact:true}).waitFor()
-  for(const label of [work,history])assert.equal(await button(label).count(),0)
+  assert.equal(await button(history).count(),0)
   await click("取消授权")
-  await button(work).waitFor()
+  await button(history).waitFor()
   await back()
   assert.equal(await title.inputValue(),"留在画布的标题")
 
@@ -103,13 +104,13 @@ try{
   },file)
   const asset=await page.evaluate(async()=> (await window.harness.importFiles()).ids[0])
   await start()
-  await launch(work,"ready",{status:"closed",asset})
+  await launch(history,"ready",{status:"closed",asset})
   await page.getByLabel("资料正文").filter({hasText:answer}).waitFor()
   assert.equal(await panel.count(),0)
   const calls=await app.evaluate(({app})=>app.personalFixture.opened)
-  assert.deepEqual(calls,[["work"],["history"],["work"],["history"],["work"]])
+  assert.deepEqual(calls,Array.from({length:5},()=>["history"]))
   assert.deepEqual(errors,[])
-  console.log("Settings use embedded work and history, refresh status, preserve drafts and reopen saved answers")
+  console.log("Settings open history only, refresh status, preserve drafts and reopen saved answers")
 }finally{
   await app?.close()
   await rm(scratch,{recursive:true,maxRetries:5,retryDelay:200})

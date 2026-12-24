@@ -866,6 +866,31 @@ fn project_conversations_filter_before_paging_and_keep_unsent_drafts_recoverable
 }
 
 #[test]
+fn conversations_keep_full_chat_replies_without_expanding_local_notes() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let d = draft();
+    let make = |model: &str, response: &str| {
+        serde_json::from_value(json!({"space":d.space,"id":d.session,"generation":1,
+            "goal":"","model":model,"kind":"","sources":[],
+            "message":{"goal":"合成问题","edit":false,"response":response}}))
+        .unwrap()
+    };
+    let full = "答".repeat(21845) + "!";
+    assert_eq!(db.write_session(make("local", &full)), Err(INVALID));
+    assert_eq!(
+        db.write_session(make("chatgpt", &format!("{full}!"))),
+        Err(INVALID)
+    );
+    db.write_session(make("chatgpt", &full)).unwrap();
+    drop(db);
+    let db = Store::open(&path.0, OWNER, false).unwrap();
+    let read = db.open_session(&d.space, &d.session, None).unwrap();
+    assert_eq!(read["turns"][0]["response"], full);
+    assert_eq!(db.open_session(OTHER, &d.session, None), Err(DENIED));
+}
+
+#[test]
 fn conversations_restore_independent_drafts_and_versions() {
     let path = Temp::new();
     let mut db = Store::open(&path.0, OWNER, true).unwrap();

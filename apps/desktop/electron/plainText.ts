@@ -21,11 +21,11 @@ export function offerPlain(d:Disclosure,state:{account:string;model:string;confi
     preview:{ticket,name,session,granted,instructions},
     permit:d.permit,
     match:(fresh:unknown)=>isDeepStrictEqual(d,fresh),
-    begin(input:{ticket:string;expected_config_revision:number;text:string}){
+    begin(input:{ticket:string;expected_config_revision:number;text:string},expectedInstructions=instructions){
       if(input.ticket!==ticket||input.expected_config_revision!==config)throw "ERR_POLICY_CHANGED"
       const until=performance.now()+15_000
       let stage:"send"|"project_access"|undefined=granted?"send":"project_access"
-      const expected={account,model,seconds,maxBytes,instructions,text:input.text}
+      const expected={account,model,seconds,maxBytes,instructions:expectedInstructions,text:input.text}
       return (kind:string,details:unknown)=>{
         const valid=kind===stage&&performance.now()<until&&
           isDeepStrictEqual(details,kind==="project_access"?{name,session}:expected)

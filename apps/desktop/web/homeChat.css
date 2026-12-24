@@ -1,0 +1,20 @@
+.home-chat-hint{font-size:12px;line-height:1.65;color:var(--muted);margin:4px 12px 0;overflow-wrap:anywhere}
+.home-chat-hint summary,.home-chat-receipt summary{cursor:pointer}
+.home-chat-hint>details[open]{max-height:min(28vh,260px);overflow:auto;padding-right:8px}
+.home-chat-hint details>div{white-space:pre-wrap;margin-block:4px}
+.home-chat-hint fieldset{border:none;padding:6px 0;display:grid;gap:6px;margin:0;min-width:0}
+.home-chat-hint .criteria fieldset{grid-template-columns:repeat(auto-fit,minmax(124px,1fr))}
+.home-chat-hint label{display:grid;gap:3px}
+.home-chat-hint :is(input,textarea){background:var(--paper);color:var(--ink);border:1px solid var(--stroke);border-radius:6px;padding:6px;width:100%;min-width:0;font:inherit}
+.home-chat-hint [role=alert]{color:var(--ink)}
+.home-chat-receipt .checks{flex-basis:100%;font-size:13px}
+.home-chat-receipt .checks h3{font-size:13px;margin:0}
+.home-chat-receipt .checks ul{padding-left:0;list-style:none;margin:4px 0}
+.home-chat-receipt .checks strong{margin-right:8px}
+.home-chat-receipt .checks .pass{color:var(--primary)}
+.home-chat-hint button,.home-chat-progress button{color:var(--primary);padding:3px 6px}
+.home-chat-progress .row,.home-chat-receipt{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:8px}
+.home-chat-progress button,.home-chat-receipt button{display:inline-flex;align-items:center;gap:5px;font-size:13px}
+.home-chat-receipt details{font-size:12px;color:var(--muted)}
+.home-chat-receipt button{padding:5px 9px}
+.turn-scroll .chat-reply-note{white-space:pre-wrap;overflow-wrap:anywhere}

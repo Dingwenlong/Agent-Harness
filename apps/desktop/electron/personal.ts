@@ -8,7 +8,7 @@ import { copyProjectAnswer, type ProjectBridge, type ProjectScope } from "./proj
 import type { ConfirmLoop } from "./projectLoop"
 import { retiredTaskMessage } from "../transition"
 import {checkLabels,isReflection,parseReflection,type Reflection} from "../reflection"
-import type { ConfiguredModels, CustomProviderId, PersonalView, PersonalAction, WorkExit, WorkAppearance } from "../shared"
+import type { ConfiguredModels, CustomProviderId, PersonalView, PersonalAction, WorkExit, WorkAppearance, WorkSurface } from "../shared"
 import { projectPlanModels } from "./planModels"
 import { providerIds, validModel } from "../provider"
 
@@ -17,6 +17,8 @@ import { selectTools, SelectionError, textExtensions } from "./toolSelection"
 import { hasContent } from "./library"
 import { confirmText, textHost } from "./textHost"
 import { offerPlain } from "./plainText"
+import { homeOffer, homeReply, type HomeRequest } from "./homeChat"
+import type { ChatResult } from "../homeChat"
 
 type Register = (channel: string, handler: (input: any)=>Promise<unknown>)=>void
 const actions:PersonalAction[] = ["status","connect","reauthorize","cancel","configure","select","toggle","set_models","activate","remove","disconnect","usage"]
@@ -119,7 +121,7 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
   let closed=false, opening=true, prompting=false
   let pending:{id:string, resolve:(v:any)=>void, reject:(why:string)=>void,permit?:()=>Promise<boolean>,
     recheck?:ReturnType<typeof projectionRecheck>,large?:boolean,plain?:(kind:string,details:unknown)=>boolean}|undefined
-  let team:{id:string,step:number,limit:number,permit:()=>Promise<boolean>}|undefined
+  let team:{id:string,step:number,limit:number,permit:()=>Promise<boolean>,automatic?:(kind:string,details:unknown)=>boolean}|undefined
   let notice:string|undefined,flow:string|undefined
   const live=()=>!closed&&valid()&&!win.isDestroyed()
   const write=(value:unknown)=>{
@@ -139,7 +141,14 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
   // session and current Work surface, never to a concurrent status request.
   async function reviewTurn(d:any){
     const active=team,owner=textOwner()
-    if(!active||d?.id!==active.id||d.step!==active.step||d.step>active.limit||!d.review||!owner)return 0
+    if(!active||d?.id!==active.id||d.step!==active.step||d.step>active.limit||!d.review)return 0
+    if(active.automatic){
+      if(!win.isVisible())return 2
+      if(!await active.permit()||!live()||team!==active||!active.automatic("team_send",d))return 0
+      active.step++
+      return 1
+    }
+    if(!owner)return 0
     const current=()=>live()&&team===active&&textOwner()===owner&&!owner.isDestroyed()
     if(!current())return 0
     if(!owner.isVisible()||!owner.isFocused()||!owner.isEnabled())return 2
@@ -209,7 +218,7 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
       try{write({request_id:id,method,params})}catch{close()}
     })
     if(method==="text.team_start"&&permit&&reply?.run?.id===(params as {id:string}).id)
-      team={id:reply.run.id,step:2,limit:3+2*(params as {goal:{max_repairs:number}}).goal.max_repairs,permit}
+      team={id:reply.run.id,step:2,limit:3+2*(params as {goal:{max_repairs:number}}).goal.max_repairs,permit,automatic:plain}
     if(method==="text.status"&&!reply?.run&&!reply?.next)team=undefined
     return reply
   }
@@ -277,7 +286,9 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
   const sameScope=(scope?:ProjectScope)=>leaseScope?.space===scope?.space&&leaseScope?.session===scope?.session
   let loopConsent:ConfirmLoop|undefined
   let offered:ReturnType<typeof offerPlain>|undefined
-  const text=textHost(async(owner,method,p,mode)=>{
+  const text=textHost((owner,method,p,mode)=>work(owner,method,p,mode))
+  async function work(owner:BrowserWindow,method:string,p:object,mode:WorkSurface,home=false):Promise<any>{
+    const owns=()=>home?!text.owner()&&owner===win:text.owner()===owner
     if(!channel?.live())return {error:"ERR_SERVICE_CLOSED"}
     if(busy)return {error:"ERR_PLAN_BUSY"}
     const doc=generation
@@ -285,7 +296,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     try{
       // The workspace could still switch sessions during the asynchronous
       // opening of an embedded view. Never disclose even history on a stale lease.
-      if(!sameScope(await projects.scope())||doc!==generation||!channel?.live()||text.owner()!==owner)
+      if(!sameScope(await projects.scope())||doc!==generation||!channel?.live()||!owns())
         throw "ERR_POLICY_CHANGED"
       if(method.startsWith("custom_")){
         const bound=channel
@@ -376,7 +387,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
       }
       if(method==="saveProject"){
         const bound=channel
-        const live=()=>generation===doc&&bound.live()&&text.owner()===owner
+        const live=()=>generation===doc&&bound.live()&&owns()
         const {id}=p as {id:string}
         const saved=await copyProjectAnswer(()=>bound.rpc("text.project_copy",{id}),projects,live,
           async detail=>{
@@ -389,12 +400,13 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
             return response===1&&performance.now()<until&&live()
           })
         if(!saved)return {cancelled:true}
+        if(home)return {projectPlan:saved}
         lastProjectPlan=saved
         return {saved:true}
       }
       if(method==="save"){
         const bound=channel
-        const live=()=>generation===doc&&bound.live()&&text.owner()===owner
+        const live=()=>generation===doc&&bound.live()&&owns()
         const {id}=p as {id:string}
         const target=await projects.target()
         if(!live()||!sameScope(await projects.scope())||leaseScope&&target.space!==leaseScope.space)throw "ERR_POLICY_CHANGED"
@@ -414,6 +426,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
             return response===1&&live()
           },studio,undefined,target.space===target.home?undefined:target.space)
         if(asset===undefined)return {cancelled:true}
+        if(home)return {asset}
         lastAsset=asset
         return {saved:true}
       }
@@ -457,7 +470,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
       }
       const bound=channel
       const result=await bound.rpc("text."+method,p)
-      if((mode==="work"||mode==="history")&&["status","switch_model","review","stop"].includes(method)){
+      if(mode==="work"&&["status","switch_model","review","stop"].includes(method)){
         offered=undefined
         if(!result.run&&!result.next&&result.auth==="authorized"&&result.model){
           try{
@@ -476,19 +489,19 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
       return result
     }catch(e){return {error:channel?.live()?safe(e):"ERR_SERVICE_CLOSED"}}
     finally{if(generation===doc)busy=false}
-  })
-  const reset=()=>{generation++;offered=undefined;loopConsent=undefined;text.close();channel?.close();channel=undefined;busy=false}
+  }
+  let homeReady:{bound:ReturnType<typeof attach>;offer:ReturnType<typeof homeOffer>}|undefined
+  let homeTurn:{bound:ReturnType<typeof attach>;ticket:string;sent:HomeRequest;running:boolean;accepted?:boolean}|undefined
+  const reset=()=>{generation++;homeReady=homeTurn=undefined;offered=undefined;loopConsent=undefined;text.close();channel?.close();channel=undefined;busy=false}
   handle("work-plan-run",async ()=>{throw Error(retiredTaskMessage)})
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
   win.once("closed",reset)
   app.once("will-quit",reset)
-  // Only an explicit choice of surface can come from the workspace.
-  // This handler never takes a goal, history id, attachment, or approval.
   async function connected(doc:number,planScope?:ProjectScope){
     const scope=planScope??await projects.scope()
     if(doc!==generation)throw stopped
-    if(!sameScope(scope))channel?.close()
+    if(!sameScope(scope)){homeReady=homeTurn=undefined;channel?.close()}
     if(!channel?.live()){
       const binary=await packageBinary()
       if(doc!==generation)throw stopped
@@ -500,6 +513,86 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     if(doc!==generation||!channel?.live())throw stopped
     return channel
   }
+  // Scoped, single-use offers are distinct from the isolated history surface.
+  // A workspace can never fetch a history list or choose a personal task ID.
+  handle("personal-chat",async (input):Promise<ChatResult>=>{
+    if(!input||typeof input!=="object"||Array.isArray(input))return {error:"ERR_INVALID_REQUEST"}
+    const {action,ticket}=input
+    const keys=Object.keys(input).sort().join(",")
+    if(action==="prepare"?keys!=="action,config,model,session,space"||!validTicket(input.session)||!validTicket(input.space):
+      !validTicket(ticket)||(action==="send"?keys!=="action,body,ticket"&&keys!=="action,body,fields,ticket":
+        action==="review"?keys!=="accept,action,ticket"||typeof input.accept!=="boolean":
+        !["poll","stop","save"].includes(action)||keys!=="action,ticket"))return {error:"ERR_INVALID_REQUEST"}
+    if(busy||text.owner())return {error:"ERR_PLAN_BUSY"}
+    const doc=generation
+    const turn=homeTurn
+    const current=async(bound:ReturnType<typeof attach>)=>sameScope(await projects.scope())&&
+      !!leaseScope&&doc===generation&&bound===channel&&bound.live()&&!text.owner()
+    if(action==="save"){
+      if(!turn||turn.ticket!==ticket||!turn.accepted||turn.bound!==channel||!foreground())return {error:"ERR_POLICY_CHANGED"}
+      return work(win,turn.sent.kind==="plan"?"saveProject":"save",{id:turn.sent.id},"work",true)
+    }
+    busy=true
+    try{
+      if(action==="prepare"){
+        const scope=await projects.scope()
+        if(!scope||scope.space!==input.space||scope.session!==input.session)throw "ERR_SCOPE_INVALID"
+        const bound=await connected(doc,scope)
+        const state=await bound.rpc("text.status")
+        if(state.model!==input.model||state.config!==input.config)throw "ERR_POLICY_CHANGED"
+        const offer=homeOffer(await bound.rpc("text.delivery"),state)
+        if(!await current(bound)||offer.preview.session!==scope.session.slice(0,8))throw "ERR_POLICY_CHANGED"
+        homeReady={bound,offer}
+        return {delivery:offer.preview}
+      }
+      if(action==="send"){
+        const ready=homeReady
+        if(!ready||ticket!==ready.offer.preview.ticket||!foreground())throw "ERR_POLICY_CHANGED"
+        homeReady=undefined
+        const {bound,offer}=ready
+        const sent=offer.bind(ticket,input.body,input.fields)
+        if(!await current(bound)||!offer.match(await bound.rpc("text.delivery")))throw "ERR_POLICY_CHANGED"
+        const active=homeTurn={bound,ticket,sent,running:true}
+        let started=false
+        const permit=async()=>homeTurn===active&&active.running&&await current(bound)&&
+          offer.permit===await projects.planningPermit().catch(()=>undefined)&&homeTurn===active&&active.running&&bound.live()
+        try{
+          if(!await permit()||!foreground())throw "ERR_POLICY_CHANGED"
+          const state=await bound.rpc(sent.method,sent.params,async()=>await permit()&&
+            (started&&sent.kind==="team"?win.isVisible():foreground()),sent.confirm)
+          if(state.run&&state.run.id!==sent.id||!await current(bound))throw "ERR_POLICY_CHANGED"
+          started=true
+          return {running:true}
+        }catch(e){if(homeTurn===active)homeTurn=undefined;throw e}
+      }
+      if(!turn||turn.ticket!==ticket||!await current(turn.bound))throw "ERR_POLICY_CHANGED"
+      const {sent,bound}=turn
+      if(action==="review"){
+        if(turn.running||!foreground())throw "ERR_POLICY_CHANGED"
+        await bound.rpc("text.review",{id:sent.id,accept:input.accept})
+      }else{
+        if(!turn.running)throw "ERR_POLICY_CHANGED"
+        const state=await bound.rpc(action==="stop"?"text.stop":"text.status",action==="stop"?{id:sent.id}:{})
+        if(!await current(bound))throw "ERR_POLICY_CHANGED"
+        if(state.run||state.next){
+          if((state.run??state.next).id!==sent.id)throw "ERR_POLICY_CHANGED"
+          return {running:true,partial:sent.kind==="text"?state.run?.partial:undefined,step:state.next?.step}
+        }
+        const result=homeReply(sent,(await bound.rpc("text.history")).items,state.teamError)
+        if(!await current(bound))throw "ERR_POLICY_CHANGED"
+        turn.running=false
+        return {result}
+      }
+      const result=homeReply(sent,(await bound.rpc("text.history")).items)
+      if(!await current(bound))throw "ERR_POLICY_CHANGED"
+      turn.accepted=result.outcome==="accepted"&&result.canSave
+      return {result}
+    }catch(e){
+      if(turn&&turn.ticket===ticket&&(action==="poll"||action==="stop"))turn.running=false
+      return {error:e instanceof Error&&e.message==="ERR_SCOPE_INVALID"?"ERR_SCOPE_INVALID":safe(e)}
+    }
+    finally{if(doc===generation)busy=false}
+  })
   // Exclusively lease the authenticated channel to one foreground project.
   // This callback is main-process only, outside both renderer method lists.
   projects.bindLoop(async (confirm,signal,execute,scope)=>{

@@ -95,12 +95,16 @@ try{
     ipcMain.removeHandler("personal-models")
     ipcMain.handle("personal-models",()=>({custom:[],plan:{config_revision:1,selected:model,models:[model]}}))
     app.opened=[]
-    ipcMain.removeHandler("personal-work-open")
-    ipcMain.handle("personal-work-open",(_e,...args)=>{
-      app.opened.push(args)
-      return {status:"closed",asset:args[0]==="work"?fixture.asset:undefined}
+    ipcMain.removeHandler("personal-chat")
+    ipcMain.handle("personal-chat",(_e,{action})=>{
+      if(action==="prepare")return {delivery:{ticket:"c".repeat(32),granted:true,name:"测试项目",session:"12345678",instructions:"仅输出文本"}}
+      app.opened.push(action)
+      if(action==="send")return {running:true}
+      if(action==="save")return {asset:fixture.asset}
+      return {result:{kind:"text",status:"completed",body:fixture.answer,model:"test-chatgpt",
+        outcome:action==="review"?"accepted":"pending",canSave:true}}
     })
-  },{profile,asset})
+  },{profile,asset,answer})
   await page.getByLabel("任务目标").fill("仅在本机的草稿")
   await click("添加资料")
   await page.getByRole("dialog").getByRole("button",{name:/创意方向/}).click()
@@ -113,7 +117,8 @@ try{
   await page.locator(".model-row").filter({hasText:"Test ChatGPT"}).click()
   await page.getByLabel("任务目标").fill("单独核对一段文字")
   await click("发送")
-  await click("打开 ChatGPT")
+  await click("采纳回答")
+  await click("保存到资料库")
   await page.getByLabel("资料正文").filter({hasText:answer}).waitFor()
   assert.equal(await page.getByLabel("资料正文").locator("em").count(),0)
   await button("提炼知识").waitFor()
@@ -138,7 +143,7 @@ try{
   // New sessions cannot inherit drafts or selected files from an earlier session.
   assert.equal(await page.getByLabel("任务目标").inputValue(),"")
   assert.equal(await page.locator(".ct-attachments").getByText(/创意方向/).count(),0)
-  assert.deepEqual(await app.evaluate(({app})=>app.opened),[["work"]])
+  assert.deepEqual(await app.evaluate(({app})=>app.opened),["send","poll","review","save"])
   const result=await page.evaluate(()=>window.harness.command({op:"state"}))
   assert.deepEqual(result.jobs,[])
   assert.deepEqual(result.mode_tasks,[])

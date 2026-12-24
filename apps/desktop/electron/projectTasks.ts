@@ -612,7 +612,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       (input.message===null||(exact(input.message,["goal","response","edit"])||
         exact(input.message,["goal","response","edit","separate"])&&input.message.edit===true&&input.message.separate===true)&&
         typeof input.message.goal==="string"&&input.message.goal.length<=32768&&
-        typeof input.message.response==="string"&&input.message.response.length<=2048&&typeof input.message.edit==="boolean"))
+        typeof input.message.response==="string"&&Buffer.byteLength(input.message.response)<=(input.model==="chatgpt"?65536:2048)&&typeof input.message.edit==="boolean"))
     requireValid(same(input.space,input.id)||!active&&input.generation===0,"ERR_SCOPE_INVALID")
     if(quotes!==undefined){
       const message=input.message

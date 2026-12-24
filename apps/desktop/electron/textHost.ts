@@ -140,7 +140,7 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object,mode:Wor
       return {error:"ERR_INVALID_REQUEST"}
     if(method!=="back"&&method.startsWith("custom_")!==(view.mode==="custom"))return {error:"ERR_INVALID_REQUEST"}
     if(method.startsWith("team_")&&view.mode!=="work")return {error:"ERR_INVALID_REQUEST"}
-    if(method==="send_plain"&&view.mode!=="work"&&view.mode!=="history")return {error:"ERR_INVALID_REQUEST"}
+    if(method==="send_plain"&&view.mode!=="work"||method==="send"&&view.mode==="history")return {error:"ERR_INVALID_REQUEST"}
     if(method==="adoptReflection"&&view.mode!=="reflect")return {error:"ERR_INVALID_REQUEST"}
     if(method==="send"&&(view.mode==="reflect"?!validReflectionInput(p.text):isReflection(p.text)))return {error:"ERR_INVALID_REQUEST"}
     if(view.mode==="reflect"&&(method==="save"||method==="saveProject"))
