@@ -94,7 +94,9 @@ export function useHomeChat(space:string,session:string,plan:PlanModels|undefine
     return result
   }
   function stop(){cancel.current=true;show(old=>old&&{...old,stopping:true})}
-  return {ready,refresh,execute,receipt,pending,decide,stop,fields,invalid,
+  // Preparing the next message and reviewing this reply share one host channel.
+  // A failed preparation is settled too. Keep the previous receipt actionable.
+  return {ready,preparing:!!key&&!ready,refresh,execute,receipt,pending,decide,stop,fields,invalid,
     options:{kind,extra,setExtra,criteria,setCriteria,invalid,expanded,expand}}
 }
 
@@ -154,7 +156,7 @@ export function ChatProgress({active,space,stop}:{active:Pending;space:string;st
   </div>
 }
 
-export function ChatReceipt({entry,act}:{entry:Receipt;act:(action:"review"|"save",accept?:boolean)=>void}){
+export function ChatReceipt({entry,act,busy}:{entry:Receipt;act:(action:"review"|"save",accept?:boolean)=>void;busy:boolean}){
   const {reply,saved}=entry
   return <div className="home-chat-receipt">
     <small>{kindLabel[reply.kind]} · {reply.model} · {reply.total===undefined?"用量待核对":reply.total+" Token"}</small>
@@ -162,9 +164,9 @@ export function ChatReceipt({entry,act}:{entry:Receipt;act:(action:"review"|"sav
     {reply.steps&&<details><summary>协作记录 · {reply.steps.length} 步</summary>
       {reply.steps.map(s=><div key={s.step}>{s.step} · {s.step===1?"规划":s.step%2?"复核":"执行"} · {s.model} · {s.status==="completed"?"已完成":"未完成"}</div>)}</details>}
     {reply.canSave&&(reply.outcome==="pending"?<>
-      <button onClick={()=>act("review",false)}>不采纳</button>
-      <button className="outline" onClick={()=>act("review",true)}><Check size={14}/>采纳回答</button>
+      <button disabled={busy} onClick={()=>act("review",false)}>不采纳</button>
+      <button disabled={busy} className="outline" onClick={()=>act("review",true)}><Check size={14}/>采纳回答</button>
     </>:reply.outcome==="accepted"?saved?<small>已保存</small>:
-      <button className="outline" onClick={()=>act("save")}>{reply.kind==="plan"?"保存计划":"保存到资料库"}</button>:<small>未采纳</small>)}
+      <button disabled={busy} className="outline" onClick={()=>act("save")}>{reply.kind==="plan"?"保存计划":"保存到资料库"}</button>:<small>未采纳</small>)}
   </div>
 }

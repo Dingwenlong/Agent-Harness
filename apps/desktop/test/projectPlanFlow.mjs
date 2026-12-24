@@ -122,6 +122,9 @@ function attach(win,file,valid,textOwner,confirmLoop,daemon) {
       }
       if(method==="text.status")return state
       if(method==="text.delivery"){
+        // Keep the next draft's read in flight while the previous answer is visible.
+        if(scenario?.slowRefresh&&items.length&&!app.releaseRefresh)
+          await new Promise(done=>{app.releaseRefresh=done})
         let permission
         try{permission=await daemon.tasks({op:"plan.permission",...context})}catch{throw "ERR_PROJECT_RULE"}
         return {...state,name:"合成项目",session:context.session.slice(0,8),granted:true,
@@ -285,7 +288,18 @@ async function plan({app,page,home,click,trace,list,allow},scenario,checkCancel=
     await app.evaluate(({app})=>{app.trace.mismatch=false})
   }
   await click("发送")
-  await page.getByRole("button",{name:"采纳回答",exact:true}).waitFor()
+  const accept=page.getByRole("button",{name:"采纳回答",exact:true})
+  await accept.waitFor()
+  if(scenario.slowRefresh){
+    await until(()=>app.evaluate(({app})=>!!app.releaseRefresh),"next delivery pending")
+    try{
+      assert(await accept.isDisabled())
+      assert(await page.getByRole("button",{name:"不采纳",exact:true}).isDisabled())
+      assert(!(await trace()).calls.some(c=>c.method==="text.review"))
+    }finally{
+      await app.evaluate(({app})=>app.releaseRefresh())
+    }
+  }
   assert.equal(await page.locator("html[data-work-surface]").count(),0)
   const disclosed=(await trace()).sent[0].text
   assert(disclosed.startsWith("Centaurus Project Plan v1\n")&&disclosed.endsWith(scenario.goal))
@@ -414,8 +428,9 @@ function verifyFeedback(trace,scenario,approvals) {
 try{
   await prepare()
   let ref
-  await session(report,async ctx=>{
-    ref=await plan(ctx,report,true)
+  const slowReport={...report,slowRefresh:true}
+  await session(slowReport,async ctx=>{
+    ref=await plan(ctx,slowReport,true)
     const {click,list,page,trace}=ctx
     const saved=await list()
     assert.equal(saved.tasks.length,0)

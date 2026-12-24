@@ -1067,7 +1067,7 @@ export function ProjectDesk({studio}:Props){
                     <div className="chat-reply-body">
                       {last?.task?<TaskResultCard hasProgress={!!lastTask&&!last.restricted} task={lastTask} onOpen={()=>void run(async()=>delivered(await api.detail({space:id,id:last.task!})))}/>:
                         <p className="chat-reply-note">{last?.response}</p>}
-                      {receipt&&<ChatReceipt entry={receipt} act={decide}/>}
+                      {receipt&&<ChatReceipt entry={receipt} act={decide} busy={busy||chat.preparing}/>}
                       {last&&!last.task&&!last.restricted&&!busy&&!action.remote&&!receipt&&guidance!==last.response&&
                         <small className="chat-reply-guidance">{guidance}</small>}
                       <div className="row">
