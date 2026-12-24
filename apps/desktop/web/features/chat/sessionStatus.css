@@ -1,0 +1,42 @@
+/* Let only the conversation canvas give up a row. The navigation stays full height. */
+.desktop .project-shell:has(>.session-status){
+  display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto
+}
+.desktop[data-sidebar=open] .project-shell:has(>.session-status)>[data-left-rail]{grid-area:1/1/-1/2}
+.project-shell:has(>.session-status)>main{grid-area:1/2}
+.session-status{
+  grid-area:2/2;container:session-status / inline-size;min-width:0;min-height:32px;
+  margin-right:var(--bot-rail-width);padding:2px 10px 2px 14px;
+  display:flex;align-items:center;gap:8px;position:relative;z-index:2;
+  color:var(--muted);font-size:var(--read-meta);font-variant-numeric:tabular-nums
+}
+.session-folder{display:inline-flex;align-items:center;gap:5px;min-width:0;color:var(--secondary)}
+.composer-meta .session-folder{height:28px;padding:0 8px;max-width:190px}
+.session-folder svg{flex:none;color:var(--muted)}
+.session-status>div{flex:none}
+.session-usage{display:flex;align-items:center;gap:4px;flex:none;margin-left:auto}
+.usage-slot{position:relative}
+.usage-slot>button{
+  display:flex;align-items:center;gap:5px;padding:0 7px;height:26px;border-radius:6px;
+  font:inherit;color:inherit;white-space:nowrap
+}
+.usage-slot>button:is(:hover,[aria-expanded=true]){background:var(--hover);color:var(--ink)}
+.usage-ring{width:13px;height:13px;border-radius:50%;border:2px solid color-mix(in srgb,currentColor 38%,transparent)}
+.usage-pop{
+  position:absolute;right:0;bottom:100%;width:290px;max-height:calc(100dvh - 100px);overflow-y:auto;
+  background:var(--paper);color:var(--muted);border:1px solid var(--stroke);border-radius:12px;
+  padding:12px 16px;box-shadow:var(--float);line-height:1.6
+}
+.usage-head,.usage-pop dl>div,.usage-pop dt{display:flex;align-items:center;gap:6px}
+.usage-head{color:var(--ink);font-weight:500}
+.usage-head strong,.usage-pop dd{margin:0 0 0 auto;color:var(--secondary)}
+.usage-pop dl{margin:8px 0 0;display:grid;gap:5px}
+.usage-pop[data-kind=tokens] dl{padding-top:9px;border-top:1px solid var(--stroke)}
+.usage-pop[data-kind=context]{width:256px}
+.usage-track{height:4px;margin:10px 0 14px;border-radius:2px;background:var(--stroke)}
+.usage-pop[data-kind=context] dt::before{content:"";width:8px;height:8px;border-radius:2px;background:#a7afbc}
+.usage-pop[data-kind=context] dl>div:nth-child(2) dt::before{background:#aa87ed}
+.usage-pop[data-kind=context] dl>div:nth-child(3) dt::before{background:var(--primary)}
+@container session-status (max-width:560px){
+  .usage-cache{display:none}
+}

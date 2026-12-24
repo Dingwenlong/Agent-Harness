@@ -42,8 +42,8 @@
 .composer-meta .meta-pill:hover{background:var(--sheet);color:var(--ink)}
 .composer-meta .meta-pill svg{color:var(--muted)}
 .composer-meta .meta-pill.choice-active svg{color:var(--primary)}
-.composer-meta .learning-trigger{height:28px;padding:0 8px;border-radius:8px;font-size:var(--read-meta);color:var(--secondary)}
-.composer-meta .learning-trigger:hover{background:var(--sheet);color:var(--ink)}
+:is(.composer-meta,.session-status) .learning-trigger{height:28px;padding:0 8px;border-radius:8px;font-size:var(--read-meta);color:var(--secondary)}
+:is(.composer-meta,.session-status) .learning-trigger:hover{background:var(--sheet);color:var(--ink)}
 .unified .choice-empty{margin:0;padding:10px 10px 8px;font-size:13px;color:var(--muted)}
 .unified .choice-sep{height:1px;background:var(--stroke);margin:5px 4px}
 .unified .model-trigger{gap:6px}
@@ -107,7 +107,6 @@
 .turn-page .ct-tools{margin-top:2px}
 .ct-composer.unified[data-drag=true]{position:relative;outline:2px solid var(--primary);outline-offset:2px}
 .attachment-drop{pointer-events:none;position:absolute;z-index:3;inset:0;display:grid;place-items:center;border-radius:inherit;color:var(--primary);font-weight:600;background:color-mix(in srgb,var(--paper) 91%,var(--primary))}
-.turn-page .composer-meta{margin-top:8px}
 .shell .turn-scroll .row{flex-wrap:wrap;gap:8px;margin:0}
 .turn-page .ct-sender{margin:0 0 8px;gap:8px;align-items:center}
 .turn-page .ct-sender img{width:22px;height:22px}

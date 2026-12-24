@@ -8,6 +8,7 @@ import type {Preview} from "../features/bots/botStatus"
 import {WorkspaceSearch,type ProjectNavigation,type ProjectHit,type SearchHit} from "../features/search/workspaceEntries"
 import {labels,Mark,Sheet,Rail,Line,taskRows,type Page,type Row} from "./centaurus"
 import {Composer,GoalBubble,fresh,inferGoal,type CustomSelection,type RequestDraft} from "../features/chat/conversation"
+import {SessionStatus} from "../features/chat/sessionStatus"
 import {ChatHint,ChatProgress,ChatReceipt,useHomeChat} from "../features/chat/homeChat"
 import {clean} from "../features/canvas/board"
 import {visibleKnowledge} from "../../shared/library"
@@ -823,15 +824,25 @@ export function ProjectDesk({studio}:Props){
   const pending=projectPending+(entry&&studioShell?.ready?studioShell.pending:rows.filter(t=>t.pending).length)
   const spaces=data?.spaces??[]
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
-  const pageTitle=settings?labels.settings:page==="home"&&draft.sent?"任务对话":page==="plan"?"已保存的计划":labels[page]
   const action=route(draft,canvas)
   const usingPlan=draft.model==="chatgpt"&&!customChoice&&!/^\/learn(?:\s|$)/i.test(draft.goal.trim())
-  const chatBlock=canvas!=null||draft.ids.length||draft.sources.length||selection.refs.length?
+  const hasMaterials=canvas!=null||draft.ids.length>0||draft.sources.length>0||selection.refs.length>0
+  const chatBlock=hasMaterials?
     "画布、附件和引用仅供本机使用。请移除它们，或在模型菜单选择「仅用本机处理」。":
     !models.plan?.selected?"请在模型菜单选择已授权的 ChatGPT 套餐模型。":undefined
   const chat=useHomeChat(id,thread.id,models.plan,usingPlan&&!chatBlock&&!!thread.generation&&thread.space===id&&
     page==="home"&&!entry&&!settings&&!modal&&!draft.invalidated,draft.goal.trim())
   const pendingChat=chat.pending
+  const inConversation=!!draft.sent||!!pendingChat
+  const pageTitle=settings?labels.settings:page==="home"&&inConversation?"任务对话":page==="plan"?"已保存的计划":labels[page]
+  // A saved draft can be empty again. Check its session preferences before allowing a fresh start elsewhere.
+  const hasSessionContext=learningBound&&(!preview.turn||!!preview.turn.skill||preview.turn.memory.local.length>0)
+  const canSwitchProject=!inConversation&&!thread.turns.length&&!draft.goal.trim()&&!draft.ticket&&!draft.invalidated&&
+    !hasMaterials&&!hasSessionContext&&(!thread.space||thread.space===id)
+  const switchBlankProject=(space:string)=>void run(async()=>{
+    if(!canSwitchProject||sessions.latest()!==thread)return
+    await switchTo(space)
+  })
   const ticket=usingPlan?(chatBlock||chat.invalid?"":chat.ready?.delivery?.ticket??""):undefined
   const receipt=last&&chat.receipt?.key===draftKey+":"+last.position+":"+last.version?chat.receipt:undefined
   useEffect(()=>{
@@ -861,6 +872,8 @@ export function ProjectDesk({studio}:Props){
     if(result?.asset!==undefined){await loadBoard();openLibrary({tab:"files",asset:result.asset,saved:true})}
   })
   const guidance=canvas==null&&action.intent?"目标已保存，继续执行前会再次确认。":action.note
+  const preferences=project&&<LearningEntry key={draftKey} space={id} session={thread.id} bound={learningBound} preview={preview}
+    ensureSession={ensureLearningSession} openManager={tab=>void run(()=>openLearningPage(tab))}/>
   const composer=draft.invalidated?<div className="ct-ref-warning" role="alert">
     <b>草稿中的成果引用已失效</b>
     <p>失效版本已停止引用。请确认移除后再选择有效版本。目标和其余有效附件会保留。</p>
@@ -868,7 +881,7 @@ export function ProjectDesk({studio}:Props){
   </div>:<>
     <DiscoveryBanner key={"disc:"+draftKey} space={id} session={thread.id} preview={preview}/>
     <Composer key={draftKey} draft={draft} change={change} send={submit} chatTicket={ticket}
-      project={project} projects={spaces} switchProject={space=>void run(()=>switchTo(space))}
+      project={project} projects={spaces} switchProject={canSwitchProject?switchBlankProject:undefined}
       board={board} boards={projectBoards}
       choose={chooseCanvas} initialize={()=>void run(async()=>{
         if(draft.sources.length)throw Error("请先移除本机附件，再启用画布。")
@@ -888,10 +901,7 @@ export function ProjectDesk({studio}:Props){
       })} load={async()=>{try{await existing()}catch{fail("画布暂不可用。")}}}
       busy={busy} add={add} files={files} models={models} customChoice={customChoice}
       selectCustom={setCustomChoice} manageModels={()=>configure("models")} refreshModels={refreshModels} choosePlan={choosePlan}
-      trailing={project&&<>
-        <LearningEntry key={draftKey} space={id} session={thread.id} bound={learningBound} preview={preview}
-          ensureSession={ensureLearningSession} openManager={tab=>void run(()=>openLearningPage(tab))}/>
-      </>}/>
+      trailing={preferences}/>
     {usingPlan&&<ChatHint body={draft.goal.trim()} ready={chat.ready} problem={chatBlock} options={chat.options}
       rules={()=>setRulesProjectId(id)} retry={chat.refresh}/>}
     {usingPlan&&!models.plan?.selected&&<button className="ct-minor" onClick={()=>configure("personal")}>连接或配置模型</button>}
@@ -1040,7 +1050,7 @@ export function ProjectDesk({studio}:Props){
           busy={busy}/>:
           !project?<div className="start"><Mark/>{!problem?"正在打开本机项目…":<button onClick={()=>location.reload()}>重新载入</button>}</div>:
           <div className="workspace" inert={busy&&!pendingChat&&page!=="plan"||modal}>
-            {page==="home"&&(!draft.sent&&!pendingChat?<section className="ct-start">
+            {page==="home"&&(!inConversation?<section className="ct-start">
               <div className="ct-home single-home">
                 <div className="ct-hero"><h1>今天想完成什么？</h1></div>
                 {composer}
@@ -1165,6 +1175,10 @@ export function ProjectDesk({studio}:Props){
               reuse={reuse} revise={reviseProject} back={()=>go("tasks")}/>}
           </div>}
       </main>}
+      {!entry&&!settings&&page==="home"&&project&&inConversation&&
+        <SessionStatus key={draftKey} project={project} blocked={modal}>
+          <div inert={busy||!!pendingChat||!!draft.invalidated}>{preferences}</div>
+        </SessionStatus>}
       </ProjectBots>
     </div>
     {notice&&<div className="toast" role="status">{notice}</div>}

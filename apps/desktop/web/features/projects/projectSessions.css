@@ -1,7 +1,8 @@
+.desktop .shell nav .boards:has(> .session-tree){margin-top:4px;border-top:1px solid var(--stroke)}
 .desktop .shell nav .boards > *{flex-shrink:0}
 .desktop .shell nav .boards .nav-label button{width:28px;height:28px;justify-content:center;padding:0}
 .desktop .shell nav .session-tree{padding-bottom:10px}
-.desktop .shell nav .session-tree .nav-label{margin-top:4px}
+.desktop .shell nav .session-tree .nav-label{margin-top:0;border-top:0;height:39px}
 .project-inline-create{display:flex;align-items:center;gap:4px;padding:3px 4px 3px 10px;margin:2px 4px 4px;border-radius:8px;border:1px solid var(--edge);background:var(--paper)}
 .project-inline-create>svg{flex:none;color:var(--muted)}
 .project-inline-create input{flex:1;min-width:0;border:none;outline:none;background:transparent;font:inherit;font-size:var(--read-meta);color:var(--ink);padding:4px 2px}

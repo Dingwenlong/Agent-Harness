@@ -4,6 +4,7 @@ import type {Board,ConfiguredModels,CustomProviderId} from "../../../shared/desk
 import type {LocalAction,Project,ProjectSource} from "../../../shared/projectTasks"
 import type {FileOffer} from "../../../shared/conversation"
 import {usePlanCatalog} from "../models/planCatalog"
+import {SessionProject} from "./sessionStatus"
 import "./conversation.css"
 
 type Effort="low"|"medium"|"high"|"xhigh"
@@ -165,7 +166,7 @@ export function GoalBubble({text,busy,pause,apply,separate,heading}:EditProps){
 export type CustomSelection={id:CustomProviderId;model:string}
 export function Composer({draft,change,send,project,projects,switchProject,board,boards,choose,load,initialize,add,files,busy,models,customChoice,selectCustom,manageModels,refreshModels,choosePlan,trailing,chatTicket}:{
   draft:RequestDraft; change:(d:RequestDraft)=>void;send:(goal:string)=>void
-  project?:Project;projects:Project[];switchProject:(space:string)=>void
+  project?:Project;projects:Project[];switchProject?:(space:string)=>void
   board?:Board;boards:Board[];choose:(id?:number)=>void;load:()=>Promise<void>;initialize:()=>void;add:(offer?:FileOffer)=>Promise<void>
   files:string[];busy:boolean;models:ConfiguredModels;customChoice?:CustomSelection
   selectCustom:(choice?:CustomSelection)=>void;manageModels:()=>void;refreshModels:()=>Promise<void>;choosePlan:(target?:{ticket?:string;slug?:string})=>Promise<void>
@@ -209,6 +210,7 @@ export function Composer({draft,change,send,project,projects,switchProject,board
     }
   },[])
   useEffect(()=>{if(busy)drag(false)},[busy])
+  useEffect(()=>{if(menu==="projects"&&!switchProject)toggle(undefined)},[menu,switchProject])
   function hoverFiles(event:React.DragEvent<HTMLDivElement>){
     if(!event.dataTransfer.types.includes("Files"))return
     event.preventDefault()
@@ -380,9 +382,9 @@ export function Composer({draft,change,send,project,projects,switchProject,board
           disabled={!draft.goal.trim()||busy||chatTicket===""} onClick={submit}><ArrowUp size={20}/></button>
       </div>
     </div>
-    {project&&<div className="composer-meta">
+    {project&&!draft.sent&&<div className="composer-meta">
       <div className="composer-scope">
-        <div className="choice">
+        {switchProject?<div className="choice">
           <button type="button" className="meta-pill" aria-label="切换当前项目" aria-expanded={menu==="projects"}
             title={"归属项目 · "+project.name+"（点击切换）"}
             onClick={()=>toggle(menu==="projects"?undefined:"projects")}>
@@ -394,23 +396,21 @@ export function Composer({draft,change,send,project,projects,switchProject,board
               <Folder size={14}/><span className="ct-cut">{s.name}</span><span className="grow"/>{s.id===project.id&&<Check size={15}/>}
             </button>)}
           </div>}
+        </div>:<SessionProject project={project}/>}
+        <span className="composer-meta-sep" aria-hidden="true"/>
+        <div className="choice">
+          <button type="button" className={"meta-pill"+(board?" choice-active":"")} aria-label="选择画布" aria-expanded={menu==="boards"}
+            title={board?"已关联画布 · "+board.name:"当前不关联画布，可点此选择画布"}
+            onClick={()=>{if(menu==="boards")close();else{toggle("boards");void load()}}}>
+            <PanelsTopLeft size={14}/><span className="ct-cut">{board?.name??"不关联画布"}</span><ChevronDown size={12}/>
+          </button>
+          {menu==="boards"&&<div className="choice-menu">
+            <button aria-pressed={!board} onClick={()=>{close();choose()}}>不关联画布<span className="grow"/>{!board&&<Check size={15}/>}</button>
+            {!boards.length&&<button onClick={()=>{close();initialize()}}><Plus size={15}/>启用画布</button>}
+            {boards.map(b=><button key={b.id} aria-pressed={board?.id===b.id} onClick={()=>{close();choose(b.id)}}>
+              <PanelsTopLeft size={14}/><span className="ct-cut">{b.name}</span><span className="grow"/>{board?.id===b.id&&<Check size={15}/>}</button>)}
+          </div>}
         </div>
-        {!draft.sent&&<>
-          <span className="composer-meta-sep" aria-hidden="true"/>
-          <div className="choice">
-            <button type="button" className={"meta-pill"+(board?" choice-active":"")} aria-label="选择画布" aria-expanded={menu==="boards"}
-              title={board?"已关联画布 · "+board.name:"当前不关联画布，可点此选择画布"}
-              onClick={()=>{if(menu==="boards")close();else{toggle("boards");void load()}}}>
-              <PanelsTopLeft size={14}/><span className="ct-cut">{board?.name??"不关联画布"}</span><ChevronDown size={12}/>
-            </button>
-            {menu==="boards"&&<div className="choice-menu">
-              <button aria-pressed={!board} onClick={()=>{close();choose()}}>不关联画布<span className="grow"/>{!board&&<Check size={15}/>}</button>
-              {!boards.length&&<button onClick={()=>{close();initialize()}}><Plus size={15}/>启用画布</button>}
-              {boards.map(b=><button key={b.id} aria-pressed={board?.id===b.id} onClick={()=>{close();choose(b.id)}}>
-                <PanelsTopLeft size={14}/><span className="ct-cut">{b.name}</span><span className="grow"/>{board?.id===b.id&&<Check size={15}/>}</button>)}
-            </div>}
-          </div>
-        </>}
       </div>
       <span className="grow"/>
       {trailing}

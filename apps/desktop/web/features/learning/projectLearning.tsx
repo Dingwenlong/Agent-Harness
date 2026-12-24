@@ -132,7 +132,7 @@ export function LearningEntry({space,session,bound,preview,ensureSession,openMan
       const below=innerHeight-box.bottom-20,above=box.top-60
       const up=below<el.scrollHeight+2&&above>below
       el.style.maxHeight=Math.max(120,up?above:below)+"px"
-      const preferredLeft=box.right-el.offsetWidth
+      const preferredLeft=button.closest(".session-status")?box.left:box.right-el.offsetWidth
       el.style.left=Math.max(12,Math.min(preferredLeft,innerWidth-el.offsetWidth-12))+"px"
       el.style.top=(up?box.top-el.offsetHeight-8:box.bottom+8)+"px"
     }
@@ -438,7 +438,7 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
       <span><Layers size={24}/></span>
       <strong>把你满意的做法存成「常用模板」</strong>
       <p>{source?"挑一项已完成的任务，把操作步骤存下来，以后一键套用。":"任务确认完成后，点「存为常用模板」即可保存这套做法。"}</p>
-      <p>下次遇到同类任务，在输入框下方「会话偏好」里点一下就能套用。</p>
+      <p>下次遇到同类任务，在「会话偏好」里点一下就能套用。</p>
     </div>:<div className="learning-card learning-list">
     <div className="row spread">
       <strong>已保存的常用模板</strong>
