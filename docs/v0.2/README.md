@@ -2,7 +2,7 @@
 
 [架构](architecture-v0.2.md) · [控制台契约](agent-console-contract.md) · [小工具契约](mini-tools-contract.md) · [扩展目录契约](extension-directory-contract.md) · [验收表](acceptance.md) · [共用契约](contracts/README.md) · [架构决策](architecture-decisions.md)
 
-**[V0.2.0 内部基线已固定](beta.md)**　Windows x64 Alpha.6-p6 沿用 CTSK 8，小工具执行保持关闭。[Alpha.6 单任务协作与经验纠错](alpha.6.md)已签核。历史记录保留 ChatGPT 套餐实测结果。p6 使用隔离资料做离线复验，未验证 Claude、Gemini、DeepSeek 的真实 API Key 渠道，未发布公开 Beta。
+**[V0.2.0 内部基线已固定](beta.md)**　Windows x64 Alpha.6-p21 沿用 CTSK 8。[Alpha.6 单任务协作与经验纠错](alpha.6.md)已签核。p20 实测 ChatGPT 套餐，p21 修复回执操作时序并完成离线回归。Claude、Gemini、DeepSeek 的真实 API Key 验收仍阻塞，未发布公开 Beta。
 
 [分页设计](../ui/v0.2/README.md) · [桌面交互与确认边界](../ui/v0.2/desktop-shell.md) · [本版逐项回归](../regression/v0.2.md) · [产品能力继承与回归矩阵](../regression/README.md)
 
@@ -15,7 +15,7 @@
 | [alpha.5](alpha.5.md) | 画布引用与布局、项目草稿、技能四种保存位置、静态包导入导出。未开放小工具执行 | P1 |
 | [alpha.6](alpha.6.md) | 单任务多角色协作、独立复核、经验纠错与进化。签核后转入 Beta 综合验收 | P1 |
 
-六批结束后再进行 V0.2 Beta 综合验收。下文的 C、DIR、MT 编号用来追踪分项验收。
+六个批次均已完成。Beta 综合验收按[交付边界](beta.md#交付边界)分项记录，未开放并行子任务归并、外部插件证据页和小工具执行。下文的 C、DIR、MT 编号用来追踪分项验收。
 
 **后续顺序**　[V0.2.1](../v0.2.1/README.md) 先完成独立 Runtime、内部 SDK 与三语基础。**[V0.2.2 · 驾驶舱与我的 Bot](../v0.2.2/README.md)** 从 B1 起将任务记录和控制台统一为[驾驶舱](../v0.2.2/task-center-contract.md)，后续增加长期职责、例行任务与 Bot Designer。B1–B6 与本版分别验收。[交互稿](../ui/v0.2.2/README.md)使用合成样例。
 

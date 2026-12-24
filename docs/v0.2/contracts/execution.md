@@ -1,6 +1,6 @@
 # 执行、本机通信与恢复
 
-> **[V0.2.0 适用范围](../README.md)**　普通文本在主窗口内授权并发送，规划和协作独立核对。派发开关和重连见[控制台契约](../agent-console-contract.md)。
+> **[V0.2.0 适用范围](../README.md)**　套餐文本、规划和协作共用[新对话](../../ui/v0.2/desktop-shell.md#新对话中的-chatgpt-套餐)入口。生成计划不授予执行权限，协作须由用户最终验收。派发开关和重连见[控制台契约](../agent-console-contract.md)。
 
 本文细化[蓝图 v2.2](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/archive/v2/architecture-v2.2.md) 的本机执行与通信边界。[身份与凭据](identity.md) 定义工作区归属和授权，[服务商认证](provider-auth.md) 定义套餐渠道能力及对外投影，[模型流](gateway.md) 提供规范化请求，[SQLite DDL](../../../core/agent-storage/migrations/001-base.sql) 定义单个工作区的数据约束，[任务契约](task.md) 负责证据与验收。协议版本为整数 1，JSON 字段采用 `snake_case`。ID 为不透明非空字符串，跨端整数必须在 JavaScript 安全整数范围内。时间点用 UTC 毫秒，存活时间与预算另用单调时钟。可选字段缺省时省略。拒绝重复键、非有限数、非法 UTF-8、未知命令及未知权限字段。所有错误返回稳定代码，模型密钥、登录凭据、参数、路径和调用栈不得进入错误载荷。
 

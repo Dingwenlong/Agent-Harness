@@ -1,5 +1,9 @@
 # Centaurus 回归矩阵核验记录
 
+## V0.2.0 内部收口
+
+[Alpha.6-p21](../v0.2/beta.md) 沿用 `core/` 下的 Rust 包和 `apps/desktop/web/` 下的分区目录。仓库根目录运行 `python -B docs/regression/check.py` 核对 8 张表、516 项场景及证据路径，`python -B docs/regression/test_check.py` 全部 14 项通过，包含已移除路径的引用检查。`node docs/ui/v0.2/check-pages.mjs` 核对 33 组页面和两个目录，`node docs/regression/check-prototypes.mjs` 的 7 组 Edge 离线走查通过。V0.2 的 86 项保留原覆盖分类，真实模型与运行性能另见收口记录。
+
 ## 会话历史与连续追问
 
 [CTX-01–10](integration.md#会话历史)在原 506 项基础上新增 10 项，V0.2.1、V0.2.2、V0.2.3 分别为 27、76、23 项。前三项有[三语离线示例](../ui/v0.2.1/index.html#chat/history)，另七项为设计。合并核对继承场景后，矩阵检查、13 项检查器测试和 7 组 Edge 离线走查均通过。

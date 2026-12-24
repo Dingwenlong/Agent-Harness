@@ -1,6 +1,6 @@
 # 个人模型、授权与计费
 
-> **[V0.2.0 适用范围](../README.md)**　普通文本在主窗口页内授权并直接发送。规划、工具和协作单独确认。产品行为以[桌面交互](../../ui/v0.2/desktop-shell.md)为准。
+> **[V0.2.0 适用范围](../README.md)**　ChatGPT 套餐在[新对话](../../ui/v0.2/desktop-shell.md#新对话中的-chatgpt-套餐)中按本次输入识别文本、规划或协作。发送时核验当前项目与会话，协作仅在本任务内接续。工具授权、计划执行和成果验收分别确认。下文 V0.1 的独立输入页仅作历史对照。
 
 [架构总稿](../architecture-v0.2.md) · [任务与项目契约](task-space.md) · [AD28](../architecture-decisions.md) · [安全评审](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/v0.1/contracts/security-review.md) · [验收用例](../../regression/sources/tasks.md)
 

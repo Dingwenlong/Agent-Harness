@@ -2,7 +2,65 @@
 
 [实施顺序](README.md) · [验收清单](acceptance.md) · [86 项回归矩阵](../regression/v0.2.md) · [控制台契约 §6](agent-console-contract.md)
 
-**V0.2.0 内部收口 · Windows x64**　固定 `0.2.0-alpha.6` 的 p6 构建，协议 `task_space_v1`、任务库 CTSK 8。保留 Alpha 渠道和既有数据库格式。未发布公开 Beta，未设置 `v0.2.0-beta.1` 标签。
+**V0.2.0 内部收口 · Windows x64**　固定 `0.2.0-alpha.6` 的 **p21** 作为 V0.2.1 继承基线，协议 `task_space_v1`、任务库 CTSK 8。ChatGPT 套餐实机证据来自 p20。Claude、Gemini、DeepSeek 真实渠道仍阻塞。公开 Beta 暂缓，未归并到 `main`，未设置 `v0.2.0-beta.1` 标签。
+
+## 当前构建与回归
+
+| Windows x64 个人预览包 | 源码 | ZIP SHA-256 |
+| --- | --- | --- |
+| `Centaurus-v0.2.0-alpha.6-p21-win-x64.zip` | `815de6b` | `1ee65d03b0f8e9c792ef18b2c2982f614ce7643746b12666760441ef016f0004` |
+| `Centaurus-v0.2.0-alpha.6-p20-win-x64.zip` | `de92dba` | `400e9a2f7adfa9dda4b67dd09e17c0009d28b62a0ff80bf2b0cfc59d7386b0ac` |
+
+两个归档各 125 个文件，逐项比对解包内容、`personal-preview.json` 的 13 项摘要和桌面构建目录的 19 个文件。两包间只有 `resources/app/dist/app.js` 与清单变化。p21 清单 SHA-256 为 `c7736ad2c7daec70af493de6f7829fb9719de0a7b88236060259ed85e5da4ce8`。两包共用的 release daemon SHA-256 为 `7ad59efd86e1e6984930b280a0947fd4b5f10b1c870c799f8274b84bd984b02e`。
+
+**回执操作修复。** 首轮桌面回归在「保存计划」处超时。复现时，下一轮权限核对仍占用同一通道，提前采纳会收到 `ERR_PLAN_BUSY`。p21 保留已显示的回答，在核对完成前禁用采纳、拒绝和保存。[定向回归](../../apps/desktop/test/projectPlanFlow.mjs)主动挂起下一次核对，确认期间无采纳请求，再释放并核对一次有效采纳和计划保存。未增加自动重试。
+
+| 项目 | 验证结果 |
+| --- | --- |
+| Rust 工作区 | 锁定依赖的离线 release 回归 470 项通过，0 失败。3 项默认忽略中另跑真实 QuickJS 和千任务管道测试，共 472 项通过。未运行外部发现和 JWKS 联网测试 |
+| p21 桌面 | TypeScript 和打包构建通过。修复后完整重跑 `npm test` 的 4 项预检和 39 个脚本，全部通过。模型回执均为隔离测试数据 |
+| 历史兼容 | `7dae8f6` 隔离构建、旧库结算、3 个命令行脚本和 6 个页面脚本通过。原作业结算两次，新增作业为零 |
+| p21 打包版 | [个人版隔离](../../apps/desktop/test/personal.mjs)、主页、项目任务、项目路由、跨画布投影、目录隔离及[派发与升级](../../apps/desktop/test/dispatch.mjs)共 7 个脚本通过。Alpha.3a-p1 恢复 CTSK 7，p21 升至 8，旧端拒绝打开升级库 |
+| 设计与契约 | 身份、任务、存储、网关和服务商授权 5 组离线契约通过。八表 516 项索引、14 项检查器测试、33 组页面链接、7 组 Edge 离线走查见[核验记录](../regression/verification.md)。[86 项场景](../regression/v0.2.md)按原分类交接 |
+
+恢复时先停写，核对完整同版包、任务库、已提交 WAL 和未决回执。只在隔离副本验证恢复，禁止用旧库覆盖新增记录或自动重发。CTSK 7 客户端仅可使用升级前的完整副本。[离线复跑入口](#离线复跑入口) · [交付边界](#交付边界)
+
+## p20 真实渠道复验
+
+仅用验收项目同一会话的合成输入，在主窗口通过 ChatGPT 套餐 `gpt-6.3-astra` 发送。四次均为 `chatgpt_oauth`、HTTP 200，各有一条认领与一条结算记录。未调用 API Key 或工具，未弹出额外的授权或发送确认框。
+
+| 操作 | 耗时 | 输入 / 输出 / 合计 Token | 结果 |
+| --- | ---: | --- | --- |
+| 已授权时直接发送 17 × 4 | 4,016 ms | 42 / 5 / 47 | 返回 68 |
+| 生成合成文具清单时停止 | 5,273 ms | 未知 | 已收到流式响应，`stopped`、任务 `cancelled`、`ERR_PLAN_CANCELLED`，未保存有效回答 |
+| 恢复联网后重新授权并发送 23 + 19 | 2,844 ms | 39 / 5 / 44 | 返回 42 |
+| 自动规划读书会清单 | 4,314 ms | 371 / 65 / 436 | 返回 3 项建议，未采纳、未执行 |
+
+- **撤权与恢复。** 项目规则从 v3 按需联网改为 v4 仅本机，保存一次即生效。输入新目标后发送按钮禁用，按 Enter 也未新增认领。恢复至 v5 时草稿保留，旧许可未复活。页面明确提示「发送即授权当前项目与会话」，再次主动发送后授权记录由 2 增至 3。两次规则变化均有审计。本次未撤销账号登录。
+- **用量。** 3 条完成回执均为 `validated_sse`，合计输入 452、输出 75，共 527 Token。4 次请求的认领和结算数分别从 4 增至 8。停止项用量未知，未按零计。套餐账本仍为 `usage_pending=true`，`cost_micros` 为空。已核对本机结算，平台最终扣费未核实。
+- **待验。** p21 尚未使用低成本套餐模型做实机补测。Claude、Gemini、DeepSeek 三家 API Key 均未配置，各自的发送、用量、生成中取消、项目撤权与恢复继续记为阻塞。模拟回执不计入真实渠道通过。
+
+## 单主窗口性能与空闲观察
+
+Windows x64、Intel Core i5-12400F，1,000 条可见历史、2 个活动根、首屏 50 行。按[控制台契约 `6](agent-console-contract.md)分别记录[管道往返](../../core/agent-daemon/tests/desktop/console_load.rs)和[主窗口布局](../../apps/desktop/test/consoleWindow.mjs)。两包首屏 P95 均低于 300 ms，验收操作到更新 P95 均低于 1 s。
+
+| 样本 | 次数 | P50 ms | P95 ms | 最大 ms |
+| --- | ---: | ---: | ---: | ---: |
+| daemon 热态首屏 | 40 | 54.624 | 65.501 | 75.887 |
+| 按任务键详情 | 40 | 1.511 | 2.185 | 3.185 |
+| 第二页 | 40 | 50.099 | 57.986 | 65.866 |
+| 并发写入验收记录 | 40 | 61.825 | 89.401 | 90.390 |
+| 排在 8 次 Studio 读取后 | 40 | 52.534 | 61.386 | 79.420 |
+| 外部写入至事件通知 | 20 | 211.725 | 219.158 | 220.108 |
+| 外部写入至重取快照 | 20 | 268.080 | 277.517 | 289.924 |
+| p20 打开至首屏布局 | 50 | 89.5 | 122.9 | 137.8 |
+| p20 验收操作至布局更新 | 20 | 249.3 | 266.4 | 294.0 |
+| p21 打开至首屏布局 | 50 | 70.8 | 95.1 | 102.4 |
+| p21 验收操作至布局更新 | 20 | 220.1 | 231.3 | 232.0 |
+
+p21 连续开关控制台 50 次，回收后前后均为 2 个文档、1,517 个节点、282 个监听器。p20 另做 600 秒空闲观察，11 次采样期间维持 1 个活动订阅，续订 5 次。关闭后累计建立和释放各 78 次，净增为零。任务、修订、工具记录和反馈计数未变，无新增模型请求或业务工具派发。主进程与渲染进程工作集分别从 166 / 176 MiB 到 160 / 148 MiB。未覆盖三窗口并发与整夜驻留。
+
+以下 p14、p6、p2 和 p3 均为历史记录，沿用各次验收时的界面、样本与配置。
 
 ## p14 新对话套餐补测
 
@@ -139,9 +197,9 @@ review-intent-to-layout,262200,256500,257100,253000,257700,326700,250500,299100,
 
 </details>
 
-## p6 离线复跑入口
+## 离线复跑入口
 
-从 Windows 仓库根目录执行。打包测试使用隔离资料目录，需已解压 p6 和 Alpha.3a-p1，命令中的目录与本次复验一致。主窗口回归使用模拟模型，不会发起真实套餐请求。
+从含 `Cargo.toml`、`core/` 和 `apps/desktop/` 的 Windows 仓库根目录执行。预先准备锁定依赖、完整 Git 历史和已解压的 p20、p21、Alpha.3a-p1。打包测试使用隔离资料目录，主窗口回归使用模拟模型，不发起真实套餐请求。
 
 ```powershell
 cargo build --release --locked --offline -p agent-daemon
@@ -152,14 +210,16 @@ Set-Location apps/desktop
 npm.cmd run build
 npm.cmd test
 npm.cmd run test:legacy
-$review = "../../target/desktop-v0.2.0-alpha.6-p6/Centaurus.exe"
+$review = "../../target/desktop-v0.2.0-alpha.6-p21/Centaurus.exe"
+node test/personal.mjs $review
 node test/centaurus.mjs $review
 node test/projectTasks.mjs $review
 node test/projectRouting.mjs $review
 node test/projections.mjs $review
 node test/planCatalog.mjs $review
 node test/dispatch.mjs $review "../../target/desktop-v0.2.0-alpha.3a-p1/Centaurus.exe"
-node test/consoleWindow.mjs $review --idle
+node test/consoleWindow.mjs $review
+node test/consoleWindow.mjs "../../target/desktop-v0.2.0-alpha.6-p20/Centaurus.exe" --idle
 ```
 
 ## 交付边界
@@ -174,4 +234,4 @@ node test/consoleWindow.mjs $review --idle
 | C2-04、RUN-04、SEL-03 | PTC 回调恢复关闭，未公开内部推理。侧问只留草稿 |
 | 多窗口 | 单主窗口数据不能替代三窗口、跨窗口审批竞争和长期驻留验收 |
 
-Claude、Gemini、DeepSeek 的真实渠道验证不列入 p6 内部收口范围。对外声明渠道可用前，需分别取得发送、用量、取消、撤权与恢复证据。离线模拟或其他渠道的回执不能代替。
+公开 Beta 放行前，Claude、Gemini、DeepSeek 需分别取得发送、用量、取消、撤权与恢复证据。离线模拟或其他渠道的回执不能代替。
