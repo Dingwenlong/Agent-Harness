@@ -259,8 +259,14 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
         if(await promptUsage(win)&&live())await shell.openExternal("https://chatgpt.com/settings/usage")
       }
     }catch(e){feedback=safe(e)}
-    const s=await rpc("plan.status")
-    const m=await rpc("model.status")
+    let s,m
+    try{
+      s=await rpc("plan.status")
+      m=await rpc("model.status")
+    }finally{
+      // The local disconnect is binding even if its follow-up status read failed.
+      if(action==="disconnect"&&(feedback==="LOCAL_ONLY"||feedback==="REVOKED"))await daemon.releaseRuns()
+    }
     if(s.auth_state!=="authorizing")flow=undefined
     const plan=projectPlanModels(s,m)
     const result:PersonalView={auth_state:s.auth_state,quota_state:s.quota_state,config_revision:s.config_revision,

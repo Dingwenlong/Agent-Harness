@@ -231,6 +231,7 @@ pub fn check_db(p: &Path, name: &str) -> Result<()> {
     sidecars(p, name, false)
 }
 pub struct Ledger {
+    pub authority: agent_storage::local_tasks::authority::ExecutionAuthority,
     pub owner: String,
     pub workspace: String,
     pub store: Option<Store>,
@@ -320,6 +321,9 @@ impl Ledger {
         let workspace =
             agent_proto::digest(&("workspace-v1", root.id.0, root.id.1, id.0, id.1, binding));
         Ok(Self {
+            authority: agent_storage::local_tasks::authority::ExecutionAuthority::desktop(
+                &workspace, &owner,
+            )?,
             owner,
             workspace,
             store: Some(store),

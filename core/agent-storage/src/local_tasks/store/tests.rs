@@ -1152,10 +1152,10 @@ fn enqueue(db: &mut Store, n: usize) -> (Draft, Value) {
     let preview = db.preview(&d).unwrap();
     let queued = db.submit(&d, preview["digest"].as_str().unwrap()).unwrap();
     assert_eq!(queued["spent"], 0);
-    assert_eq!(
-        db.submit(&d, preview["digest"].as_str().unwrap()).unwrap(),
-        queued
-    );
+    let replay = db.submit(&d, preview["digest"].as_str().unwrap()).unwrap();
+    let mut receipt = queued.clone();
+    receipt.as_object_mut().unwrap().remove("foreground");
+    assert_eq!(replay, receipt);
     (d, queued)
 }
 
@@ -1288,8 +1288,16 @@ fn final_result_and_proof_must_match_finished_units() {
         let (d, _) = enqueue(&mut db, i);
         let (_, exec, _) = lifecycle::current(&db.db, OWNER, &d.space, &d.id).unwrap();
         lifecycle::begin(db.executors, &db.db, OWNER, &d, &exec, 1).unwrap();
-        let mut changed =
-            context::execute(db.executors, &db.db, OWNER, &d, &exec, &Default::default()).unwrap();
+        let mut changed = context::execute(
+            db.executors,
+            &db.db,
+            OWNER,
+            &d,
+            &exec,
+            &Default::default(),
+            None,
+        )
+        .unwrap();
         if i == 1 {
             changed.output.push('!')
         } else {
@@ -1459,6 +1467,46 @@ fn lifecycle_versioned_rework_budget_and_late_approval() {
     assert_eq!(review["outcome"], "accepted");
     assert_eq!(review["spent"], 4);
 }
+#[test]
+fn guarded_worker_cannot_borrow_an_observer_or_a_new_connection() {
+    use crate::local_tasks::authority::{ExecutionAuthority, RELEASED};
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let a = ExecutionAuthority::desktop("workspace", OWNER).unwrap();
+    db.bind_authority(a.clone());
+    let (d, queued) = enqueue(&mut db, 1);
+    let (next, other) = enqueue(&mut db, 2);
+    let (start, ready) = std::sync::mpsc::channel();
+    db.workers.ready = Some(ready);
+    assert!(queued["foreground"]["renewal_proof"].is_string());
+    db.control_async(control(&queued, "advance", 601)).unwrap();
+    let observer = a.reconnect().unwrap();
+    a.disconnect();
+    db.bind_authority(observer);
+    start.send(()).unwrap();
+    db.workers.join().unwrap();
+    assert_eq!(
+        db.control_async(control(&other, "advance", 602)),
+        Err(RELEASED)
+    );
+    let second = db.detail(&next.space, &next.id).unwrap();
+    assert_eq!(second["state"], "queued");
+    assert_eq!(second["spent"], 0);
+    assert!(second.get("foreground").is_none());
+    let first = db.detail(&d.space, &d.id).unwrap();
+    assert_eq!(first["spent"], 1);
+    assert_eq!(first["state"], "needs_review");
+    let charged: i64 = db
+        .db
+        .query_row(
+            "SELECT count(*) FROM task_units WHERE state!='queued' OR used!=0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(charged, 0);
+}
+
 #[test]
 fn worker_finishing_during_a_read_preserves_snapshot_ownership() {
     let path = Temp::new();

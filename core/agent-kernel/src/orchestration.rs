@@ -471,12 +471,20 @@ impl Run<'_> {
             let _ = self.request.mark(host, "failed", Some(step));
             return Err(e);
         }
-        if let Err(e) = self.dispatch(host, |h| h.before_send()) {
-            // This reservation has provably not crossed the transport.
+        // A pause can also win the final metered claim after before_send.
+        // Only its explicit pre-send denial permits retrying the same menu
+        // and reservation. Every other RPC error remains an uncertain send.
+        let mut uncertain = false;
+        let call = self.dispatch(host, |h| {
+            h.before_send()?;
+            let result = h.rpc("text.loop_step", json!(menu));
+            uncertain = !matches!(result, Err(HELD));
+            result
+        });
+        if call.is_err() && !uncertain {
             let _ = self.request.mark(host, "failed", Some(step));
-            return Err(e);
         }
-        let call = host.rpc("text.loop_step", json!(menu))?;
+        let call = call?;
         let id = call["id"].as_str().filter(|v| hex(v, 32)).ok_or(INVALID)?;
         if call["status"] != "running" {
             return Err(INVALID);
@@ -882,6 +890,13 @@ mod tests {
                         }
                     );
                     assert_eq!(params["facts"].as_array().unwrap().len(), self.turns);
+                    if self.controlled()
+                        && self.rpc.iter().filter(|s| *s == "text.loop_step").count() == 1
+                    {
+                        self.toggle(true);
+                        self.toggle(false);
+                        return Err(HELD);
+                    }
                     self.turns += 1;
                     assert_eq!(self.command("agent.progress", None)["stage"], "planning");
                     match self.mode {
@@ -962,7 +977,8 @@ mod tests {
             assert_eq!(f.turns, 6);
             assert_eq!(f.rpc.iter().filter(|s| *s == "text.loop_open").count(), 1);
             assert_eq!(f.local.iter().filter(|s| *s == "completed").count(), 6);
-            for (stage, n) in [("request", 7), ("sending", 7), ("inspect", 2)] {
+            assert_eq!(f.rpc.iter().filter(|s| *s == "text.loop_step").count(), 7);
+            for (stage, n) in [("request", 7), ("sending", 8), ("inspect", 2)] {
                 assert_eq!(f.local.iter().filter(|s| *s == stage).count(), n);
             }
             if mode == "controlled" {

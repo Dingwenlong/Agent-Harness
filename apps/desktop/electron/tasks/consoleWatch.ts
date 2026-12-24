@@ -18,6 +18,9 @@ export function watchPage(send:Send,watermark:Watermark,update:(reset:boolean)=>
   let renewing=false
   let queued:ReturnType<typeof setTimeout>|undefined
   let resumed:(()=>void)|undefined
+  const waiting=new Set<()=>void>()
+  const dirty=()=>!closed&&!renewing&&seen>BigInt(head)
+  const wake=()=>{for(const finish of waiting)finish()}
   function release(id:string){
     void send({op:"console.unsubscribe",subscription:id}).catch(()=>{})
   }
@@ -26,7 +29,7 @@ export function watchPage(send:Send,watermark:Watermark,update:(reset:boolean)=>
     closed=true
     clearTimeout(timer);clearTimeout(heartbeat);clearTimeout(queued);clearTimeout(renewal)
     if(subscription)release(subscription)
-    resumed?.()
+    resumed?.();wake()
   }
   function reset(){
     if(closed)return
@@ -55,7 +58,7 @@ export function watchPage(send:Send,watermark:Watermark,update:(reset:boolean)=>
           if(closed)return
           if(kind==="reset")return reset()
           poke()
-          if(seq){seen=BigInt(seq);resumed?.();signal()}
+          if(seq){seen=BigInt(seq);resumed?.();wake();signal()}
         },
       }).then(ack=>{
         if(closed){release(ack.subscription);return false}
@@ -95,5 +98,20 @@ export function watchPage(send:Send,watermark:Watermark,update:(reset:boolean)=>
     head=result.head
     return result
   }
-  return {anchor,check,start,close,changes,dirty:()=>!closed&&!renewing&&seen>BigInt(head)}
+  // The WAL reader can emit a committed progress frame just after the
+  // corresponding stale-detail response. Wait only on this live subscription.
+  async function progress(){
+    if(!subscription||closed||renewing||Date.now()>=deadline)return false
+    if(dirty())return true
+    return new Promise<boolean>(resolve=>{
+      const finish=()=>{
+        clearTimeout(timeout)
+        waiting.delete(finish)
+        resolve(dirty()&&Date.now()<deadline)
+      }
+      const timeout=setTimeout(finish,150)
+      waiting.add(finish)
+    })
+  }
+  return {anchor,check,start,close,changes,dirty,progress}
 }

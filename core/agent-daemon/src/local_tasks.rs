@@ -28,10 +28,6 @@ enum Request {
     Open { owner: String, create: bool },
     #[serde(rename = "dispatch.inspect")]
     DispatchInspect { space: String, id: String },
-    #[serde(rename = "dispatch.hold")]
-    DispatchHold { input: store::dispatch::Command },
-    #[serde(rename = "dispatch.release")]
-    DispatchRelease { input: store::dispatch::Command },
     #[serde(rename = "dispatch.receipt")]
     DispatchReceipt {
         hold: bool,
@@ -331,8 +327,6 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
         DispatchInspect { space, id } if hex(&space, 32) && hex(&id, 32) => {
             db.dispatch_inspect(&space, &id)
         }
-        DispatchHold { input } => db.dispatch(true, input, false),
-        DispatchRelease { input } => db.dispatch(false, input, false),
         DispatchReceipt { hold, input } => db.dispatch(hold, input, true),
         LoopStart {
             id,
@@ -394,6 +388,23 @@ impl Service {
     pub(crate) fn store(&self) -> Result<&Store> {
         self.db.as_ref().ok_or("ERR_SCOPE_INVALID")
     }
+    pub(crate) fn store_mut(&mut self) -> Result<&mut Store> {
+        #[cfg(windows)]
+        if let Some(ledger) = self.linked.as_ref() {
+            ledger.pins.verify().map_err(|_| "ERR_SCOPE_INVALID")?;
+        }
+        self.db.as_mut().ok_or("ERR_SCOPE_INVALID")
+    }
+    pub(crate) fn handle_as(
+        &mut self,
+        input: &[u8],
+        caller: &agent_storage::local_tasks::authority::ExecutionAuthority,
+    ) -> Result<Value> {
+        if let Some(db) = self.db.as_mut() {
+            db.bind_authority(caller.clone());
+        }
+        self.handle(input)
+    }
     pub(crate) fn binding(&self) -> Option<String> {
         self.db.as_ref().map(|s| s.owner().to_owned())
     }
@@ -415,6 +426,7 @@ impl Service {
                         return Err("ERR_SCOPE_INVALID");
                     }
                     let store = ledger.store.as_mut().ok_or(INVALID)?;
+                    store.bind_authority(ledger.authority.clone());
                     store.resume_verified_desktop()?;
                     self.db = ledger.store.take();
                     return Ok(capabilities());
@@ -436,6 +448,16 @@ pub(super) fn serve(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     let path = root.path.join("project-tasks/tasks.sqlite3");
     let mut service = Service::new(path.to_owned());
+    #[cfg(windows)]
+    struct End(agent_storage::local_tasks::authority::ExecutionAuthority);
+    #[cfg(windows)]
+    impl Drop for End {
+        fn drop(&mut self) {
+            self.0.disconnect()
+        }
+    }
+    #[cfg(windows)]
+    let _end = End(ledger.authority.clone());
     #[cfg(windows)]
     service.attach(ledger);
     let mut input = io::stdin().lock();

@@ -32,6 +32,7 @@ impl Session<'_, '_> {
     fn run(&self) -> Result<Run<'_>> {
         let (space, session) = self.store.selected()?;
         Ok(Run {
+            authority: &self.ui.authority,
             owner: &self.route.owner_id,
             space,
             session,
@@ -95,7 +96,6 @@ impl Host for Session<'_, '_> {
             None if round > 1 => self.ticket()?,
             _ => return Err(STALE),
         };
-        let run = self.run()?;
         let hash = digest(&(
             &self.route,
             self.task,
@@ -107,9 +107,6 @@ impl Host for Session<'_, '_> {
             tools,
             history,
         ));
-        self.store
-            .with_core(|db, _| run.claim(db, round, &hash, now()?))?;
-        self.preflight()?;
         // History may still contain an approved excerpt after a purely local
         // calculation. Re-read the frozen selection on the original lease at
         // every egress, including automatic followups. This grants no tool.
@@ -123,6 +120,9 @@ impl Host for Session<'_, '_> {
             self.preflight()?;
         }
         let run = self.run()?;
+        // Never wait for approval after reserving the metered exchange.
+        self.store
+            .with_core(|db, _| run.claim(db, round, &hash, now()?))?;
         let reply = ApiProject {
             service: &self.p.provider,
             revision: self.p.expected_config_revision,
@@ -262,6 +262,7 @@ pub(super) fn execute(
         until,
     )
     .map_err(|e| match e {
+        agent_storage::local_tasks::authority::RELEASED => STALE,
         super::super::CANCEL | STALE | TIMEOUT | "ERR_CUSTOM_HTTP" => e,
         _ => FAILURE,
     })

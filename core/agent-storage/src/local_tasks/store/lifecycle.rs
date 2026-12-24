@@ -84,6 +84,44 @@ pub(super) fn status(db: &Connection, owner: &str, space: &str, id: &str) -> Res
         .ok_or(DENIED)?;
     parse(&raw)
 }
+pub(super) fn local_key(
+    a: &crate::local_tasks::authority::ExecutionAuthority,
+    owner: &str,
+    d: &Draft,
+    attempt: i64,
+    execution: &str,
+) -> crate::local_tasks::authority::RunKey {
+    a.key(
+        owner,
+        &d.space,
+        &d.id,
+        &d.id,
+        &dispatch::task_run_key(attempt, execution),
+    )
+    .session(&d.session)
+}
+
+pub(super) fn acquire_local(
+    a: Option<&crate::local_tasks::authority::ExecutionAuthority>,
+    tx: rusqlite::Transaction<'_>,
+    owner: &str,
+    d: &Draft,
+) -> Result<Option<crate::local_tasks::authority::Lease>> {
+    let Some(a) = a else {
+        tx.commit().map_err(db_error)?;
+        return Ok(None);
+    };
+    let (attempt,execution,revision):(i64,String,u64)=tx.query_row(
+        "SELECT r.attempt,r.execution_id,g.gate_revision FROM task_runs r JOIN dispatch_gates g
+         ON g.run_id=r.execution_id WHERE r.owner_id=? AND r.space_id=? AND r.task_id=? AND g.held=0",
+        [owner,&d.space,&d.id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(db_error)?;
+    let k = local_key(a, owner, d, attempt, &execution);
+    a.acquire(&k, d.policy.unwrap_or(1) as u64, revision, None, || {
+        tx.commit().map_err(db_error)
+    })
+    .map(Some)
+}
+
 pub(super) fn current(
     db: &Connection,
     owner: &str,
@@ -271,6 +309,58 @@ pub(super) fn queue(
     attempt: i64,
     reason: &str,
 ) -> Result<()> {
+    queue_bound(
+        executors,
+        db,
+        owner,
+        d,
+        prompt,
+        hash,
+        attempt,
+        reason,
+        ("submit", hash),
+    )
+}
+
+// The R1 receipt commits to the original protocol request. The approval,
+// input, tool journal and route still bind the ordinary local preview.
+#[cfg(test)]
+pub(super) fn queue_r1(
+    executors: Executors,
+    db: &Connection,
+    owner: &str,
+    d: &Draft,
+    prompt: &str,
+    hash: &str,
+    request_digest: &str,
+) -> Result<()> {
+    if !agent_proto::local_tasks::hex(request_digest, 64) {
+        return Err(INVALID);
+    }
+    queue_bound(
+        executors,
+        db,
+        owner,
+        d,
+        prompt,
+        hash,
+        1,
+        "",
+        ("r1.submit.v1", request_digest),
+    )
+}
+
+fn queue_bound(
+    executors: Executors,
+    db: &Connection,
+    owner: &str,
+    d: &Draft,
+    prompt: &str,
+    hash: &str,
+    attempt: i64,
+    reason: &str,
+    submission: (&str, &str),
+) -> Result<()> {
     transition::enabled(db, owner, &d.space)?;
     let route = context::resolve(executors, db, owner, d)?;
     let model_limit = route["maxModelCalls"].as_i64().ok_or(INVALID)? * LIMIT;
@@ -301,7 +391,15 @@ pub(super) fn queue(
         one(db.execute("UPDATE tasks SET state='queued',budget_json=?4,
             grant_json=json_set(grant_json,'$.lifecycle',1,'$.related',?5) WHERE owner_id=?1 AND space_id=?2 AND task_id=?3",
             params![owner,d.space,d.id,json!({"attempts":{},"limit":LIMIT,"spent":0,"network":false,"max_model_attempts":model_limit,"model_spent":0}).to_string(),previous]))?;
-        op(db, owner, &d.space, &d.id, &d.id, "submit", hash)?;
+        op(
+            db,
+            owner,
+            &d.space,
+            &d.id,
+            &d.id,
+            submission.0,
+            submission.1,
+        )?;
     } else {
         let current: Option<String> = db
             .query_row(
@@ -795,15 +893,42 @@ impl Store {
             &c.action,
             &fingerprint,
         )?;
-        tx.commit().map_err(db_error)?;
+        let mut permit = None;
+        let mut lease = None;
+        if matches!(c.action.as_str(), "amend" | "correct") || c.action == "renew" && handoff {
+            lease = acquire_local(self.authority.as_ref(), tx, owner, &d)?;
+        } else if let Some(a) = self.authority.as_ref().filter(|_| worker.is_some()) {
+            let k = local_key(a, owner, &d, attempt, &execution);
+            let p = workers::Permit::new(a.clone(), k)?;
+            p.commit(&execution, tx)?;
+            permit = Some(p);
+        } else {
+            tx.commit().map_err(db_error)?;
+        }
+        if retiring || lease.is_some() {
+            if let Some(a) = self.authority.as_ref() {
+                a.release_key(&local_key(a, owner, &d, attempt, &execution));
+            }
+        }
         if retiring {
             self.workers.cancel(&execution);
         }
         if let Some(db) = worker {
             // The grant and budget debit committed before the worker can run.
-            self.workers
-                .launch(self.executors, db, owner.clone(), d, execution, attempt)?;
+            self.workers.launch(
+                self.executors,
+                db,
+                owner.clone(),
+                d,
+                execution,
+                attempt,
+                permit,
+            )?;
         }
-        self.detail(&c.space, &c.id)
+        let mut out = self.detail(&c.space, &c.id)?;
+        if let Some(l) = lease {
+            out["foreground"] = json!(l);
+        }
+        Ok(out)
     }
 }

@@ -1,5 +1,6 @@
 // Offline personal channel in a disposable app. The real disclosure view,
 // project daemon, SQLite store and local tools run unchanged.
+import {isolated,initializeFixture,pairedDesktop} from "./runtimeFixture.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
@@ -13,7 +14,7 @@ import { _electron } from "playwright-core"
 const parent = resolve(tmpdir())
 const root = await mkdtemp(join(parent, "centaurus-project-plan-"))
 let profile = join(root, "profile")
-const dir = join(root, "apps", "desktop")
+let dir = join(root, "apps", "desktop"),paired
 const material = join(root, "local-only.txt")
 const duplicate = join(root, "local-copy.txt")
 const localDraft = "仅保存在工作台的草稿"
@@ -41,7 +42,7 @@ const channel = `
 import { projectInput as fixtureInput } from "../../shared/projectPlan"
 import {reflectionInput} from "../../shared/reflection"
 async function packageBinary(){
-  if(app.isPackaged||!app.commandLine.hasSwitch("user-data-dir"))throw Error("not isolated")
+  if(app.isPackaged!==${!!isolated}||!app.commandLine.hasSwitch("user-data-dir"))throw Error("not isolated")
   if(!app.trace)throw Error("fixture not ready")
   return "offline"
 }
@@ -118,6 +119,9 @@ function attach(win,file,valid,textOwner,confirmLoop,daemon) {
             if(action==="finish")return current.task
           }
           throw "ERR_INVALID_REQUEST"
+        }catch(error){
+          trace.failure=String(error)
+          throw error
         }finally{app.control=undefined}
       }
       if(method==="text.status")return state
@@ -157,13 +161,18 @@ function attach(win,file,valid,textOwner,confirmLoop,daemon) {
 
 async function prepare() {
   const bin = process.platform === "win32" ? "agent-daemon.exe" : "agent-daemon"
-  const release = join(root, "target", "release")
-  await mkdir(release, {recursive:true})
-  await copyFile(resolve("../../target/release",bin),join(release,bin))
-  await mkdir(dir,{recursive:true})
+  if(isolated){
+    paired=await pairedDesktop(root,profile)
+    dir=paired.app
+  }else{
+    const release=join(root,"target","release")
+    await mkdir(release,{recursive:true})
+    await copyFile(resolve("../../target/release",bin),join(release,bin))
+    await mkdir(dir,{recursive:true})
+    await cp("dist",join(dir,"dist"),{recursive:true})
+  }
   await writeFile(material,contents)
   await writeFile(duplicate,contents)
-  await cp("dist",join(dir,"dist"),{recursive:true})
   await writeFile(join(dir,"package.json"),JSON.stringify({name:"project-plan-offline",version:"1.0.0",main:"dist/main.cjs"}))
   let substituted=false
   await build({entryPoints:["electron/main.ts"],bundle:true,platform:"node",external:["electron"],
@@ -172,7 +181,7 @@ async function prepare() {
       // offline suite. Only this disposable test bundle can drive the adapter.
       build.onLoad({filter:/[\\/]main\.ts$/},async({path})=>{
         const source=await readFile(path,"utf8")
-        const entry="const daemon=startDaemon()"
+        const entry="const daemon=startDaemon(firstProfile)"
         assert(source.includes(entry))
         return {loader:"ts",contents:source.replace(entry,entry+';const tasks=daemon.tasks;daemon.tasks=(cmd,sub)=>cmd.op.startsWith("agent.")&&app.control?app.control(cmd):tasks(cmd,sub)')}
       })
@@ -186,6 +195,7 @@ async function prepare() {
       })
     }}]})
   assert(substituted)
+  await paired?.seal()
 }
 
 async function until(test,description) {
@@ -197,9 +207,11 @@ async function until(test,description) {
   assert.fail("Timed out waiting for "+description)
 }
 
+const onlyControlled=process.argv.includes("--controlled")
 async function session(scenario,test){
-  const app=await _electron.launch({executablePath:createRequire(import.meta.url)("electron"),
-    args:[dir,"--user-data-dir="+profile,"--disable-gpu"],timeout:30000})
+  if(onlyControlled&&!scenario?.controlled)return
+  const app=await _electron.launch({executablePath:paired?.exe??createRequire(import.meta.url)("electron"),
+    args:[...(paired?[]:[dir]),"--user-data-dir="+profile,"--disable-gpu"],timeout:30000})
   try{
     const page=await app.firstWindow()
     page.setDefaultTimeout(12000)
@@ -242,7 +254,7 @@ async function session(scenario,test){
     const trace=()=>app.evaluate(({app})=>app.trace)
     const list=()=>page.evaluate(()=>window.harness.projects.list())
     const home=page.getByLabel("任务目标",{exact:true})
-    await page.locator(".ct-composer textarea:enabled").waitFor()
+    await page.locator(".ct-composer textarea:enabled").waitFor({timeout:45000})
     await test({app,page,home,click,allow,trace,list})
     assert.deepEqual(errors,[])
     for(const call of (await trace()).metadata)assert.deepEqual(call.p,{})
@@ -587,6 +599,11 @@ try{
     await click("暂停执行")
     await until(()=>app.evaluate(({app})=>!!app.answer),"pending console hold")
     await app.evaluate(({app})=>{app.scenario.holdAt=3})
+    await until(async()=>{
+      const run=await trace()
+      assert.equal(run.failure,undefined)
+      return run.feedback.length===3
+    },"third controlled request")
     await evidence.getByText("3 / 6",{exact:true}).waitFor()
     assert(await button.evaluate(el=>el.isConnected&&el.disabled&&el.textContent.includes("核对中")))
     await button.dispose()
@@ -753,6 +770,7 @@ try{
   })
   // Only synthetic text is sent to the offline adapter.
   profile=join(root,"reflection-profile")
+  await initializeFixture(root,profile,paired?.config)
   const reflection={reflection:true,goal:"两次汇总的退款计入口径不一致",
     answer:JSON.stringify({cause:"统计口径不同",preference:"先核对金额的统计口径",checks:["units","evidence"]})}
   await session(reflection,async({app,page,home,allow,click,trace})=>{
@@ -818,7 +836,8 @@ try{
     const summary=(await trace()).prompts.at(-1).detail
     assert(summary.includes("统计口径")&&!summary.includes("为关键结论")&&!summary.includes("核对本机资料")&&!summary.includes("先核对金额"))
   })
-  console.log("Offline project planning, bounded feedback, stop, restart, report, checklist, review and replay passed")
+  console.log(onlyControlled?"Controlled loop cancellation, native confirmation and in-flight progress passed":
+    "Offline project planning, bounded feedback, stop, restart, report, checklist, review and replay passed")
 }finally{
   if(dirname(root)===parent&&basename(root).startsWith("centaurus-project-plan-"))
     await rm(root,{recursive:true,maxRetries:5,retryDelay:200})

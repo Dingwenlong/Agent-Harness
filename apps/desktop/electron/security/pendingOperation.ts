@@ -1,0 +1,96 @@
+import {createHash,randomBytes} from "node:crypto"
+import {closeSync,fsyncSync,linkSync,lstatSync,mkdirSync,openSync,readdirSync,readFileSync,unlinkSync,writeFileSync} from "node:fs"
+import {join} from "node:path"
+
+export type DPAPI=Pick<Electron.SafeStorage,"encryptString"|"decryptString"|"isEncryptionAvailable">
+export type Client={client_id:string;registration_ref:string}
+export type PendingOperation=Client & {
+  scope_id:string;op_key:string;scope_ref:string;action:"hold"|"release";request_digest:string;created_at:number
+}
+export type PendingJournal=ReturnType<typeof pendingJournal>
+const purpose="centaurus.desktop.dispatch.pending.v1"
+const digest=(s:string)=>createHash("sha256").update(s).digest("hex")
+const hex=(s:unknown,n=64)=>typeof s==="string"&&s.length===n&&/^[a-f0-9]+$/.test(s)
+function check(ok:unknown):asserts ok{if(!ok)throw Error("ERR_DISPATCH_UNKNOWN")}
+function encode(p:PendingOperation){
+  const {client_id,scope_id,op_key,registration_ref,scope_ref,action,request_digest,created_at}=p
+  check(hex(client_id)&&hex(scope_id)&&hex(op_key,32)&&hex(registration_ref)&&/^[a-f0-9]{32}:[a-f0-9]{32}$/.test(scope_ref)&&
+    (action==="hold"||action==="release")&&hex(request_digest)&&Number.isSafeInteger(created_at)&&created_at>0)
+  // Whitelist fields, canonical order and bind the purpose inside the DPAPI ciphertext.
+  return JSON.stringify({purpose,client_id,scope_id,op_key,registration_ref,scope_ref,action,request_digest,created_at})
+}
+function folder(path:string,create=false){
+  if(create){
+    try{mkdirSync(path,{mode:0o700})}catch(e){if((e as NodeJS.ErrnoException).code!=="EEXIST")throw e}
+  }
+  const dir=lstatSync(path,{throwIfNoEntry:false})
+  if(!dir)return false
+  check(dir.isDirectory()&&!dir.isSymbolicLink())
+  return true
+}
+
+// The parent directory is the daemon-verified private profile directory.
+// Do not use a global fallback, an OS temp directory or a plaintext backend.
+export function pendingJournal(parent:string,client:Client,storage:DPAPI){
+  const {client_id,registration_ref}=client
+  check(hex(client_id)&&hex(registration_ref))
+  const root=join(parent,"pending-v1"),base=join(root,client_id)
+  function ready(create=false){
+    check(process.platform==="win32"&&storage.isEncryptionAvailable()&&folder(parent))
+    return folder(root,create)&&folder(base,create)
+  }
+  function read(path:string,scope_id:string,slot:string){
+    const stat=lstatSync(path)
+    check(stat.isFile()&&stat.nlink===1&&stat.size>0&&stat.size<=8192)
+    const raw=storage.decryptString(readFileSync(path))
+    const record=JSON.parse(raw) as PendingOperation
+    check(encode(record)===raw&&record.client_id===client_id&&record.scope_id===scope_id&&digest(record.op_key)===slot)
+    return record
+  }
+  function list(){
+    const out:PendingOperation[]=[]
+    if(!ready())return out
+    for(const scope of readdirSync(base)){
+      check(hex(scope))
+      const dir=join(base,scope)
+      check(folder(dir))
+      for(const slot of readdirSync(dir)){
+        if(!hex(slot))continue // unpublished temporary name
+        const record=read(join(dir,slot),scope,slot)
+        if(record.registration_ref===registration_ref)out.push(record)
+      }
+    }
+    return out
+  }
+  function record(p:PendingOperation){
+    const raw=encode(p)
+    check(p.client_id===client_id&&p.registration_ref===registration_ref&&ready(true))
+    const dir=join(base,p.scope_id),slot=digest(p.op_key)
+    check(folder(dir,true))
+    const path=join(dir,slot),tmp=join(dir,randomBytes(16).toString("hex")+".tmp")
+    const encrypted=storage.encryptString(raw)
+    check(encrypted.length>0&&encrypted.length<=8192)
+    let fresh=true
+    const fd=openSync(tmp,"wx",0o600)
+    try{
+      try{writeFileSync(fd,encrypted);fsyncSync(fd)}finally{closeSync(fd)}
+      // rename() overwrites its destination. A same-directory NTFS link
+      // instead publishes the flushed bytes only if the slot is still free.
+      try{linkSync(tmp,path)}catch(e){
+        if((e as NodeJS.ErrnoException).code!=="EEXIST")throw e
+        fresh=false
+      }
+    }finally{unlinkSync(tmp)}
+    const saved=read(path,p.scope_id,slot)
+    check(encode(saved)===encode({...p,created_at:fresh?p.created_at:saved.created_at}))
+    return fresh
+  }
+  function clear(p:PendingOperation){
+    const raw=encode(p)
+    check(p.client_id===client_id&&p.registration_ref===registration_ref&&ready())
+    const dir=join(base,p.scope_id),slot=digest(p.op_key),path=join(dir,slot)
+    check(folder(dir)&&raw===encode(read(path,p.scope_id,slot)))
+    unlinkSync(path)
+  }
+  return {client_id,registration_ref,record,clear,list}
+}

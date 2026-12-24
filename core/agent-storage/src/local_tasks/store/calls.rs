@@ -1,6 +1,7 @@
 //! One inference reservation may contain up to six metered HTTP exchanges.
 //! The transcript and protocol-private fields never enter SQLite.
 use super::*;
+use crate::local_tasks::authority::ExecutionAuthority;
 pub(super) const DDL: &str = r#"
 CREATE TABLE api_rounds(
     owner_id TEXT NOT NULL, space_id TEXT NOT NULL, task_id TEXT NOT NULL,
@@ -33,6 +34,7 @@ BEGIN SELECT RAISE(ABORT,'round denied'); END;
 "#;
 
 pub struct Run<'a> {
+    pub authority: &'a ExecutionAuthority,
     pub owner: &'a str,
     pub space: &'a str,
     pub session: &'a str,
@@ -69,6 +71,14 @@ fn one(update: rusqlite::Result<usize>) -> Result<()> {
     }
 }
 impl Run<'_> {
+    fn commit_claim(&self, tx: rusqlite::Transaction<'_>) -> Result<()> {
+        let key = self
+            .authority
+            .key(self.owner, self.space, self.task, self.task, self.task)
+            .session(self.session);
+        self.authority
+            .authorize(&key, || tx.commit().map_err(db_error))
+    }
     pub fn check(&self, db: &Connection, now: i64) -> Result<()> {
         let (selected, binding) =
             memory::remote_projection(db, self.owner, self.space, self.session)?;
@@ -110,7 +120,7 @@ impl Run<'_> {
             &format!("api.request.{round}"),
             json!({"round":round,"hash":hash}),
         )?;
-        tx.commit().map_err(db_error)
+        self.commit_claim(tx)
     }
     pub fn returned(
         &self,
@@ -250,7 +260,7 @@ impl Run<'_> {
             &format!("tool.{}.{round}", if batch { "allow" } else { "ask" }),
             json!({"tool":name,"hash":hash,"approval_source":source}),
         )?;
-        tx.commit().map_err(db_error)?;
+        self.commit_claim(tx)?;
         Ok(Challenge {
             execution,
             hash,
@@ -297,7 +307,11 @@ impl Run<'_> {
             &format!("tool.{state}.{}", ch.execution),
             json!({"request_hash":ch.hash,"approval_source":if ch.batch{"batch_allow"}else{"native_ask"}}),
         )?;
-        tx.commit().map_err(db_error)
+        if accept {
+            self.commit_claim(tx)
+        } else {
+            tx.commit().map_err(db_error)
+        }
     }
     pub fn complete(
         &self,

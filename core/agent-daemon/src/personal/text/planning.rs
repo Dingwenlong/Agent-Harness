@@ -227,11 +227,13 @@ impl Session {
         }
     }
 
-    pub fn submit(&mut self, frame: Frame) -> Result<Submit> {
+    // A dispatch hold can still win the ledger transaction after the prompt
+    // was built. Keep the previous frame until that exact attempt commits.
+    pub fn prepare(&self, frame: &Frame) -> Result<Submit> {
         if Instant::now() >= self.expires {
             return Err(TIMEOUT);
         }
-        self.validate(&frame)?;
+        self.validate(frame)?;
         let id = self.turn_id(frame.facts.len());
         let mut context =
             json!({"goal":self.goal,"task":self.kind,"allowed":frame.allowed,"facts":frame.facts});
@@ -245,13 +247,22 @@ impl Session {
             facts 依执行顺序列出结果，每条 count 和 extra 依次表示：inspect 核对输入份数或清单项数、重复份数；measure 统计总行数或项数、字数；dedupe 按正文分组后的份数、重复份数；prepare 生成的候选成果行数、字数；verify 核验已覆盖数、应覆盖数。\n\
             tools 中有 text_stats 时，按序号统计单份资料可输出 {{\"name\":\"text_stats\",\"arguments\":{{\"index\":1}}}}，结果记录为 measure 和原始输入序号 index。按相同正文分组的结果记录为 dedupe。无需参数时 arguments 为 {{}}。不得指定路径、文件名或正文。\n\
             inspect 后按目标选择 prepare 或先做可选分析。measure 附加输入规模统计，dedupe 合并重复正文并保留来源。生成候选后仍可根据其规模选择未用过的分析来修订候选。无需修订时选 verify。核验通过且符合目标才 finish 交给用户验收。无法继续则 stop。\n{context}");
-        self.frame = frame;
-        self.phase = Phase::Running;
         Ok(Submit {
             id,
             text,
             expected_config_revision: self.config,
         })
+    }
+
+    pub fn claimed(&mut self, frame: Frame) {
+        self.frame = frame;
+        self.phase = Phase::Running;
+    }
+    #[cfg(test)]
+    fn submit(&mut self, frame: Frame) -> Result<Submit> {
+        let request = self.prepare(&frame)?;
+        self.claimed(frame);
+        Ok(request)
     }
 
     pub fn parse(&self, answer: &str) -> Result<Action> {

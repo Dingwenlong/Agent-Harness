@@ -201,6 +201,7 @@ impl Store {
             let r = cursor.next().map_err(db_error)?.ok_or(CHANGED)?;
             let mut row = self.keyed_root(&db, r, w, id, &active)?;
             dispatch_phase(r, &mut row)?;
+            self.annotate_recovery(&db, &mut row)?;
             if phase(&row).0 != anchor.groups[index] {
                 return Err(CHANGED);
             }

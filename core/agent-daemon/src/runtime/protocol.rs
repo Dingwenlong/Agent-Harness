@@ -72,6 +72,7 @@ fn proof(
     ))
 }
 struct State {
+    authority: agent_storage::local_tasks::authority::ExecutionAuthority,
     pins: Arc<root::Pins>,
     epoch: String,
     tag: String,
@@ -238,6 +239,8 @@ impl State {
                 old.as_ref(),
                 until,
                 registry::Decision::Native {
+                    authority: &self.authority,
+                    previous: current.as_ref(),
                     receipt: receipt.ok_or("cancelled")?,
                     peer,
                     stopping: &self.stop,
@@ -257,6 +260,7 @@ impl State {
             // Reserved at admission, independent of ordinary read workers.
             let mut db = self.registry.lock().map_err(|_| DENIED)?;
             let g = db.lookup(&key)?.ok_or("pairing_required")?;
+            self.authority.revoke(&g.id, g.epoch as u64)?;
             db.revoke(&key, &g)?;
             drop(db);
             return send(f, &json!({"type":"revoked"}));
@@ -311,9 +315,10 @@ impl Host {
         let tag = tag(r)?;
         let mut listener = pipe::server(&tag).map_err(|_| BUSY)?;
         let trust = Trust::new()?;
-        let epoch = random(16)?;
+        let epoch = ledger.authority.instance_epoch().to_owned();
         let db = Registry::start(config, &ledger.workspace, &ledger.owner, &epoch)?;
         let shared = Arc::new(State {
+            authority: ledger.authority.clone(),
             pins: ledger.pins.clone(),
             epoch,
             tag,
@@ -688,6 +693,16 @@ mod tests {
         let restored = run("restore");
         assert_eq!(restored["registration_id"], grant["registration_id"]);
         assert_eq!(restored["auth_epoch"], 3);
+        let issuer = ledger
+            .authority
+            .connect(
+                restored["registration_id"].as_str().unwrap(),
+                3,
+                (registry::now().unwrap() + registry::TTL) as u64,
+            )
+            .unwrap();
+        let execution = issuer.key(&ledger.owner, "space", "root", "task", "original");
+        issuer.acquire(&execution, 1, 1, None, || Ok(())).unwrap();
         let mut tickets = Vec::new();
         for _ in 0..15 {
             let mut t = third
@@ -700,6 +715,9 @@ mod tests {
         }
         assert_eq!(run("status")["code"], "busy");
         assert_eq!(run("revoke")["type"], "revoked");
+        assert!(issuer.check().is_err());
+        assert!(issuer.authorize(&execution, || panic!()).is_err());
+        assert!(issuer.reconnect().is_err());
         drop(tickets);
         third.stop().unwrap();
         drop(third);

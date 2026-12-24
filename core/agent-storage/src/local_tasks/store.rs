@@ -181,6 +181,7 @@ enum OpenMode {
 }
 
 pub struct Store {
+    authority: Option<super::authority::ExecutionAuthority>,
     db: Connection,
     owner: String,
     loop_ref: Option<String>,
@@ -190,6 +191,10 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn bind_authority(&mut self, caller: super::authority::ExecutionAuthority) {
+        self.authority = Some(caller);
+    }
+
     pub fn owner(&self) -> &str {
         &self.owner
     }
@@ -440,6 +445,7 @@ impl Store {
         }
         Ok(Self {
             db,
+            authority: None,
             owner: owner.to_owned(),
             loop_ref: None,
             active: None,

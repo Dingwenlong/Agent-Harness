@@ -2,6 +2,7 @@
 //! Each tool is a pure function of these inputs. The model-facing projection
 //! has no path, title, text, hash, arbitrary argument, or decision authority.
 use super::*;
+use crate::local_tasks::authority::{Background, ExecutionAuthority, RunKey};
 use crate::local_tasks::Output;
 use serde::Serialize;
 use std::collections::HashSet;
@@ -18,6 +19,7 @@ struct Fact {
 }
 
 pub(in crate::local_tasks::store) struct Run {
+    execution: Option<(ExecutionAuthority, RunKey)>,
     lifetime: events::Lifetime,
     dispatch: Option<String>,
     started: std::time::Instant,
@@ -30,7 +32,40 @@ pub(in crate::local_tasks::store) struct Run {
     candidate: Option<(Output, String)>,
 }
 
+impl Drop for Run {
+    fn drop(&mut self) {
+        // Compatibility callers have no personal host to release the lease.
+        if let Some((authority, key)) = &self.execution {
+            authority.release_key(key);
+        }
+    }
+}
+
 impl Run {
+    fn check_issuer(&self, caller: Option<&ExecutionAuthority>) -> Result<()> {
+        if let Some((issuer, _)) = &self.execution {
+            if !caller.is_some_and(|a| a.same_issuer(issuer)) {
+                return Err(crate::local_tasks::authority::RELEASED);
+            }
+        }
+        Ok(())
+    }
+
+    fn preflight(&self) -> Result<()> {
+        if let Some((issuer, key)) = &self.execution {
+            issuer.authorize(key, || Ok(()))?;
+        }
+        Ok(())
+    }
+
+    fn commit_claim(&self, tx: rusqlite::Transaction<'_>, charge: bool) -> Result<()> {
+        let commit = || tx.commit().map_err(db_error);
+        match &self.execution {
+            Some((a, key)) if charge => a.charge(key, commit),
+            Some((a, key)) => a.authorize(key, commit),
+            None => commit(),
+        }
+    }
     pub(in crate::local_tasks::store) fn lifetime(
         &self,
         space: &str,
@@ -381,6 +416,49 @@ impl Store {
         sources: Vec<Source>,
         controlled: bool,
     ) -> Result<Value> {
+        let authority = self.authority.clone();
+        let mut progress =
+            self.start_loop_bound(space, id, sources, controlled, authority, None)?;
+        if let Some((issuer, key)) = self.active.as_ref().and_then(|run| run.execution.as_ref()) {
+            if let Some(lease) = issuer.lease(key) {
+                progress["foreground"] = json!(lease);
+            }
+        }
+        Ok(progress)
+    }
+
+    // Only the private plan host supplies this capability. A serialized
+    // "controlled" flag can never create a background grant.
+    pub fn start_background_loop(
+        &mut self,
+        space: &str,
+        id: &str,
+        sources: Vec<Source>,
+        controlled: bool,
+        authority: ExecutionAuthority,
+        background: Background,
+    ) -> Result<(Value, Option<String>)> {
+        let progress = self.start_loop_bound(
+            space,
+            id,
+            sources,
+            controlled,
+            Some(authority),
+            Some(background),
+        )?;
+        let run = self.active.as_ref().and_then(|r| r.dispatch.clone());
+        Ok((progress, run))
+    }
+
+    fn start_loop_bound(
+        &mut self,
+        space: &str,
+        id: &str,
+        sources: Vec<Source>,
+        controlled: bool,
+        authority: Option<ExecutionAuthority>,
+        background: Option<Background>,
+    ) -> Result<Value> {
         if self.active.is_some() {
             return Err(BLOCKED);
         }
@@ -393,6 +471,12 @@ impl Store {
         let plan = get(&tx, owner, space, id)?;
         let reference = plan.reference.clone();
         let mut draft = plan.draft(owner, sources);
+        if background
+            .as_ref()
+            .is_some_and(|b| b.id != id || b.session != draft.session || b.remaining != 6)
+        {
+            return Err(DENIED);
+        }
         draft.policy = Some(context::plan_revision(&tx, owner, space)?);
         if challenge != digest(&(&reference, draft.policy)) {
             return Err(STALE);
@@ -417,13 +501,27 @@ impl Store {
             json!({"task_id":id,"max_steps":6,"binding":binding,"policy":draft.policy,
                 "run":run_id(owner,&draft,&binding,"loop.started")}),
         )?;
-        let dispatch = controlled.then(|| run_id(owner, &draft, &binding, "loop.started"));
+        let run_id = run_id(owner, &draft, &binding, "loop.started");
+        let dispatch = controlled.then(|| run_id.clone());
         if let Some(key) = &dispatch {
             dispatch::register(&tx, owner, &draft, key, "loop")?
         }
-        tx.commit().map_err(db_error)?;
+        let execution = if let Some(authority) = authority {
+            let key = authority
+                .key(owner, space, id, id, &run_id)
+                .session(&draft.session);
+            let revision = u64::try_from(draft.policy.ok_or(STALE)?).map_err(|_| STALE)?;
+            authority.acquire(&key, revision, u64::from(controlled), background, || {
+                tx.commit().map_err(db_error)
+            })?;
+            Some((authority, key))
+        } else {
+            tx.commit().map_err(db_error)?;
+            None
+        };
 
         let run = Run {
+            execution,
             dispatch,
             started: std::time::Instant::now(),
             lifetime: events::Lifetime::default(),
@@ -435,6 +533,9 @@ impl Store {
             candidate: None,
         };
         let progress = run.progress();
+        if let Some((issuer, _)) = &run.execution {
+            self.authority = Some(issuer.clone());
+        }
         self.active = Some(run);
         Ok(progress)
     }
@@ -449,6 +550,7 @@ impl Store {
         step: Option<i64>,
     ) -> Result<Value> {
         let run = self.active.as_ref().ok_or(BLOCKED)?;
+        run.check_issuer(self.authority.as_ref())?;
         if run.draft.space != space || run.draft.id != id {
             return Err(DENIED);
         }
@@ -457,16 +559,23 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
+        if matches!(stage, "request" | "sending") {
+            run.preflight()?;
+        }
         if let Some(key) = &run.dispatch {
             match stage {
                 "pause" | "resume" => return Err(DENIED),
                 "request" | "sending" => {
+                    if run.started.elapsed().as_secs() >= 600 {
+                        return Err(STALE);
+                    }
                     dispatch::ready(&tx, key)?;
                     if stage == "sending" {
                         if !run.waiting_for_receipt(&tx, owner) {
                             return Err(STALE);
                         }
                         run.dispatch_check(&tx, owner, key, true)?;
+                        run.commit_claim(tx, false)?;
                         return Ok(json!(true));
                     }
                 }
@@ -513,7 +622,13 @@ impl Store {
                 return Err(INVALID);
             }
         }
-        tx.commit().map_err(db_error)?;
+        // The pending dispatch key was consumed exactly once at "request".
+        // Its matching result may settle after a disconnect or a revocation.
+        if matches!(stage, "completed" | "failed") {
+            tx.commit().map_err(db_error)?;
+        } else {
+            run.commit_claim(tx, stage == "request")?;
+        }
         Ok(json!(true))
     }
 
@@ -525,6 +640,7 @@ impl Store {
         reason: Option<&str>,
     ) -> Result<Value> {
         let active = self.active.as_ref().ok_or(BLOCKED)?;
+        active.check_issuer(self.authority.as_ref())?;
         if active.draft.id != id || active.draft.space != space {
             return Err(DENIED);
         }
@@ -536,6 +652,12 @@ impl Store {
         // A second writer cannot pause or revoke the plan between checking its
         // permissions and publishing this step. Stop remains available on hold.
         if action != "stop" {
+            if let Err(error) = active.preflight() {
+                // No model receipt is outstanding here. A denied finish
+                // cannot keep the single plan slot occupied indefinitely.
+                self.active.take();
+                return Err(error);
+            }
             if let Some(key) = &active.dispatch {
                 dispatch::ready(&tx, key)?;
             }
@@ -635,19 +757,21 @@ impl Store {
                             "loop.failed",
                             json!({"task_id":id,"error":code}),
                         )?;
-                        tx.commit().map_err(db_error)?;
+                        run.commit_claim(tx, false)?;
                         return Err(code);
                     }
                 };
                 run.journal(&tx, owner, allowed, json!(fact), "completed")?;
                 run.facts.push(fact);
-                tx.commit().map_err(db_error)?;
+                run.commit_claim(tx, false)?;
                 let progress = run.progress();
                 self.active = Some(run);
                 return Ok(progress);
             }
         };
-        tx.commit().map_err(db_error)?;
+        // In particular, losing a lease must not turn the kernel's cleanup
+        // "stop" into a persistent cancellation of this task.
+        run.commit_claim(tx, false)?;
         Ok(reply)
     }
 }

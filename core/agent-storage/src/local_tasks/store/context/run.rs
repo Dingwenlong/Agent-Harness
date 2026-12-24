@@ -14,8 +14,9 @@ fn claim(
     key: &str,
     n: usize,
     input: &str,
+    permit: Option<&workers::Permit>,
 ) -> Result<()> {
-    let tx = workers::claim(db, key, stop)?;
+    let tx = workers::claim(db, key, stop, permit)?;
     transition::enabled(&tx, owner, &d.space)?;
     record::authorize(&tx, owner, d, None)?;
     outcomes::validate(&tx, owner, d)?;
@@ -47,7 +48,11 @@ fn claim(
         WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND state='running'
         AND json_extract(budget_json,'$.model_spent')+?4 <= json_extract(budget_json,'$.max_model_attempts')",
         params![owner,d.space,d.id,calls]).map_err(db_error)?!=1 {return Err("ERR_ATTEMPT_LIMIT")}
-    tx.commit().map_err(db_error)?;
+    if let Some(p) = permit {
+        p.commit(key, tx)?;
+    } else {
+        tx.commit().map_err(db_error)?;
+    }
     events::notify();
     Ok(())
 }
@@ -103,19 +108,20 @@ pub(in crate::local_tasks::store) fn execute(
     d: &Draft,
     key: &str,
     stop: &Stop,
+    permit: Option<&workers::Permit>,
 ) -> Result<Output> {
     let route = pinned(executors, db, owner, d, key)?;
     let initial = digest(d);
-    claim(executors, db, stop, owner, d, key, 1, &initial)?;
+    claim(executors, db, stop, owner, d, key, 1, &initial, permit)?;
     let mut out = match d.executor.as_deref().unwrap_or("tool") {
         "tool" | "inspect" | "poster" | "skill" => (executors.produce)(d, None)?,
         "checked_patch" => {
             let mut patch = (executors.produce)(d, None)?;
             let hash = complete(db, stop, key, 1, &patch.output, &patch.evidence)?;
-            claim(executors, db, stop, owner, d, key, 2, &hash)?;
+            claim(executors, db, stop, owner, d, key, 2, &hash, permit)?;
             let evidence = verify(executors, d, &d.sources[1].text, &route, stop)?;
             let checked = complete(db, stop, key, 2, &d.sources[1].text, &evidence)?;
-            claim(executors, db, stop, owner, d, key, 3, &checked)?;
+            claim(executors, db, stop, owner, d, key, 3, &checked, permit)?;
             patch
                 .evidence
                 .push_str(&format!(" {evidence} 核验版本 SHA-256  {checked}"));

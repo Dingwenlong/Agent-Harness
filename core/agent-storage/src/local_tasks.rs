@@ -2,6 +2,7 @@
 use agent_proto::{digest, local_tasks::*, sha256};
 use serde_json::{json, Value};
 
+pub mod authority;
 pub mod store;
 
 #[cfg(test)]

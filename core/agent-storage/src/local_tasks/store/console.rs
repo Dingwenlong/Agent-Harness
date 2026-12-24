@@ -45,6 +45,12 @@ pub(super) fn first(page: &Value) -> Cursor {
 pub(super) fn phase(row: &Value) -> (&'static str, &'static str) {
     let state = row["state"].as_str().unwrap_or("");
     if state == "needs_review" {
+        if row["dispatchStage"] == "awaiting_takeover" {
+            return ("attention", "awaiting_takeover");
+        }
+        if row["dispatchStage"] == "paused" {
+            return ("attention", "paused");
+        }
         return ("attention", "reconcile");
     }
     if row["outcome"] != "pending" || state == "cancelled" {
@@ -482,6 +488,7 @@ impl Store {
                 Err(_) => continue,
             }
             dispatch_phase(r, &mut row)?;
+            self.annotate_recovery(&db, &mut row)?;
             let id = row["id"].as_str().ok_or(DENIED)?;
             if row["planTask"] == 1 {
                 if plans.is_none() {

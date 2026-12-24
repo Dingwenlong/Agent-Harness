@@ -486,7 +486,12 @@ fn inference(db: &mut Connection, id: &str, plan: Option<Value>, accepted: bool)
         params![decision.to_string(),id]).unwrap();
 }
 fn api_rounds(db: &mut Connection, id: &str, space: &str, sid: &str, permit: &str) {
+    let authority =
+        crate::local_tasks::authority::ExecutionAuthority::desktop("learn", OWNER).unwrap();
+    let key = authority.key(OWNER, space, id, id, id).session(sid);
+    authority.acquire(&key, 1, 0, None, || Ok(())).unwrap();
     let run = calls::Run {
+        authority: &authority,
         owner: OWNER,
         space,
         session: sid,

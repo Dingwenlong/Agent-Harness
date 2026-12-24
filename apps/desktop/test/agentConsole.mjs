@@ -7,6 +7,7 @@ import {join,resolve} from "node:path"
 import {createRequire} from "node:module"
 import {build} from "esbuild"
 import {_electron} from "playwright-core"
+import {isolated,pairedDesktop} from "./runtimeFixture.mjs"
 
 const filter={group:"all",mode:"all",query:""}
 const query=space=>({space,filter,cursor:null})
@@ -90,11 +91,13 @@ async function boundary(){
 await boundary()
 const root=await mkdtemp(join(tmpdir(),"centaurus-console-"))
 const profile=join(root,"profile")
-const packed=process.argv.slice(2).find(arg=>arg!=="--check-renewal")
 let app
 try{
+  const fixture=isolated?await pairedDesktop(root,profile):undefined
+  await fixture?.seal()
+  const packed=fixture?.exe??process.argv.slice(2).find(arg=>arg!=="--check-renewal")
   app=await _electron.launch({executablePath:packed?resolve(packed):createRequire(import.meta.url)("electron"),
-    args:[...(packed?[]:["."]),"--user-data-dir="+profile,"--disable-gpu"],timeout:30000})
+    args:[...(packed?[]:["."]),"--user-data-dir="+profile,"--disable-gpu","--window-position=-2600,0"],timeout:30000})
   const page=await app.firstWindow()
   page.setDefaultTimeout(12000)
   const errors=[]

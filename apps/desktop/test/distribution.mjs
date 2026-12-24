@@ -1,4 +1,5 @@
 // Isolated home, project roots, Studio and system-picker responses.
+import {isolated,isolatedDesktop} from "./runtimeFixture.mjs"
 import {_electron} from "playwright-core"
 import {build} from "esbuild"
 import {createRequire} from "node:module"
@@ -21,7 +22,7 @@ const read=path=>readFile(path,"utf8")
 const original={id:"review-kit",name:"复核包",version:"1",skills:[]}
 const task={id:"count",name:"清点",version:"1",description:"核对行数",permissions:["read"],effects:["none"]}
 const draft={kind:"skills",slug:"review",version:"1.0.0",body:"核对输入，列出差异。\n依赖：无"}
-let one,two,board1,board2
+let one,two,board1,board2,appDir
 // Run deletion as the first call into a new project bridge. A real renderer
 // usually sends a project list first, which would hide a missing handshake.
 async function coldDelete(){
@@ -64,9 +65,9 @@ async function coldDelete(){
   }finally{db.close()}
 }
 async function session(run){
-  const packed=process.argv[2]
+  const packed=isolated?undefined:process.argv[2]
   const app=await _electron.launch({executablePath:packed?resolve(packed):createRequire(import.meta.url)("electron"),
-    args:[...(packed?[]:["."]),"--user-data-dir="+profile,"--disable-gpu"],timeout:30000})
+    args:[...(packed?[]:[appDir]),"--user-data-dir="+profile,"--disable-gpu"],timeout:30000})
   try{
     const p=await app.firstWindow()
     const errors=[]
@@ -115,6 +116,7 @@ async function session(run){
   }finally{await app.close()}
 }
 try{
+  appDir=await isolatedDesktop(root,profile)
   for(const path of [first,second,home,out])await mkdir(path)
   await put(join(plugin,"plugin.json"),original)
   await put(join(toolPath,"tool.json"),task)

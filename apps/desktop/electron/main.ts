@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, Tray } from "electron"
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, session, Tray } from "electron"
 import { release } from "node:os"
 import { basename, extname, join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -160,7 +160,8 @@ async function open() {
       syncWorkAppearance(appearance)
     })
   }
-  const projects=registerProjectTasks(win, handle, daemon.tasks, send, daemon.closed,importSelection)
+  const projects=registerProjectTasks(win, handle, daemon.tasks, send, daemon.closed,importSelection,
+    {releaseRuns:daemon.releaseRuns,storage:safeStorage})
   if(app.isPackaged && process.platform==="win32"){
     // Only the already-confirmed project loop can outlive this process. The
     // ordinary document lease is revoked on both exits, including background.

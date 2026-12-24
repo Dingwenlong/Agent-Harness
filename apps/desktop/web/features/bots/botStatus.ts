@@ -23,7 +23,7 @@ export function groupWork(rows:Work[]){
 type Stage=ConsoleRow["stage"]
 function signal(stage:Stage,accepted:boolean):BotState{
   switch(stage){
-    case "approval":case "acceptance":case "reconcile":return "review"
+    case "approval":case "acceptance":case "awaiting_takeover":case "reconcile":return "review"
     case "failed":case "blocked":case "invalidated":return "blocked"
     case "editing":case "pausing":case "paused":return "paused"
     case "ended":return accepted?"done":"idle"

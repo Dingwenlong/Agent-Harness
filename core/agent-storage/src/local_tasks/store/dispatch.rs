@@ -4,6 +4,14 @@ use super::*;
 use agent_proto::local_tasks::hex;
 use rusqlite::functions::FunctionFlags;
 
+mod challenge;
+mod recovery;
+pub use challenge::{project_scope, Prepared};
+
+pub fn task_run_key(attempt: i64, execution_id: &str) -> String {
+    format!("{attempt}:{execution_id}")
+}
+
 pub(super) const HELD: &str = "ERR_DISPATCH_HELD";
 
 // A pre-upgrade writer with an open WAL handle cannot rely on user_version:
@@ -163,6 +171,34 @@ struct Gate {
     guard: String,
 }
 
+impl Command {
+    fn validate(&self) -> Result<()> {
+        if !valid_id(&self.space_id)
+            || !valid_id(&self.task_id)
+            || !valid_id(&self.operation_id)
+            || !hex(&self.run_id, 64)
+            || !hex(&self.guard, 64)
+            || self.expected_revision < 1
+            || self.expected_gate_revision < 1
+        {
+            return Err(INVALID);
+        }
+        Ok(())
+    }
+
+    fn matches(&self, row: &Value, gate: &Gate, hold: bool) -> Result<()> {
+        if self.run_id != gate.run
+            || gate.revision != self.expected_gate_revision
+            || row["revision"] != self.expected_revision
+            || gate.held == hold
+            || gate.guard != self.guard
+        {
+            return Err(STALE);
+        }
+        Ok(())
+    }
+}
+
 fn read(db: &Connection, owner: &str, space: &str, id: &str) -> Result<Option<Gate>> {
     db.query_row(
         "SELECT g.run_id,g.gate_revision,g.held,g.kind,p.enabled,p.generation,
@@ -270,8 +306,7 @@ impl Store {
         gate: &Gate,
     ) -> Result<()> {
         let owner = &self.owner;
-        if !matches!(row["state"].as_str(), Some("queued" | "running"))
-            || row["outcome"] != "pending"
+        if row["outcome"] != "pending"
             || row["invalidated"] == true
             || row["withdrawn"] == true
             || row["paused"] == 1
@@ -280,6 +315,12 @@ impl Store {
             return Err(STALE);
         }
         if gate.held && !gate.enabled {
+            return Err(STALE);
+        }
+        if row["state"] == "needs_review" && gate.held && !gate.plan {
+            return self.r1_unclaimed(db, space, id, &gate.run);
+        }
+        if !matches!(row["state"].as_str(), Some("queued" | "running")) {
             return Err(STALE);
         }
         if gate.plan {
@@ -325,7 +366,10 @@ impl Store {
         id: &str,
         row: &Value,
     ) -> Result<Value> {
-        if !matches!(row["state"].as_str(), Some("queued" | "running")) {
+        if !matches!(
+            row["state"].as_str(),
+            Some("queued" | "running" | "needs_review")
+        ) {
             return Ok(Value::Null);
         }
         let Some(gate) = read(db, &self.owner, space, id)? else {
@@ -344,6 +388,7 @@ impl Store {
         let tx = self.db.unchecked_transaction().map_err(db_error)?;
         let mut row = self.dispatch_row(&tx, space, id)?;
         annotate(&tx, &self.owner, space, id, &mut row)?;
+        self.annotate_recovery(&tx, &mut row)?;
         let action = self.dispatch_view(&tx, space, id, &row)?;
         Ok(
             json!({"stage":console::phase(&row).1,"dispatch":action,"controlled":read(&tx,&self.owner,space,id)?.is_some(),
@@ -354,15 +399,9 @@ impl Store {
     pub fn dispatch(&self, hold: bool, c: Command, lookup: bool) -> Result<Value> {
         let owner = &self.owner;
         let (space, id) = (&c.space_id, &c.task_id);
-        if !valid_id(space)
-            || !valid_id(id)
-            || !valid_id(&c.operation_id)
-            || !hex(&c.run_id, 64)
-            || !hex(&c.guard, 64)
-            || c.expected_revision < 1
-            || c.expected_gate_revision < 1
-        {
-            return Err(INVALID);
+        c.validate()?;
+        if !lookup && self.authority.is_some() {
+            return Err(DENIED);
         }
         let operation = if hold { "hold" } else { "release" };
         let fingerprint = digest(&(operation, &c));
@@ -397,23 +436,35 @@ impl Store {
         if lookup {
             return Ok(Value::Null);
         }
-        if c.run_id != gate.run
-            || gate.revision != c.expected_gate_revision
-            || row["revision"] != c.expected_revision
-            || gate.held == hold
-            || gate.guard != c.guard
-        {
+        c.matches(&row, &gate, hold)?;
+        if row["state"] == "needs_review" {
             return Err(STALE);
         }
         self.eligible(&tx, space, id, &row, &gate)?;
+        let next = self.write_decision(&tx, hold, &c, &fingerprint)?;
+        tx.commit().map_err(db_error)?;
+        events::notify();
+        Ok(json!({"decided":next,"held":hold,"gate_revision":next,"state":row["state"]}))
+    }
+
+    fn write_decision(
+        &self,
+        tx: &Connection,
+        hold: bool,
+        c: &Command,
+        fingerprint: &str,
+    ) -> Result<i64> {
+        let owner = &self.owner;
+        let (space, id) = (&c.space_id, &c.task_id);
+        let operation = if hold { "hold" } else { "release" };
+        let next = c.expected_gate_revision.checked_add(1).ok_or(STALE)?;
         let changed=tx.execute("UPDATE dispatch_gates SET held=?4,gate_revision=gate_revision+1
             WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND held<>?4 AND run_id=?5 AND gate_revision=?6
             AND EXISTS(SELECT 1 FROM tasks t WHERE t.owner_id=?1 AND t.space_id=?2 AND t.task_id=?3 AND t.revision=?7)",
-            params![owner,space,id,hold,c.run_id,gate.revision,c.expected_revision]).map_err(db_error)?;
+            params![owner,space,id,hold,c.run_id,c.expected_gate_revision,c.expected_revision]).map_err(db_error)?;
         if changed != 1 {
             return Err(STALE);
         }
-        let next = gate.revision + 1;
         tx.execute(
             "INSERT INTO dispatch_receipts VALUES(?,?,?,?,?,?,?,?,?)",
             params![
@@ -430,7 +481,7 @@ impl Store {
         )
         .map_err(db_error)?;
         event(
-            &tx,
+            tx,
             owner,
             space,
             Some(id),
@@ -441,8 +492,6 @@ impl Store {
             },
             json!({"task_id":id,"operation_id":c.operation_id,"run_id":c.run_id,"revision":c.expected_revision,"gate_revision":next}),
         )?;
-        tx.commit().map_err(db_error)?;
-        events::notify();
-        Ok(json!({"decided":next,"held":hold,"gate_revision":next,"state":row["state"]}))
+        Ok(next)
     }
 }

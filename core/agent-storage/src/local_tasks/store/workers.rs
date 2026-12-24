@@ -38,7 +38,48 @@ impl Drop for Pool {
     }
 }
 
+use crate::local_tasks::authority::{ExecutionAuthority, RunKey, RELEASED};
+pub(super) struct Permit {
+    caller: ExecutionAuthority,
+    key: RunKey,
+    epoch: u64,
+}
+impl Permit {
+    pub(super) fn new(caller: ExecutionAuthority, key: RunKey) -> Result<Self> {
+        let epoch = caller.lease(&key).ok_or(RELEASED)?.control_epoch;
+        Ok(Self { caller, key, epoch })
+    }
+    pub(super) fn commit(&self, execution: &str, tx: rusqlite::Transaction<'_>) -> Result<()> {
+        let gate: u64 = tx
+            .query_row(
+                "SELECT gate_revision FROM dispatch_gates WHERE run_id=? AND held=0",
+                [execution],
+                |r| r.get(0),
+            )
+            .map_err(db_error)?;
+        self.caller.claim_local(&self.key, self.epoch, gate, || {
+            tx.commit().map_err(db_error)
+        })
+    }
+    fn check(&self) -> Result<()> {
+        if self
+            .caller
+            .lease(&self.key)
+            .is_some_and(|l| l.control_epoch == self.epoch)
+        {
+            Ok(())
+        } else {
+            Err(RELEASED)
+        }
+    }
+}
+
 impl Pool {
+    pub(super) fn occupied(&self, execution: &str) -> bool {
+        self.jobs
+            .iter()
+            .any(|j| j.execution == execution && !j.thread.is_finished())
+    }
     pub(super) fn reserve(&mut self, db: &Connection) -> Result<Connection> {
         self.jobs.retain(|job| !job.thread.is_finished());
         if self.jobs.len() >= 4 {
@@ -74,6 +115,7 @@ impl Pool {
         d: Draft,
         execution: String,
         attempt: i64,
+        permit: Option<Permit>,
     ) -> Result<()> {
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = stop.clone();
@@ -83,26 +125,37 @@ impl Pool {
         let space = d.space.clone();
         let lifetime = events::Lifetime::default();
         let live = lifetime.flag();
-        let thread =
-            thread::Builder::new()
-                .name("project-task".into())
-                .spawn(move || {
-                    let _live = lifetime;
-                    #[cfg(test)]
-                    if let Some(start) = ready {
-                        start
-                            .recv_timeout(Duration::from_secs(8))
-                            .map_err(|_| STALE)?;
-                    }
-                    let result = context::execute(executors, &db, &owner, &d, &key, &cancel);
-                    let tx = gate(&db, &key, &cancel)?;
-                    let revision: i64 = tx.query_row(
-                "SELECT revision FROM tasks WHERE owner_id=? AND space_id=? AND task_id=?",
-                [&owner,&d.space,&d.id], |r|r.get(0)).map_err(db_error)?;
-                    lifecycle::finish(executors, &tx, &owner, &d, &key, attempt, revision, result)?;
-                    tx.commit().map_err(db_error)
-                })
-                .map_err(|_| UNAVAILABLE)?;
+        let thread = thread::Builder::new()
+            .name("project-task".into())
+            .spawn(move || {
+                let _live = lifetime;
+                #[cfg(test)]
+                if let Some(start) = ready {
+                    start
+                        .recv_timeout(Duration::from_secs(8))
+                        .map_err(|_| STALE)?;
+                }
+                let result =
+                    context::execute(executors, &db, &owner, &d, &key, &cancel, permit.as_ref());
+                if matches!(result, Err(RELEASED)) {
+                    return Ok(());
+                }
+                let tx = gate(&db, &key, &cancel)?;
+                let revision: i64 = tx
+                    .query_row(
+                        "SELECT revision FROM tasks WHERE owner_id=? AND space_id=? AND task_id=?",
+                        [&owner, &d.space, &d.id],
+                        |r| r.get(0),
+                    )
+                    .map_err(db_error)?;
+                lifecycle::finish(executors, &tx, &owner, &d, &key, attempt, revision, result)?;
+                tx.commit().map_err(db_error)?;
+                if let Some(p) = permit {
+                    p.caller.release(&p.key.run_ref, p.epoch)?;
+                }
+                Ok(())
+            })
+            .map_err(|_| UNAVAILABLE)?;
         self.jobs.push(Job {
             execution,
             stop,
@@ -215,10 +268,11 @@ pub(super) fn claim<'a>(
     db: &'a Connection,
     key: &str,
     stop: &AtomicBool,
+    permit: Option<&Permit>,
 ) -> Result<rusqlite::Transaction<'a>> {
     let mut stamp = 0;
     loop {
-        let tx = gate(db, key, stop)?;
+        let tx = wait_gate(db, key, stop, permit)?;
         match dispatch::ready(&tx, key) {
             Ok(()) => return Ok(tx),
             Err(dispatch::HELD) => {
@@ -236,7 +290,18 @@ pub(super) fn gate<'a>(
     key: &str,
     stop: &AtomicBool,
 ) -> Result<rusqlite::Transaction<'a>> {
+    wait_gate(db, key, stop, None)
+}
+fn wait_gate<'a>(
+    db: &'a Connection,
+    key: &str,
+    stop: &AtomicBool,
+    permit: Option<&Permit>,
+) -> Result<rusqlite::Transaction<'a>> {
     loop {
+        if let Some(p) = permit {
+            p.check()?;
+        }
         if stop.load(Ordering::Acquire) {
             return Err(STALE);
         }

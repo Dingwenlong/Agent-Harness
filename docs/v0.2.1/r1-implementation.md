@@ -2,7 +2,7 @@
 
 [版本入口](README.md) · [架构](architecture-v0.2.1.md) · [Runtime 契约](runtime-contract.md) · [技术评审](r1-tech-review.md) · [逐项验收](acceptance.md) · [回归矩阵](../regression/v0.2.1.md)
 
-**R1.0 已通过独立复核签核（`bf1226a`）。R1.1 的启动与配对已完成隔离验证。R1 各阶段在 R1.5 后统一独立复核。** R1.0–R1.5 表示实施顺序，R1-01–04 表示已有验收场景。下表沿用原 14 项编号。本次独立复核另加「复核」前缀，不覆盖同号原项，不新增回归编号。用[产品纲要](../PRODUCT.md)判断是否值得做，用[领域模型](../DOMAIN.md)核对同一份工作，用[使用体验](../EXPERIENCE.md)检查用户能否继续，用[架构](../ARCHITECTURE.md)限制执行权，用[能力与证据](../CAPABILITY-MATRIX.md)决定能否宣告交付。
+**R1.0 已通过独立复核签核（`bf1226a`）。R1.1 启动配对和 R1.2 执行资格已完成隔离验证。R1 各阶段在 R1.5 后统一独立复核。** R1.0–R1.5 表示实施顺序，R1-01–04 表示已有验收场景。下表沿用原 14 项编号。本次独立复核另加「复核」前缀，不覆盖同号原项，不新增回归编号。用[产品纲要](../PRODUCT.md)判断是否值得做，用[领域模型](../DOMAIN.md)核对同一份工作，用[使用体验](../EXPERIENCE.md)检查用户能否继续，用[架构](../ARCHITECTURE.md)限制执行权，用[能力与证据](../CAPABILITY-MATRIX.md)决定能否宣告交付。
 
 **贯穿样例。** 从[四行输入](../../README.md#在本机整理清单)开始，不配置账号、模型、目录或画布。独立端提交一次，在断线点恢复同一任务，得到按首次出现顺序保留的三项 Markdown 清单。用具备完整能力的桌面查看输入和证据，在两个独立样本中分别收下、拒收，再重启核对。每个样本始终一条已提交轮次、一个根、一次有效执行、一次本人决定，外发和模型调用均为零。中断样本单独核对未执行或未知状态，不能用正常样本代替。
 
@@ -68,6 +68,31 @@
 **确认取证分开记录。** 上述两组 Rust 测试各有一个交互用例，另行以 `--ignored --exact` 执行。`runtime::desktop_init_tests::first_profile_confirm_in_native_window` 在临时宿主目录用真实窗口初始化后重开同一项目。`native_pairing_and_status_on_the_original_registration` 在独立进程经真实窗口配对，正常重启后同号查状态，撤销后拒绝。两次均通过。随后按自动化要求补测[隔离原生窗口](../../core/agent-daemon/src/runtime/lite/automated.rs)，首启、配对、冻结恢复和换号均可由单测自动驱动。仅 `#[cfg(test)]` 的私有桌面允许向该线程自己的控件发送输入。未滚底、单独释放、焦点改变、旧版说明及错窗回包均拒绝。正式构建及 `runtime-isolation` 的进程产物均不含该驱动。
 
 本阶段核对的是桌面首启守卫、真实 Win32 窗口和独立进程。成包 Electron 及原 p21 同根回接留在 R1.4，锁屏、会话切换与三语披露留在 R1.5。当前主机有 Node，不能作为干净 Windows 的验收结论。
+
+### R1.2 复核入口
+
+**执行资格。** [控制表](../../core/agent-storage/src/local_tasks/authority.rs)以同一工作区的进程实例为边界，运行引用绑定工作区、主体、项目、根、任务和运行。普通清单再核对源会话、尝试与执行键。普通桌面、个人文档、已配对 Runtime 登记各有执行归属。桌面读帧时固定原连接，释放整端时立即使旧连接失效，已排队请求不能借新连接提交。单独关闭个人文档也在控制锁内撤去该文档的前台资格，覆盖首个回包尚未送达的窗口。
+
+| 实测环节 | 复核重点 |
+|---|---|
+| [认领与断线](../../core/agent-storage/src/local_tasks/authority/tests.rs) | 写事务在先，控制锁只覆盖最终核验、提交和安装。断线先到，旧事务回滚。认领先到，原键只结算一次。单调时钟越过 30 秒拒绝迟到证明。两个接管请求竞争同一代次仅一个成功。后台许可另验 6 次与 600 秒上限 |
+| [清单和 C2](../../core/agent-storage/src/local_tasks/store/tests/dispatch_tests.rs) | 在新任务提交时交付一次运行证明。重查原单不交付证明。暂停及继续按原运行、任务修订、开关修订和控制代次校验。已派发后没有工作线程、全部单元未动且保有可证清单回执时，只允许解除暂停。不能借此启动、续批、增加预算或改任务修订 |
+| [个人调用](../../core/agent-daemon/src/personal/ledger.rs)和[交接](../../core/agent-daemon/src/desktop/handoff/tests.rs) | 文本、协作、计划及工具调用复核执行资格。已预留的计划步骤须匹配同一个运行和调用键。退出前台后，只有单独确认的后台计划可继续。注销或登记撤销覆盖该许可时停止认领，已在途回执仍可结算 |
+| [桌面控制](../../apps/desktop/electron/tasks/dispatch.ts) | 受信桌面主进程持有 10 秒续租计时器。切项目先停续租、释放运行并等 Rust 回执。只有验端通过才协商 C2 挑战及原登记查账。主进程先用系统保护存储排他发布并回读最小恢复记录，再展示原生说明。丢回包只查原单 |
+
+**验证边界。** 本阶段仅验证执行资格的接管竞争和已派发清单的受限继续。完整的本人接管流程、断点恢复和独立端实际建单留给 R1.3。合成多步测试使用隔离调试构建和临时验端包，应用配置目录独立，停用个人连接和模型发送。真实管道、真实本机账本与模拟模型结果分开记录。
+
+**R1.2 复跑记录。** Rust 命令在仓库根运行。桌面脚本在 `apps/desktop` 运行，`$binary` 指向以 `cargo build --locked -p agent-daemon --features runtime-isolation` 构建的调试产物。各个临时资料和配置目录均位于当前用户的私有测试目录，临时目录覆盖只传给测试子进程。
+
+| 命令或脚本 | 结果 |
+|---|---|
+| `cargo test --locked -p agent-storage --lib -- --test-threads=4` | 153 项通过。另复跑 `authority::tests guarded_worker dispatch_tests` 共 18 项通过。首次提交返回运行证明，重复查单只返回持久字段 |
+| `cargo test --locked -p agent-daemon --bin agent-daemon --test desktop -- --test-threads=2` | daemon 154 项及桌面子进程 5 项通过，另有 3 项忽略及专项性能测试 1 项未计入。更新受信配置目录后再次单独跑桌面模块 5 项和进程 5 项通过 |
+| `cargo test --locked -p agent-kernel --lib orchestration::tests` | 8 项通过。暂停期间等待原决定，发送状态不明不自动重试 |
+| `cargo test --locked -p agent-daemon --features runtime-isolation --test runtime -- --test-threads=1` 和 `node test/runtimeProfile.mjs $binary` | 5 项自动通过，人工配对用例沿用 R1.1 的独立记录。再次核对 p21 文件身份、CTSK 8 和 385 项模式摘要 |
+| `node node_modules/typescript/bin/tsc --noEmit`、`node build.mjs` 和 `node test/` 下的 `runtimeAuthority.mjs`、`daemon.mjs`、`consoleEvents.mjs`、`dispatch.mjs --boundary` | 编译、租期、迟到证明、切换等待、渲染端退出、取消、持久化失败零发送、原键恢复、过时说明拒绝均通过 |
+| `node test/agentConsole.mjs --isolated $binary`、`node test/projectPlanFlow.mjs --isolated $binary --controlled` | 临时验端桌面通过 51 条任务翻页、实时更新、切项目失败恢复和多步进度推送期间确认暂停。保持已获权同页详情，失权仍清空 |
+| `node test/dispatch.mjs --isolated $binary` 和 `node test/distribution.mjs --isolated $binary` | 前者在临时验端包验证系统 DPAPI、同槽冲突、重启继续仍拒绝启动、同连接新样本显式启动后完成。后者在隔离开发包验证技能分发。原生决定回包为测试模拟，未发送模型请求 |
 
 ### 独立复核跟踪
 

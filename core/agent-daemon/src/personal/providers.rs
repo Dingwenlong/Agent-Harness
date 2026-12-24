@@ -306,7 +306,7 @@ fn send(s: &Store, ui: &mut Native, p: Send, request_id: &str) -> Result<Value> 
         init: v.init.clone(),
         config: revision,
     };
-    let dispatch = s
+    let (dispatch, run) = s
         .with_core(|db, c| {
             ledger::dispatch_checked(
                 db,
@@ -315,9 +315,11 @@ fn send(s: &Store, ui: &mut Native, p: Send, request_id: &str) -> Result<Value> 
                 Some(&p.permit),
                 Some(&p.permit),
                 Some((&preferences, &stamp)),
+                ledger::Sender::Foreground(&ui.authority),
             )
         })?
         .ok_or("ERR_IDEMPOTENCY_CONFLICT")?;
+    let _foreground = ui.foreground(run);
     let result = tools::execute(
         s,
         ui,

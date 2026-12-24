@@ -456,8 +456,10 @@ impl Store {
             outcomes::bind(&tx, owner, d)?;
             projections::consume(&tx, owner, d)?;
             lifecycle::queue(self.executors, &tx, owner, d, &prompt, &binding, 1, "")?;
-            let result = lifecycle::detail(&tx, owner, &d.space, &d.id)?;
-            tx.commit().map_err(db_error)?;
+            let mut result = lifecycle::detail(&tx, owner, &d.space, &d.id)?;
+            if let Some(lease) = lifecycle::acquire_local(self.authority.as_ref(), tx, owner, d)? {
+                result["foreground"] = json!(lease);
+            }
             return Ok(result);
         }
         // This path admits only bounded, deterministic transformations of

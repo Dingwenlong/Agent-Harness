@@ -1,5 +1,6 @@
 // Exercise the real desktop/daemon and an isolated, pre-authorized queued run.
 // Optionally seed with an older package to exercise the on-disk upgrade.
+import {isolated,pairedDesktop} from "./runtimeFixture.mjs"
 import assert from "node:assert/strict"
 import {spawn} from "node:child_process"
 import {randomUUID} from "node:crypto"
@@ -19,16 +20,25 @@ async function load(entry){
 }
 const {dispatchController}=await load("tasks/dispatch")
 const gate={action:"hold",run_id:"1".repeat(64),expected_revision:1,expected_gate_revision:1,guard:"2".repeat(64)}
+const store={client_id:"1".repeat(64),registration_ref:"2".repeat(64),data:[],
+  record(p){this.data.push(p);return true},
+  list(){return [...this.data]},
+  clear(p){assert(this.data.includes(p));this.data.splice(this.data.indexOf(p),1)},
+}
+const challenge=()=>({title:"预览",dispatch:gate,explanation_version:1,detail:"风险披露",operation_id:"3".repeat(32),
+  scope_id:"4".repeat(64),request_digest:"5".repeat(64),challenge_id:"6".repeat(32),expires_at:Date.now()+120000})
+const decision={decided:2,gate_revision:2,held:true,task_id:"b".repeat(32)}
 async function boundary(){
   const commands=[]
   let accept=false,live=true,enabled=true
   const controller=dispatchController(async cmd=>{
     commands.push(cmd)
-    if(cmd.op==="dispatch.inspect")return {title:"预览",dispatch:gate}
+    if(cmd.op==="dispatch.prepare")return challenge()
+    if(cmd.op==="dispatch.cancel")return true
     if(cmd.op==="dispatch.hold")throw Error("lost reply")
     assert.equal(cmd.op,"dispatch.receipt")
-    return {decided:2,gate_revision:2,held:true}
-  },()=>enabled,async()=>accept)
+    return decision
+  },()=>enabled,async()=>{assert.equal(store.data.length,1);return accept},()=>store)
   const issue=()=>controller.issue(gate,"a".repeat(32),"b".repeat(32),()=>live)
   const first=issue()
   assert.deepEqual(Object.keys(first).sort(),["action","token"])
@@ -41,8 +51,12 @@ async function boundary(){
   live=true;accept=true
   const next=issue()
   assert(await controller.act(next.token))
-  assert.deepEqual(commands.map(c=>c.op),["dispatch.inspect","dispatch.inspect","dispatch.hold","dispatch.receipt"])
-  assert.deepEqual(commands[2].input,commands[3].input)
+  assert.deepEqual(commands.map(c=>c.op),["dispatch.prepare","dispatch.cancel","dispatch.prepare","dispatch.hold","dispatch.receipt"])
+  assert.equal(commands[2].op_key,commands[4].op_key)
+  assert.equal(commands[3].request_digest,commands[4].request_digest)
+  assert.match(commands[3].presentation_digest,/^[a-f0-9]{64}$/)
+  assert.deepEqual(Object.keys(commands[3]).sort(),["challenge_id","op","presentation_digest","request_digest"])
+  assert.equal(store.data.length,0)
   const last=issue()
   controller.clear()
   await assert.rejects(controller.act(last.token))
@@ -50,6 +64,41 @@ async function boundary(){
   assert.equal(issue(),undefined)
 }
 await boundary()
+
+async function recovery(){
+  let version=0,prompt=0,writes=0,committed=false,commands=[]
+  const sender=async cmd=>{
+    commands.push(cmd)
+    if(cmd.op==="dispatch.prepare")return {...challenge(),explanation_version:version}
+    if(cmd.op==="dispatch.cancel")return true
+    if(cmd.op==="dispatch.receipt")return committed?decision:null
+    if(cmd.op==="dispatch.hold"){writes++;throw Error("lost reply")}
+    assert.fail(cmd.op)
+  }
+  const create=(target=store)=>dispatchController(sender,()=>true,async()=>{prompt++;return true},()=>target)
+  const act=controller=>controller.act(controller.issue(gate,"a".repeat(32),decision.task_id,()=>true).token)
+  await assert.rejects(act(create()),/ERR_APPROVAL_STALE/)
+  version=1
+  await assert.rejects(act(create({...store,record(){throw Error("disk full")}})),/disk full/)
+  assert.equal(writes,0)
+  assert.equal(prompt,0)
+  await assert.rejects(act(create()),/ERR_DISPATCH_UNKNOWN/)
+  assert.equal(writes,1)
+  assert.equal(prompt,1)
+  assert.equal(store.list().length,1)
+  const original=store.list()[0]
+  commands=[]
+  const restarted=create()
+  await assert.rejects(act(restarted),/ERR_DISPATCH_UNKNOWN/)
+  committed=true
+  await restarted.recover()
+  assert.equal(store.list().length,0)
+  assert.equal(writes,1)
+  assert.equal(prompt,1)
+  for(const cmd of commands)assert.deepEqual(cmd,{op:"dispatch.receipt",action:"hold",space:"a".repeat(32),
+    op_key:original.op_key,request_digest:original.request_digest})
+}
+await recovery()
 
 // Feed the real frame router, subscription and console reader while the
 // confirmation callback is pending. Only a scope change cancels the intent.
@@ -61,6 +110,7 @@ async function duringPrompt(change){
   const query={space,filter:{group:"all",mode:"all",query:""},cursor:null}
   const notice=Promise.withResolvers()
   const writes=[]
+  let raced=false
   async function send(cmd,listener){
     switch(cmd.op){
       case "console.snapshot":return {at:Date.now(),snapshot:"3".repeat(64),offset:0,rows:[row],counts:{all:1},
@@ -71,15 +121,19 @@ async function duringPrompt(change){
         return ack
       }
       case "console.unsubscribe":routes.remove(cmd.subscription);return true
-      case "console.detail":return {dispatch:gate,steps:[],evidence:[],usage:{}}
+      case "console.detail":{
+        if(raced)throw Error("ERR_CONSOLE_STALE")
+        return {dispatch:gate,steps:[],evidence:[],usage:{}}
+      }
       case "console.changes":return {head:"1",snapshot:"4".repeat(64),at:Date.now(),rows:[{...row,done:1}]}
-      case "dispatch.inspect":return {title:"整理清单",dispatch:gate}
-      case "dispatch.hold":writes.push(cmd);return {decided:2,gate_revision:2,held:true}
+      case "dispatch.prepare":return challenge()
+      case "dispatch.cancel":return true
+      case "dispatch.hold":writes.push(cmd);return decision
       default:assert.fail(cmd.op)
     }
   }
   const prompt=Promise.withResolvers(),answer=Promise.withResolvers()
-  const control=dispatchController(send,()=>true,()=>{prompt.resolve();return answer.promise})
+  const control=dispatchController(send,()=>true,()=>{prompt.resolve();return answer.promise},()=>store)
   const reader=consoleReader(send,()=>assert.fail(),()=>true,(snapshot,reset)=>notice.resolve({snapshot,reset}),control.issue)
   const detail=page=>reader.detail({snapshot:page.snapshot,ref:page.rows[0].ref})
   try{
@@ -89,8 +143,13 @@ async function duringPrompt(change){
     const action=control.act(token)
     await prompt.promise
     const frame={lane:"events",id:subscription,payload:{v:1,stream,epoch,kind:"changed",class:"progress",seq:"1"}}
+    raced=true
+    const delayed=detail(first)
+    await new Promise(resolve=>setImmediate(resolve))
     routes.route(frame,Buffer.byteLength(JSON.stringify(frame)))
+    assert.deepEqual(await delayed,{error:"changed",progress:true})
     assert.deepEqual(await notice.promise,{snapshot:first.snapshot,reset:false})
+    raced=false
     const {ok:next}=await reader.snapshot({...query,cursor:first.current})
     assert.notEqual(next.snapshot,first.snapshot)
     assert.equal(next.rows[0].done,1)
@@ -104,11 +163,17 @@ async function duringPrompt(change){
   }finally{reader.close()}
 }
 for(const change of [null,"close","switch"])await duringPrompt(change)
-const [, ,target,previous]=process.argv
+if(process.argv[2]==="--boundary"){
+  console.log("Dispatch boundary, cancellation, old explanation, save failure, recovery and progress passed")
+  process.exit(0)
+}
+const [, ,target,previous]=isolated?[]:process.argv
 const packed=target==="-"?undefined:target
-const profile=await mkdtemp(join(tmpdir(),"centaurus-dispatch-"))
+const scratch=await mkdtemp(join(tmpdir(),"centaurus-dispatch-"))
+const profile=isolated?join(scratch,"profile"):scratch
+let paired
 const directory=join(profile,"project-tasks"),file=join(directory,"tasks.sqlite3")
-const binary=app=>app?join(dirname(resolve(app)),"resources","agent-daemon.exe"):resolve("../../target/release/agent-daemon.exe")
+const binary=app=>app?join(dirname(resolve(app)),"resources","agent-daemon.exe"):isolated??resolve("../../target/release/agent-daemon.exe")
 const session="2".repeat(32),id="3".repeat(32)
 async function request(exe,db,owner,seed=false,denied=false){
   const child=spawn(binary(exe),["local-tasks",db],{windowsHide:true,stdio:["pipe","pipe","inherit"]})
@@ -140,8 +205,8 @@ async function request(exe,db,owner,seed=false,denied=false){
   }finally{child.stdin.end();assert.equal((await close)[0],0)}
 }
 async function windowTest(exe,run){
-  const app=await _electron.launch({executablePath:exe?resolve(exe):createRequire(import.meta.url)("electron"),
-    args:[...(exe?[]:["."]),"--user-data-dir="+profile,"--disable-gpu","--window-position=-2500,0"],timeout:30000})
+  const app=await _electron.launch({executablePath:exe?resolve(exe):paired?.exe??createRequire(import.meta.url)("electron"),
+    args:[...(exe||paired?[]:["."]),"--user-data-dir="+profile,"--disable-gpu","--window-position=-2500,0"],timeout:30000})
   try{
     const page=await app.firstWindow()
     const errors=[]
@@ -170,7 +235,7 @@ async function windowTest(exe,run){
       }
       return app.getPath("userData")
     }),profile)
-    await page.getByLabel("任务目标",{exact:true}).waitFor()
+    await page.getByLabel("任务目标",{exact:true}).waitFor({timeout:45000})
     const click=name=>page.getByRole("button",{name,exact:true}).click()
     const allow=name=>app.evaluate(({app},value)=>{app.allow=value},name)
     await run({app,page,click,allow})
@@ -187,6 +252,21 @@ function inspect(){
   }finally{db.close()}
 }
 try{
+  if(isolated){
+    paired=await pairedDesktop(scratch,profile)
+    // Only the disposable bundle can prepare a queued, authorized sample
+    // without automatically starting it. No renderer or production hook.
+    await build({entryPoints:["electron/main.ts"],bundle:true,platform:"node",external:["electron"],
+      outfile:join(paired.app,"dist","main.cjs"),plugins:[{name:"queue-fixture",setup(builder){
+        builder.onLoad({filter:/[\\/]main\.ts$/},async({path})=>{
+          const source=await readFile(path,"utf8")
+          const anchor="const daemon=startDaemon(firstProfile)"
+          assert(source.includes(anchor))
+          return {loader:"ts",contents:source.replace(anchor,anchor+";app.queueTask=daemon.tasks;app.testJournal=require('./security/pendingOperation').pendingJournal")}
+        })
+      }}]})
+    await paired.seal()
+  }
   const seed=previous??packed
   await windowTest(seed,async({page})=>{await page.evaluate(()=>window.harness.projects.list())})
   const owner=await readFile(join(directory,"owner"),"utf8")
@@ -257,6 +337,76 @@ try{
     await detail.getByLabel("编辑消息").waitFor({state:"attached"})
     assert.deepEqual(inspect(),{version:8,receipts:2,row:before.row})
     await allow("确认执行")
+    if(isolated){
+      // The original desktop has closed. Releasing its gate must never renew
+      // authority for an old queue entry or implicitly take over that run.
+      const code=await page.evaluate(async input=>{
+        try{await window.harness.projects.control(input);return ""}catch(e){return e.message}
+      },{space:original.space,id,revision:before.row.revision,action:"advance"})
+      assert.match(code,/原执行端已断开/)
+      assert.deepEqual(inspect(),{version:8,receipts:2,row:before.row})
+      const checks=await app.evaluate(({app,safeStorage})=>{
+        const dir=process.resourcesPath+"\\runtime-test-app-root"
+        const client={client_id:"1".repeat(64),registration_ref:"2".repeat(64)}
+        const record={...client,scope_id:"3".repeat(64),scope_ref:"4".repeat(32)+":"+"5".repeat(32),
+          op_key:"6".repeat(32),action:"hold",request_digest:"7".repeat(64),created_at:Date.now()}
+        const rejected=fn=>{try{fn();return false}catch{return true}}
+        const journal=app.testJournal(dir,client,safeStorage)
+        const separate={...client,client_id:"8".repeat(64)}
+        const other=app.testJournal(dir,separate,safeStorage)
+        const second={...record,scope_id:"9".repeat(64)}
+        const third={...record,...separate}
+        const registration={...client,registration_ref:"a".repeat(64)}
+        const tests=[journal.record(record),!journal.record({...record,created_at:record.created_at+1}),
+          journal.record(second),other.record(third),journal.list().length===2,other.list().length===1,
+          !app.testJournal(dir,registration,safeStorage).list().length,
+          rejected(()=>journal.record({...record,request_digest:"b".repeat(64)})),
+          rejected(()=>journal.record({...record,action:"release"})),
+          rejected(()=>journal.clear({...record,request_digest:"b".repeat(64)})),
+          rejected(()=>app.testJournal(dir,registration,safeStorage).record({...record,...registration}))]
+        journal.clear(record)
+        journal.clear(second)
+        other.clear(third)
+        return [...tests,!journal.list().length,!other.list().length]
+      })
+      assert(checks.every(Boolean))
+      const live=await app.evaluate(async({app},space)=>{
+        const id="4".repeat(32),session="5".repeat(32),goal="整理清单；同连接执行"
+        const send=app.queueTask
+        const generation=await send({op:"session.save",input:{space,id:session,generation:0,goal:"",model:"auto",
+          kind:"",sources:[],message:{goal,response:"整理清单",edit:false}}})
+        const draft={space,session,id,revision:1,generation,goal,mode:"work",action:"checklist",sources:[]}
+        const {digest}=await send({op:"task.mode.preview",draft})
+        const result=await send({op:"task.mode.submit",draft,digest})
+        return {id,space,state:result.state,revision:result.revision,private:Object.hasOwn(result,"foreground")}
+      },original.space)
+      assert.equal(live.private,false)
+      assert.equal(live.state,"queued")
+      await click("Agent 控制台")
+      const row=page.locator(".ac-row").filter({hasText:"同连接执行"})
+      await row.click()
+      await allow("暂停执行")
+      await click("暂停执行")
+      await row.getByText("已暂停",{exact:true}).waitFor()
+      await allow("继续执行")
+      await row.click()
+      await click("继续执行")
+      await row.getByText("已暂停",{exact:true}).waitFor({state:"detached"})
+      await row.click()
+      await page.getByRole("button",{name:"暂停执行",exact:true}).waitFor()
+      await allow("确认执行")
+      await click("打开原任务")
+      await click("启动任务")
+      await detail.locator(".project-outcome.pending").waitFor()
+      const db=new DatabaseSync(file,{readOnly:true})
+      try{
+        const completed=db.prepare("SELECT t.state, a.state approval FROM tasks t JOIN task_runs r USING(owner_id,space_id,task_id) JOIN approvals a USING(execution_id) WHERE t.task_id=?").get(live.id)
+        assert.equal(completed.state,"completed")
+        assert.equal(completed.approval,"consumed")
+      }finally{db.close()}
+      assert.deepEqual(inspect(),{version:8,receipts:4,row:before.row})
+      return
+    }
     await click("启动任务")
     await detail.locator(".project-outcome.pending").waitFor()
     const after=inspect()
@@ -267,4 +417,4 @@ try{
     assert.equal(await detail.locator(".dispatch-action").count(),0)
   })
   console.log("Dispatch passed: scoped single-use actions, lost reply, cancel, hold, restart, release and explicit launch",previous?"with CTSK 7 restore, upgrade and old-client refusal":"")
-}finally{await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:150})}
+}finally{await rm(scratch,{recursive:true,force:true,maxRetries:5,retryDelay:150})}

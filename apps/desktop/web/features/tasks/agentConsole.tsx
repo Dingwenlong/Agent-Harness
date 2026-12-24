@@ -16,6 +16,7 @@ const messages:Record<ConsoleRow["stage"],string>={
   receipt:"模型请求已发出，等待原请求的回执。",running:"已记录执行开始，刷新可核对后续步骤。",queued:"任务已入队，尚未开始执行。",
   approval:"原授权已过期或需要重新确认。请在原任务核对授权范围。",editing:"目标正在编辑，下一步暂缓执行。",
   pausing:"已停止派发新步骤，正在等待本次执行回执。",paused:"已暂停派发，原授权时限仍在计算。",reconcile:"执行方或动作回执暂时无法确认。请核对原任务，避免重复提交。",
+  awaiting_takeover:"原执行端已断开。需本人核对并接管后才能继续，解除暂停不会启动任务。",
   failed:"执行未完成。请查看失败步骤和剩余尝试次数。",blocked:"任务已受阻，请打开原任务核对原因。",
   invalidated:"上游成果已撤回或引用失效，暂时无法沿用。",acceptance:"成果已生成，请在原任务中核对并决定是否收下。",ended:"任务已结束。",
 }
@@ -172,6 +173,7 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
       const result=navigate?await api.openTask(target):await api.detail(target)
       if(request!==seq.current)return
       if("error" in result){
+        if(result.error==="changed"&&result.progress)return void load(filter,page.current)
         if(result.error==="changed")return void load(filter,null,true)
         clear(result.error);return
       }

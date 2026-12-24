@@ -1,5 +1,6 @@
 use super::*;
 use crate::personal::{ledger, oauth::inference::Usage};
+use agent_storage::local_tasks::authority::ExecutionAuthority;
 use agent_storage::local_tasks::store::{cloud, Store as TaskStore};
 const OWNER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -289,7 +290,8 @@ fn independent_chatgpt_reviews_are_local_and_undo_invalidates_an_open_disclosure
                     &claim(&task),
                     None,
                     Some(&permit),
-                    Some((&[], &stamp))
+                    Some((&[], &stamp)),
+                    ledger::Sender::Foreground(&ExecutionAuthority::desktop("test", OWNER)?)
                 )?
                 .is_some());
                 assert!(ledger::finish_bound(
@@ -368,7 +370,8 @@ fn independent_chatgpt_reviews_are_local_and_undo_invalidates_an_open_disclosure
                 &q,
                 None,
                 Some(&permit),
-                Some((&preferences, &stamp))
+                Some((&preferences, &stamp)),
+                ledger::Sender::Foreground(&ExecutionAuthority::desktop("test", OWNER)?)
             )
             .is_err());
             assert_eq!(
@@ -384,6 +387,119 @@ fn independent_chatgpt_reviews_are_local_and_undo_invalidates_an_open_disclosure
         })
         .unwrap();
     assert!(!store.unsettled().unwrap());
+}
+
+#[test]
+fn paid_decision_must_match_the_reserved_plan_turn_and_its_live_issuer() {
+    use agent_storage::local_tasks::authority::{Background, RELEASED};
+    let p = Profile::new();
+    let project = ProjectDb::new();
+    let mut local = project.local(true);
+    let s = project.bind(&p).unwrap();
+    let (space, sid) = s.selected().unwrap();
+    let source = id().unwrap();
+    let answer = r#"[["checklist","发布准备",["核对包名"]]]"#;
+    let permit = s
+        .with_core(|db, c| {
+            let permit = cloud::permit(db, OWNER, space, sid)?;
+            cloud::grant(db, OWNER, space, sid, &permit)?;
+            assert!(ledger::dispatch_bound(db, c, &claim(&source), None, Some(&permit))?.is_some());
+            assert!(ledger::finish_bound(
+                db,
+                c,
+                &source,
+                "completed",
+                Some(answer),
+                None,
+                Usage::default(),
+                None,
+                1010,
+                Some(&permit)
+            )?);
+            Ok(permit)
+        })
+        .unwrap();
+    s.review_text(&source, true).unwrap();
+    let copy = s
+        .with_core(|db, c| ledger::project_copy(db, c, &source))
+        .unwrap();
+    let plan = local
+        .save_plan_for(
+            agent_proto::local_tasks::PlanCopy {
+                origin: copy["origin"].as_str().unwrap().into(),
+                goal: "发布准备".into(),
+                answer: answer.into(),
+            },
+            Some(space),
+            Some(sid),
+        )
+        .unwrap();
+    let task = plan["id"].as_str().unwrap();
+    let issuer = ExecutionAuthority::desktop("test", OWNER).unwrap();
+    let observer = issuer.reconnect().unwrap();
+    local.loop_source(space, task).unwrap();
+    let (_, run) = local
+        .start_background_loop(
+            space,
+            task,
+            vec![],
+            true,
+            issuer.clone(),
+            Background {
+                id: task.into(),
+                session: sid.into(),
+                approval: id().unwrap(),
+                remaining: 6,
+                expires_at_ms: crate::personal::now().unwrap() as u64 + 600_000,
+            },
+        )
+        .unwrap();
+    let run = run.unwrap();
+    let turn = agent_proto::digest(&("personal_project_turn_v1", &source, 0usize));
+    let decision = ledger::Claim {
+        decision_for: Some(&source),
+        ..claim(&turn[..32])
+    };
+    let attempt = |a: &ExecutionAuthority| {
+        s.with_core(|db, c| {
+            ledger::dispatch_checked(
+                db,
+                c,
+                &decision,
+                None,
+                Some(&permit),
+                None,
+                ledger::Sender::Plan(a, task, &run),
+            )
+            .map(|v| v.is_some())
+        })
+    };
+    assert!(attempt(&issuer).is_err());
+    local.mark_loop(space, task, "request", Some(1)).unwrap();
+    local.mark_loop(space, task, "sending", None).unwrap();
+    assert_eq!(attempt(&observer), Err(RELEASED));
+    issuer.disconnect();
+    assert_eq!(attempt(&issuer), Ok(true));
+    assert_eq!(attempt(&issuer), Ok(false));
+    issuer.revoke(issuer.registration(), 1).unwrap();
+    s.with_core(|db, c| {
+        ledger::finish_bound(
+            db,
+            c,
+            decision.id,
+            "failed",
+            None,
+            Some("ERR_PLAN_CANCELLED"),
+            Usage::default(),
+            None,
+            1010,
+            Some(&permit),
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    local.mark_loop(space, task, "failed", Some(1)).unwrap();
+    assert!(local.mark_loop(space, task, "failed", Some(1)).is_err());
 }
 
 #[test]
@@ -403,8 +519,9 @@ fn multi_round_charges_one_shot_tool_grants_and_abandoned_turns_share_one_root()
         cloud::grant(db,OWNER,space,sid,&permit)?;
         for root in [&task,&abandoned]{
             let request=ledger::Claim{account:"DeepSeek",instructions:crate::personal::provider_wire::endpoint("DeepSeek").unwrap(),..claim(root)};
-            assert!(ledger::dispatch(db,c,&request,Some(&permit))?.is_some());
-            let run=Run{owner:OWNER,space,session:sid,task:root,permit:&permit,preferences:&[],
+            let authority=ExecutionAuthority::desktop("test", OWNER)?;
+            assert!(ledger::dispatch_checked(db,c,&request,Some(&permit),Some(&permit),None,ledger::Sender::Foreground(&authority))?.is_some());
+            let run=Run{authority:&authority,owner:OWNER,space,session:sid,task:root,permit:&permit,preferences:&[],
                 preference_digest:&agent_storage::local_tasks::store::memory::remote_binding(db,OWNER,space,sid)?};
             assert!(run.claim(db,2,&digest(&"out-of-order"),1001).is_err());
             for n in 1..=2{
@@ -415,15 +532,30 @@ fn multi_round_charges_one_shot_tool_grants_and_abandoned_turns_share_one_root()
                 let call=json!({"name":"calculate","id":format!("step{n}"),"arguments":{"operation":"sum","values":[1,n]}});
                 let ch=run.ask(db,n,&call,&id()?,1002)?;
                 assert!(run.ask(db,n,&call,&id()?,1002).is_err());
-                if root==&abandoned && n==2 {break;}
+                if root==&abandoned && n==2 {
+                    // A different connection with the same registration cannot
+                    // confirm (or renew) the original document's pending tool.
+                    let observer=authority.reconnect()?;
+                    authority.disconnect();
+                    let other=Run{authority:&observer,..run};
+                    assert_eq!(run.decide(db,&ch,true,1003),Err(agent_storage::local_tasks::authority::RELEASED));
+                    assert_eq!(other.decide(db,&ch,true,1003),Err(agent_storage::local_tasks::authority::RELEASED));
+                    break;
+                }
                 run.decide(db,&ch,true,1003)?;
                 assert!(run.decide(db,&ch,true,1004).is_err());
                 run.complete(db,ch,&json!({"value":(n+1).to_string()}),1005)?;
             }
             if root==&abandoned {break;}
             run.claim(db,3,&digest(&"answer"),1006)?;
+            authority.disconnect();
             run.returned(db,3,"answer",&json!({"input":2,"output":3,"total":5}))?;
+            assert!(run.returned(db,3,"answer",&json!({"total":999})).is_err());
+            // Settlement does not install another lease on the stale host.
+            let another=id()?;
             assert!(ledger::finish_bound(db,c,root,"completed",Some("3"),None,Usage::default(),None,1010,Some(&permit))?);
+            assert!(matches!(ledger::dispatch_checked(db,c,&claim(&another),None,Some(&permit),None,ledger::Sender::Foreground(&authority)),Err(agent_storage::local_tasks::authority::RELEASED)));
+            assert_eq!(db.query_row("SELECT count(*) FROM tasks WHERE owner_id=? AND task_id=?",[OWNER,&another],|r|r.get::<_,i64>(0)).unwrap(),0);
             assert!(run.claim(db,4,&digest(&"late"),1011).is_err());
         }
         Ok(())
@@ -472,9 +604,10 @@ fn api_batch_receipts_do_not_authorize_data_or_replay_preference_grants() {
         let permit=cloud::permit(db,OWNER,space,sid)?;
         cloud::grant(db,OWNER,space,sid,&permit)?;
         let request=ledger::Claim{account:"Claude",instructions:crate::personal::provider_wire::endpoint("Claude").unwrap(),..claim(&task)};
-        assert!(ledger::dispatch(db,c,&request,Some(&permit))?.is_some());
+        let authority=ExecutionAuthority::desktop("test",OWNER)?;
+        assert!(ledger::dispatch_checked(db,c,&request,Some(&permit),Some(&permit),None,ledger::Sender::Foreground(&authority))?.is_some());
         let binding=memory::remote_binding(db,OWNER,space,sid)?;
-        let run=Run{owner:OWNER,space,session:sid,task:&task,permit:&permit,
+        let run=Run{authority:&authority,owner:OWNER,space,session:sid,task:&task,permit:&permit,
             preference_digest:&binding,preferences:&[]};
         let stale=Run{preference_digest:&"d".repeat(64),..run};
         assert!(stale.claim(db,1,&digest(&"stale"),1001).is_err());

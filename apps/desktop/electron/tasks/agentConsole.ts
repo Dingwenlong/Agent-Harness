@@ -57,7 +57,7 @@ export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDeta
     page.live?.check()
     return page
   }
-  async function read<T>(fn:(assertCurrent:()=>void)=>Promise<T>):Promise<ConsoleResult<T>>{
+  async function read<T>(fn:(assertCurrent:()=>void)=>Promise<T>,followProgress=false):Promise<ConsoleResult<T>>{
     const request=++generation
     let timer:ReturnType<typeof setTimeout>|undefined
     const assertCurrent=()=>check(request===generation,"ERR_CONSOLE_STALE")
@@ -69,8 +69,14 @@ export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDeta
       assertCurrent()
       return {ok}
     }catch(e){
-      if(request===generation)close()
       const code=e instanceof Error?e.message:""
+      // A progress frame can arrive between the same-page update and its
+      // detail read. Reauthorize the current cursor via console.changes. A
+      // reset, real expiry or stale original-task navigation still clears it.
+      if(followProgress&&request===generation&&code==="ERR_CONSOLE_STALE"&&
+        await page?.live?.progress()&&request===generation&&page&&performance.now()<page.expires)
+        return {error:"changed",progress:true}
+      if(request===generation)close()
       const error:ConsoleError=code==="ERR_CONSOLE_STALE"?"changed":code==="ERR_CONSOLE_TIMEOUT"?"timeout":
         code==="ERR_SCOPE_INVALID"||code==="ERR_INVALID_REQUEST"?"denied":"unavailable"
       return {error}
@@ -167,7 +173,7 @@ export function consoleReader(send:Send,original:(ref:TaskRef)=>Promise<TaskDeta
         steps:value.steps.map(s=>fields(s,"ordinal","name","state","dependency","model","version","verifiedOutput")),
         evidence:value.evidence.map(e=>fields(e,"kind","version","attempt","digest","usable","complete")),
       }
-    })
+    },true)
   }
   // Navigation uses the existing task reader. Revalidate the complete snapshot
   // before handing the original detail to the task-records view.

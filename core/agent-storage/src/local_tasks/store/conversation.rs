@@ -154,12 +154,19 @@ impl Store {
             }
         }
         dispatch::annotate(&db, owner, space, id, &mut row)?;
+        self.annotate_recovery(&db, &mut row)?;
         let stage = console::phase(&row).1;
         let mut subscription = None;
         if watch
             && matches!(
                 stage,
-                "queued" | "running" | "receipt" | "pausing" | "paused" | "editing"
+                "queued"
+                    | "running"
+                    | "receipt"
+                    | "pausing"
+                    | "paused"
+                    | "editing"
+                    | "awaiting_takeover"
             )
         {
             if let Some(mark) = events::Head::read(&db, owner, space)? {

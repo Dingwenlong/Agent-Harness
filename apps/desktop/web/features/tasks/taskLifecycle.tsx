@@ -93,7 +93,8 @@ export function TaskActions({task,changed,resume,run,stage}:{
   const exhausted=(task.spent??0)>=(task.limit??4)||
     (task.state!=="waiting_approval"&&task.state!=="queued"&&(task.attempt??0)>=(task.limit??4))
   return <div className="task-controls">
-    {unknown?<p>上次执行的结果尚未核实。请核对执行步骤，刷新只读取记录，不会重新派发。</p>:
+    {stage==="awaiting_takeover"?<p>原执行端已断开。请在原任务核对并接管，刷新不会启动任务。</p>:
+      unknown?<p>上次执行的结果尚未核实。请核对执行步骤，刷新只读取记录，不会重新派发。</p>:
       task.paused?<p>编辑已暂停后续工作。解除暂停不会自动重发。</p>:
       stage==="paused"||stage==="pausing"?<p>暂停期间原授权时限仍在计算。</p>:
       task.state==="running"?<p>正在执行。编辑目标会暂停后续步骤与交付。</p>:

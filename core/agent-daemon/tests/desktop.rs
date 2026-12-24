@@ -172,15 +172,26 @@ impl Desktop {
             "conversation_read_v1",
             "agent_console_events_v1",
             "agent_dispatch_gate_v1",
+            "execution_authority_v1",
         ];
         if cfg!(windows) {
             capabilities.push("extension_directory_v1");
             capabilities.push("extension_distribution_v1");
         }
-        assert_eq!(
-            self.task(json!({"op":OPEN,"owner":OWNER,"create":create})),
-            json!({"ok":{"capability":OPEN,"capabilities":capabilities}})
-        );
+        let open = self.task(json!({"op":OPEN,"owner":OWNER,"create":create}));
+        assert_eq!(open["ok"]["capability"], OPEN);
+        assert_eq!(open["ok"]["capabilities"], json!(capabilities));
+        for field in ["client_id", "registration_ref", "pending_root"] {
+            assert!(open["ok"].get(field).is_none());
+        }
+        for op in [
+            "dispatch.prepare",
+            "dispatch.hold",
+            "dispatch.release",
+            "dispatch.cancel",
+        ] {
+            assert_eq!(self.task(json!({"op":op}))["error"], "ERR_POLICY_DENIED");
+        }
         let list = self.task(json!({"op":"space.list"}));
         assert_eq!(list["ok"]["home"].as_str().unwrap().len(), 32);
         list["ok"].clone()

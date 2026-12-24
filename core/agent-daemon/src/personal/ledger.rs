@@ -13,6 +13,7 @@ use agent_proto::digest;
 use agent_proto::{
     AuthMethod, BillingSource, DataScope, ModelBackend, Provider, RouteBinding, WorkspaceMode,
 };
+use agent_storage::local_tasks::authority::{ExecutionAuthority, RunKey};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 
@@ -166,7 +167,35 @@ pub(super) fn dispatch_bound(
     permit: Option<&str>,
     expected_project: Option<&str>,
 ) -> Result<Option<Dispatch>> {
-    dispatch_checked(db, s, c, permit, expected_project, None)
+    let authority = ExecutionAuthority::desktop("ledger-test", &s.owner)?;
+    // The legacy ledger-only fixtures construct a fresh host for each call.
+    // Rebuild their prior foreground lease for an already persisted team.
+    if let Some(root) = c
+        .team
+        .and_then(|v| v["root"].as_str())
+        .filter(|r| *r != c.id)
+    {
+        let h = Home::for_scope(db, s)?;
+        let k = authority
+            .key(&s.owner, &h.space, root, root, root)
+            .session(&h.session);
+        authority.acquire(&k, s.config, 0, None, || Ok(()))?;
+    }
+    dispatch_checked(
+        db,
+        s,
+        c,
+        permit,
+        expected_project,
+        None,
+        Sender::Foreground(&authority),
+    )
+    .map(|v| v.map(|(ticket, _)| ticket))
+}
+
+pub(super) enum Sender<'a> {
+    Foreground(&'a ExecutionAuthority),
+    Plan(&'a ExecutionAuthority, &'a str, &'a str),
 }
 
 pub(super) fn dispatch_checked(
@@ -176,7 +205,8 @@ pub(super) fn dispatch_checked(
     permit: Option<&str>,
     expected_project: Option<&str>,
     preferences: Option<(&[String], &str)>,
-) -> Result<Option<Dispatch>> {
+    sender: Sender<'_>,
+) -> Result<Option<(Dispatch, RunKey)>> {
     if preferences.is_some()
         && (s.project.is_none() || c.team.is_some() || c.decision_for.is_some())
     {
@@ -217,6 +247,81 @@ pub(super) fn dispatch_checked(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;
     let h = Home::for_scope(&tx, s)?;
+    let (authority, key, fresh) = match sender {
+        Sender::Foreground(a) => {
+            // A personal v4 fixture has no project task. A unified project
+            // decision always needs the private loop's actual execution key.
+            if c.decision_for.is_some() && s.project.is_some() {
+                return Err(DENIED);
+            }
+            let root = c.team.and_then(|v| v["root"].as_str()).unwrap_or(c.id);
+            (
+                a,
+                a.key(h.owner, &h.space, root, root, root)
+                    .session(&h.session),
+                root == c.id,
+            )
+        }
+        Sender::Plan(a, task, run) => {
+            let source = c.decision_for.ok_or(DENIED)?;
+            let index = (0..6usize)
+                .find(|n| &digest(&("personal_project_turn_v1", source, n))[..32] == c.id)
+                .ok_or(DENIED)?;
+            // The approval source is an accepted answer, not the plan task.
+            // Correlate the exact reserved decision, original session and
+            // dispatch gate again in this writer transaction. A hold or
+            // release between loop.mark(sending) and this point cannot send.
+            let active: bool = tx
+                .query_row(
+                    "SELECT EXISTS(
+                SELECT 1 FROM dispatch_open d JOIN tasks t USING(owner_id,space_id,task_id)
+                JOIN tool_journal j USING(owner_id,space_id,task_id,session_id)
+                JOIN messages m USING(owner_id,space_id,session_id)
+                WHERE d.owner_id=?1 AND d.space_id=?2 AND d.task_id=?3 AND d.run_id=?4
+                AND t.session_id=?5 AND t.state='running' AND j.step=?6
+                AND m.operation_id='plan:'||d.task_id AND m.deleted_at_ms IS NULL
+                AND json_extract(m.body_json,'$.origin')=?7
+                AND j.tool_name='model' AND j.tool_version='project_loop_call_v1'
+                AND j.state='dispatched' AND j.parent_execution_id IS NULL
+                AND json_extract(t.budget_json,'$.attempts.'||?6)=j.execution_id)",
+                    params![
+                        h.owner,
+                        h.space,
+                        task,
+                        run,
+                        h.session,
+                        index + 1,
+                        project_origin(&h, source)
+                    ],
+                    |r| r.get(0),
+                )
+                .map_err(storage)?;
+            if !active {
+                let held: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(
+                    SELECT 1 FROM dispatch_gates g JOIN tasks t USING(owner_id,space_id,task_id)
+                    WHERE g.owner_id=?1 AND g.space_id=?2 AND g.task_id=?3 AND g.run_id=?4
+                    AND g.kind='loop' AND g.held=1 AND t.session_id=?5 AND t.state='running'
+                    AND NOT EXISTS (SELECT 1 FROM personal_inference i
+                        WHERE i.owner_id=?1 AND i.task_id=?6))",
+                        params![h.owner, h.space, task, run, h.session, c.id],
+                        |r| r.get(0),
+                    )
+                    .map_err(storage)?;
+                if held {
+                    return Err("ERR_DISPATCH_HELD");
+                }
+                return Err(DENIED);
+            }
+            (
+                a,
+                a.key(h.owner, &h.space, task, task, run)
+                    .session(&h.session),
+                false,
+            )
+        }
+    };
     if let Some((space, sid)) = &s.project {
         use agent_storage::local_tasks::store::cloud;
         let current = cloud::permit(&tx, &s.owner, space, sid)?;
@@ -373,9 +478,14 @@ pub(super) fn dispatch_checked(
     .map_err(|_| DENIED)?;
     h.event(&tx,c.id,"personal.claimed",json!({"attempt_id":c.id,"config_revision":s.config,"purpose":"space_reasoning","usage_pending":true,
         "provider":provider,"billing_source":billing_source}))?;
-    tx.commit().map_err(storage)?;
+    let commit = || tx.commit().map_err(storage);
+    if fresh {
+        authority.acquire(&key, s.config, 0, None, commit)?;
+    } else {
+        authority.authorize(&key, commit)?;
+    }
     agent_storage::local_tasks::store::events::notify();
-    Ok(Some(ticket))
+    Ok(Some((ticket, key)))
 }
 
 struct Settlement<'a> {

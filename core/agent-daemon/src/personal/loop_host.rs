@@ -3,26 +3,22 @@
 use super::*;
 use crate::desktop::Tasks;
 use agent_kernel::orchestration::{self, Host};
+use agent_storage::local_tasks::authority::Background;
 struct Session<'a, 'b> {
     tasks: &'a Tasks,
     store: &'a mut Store,
     ui: &'a mut Native<'b>,
     work: &'a mut text::Runtime,
     approved: Option<channel::Peer>,
+    pending: Option<Background>,
+    foreground: Option<Foreground>,
     identity: Value,
-}
-impl Drop for Session<'_, '_> {
-    fn drop(&mut self) {
-        if self.approved.is_some() {
-            self.tasks.release_background();
-        }
-    }
 }
 impl Host for Session<'_, '_> {
     fn live(&self) -> bool {
         self.approved.is_some() || self.ui.live.load(Ordering::Acquire)
     }
-    fn local(&mut self, mut op: Value) -> Result<Value> {
+    fn local(&mut self, op: Value) -> Result<Value> {
         let (space, sid) = self.store.selected()?;
         if op["space"] != space {
             return Err(STALE);
@@ -38,7 +34,21 @@ impl Host for Session<'_, '_> {
             return Ok(result);
         }
         if op["op"] == "loop.start" {
-            op["controlled"] = json!(true)
+            if op["id"] != self.identity["id"] || self.foreground.is_some() {
+                return Err(STALE);
+            }
+            let background = self.pending.take().ok_or(STALE)?;
+            let task = background.id.clone();
+            let owner = self.tasks.owner()?;
+            let (progress, run) = self.tasks.start_loop(op, background)?;
+            let key = self
+                .ui
+                .authority
+                .key(&owner, space, &task, &task, &run)
+                .session(sid);
+            self.foreground = Some(self.ui.foreground(key));
+            self.work.plan_run = Some((task, run));
+            return Ok(progress);
         }
         self.tasks.call(op)
     }
@@ -78,7 +88,17 @@ impl Host for Session<'_, '_> {
             if !self.ui.live.load(Ordering::Acquire) {
                 return Err(CANCEL);
             }
-            self.tasks.authorize_background(self.identity.clone())?;
+            // Consume the actual one-shot disclosure. Only the subsequent
+            // validated loop.start commit installs the scoped background grant.
+            self.pending = Some(Background {
+                id: self.identity["id"].as_str().ok_or(INVALID)?.to_owned(),
+                session: self.identity["session"].as_str().ok_or(INVALID)?.to_owned(),
+                approval: self.ui.loop_approval.take().ok_or(STALE)?,
+                remaining: 6,
+                expires_at_ms: u64::try_from(now()?)
+                    .map_err(|_| TIMEOUT)?
+                    .saturating_add(600_000),
+            });
             self.approved = Some(permit);
             Ok(result)
         } else {
@@ -117,6 +137,8 @@ pub(super) fn run(
             ui,
             work: &mut run,
             approved: None,
+            pending: None,
+            foreground: None,
             identity: json!({"space":params["space"],"session":params["session"],"id":params["id"]}),
         },
         &tasks.control,

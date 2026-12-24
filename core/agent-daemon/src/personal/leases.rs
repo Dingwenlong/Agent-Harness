@@ -5,16 +5,18 @@ use crate::desktop::Tasks;
 
 struct Document {
     id: String,
-    live: Arc<AtomicBool>,
+    authority: ExecutionAuthority,
     inbox: mpsc::SyncSender<Vec<u8>>,
 }
 impl Drop for Document {
     fn drop(&mut self) {
-        self.live.store(false, Ordering::Release);
+        // Closing the document races even the very first dispatch, before
+        // the main process has received any renewal proof.
+        self.authority.close_document();
     }
 }
 use crate::desktop::Output;
-type Start = (String, Arc<AtomicBool>, Inbox, Output, channel::Peer);
+type Start = (String, Arc<AtomicBool>, Inbox, Output, channel::Peer, Tasks);
 pub(crate) struct Leases {
     current: Option<Document>,
     queue: Option<mpsc::SyncSender<Start>>,
@@ -29,14 +31,14 @@ impl Leases {
             queue: None,
             worker: None,
             peer,
-            tasks: tasks.clone(),
+            tasks,
         };
         if peer.is_some() {
             let (send, sessions) = mpsc::sync_channel::<Start>(2);
             host.queue = Some(send);
             host.worker = Some(thread::spawn(move || {
                 let mut store = None;
-                for (id, live, rx, output, peer) in sessions {
+                for (id, live, rx, output, peer, tasks) in sessions {
                     if !live.load(Ordering::Acquire) {
                         continue;
                     }
@@ -58,6 +60,13 @@ impl Leases {
     }
     pub(crate) fn paired(&self) -> bool {
         self.queue.is_some()
+    }
+    // A document and everything already queued on it keep the old generation.
+    // A confirmed plan can keep its original background grant but cannot borrow
+    // foreground eligibility from the next project or document.
+    pub(crate) fn rebind_tasks(&mut self, tasks: Tasks) {
+        self.current.take();
+        self.tasks = tasks;
     }
     pub(crate) fn disconnect(&mut self) {
         self.current.take();
@@ -81,13 +90,20 @@ impl Leases {
                 "open" if self.current.is_none() && self.tasks.background().is_none() => {
                     let (inbox, rx) = mpsc::sync_channel(8);
                     let live = Arc::new(AtomicBool::new(true));
+                    let mut tasks = self.tasks.clone();
+                    tasks.authority = tasks.authority.document(live.clone());
+                    let authority = tasks.authority.clone();
                     if queue
-                        .try_send((id.clone(), live.clone(), rx, output.clone(), peer))
+                        .try_send((id.clone(), live, rx, output.clone(), peer, tasks))
                         .is_err()
                     {
                         return output.reply("personal", &id, json!({"closed":true}));
                     }
-                    self.current = Some(Document { id, live, inbox });
+                    self.current = Some(Document {
+                        id,
+                        authority,
+                        inbox,
+                    });
                 }
                 "close" if self.current.as_ref().is_some_and(|d| d.id == id) => {
                     self.current.take();

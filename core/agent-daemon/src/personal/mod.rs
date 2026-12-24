@@ -16,6 +16,7 @@ mod team;
 mod text;
 pub(crate) mod vault;
 
+use agent_storage::local_tasks::authority::{ExecutionAuthority, RunKey};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -105,7 +106,18 @@ impl Request {
 }
 
 type Inbox = mpsc::Receiver<Vec<u8>>;
+struct Foreground {
+    authority: ExecutionAuthority,
+    key: RunKey,
+}
+impl Drop for Foreground {
+    fn drop(&mut self) {
+        self.authority.release_key(&self.key);
+    }
+}
 struct Native<'a> {
+    authority: ExecutionAuthority,
+    loop_approval: Option<String>,
     output: crate::desktop::Output,
     lease: &'a str,
     live: Arc<AtomicBool>,
@@ -114,6 +126,17 @@ struct Native<'a> {
     backlog: std::collections::VecDeque<Request>,
 }
 impl Native<'_> {
+    // The renewal capability travels only on the existing private lease,
+    // after the claim has committed and every database/control guard has gone.
+    fn foreground(&self, key: RunKey) -> Foreground {
+        if let Some(lease) = self.authority.lease(&key) {
+            let _ = self.emit(json!({"foreground":lease}));
+        }
+        Foreground {
+            authority: self.authority.clone(),
+            key,
+        }
+    }
     fn emit(&self, v: Value) -> Result<()> {
         if !self.live.load(Ordering::Acquire) {
             return Err(CANCEL);
@@ -135,6 +158,15 @@ impl Native<'_> {
     ) -> Result<usize> {
         let key = id()?;
         let end = until.min(Instant::now() + Duration::from_secs(120));
+        let receipt = (kind == "loop").then(|| {
+            agent_proto::digest(&(
+                "loop-approval-v1",
+                self.authority.connection_id(),
+                self.lease,
+                &key,
+                &details,
+            ))
+        });
         self.emit(json!({"challenge":key,"kind":kind,"details":details}))?;
         loop {
             let remain = end.checked_duration_since(Instant::now()).ok_or(TIMEOUT)?;
@@ -153,6 +185,7 @@ impl Native<'_> {
                     return Err(TIMEOUT);
                 }
                 return if (1..=n).contains(&a.choice) {
+                    self.loop_approval = receipt;
                     Ok(a.choice - 1)
                 } else {
                     Err(CANCEL)
@@ -353,6 +386,10 @@ fn handle(
                 1,
                 deadline(),
             )?;
+            // Disconnecting a model account does not revoke the client's
+            // registration. Drop its original plan grant before the network
+            // revocation, including when the desktop disappears mid-request.
+            ui.authority.release_background();
             *catalog = None;
             let confirmed = s.disconnect(f.take().is_some(), oauth::revoke)?;
             Ok(
@@ -416,6 +453,8 @@ fn serve(
     store: &mut Option<Store>,
 ) -> Result<()> {
     let mut ui = Native {
+        authority: tasks.authority.clone(),
+        loop_approval: None,
         output,
         peer,
         lease,

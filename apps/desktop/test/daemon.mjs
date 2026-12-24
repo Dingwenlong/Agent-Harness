@@ -53,7 +53,10 @@ assert.equal(options.windowsHide,true)
 const reply=(frame,payload)=>child.stdout.write(JSON.stringify({...frame,payload})+"\n")
 const received=[]
 let closed=0
-const connect=()=>service.lease(binary,v=>received.push(v),()=>closed++)
+const connect=()=>{
+  const lease=service.lease(binary,v=>received.push(v),()=>{closed++;lease.release()})
+  return lease
+}
 assert.throws(()=>service.lease("other.exe",()=>{},()=>{}))
 const old=connect()
 assert.throws(connect)
@@ -78,10 +81,43 @@ reply(frames[0],{notice:"stale"})
 reply(frames[5],{notice:"live"})
 assert.deepEqual(received,[{challenge:"first"},{notice:"live"}])
 assert.throws(()=>current.write({method:"text.send",value:"x".repeat(1_048_576)}))
+// A read or lease status never receives the renewal proof. A late ACK on a
+// previous generation cannot be installed after release-all.
+const hello=service.tasks({op:"task_space_v1"})
+reply(frames.at(-1),{ok:{capability:"task_space_v1",capabilities:["execution_authority_v1"]}})
+await hello
+const run=n=>({run_ref:String(n).repeat(64),control_epoch:n,renewal_proof:"a".repeat(64)})
+const queued=service.tasks({op:"task.mode.submit"})
+reply(frames.at(-1),{ok:{state:"queued",foreground:run(1)}})
+assert.deepEqual(await queued,{state:"queued"})
+reply(frames[5],{foreground:run(2)})
+assert.deepEqual(received,[{challenge:"first"},{notice:"live"}])
+const retired=service.tasks({op:"task.control"})
+const earlier=frames.at(-1)
+const drain=service.releaseRuns()
+assert.deepEqual(frames.at(-1).payload,{lease:"close"})
+const controls=frames.slice(-4,-1)
+assert.deepEqual(controls.map(f=>f.payload),[
+  {op:"run.release",run_ref:run(1).run_ref,control_epoch:1},
+  {op:"run.release",run_ref:run(2).run_ref,control_epoch:2},
+  {op:"run.release_all"},
+])
+await assert.rejects(service.tasks({op:"task.mode.submit"}))
+for(const control of controls)reply(control,{ok:true})
+await drain
+reply(earlier,{ok:{state:"queued",foreground:run(3)}})
+assert.deepEqual(await retired,{state:"queued"})
+const again=service.releaseRuns()
+assert.equal(frames.at(-1).payload.op,"run.release_all")
+assert.equal(frames.length,frames.indexOf(earlier)+6)
+reply(frames.at(-1),{ok:true})
+await again
+assert.throws(()=>current.write({method:"plan.status"}))
+connect()
 const pending=service.tasks({op:"space.list"})
 reply({...frames.at(-1),lane:"studio"},{ok:"wrong lane"})
 await assert.rejects(pending)
-assert.equal(closed,1)
+assert.equal(closed,2)
 await assert.rejects(service.tasks({op:"space.list"}))
 assert.throws(connect)
 assert.equal(calls.length,1)

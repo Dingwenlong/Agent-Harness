@@ -6,6 +6,7 @@ use crate::{
     personal::Leases,
 };
 use agent_kernel::orchestration::{self, Host};
+use agent_storage::local_tasks::authority::{Background, ExecutionAuthority};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -47,11 +48,17 @@ struct Offline {
 
 fn decision(active: &Value, mut gate: Value, hold: bool) -> Value {
     assert_eq!(gate["action"], if hold { "hold" } else { "release" });
-    gate.as_object_mut().unwrap().remove("action");
-    gate["space_id"] = active["space"].clone();
-    gate["task_id"] = active["id"].clone();
-    gate["operation_id"] = json!(&unique().unwrap()[..32]);
-    json!({"op":if hold {"dispatch.hold"}else{"dispatch.release"},"input":gate})
+    gate["space"] = active["space"].clone();
+    gate["id"] = active["id"].clone();
+    gate["op_key"] = json!(&unique().unwrap()[..32]);
+    gate["op"] = json!("dispatch.prepare");
+    gate["explanation_version"] = json!(1);
+    gate
+}
+fn confirm(prepared: &Value, action: &str) -> Value {
+    json!({"op":format!("dispatch.{action}"),"challenge_id":prepared["challenge_id"],
+        "request_digest":prepared["request_digest"],
+        "presentation_digest":crate::desktop::execution::presentation(prepared, action)})
 }
 impl Host for Offline {
     fn live(&self) -> bool {
@@ -63,9 +70,39 @@ impl Host for Offline {
         }
         Ok(())
     }
-    fn local(&mut self, mut op: Value) -> Result<Value> {
-        if self.controlled && op["op"] == "loop.start" {
-            op["controlled"] = json!(true);
+    fn local(&mut self, op: Value) -> Result<Value> {
+        if op["op"] == "loop.start" {
+            let grant = Background {
+                session: self.active["session"].as_str().unwrap().into(),
+                id: self.active["id"].as_str().unwrap().into(),
+                approval: unique()?,
+                remaining: 6,
+                expires_at_ms: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis() as u64
+                    + 600_000,
+            };
+            if self.controlled {
+                return self.core.start_loop(op, grant).map(|r| r.0);
+            }
+            // Keep the pre-C2 in-memory pause/stop regression on the very
+            // same background authority and transaction as the C2 path.
+            return self
+                .core
+                .inner
+                .lock()
+                .unwrap()
+                .store_mut()?
+                .start_background_loop(
+                    op["space"].as_str().unwrap(),
+                    op["id"].as_str().unwrap(),
+                    vec![],
+                    false,
+                    self.core.authority.clone(),
+                    grant,
+                )
+                .map(|r| r.0);
         }
         let source = op["op"] == "loop.source";
         let settled = op["op"] == "loop.mark" && op["stage"] == "completed" && op["step"] == 1;
@@ -82,23 +119,27 @@ impl Host for Offline {
     }
     fn rpc(&mut self, method: &str, _: Value) -> Result<Value> {
         match method {
-            "text.loop_open" => {
-                self.core.authorize_background(self.active.clone())?;
-                self.started.send(()).unwrap();
-                self.detached.recv_timeout(LIMIT).unwrap();
-                Ok(json!({"ready":true}))
-            }
+            "text.loop_open" => Ok(json!({"ready":true})),
             "text.loop_step" => {
                 self.round += 1;
                 if self.round == 1 {
                     if self.controlled {
                         let view=self.core.call(json!({"op":"dispatch.inspect","space":self.active["space"],"id":self.active["id"]}))?;
                         let hold = decision(&self.active, view["dispatch"].clone(), true);
-                        assert_eq!(self.core.call(hold)?["decided"], 2);
+                        let prepared = self.core.dispatch(&hold.to_string())?;
+                        assert_eq!(
+                            self.core
+                                .dispatch(&confirm(&prepared, "hold").to_string())?["decided"],
+                            2
+                        );
                     } else {
                         let hold = json!({"op":"agent.hold","space":self.active["space"],"id":self.active["id"],"paused":true});
                         assert_eq!(self.core.control.command(&hold.to_string())?, true);
                     }
+                    // The grant has now been committed with its exact run.
+                    // Close while the first reply has yet to arrive.
+                    self.started.send(()).unwrap();
+                    self.detached.recv_timeout(LIMIT).unwrap();
                     if self.hold_receipt {
                         self.started.send(()).unwrap();
                     }
@@ -116,6 +157,74 @@ impl Host for Offline {
 }
 fn command(stream: &mut BufReader<File>, cmd: Value) -> Value {
     send(stream, "tasks", cmd)
+}
+
+#[test]
+fn revoked_plan_keeps_one_reserved_receipt_without_reviving_execution_or_cancelling() {
+    use agent_storage::local_tasks::authority::RELEASED;
+    let profile = Profile::new();
+    let core = Tasks::new(
+        &profile.0,
+        ExecutionAuthority::desktop("test", OWNER).unwrap(),
+    );
+    core.call(json!({"op":"task_space_v1","owner":OWNER,"create":true}))
+        .unwrap();
+    let plan = core
+        .call(json!({"op":"plan.save","plan":{"origin":"d".repeat(64),
+        "goal":"核对清单","answer":r#"[["checklist","发布准备",["核对包名"]]]"#}}))
+        .unwrap();
+    let (space, id) = (&plan["space"], &plan["id"]);
+    let start = json!({"op":"loop.start","space":space,"id":id,"sources":[]});
+    let source = json!({"op":"loop.source","space":space,"id":id});
+    let grant = Background {
+        id: id.as_str().unwrap().into(),
+        session: plan["session"].as_str().unwrap().into(),
+        approval: unique().unwrap(),
+        remaining: 6,
+        expires_at_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            + 600_000,
+    };
+    let mut invalid = grant.clone();
+    invalid.session = "b".repeat(32);
+    core.call(source.clone()).unwrap();
+    assert!(core.start_loop(start.clone(), invalid).is_err());
+    assert!(core.background().is_none());
+    core.call(source).unwrap();
+    core.start_loop(start, grant).unwrap();
+    let mark = |stage: &str| json!({"op":"loop.mark","space":space,"id":id,"stage":stage,"step":1});
+    core.call(mark("request")).unwrap();
+    let mut observer = core.clone();
+    observer.authority = core.authority.reconnect().unwrap();
+    assert_eq!(observer.call(mark("sending")), Err(RELEASED));
+    core.authority.disconnect();
+    assert!(core.call(mark("sending")).is_ok());
+    core.authority
+        .revoke(core.authority.registration(), 1)
+        .unwrap();
+    assert!(core.background().is_none());
+    assert_eq!(core.call(mark("sending")), Err(RELEASED));
+    core.call(mark("completed")).unwrap();
+    assert!(core.call(mark("completed")).is_err());
+    let stop = json!({"op":"loop.step","space":space,"id":id,"action":"stop"});
+    assert_eq!(core.call(stop), Err(RELEASED));
+    let db = rusqlite::Connection::open_with_flags(
+        &core.path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let state: (String, i64) = db
+        .query_row(
+            "SELECT t.state,count(*) FROM tasks t
+        JOIN tool_journal j USING(owner_id,space_id,task_id)
+        WHERE t.task_id=? AND j.state='completed'",
+            [id.as_str().unwrap()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(state, ("running".into(), 1));
 }
 fn send(stream: &mut BufReader<File>, lane: &str, cmd: Value) -> Value {
     let request = "00000000-0000-4000-8000-".to_owned() + &unique().unwrap()[..12];
@@ -230,8 +339,13 @@ fn controller(root: &Path, mode: &str) {
     );
     if mode == "dispatch" {
         let release = decision(active, inspect["ok"]["dispatch"].clone(), false);
-        assert_eq!(command(&mut stream, release.clone())["ok"]["decided"], 3);
-        assert_eq!(command(&mut stream, release)["ok"]["decided"], 3);
+        let prepared = command(&mut stream, release.clone());
+        let answer = confirm(&prepared["ok"], "release");
+        assert_eq!(command(&mut stream, answer.clone())["ok"]["decided"], 3);
+        assert!(command(&mut stream, answer)["error"].is_string());
+        let receipt = json!({"op":"dispatch.receipt","action":"release","space":space,
+            "op_key":release["op_key"],"request_digest":prepared["ok"]["request_digest"]});
+        assert_eq!(command(&mut stream, receipt)["ok"]["decided"], 3);
     } else {
         let action = if stop {
             json!({"op":"agent.stop","space":space,"id":id})
@@ -299,7 +413,7 @@ fn authorized_loop_survives_eof_and_reattaches_without_replaying() {
         let profile = Profile::new();
         let root = &profile.0;
         let _lock = exclusive(root).unwrap();
-        let core = Tasks::new(root);
+        let core = Tasks::new(root, ExecutionAuthority::desktop("test", OWNER).unwrap());
         core.call(json!({"op":"task_space_v1","owner":OWNER,"create":true}))
             .unwrap();
         let plan = core
@@ -328,9 +442,12 @@ fn authorized_loop_survives_eof_and_reattaches_without_replaying() {
             (result, offline.round)
         });
         ready.recv_timeout(LIMIT).unwrap();
+        assert!(core.background().is_some());
         let mut leases = Leases::new(core.clone(), None);
         let old = Output::new(io::sink());
         connection(root, &core, io::empty(), old.clone(), false, &mut leases).unwrap();
+        assert!(core.authority.check().is_err());
+        assert!(core.background().is_some());
         assert!(old.reply("personal", "old", Value::Null).is_err());
         assert!(exclusive(root).is_err());
         release.send(()).unwrap();

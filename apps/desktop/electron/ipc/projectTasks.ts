@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog } from "electron"
 import { createHash, randomBytes } from "node:crypto"
 import { lstat, mkdir, readFile, writeFile } from "node:fs/promises"
-import { basename, extname, join } from "node:path"
+import { basename, extname, isAbsolute, join } from "node:path"
 import { localLabels, type LocalInput, type ProjectState, type ReviewIntent,
   type PlanRow, type ProjectSource, type TaskDetail, type TaskRef, type TaskControl, type SessionWrite, type SessionKey, type Conversation } from "../../shared/projectTasks"
 import {parseProjectPlan} from "../../shared/projectPlan"
@@ -16,6 +16,7 @@ import type {PersonalMemory,Routing} from "../../shared/projectTasks"
 import {dispatchController,type NativeGate} from "../tasks/dispatch"
 import {consoleReader,supportsConsole} from "../tasks/agentConsole"
 import {quoteBlock,type AttachmentRequest,type Execution,type ExecutionTarget,type ImportedFiles,type Excerpt} from "../../shared/conversation"
+import {pendingJournal,type PendingJournal,type DPAPI,type Client} from "../security/pendingOperation"
 import {privateMarks} from "../security/privateMarks"
 import {directoryHost} from "../extensions/directoryHost"
 import {transaction as directoryTransaction} from "../extensions/directoryStore"
@@ -44,6 +45,7 @@ const errors:Record<string,string> = {
   ERR_PACKAGE_LIMIT:"包文件数量、大小或草稿数量超过上限。",
   ERR_PACKAGE_WRITE:"无法新建完整包，请核对目录写入权限和空间。",
   ERR_DISPATCH_HELD:"任务已暂停，请先核对派发状态。",
+  ERR_RUN_RELEASED:"原执行端已断开，请核对任务后重新接管。",
   ERR_DISPATCH_UNKNOWN:"操作结果待核对，请刷新任务进度。",
   ERR_POSTER_TITLE:"请用「海报」加 1 至 12 字的标题。",
   ERR_POSTER_SOURCES:"海报仅支持文本快照，副标题含分隔符最多 35 字。",
@@ -116,7 +118,9 @@ async function identity(path:string){
 // A new app-local owner is bound once, separately from the personal model vault.
 // Neither an unbound database nor a lost active file may be adopted on a retry.
 type Attached = {space:string;session:string;id:string}
-async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enabled:boolean,conversation:boolean,tag:string,events:boolean,gates:boolean,directory:boolean,distribution:boolean)=>void):Promise<Send> {
+type Hello={capability:string;capabilities?:string[];active?:Attached|null;pending_root?:string}&Partial<Client>
+type BoundSend=<T>(cmd:unknown,subscription?:Subscription,current?:()=>boolean)=>Promise<T>
+async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(hello:Hello,tag:string)=>void):Promise<BoundSend> {
   const dir=join(app.getPath("userData"),"project-tasks")
   if(process.platform==="win32"){
     const prepared=await send<{ready:boolean}>({op:"profile.prepare"})
@@ -137,7 +141,7 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enab
   const owner=await readFile(intent,"utf8")
   requireValid(valid(owner),"ERR_SCOPE_INVALID")
   if(ready)requireValid(file && (await readFile(active,"utf8"))===sha(owner+":"+file),"ERR_SCOPE_INVALID")
-  const hello=await send<{capability:string;capabilities?:string[];active?:Attached|null}>({op:"task_space_v1",owner,create:!ready})
+  const hello=await send<Hello>({op:"task_space_v1",owner,create:!ready})
   requireValid(hello.capability==="task_space_v1","ERR_SCOPE_INVALID")
   const bound=await identity(db)
   requireValid(bound && (!file||file===bound),"ERR_SCOPE_INVALID")
@@ -149,11 +153,12 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enab
     requireValid(ready&&exact(run,["space","session","id"])&&valid(run.space)&&valid(run.session)&&valid(run.id),"ERR_SCOPE_INVALID")
     resume(run)
   }
-  negotiated(supportsConsole(hello.capabilities),hello.capabilities?.includes("conversation_read_v1")===true,tag,hello.capabilities?.includes("agent_console_events_v1")===true,hello.capabilities?.includes("agent_dispatch_gate_v1")===true,hello.capabilities?.includes("extension_directory_v1")===true,hello.capabilities?.includes("extension_distribution_v1")===true)
+  negotiated(hello,tag)
   const verifyBinding=async()=>requireValid(await identity(db)===bound && (await readFile(active,"utf8"))===tag &&
       (await readFile(intent,"utf8"))===owner,"ERR_SCOPE_INVALID")
-  return async <T>(cmd:unknown,subscription?:Subscription)=>{
+  return async <T>(cmd:unknown,subscription?:Subscription,current?:()=>boolean)=>{
     await verifyBinding()
+    if(current)requireValid(current(),"ERR_APPROVAL_STALE")
     const response=await send<T>(cmd,subscription)
     if(/^(console\.|session\.|dispatch\.|directory\.)/.test((cmd as {op:string}).op)){
       try{await verifyBinding()}catch(error){
@@ -166,26 +171,43 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(enab
 }
 
 export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Send,studio?:Send,closed?:Promise<void>,
-  importSelection?:(paths:string[],space?:string)=>Promise<ImportedFiles>){
-  let init:Promise<Send>|undefined
+  importSelection?:(paths:string[],space?:string)=>Promise<ImportedFiles>,
+  execution?:{releaseRuns:()=>Promise<void>;storage:DPAPI}){
+  let init:Promise<BoundSend>|undefined
+  let journal:PendingJournal|undefined
+  let authority=false
   let canObserve=false,canWatch=false,canDispatch=false,disconnected=false
   let conversationTag="",directoryTag=""
   let canDistribute=false,deletingBoard=false
   let attached:{job:ProjectLoop;session:string}|undefined
   const ready=()=>init??=initialize(tasks,run=>{
     attached={session:run.session,job:ProjectLoop.attached(run.id,run.space,send)}
-  },(enabled,conversation,tag,events,gates,directory,distribution)=>{
-    canDistribute=distribution&&directory
-    canObserve=enabled;canDispatch=gates;canWatch=enabled&&events
-    conversationTag=conversation?tag:""
-    directoryTag=directory?tag:""
+  },({capabilities,client_id,registration_ref,pending_root},tag)=>{
+    const has=(feature:string)=>capabilities?.includes(feature)===true
+    canObserve=supportsConsole(capabilities)
+    canWatch=canObserve&&has("agent_console_events_v1")
+    conversationTag=has("conversation_read_v1")?tag:""
+    directoryTag=has("extension_directory_v1")?tag:""
+    canDistribute=!!directoryTag&&has("extension_distribution_v1")
+    authority=!!execution&&has("execution_authority_v1")
+    if(execution&&authority&&has("agent_dispatch_gate_v1")&&has("dispatch_challenge_v1")&&
+      client_id&&registration_ref&&typeof pending_root==="string"&&isAbsolute(pending_root)){
+      journal=pendingJournal(pending_root,{client_id,registration_ref},execution.storage)
+      canDispatch=true
+    }
   })
-  const send:Send=async<T>(cmd:unknown,subscription?:Subscription)=> (await ready())<T>(cmd,subscription)
+  const send:Send=async<T>(cmd:unknown,subscription?:Subscription)=>{
+    const document=epoch,session=sessionEpoch
+    const op=(cmd as {op:string}).op
+    const guarded=["task.control","task.mode.submit","plan.submit","dispatch.hold","dispatch.release"].includes(op)
+    return (await ready())<T>(cmd,subscription,guarded?
+      ()=>authority&&document===epoch&&session===sessionEpoch&&!disconnected&&!releasing:undefined)
+  }
   const notify=(snapshot:string,reset:boolean)=>{
     if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send("project-console-update",snapshot,reset)
   }
   const gates=dispatchController(send,()=>canDispatch&&!disconnected,
-    (title,message,body,action)=>confirm(epoch,title,message,body,action))
+    (title,message,body,action)=>confirm(epoch,title,message,body,action),()=>journal)
   const observer=consoleReader(send,detail,()=>canWatch&&!disconnected,notify,gates.issue)
   // Inline runs and the console share the native reader. A session event only
   // invalidates its own projection. Re-read the exact message and task binding.
@@ -210,17 +232,19 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   }
   void closed?.then(()=>{
     disconnected=true
-    gates.clear()
-    stopObservations()
+    invalidate()
     observer.close()
     if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send("project-console-disconnected")
   })
   // Only main follows backend cursors. Keep the combined search index and
   // status counts complete without putting an unbounded page on the pipe.
+  let recovering:Promise<unknown>|undefined
   async function list():Promise<ProjectState>{
     type Cursor=[number,string,string]
     type Page=ProjectState & {next:Cursor|null}
     const {home,spaces,plans,tasks,next}=await send<Page>({op:"space.page",after:null})
+    // A restart can settle a pending receipt but can never replay a decision.
+    recovering??=gates.recover().catch(()=>{})
     let after=next
     const seen=new Set<string>()
     while(after){
@@ -253,7 +277,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let active:SessionKey|undefined
   let sessionEpoch=0
   const currentScope=()=>active?{space:active.space,session:active.id}:undefined
-  function release(){
+  function invalidate(){
     sessionEpoch++
     gates.clear()
     stopObservations()
@@ -261,10 +285,17 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     drafts.clear()
     for(const [id,file] of selected)if(!file.plan||file.plan.startsWith("session:"))selected.delete(id)
   }
+  let releasing:Promise<void>|undefined
+  function release(){
+    invalidate()
+    // Invalidate synchronous callers before waiting for the old connection's
+    // acknowledgement. A failed release closes the connection in the adapter.
+    return releasing??=(execution?.releaseRuns()??Promise.resolve()).finally(()=>{releasing=undefined})
+  }
   let leaving=false
   const currentLoop=()=>loop??attached?.job
-  const stopPending=()=>{if(!leaving)void currentLoop()?.stop().catch(()=>{})}
-  const reset=()=>{epoch++;observer.close();stopPending();release();selected.clear();holds.clear()}
+  const stopPending=()=>{if(!leaving&&!currentLoop()?.authorized())void currentLoop()?.stop().catch(()=>{})}
+  const reset=()=>{epoch++;observer.close();stopPending();void release().catch(()=>{});selected.clear();holds.clear()}
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
   win.once("closed",reset)
@@ -273,7 +304,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     handle("project-"+channel,async input=>{
       const v=epoch
       const controlKey=channel==="control"?v+"/"+input?.space+"/"+input?.id:undefined
-      if(!live(v)||(exclusive&&busy)||(controlKey&&controlling.has(controlKey)))throw Error("请先完成当前操作。")
+      const switching=["open-session","release-session","archive-session"].includes(channel)
+      if(!live(v)||(exclusive&&busy)||(switching&&controlling.size)||(controlKey&&(releasing||controlling.has(controlKey))))throw Error("请先完成当前操作。")
       if(controlKey)controlling.add(controlKey)
       if(exclusive)busy=true
       try{
@@ -592,16 +624,18 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     const {space,archived,before,turnsOnly}=input
     return send({op:turnsOnly?"session.conversations":"session.list",space,archived,before})
   })
-  bind("release-session",true,async input=>{requireValid(input===undefined);release()})
+  bind("release-session",true,async input=>{requireValid(input===undefined);await release()})
   bind("open-session",true,async(input,v)=>{
     requireValid(exact(input,["ref","before"])&&refOK(input.ref)&&pageOK(input.before))
     const {space,id}=input.ref
     requireValid(input.before===null||same(space,id),"ERR_SCOPE_INVALID")
     type Stored=Omit<Conversation,"draft">&{draft:Omit<Conversation["draft"],"sources">&{sources:{name:string;text:string}[];bindings?:OutcomeBinding[];invalidated?:boolean}}
+    if(input.before===null&&!same(space,id))await release()
+    requireValid(live(v),"ERR_APPROVAL_STALE")
     const data=await send<Stored>({op:"session.open",space,id,before:input.before})
     requireValid(live(v)&&data.space===space&&data.id===id,"ERR_SCOPE_INVALID")
     // Only the active session can mint new, purpose-bound handles. Never send snapshot bodies.
-    if(input.before===null){release();active={space,id}}
+    if(input.before===null){invalidate();active={space,id}}
     const {goal,model,kind,sources,bindings,invalidated}=data.draft
     return {...data,draft:{goal,model,kind,invalidated,sources:input.before===null?issue(sources,space,kind,sessionScope(id),bindings):[]}}
   })
@@ -649,9 +683,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     requireValid(exact(input,["ref","generation","archived"])&&refOK(input.ref)&&
       Number.isSafeInteger(input.generation)&&typeof input.archived==="boolean")
     const {ref,generation,archived}=input
-    const result=await send({op:"session.archive",...ref,generation,archived})
-    if(same(ref.space,ref.id))release()
-    return result
+    if(same(ref.space,ref.id))await release()
+    return send({op:"session.archive",...ref,generation,archived})
   })
   bind("sources",true,async(input,v)=>{
     requireValid(exact(input,["space","action","session"])&&valid(input.space))
@@ -780,12 +813,12 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   bind("loop-hold",false,async input=>{
     requireValid(exact(input,["ref","paused"])&&typeof input.paused==="boolean")
     const job=activeLoop(input.ref)
-    if(!job||canDispatch&&(await planGate(input.ref)).controlled)return false
+    if(!job||!canDispatch||(await planGate(input.ref)).controlled)return false
     return job.hold(input.paused)
   })
   bind("loop-stop",false,async ref=>activeLoop(ref)?.stop()??false)
   bind("loop-run",true,async(value,v)=>{
-    requireValid(!leaving&&!attached,"ERR_PLAN_BLOCKED")
+    requireValid(authority&&!leaving&&!attached,"ERR_PLAN_BLOCKED")
     requireValid(exact(value,["ref","sources"])&&Array.isArray(value.sources))
     requireValid(exact(value.ref,["id","space"])&&valid(value.ref.id)&&valid(value.ref.space))
     const foreground=()=>live(v)&&win.isVisible()&&win.isFocused()&&win.isEnabled()

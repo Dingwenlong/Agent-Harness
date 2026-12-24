@@ -402,7 +402,24 @@ impl Store {
             json!({"task_id":id,"revision":1,"binding":binding,"policy":d.policy,
                 "run":run_id(owner,&d,&binding,"plan.authorized")}),
         )?;
-        tx.commit().map_err(db_error)?;
+        if let Some(a) = self.authority.as_ref() {
+            let key = a
+                .key(
+                    owner,
+                    space,
+                    id,
+                    id,
+                    &run_id(owner, &d, &binding, "plan.authorized"),
+                )
+                .session(&d.session);
+            let lease = a.acquire(&key, d.policy.unwrap_or(1) as u64, 0, None, || {
+                tx.commit().map_err(db_error)
+            })?;
+            // Synchronous one-step plans have no follow-up claim to renew.
+            a.release(&lease.run_ref, lease.control_epoch)?;
+        } else {
+            tx.commit().map_err(db_error)?;
+        }
 
         // The operation is now consumed. Never redispatch after a crash or
         // lost reply, even if no deliverable is visible on the next open.

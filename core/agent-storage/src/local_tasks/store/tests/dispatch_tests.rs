@@ -1,5 +1,336 @@
 use super::*;
+use crate::local_tasks::authority::ExecutionAuthority;
 use dispatch::Command;
+
+fn desktop(db: &mut Store) -> ExecutionAuthority {
+    let a = ExecutionAuthority::desktop(&digest(&"c2-workspace"), OWNER).unwrap();
+    db.bind_authority(a.clone());
+    a
+}
+
+fn offer(db: &Store, hold: bool, c: &Command) -> dispatch::Prepared {
+    let a = db.authority.as_ref().unwrap();
+    db.prepare_dispatch(a.workspace(), a.registration(), hold, c.clone())
+        .unwrap()
+}
+
+#[test]
+fn two_prepared_decisions_commit_once_and_restart_receipt_is_registration_scoped() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let (d, _) = enqueue(&mut db, 1);
+    let a = desktop(&mut db);
+    let c = command(&db, &d.space, &d.id, 31);
+    assert_eq!(db.dispatch(true, c.clone(), false), Err(DENIED));
+    let first = offer(&db, true, &c);
+    let second = offer(&db, true, &c);
+    let stale = offer(&db, true, &command(&db, &d.space, &d.id, 32));
+    assert_eq!(first.command().operation_id, second.command().operation_id);
+    assert_ne!(first.command().operation_id, c.operation_id);
+    assert_eq!(
+        first.scope_id(),
+        dispatch::project_scope(a.workspace(), OWNER, &d.space, a.registration())
+    );
+    assert_ne!(
+        first.scope_id(),
+        dispatch::project_scope(a.workspace(), OWNER, &d.space, OTHER)
+    );
+    let fp = first.fingerprint().to_owned();
+    assert!(db
+        .dispatch_receipt(
+            a.workspace(),
+            a.registration(),
+            &d.space,
+            true,
+            &c.operation_id,
+            &fp
+        )
+        .unwrap()
+        .is_null());
+    let decision = db.commit_dispatch(first).unwrap();
+    assert_eq!(decision["task_id"], d.id);
+    assert_eq!(db.commit_dispatch(second).unwrap(), decision);
+    assert_eq!(db.commit_dispatch(stale), Err(STALE));
+    assert_eq!(offer(&db, true, &c).prior(), Some(&decision));
+    assert_eq!(
+        db.db
+            .query_row(
+                "SELECT count(*) FROM audit_logs WHERE event_type='dispatch.hold'",
+                [],
+                |r| r.get::<_, usize>(0)
+            )
+            .unwrap(),
+        1
+    );
+    let mut changed = c.clone();
+    changed.expected_revision += 1;
+    assert!(matches!(
+        db.prepare_dispatch(a.workspace(), a.registration(), true, changed),
+        Err(CONFLICT)
+    ));
+    let release = offer(&db, false, &command(&db, &d.space, &d.id, 33));
+    drop(db);
+    let mut db = Store::open(&path.0, OWNER, false).unwrap();
+    let caller = desktop(&mut db);
+    assert_eq!(db.commit_dispatch(release), Err(DENIED));
+    assert_eq!(
+        db.dispatch_receipt(
+            caller.workspace(),
+            caller.registration(),
+            &d.space,
+            true,
+            &c.operation_id,
+            &fp
+        )
+        .unwrap(),
+        decision
+    );
+    assert_eq!(
+        db.dispatch_receipt(
+            caller.workspace(),
+            caller.registration(),
+            &d.space,
+            true,
+            &c.operation_id,
+            &digest(&"wrong")
+        ),
+        Err(CONFLICT)
+    );
+    assert!(db
+        .dispatch_receipt(
+            caller.workspace(),
+            caller.registration(),
+            &d.space,
+            false,
+            &c.operation_id,
+            &fp
+        )
+        .unwrap()
+        .is_null());
+    let other = caller.connect(OTHER, 1, u64::MAX).unwrap();
+    db.bind_authority(other);
+    assert_eq!(
+        db.dispatch_receipt(
+            caller.workspace(),
+            caller.registration(),
+            &d.space,
+            true,
+            &c.operation_id,
+            &fp
+        ),
+        Err(DENIED)
+    );
+    assert!(db
+        .dispatch_receipt(
+            caller.workspace(),
+            OTHER,
+            &d.space,
+            true,
+            &c.operation_id,
+            &fp
+        )
+        .unwrap()
+        .is_null());
+}
+
+#[test]
+fn lost_connection_before_gate_commit_rolls_back_receipt_gate_audit_and_events() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let (d, _) = enqueue(&mut db, 1);
+    let a = desktop(&mut db);
+    let before = events::Head::read(&db.db, OWNER, &d.space).unwrap();
+    let c = command(&db, &d.space, &d.id, 1);
+    let ticket = offer(&db, true, &c);
+    db.db
+        .create_scalar_function(
+            "close_caller",
+            0,
+            rusqlite::functions::FunctionFlags::SQLITE_UTF8
+                | rusqlite::functions::FunctionFlags::SQLITE_INNOCUOUS,
+            move |_| {
+                a.disconnect();
+                Ok(1i64)
+            },
+        )
+        .unwrap();
+    db.db
+        .execute_batch(
+            "CREATE TEMP TRIGGER close_caller AFTER INSERT ON main.dispatch_receipts
+        BEGIN SELECT close_caller(); END;",
+        )
+        .unwrap();
+    assert_eq!(
+        db.commit_dispatch(ticket),
+        Err(crate::local_tasks::authority::RELEASED)
+    );
+    assert_eq!(events::Head::read(&db.db, OWNER, &d.space).unwrap(), before);
+    assert_eq!(
+        db.db
+            .query_row(
+                "SELECT held,gate_revision,(SELECT count(*) FROM dispatch_receipts),
+         (SELECT count(*) FROM audit_logs WHERE event_type='dispatch.hold') FROM dispatch_gates",
+                [],
+                |r| Ok((
+                    r.get::<_, bool>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?
+                ))
+            )
+            .unwrap(),
+        (false, 1, 0, 0)
+    );
+}
+
+// Reach dispatched via the real ledger and freeze the worker before its first claim.
+fn interrupted(db: &mut Store, r1: bool) -> (Draft, String) {
+    let mut d = draft();
+    let g = sessions::head(&db.db, OWNER, &d.space, &d.session)
+        .unwrap()
+        .0;
+    d.generation = db
+        .write_session(writing(&d.space, &d.session, g, "", Some((&d.goal, false))))
+        .unwrap()
+        .as_i64();
+    let prompt = criterion(&d).unwrap();
+    let hash = record::preview_digest(OWNER, &d, &prompt, None);
+    let a = desktop(db);
+    let tx = db.db.unchecked_transaction().unwrap();
+    sessions::pending(&tx, OWNER, &d).unwrap();
+    record::prepare(&tx, OWNER, &d, &prompt, &hash, None).unwrap();
+    outcomes::bind(&tx, OWNER, &d).unwrap();
+    projections::consume(&tx, OWNER, &d).unwrap();
+    if r1 {
+        lifecycle::queue_r1(
+            db.executors,
+            &tx,
+            OWNER,
+            &d,
+            &prompt,
+            &hash,
+            &digest(&"stable-request"),
+        )
+        .unwrap();
+    } else {
+        lifecycle::queue(db.executors, &tx, OWNER, &d, &prompt, &hash, 1, "").unwrap();
+    }
+    lifecycle::acquire_local(Some(&a), tx, OWNER, &d).unwrap();
+    let row = db.detail(&d.space, &d.id).unwrap();
+    let (start, ready) = std::sync::mpsc::channel();
+    db.workers.ready = Some(ready);
+    db.control_async(control(&row, "advance", 81)).unwrap();
+    let c = command(db, &d.space, &d.id, 82);
+    let hold = offer(db, true, &c);
+    db.commit_dispatch(hold).unwrap();
+    let healthy = offer(db, false, &command(db, &d.space, &d.id, 83));
+    assert!(!healthy.restricted());
+    let run = c.run_id;
+    assert!(db.r1_unclaimed(&db.db, &d.space, &d.id, &run).is_err());
+    drop(start);
+    assert_eq!(db.workers.join(), Err(STALE));
+    // Worker has gone, but the original execution lease still blocks the exception.
+    assert!(db.dispatch_inspect(&d.space, &d.id).unwrap()["dispatch"].is_null());
+    a.release_key(&lifecycle::local_key(&a, OWNER, &d, 1, &run));
+    assert!(db.commit_dispatch(healthy).is_err());
+    (d, run)
+}
+
+#[test]
+fn r1_interrupted_release_does_not_resume_or_spend_and_uses_original_receipt() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let (d, run) = interrupted(&mut db, true);
+    drop(db);
+    let mut db = Store::open(&path.0, OWNER, false).unwrap();
+    let a = desktop(&mut db);
+    db.r1_unclaimed(&db.db, &d.space, &d.id, &run).unwrap();
+    let v = db.dispatch_inspect(&d.space, &d.id).unwrap();
+    assert_eq!(v["stage"], "paused");
+    assert_eq!(v["dispatch"]["action"], "release");
+    assert_eq!(
+        db.console_snapshot(&d.space, console::all(), None).unwrap()["rows"][0]["stage"],
+        "paused"
+    );
+    assert_eq!(
+        db.execution_read(&d.space, &d.session, &d.id, None, false, false)
+            .unwrap()
+            .0["dispatch"],
+        v["dispatch"]
+    );
+    let c = command(&db, &d.space, &d.id, 84);
+    let t = offer(&db, false, &c);
+    assert!(t.restricted());
+    let saved = db.commit_dispatch(t).unwrap();
+    assert_eq!(saved["held"], false);
+    assert_eq!(saved["gate_revision"], 3);
+    assert_eq!(offer(&db, false, &c).prior(), Some(&saved));
+    let v = db.dispatch_inspect(&d.space, &d.id).unwrap();
+    assert_eq!(v["stage"], "awaiting_takeover");
+    assert_eq!(
+        db.console_snapshot(&d.space, console::all(), None).unwrap()["rows"][0]["stage"],
+        "awaiting_takeover"
+    );
+    assert_eq!(
+        db.execution_read(&d.space, &d.session, &d.id, None, false, false)
+            .unwrap()
+            .0["stage"],
+        "awaiting_takeover"
+    );
+    assert!(v["dispatch"].is_null());
+    let row = db.detail(&d.space, &d.id).unwrap();
+    assert_eq!(row["state"], "needs_review");
+    assert_eq!(row["revision"], c.expected_revision);
+    assert_eq!(row["spent"], 1);
+    assert_eq!(row["units"][0]["state"], "queued");
+    assert_eq!(row["runs"][0]["approval"], "consumed");
+    assert_eq!(row["runs"][0]["state"], "dispatched");
+    assert!(!db.workers.occupied(&run));
+    assert!(
+        !a.inspect(&lifecycle::local_key(&a, OWNER, &d, 1, &run))
+            .unwrap()
+            .1
+    );
+}
+
+#[test]
+fn r1_release_rechecks_units_and_control_epoch_and_never_accepts_p21_or_edit_holds() {
+    for r1 in [false, true] {
+        let path = Temp::new();
+        let mut db = Store::open(&path.0, OWNER, true).unwrap();
+        let (d, run) = interrupted(&mut db, r1);
+        if r1 {
+            let c = command(&db, &d.space, &d.id, 85);
+            let ticket = offer(&db, false, &c);
+            let a = db.authority.as_ref().unwrap();
+            let key = lifecycle::local_key(a, OWNER, &d, 1, &run);
+            a.takeover(&key, ticket.control_epoch(), 1, 2, || Ok(()))
+                .unwrap();
+            a.release_key(&key);
+            assert!(db.commit_dispatch(ticket).is_err());
+            let ticket = offer(&db, false, &c);
+            db.db
+                .execute_batch("UPDATE tasks SET grant_json=json_set(grant_json,'$.hold','edit')")
+                .unwrap();
+            assert!(db.dispatch_inspect(&d.space, &d.id).unwrap()["dispatch"].is_null());
+            db.db
+                .execute_batch(
+                    "UPDATE tasks SET grant_json=json_remove(grant_json,'$.hold');
+                  UPDATE task_units SET input_hash=printf('%064d',0)",
+                )
+                .unwrap();
+            assert!(db.commit_dispatch(ticket).is_err());
+        }
+        let v = db.dispatch_inspect(&d.space, &d.id).unwrap();
+        assert!(v["dispatch"].is_null());
+        assert_eq!(v["stage"], "reconcile");
+        assert!(db
+            .db
+            .query_row("SELECT held FROM dispatch_gates", [], |r| r
+                .get::<_, bool>(0))
+            .unwrap());
+    }
+}
 pub(super) fn seven(path: &Temp) -> Connection {
     let mut db = Connection::open(&path.0).unwrap();
     db.execute_batch("PRAGMA foreign_keys=ON;PRAGMA recursive_triggers=ON;")

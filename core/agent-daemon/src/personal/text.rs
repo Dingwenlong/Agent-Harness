@@ -244,6 +244,8 @@ fn check_access(s: &Store, permit: &str) -> Result<()> {
 }
 #[derive(Default)]
 pub(super) struct Runtime {
+    pub(super) plan_run: Option<(String, String)>,
+    foreground: Option<super::Foreground>,
     team: Option<Session>,
     team_error: Option<&'static str>,
     run: Option<Active>,
@@ -312,12 +314,17 @@ impl Runtime {
         } else {
             (deadline(), current_permit(s)?)
         };
-        let (p, decision_for) = match (&mut self.plan, r) {
+        let (p, decision_for, frame) = match (&self.plan, r) {
             (Some(session), Some(r)) if r.method == "text.loop_step" => {
-                (session.submit(r.params()?)?, Some(session.source.as_str()))
+                let frame = r.params()?;
+                (
+                    session.prepare(&frame)?,
+                    Some(session.source.as_str()),
+                    Some(frame),
+                )
             }
-            (None, None) => (self.team.as_ref().ok_or(STALE)?.submit()?, None),
-            (None, Some(r)) if r.method == "text.send" => (r.params()?, None),
+            (None, None) => (self.team.as_ref().ok_or(STALE)?.submit()?, None, None),
+            (None, Some(r)) if r.method == "text.send" => (r.params()?, None, None),
             _ => return Err(BUSY),
         };
         validate(&p, s.index.config)?;
@@ -420,7 +427,13 @@ impl Runtime {
             decision_for,
             team: self.team.as_ref().map(|t| &t.link),
         };
-        let request = s
+        let sender = if decision_for.is_some() {
+            let (task, run) = self.plan_run.as_ref().ok_or(STALE)?;
+            ledger::Sender::Plan(&ui.authority, task, run)
+        } else {
+            ledger::Sender::Foreground(&ui.authority)
+        };
+        let (request, key) = s
             .with_core(|db, scope| {
                 ledger::dispatch_checked(
                     db,
@@ -429,9 +442,16 @@ impl Runtime {
                     None,
                     Some(&permit),
                     disclosed.as_ref().map(|(v, b)| (v.as_slice(), b.as_str())),
+                    sender,
                 )
             })?
             .ok_or("ERR_IDEMPOTENCY_CONFLICT")?;
+        if decision_for.is_none() && self.foreground.is_none() {
+            self.foreground = Some(ui.foreground(key));
+        }
+        if let (Some(frame), Some(session)) = (frame, self.plan.as_mut()) {
+            session.claimed(frame);
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         let partial = Arc::new(Mutex::new(String::new()));
         let (tx, rx) = mpsc::sync_channel(1);
@@ -584,12 +604,16 @@ impl Runtime {
                 }
             }
         }
+        if self.team.is_none() {
+            self.foreground.take();
+        }
         Ok(())
     }
     pub fn disconnect(&mut self, s: &mut Store) -> Result<()> {
         // The lease owns per-turn confirmations. Drop the pending continuation
         // and settle any dispatched turn before this Store serves another lease.
         self.team.take();
+        self.foreground.take();
         if let Some(run) = &mut self.run {
             run.cancel.store(true, Ordering::Release);
             run.expire = Instant::now();
@@ -610,6 +634,7 @@ impl Runtime {
             };
             if let Err(e) = result {
                 self.team.take();
+                self.foreground.take();
                 self.team_error = Some(e);
             }
         }
@@ -659,7 +684,9 @@ impl Runtime {
                     return Err(BUSY);
                 }
                 if let Err(error) = self.start(s, ui, Some(r)) {
-                    self.plan.take();
+                    if error != "ERR_DISPATCH_HELD" {
+                        self.plan.take();
+                    }
                     return Err(error);
                 }
                 return Ok(json!({"status":"running","id":self.run.as_ref().ok_or(STALE)?.id}));
@@ -699,6 +726,7 @@ impl Runtime {
                 let team_stop = self.team.as_ref().is_some_and(|t| t.root == id);
                 if team_stop && self.run.is_none() {
                     self.team.take();
+                    self.foreground.take();
                 }
                 if let Some(run) = self.run.as_ref().filter(|v| {
                     if self.team.is_some() {

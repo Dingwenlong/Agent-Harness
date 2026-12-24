@@ -20,6 +20,17 @@ fn frame(allowed: &[&str], facts: &[Value]) -> Frame {
 }
 
 #[test]
+fn held_before_dispatch_preserves_the_same_key_and_menu_until_claimed() {
+    let mut run = session();
+    let frame = frame(&["inspect", "stop"], &[]);
+    let first = run.prepare(&frame).unwrap();
+    let retried = run.prepare(&frame).unwrap();
+    assert_eq!((&first.id, &first.text), (&retried.id, &retried.text));
+    run.claimed(frame);
+    assert_eq!(run.prepare(&run.frame).err(), Some(BUSY));
+}
+
+#[test]
 fn binds_the_desktop_prefix_without_repeating_the_plan_body() {
     // Frozen v1 wire fixture. The desktop suite independently checks its hash.
     let prefix = r#"Centaurus Project Plan v1

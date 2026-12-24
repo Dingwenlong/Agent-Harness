@@ -2,7 +2,7 @@ import type {TaskDetail,TaskRow} from "./projectTasks"
 
 export const stages={
   receipt:"等待模型回执",running:"执行中",queued:"排队中",approval:"待授权",editing:"编辑中",pausing:"暂停中",paused:"已暂停",
-  reconcile:"待核对",blocked:"受阻",failed:"执行失败",invalidated:"引用失效",acceptance:"待验收",ended:"已结束",
+  awaiting_takeover:"待接管",reconcile:"待核对",blocked:"受阻",failed:"执行失败",invalidated:"引用失效",acceptance:"待验收",ended:"已结束",
 }
 export const outcomes={accepted:"已通过",rejected:"未采用",cancelled:"已取消",pending:"未裁决",partial:"部分通过",inconclusive:"结论未定"}
 export const stateText=(state:string)=>({
@@ -19,7 +19,7 @@ export type ConsoleStep={
 }
 export type ConsoleRow=Pick<TaskRow,"mode"|"created"|"state"|"outcome"|"revision"|"invalidated"|"withdrawn">&{
   ref:string;title:string;group:ConsoleGroup;attempt:number;failure:string|null
-  stage:"receipt"|"running"|"queued"|"approval"|"editing"|"pausing"|"paused"|"reconcile"|"blocked"|"failed"|"invalidated"|"acceptance"|"ended"
+  stage:keyof typeof stages
   latest:Pick<ConsoleStep,"name"|"state"|"ordinal">|null;done:number;total:number|null
 }
 export type ConsolePage={
@@ -35,7 +35,7 @@ export type ConsoleDetail={
   usage:{attempts:number|null;limit:number|null;reserved:number|null;modelLimit:number|null;requests?:number;actions?:number}
 }
 export type ConsoleError="changed"|"denied"|"timeout"|"unavailable"
-export type ConsoleResult<T>={ok:T}|{error:ConsoleError}
+export type ConsoleResult<T>={ok:T}|{error:ConsoleError;progress?:true}
 export type ConsoleAPI={
   available:()=>Promise<boolean>
   snapshot:(input:ConsoleQuery)=>Promise<ConsoleResult<ConsolePage>>

@@ -2,6 +2,10 @@
 //! requests on disjoint, bounded lanes. A pending native challenge must not
 //! prevent the main process from re-reading the project authorization.
 use crate::{local_tasks, workspace};
+use agent_storage::local_tasks::authority::ExecutionAuthority;
+mod execution;
+#[cfg(windows)]
+mod plan;
 use agent_kernel::orchestration::Control;
 use serde::Deserialize;
 use serde_json::{json, value::RawValue, Value};
@@ -19,6 +23,8 @@ type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Frame {
+    #[serde(skip)]
+    caller: Option<ExecutionAuthority>,
     lane: String,
     id: String,
     payload: Box<RawValue>,
@@ -77,42 +83,39 @@ impl Output {
 }
 #[derive(Clone)]
 pub(crate) struct Tasks {
+    pending_root: Option<PathBuf>,
+    #[cfg(all(windows, debug_assertions, feature = "runtime-isolation"))]
+    local_loop_only: bool,
     pub path: PathBuf,
     #[cfg(windows)]
     limits: crate::runtime::limits::Limits,
     inner: Arc<Mutex<local_tasks::Service>>,
     pub control: Control,
-    approval: Arc<Mutex<Option<Value>>>,
+    pub(crate) authority: ExecutionAuthority,
+    challenges: Arc<Mutex<execution::Challenges>>,
 }
 impl Tasks {
-    fn new(root: &Path) -> Self {
+    fn new(root: &Path, authority: ExecutionAuthority) -> Self {
         let path = root.join("project-tasks/tasks.sqlite3");
         Self {
+            pending_root: None,
+            #[cfg(all(windows, debug_assertions, feature = "runtime-isolation"))]
+            local_loop_only: false,
             #[cfg(windows)]
             limits: Default::default(),
             inner: Arc::new(Mutex::new(local_tasks::Service::new(path.clone()))),
             path,
             control: Control::default(),
-            approval: Default::default(),
+            authority,
+            challenges: Default::default(),
         }
     }
-    #[cfg(windows)]
-    pub(crate) fn authorize_background(&self, identity: Value) -> Result<()> {
-        let mut active = self.approval.lock().map_err(|_| CLOSED)?;
-        if active.is_some() {
-            return Err(CLOSED);
-        }
-        *active = Some(identity);
-        Ok(())
-    }
-    #[cfg(windows)]
+    #[cfg(all(windows, test))]
     pub(crate) fn release_background(&self) {
-        if let Ok(mut active) = self.approval.lock() {
-            active.take();
-        }
+        self.authority.release_background()
     }
     pub(crate) fn background(&self) -> Option<Value> {
-        self.approval.lock().ok()?.clone()
+        self.authority.background()
     }
     fn rebind(&self, body: &str) -> Result<Value> {
         #[derive(Deserialize)]
@@ -147,7 +150,10 @@ impl Tasks {
     }
     pub fn call(&self, op: Value) -> Result<Value> {
         let input = serde_json::to_vec(&op).map_err(|_| CLOSED)?;
-        self.inner.lock().map_err(|_| CLOSED)?.handle(&input)
+        self.inner
+            .lock()
+            .map_err(|_| CLOSED)?
+            .handle_as(&input, &self.authority)
     }
     fn handle(&self, body: &str, paired: bool) -> Result<Value> {
         #[derive(Deserialize)]
@@ -155,39 +161,45 @@ impl Tasks {
             op: String,
         }
         let Head { op } = serde_json::from_str(body).map_err(|_| "ERR_INVALID_REQUEST")?;
-        if matches!(
-            op.as_str(),
-            "agent.hold" | "dispatch.hold" | "dispatch.release"
-        ) && self
-            .inner
-            .lock()
-            .map_err(|_| CLOSED)?
-            .store()?
-            .controlled_plan()
+        if op.starts_with("dispatch.") && op != "dispatch.inspect" {
+            if op != "dispatch.receipt"
+                || !serde_json::from_str::<Value>(body).is_ok_and(|v| v.get("input").is_some())
+            {
+                return if paired {
+                    self.dispatch(body)
+                } else {
+                    Err("ERR_POLICY_DENIED")
+                };
+            }
+        }
+        if op == "agent.hold"
+            && self
+                .inner
+                .lock()
+                .map_err(|_| CLOSED)?
+                .store()?
+                .controlled_plan()
         {
-            if op == "agent.hold" {
-                return Err("ERR_POLICY_DENIED");
-            }
-            let body: Value = serde_json::from_str(body).map_err(|_| "ERR_INVALID_REQUEST")?;
-            let progress = self.control.command(
-                &json!({"op":"agent.progress","space":body["input"]["space_id"],
-                "id":body["input"]["task_id"]})
-                .to_string(),
-            )?;
-            if progress["stage"] == "stopping" {
-                return Err("ERR_APPROVAL_STALE");
-            }
+            return Err("ERR_POLICY_DENIED");
         }
         if op.starts_with("agent.") {
             return self.control.command(body);
         }
         if paired && op.starts_with("loop.") {
+            #[cfg(all(windows, debug_assertions, feature = "runtime-isolation"))]
+            if self.local_loop_only {
+                return self
+                    .inner
+                    .lock()
+                    .map_err(|_| CLOSED)?
+                    .handle_as(body.as_bytes(), &self.authority);
+            }
             return Err("ERR_POLICY_DENIED");
         }
         self.inner
             .lock()
             .map_err(|_| CLOSED)?
-            .handle(body.as_bytes())
+            .handle_as(body.as_bytes(), &self.authority)
     }
 }
 
@@ -244,13 +256,14 @@ pub(crate) fn serve(root: &Path) -> Result<()> {
     let _writer = physical.lock()?;
     #[cfg(windows)]
     let root = physical.path.as_path();
-    let tasks = Tasks::new(root);
     #[cfg(windows)]
-    tasks
-        .inner
-        .lock()
-        .map_err(|_| CLOSED)?
-        .attach(crate::runtime::Ledger::open(&physical)?);
+    let ledger = crate::runtime::Ledger::open(&physical)?;
+    #[cfg(windows)]
+    let tasks = Tasks::new(root, ledger.authority.clone());
+    #[cfg(not(windows))]
+    let tasks = Tasks::new(root, ExecutionAuthority::desktop("desktop", "")?);
+    #[cfg(windows)]
+    tasks.inner.lock().map_err(|_| CLOSED)?.attach(ledger);
     #[cfg(windows)]
     let mut private =
         crate::personal::Leases::new(tasks.clone(), crate::personal::channel::open().ok());
@@ -273,6 +286,8 @@ pub(crate) fn resident(entry: &Path, first: bool) -> Result<()> {
     let peer = crate::personal::channel::open().map_err(|_| CLOSED)?;
     let physical = crate::runtime::Root::resolve(entry)?;
     let root = physical.path.as_path();
+    #[cfg(all(debug_assertions, feature = "runtime-isolation"))]
+    crate::runtime::Config::test_root(root)?;
     let _writer = match physical.lock() {
         Ok(lock) => lock,
         Err(e) if e == crate::runtime::BUSY && !first => match handoff::bootstrap(root, peer)? {
@@ -287,14 +302,32 @@ pub(crate) fn resident(entry: &Path, first: bool) -> Result<()> {
     } else {
         crate::runtime::Ledger::open(&physical)?
     };
-    let tasks = Tasks::new(root);
-    let mut host = crate::runtime::Host::start(
-        &physical,
-        &ledger,
-        crate::runtime::Config::open(None)?,
-        "desktop",
-        tasks.limits.clone(),
-    )?;
+    let tasks = Tasks::new(root, ledger.authority.clone());
+    #[cfg(all(debug_assertions, feature = "runtime-isolation"))]
+    let (tasks, config) = {
+        // Verified disposable package. Both model paths must be disabled.
+        // Only the existing local loop lane is available to the fixture.
+        let exe = std::env::current_exe().map_err(|_| CLOSED)?;
+        let dir = exe.parent().ok_or(CLOSED)?;
+        let config = crate::runtime::Config::open(Some(&dir.join("runtime-test-app-root")))?;
+        let mut tasks = tasks;
+        tasks.local_loop_only = ["personal-text.disabled", "personal-connect.disabled"]
+            .iter()
+            .all(|n| {
+                std::fs::symlink_metadata(dir.join(n))
+                    .is_ok_and(|m| m.is_file() && !m.is_symlink() && m.len() == 0)
+            });
+        if !tasks.local_loop_only {
+            return Err(CLOSED);
+        }
+        (tasks, config)
+    };
+    #[cfg(not(all(debug_assertions, feature = "runtime-isolation")))]
+    let config = crate::runtime::Config::open(None)?;
+    let mut tasks = tasks;
+    tasks.pending_root = Some(config.path.clone());
+    let mut host =
+        crate::runtime::Host::start(&physical, &ledger, config, "desktop", tasks.limits.clone())?;
     tasks.inner.lock().map_err(|_| CLOSED)?.attach(ledger);
     let mut private = crate::personal::Leases::new(tasks.clone(), Some(peer));
     writeln!(io::stdout(), "{{\"resident\":true}}").map_err(|_| CLOSED)?;
@@ -340,10 +373,18 @@ fn connection(
     #[cfg(not(windows))]
     let paired = false;
     let content = root.join("studio.sqlite3");
+    let mut tasks = tasks.clone();
+    if rebind {
+        tasks.authority = tasks.authority.reconnect()?;
+    }
+    #[cfg(windows)]
+    private.rebind_tasks(tasks.clone());
     let (send, rx) = mpsc::sync_channel::<Frame>(32);
-    let core = tasks.clone();
+    let mut core = tasks.clone();
     let sink = output.clone();
     let bound = Arc::new(std::sync::atomic::AtomicBool::new(!rebind));
+    let opened = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hello_ok = opened.clone();
     #[cfg(windows)]
     let authorized = bound.clone();
     // Do not let a Studio operation stall task reads or fill the personal lane.
@@ -404,6 +445,9 @@ fn connection(
             op: &'a str,
         }
         for f in rx {
+            if let Some(caller) = f.caller {
+                core.authority = caller;
+            }
             let body = f.payload.get();
             let mut response = if rebind {
                 core.rebind(body).inspect(|hello| {
@@ -424,11 +468,23 @@ fn connection(
                     if let Some(caps) = v["capabilities"].as_array_mut() {
                         caps.push(json!("agent_console_events_v1"));
                         caps.push(json!("agent_dispatch_gate_v1"));
+                        caps.push(json!("execution_authority_v1"));
+                        if paired {
+                            caps.push(json!("dispatch_challenge_v1"));
+                        }
                         #[cfg(windows)]
                         caps.push(json!("extension_directory_v1"));
                         #[cfg(windows)]
                         caps.push(json!("extension_distribution_v1"));
                     }
+                    if paired {
+                        v["registration_ref"] = json!(core.authority.registration());
+                        v["client_id"] = json!(core.authority.client_id());
+                        if let Some(path) = &core.pending_root {
+                            v["pending_root"] = json!(path.to_str());
+                        }
+                    }
+                    hello_ok.store(true, std::sync::atomic::Ordering::Release);
                 }
             }
             let payload = match response {
@@ -454,9 +510,31 @@ fn connection(
             Ok(_) if raw.last() == Some(&b'\n') => {}
             _ => break Err(CLOSED),
         }
-        let Ok(f) = parse(&raw) else {
+        let Ok(mut f) = parse(&raw) else {
             break Err(CLOSED);
         };
+        // Release runs before the ordinary queue. Queued frames retain the
+        // original, now-closed connection even when the view immediately reopens.
+        if f.lane == "tasks" && execution::is_control(f.payload.get()) {
+            let result = if opened.load(std::sync::atomic::Ordering::Acquire) {
+                tasks.run_command(f.payload.get())
+            } else {
+                Err("ERR_SCOPE_INVALID")
+            };
+            #[cfg(windows)]
+            if matches!(result, Ok(true)) {
+                private.rebind_tasks(tasks.clone());
+            }
+            let payload = match result {
+                Ok(_) => json!({"ok":true}),
+                Err(e) => json!({"error":e}),
+            };
+            if output.reply(&f.lane, &f.id, payload).is_err() {
+                break Err(CLOSED);
+            }
+            continue;
+        }
+        f.caller = Some(tasks.authority.clone());
         #[cfg(windows)]
         let f = {
             let mut charged = f;
@@ -515,6 +593,7 @@ fn connection(
             }
         }
     };
+    tasks.disconnect();
     #[cfg(windows)]
     private.disconnect();
     drop(send);

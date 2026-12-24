@@ -110,6 +110,8 @@ pub struct Registry {
 }
 pub(super) enum Decision<'a> {
     Native {
+        authority: &'a agent_storage::local_tasks::authority::ExecutionAuthority,
+        previous: Option<&'a Grant>,
         receipt: lite::Receipt,
         peer: &'a transport::Peer,
         stopping: &'a AtomicBool,
@@ -298,6 +300,8 @@ impl Registry {
         // private envelope once, without any UI or pipe I/O in this transaction.
         match decision {
             Decision::Native {
+                authority,
+                previous,
                 receipt,
                 peer,
                 stopping,
@@ -308,6 +312,11 @@ impl Registry {
                     || until <= now()?
                 {
                     return Err("cancelled");
+                }
+                // A cancelled replacement must not evict the original actor.
+                // Once confirmed, fence its workers before publishing the grant.
+                if let Some(g) = previous {
+                    authority.revoke(&g.id, g.epoch as u64)?;
                 }
             }
             #[cfg(test)]

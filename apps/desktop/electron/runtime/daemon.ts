@@ -4,10 +4,11 @@ import {randomUUID} from "node:crypto"
 import {join} from "node:path"
 import {readFrames,subscriptions,type Subscription} from "./daemonFrames"
 import {createConnection,type Socket} from "node:net"
+import {executionAuthority} from "./executionAuthority"
 
 type Lane="tasks"|"studio"
-type Request={lane:Lane;subscription?:Subscription;resolve:(value:any)=>void;reject:(error:Error)=>void}
-type Listener={id:string;receive:(message:any)=>void;close:()=>void}
+type Request={lane:Lane;generation:number;op?:string;subscription?:Subscription;resolve:(value:any)=>void;reject:(error:Error)=>void}
+type Listener={id:string;generation:number;receive:(message:any)=>void;close:()=>void}
 const MiB=1024*1024
 const unavailable=()=>Error("本机服务已断开，请重新打开应用并核对任务记录。")
 
@@ -33,6 +34,8 @@ export function startDaemon(firstProfile?:string){
   const timeout=resident?setTimeout(shutdown,firstProfile?135_000:25_000):undefined
   const events=subscriptions()
   const requests=new Map<string,Request>()
+  const tasks=bind("tasks")
+  const runs=executionAuthority(tasks,shutdown)
   let personal:Listener|undefined
   let stopped=false
   let disconnected!:()=>void
@@ -40,6 +43,7 @@ export function startDaemon(firstProfile?:string){
   function shutdown(){
     if(stopped)return
     stopped=true
+    runs.disconnect()
     disconnected()
     negotiated(false)
     clearTimeout(timeout)
@@ -84,13 +88,24 @@ export function startDaemon(firstProfile?:string){
       if(lane==="events")return events.route(frame,Buffer.byteLength(line))
       if(lane==="personal"){
         // Late challenges and replies must never enter a new document lease.
-        if(personal&&personal.id===id)personal.receive(payload)
+        if(personal&&personal.id===id){
+          if(payload?.foreground)runs.install(payload.foreground,personal.generation,id)
+          else if(payload?.closed===true)personal.close()
+          else personal.receive(payload)
+        }
         return
       }
       const request=requests.get(id)
       if(!request||request.lane!==lane||!payload||typeof payload!=="object")return shutdown()
       if(typeof payload.error==="string")request.reject(Error(payload.error))
       else if(Object.hasOwn(payload,"ok")){
+        if(request.lane==="tasks"&&request.op==="task_space_v1"&&payload.ok?.capability==="task_space_v1")
+          runs.negotiate(payload.ok.capabilities)
+        if(payload.ok&&Object.hasOwn(payload.ok,"foreground")){
+          if(request.lane!=="tasks"||!["task.control","task.mode.submit","plan.submit","loop.start"].includes(request.op??""))return shutdown()
+          runs.install(payload.ok.foreground,request.generation,"tasks")
+          delete payload.ok.foreground
+        }
         // One data chunk can contain both the ACK and the first event.
         if(request.subscription)events.install(payload.ok,request.subscription)
         request.resolve(payload.ok)
@@ -130,19 +145,21 @@ export function startDaemon(firstProfile?:string){
     return function send<T>(command:unknown,subscription?:Subscription):Promise<T>{
       const commandHead=command as {op?:string;subscription?:string}
       if(lane==="tasks"&&commandHead?.op==="console.unsubscribe"&&commandHead.subscription)events.remove(commandHead.subscription)
-      if(stopped||requests.size>=256)return Promise.reject(unavailable())
+      const urgent=lane==="tasks"&&["run.release","run.release_all","run.renew","dispatch.receipt","dispatch.cancel"].includes(commandHead?.op??"")
+      if(stopped||requests.size>=(urgent?256:240))return Promise.reject(unavailable())
+      if(!urgent&&runs.wait())return Promise.reject(Error("ERR_SCOPE_INVALID"))
       const id=randomUUID()
       return new Promise<T>((resolve,reject)=>{
         write(lane,id,command,(lane==="studio"?12:8)*MiB)
-        requests.set(id,{lane,resolve,reject,subscription})
+        requests.set(id,{lane,resolve,reject,subscription,op:commandHead?.op,generation:runs.generation()})
       })
     }
   }
   function lease(binary:string,receive:Listener["receive"],close:Listener["close"]){
-    if(personal||stopped||binary!==file)throw unavailable()
+    if(personal||stopped||runs.wait()||binary!==file)throw unavailable()
     const id=randomUUID()
     write("personal",id,{lease:"open"},MiB)
-    personal={id,receive,close}
+    personal={id,receive,close,generation:runs.generation()}
     return {
       write(message:unknown){
         if(personal?.id!==id)throw unavailable()
@@ -152,10 +169,16 @@ export function startDaemon(firstProfile?:string){
       release(){
         if(personal?.id!==id)return
         personal=undefined
+        runs.releasePersonal(id)
         try{write("personal",id,{lease:"close"},MiB)}catch{shutdown()}
       },
     }
   }
-  return {tasks:bind("tasks"),studio:bind("studio"),lease,reattached,closed}
+  function releaseRuns(){
+    const result=runs.releaseAll()
+    personal?.close()
+    return result
+  }
+  return {tasks,studio:bind("studio"),lease,reattached,closed,releaseRuns}
 }
 export type DesktopDaemon=ReturnType<typeof startDaemon>
