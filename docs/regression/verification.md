@@ -1,5 +1,19 @@
 # Centaurus 回归矩阵核验记录
 
+## V0.2.2 主窗口与右侧成员入口
+
+沿用 [TC-01 与 BOT-06](v0.2.2.md)，总数保持 519 项。[两个离线入口](../ui/v0.2.2/README.md)共用 40 px 标题栏、可收放的左栏及右侧成员入口。运行 `node docs/regression/check-prototypes.mjs`，9 组 Edge 走查通过。新增的主窗口检查覆盖标题位置、左栏调宽和临时浮出、头像悬停与键盘操作、原任务定位、进入对话、项目隔离、完整名单、720 px 切换和重播启航。
+
+另用 Edge 在 1440、1100、970、920、825、721、720、390、320 px 核对 13 种页面与成员视图，117 组未见横向溢出。仅验证合成样例，真实成员、授权、窗口控制与系统背景效果由桌面另验。
+
+## V0.2.2 共创与交接
+
+以 `91f6c68` 为对照，[BOT-49–51](v0.2.2.md#共创与交接) 增加三项原型场景。补齐[对话页章节](../ui/v0.2.2/pages/chat.md#共创与交接)与[交接示例](../ui/v0.2.2/co-creation.js)后，`python -B docs/regression/check.py` 复查 8 张表、519 项，原表、状态、页面和证据路径均通过。`python -B docs/regression/test_check.py` 全部 15 项通过，包含同时从原表和明细删除三项、单独改写任一项条件时的拦截。原 516 项保留。真实模型起草、权限撤回、持久化和分派恢复仍待桌面验收。
+
+运行 `node docs/regression/check-prototypes.mjs`，8 组 Edge 离线走查通过。新增一组验证两个评审重点、空值、原文回显、取消与焦点、跳转保稿、解除绑定、共享撤回、成员暂停、重复确认、跨项目隐藏、双方历史和同一任务验收。检查 1280、960、390、320 像素下的布局。导出包含 519 项，可单独查到 BOT-51。
+
+用[桌面技能包解析器](../../apps/desktop/electron/extensions/distributionPackages.ts)在内存中读取[产品共创技能](../v0.2.2/skills/product-co-creation/SKILL.md)，分别按标准包、自包含包、增强包打包再读回。标识、版本和正文一致。未安装、未启用技能或调用模型。
+
 ## V0.2.0 内部收口
 
 [Alpha.6-p21](../v0.2/beta.md) 沿用 `core/` 下的 Rust 包和 `apps/desktop/web/` 下的分区目录。仓库根目录运行 `python -B docs/regression/check.py` 核对 8 张表、516 项场景及证据路径，`python -B docs/regression/test_check.py` 全部 14 项通过，包含已移除路径的引用检查。`node docs/ui/v0.2/check-pages.mjs` 核对 33 组页面和两个目录，`node docs/regression/check-prototypes.mjs` 的 7 组 Edge 离线走查通过。V0.2 的 86 项保留原覆盖分类，真实模型与运行性能另见收口记录。

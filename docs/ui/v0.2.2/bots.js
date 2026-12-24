@@ -2,7 +2,12 @@
 "use strict"
 const $ = selector => document.querySelector(selector)
 const icons = {
-  sidebar:"M2 4h20v16H2zM8 4v16", moon:"M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z",
+  sidebar:"M3 3h18v18H3zM9 3v18M16 9l-3 3 3 3", moon:"M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z",
+  members:"M15 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M8.5 3a3.8 3.8 0 1 0 .01 0M16 3.4a3.8 3.8 0 0 1 0 7.2M18 14a4 4 0 0 1 4 4v2",
+  bell:"M18 9a6 6 0 0 0-12 0c0 5-3 6-3 8h18c0-2-3-3-3-8M10 20a2.5 2.5 0 0 0 4 0",
+  settings:"M9.5 2h5l.7 2.5 2.1 1.2 2.4-.7 2.3 4-1.8 1.9v2.2L22 15l-2.3 4-2.4-.7-2.1 1.2-.7 2.5h-5l-.7-2.5-2.1-1.2-2.4.7L2 15l1.8-1.9v-2.2L2 9l2.3-4 2.4.7 2.1-1.2ZM12 8.5a3.5 3.5 0 1 0 .01 0",
+  more:"M5 12h.1M12 12h.1M19 12h.1",
+  help:"M12 3a9 9 0 1 0 .01 0M9.4 9a2.7 2.7 0 1 1 4.2 2.6Q12 12.5 12 14M12 17h.01",
   search:"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l7 7",
   home:"M14 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8 M9 12l10-10 3 3-10 10-4 1z",
   tasks:"M4 19a10 10 0 1 1 16 0H4Z M5.5 13H7m10 0h1.5M7.4 8.4l1 1M12 6.5V8m0 6.5 4.8-6M13.5 14.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z",
@@ -23,30 +28,25 @@ const icons = {
 const svg = name => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${icons[name]}"/></svg>`
 // 两个本地入口共用同一壳层，路由切换保留本次演示的内存状态。
 document.body.innerHTML = `
-  <header class="bar">
-    <button data-action="fold" aria-label="切换侧栏">${svg("sidebar")}</button>
-    <a class="brand" href="#tasks"><img src="../centaurus.svg" alt=""><span>Centaurus</span><span class="shell-beta">设计稿 <span class="shell-version">v0.2.2</span></span></a>
-    <a class="btn find" href="../v0.2/pages/search.html">${svg("search")}<span>搜索工作区</span><kbd>Ctrl K</kbd></a>
-    <span class="demo">合成样例 · 刷新重置</span>
-    <button id="replay" aria-label="重播启航" title="重播启航">${svg("orbit")}<span>重播启航</span></button>
-    <a class="btn" href="#bots">我的 Bot</a><a class="btn" id="spec" href="pages/tasks.md">说明</a>
-    <button data-action="theme" aria-label="切换明暗">${svg("moon")}</button>
-  </header>
-  <nav class="rail" aria-label="主导航"></nav>
-  <main><div id="content"></div></main>
-  <div class="bot-rail" role="group" aria-label="助手工作状态">
+  ${previewFrame.header(svg)}
+  <nav class="rail" id="left-navigation" aria-label="主导航"></nav>
+  <div id="rail-grip" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="left-navigation"
+    aria-label="调整左侧栏宽度" aria-valuemin="192" title="拖动调宽，向左拖动隐藏，双击复位"></div>
+  <main tabindex="-1"><div id="content"></div></main>
+  <div class="bot-rail" role="group" aria-label="我的 Bot 与工作状态">
     <svg viewBox="0 0 24 24"><path d="M12 7V3H9M7 7h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3ZM2 12v3m20-3v3M9 12v2m6-2v2"/></svg>
     <svg viewBox="0 0 24 24"><path d="M3 13v-1a9 9 0 0 1 18 0v4a5 5 0 0 1-5 5h-4M5 11H3a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h2zm14 0h2a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-2zM9 11v3m6-3v3"/></svg>
     <svg viewBox="0 0 24 24"><path d="M3 13V5l5 3a14 14 0 0 1 8 0l5-3v8a7 7 0 0 1-7 7h-4a7 7 0 0 1-7-7ZM7 13l2-1 1 1m4 0 1-1 2 1M11 16h2"/></svg>
   </div>
   <dialog aria-labelledby="dialog-title"></dialog>
   <div id="flash" hidden role="status"></div>`
+previewFrame.mount()
 const tabs = {chat:"对话",role:"职责",memory:"记忆",tools:"技能与工具",routines:"例行任务",history:"工作记录"}
 const titles = {...tabs,tasks:"驾驶舱",bots:"我的 Bot",designer:"Bot Designer",mention:"项目对话",handoff:"验收后复用"}
 const bots = {
-  chief:["AI Chief","chief","gold","梳理优先级，提出分工建议","项目任务摘要","优先列出等待你决定的事项"],
+  chief:["AI Chief","chief","gold","梳理目标和优先级，建议由谁接手","本次需求与获准的任务摘要","优先列出等待你决定的事项"],
   design:["Bot Designer","design","violet","把长期工作整理成可核对的职责草案","职责描述","先列出明确禁止的操作"],
-  architect:["技术架构师","architect","","检查源码、文档与验收记录是否一致","源码、文档和验收记录快照","每项建议都要附上证据位置"],
+  architect:["技术架构师","architect","","评审首版方案，核对源码、文档和验收记录","获准的交接摘要、源码、文档和验收记录快照","每项建议都要附上证据位置"],
   curator:["知识管理员","curator","green","整理已确认的项目知识，标出冲突来源","已确认的知识笔记","同一条目保留不同版本的来源"]
 }
 const scope = "Centaurus"
@@ -72,24 +72,21 @@ const version = () => arch()?state.version:1
 const paused = (key=id) => key==="architect" && (state.memberPaused || state.bindingPaused)
 const workStatus = (key=id) => !allowed()?"未授权":!paused(key)?"已启用":state.memberPaused?"成员已暂停":"项目已暂停"
 function rail(){
-  const legacy = (key,name,icon) => `<a class="navitem" href="../v0.2/pages/${key}.html">${svg(icon)}${name}</a>`
+  const legacy = (key,name,icon) => `<a class="navitem" target="_blank" rel="noopener" href="../v0.2/pages/${key}.html">${svg(icon)}${name}</a>`
   $(".rail").innerHTML = `<a class="navitem" href="#mention"${current(page==="mention")}>${svg("home")}新对话</a>
     <a class="navitem" href="#tasks"${current(page==="tasks"||page==="handoff")}>${svg("tasks")}驾驶舱</a>
     ${legacy("library","资料库","library")}${legacy("extensions","扩展中心","plugins")}
-    <div class="group"><a href="#bots"${current(page==="bots")}>我的 Bot</a>
-      <a href="#designer" aria-label="新建 Bot" title="请 Bot Designer 起草">${svg("plus")}</a></div>
-    ${Object.entries(bots).map(([key,b])=>`<a class="navitem" href="${url("chat",key)}"${current((page in tabs&&id===key)||(page==="designer"&&key===(state.manual?"architect":"design")))}>${token(b)}${b[0]}</a>`).join("")}
-    <div class="group">项目</div>
+    <div class="group">项目<a href="../v0.2/pages/projects.html" title="新建项目 · 查看原型" aria-label="新建项目" target="_blank" rel="noopener">${svg("plus")}</a></div>
     <a class="navitem" href="#mention">${svg("folder")}${state.project}</a>
-    <div class="group">最近对话</div>
+    <div class="group">最近对话<a href="../v0.2/pages/conversation.html" title="对话管理 · 查看原型" aria-label="对话管理" target="_blank" rel="noopener">${svg("more")}</a></div>
     ${allowed()?`<a class="navitem" href="#chat">${svg("chat")}架构一致性检查</a>`:'<small class="empty-recent">暂无可见对话</small>'}
-    <div class="push"><a class="navitem grow" href="../v0.2/pages/personal-space.html"><span class="avatar">${svg("user")}</span><span>个人空间<small>仅在本机</small></span></a>
-      <a class="btn" href="../v0.2/pages/settings.html">设置</a></div>`
+    <div class="push"><a class="btn" href="../v0.2/pages/personal-space.html" target="_blank" rel="noopener" aria-label="个人空间" title="个人空间"><span class="avatar">${svg("user")}</span></a>
+      <a class="btn" id="open-settings" href="../v0.2/pages/settings.html" target="_blank" rel="noopener" aria-label="设置" title="设置 (Ctrl+,)">${svg("settings")}</a></div>`
 }
 function roster(){
-  return `<section class="narrow stack"><div class="split"><h1>我的 Bot</h1>
+  return `<section class="narrow stack"><div class="split">
+    <p>选择成员查看职责或直接对话，也可以在<a href="#mention">项目中 @Bot</a>。</p>
     <div class="row">${action("designer/manual","手工修订")}${designer(svg("plus")+" 新建 Bot")}</div></div>
-    <p>选择一位 AI 同事，查看职责或直接对话。也可以在<a href="#mention">项目中 @Bot</a>。</p>
     <div class="list">${Object.entries(bots).map(([key,b])=>`<a class="row" href="${url("chat",key)}">${token(b)}
     <div class="grow"><b>${b[0]}</b><small>${b[3]}</small></div>
     ${paused(key)||!allowed()?`<small class="wait">${workStatus(key)}</small>`:""}${svg("arrow")}</a>`).join("")}</div>
@@ -138,8 +135,8 @@ function previewReply(){
 }
 function chat(){
   if(id==="design")return previewReply()
+  if(id==="chief")return coCreation.chat()
   const messages={
-    chief:["这周应该先做什么？","建议先核对架构报告中的恢复流程，再安排文档对齐。需要你确认后才会分派。"],
     architect:["这周的架构检查，有哪些问题需要我处理？","有两项建议。先补恢复流程的测试，再统一文档里的任务状态。"],
     curator:["哪些知识条目需要核对？","有两份术语表对「等待核对」的解释不同。建议先核实来源，再决定保留哪一版。"]
   }[id]
@@ -149,9 +146,10 @@ function chat(){
 }
 function role(){
   return `<section class="stack"><h2>岗位说明</h2>${fields([
-    ["工作目标",bot[3]],["绑定项目",scope],["可读材料",bot[4]],["交付",arch()?"按 P0 / P1 / P2 列出证据和修复建议。":"提供建议，由你决定是否采用。"],
+    ["工作目标",bot[3]],["绑定项目",scope],["可读材料",bot[4]],["交付",arch()?"方案评审给出风险和验收样例。一致性检查按 P0 / P1 / P2 列出证据和修复建议。":"提供建议，由你决定是否采用。"],
     ["禁止事项",forbidden],["生效版本","v"+version()+(arch()&&state.version>1?" · 新增断线恢复核对":" · 已确认")]])}
-    <p class="sheet">每次任务都要核对当下的项目权限。职责变更只影响后续任务。</p>
+    <details class="sheet"><summary>通用指令 · 随职责版本生效</summary><p>${coCreation.instruction}</p></details>
+    <p>每次任务都要核对当下的项目权限。职责变更只影响后续任务。</p>
     ${arch()?`<div class="lines">
       <div><div class="grow"><b>Centaurus 绑定</b><small>${state.bindingPaused?"已暂停":"允许本项目"} · 仅影响此项目</small></div>
         ${btn("binding",state.bindingPaused?"恢复项目绑定":"暂停项目绑定")}</div>
@@ -169,8 +167,10 @@ function memory(){
 }
 function toolsPage(){
   return `<section class="stack"><h2>技能与工具</h2><p>技能描述工作方法。每次读取资料前仍要核对范围和版本。</p>
-    <div class="lines"><div><div class="grow"><b>${arch()?"架构一致性检查":bot[3]}</b><small>项目技能 · v1</small></div><span class="ok">已绑定</span></div>
-    <div><div class="grow"><b>快照阅读器</b><small>本机工具 · ${bot[4]}</small></div><span class="tag">仅只读</span></div>
+    ${coCreation.skills()}
+    <div class="lines">
+    ${id==="chief"?'<div><div class="grow"><b>仅协调与建议</b><small>不运行工具，不能代替你授权。</small></div></div>':
+      `<div><div class="grow"><b>快照阅读器</b><small>本机工具 · ${bot[4]}</small></div><span class="tag">仅只读</span></div>`}
     <div><div class="grow"><b>文件写入、Git 与外部发送</b><small>不在职责和项目授权范围内</small></div><span class="wait">禁止</span></div>
     ${arch()&&state.skill?'<div><div class="grow"><b>恢复检查清单</b><small>已保存到项目技能 · 来源 A-17</small></div><span class="wait">未绑定</span></div>':""}</div>
     ${arch()?action("handoff","从已验收的交付保存技能","text"):""}</section>`
@@ -193,18 +193,22 @@ function routines(){
     ${state.lastTask?`<a href="#tasks/${state.lastTask}">查看上次认领的任务 · ${state.lastTask}</a>`:""}</section>`
 }
 function history(){
-  return `<section class="stack"><h2>工作记录</h2>${arch()?`<div class="lines">
+  const review=taskCenter.review()
+  const involved=review && (arch() || id==="chief")
+  return `<section class="stack"><h2>工作记录</h2>
+    ${involved?`<div class="split"><div><a href="#tasks/C-01">${review.title}</a><small class="co-origin">${review.meta} · 产品共创 v1</small></div><span class="tag">${review.status}</span></div>`:""}
+    ${arch()?`<div class="lines">
     ${log.map(([title,v])=>`<div><div class="grow"><b>${title}</b><small>本页操作 · Centaurus · v${v}</small></div></div>`).join("")}
     <div><div class="grow"><a href="#tasks/report">架构一致性检查</a><small>任务 A-17 · 手动 · v1 · 报告第 1 版</small></div><span class="ok">已通过</span>${btn("evidence","追溯")}</div></div>
     <article class="stack sheet"><h3>复盘 A-17</h3><p>建议把恢复流程的幂等性列为首项检查。采纳前只保留为建议。</p>
     <div>${state.review?action("memory","查看记忆"):btn("reflect","提交记忆候选")}</div></article>`:
-    `<div class="first-flight">${svg("orbit")}<h3>第一段航程，从对话开始</h3>
+    involved?"":`<div class="first-flight">${svg("orbit")}<h3>第一段航程，从对话开始</h3>
       <p>暂无已完成的任务。交付后，你可以在这里查看成果和验收记录。</p>
       ${action("chat","开始对话")}</div>`}</section>`
 }
 function mention(){
   const preview=allowed()&&id==="design"
-  return `<section class="${preview?"project-preview":"narrow"} stack"><h1>项目对话</h1><div class="row">${project()}
+  return `<section class="${preview?"project-preview":"narrow"} stack"><div class="row">${project()}
     <label>@Bot<select id="who">${Object.entries(bots).map(([key,b])=>`<option value="${key}"${key===id?" selected":""}>@${b[0]}</option>`).join("")}</select></label></div>
     ${!allowed()?blocked():preview?previewReply():`<p>${bot[3]}。提及同事只选择接收方，核对后才能交办。</p>${composer()}`}</section>`
 }
@@ -227,7 +231,7 @@ function designPage(){
   const n = state.step
   const next = state.published + (n<4?1:0)
   return `<section class="narrow stack">
-    <div class="row">${token(state.manual?bots.architect:bots.design)}<h1>${state.manual?"手工修订":"Bot Designer"}</h1><small class="grow">技术架构师 · 示例</small>
+    <div class="row">${token(state.manual?bots.architect:bots.design)}<h2 class="grow">技术架构师 · 示例</h2>
       ${!state.manual&&n===0?action("chat","预览工作页 "+svg("arrow"),"outline","design"):""}</div>
     <div class="step">${steps.map((s,i)=>`<span class="${i<n?"done":""}"${i===n?' aria-current="step"':""}>${i+1}　${s}</span>`).join("")}</div>
     ${n===5?`<h2>已回读 · 技术架构师 v${state.version}</h2><p>生效前后两次核对通过。职责、项目和禁止事项与确认版本一致。例行计划尚未开启。</p>
@@ -243,7 +247,8 @@ function designPage(){
 }
 const views = {tasks:()=>allowed()?taskCenter.view():blocked(),bots:roster,chat,role,memory,tools:toolsPage,routines,history,designer:designPage,mention,handoff}
 // Read only the current sample. No activity is inferred from the avatar alone.
-function mountStatusRail(names){
+function mountStatusRail(keys){
+  const names=keys.map(key=>bots[key][0])
   const host=document.querySelector(".bot-rail")
   const labels={idle:"空闲",review:"等你确认",running:"运行中",paused:"已暂停",blocked:"受阻",unknown:"待核对",done:"已完成"}
   const order=["review","blocked","unknown","running","paused","done","idle"]
@@ -267,7 +272,15 @@ function mountStatusRail(names){
     status.prepend(buttons[index].querySelector("i").cloneNode())
     head.append(make("b","",names[index]),status)
     box.append(head)
-    if(pinnedHere)box.append(make("small","",context+" · 工作详情"))
+    if(pinnedHere){
+      box.append(make("small","",context+" · 工作详情"))
+      if(allowed()){
+        const chat=make("a","bot-chat","进入对话")
+        chat.href=url("chat",keys[index])
+        chat.onclick=()=>{close();$("main").focus({preventScroll:true})}
+        box.append(chat)
+      }
+    }
     if(!rows.length)box.append(make("div","bot-item","当前范围暂无进行中的任务"))
     for(const row of rows.slice(0,pinnedHere?rows.length:1)){
       box.append(make("div","bot-item",row.title),make("small","",row.note))
@@ -302,17 +315,25 @@ function mountStatusRail(names){
     button.onclick=()=>{pinned=pinned===i?-1:i;display(pinned)}
     return button
   })
-  for(const event of ["pointerdown","focusin"])document.addEventListener(event,e=>{if(!host.contains(e.target))close()},true)
+  host.insertAdjacentHTML("beforeend",previewFrame.directory(svg))
+  const list=host.querySelector(".bot-directory")
+  for(const event of ["pointerdown","focusin"])document.addEventListener(event,e=>{
+    if(!host.contains(e.target)||list.contains(e.target))close()
+  },true)
   document.addEventListener("keydown",e=>{
     if(e.key==="Escape"&&shown>=0){e.stopPropagation();buttons[pinned]?.focus();close()}
   },true)
   window.addEventListener("blur",close)
+  window.addEventListener("hashchange",close)
   matchMedia("(max-width:720px)").addEventListener("change",close)
   return (scope,rows)=>{
     if(context!==scope)close()
     context=scope
     work=names.map((_,i)=>rows.filter(r=>r.slot===i).sort((a,b)=>order.indexOf(a.state)-order.indexOf(b.state)))
     buttons.forEach((button,i)=>{
+      const active=allowed() && page in tabs && keys[i]===id
+      if(active)button.setAttribute("aria-current","page")
+      else button.removeAttribute("aria-current")
       const state=work[i][0]?.state||"idle"
       button.dataset.state=button.querySelector("i").dataset.state=state
       button.setAttribute("aria-label",names[i]+" · "+labels[state])
@@ -320,7 +341,7 @@ function mountStatusRail(names){
     display(shown)
   }
 }
-const updateBots=mountStatusRail([bots.architect[0],bots.chief[0],bots.curator[0]])
+const updateBots=mountStatusRail(["architect","chief","curator"])
 function paintBots(){
   if(!allowed())return updateBots("当前项目未授权",[0,1,2].map(slot=>({slot,state:"unknown",title:"当前项目未授权",note:"无法查看工作进度"})))
   const rows=taskCenter.botWork(scope)
@@ -340,7 +361,13 @@ function render(){
   bot = bots[id]
   const preview=page==="chat"&&id==="design"&&allowed()
   rail()
-  document.title = (page==="designer"&&state.manual?"手工修订":titles[page])+" · Centaurus V0.2.2 离线设计"
+  const title=page==="designer"&&state.manual?"手工修订":page in tabs?"Bot 详情":titles[page]
+  document.title = (page in tabs ? bot[0]+" · "+titles[page] : title)+" · Centaurus V0.2.2 离线设计"
+  $(".shell-page-title").textContent=title
+  document.querySelectorAll(".bot-directory").forEach(link=>{
+    if(page==="bots")link.setAttribute("aria-current","page")
+    else link.removeAttribute("aria-current")
+  })
   $("#spec").href = "pages/"+page+".md"
   $("#content").innerHTML = page in tabs?`<div class="row hero">${token(bot)}<div class="grow">
     <div class="row"><h1>${bot[0]}</h1><span class="${paused()||!allowed()?"wait":"live"}">${workStatus()}${allowed()?" · v"+version():""}</span></div><small>${bot[3]}</small></div>
@@ -348,6 +375,7 @@ function render(){
     <nav class="tabs" aria-label="Bot 详情">${Object.entries(tabs).map(([key,name])=>`<a href="${url(key)}"${current(page===key)}>${name}</a>`).join("")}</nav>
     ${preview?chat():`<div class="layout">${allowed()?views[page]():blocked()}${context()}</div>`}`:views[page]()
   if($("#work-preview"))workPreview.mount($("#work-preview"),$(".design-chat .composer textarea"),page==="mention"?"report":"rail")
+  coCreation.mount()
   $("main").scrollTop = 0
   if(page==="tasks" && allowed()) taskCenter.mount(key)
   paintBots()
@@ -390,7 +418,8 @@ function canClaim(){
   return allowed() && !paused() && routineStatus()==="已开启"
 }
 const actions = {
-  fold(){document.body.classList.toggle(innerWidth<=820?"expanded":"collapsed")},
+  coPreview:coCreation.preview,
+  coConfirm:coCreation.confirm,
   theme(){const r=document.documentElement.dataset;r.theme=r.theme==="dark"?"light":"dark"},
   return(){state.project=scope;render()},
   check(){
@@ -467,11 +496,10 @@ const actions = {
 }
 document.addEventListener("click",event=>{
   const el=event.target.closest("button,a")
-  if(!el)return
+  if(!el || (dialog.contains(el) && !dialog.open))return
   if(dialog.open)dialog.close()
   const key=el.dataset.action
-  if(el.matches("a"))document.body.classList.remove("expanded")
-  if(key && (allowed()||["fold","theme","return"].includes(key)))actions[key]?.(el)
+  if(key && (allowed()||["theme","return"].includes(key)))actions[key]?.(el)
 })
 document.addEventListener("change",event=>{
   if(event.target.id==="project"){
@@ -483,6 +511,7 @@ document.addEventListener("change",event=>{
     $("#flash").hidden=true
     $("#flash").textContent=""
     taskCenter.reset()
+    coCreation.resetDraft()
     render()
   }
   if(event.target.id==="who")location.hash=url("mention",event.target.value)

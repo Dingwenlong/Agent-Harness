@@ -2,7 +2,6 @@
 .tc{width:100%;max-width:946px;margin:15px auto 32px}
 .tc-title,.tc-filter,.tc-tabs,.tc-title label,.tc-back{display:flex;align-items:center}
 .tc-title{gap:12px;flex-wrap:wrap}
-.tc-title h1{margin-right:4px}
 .tc-title select,.tc-title label{color:var(--secondary);font-size:13px;border:1px solid var(--edge);border-radius:8px;height:34px;background:var(--paper)}
 .tc-title select{padding:0 8px}
 .tc-title #tc-scope{border-color:transparent;background:var(--sheet)}

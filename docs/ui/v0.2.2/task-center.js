@@ -74,7 +74,7 @@ const taskCenter = (() => {
     $("#tc-count").textContent = "共 "+visible.length+" 条"
   }
   function list(root){
-    root.innerHTML = `<div class="tc-title"><h1>驾驶舱</h1>
+    root.innerHTML = `<div class="tc-title">
       <select id="tc-scope" aria-label="任务范围">${options(scopes,filter.scope)}</select>
       <label>${svg("search")}<input type="search" aria-label="按任务标题搜索" placeholder="搜索任务标题" maxlength="48"></label>
       <select id="tc-mode" aria-label="任务类型">${options(modes,filter.mode)}</select></div>
@@ -110,15 +110,19 @@ const taskCenter = (() => {
     root.innerHTML = `<article class="tc-detail">
       <a class="tc-back" href="#tasks">${svg("arrow")}驾驶舱</a>
       <div class="row"><h1>${r.title}</h1>${badge(r)}</div>
-      <p class="tc-meta">${r.project} · ${r.meta} · 创建于${r.time}</p>
+      <p class="tc-meta">${r.project} · ${r.meta} · ${r.packet?r.time:"创建于"+r.time}</p>
       <h2>${r.heading}</h2><p>${r.body}</p>
-      ${r.second?`<h2>下一轮验证清单 · v1</h2><p>${r.second}</p>`:""}
+      ${r.packet?`<h2>风险</h2><p>${r.risk}</p>`:""}
+      ${r.second?`<h2>${r.packet?"验收样例 · 尚未实测":"下一轮验证清单 · v1"}</h2><p>${r.second}</p>`:""}
+      ${r.packet?`<details><summary>交接原文 · 愿景 r${r.packet.revision}</summary>
+        <p id="co-copy"></p><p>待确认 · ${r.question}</p><a href="#chat/chief">回到 AI Chief 对话</a></details>`:""}
       ${r.evidence?`<details><summary>核对依据</summary><p>${r.evidence}</p></details>`:""}
       <details ${expanded?"open":""}><summary>执行过程</summary><ol>${r.steps.map(step=>"<li>"+step+"</li>").join("")}</ol></details>
       ${r.id==="report"?'<a class="btn primary" href="#handoff">查看报告与复用选项</a>':""}
       ${r.group==="review"?'<div class="row"><button class="outline" data-decision="rejected">不满意</button><button class="primary" data-decision="accepted">满意，收下结果</button></div><small>仅演示验收，刷新后重置。</small>':""}
       ${r.group==="attention"?'<small>仅演示核对范围。实际授权须回到原任务的计划页单独确认。</small>':""}
       </article>`
+    if(r.packet)root.querySelector("#co-copy").textContent=r.packet.vision
     root.onclick = e=>{
       const choice = e.target.closest("[data-decision]")
       if(!choice||r.group!=="review")return
@@ -158,5 +162,9 @@ const taskCenter = (() => {
       .map(r=>({slot:r.slot,state:r.group==="ended"?"done":r.group==="active"?"running":"review",
         title:r.title,note:r.status+" · "+(r.group==="ended"?r.heading:r.hint),view:()=>{location.hash="tasks/"+r.id}}))
   }
-  return {view,mount,reset,claim,botWork}
+  const review = () => rows.find(r=>r.id==="C-01")
+  function addReview(row){
+    if(!review())rows.unshift({...row,id:"C-01"})
+  }
+  return {view,mount,reset,claim,botWork,review,addReview}
 })()

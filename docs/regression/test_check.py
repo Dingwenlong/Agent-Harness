@@ -49,9 +49,9 @@ class MatrixTests(unittest.TestCase):
         rows, errors = check.audit()
         self.assertEqual(errors, [])
         self.assertEqual(len(check.SHEETS), 8)
-        self.assertEqual(len(rows), 516)
+        self.assertEqual(len(rows), 519)
         self.assertEqual(len({(r[0], r[1]) for r in rows}), len(rows))
-        for v, size in [("V0.2.1", 27), ("V0.2.2", 76), ("V0.2.3", 23)]:
+        for v, size in [("V0.2.1", 27), ("V0.2.2", 79), ("V0.2.3", 23)]:
             self.assertEqual(sum(r[0] == v for r in rows), size)
         page = check.render(rows)
         parsed = ExportRows()
@@ -104,6 +104,16 @@ class MatrixTests(unittest.TestCase):
             self.assert_rejected({p: re.sub(r"(?m)^\| CTX-.*$", "", check.read(p))
                                   for p in (matrix, original)}, "原表 缺失 " + keys[0])
 
+    def test_co_creation_coverage_and_conditions(self):
+        original = check.DOCS / "v0.2.2/acceptance.md"
+        matrix = check.HERE / "v0.2.2.md"
+        changes = {p: re.sub(r"(?m)^\| BOT-(49|50|51) .*$", "", check.read(p))
+                   for p in (original, matrix)}
+        self.assert_rejected(changes, "原表 缺失 BOT-49、BOT-50、BOT-51")
+        for key in ("BOT-49", "BOT-50", "BOT-51"):
+            changed = re.sub(rf"(?m)^(\| {key} \| [^|]+\| )", r"\1变更", check.read(original))
+            self.assert_rejected({original: changed}, key + " 与原表场景或通过条件不一致")
+
     def test_duplicate_source(self):
         source = check.read(self.original)
         row = next(s for s in source.splitlines() if s.startswith("| R5-03 |"))
@@ -122,7 +132,7 @@ class MatrixTests(unittest.TestCase):
         matrix = check.read(self.matrix).replace("| 设计 |", "| 未知 |", 1)
         self.assert_rejected({self.matrix: matrix}, "未知状态")
         index = check.HERE / "README.md"
-        self.assert_rejected({index: check.read(index).replace("| 516 |", "| 506 |")},
+        self.assert_rejected({index: check.read(index).replace("| 519 |", "| 516 |")},
                              "合计应为")
 
     def test_missing_page_and_section(self):

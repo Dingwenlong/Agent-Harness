@@ -1,0 +1,59 @@
+/* 桌面主窗口的离线版本。静态页在普通浏览器里不模拟系统窗口按钮。 */
+:root{--bar-height:40px;--surface:color-mix(in srgb,var(--paper) 76%,#fff9ed);--edge:#dee2e9;--tint:#e6eeff}
+:root[data-theme=dark]{--surface:var(--paper)}
+body{grid-template-rows:var(--bar-height) minmax(0,1fr);background:var(--sheet)}
+body[data-sidebar=open]{grid-template-columns:var(--rail) minmax(0,1fr)}
+body:not([data-sidebar=open]){grid-template-columns:minmax(0,1fr)}
+body>main{margin-right:var(--bot-rail-width);border-radius:8px;outline:none;
+  background:color-mix(in srgb,var(--surface) 94%,transparent);
+  box-shadow:inset 0 0 0 1px #ffffff70,0 0 0 1px #2a303f17,0 3px 10px #1c25390f}
+:root[data-theme=dark] body>main{box-shadow:inset 0 0 0 1px #ffffff17,0 0 0 1px #0003,0 3px 10px #0002}
+.shell-bar,.shell-location,.shell-tools{display:flex;align-items:center;gap:3px}
+.shell-bar{grid-column:1/-1;color:var(--secondary);height:var(--bar-height);user-select:none;gap:0}
+.shell-location{padding:0 12px 0 16px;min-width:max-content;flex:none}
+[data-sidebar=open] .shell-location{width:var(--rail)}
+.shell-tools{margin:0 10px 0 auto;flex:none}
+.shell-location>:is(button,a),.shell-tools>a,#options summary,.bot-directory{
+  display:grid;place-items:center;width:32px;height:32px;border-radius:7px;padding:0;color:inherit;flex:none}
+.shell-bar :is(button,a,summary):hover,.bot-directory:hover{background:var(--hover);text-decoration:none}
+.shell-bar svg,.rail svg{stroke-width:1.6}
+.shell-location .shell-logo{width:24px;height:24px;margin-right:5px}
+.shell-logo img,.shell-logo svg{display:block;width:100%;height:100%;stroke:none}
+:root:not([data-theme=dark]) .shell-logo img,:root[data-theme=dark] .shell-logo svg{display:none}
+.shell-beta{margin-left:5px;white-space:nowrap}
+.shell-page-title{font-size:14px;line-height:22px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink);margin-right:8px}
+#fold[aria-expanded=false] svg{transform:scaleX(-1)}
+#options{position:relative}
+#options summary{margin:0;list-style:none}
+#options svg,.rail .group svg{stroke-width:2.6}
+#options .preview-options svg,.rail .group a[aria-label="新建项目"] svg{stroke-width:1.6}
+.preview-options{position:absolute;right:0;top:36px;z-index:14;min-width:172px;background:var(--paper);box-shadow:0 6px 28px #10183020;
+  border-radius:10px;padding:6px;border:1px solid var(--line);font-size:13px}
+.preview-options :is(button,a),.preview-options small{display:flex;align-items:center;justify-content:flex-start;gap:10px;
+  color:inherit;border-radius:6px;padding:7px 10px;width:100%}
+.preview-options small{color:var(--muted);font-size:12px}
+.shell-tools .bot-directory{display:none}
+.shell-tools .bot-directory[aria-current]{color:var(--primary);background:var(--tint)}
+body .rail{gap:4px;background:none;border:0;width:var(--rail);position:static;box-shadow:none;display:flex}
+.rail .navitem{height:38px;gap:10px;white-space:nowrap}
+.rail .group{padding:0 6px 0 12px;margin-top:4px;height:40px;flex:none}
+.rail .group a{height:28px;width:28px;display:grid;place-items:center}
+.rail .group+.navitem svg{width:15px;height:15px}
+.rail .push{justify-content:space-between;padding:9px 0;flex:none}
+.rail .push .btn{display:grid;place-items:center;width:40px;height:40px;padding:0}
+body[data-sidebar=closed] .rail{display:none}
+body[data-sidebar=peek] .rail{position:fixed;inset:var(--bar-height) auto 0 0;height:auto;z-index:9;
+  background:color-mix(in srgb,var(--sheet) 92%,transparent);backdrop-filter:blur(24px);border-radius:0 8px 8px 0;box-shadow:var(--shadow)}
+#rail-grip{position:absolute;top:var(--bar-height);bottom:0;left:var(--rail);transform:translateX(-50%);width:14px;
+  cursor:col-resize;touch-action:none;outline:none;z-index:4;display:grid;place-items:center}
+#rail-grip[hidden]{display:none}
+#rail-grip::before{content:"";width:4px;height:32px;border-radius:8px;background:color-mix(in srgb,var(--ink) 25%,var(--sheet))}
+#rail-grip:is(:hover,:focus-visible,:active)::before{background:var(--primary);height:46px}
+#rail-grip:active::after{content:attr(aria-valuetext);position:absolute;left:20px;white-space:nowrap;color:var(--paper);
+  background:var(--ink);padding:5px 9px;border-radius:7px;font-size:13px}
+[data-hide-rail] .rail{opacity:.48}
+[data-hide-rail] #rail-grip:active::after{content:"松开隐藏侧栏"}
+@media(max-width:720px){.shell-tools .bot-directory{display:grid}}
+@media(max-width:440px){.shell-location{padding:0 8px}.shell-tools{margin-right:5px;gap:0}.shell-page-title{margin-right:2px}.shell-beta{font-size:0;gap:0;margin-left:0}.shell-version{font-size:11px}}
+@media(max-width:360px){.shell-bar :is(.shell-tools>a,#options summary,#fold,#find){width:27px}.shell-location{gap:1px;padding:0 5px}.shell-logo{margin:0}}
+@media(prefers-reduced-transparency:reduce),(forced-colors:active){body[data-sidebar=peek] .rail{background:var(--sheet);backdrop-filter:none}body>main{background:var(--surface)}}

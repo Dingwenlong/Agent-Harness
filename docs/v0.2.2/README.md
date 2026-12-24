@@ -8,9 +8,13 @@
 
 **会话历史增补。** B1 保留[普通对话的历史入口](../v0.2.1/runtime-contract.md#对话历史)。B3 增加[长会话检索与更正](designer-learning.md#长会话与历史更正)，B6 验证 Bot 交接、独立复核与例行隔离。范围见 [CTX-07–08](acceptance.md#会话历史)。
 
+**从一句想法到一次评审。** 打开 [AI Chief 离线对话](../ui/v0.2.2/index.html#chat/chief)，改写愿景草案，选择只读评审的重点，再预览技术架构师能看到的内容。确认后在驾驶舱验收这次建议。B2 确立通用指令，B3 区分专属和共享方法，B5 起草愿景，B6 在同一任务中交接。见[共创与交接契约](designer-learning.md#共创与交接)、[产品共创技能原文](skills/product-co-creation/SKILL.md)与 [BOT-49–51](acceptance.md#共创与交接)。样例尚未接入桌面派发。
+
 [架构与决策](architecture-v0.2.2.md) · [例行任务](routine-contract.md) · [创建与学习](designer-learning.md) · [逐项验收](acceptance.md) · [分页设计](../ui/v0.2.2/README.md) · [打开离线原型](../ui/v0.2.2/index.html)
 
 **[AD37 驾驶舱](architecture-v0.2.2.md#ad37-驾驶舱与原任务详情)**　「任务记录」与「Agent 控制台」合并为一个左栏入口。找任务、看进度和查结果共用一份列表，审批与验收回到原对象。[契约](task-center-contract.md) · [页面设计](../ui/v0.2.2/pages/tasks.md) · [交互稿](../ui/v0.2.2/task-center.html) · [专项验收](acceptance.md#驾驶舱专项验收)
+
+**[我的 Bot](../ui/v0.2.2/pages/bots.md)**　从右栏头像查看工作或进入成员对话。头像下方的成员图标打开[完整名单](../ui/v0.2.2/index.html#bots)，可在这里新建或修订成员。窄屏从右上角进入。左栏只保留工作导航、项目、最近对话与个人入口。
 
 **B5 会话内交互预览**　直接在助手回复中切换场景、调整参数、对比原稿。确认修改方向后，把差异和意见带入当前对话草稿。首批展示[右侧 Bot 状态](../ui/v0.2.2/index.html#chat/design)和[架构报告布局](../ui/v0.2.2/index.html#mention/design)。这是 AD36 的工作页草案增强，沿用 BOT-38。当前有离线原型，桌面待实施。[设计约束](designer-learning.md#会话内交互预览) · [页面与键盘操作](../ui/v0.2.2/pages/chat.md#会话内交互预览)
 
