@@ -11,7 +11,7 @@ const CONFLICT: &str = "idempotency_conflict";
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct PendingOperation {
+pub(in crate::runtime) struct PendingOperation {
     client_id: String,
     scope_id: String,
     pub op_key: String,
@@ -22,7 +22,8 @@ pub(super) struct PendingOperation {
     created_at: i64,
 }
 
-pub(super) struct Journal<'a> {
+pub(in crate::runtime) struct Journal<'a> {
+    application: bool,
     client: &'a str,
     scope: &'a str,
     registration: &'a str,
@@ -32,10 +33,34 @@ pub(super) struct Journal<'a> {
 impl<'a> Journal<'a> {
     pub fn new(config: &'a Config, session: &'a Value, project: &'a Value) -> Result<Self> {
         Ok(Self {
+            application: false,
             client: id(session, "client_id", 64)?,
             scope: id(project, "scope_id", 64)?,
             registration: id(session, "registration_id", 32)?,
             space: id(project, "space", 32)?,
+            config,
+        })
+    }
+    pub(in crate::runtime) fn application(
+        config: &'a Config,
+        client: &'a str,
+        scope: &'a str,
+        registration: &'a str,
+        config_ref: &'a str,
+    ) -> Result<Self> {
+        if client != crate::runtime::application::ROLE
+            || !hex(scope, 64)
+            || !hex(registration, 32)
+            || !hex(config_ref, 64)
+        {
+            return Err(INVALID);
+        }
+        Ok(Self {
+            application: true,
+            client,
+            scope,
+            registration,
+            space: config_ref,
             config,
         })
     }
@@ -45,8 +70,9 @@ impl<'a> Journal<'a> {
             || op.registration_ref != self.registration
             || op.scope_ref != self.space
             || !matches!(
-                op.action.as_str(),
-                "task.submit" | "task.takeover" | "dispatch.release"
+                (self.application, op.action.as_str()),
+                (true, "settings.locale.set")
+                    | (false, "task.submit" | "task.takeover" | "dispatch.release")
             )
             || !hex(&op.request_digest, 64)
             || !hex(&op.op_key, 32)
@@ -60,7 +86,11 @@ impl<'a> Journal<'a> {
     // root. No guard or SQLite handle survives a call to save, read_all or clear.
     fn locked<T>(&self, f: impl FnOnce(&Path, root::RootKey) -> Result<T>) -> Result<T> {
         let app = root::key(&root::directory(&self.config.path)?)?;
-        let p = self.config.path.join(DIR);
+        let p = self.config.path.join(if self.application {
+            "pending-application-v1"
+        } else {
+            DIR
+        });
         let _parent = root::private(&p)?;
         let p = p.join(agent_proto::digest(&(
             "r1-pending-scope-v1",

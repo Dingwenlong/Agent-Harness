@@ -7,6 +7,9 @@ use serde::{Deserialize, Deserializer};
 #[serde(rename_all = "snake_case")]
 pub(super) enum Action {
     Open,
+    Find,
+    Previous,
+    OnlyThis,
     Submit,
     Recover,
     Get,
@@ -48,6 +51,8 @@ pub(in crate::runtime) fn parse(line: &str) -> Result<Command> {
     }
     let c: Command = serde_json::from_str(line).map_err(|_| INVALID)?;
     let submit = matches!(c.action, Action::Submit);
+    let find = matches!(c.action, Action::Find);
+    let previous = matches!(c.action, Action::Previous);
     let artifact = matches!(c.action, Action::Artifact);
     let need_task = matches!(
         c.action,
@@ -59,10 +64,15 @@ pub(in crate::runtime) fn parse(line: &str) -> Result<Command> {
         .any(|s| !hex(s, 32))
         || c.task_id.is_some() != need_task
         || matches!(c.action, Action::Release) && c.space.is_none()
-        || c.session_id.is_some() && !submit
-        || c.page
-            .is_some_and(|n| !matches!(c.action, Action::Open) || !(1..=MAX_PAGES).contains(&n))
-        || c.text.is_some() != submit
+        || !submit && c.session_id.is_some() != previous
+        || c.page.is_some_and(|n| {
+            !matches!(c.action, Action::Open | Action::Find) || !(1..=MAX_PAGES).contains(&n)
+        })
+        || !find && c.text.is_some() != submit
+        || find
+            && c.text
+                .as_ref()
+                .is_some_and(|s| s.len() > 256 || s.chars().any(char::is_control))
         || c.text.as_ref().is_some_and(|s| {
             s.trim().is_empty()
                 || s.chars().count() > 500

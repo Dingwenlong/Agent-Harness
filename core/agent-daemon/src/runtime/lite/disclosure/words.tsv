@@ -1,0 +1,80 @@
+title	Centaurus · 本机确认	Centaurus · Local confirmation	Centaurus · 本機確認
+cancel	取消	Cancel	取消
+accept	确认并继续	Confirm	確認並繼續
+caller	调用方	Caller	呼叫端
+beneficiary	受益方	Beneficiary	受益方
+project	项目与范围	Project and scope	專案與範圍
+action	操作	Action	操作
+authorization_delta	授权变化	Authorization change	授權變更
+destination	写入位置	Destination	寫入位置
+outbound	外发内容	Data sent externally	對外傳送內容
+billing	计费路径	Billing	計費方式
+cost_limit	费用上限	Cost limit	費用上限
+call_limit	模型调用上限	Model call limit	模型呼叫上限
+consequence	写入与后果	Changes and consequences	寫入與影響
+background	后台权限	Background permission	背景權限
+read_scope	读取范围	Read access	讀取範圍
+capabilities	可请求操作	Available requests	可要求的操作
+public_key	公钥标识	Public key fingerprint	公開金鑰識別碼
+valid_until	登记有效期至	Registration valid until	登記有效期限
+confirmation_until	本次确认截止	Confirm before	本次確認期限
+input	完整目标	Full request	完整目標
+source	来源会话	Source conversation	來源對話
+context	必要条件与上下文	Requirements and context	必要條件與上下文
+acceptance	验收条件	Acceptance criteria	驗收條件
+execution	运行范围	Execution scope	執行範圍
+steps	步骤与剩余预算	Steps and remaining budget	步驟與剩餘預算
+none	无	None	無
+free	不计费	No charge	不計費
+calls	0 次	0 calls	0 次
+restore	恢复原登记。上次异常退出，撤销可能未保存。如不确定，请取消并撤销。	Restore the original registration. A revocation may have been lost during the unexpected exit. If unsure, cancel and revoke access.	還原原登記。上次異常結束，撤銷可能未儲存。若有疑慮，請取消並撤銷。
+restore.delta	仅恢复原登记 {}（授权代次 {}），保留原范围和期限。	Restore only registration {} (authorization revision {}). Keep the same scope and expiry.	僅還原原登記 {}（授權版本 {}），保留原範圍與期限。
+replace.delta	撤销旧登记 {}（授权代次 {}），另发新号。旧号不可恢复。	Revoke registration {} (authorization revision {}) and issue a new ID. The old ID cannot be restored.	撤銷舊登記 {}（授權版本 {}），另發新號。舊號無法還原。
+new.delta	创建新登记。	Create a new registration.	建立新登記。
+pair	配对，核对本机服务状态。	Pair and check local service status.	配對並核對本機服務狀態。
+client	Centaurus 本机客户端 · PID {}	Centaurus local client · PID {}	Centaurus 本機用戶端 · PID {}
+user.client	当前 Windows 用户的本机客户端	Local client of the current Windows user	目前 Windows 使用者的本機用戶端
+projects	本人在此资料实例中获权的本机清单项目	Authorized local checklist projects in this workspace	本人在此資料實例中獲授權的本機清單專案
+no.projects	无项目访问权限	No project access	無專案存取權
+instance	本机资料实例 {}	Local workspace {}	本機資料實例 {}
+pair.effect	保存本机登记，不执行任务，不恢复执行资格。	Save the registration locally. No tasks run and no execution rights are restored.	儲存本機登記，不執行任務，不恢復執行權限。
+scope.status	仅本登记状态	Only this registration's status	僅此登記狀態
+scope.tasks	本登记状态、项目会话标识、本机清单状态、证据和结果	This registration, project conversation IDs, checklist status, evidence and results	此登記狀態、專案對話識別碼、本機清單狀態、證據與結果
+scope.history	本登记状态、项目会话标识、本机清单、证据和结果，以及有权查看的本项目历史消息。仅在本机找回，不外发。	This registration, conversation IDs, local checklists, evidence, results and authorized messages in this project. History stays on this device.	此登記狀態、專案對話識別碼、本機清單、證據與結果，以及有權查看的本專案歷史訊息。僅於本機找回，不對外傳送。
+actions.status	查看本登记状态、撤销本登记	Check or revoke this registration	查看登記狀態、撤銷此登記
+actions.tasks	查看与撤销本登记。可请求本机建单、受限解除暂停和接管，须逐次确认。不能代为验收。	Check or revoke this registration. Creating a checklist, releasing a hold or taking over a run requires separate confirmation. Cannot accept results.	查看及撤銷此登記。可要求在本機建立清單、解除暫停與接管，須逐次確認。無法代為驗收。
+actions.history	本机查找与定位原文，查看与撤销本登记。建单、受限解除暂停和接管须逐次确认。不能代为验收。	Find and locate local messages. Check or revoke this registration. Creating a checklist, releasing a hold or taking over a run requires separate confirmation. Cannot accept results.	本機搜尋與定位原文，查看及撤銷此登記。建立清單、解除暫停與接管須逐次確認。無法代為驗收。
+app.scope	本人的应用语言设置，适用于此 Windows 用户的所有资料实例。	Application language across all workspaces for this Windows user.	此 Windows 使用者在所有資料實例中的應用程式語言設定。
+app.destination	本机应用配置 {}	Local application settings {}	本機應用程式設定 {}
+app.pair	配对并管理本机应用语言。	Pair to manage the application language on this device.	配對並管理本機應用程式語言。
+app.effect	保存本机应用登记和语言选择。无项目、任务或模型权限。	Save the app registration and language choice locally. No access to projects, tasks or models.	儲存本機應用程式登記與語言選擇。無專案、任務或模型權限。
+app.read	软件语言、修订和本登记的语言保存回执。	Language, revision and this registration's language receipts.	軟體語言、版本及此登記的語言儲存回執。
+app.actions	读取和保存语言、订阅修订通知、查询本登记的原操作及撤销本登记。	Read and save the language, subscribe to revisions, check previous changes and revoke this registration.	讀取與儲存語言、訂閱版本通知、查詢此登記的原操作及撤銷此登記。
+desktop.client	Centaurus 桌面主进程 · PID {}	Centaurus desktop process · PID {}	Centaurus 桌面主程序 · PID {}
+desktop.user	当前 Windows 用户的桌面应用	Desktop app of the current Windows user	目前 Windows 使用者的桌面應用程式
+desktop.action	本次连接配对，允许只读查看和明确请求切回桌面。	Pair this connection for read access and explicit handoff to the desktop.	配對此連線，允許唯讀查看及明確要求切回桌面。
+desktop.delta	只对本次连接生效，断开立即失效。保留原生客户端登记。	Only valid for this connection. The native client's registration is unchanged.	僅於此連線有效，中斷立即失效。保留原生用戶端登記。
+desktop.effect	仅在内存保存本次许可。无其他连接和未结操作时，可停止独立服务并切回桌面。	Keep this grant in memory. The standalone service can stop and hand off to the desktop once there are no other connections or unsettled operations.	此許可僅存於記憶體。沒有其他連線或未結操作時，可停止獨立服務並切回桌面。
+desktop.read	项目名、会话标识、获权的本机历史、清单、状态、证据和结果。	Project names, conversation IDs, authorized local history, checklists, status, evidence and results.	專案名稱、對話識別碼、獲授權的本機歷史、清單、狀態、證據與結果。
+desktop.actions	只读查看和本机找回。选择「回到桌面验收」或「切换到桌面工作台」才切换宿主。不能建单、执行、接管或代为验收。	View and search locally. Only an explicit return to desktop review or the workspace switches hosts. Cannot create, execute, take over or accept tasks.	唯讀查看與本機找回。選擇「回到桌面驗收」或「切換到桌面工作台」才切換主機。無法建立、執行、接管或代為驗收。
+local.client	Centaurus 本机客户端 · PID {} · 登记 {}	Centaurus local client · PID {} · registration {}	Centaurus 本機用戶端 · PID {} · 登記 {}
+user	当前 Windows 用户	Current Windows user	目前 Windows 使用者
+local.submit	新建本机清单	Create a local checklist	建立本機清單
+local.takeover	接管原运行	Take over the original run	接管原執行
+local.release	解除原运行的派发暂停	Release the dispatch hold on the original run	解除原執行的派送暫停
+new.session	新建会话 {}	New conversation {}	新增對話 {}
+current.session	本次继续会话 {}	Continue conversation {}	繼續對話 {}
+requirements	项目必含文字 {}。本机偏好 {}，技能 {}。无外部资料。	Required project text {}. Local preferences {}, skill {}. No external materials.	專案必含文字 {}。本機偏好 {}，技能 {}。無外部資料。
+context.digest	上下文摘要 {}	Context digest {}	上下文摘要 {}
+revisions	任务修订 {}，开关修订 {}，控制代次 {}，上下文摘要 {}	Task revision {}, gate revision {}, control revision {}, context digest {}	任務版本 {}，開關版本 {}，控制版本 {}，上下文摘要 {}
+local.foreground	仅本机，前台执行本次清单，断线不续权	Run this checklist locally in the foreground. Access ends on disconnect.	僅於本機前景執行本次清單，中斷後不續權。
+local.steps	整理清单 1 步。模型预算 0。	One checklist step. Model budget 0.	整理清單 1 步。模型預算 0。
+run.ref	仅本机，原任务 {} 的原运行 {}。	On this device only. Original task {}, run {}.	僅於本機，原任務 {} 的原執行 {}。
+run.release	解除后仍须单独接管。	Takeover requires separate confirmation after release.	解除後仍須另行接管。
+run.takeover	仅接管本次运行，断线不续权。	Take over only this run. Access ends on disconnect.	僅接管本次執行，斷線不續權。
+run.steps	已完成部分不重做。仅执行尚未认领的整理清单步骤，当前状态 {}。模型预算剩余 0。	Completed steps will not run again. Only unclaimed checklist steps are eligible. Current state {}. Remaining model budget 0.	已完成部分不重做。僅執行尚未認領的清單步驟，目前狀態 {}。模型預算剩餘 0。
+local.write	写入本项目	Write to this project	寫入本專案
+local.outbound	无外发	Nothing sent externally	不對外傳送
+local.resume	只解除开关，不启动、不续权、不追加费用。	Remove only the hold. Does not start execution, renew access or incur costs.	僅解除暫停，不啟動、不續權、不追加費用。
+local.save	保存本机任务和结果，不自动验收。	Save tasks and results locally. No automatic acceptance.	儲存本機任務和結果，不自動驗收。
+local.background	无，不允许离线继续。	None. Offline continuation is not allowed.	無，不允許離線繼續。

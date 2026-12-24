@@ -1,3 +1,4 @@
+import {text as tr,uiLocale,uiStatus} from "../../../shared/uiLocale"
 import React,{useEffect,useLayoutEffect,useRef,useState} from "react"
 import {useOverlayTitle} from "../../shell/shell"
 import {labels} from "../../shell/centaurus"
@@ -11,7 +12,7 @@ import {consoleWork} from "../bots/botStatus"
 import "./agentConsole.css"
 
 const api=window.harness.projects.console
-const groups={all:"全部",active:"进行中",attention:"需关注",acceptance:"待验收",ended:"已结束"}
+const groups={all:"common.all",active:"console.active",attention:"console.attention",acceptance:"task.acceptance",ended:"task.ended"}
 const messages:Record<ConsoleRow["stage"],string>={
   receipt:"模型请求已发出，等待原请求的回执。",running:"已记录执行开始，刷新可核对后续步骤。",queued:"任务已入队，尚未开始执行。",
   approval:"原授权已过期或需要重新确认。请在原任务核对授权范围。",editing:"目标正在编辑，下一步暂缓执行。",
@@ -25,8 +26,8 @@ const errors:Record<ConsoleError,string>={
   timeout:"读取超时，暂时无法确认进度。任务仍按原授权处理。",unavailable:"无法读取项目进度，请刷新或重新打开应用。",
 }
 const initial:ConsoleFilter={group:"all",mode:"all",query:""}
-const clock=new Intl.DateTimeFormat("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false})
-const stamp=(value:number)=>clock.format(value)
+const clock=()=>new Intl.DateTimeFormat(uiLocale(),{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false})
+const stamp=(value:number)=>clock().format(value)
 const label=(row:ConsoleRow)=>row.withdrawn?"验收已撤回":row.stage==="ended"?outcomes[row.outcome]:stages[row.stage]
 const status=(row:ConsoleRow)=>row.failure??(row.invalidated?messages.invalidated:row.withdrawn?"已撤回验收，成果不可复用。":messages[row.stage])
 function Step({step}:{step:ConsoleStep}){
@@ -48,14 +49,14 @@ function Inspection({row,detail,back,open,loading,recheck,confirming}:{
   const usage=detail?.usage
   const close=useRef<HTMLButtonElement>(null)
   useEffect(()=>{close.current?.focus({preventScroll:true})},[])
-  return <aside className="ac-detail" aria-label="执行详情" onKeyDown={e=>{if(e.key==="Escape")back()}}>
-    <div className="ac-tools"><b>执行详情</b><span className="grow"/>
-      <button ref={close} className="ct-minor" aria-label="关闭执行详情" onClick={back}><X size={16}/></button>
+  return <aside className="ac-detail" aria-label={tr("console.detail")} onKeyDown={e=>{if(e.key==="Escape")back()}}>
+    <div className="ac-tools"><b>{tr("console.detail")}</b><span className="grow"/>
+      <button ref={close} className="ct-minor" aria-label={tr("console.close")} onClick={back}><X size={16}/></button>
     </div>
     <h2>{row.title}</h2>
     <div className="ac-meta">任务修订 {row.revision} · 第 {row.attempt} 版 · 责任角色未提供</div>
     <div className="ac-note" data-group={row.group}>
-      <b>{label(row)}</b>
+      <b>{uiStatus(label(row))}</b>
       <p>{status(row)}</p>
       {detail?.dispatch&&<DispatchButton key={detail.dispatch.action} action={detail.dispatch} disabled={loading} confirming={confirming} recheck={recheck}/>}
     </div>
@@ -236,58 +237,58 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
   },[page])
   const update=(patch:Partial<ConsoleFilter>)=>void load({...filter,...patch,query:query.trim()})
   const empty=!!filter.query||filter.group!=="all"||filter.mode!=="all"
-  return <section className="agent-console" aria-label="当前项目任务进度" data-selected={!!selected} aria-busy={loading}>
+  return <section className="agent-console" aria-label={tr("console.progress")} data-selected={!!selected} aria-busy={loading}>
     <div className="ac-list">
       <div className="ac-head">
         <div className="ac-tools ac-context">
           {close&&<button className="outline" onClick={close}><ArrowLeft size={15}/>返回执行</button>}
           <Folder size={15}/>
-          {switchProject?<select aria-label="控制台项目" value={project.id} disabled={blocked||busy}
+          {switchProject?<select aria-label={tr("console.project")} value={project.id} disabled={blocked||busy}
             onChange={e=>void changeProject(e.target.value)}>
             {projects.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}</select>:project.name}
           <span className="grow"/>
-          <span role="status">{pending==="switch"?"正在切换项目…":pending==="page"?"刷新中…":page&&((stream===page.snapshot?"实时更新 · ":"")+"上次核对 "+stamp(page.at))}{changed&&!loading?" · 记录已变化，已刷新首屏":""}</span>
-          <button className="outline" disabled={loading||offline} onClick={()=>void refresh()}><RefreshCw size={15}/>刷新</button>
+          <span role="status">{pending==="switch"?tr("console.switching"):pending==="page"?tr("console.refreshing"):page&&((stream===page.snapshot?tr("console.live"):"")+tr("console.checked",{time:stamp(page.at)}))}{changed&&!loading?" · "+tr("console.changed"):""}</span>
+          <button className="outline" disabled={loading||offline} onClick={()=>void refresh()}><RefreshCw size={15}/>{tr("common.refresh")}</button>
         </div>
-        <div className="ac-tabs" role="group" aria-label="进度分组">
+        <div className="ac-tabs" role="group" aria-label={tr("console.groups")}>
           {(Object.keys(groups) as ConsoleFilter["group"][]).map(k=>
             <button key={k} aria-pressed={filter.group===k} disabled={blocked} onClick={()=>update({group:k})}>
-              {groups[k]}{page&&<span>{page.counts[k]}</span>}
+              {tr(groups[k])}{page&&<span>{page.counts[k]}</span>}
             </button>)}
         </div>
         <form className="ac-tools" onSubmit={e=>{e.preventDefault();update({})}}>
-          <label className="ac-search"><Search size={16}/><input type="search" aria-label="搜索任务标题" placeholder="搜索本项目任务标题" maxLength={48}
+          <label className="ac-search"><Search size={16}/><input type="search" aria-label={tr("console.searchTitle")} placeholder={tr("console.placeholder")} maxLength={48}
             disabled={blocked} value={query} onChange={e=>{setQuery(e.target.value);if(!e.target.value&&filter.query)void load({...filter,query:""})}}/>
-            <button type="submit" disabled={blocked}>搜索</button></label>
-          <select aria-label="控制台任务模式" value={filter.mode} disabled={blocked} onChange={e=>update({mode:e.target.value as ConsoleFilter["mode"]})}>
-            <option value="all">全部模式</option><option value="work">文档与整理</option><option value="coding">代码检查</option>
+            <button type="submit" disabled={blocked}>{tr("console.search")}</button></label>
+          <select aria-label={tr("console.mode")} value={filter.mode} disabled={blocked} onChange={e=>update({mode:e.target.value as ConsoleFilter["mode"]})}>
+            <option value="all">{tr("console.modes")}</option><option value="work">{tr("task.work")}</option><option value="coding">{tr("task.coding")}</option>
           </select>
         </form>
       </div>
       {error?<div className="ac-empty" role="alert"><CircleAlert/>{offline?"本机服务已断开，已清空进度。请重新打开应用。":errors[error]}</div>:
       page&&<div className="ac-rows" key={page.offset}>
-        {!page.rows.length?<div className="ac-empty"><Activity/><b>{empty?"没有匹配的任务":"当前项目还没有任务"}</b>
-          {empty?<button className="link" onClick={()=>{setQuery("");void load(initial)}}>清除筛选</button>:<span>从「新对话」发起任务后，在这里查看进度。</span>}</div>:
-        <><div className="ac-sort">按创建时间倒序</div>
+        {!page.rows.length?<div className="ac-empty"><Activity/><b>{empty?tr("console.none"):tr("console.empty")}</b>
+          {empty?<button className="link" onClick={()=>{setQuery("");void load(initial)}}>{tr("task.clear")}</button>:<span>{tr("console.hint")}</span>}</div>:
+        <><div className="ac-sort">{tr("console.sort")}</div>
           {page.rows.map((row,index)=>{
             const Icon=row.mode==="coding"?CodeXml:FileText
             return <button className="ac-row" key={index} aria-pressed={index===position}
               onClick={e=>{origin.current=e.currentTarget;void read(index)}} disabled={loading}>
               <span className="ac-icon"><Icon size={18}/></span>
               <span className="ac-name"><b className="ct-cut">{row.title}</b>
-                <span className="ct-cut">{row.failure??(row.latest?row.latest.name+(row.latest.state==="completed"&&row.total!=null?"":" · "+stateText(row.latest.state)):messages[row.stage])}
-                  {row.total!=null&&" · 已完成 "+row.done+"/"+row.total+" 步"}</span>
+                <span className="ct-cut">{row.failure??(row.latest?row.latest.name+(row.latest.state==="completed"&&row.total!=null?"":" · "+uiStatus(stateText(row.latest.state))):messages[row.stage])}
+                  {row.total!=null&&" · "+tr("console.done",{done:row.done!,total:row.total})}</span>
               </span>
-              <span className="ac-end"><span className="ac-label" data-group={row.group} data-stage={row.stage}>{label(row)}</span>
+              <span className="ac-end"><span className="ac-label" data-group={row.group} data-stage={row.stage}>{uiStatus(label(row))}</span>
                 <time>{stamp(row.created)}</time></span>
               <ChevronRight size={15}/>
             </button>
           })}</>}
       </div>}
       {page&&(page.previous||page.next)&&<div className="ac-pages">
-        <button disabled={!page.previous||loading} onClick={()=>void load(filter,page.previous)}><ChevronLeft size={15}/>上一页</button>
+        <button disabled={!page.previous||loading} onClick={()=>void load(filter,page.previous)}><ChevronLeft size={15}/>{tr("console.previous")}</button>
         {page.offset+1}–{page.offset+page.rows.length} / {page.counts[filter.group]}
-        <button disabled={!page.next||loading} onClick={()=>void load(filter,page.next)}>下一页<ChevronRight size={15}/></button>
+        <button disabled={!page.next||loading} onClick={()=>void load(filter,page.next)}>{tr("console.next")}<ChevronRight size={15}/></button>
       </div>}
     </div>
     {selected&&position!==undefined&&<Inspection key={position} confirming={confirming} row={inspection?.row??selected} detail={inspection?.detail} loading={loading} back={back} recheck={()=>{

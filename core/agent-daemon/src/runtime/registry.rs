@@ -13,6 +13,10 @@ const PROJECT_GRANT: &str = "CREATE TABLE local_grants(
  registration_id TEXT PRIMARY KEY REFERENCES registrations(registration_id),
  scope TEXT NOT NULL CHECK(scope='owned.local.checklists')
 ) STRICT;";
+const HISTORY_GRANT: &str = "CREATE TABLE history_grants(
+ registration_id TEXT PRIMARY KEY REFERENCES local_grants(registration_id),
+ scope TEXT NOT NULL CHECK(scope='owned.local.history.read')
+) STRICT;";
 const FAILED: &str = "registry_unavailable";
 const REQUIRED: &str = "pairing_required";
 const ROLE: &str = "runtime.native.v1";
@@ -25,9 +29,22 @@ pub fn now() -> Result<i64> {
 }
 pub struct Config {
     pub path: PathBuf,
+    pub(super) isolated: bool,
     _held: Vec<File>,
 }
 impl Config {
+    pub(super) fn fork(&self) -> Result<Self> {
+        Ok(Self {
+            path: self.path.clone(),
+            isolated: self.isolated,
+            _held: self
+                ._held
+                .iter()
+                .map(File::try_clone)
+                .collect::<std::io::Result<_>>()
+                .map_err(|_| DENIED)?,
+        })
+    }
     pub fn test_root(p: &Path) -> Result<Root> {
         if !cfg!(any(
             test,
@@ -82,7 +99,11 @@ impl Config {
             }
             p
         };
-        Ok(Self { path, _held: held })
+        Ok(Self {
+            path,
+            _held: held,
+            isolated: test.is_some(),
+        })
     }
     pub fn namespace(&mut self, workspace: &str) -> Result<PathBuf> {
         if !agent_proto::local_tasks::hex(workspace, 64) {
@@ -99,13 +120,14 @@ impl Config {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grant {
     pub checklist: bool,
+    pub history: bool,
     pub id: String,
     pub epoch: i64,
     pub until: i64,
     pub state: String,
 }
 fn get(db: &Connection, key: &str) -> rusqlite::Result<Option<Grant>> {
-    db.query_row("SELECT registration_id,auth_epoch,valid_until,state,EXISTS(SELECT 1 FROM local_grants g WHERE g.registration_id=registrations.registration_id) FROM registrations WHERE client_id=? AND public_key=?",params![ROLE,key],|r| Ok(Grant{checklist:r.get(4)?,id:r.get(0)?,epoch:r.get(1)?,until:r.get(2)?,state:r.get(3)?})).optional()
+    db.query_row("SELECT registration_id,auth_epoch,valid_until,state,EXISTS(SELECT 1 FROM local_grants g WHERE g.registration_id=registrations.registration_id),EXISTS(SELECT 1 FROM history_grants h WHERE h.registration_id=registrations.registration_id) FROM registrations WHERE client_id=? AND public_key=?",params![ROLE,key],|r| Ok(Grant{history:r.get(5)?,checklist:r.get(4)?,id:r.get(0)?,epoch:r.get(1)?,until:r.get(2)?,state:r.get(3)?})).optional()
 }
 pub struct Registry {
     db: Connection,
@@ -126,7 +148,7 @@ pub(super) enum Decision<'a> {
     #[cfg(test)]
     Fixture,
 }
-fn definition(db: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
+pub(super) fn definition(db: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
     let mut q =
         db.prepare("SELECT name,sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name")?;
     let rows = q.query_map([], |r| {
@@ -179,6 +201,7 @@ impl Registry {
         if first {
             tx.execute_batch(SCHEMA).map_err(|_| FAILED)?;
             tx.execute_batch(PROJECT_GRANT).map_err(|_| FAILED)?;
+            tx.execute_batch(HISTORY_GRANT).map_err(|_| FAILED)?;
             tx.execute(
                 "INSERT INTO workspace_state VALUES(?,?,?,?,0)",
                 params![sid, workspace, owner, epoch],
@@ -191,6 +214,11 @@ impl Registry {
                 tx.execute_batch(PROJECT_GRANT).map_err(|_| FAILED)?;
             }
             reference.execute_batch(PROJECT_GRANT).map_err(|_| FAILED)?;
+            // A checklist-only registration must not gain access to old messages.
+            if definition(&reference).map_err(|_| FAILED)? == definition(&tx).map_err(|_| FAILED)? {
+                tx.execute_batch(HISTORY_GRANT).map_err(|_| FAILED)?;
+            }
+            reference.execute_batch(HISTORY_GRANT).map_err(|_| FAILED)?;
             if definition(&reference).map_err(|_| FAILED)? != definition(&tx).map_err(|_| FAILED)? {
                 return Err(FAILED);
             }
@@ -309,6 +337,7 @@ impl Registry {
         }
         if before.is_none() {
             if tx.execute("INSERT INTO local_grants SELECT registration_id,'owned.local.checklists' FROM registrations WHERE public_key=? AND client_id=? AND state='active'",params![key,ROLE]).map_err(|_|FAILED)? != 1 {return Err(FAILED)}
+            if tx.execute("INSERT INTO history_grants SELECT registration_id,'owned.local.history.read' FROM registrations WHERE public_key=? AND client_id=? AND state='active'",params![key,ROLE]).map_err(|_|FAILED)? != 1 {return Err(FAILED)}
         }
         let grant = get(&tx, key).map_err(|_| FAILED)?.ok_or(FAILED)?;
         // BEGIN IMMEDIATE may have waited past the deadline. Consume the
@@ -349,7 +378,7 @@ impl Registry {
         if self.blocked.load(Ordering::Acquire) {
             return Err(FAILED);
         }
-        self.db.query_row("SELECT registration_id,auth_epoch,valid_until,state,EXISTS(SELECT 1 FROM local_grants g WHERE g.registration_id=registrations.registration_id) FROM registrations WHERE client_id=? AND state<>'revoked'",[ROLE],|r|Ok(Grant{checklist:r.get(4)?,id:r.get(0)?,epoch:r.get(1)?,until:r.get(2)?,state:r.get(3)?})).optional().map_err(|_|FAILED)
+        self.db.query_row("SELECT registration_id,auth_epoch,valid_until,state,EXISTS(SELECT 1 FROM local_grants g WHERE g.registration_id=registrations.registration_id),EXISTS(SELECT 1 FROM history_grants h WHERE h.registration_id=registrations.registration_id) FROM registrations WHERE client_id=? AND state<>'revoked'",[ROLE],|r|Ok(Grant{history:r.get(5)?,checklist:r.get(4)?,id:r.get(0)?,epoch:r.get(1)?,until:r.get(2)?,state:r.get(3)?})).optional().map_err(|_|FAILED)
     }
     pub fn revoke(&mut self, key: &str, grant: &Grant) -> Result<()> {
         // All reads, confirmations and outbound status frames pass the same fence.

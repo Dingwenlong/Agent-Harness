@@ -2,7 +2,7 @@
 
 [版本入口](README.md) · [架构](architecture-v0.2.1.md) · [Runtime 契约](runtime-contract.md) · [技术评审](r1-tech-review.md) · [逐项验收](acceptance.md) · [回归矩阵](../regression/v0.2.1.md)
 
-**R1.0 已通过独立复核签核（`bf1226a`）。R1.1 启动配对、R1.2 执行资格、R1.3 本机清单与 R1.4 桌面回接已在当前主机隔离验证。R1 各阶段在 R1.5 后统一独立复核。** R1.0–R1.5 表示实施顺序，R1-01–04 表示已有验收场景。下表沿用原 14 项编号。本次独立复核另加「复核」前缀，不覆盖同号原项，不新增回归编号。用[产品纲要](../PRODUCT.md)判断是否值得做，用[领域模型](../DOMAIN.md)核对同一份工作，用[使用体验](../EXPERIENCE.md)检查用户能否继续，用[架构](../ARCHITECTURE.md)限制执行权，用[能力与证据](../CAPABILITY-MATRIX.md)决定能否宣告交付。
+**R1.0 已通过独立复核签核（`bf1226a`）。R1.1–R1.5 已完成当前主机的隔离取证，待统一独立复核。外部环境缺项见 [R1.5 复核入口](#r15-复核入口)。** R1.0–R1.5 表示实施顺序，R1-01–04 表示已有验收场景。下表沿用原 14 项编号。本次独立复核另加「复核」前缀，不覆盖同号原项，不新增回归编号。用[产品纲要](../PRODUCT.md)判断是否值得做，用[领域模型](../DOMAIN.md)核对同一份工作，用[使用体验](../EXPERIENCE.md)检查用户能否继续，用[架构](../ARCHITECTURE.md)限制执行权，用[能力与证据](../CAPABILITY-MATRIX.md)决定能否宣告交付。
 
 **贯穿样例。** 从[四行输入](../../README.md#在本机整理清单)开始，不配置账号、模型、目录或画布。独立端提交一次，在断线点恢复同一任务，得到按首次出现顺序保留的三项 Markdown 清单。用具备完整能力的桌面查看输入和证据，在两个独立样本中分别收下、拒收，再重启核对。每个样本始终一条已提交轮次、一个根、一次有效执行、一次本人决定，外发和模型调用均为零。中断样本单独核对未执行或未知状态，不能用正常样本代替。
 
@@ -145,6 +145,50 @@
 | `apps/desktop` 下执行 TypeScript 检查和构建，`node test/<名称>.mjs` | `daemon`、`runtimeReconnect`、`runtimeReview`、`runtimeAuthority`、`consoleEvents`、`projectPlan` 和 `dispatch --boundary` 均通过。另以调试程序路径执行 `runtimeProfile`，再次核对同根绑定 |
 | `node test/<名称>.mjs --isolated $env:R1_TEST_DAEMON` | `projectTasks`、`conversation`、`dispatch`、`agentConsole`、`distribution`、`learning`、`personalSpace`、`outcomes`、`projectRouting`、`planCatalog`、`workSurface` 通过。覆盖审批与重启、偏好和技能草稿、旧协作、来源撤回与原有证据边界 |
 | `node test/projectPlanFlow.mjs --isolated $env:R1_TEST_DAEMON` | 整批通过。成包退出选择取消时保留已暂停原任务，再隐藏和唤回，核对零重派。开发版继续检验关闭到托盘。覆盖进度、返工、停止、重启和复盘 |
+
+### R1.5 复核入口
+
+**复核范围。** `6267e9d`、`a3e08b7`、`17c0203`、`eb3fe86` 分别对应前四次收口。本节随 R1.5 提交。当前主机的单端结果供独立复核，保留原矩阵状态。使用本机 Windows x64、NTFS、Rust 1.88、协议 v1 和合成资料。所有真实桌面测试都隔离应用配置与资料，未发送真实模型请求。
+
+**语言与确认（LANG-07–12）。** 应用目录为 `%LOCALAPPDATA%\Centaurus\Application\personal`，隔离版必须指定独立的 `--test-app-root`。新建的 [preferences-v1.sqlite3](../../core/agent-daemon/src/runtime/application/preferences.sql) 保存应用修订、写入方退出标记、应用登记及语言操作回执。p21 没有可导入的应用语言，初次使用简中，忽略原型键。单测分别注入合法值、无值、非法值和读取失败，重开不覆盖已保存选择。
+
+- 在「设置 → 外观」允许本机应用保存语言，选择英文、台湾繁体，重启后再切回简中。[真实桌面](../../apps/desktop/test/runtimeLanguageFlow.mjs)得到同一有效登记、修订 1 → 4、3 条提交回执。设置控件未被卸载，混排草稿原样保留。两次退出标记正常，任务、任务操作和控制台事件增量均为零。未获权端只能临时切换，切换期间不触发配对。
+- [应用写入方测试](../../core/agent-daemon/src/runtime/application/tests.rs)覆盖并发首置同一 DPAPI 密钥、原登记正常重查、异常退出冻结后恢复、撤销换号、错误摘要、修订冲突、落盘失败零发送、回执插入失败整笔回滚及丢包只查。保留旧管道句柄并使写入方异常退出，新进程取得锁后发布新后缀，原单可查。100 次重连仅保留当前订阅，通知只带修订。注入异登录会话和会话查询失败，预检拒绝且应用管道试连为零。
+- Lite 使用说明 v1、资源 v2，出队时冻结语言和原件。三语各自回读窗口正文，缺译按组回退，同版必显内容不全、版本不兼容、错窗或篡改均不能核销。[桌面审批窗口](../../apps/desktop/test/runtimeReviewWindow.mjs)逐语验证长文、位置冻结、取消和未知费用风险，脚本直接调用 DOM 点击无效。锁屏用应用事件模拟。原桌面 C2 保留经原摘要绑定的完整简中 v1 确认。首启说明仍为简中。三语覆盖当前导航、外观、会话找回、控制台、文本任务、托盘和个人请求审批等路径，部分旧业务页仍有中文文案。
+
+**成包首启补验（R1-01）。** 在全新的隔离目录启动当前 Electron 包时，原先的准入清单拒绝了 Chromium 自动创建的缓存。首启现逐项校验宿主文件名、类型、物理身份及访问控制。仅 `Cache`、`Network`、`Shared Dictionary` 接受本版 Chromium 的特定沙箱能力和对应权限，不读取其中内容。根目录、业务库及私有凭据的 ACL 检查不变。未知项、文件类型不符、多重硬链接、孤立伴随文件或确认期间换目录仍拒绝。`DevToolsActivePort` 仅在隔离单测夹具中获准。
+
+`runtimeLanguageFlow.mjs` 仅给子进程指定临时本机数据目录，不预建用户目录或任务库。两次独立首启都由主进程取得首次创建证明，Rust 验端后通过私有 Win32 窗口自动确认，三语保存并重启成功。首启修正后复跑 `cargo test --locked -p agent-daemon --bin agent-daemon -- runtime:: personal::vault:: --test-threads=3`，56 项通过、2 项专项分列。另以 `runtimeProfile.mjs` 核对不受信进程拒绝、p21 物理绑定与 385 项模式。测试输入只发给单测线程自己的非活动桌面控件，无须操作用户桌面。
+
+**本机历史（CTX-01、02、06 的只读部分）。** 旧工作区登记重开和恢复都不增加历史权限。新配对披露本机读取范围，记录在工作区登记库的 `history_grants`。由独立端在 R1.3 的第二行发送 `{"action":"find","text":"检查安装包"}`、`{"action":"previous","session_id":"…"}` 或 `{"action":"only_this"}`。桌面可在空白对话或只读附着页打开「找回历史」，检索、定位和清空。
+
+1. [只读查询](../../core/agent-storage/src/local_tasks/store/checklist/history.rs)使用同一受权 WAL 快照和最多 120 秒的连接内引用。单次扫描最多 256 个候选，独立端每页最多 20 条，桌面每页 12 条，配对后历史响应上限 64 KiB。跨项目、归档、撤回、失权和过期均不返回旧原文。验证同文异轮、换版、UTF-16 边界和未经证实的引用。空白页检索前后无新建会话、草稿变化或发送引用。
+2. CTSK 8 可以证明符合条件的本机清单输入，不能证明旧 `goal/response` 与完整模型问答回执的绑定。因此 `previous` 核对真实尾轮后返回 `previous_missing`，不向前替补。允许查阅的旧消息以「来源未核实」显示。手选片段只在查阅窗口中显示，不参与模型输入和长期学习。
+3. 在一次接管测试中，工具完成与账本结算交界处的旧快照误报 `unproven_dispatch`。现只在该状态重新开一次只读快照，仍无证据时保持待核对。独立清单与接管复跑通过，无额外认领或派发。
+
+**资源与故障（R1-02、03、INT-01 单端）。** 独立端与常驻桌面共享实例预算与读池，桌面为私有连接及串行交接保留一个普通名额。
+
+| 场景 | 观测 |
+|---|---|
+| 人工构造资源饱和的单测 | 连接峰值 16，未完成配对峰值 4，普通读线程 4、等待队列 64，Lite 一个活动窗加 8 项等待。限额测试累计拒绝 7 次，缓冲预留峰值 33,554,432 字节，释放后为 0，其中控制预留 4 MiB。另在 15 个普通名额已占时查状态报忙，撤销成功，含客户端启动耗时 641 ms（单次），旧执行资格失效 |
+| 独立进程工作集 | 隔离调试程序 `runtime serve --init`，4 批各并发 16 次 `runtime connect`，仅进程环境移除 PATH。4 次 `hello.ok`、60 次 `instance_busy`。用进程的 `WorkingSet64`、`PeakWorkingSet64` 采样，启动 28,549,120 字节，峰值 29,007,872，批次结束 28,934,144，空闲 31 秒后 28,921,856。探测争用与已配对连接占满分开测量 |
+| 发布版千条历史 | `cargo test --release --locked -p agent-daemon --test desktop console_load::console_latency -- --exact --ignored --nocapture --test-threads=1` 通过。1,000 条历史加 2 条活动根，P95 首屏 52.8 ms、第二页 51.5 ms、指定详情 2.0 ms、并发验收 64.8 ms、排在 8 个 Studio 读取后 52.3 ms。外部写入到通知 223.2 ms，到新快照 272.8 ms。此项测桌面管道，未包含渲染 |
+
+**R1.5 复跑记录。** 沿用 R1.4 的隔离程序及单测驱动构建方法。下表是重复覆盖的验证集，不合计为不同用例总数。
+
+| 命令或入口 | 结果 |
+|---|---|
+| `cargo test --locked -p agent-storage --lib --test project_approval --test project_ledger -- --test-threads=3` | 174、6、11 项通过，含 5 项历史读取测试 |
+| `cargo test --locked -p agent-daemon --bin agent-daemon --test desktop --test review -- --test-threads=2` | 184、5、15 项通过。默认跳过的原生人工确认、QuickJS、联网发现、p21 和发布版压测未计入该行。首启人工记录见 R1.1，QuickJS 见 R1.4，本轮未访问联网发现端点 |
+| `cargo test --locked -p agent-daemon --bin agent-daemon --features runtime-isolation runtime:: -- --test-threads=3 --nocapture` 与 R1.1 独立进程命令 | Runtime 55 项、独立进程 5 项通过。单测驱动在私有 Win32 桌面自动滚动、确认和取消，另有独立进程夹具入口。交互首启、人工配对及 p21 按专项分开记录 |
+| R1.4 的 `same_root` 原包专项 | 重跑通过。依次验证旧基线、新端指定版本决定、p21 两次原根重开、新端按原键查单。原物理绑定、业务表摘要、回执及 CTSK 8 的 385 项模式摘要不变 |
+| `apps/desktop` 下 `node node_modules/typescript/bin/tsc --noEmit`、`node build.mjs`、`node test/<名称>.mjs` | 类型检查、构建、`runtimeLocale`（380 个普通键）、`runtimeConfirm`、`runtimeReviewWindow`、`daemon`、`runtimeReconnect`、`runtimeReview`、`runtimeAuthority`、`consoleEvents`、`projectPlan`、`dispatch --boundary` 通过 |
+| `node test/<名称>.mjs --isolated $env:R1_TEST_DAEMON $driver` | `runtimeLanguageFlow` 与 `runtimeAttach` 均通过。附着时临时切英文，定位已核实的清单输入，切回简中后排空换宿主并回到同一待验收版本 |
+| R1.4 的桌面隔离命令 | `conversation`、`projectPlanFlow`、`dispatch`、`text`、`learning`、`planCatalog`、`workSurface`、`agentConsole` 通过。执行中切换三语保留展开记录，原受控请求、反馈和审批次数不变 |
+
+**文档核验。** 在仓库根执行 `python -B docs/regression/check.py`、`python -B docs/regression/test_check.py` 和 `node docs/ui/v0.2/check-pages.mjs`。519 项、8 份明细、15 项检查器测试、33 组页面与两个目录均通过。
+
+**待补证与 R2 边界。** 当前机器已安装 Node。移除子进程 PATH 的独立 Rust 测试不能替代未安装 Node/Electron 的干净 Windows。真实锁屏、同用户跨登录桌面切换仍待具备条件的主机验证。保留这些分支的未验状态。R2 待验多客户端流控和事件回放、内部 SDK、跨资料实例的并发保存和订阅补读、跨端审批冻结，以及获准的历史预览、送出和撤权。跨会话持久化先另审存储、迁库与回滚，本轮只读。
 
 ### 独立复核跟踪
 

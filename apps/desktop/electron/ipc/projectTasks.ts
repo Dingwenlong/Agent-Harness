@@ -16,6 +16,7 @@ import type {PersonalMemory,Routing} from "../../shared/projectTasks"
 import {dispatchController,type NativeGate} from "../tasks/dispatch"
 import {consoleReader,supportsConsole} from "../tasks/agentConsole"
 import {runtimeReviewSeal} from "../tasks/runtimeReview"
+import {historyPage,historyQuery} from "../tasks/history"
 import {quoteBlock,type AttachmentRequest,type Execution,type ExecutionTarget,type ImportedFiles,type Excerpt} from "../../shared/conversation"
 import {pendingJournal,type PendingJournal,type DPAPI,type Client} from "../security/pendingOperation"
 import {privateMarks} from "../security/privateMarks"
@@ -173,12 +174,13 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(hell
 
 export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Send,studio?:Send,closed?:Promise<void>,
   importSelection?:(paths:string[],space?:string)=>Promise<ImportedFiles>,
-  execution?:{releaseRuns:()=>Promise<void>;storage:DPAPI}){
+  execution?:{releaseRuns:()=>Promise<void>;storage:DPAPI},history?: Send){
   let init:Promise<BoundSend>|undefined
   let journal:PendingJournal|undefined
   let authority=false
   let canObserve=false,canWatch=false,canDispatch=false,disconnected=false
   let conversationTag="",directoryTag=""
+  let canFind=false
   let canDistribute=false,deletingBoard=false
   let attached:{job:ProjectLoop;session:string}|undefined
   const ready=()=>init??=initialize(tasks,run=>{
@@ -188,6 +190,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     canObserve=supportsConsole(capabilities)
     canWatch=canObserve&&has("agent_console_events_v1")
     conversationTag=has("conversation_read_v1")?tag:""
+    canFind=has("conversation.find")
     directoryTag=has("extension_directory_v1")?tag:""
     canDistribute=!!directoryTag&&has("extension_distribution_v1")
     authority=!!execution&&has("execution_authority_v1")
@@ -429,6 +432,17 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     return selectedSources(sources,space,action,plan).map(({name,text})=>({name,text}))
   }
   const same=(space:string,id:string)=>active?.space===space&&active.id===id
+  bind("history",false,async(input,v)=>{
+    await ready()
+    const scope=active,bound=sessionEpoch
+    const current=()=>live(v)&&!disconnected&&scope===active&&bound===sessionEpoch
+    requireValid(history&&canFind&&current()&&exact(input,["space","query"])&&
+      (!scope||input.space===scope.space),"ERR_SCOPE_INVALID")
+    const query=historyQuery(input.space,input.query,scope?.id)
+    const page=historyPage(await history!({op:"conversation.find",query}))
+    requireValid(current(),"ERR_SCOPE_INVALID")
+    return page
+  })
   const privateIndex=privateMarks(join(app.getPath("userData"),"project-tasks"),send)
   function selectionScope({space,id}:SessionKey,v:number){
     const bound=active,tag=conversationTag
@@ -1121,6 +1135,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       return currentScope()
     },
     background:()=>loop?.authorized()?loop:attached?.job,
+    invalidateDispatch:gates.clear,
     ensureLedger:async()=>{await ready()},
     async leave(run:ProjectLoop,stop:boolean){
       if(!await prepareLoopExit(run,currentLoop,stop))return false
@@ -1156,5 +1171,5 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
         return await send<PlanRow>({op:"plan.save",plan,...scope})
       }finally{busy=false}
     },
-  } satisfies ProjectBridge & {list:()=>Promise<ProjectState>;deleteBoard:(board:number,revision:number)=>Promise<unknown>;background:()=>ProjectLoop|undefined;leave:(run:ProjectLoop,stop:boolean)=>Promise<boolean>;ensureLedger:()=>Promise<void>}
+  } satisfies ProjectBridge & {invalidateDispatch:()=>void;list:()=>Promise<ProjectState>;deleteBoard:(board:number,revision:number)=>Promise<unknown>;background:()=>ProjectLoop|undefined;leave:(run:ProjectLoop,stop:boolean)=>Promise<boolean>;ensureLedger:()=>Promise<void>}
 }

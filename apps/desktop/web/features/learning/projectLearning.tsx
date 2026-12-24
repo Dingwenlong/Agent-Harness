@@ -1,3 +1,4 @@
+import {text as tr} from "../../../shared/uiLocale"
 import {useEffect,useLayoutEffect,useRef,useState} from "react"
 import {ArrowLeft,Check,ChevronRight,Cloud,Layers,Monitor,Search,Sparkles,Undo2,X} from "lucide-react"
 import {checkLabels,type CheckId,type Reflection} from "../../../shared/reflection"
@@ -193,16 +194,16 @@ export function LearningEntry({space,session,bound,preview,ensureSession,openMan
   const count=(turn?.memory.local.length??0)+(turn?.memory.personal?.length??0)+(turn?.skill?1:0)
   const loaded=turn?.skill
   return <div className="learning-anchor" ref={hostRef}>
-    <button type="button" ref={trigger} className="ct-minor learning-trigger" aria-label="会话偏好" aria-haspopup="dialog" aria-expanded={open}
+    <button type="button" ref={trigger} className="ct-minor learning-trigger" aria-label={tr("chat.preferences")} aria-haspopup="dialog" aria-expanded={open}
       onClick={()=>{setOpen(v=>!v);setNote("")}} title="调整当前会话的偏好与技能">
-      <Sparkles size={14}/>会话偏好
+      <Sparkles size={14}/>{tr("chat.preferences")}
       {count>0&&<span className="learning-count">{count}</span>}
       {auto&&<span className="learning-dot" aria-hidden="true"/>}
     </button>
-    {open&&<div className="learning-popover" ref={panel} popover="manual" role="dialog" aria-label="会话偏好与技能">
+    {open&&<div className="learning-popover" ref={panel} popover="manual" role="dialog" aria-label={tr("chat.prefTitle")}>
       <div className="row spread learning-pop-head">
-        <strong>会话偏好与技能</strong>
-        <button type="button" className="learning-pop-close" aria-label="关闭" onClick={()=>setOpen(false)}><X size={15}/></button>
+        <strong>{tr("chat.prefTitle")}</strong>
+        <button type="button" className="learning-pop-close" aria-label={tr("common.close")} onClick={()=>setOpen(false)}><X size={15}/></button>
       </div>
       {turn===null&&<p className="learning-pop-status" role="alert">读取失败，请在管理页重试。</p>}
       {note&&<p className="learning-pop-status" role="status">{note}</p>}

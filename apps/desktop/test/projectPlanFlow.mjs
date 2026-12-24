@@ -560,6 +560,24 @@ try{
     // Cancellation must not replace the open panel, even for one poll tick.
     await click("执行记录")
     const panel=await page.locator(".project-plan .turn-execution").elementHandle()
+    // LANG-08. One request is still in flight. This isolated desktop has no
+    // application-language grant, so each choice must remain window-local.
+    if(isolated){
+      const before=await trace()
+      for(const language of ["en","zh-TW","zh-CN"]){
+        const choice=await page.evaluate(language=>window.harness.locale({action:"choose",language}),language)
+        assert.equal(choice.temporary,true)
+        await page.waitForFunction(language=>document.documentElement.lang===language,language)
+        assert(await panel.evaluate(el=>el.isConnected&&!!el.querySelector(".exec-log")))
+        const current=await progress(page,ref)
+        assert.equal(current.controlled,true)
+        assert.equal(current.dispatch.action,"hold")
+        const after=await trace()
+        assert.deepEqual(after.calls,before.calls)
+        assert.deepEqual(after.feedback,before.feedback)
+        assert.deepEqual(after.prompts,before.prompts)
+      }
+    }
     const beforeCancel=(await trace()).prompts.length
     await click("暂停执行")
     await until(async()=>(await trace()).prompts.length===beforeCancel+1,"declined hold")

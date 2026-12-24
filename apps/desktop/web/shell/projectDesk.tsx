@@ -1,3 +1,4 @@
+import {text as tr,uiLocale,uiStatus} from "../../shared/uiLocale"
 import React, {useEffect,useRef,useState} from "react"
 import {ArrowLeft,Check,ChevronDown,ChevronRight,ClipboardCheck,CodeXml,Download,FileText,Folder,Sparkles,ArrowUpDown,PanelRight,Clock3} from "lucide-react"
 import {localLabels,matchesRuntimeReview,sessionContextLocked,taskStatus,type ProjectState,type RuntimeReview,type TaskDetail,type TaskRow,type LocalAction,type Executor} from "../../shared/projectTasks"
@@ -9,6 +10,7 @@ import {WorkspaceSearch,type ProjectNavigation,type ProjectHit,type SearchHit} f
 import {labels,Mark,Sheet,Rail,Line,taskRows,type Page,type Row} from "./centaurus"
 import {Composer,GoalBubble,fresh,inferGoal,type CustomSelection,type RequestDraft} from "../features/chat/conversation"
 import {SessionStatus} from "../features/chat/sessionStatus"
+import {HistoryPicker} from "../features/chat/historyPicker"
 import {ChatHint,ChatProgress,ChatReceipt,useHomeChat} from "../features/chat/homeChat"
 import {clean} from "../features/canvas/board"
 import {visibleKnowledge} from "../../shared/library"
@@ -50,7 +52,7 @@ type Props={runtimeReview?:RuntimeReview;studio:(entry:StudioEntry,leave:Leave,a
 const api=window.harness.projects
 const desktop=window.harness
 const maxSources=(action:LocalAction)=>action==="patch"?2:action==="checklist"?0:8
-const time=(value:number)=>new Date(value).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})
+const time=(value:number)=>new Date(value).toLocaleString(uiLocale(),{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})
 const refOf=(r:TaskRow)=>({space:r.space,id:r.id})
 const titleOf=(r:TaskRow)=>r.goal.replace(/\s+/g," ")
 function knowledgeGoal(text:string) {
@@ -857,7 +859,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     page==="home"&&!entry&&!settings&&!modal&&!draft.invalidated,draft.goal.trim())
   const pendingChat=chat.pending
   const inConversation=!!draft.sent||!!pendingChat
-  const pageTitle=settings?labels.settings:page==="home"&&inConversation?"任务对话":page==="plan"?"已保存的计划":labels[page]
+  const pageTitle=settings?labels.settings:page==="home"&&inConversation?tr("nav.chat"):page==="plan"?tr("nav.plan"):labels[page]
   // A saved draft can be empty again. Check its session preferences before allowing a fresh start elsewhere.
   const hasSessionContext=learningBound&&sessionContextLocked(preview.turn)
   const canSwitchProject=!inConversation&&!thread.turns.length&&!draft.goal.trim()&&!draft.ticket&&!draft.invalidated&&
@@ -905,8 +907,12 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     if(result?.asset!==undefined){await loadBoard();openLibrary({tab:"files",asset:result.asset,saved:true})}
   })
   const guidance=canvas==null&&action.intent?"目标已保存，继续执行前会再次确认。":action.note
-  const preferences=project&&<LearningEntry key={draftKey} space={id} session={thread.id} bound={learningBound} preview={preview}
-    ensureSession={ensureLearningSession} openManager={tab=>void run(()=>openLearningPage(tab))}/>
+  const preferences=project&&<>
+    <HistoryPicker key={"history:"+draftKey} session={learningBound?thread.id:undefined}
+      read={query=>api.history({space:id,query})}/>
+    <LearningEntry key={draftKey} space={id} session={thread.id} bound={learningBound} preview={preview}
+      ensureSession={ensureLearningSession} openManager={tab=>void run(()=>openLearningPage(tab))}/>
+  </>
   const composer=draft.invalidated?<div className="ct-ref-warning" role="alert">
     <b>草稿中的成果引用已失效</b>
     <p>失效版本已停止引用。请确认移除后再选择有效版本。目标和其余有效附件会保留。</p>
@@ -973,11 +979,11 @@ export function ProjectDesk({studio,runtimeReview}:Props){
       <button key={"p/"+t.space+"/"+t.id} className="ct-line project-row" data-space={t.space} data-task={t.id} onClick={()=>open(t)}>
         <span className="ct-glyph">{t.mode==="coding"?<CodeXml/>:<FileText/>}</span><span className="ct-cut">{titleOf(t)}</span>
         <small className="ct-cut" title={locationOf(t)}>{locationOf(t)}</small><span className="grow"/>
-        <span className={"ct-status "+(t.invalidated?"invalidated":t.outcome)}>{taskStatus(t)}</span><time>{time(t.created)}</time></button>})),
+        <span className={"ct-status "+(t.invalidated?"invalidated":t.outcome)}>{uiStatus(taskStatus(t))}</span><time>{time(t.created)}</time></button>})),
     ...saved.map(p=>({boards:[] as number[],detached:false,scope:"p/"+p.space,status:p.background?"后台任务":"待执行",mode:p.action==="patch"||p.action==="review"?"coding":"work",created:Infinity,element:()=>
       <button key={"plan/"+p.id} className="ct-line project-row project-plan-row" onClick={()=>run(()=>resume(p.id))}>
         <span className="ct-glyph"><Sparkles/></span><span className="ct-cut">{p.title}</span>
-        <small>{projectName(p.space)} · {localLabels[p.action]}</small><span className="grow"/>{p.background?"后台任务":"待执行"}<ChevronRight size={15}/></button>})),
+        <small>{projectName(p.space)} · {localLabels[p.action]}</small><span className="grow"/>{p.background?tr("task.background"):tr("task.ready")}<ChevronRight size={15}/></button>})),
     ...rows.map(r=>({boards:[r.board],detached:false,scope:"p/"+data?.home,status:r.status,mode:r.mode,created:r.created,element:()=><Line key={"b/"+r.key} row={r} boards={boards} open={openRow}/>}))
   ]
   const statusChoices=[...new Set(["全部","待确认","已完成",...items.map(i=>i.status)])]
@@ -1022,7 +1028,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     openFolder={()=>{if(entry){if(studioReady)studioBridge.current?.openInbox()}else enter({page:"inbox",board:canvas})}}
     blocked={frameBlocked}>
     <div className="shell project-shell" inert={personal}>
-      <nav id="left-navigation" data-left-rail="" inert={frameBlocked} aria-label="主菜单">
+      <nav id="left-navigation" data-left-rail="" inert={frameBlocked} aria-label={tr("nav.menu")}>
         <Rail sessions={data&&initialRail&&<SessionRail initial={initialRail} projects={data.spaces} home={homeId} selected={id} revision={sessions.revision}
           boards={studioReady?studioShell!.boards:boards}
           board={studioReady?studioShell!.board:board}
@@ -1081,11 +1087,11 @@ export function ProjectDesk({studio,runtimeReview}:Props){
           back={()=>{configure(undefined);void refreshModels()}} personal={settings==="personal"} focusModels={settings==="models"}
           projects={data?.spaces} currentSpace={id} transition={api.transition}
           busy={busy}/>:
-          !project?<div className="start"><Mark/>{!problem?"正在打开本机项目…":<button onClick={()=>location.reload()}>重新载入</button>}</div>:
+          !project?<div className="start"><Mark/>{!problem?tr("chat.wait"):<button onClick={()=>location.reload()}>{tr("chat.reload")}</button>}</div>:
           <div className="workspace" inert={busy&&!pendingChat&&page!=="plan"||modal}>
             {page==="home"&&(!inConversation?<section className="ct-start">
               <div className="ct-home single-home">
-                <div className="ct-hero"><h1>今天想完成什么？</h1></div>
+                <div className="ct-hero"><h1>{tr("chat.hero")}</h1></div>
                 {composer}
               </div>
             </section>:<section className="turn-page" data-session={thread.id}>
@@ -1093,7 +1099,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
                 <span className="turn-header-project" title={"归属项目 · "+project.name}><Folder size={13}/><span className="ct-cut">{project.name}</span></span>
                 <span className="turn-header-title ct-cut">{(thread.turns[0]?.goal??draft.sent??pendingChat?.body??"").replace(/\s+/g," ")}</span>
                 <span className="grow"/>
-                {thread.turns.length>1&&<span className="turn-header-count">{thread.turns.length} 轮对话</span>}
+                {thread.turns.length>1&&<span className="turn-header-count">{tr("chat.turns",{count:thread.turns.length})}</span>}
                 {selection.toolbar}
               </header>
               <div className="turn-scroll" ref={scroll}>
@@ -1116,7 +1122,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
                       <div className="row">
                         {!last?.task&&!last?.restricted&&!draft.invalidated&&action.customRemote&&
                           <button className="outline" onClick={()=>openPersonal("custom")}>打开 {action.customRemote}</button>}
-                        {!last?.task&&!last?.restricted&&!draft.invalidated&&action.intent&&!busy&&<button className="outline" onClick={()=>run(()=>dispatch(draft))}>继续执行</button>}
+                        {!last?.task&&!last?.restricted&&!draft.invalidated&&action.intent&&!busy&&<button className="outline" onClick={()=>run(()=>dispatch(draft))}>{tr("chat.resume")}</button>}
                         {!last?.task&&!last?.restricted&&!draft.invalidated&&action.knowledge&&!busy&&<button className="outline" onClick={files.length?()=>run(()=>dispatch(draft)):()=>add()}>
                           {files.length?"前往资料库提炼":"添加提炼资料"}</button>}
                         {draft.sources.length===2&&draft.sourceKind==="patch"&&<button onClick={()=>change({...draft,ticket:undefined,sources:[...draft.sources].reverse()})}><ArrowUpDown size={14}/>交换顺序</button>}
@@ -1164,31 +1170,31 @@ export function ProjectDesk({studio,runtimeReview}:Props){
               open={task=>{delivered(task);void refresh().catch(()=>fail("任务记录暂时无法更新。"))}}/>}
             {page==="tasks"&&<section className="ct-start"><div className="project-tasks unified-center">
               <div className="filters">
-                <div className="filter-pills" role="group" aria-label="任务状态筛选">
-                  {statusChoices.map(f=><button className={filter===f?"active":""} key={f} onClick={()=>filterBy(f)}>{f}</button>)}
+                <div className="filter-pills" role="group" aria-label={tr("task.filters")}>
+                  {statusChoices.map(f=><button className={filter===f?"active":""} key={f} onClick={()=>filterBy(f)}>{uiStatus(f)}</button>)}
                 </div>
                 <span className="grow"/>
                 <button type="button" className={"ct-minor"+(scope!=="all"||modeFilter!=="all"?" active-filter":"")}
                   aria-expanded={moreFilters||scope!=="all"||modeFilter!=="all"}
                   onClick={()=>setMoreFilters(v=>!v)}>
-                  更多筛选{(scope!=="all"||modeFilter!=="all")?" · 已选":""}<ChevronDown size={13}/>
+                  {tr("task.more")}{(scope!=="all"||modeFilter!=="all")?" · 已选":""}<ChevronDown size={13}/>
                 </button>
               </div>
               {(moreFilters||scope!=="all"||modeFilter!=="all")&&<div className="filters secondary-filters">
-                <select aria-label="任务归属" value={scope} onChange={e=>byScope(e.target.value)}>
-                  <option value="all">全部项目与画布</option><option value="projects">仅对话任务</option>
-                  {(items.some(t=>t.detached)||scope==="detached")&&<option value="detached">原画布已移除</option>}
+                <select aria-label={tr("task.scope")} value={scope} onChange={e=>byScope(e.target.value)}>
+                  <option value="all">{tr("task.sources")}</option><option value="projects">{tr("task.chats")}</option>
+                  {(items.some(t=>t.detached)||scope==="detached")&&<option value="detached">{tr("task.removed")}</option>}
                   {data?.spaces.map(s=><option key={s.id} value={"p/"+s.id}>项目 · {s.name}</option>)}
                   {boards.map(b=><option key={b.id} value={"b/"+b.id}>画布 · {b.name}</option>)}
                 </select>
-                <select aria-label="任务模式" value={modeFilter} onChange={e=>filterMode(e.target.value as "all"|"work"|"coding")}>
-                  <option value="all">全部类型</option><option value="work">文档与整理</option><option value="coding">代码检查</option>
+                <select aria-label={tr("task.mode")} value={modeFilter} onChange={e=>filterMode(e.target.value as "all"|"work"|"coding")}>
+                  <option value="all">{tr("task.types")}</option><option value="work">{tr("task.work")}</option><option value="coding">{tr("task.coding")}</option>
                 </select>
-                {(scope!=="all"||modeFilter!=="all")&&<button type="button" className="link" onClick={()=>{byScope("all");filterMode("all")}}>清除筛选</button>}
+                {(scope!=="all"||modeFilter!=="all")&&<button type="button" className="link" onClick={()=>{byScope("all");filterMode("all")}}>{tr("task.clear")}</button>}
               </div>}
               {taskPage.controls}
               {taskPage.visible.map(i=>i.element())}
-              {!filtered.length&&<div className="project-empty"><ClipboardCheck size={20}/>还没有符合条件的任务，去「新对话」直接说你想做什么吧</div>}
+              {!filtered.length&&<div className="project-empty"><ClipboardCheck size={20}/>{tr("task.empty")}</div>}
             </div></section>}
             {page==="profile"&&<PersonalSpace onBusy={wait}
               session={learningBound?{project:projectName(id),manage:()=>void run(()=>openLearningPage("memory")),
@@ -1231,7 +1237,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
       })}
       {alert}
       <div className="row"><button onClick={()=>change({...draft,ids:[]})}>清空</button>
-        <button onClick={importFiles} disabled={busy}>导入资料</button><span className="grow"/><button className="primary" onClick={close}>完成</button></div>
+        <button onClick={importFiles} disabled={busy}>{tr("nav.import")}</button><span className="grow"/><button className="primary" onClick={close}>{tr("common.done")}</button></div>
     </Sheet>}
   </DesktopFrame>
 }

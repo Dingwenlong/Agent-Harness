@@ -1,9 +1,12 @@
+import {text as tr,uiStatus} from "../../shared/uiLocale"
+import {WindowLanguage} from "../features/settings/locale"
 import React,{useEffect,useState} from "react"
 import {ArrowRight,ClipboardList,RefreshCw} from "lucide-react"
 import type {RuntimeAction,RuntimeEvidence,RuntimeMode,RuntimePage} from "../../shared/runtime"
 import type {RuntimeReview} from "../../shared/projectTasks"
 import {useAppearance} from "../features/settings/appearancePanel"
 import {DesktopFrame} from "./shell"
+import {HistoryPicker} from "../features/chat/historyPicker"
 import "./runtimeWindow.css"
 
 export function RuntimeWindow({children}:{children:(review?:RuntimeReview)=>React.ReactNode}){
@@ -41,62 +44,69 @@ function Attached({unavailable,ready,offline}:{
       else if("ready" in result)ready(result.review)
       else if("error" in result){
         if(result.error==="unavailable")return offline()
-        if(result.error==="stale"){setPage(undefined);setView(undefined);notice("清单或访问范围已变化，请刷新列表。")}
-        if(result.error==="busy")notice("仍有连接或任务在运行。请等待任务结束并关闭其他连接后再试。")
-        if(result.error==="cancelled")notice("未切换。请在当前窗口操作。")
+        if(result.error==="stale"){setPage(undefined);setView(undefined);notice("runtime.stale")}
+        if(result.error==="busy")notice("runtime.busy")
+        if(result.error==="cancelled")notice("runtime.cancelled")
       }
     }catch{offline()}finally{wait(false)}
   }
   useEffect(()=>{if(!unavailable)void act({action:"list"})},[unavailable])
   const detail=view?.detail
-  return <DesktopFrame title="本机清单">
+  return <DesktopFrame title={tr("runtime.title")}>
     <main className="runtime-browser">
       {unavailable?<div className="runtime-empty" role="alert">
-        <h2>本机服务不可用</h2>
-        <p>请检查资料目录、服务版本和配对状态，再重新打开 Centaurus。</p>
+        <WindowLanguage/>
+        <h2>{tr("runtime.offline")}</h2>
+        <p>{tr("runtime.unavailable")}</p>
       </div>:<>
         <header>
-          <h2>本机清单</h2><span>只读</span>
-          <select aria-label="项目" disabled={busy||!page} value={page?.project??""}
+          <h2>{tr("runtime.title")}</h2><span>{tr("runtime.readOnly")}</span>
+          <select aria-label={tr("nav.projects")} disabled={busy||!page} value={page?.project??""}
             onChange={e=>void act({action:"list",project:e.target.value})}>
             {page?.projects.map(p=><option key={p.token} value={p.token}>{p.name}</option>)}
           </select>
+          <WindowLanguage/>
+          {page?.history&&<HistoryPicker key={page.project} read={async query=>{
+            const result=await window.harness.runtime({action:"history",project:page.project,query})
+            if("history" in result)return result.history
+            throw Error("unavailable")
+          }}/>}
           <button className="outline" disabled={busy} onClick={()=>void act({action:"list",...(page?{project:page.project}:{})})}>
-            <RefreshCw size={14}/>刷新
+            <RefreshCw size={14}/>{tr("common.refresh")}
           </button>
         </header>
-        {error&&<p role="alert">{error}</p>}
+        {error&&<p role="alert">{tr(error)}</p>}
         <div className="runtime-columns">
-          <nav aria-label="清单任务">
+          <nav aria-label={tr("runtime.list")}>
             {page?.rows.map(item=><button key={item.row} aria-pressed={item.row===view?.row} disabled={busy}
               onClick={()=>void act({action:"read",row:item.row})}>
-              <ClipboardList size={16}/><span>{item.title}</span><small>{item.state}</small>
+              <ClipboardList size={16}/><span>{item.title}</span><small>{uiStatus(item.state)}</small>
             </button>)}
-            {page?.more&&<button disabled={busy} onClick={()=>void act({action:"next"})}>下一页 <ArrowRight size={14}/></button>}
-            {!page?.rows.length&&<p>{busy?"正在读取…":"当前项目还没有本机清单。"}</p>}
+            {page?.more&&<button disabled={busy} onClick={()=>void act({action:"next"})}>{tr("console.next")} <ArrowRight size={14}/></button>}
+            {!page?.rows.length&&<p>{busy?tr("runtime.reading"):tr("runtime.empty")}</p>}
           </nav>
-          <article aria-label="执行证据">
-            {!detail?<p>选择一条清单，查看任务和执行证据。</p>:<>
+          <article aria-label={tr("runtime.evidence")}>
+            {!detail?<p>{tr("runtime.pick")}</p>:<>
               <h2>{detail.title}</h2>
-              <small>{detail.state}</small>
-              <h3>任务要求</h3><p>{detail.goal}</p>
-              <h3>验收条件</h3><p>{detail.criterion}</p>
+              <small>{uiStatus(detail.state)}</small>
+              <h3>{tr("runtime.goal")}</h3><p>{detail.goal}</p>
+              <h3>{tr("runtime.criteria")}</h3><p>{detail.criterion}</p>
               {detail.version&&<>
-                <h3>清单 · v{detail.version}</h3>
+                <h3>{tr("runtime.checklist")} · v{detail.version}</h3>
                 <pre>{detail.output}</pre>
-                <h3>执行证据</h3><p>{detail.evidence}</p>
+                <h3>{tr("runtime.evidence")}</h3><p>{detail.evidence}</p>
                 <small>SHA-256 · {detail.hash}</small>
               </>}
             </>}
           </article>
         </div>
         <footer>
-          <span>切换前将等待独立服务停止接收新任务并释放资料库。验收由你在桌面确认。</span>
+          <span>{tr("runtime.wait")}</span>
           {view?.detail.reviewable?
             <button className="primary" data-runtime-handoff={view.row} disabled={busy}
-              onClick={()=>void act({action:"handoff",row:view.row})}>回到桌面验收 <ArrowRight size={15}/></button>:
+              onClick={()=>void act({action:"handoff",row:view.row})}>{tr("runtime.review")} <ArrowRight size={15}/></button>:
             <button className="outline" data-runtime-handoff="desktop" disabled={busy}
-              onClick={()=>void act({action:"handoff"})}>切换到桌面工作台 <ArrowRight size={15}/></button>}
+              onClick={()=>void act({action:"handoff"})}>{tr("runtime.switch")} <ArrowRight size={15}/></button>}
         </footer>
       </>}
     </main>

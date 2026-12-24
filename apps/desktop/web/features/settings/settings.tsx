@@ -1,3 +1,4 @@
+import {text as tr} from "../../../shared/uiLocale"
 import React, { useEffect, useState } from "react"
 import { BrainCircuit, Database, Palette } from "lucide-react"
 import { PersonalSettings, type OpenTaskView } from "../models/personal"
@@ -24,9 +25,9 @@ type SettingsTab = "appearance" | "models" | "data"
 declare const __BUILD_LABEL__: string
 
 const apiProviders = [
-  { id: "Claude" as const, desc: "通过 Anthropic 官方 API Key 接入，密钥仅加密保存在本机。" },
-  { id: "Gemini" as const, desc: "通过 Google 官方 API Key 接入，密钥仅加密保存在本机。" },
-  { id: "DeepSeek" as const, desc: "通过 DeepSeek 官方 API Key 接入，密钥仅加密保存在本机。" },
+  { id: "Claude" as const, provider:"Anthropic" },
+  { id: "Gemini" as const, provider:"Google" },
+  { id: "DeepSeek" as const, provider:"DeepSeek" },
 ]
 
 export function SettingsPage({appearance, personal, focusModels, openTasks, busy, projects, currentSpace, transition}:Props) {
@@ -42,16 +43,16 @@ export function SettingsPage({appearance, personal, focusModels, openTasks, busy
 
   const hasDataTab = !!transition && !!projects?.length
   const navItems: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
-    { id: "appearance", label: "外观", icon: <Palette size={16}/> },
-    { id: "models", label: "模型与授权", icon: <BrainCircuit size={16}/> },
-    ...(hasDataTab ? [{ id: "data" as const, label: "数据与核对", icon: <Database size={16}/> }] : []),
+    { id: "appearance", label: tr("settings.appearance"), icon: <Palette size={16}/> },
+    { id: "models", label: tr("settings.models"), icon: <BrainCircuit size={16}/> },
+    ...(hasDataTab ? [{ id: "data" as const, label: tr("settings.data"), icon: <Database size={16}/> }] : []),
   ]
   const dataProject = projects?.find(p => p.id === dataSpace) ?? projects?.[0]
 
-  return <section className="settings-page" aria-label="设置">
+  return <section className="settings-page" aria-label={tr("nav.settings")}>
     <div className="settings-shell">
-      <aside className="settings-nav" aria-label="设置分类">
-        <div className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label="设置子菜单">
+      <aside className="settings-nav" aria-label={tr("settings.categories")}>
+        <div className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label={tr("settings.tabs")}>
           {navItems.map((item, idx) => (
             <button key={item.id} type="button" role="tab" id={"settings-tab-" + item.id}
               aria-selected={tab === item.id} aria-controls={"settings-panel-" + item.id}
@@ -76,43 +77,43 @@ export function SettingsPage({appearance, personal, focusModels, openTasks, busy
           {tab === "appearance" ? (
             <AppearancePanel appearance={appearance}/>
           ) : tab === "models" ? (
-            <section className="settings-models" aria-label="模型与授权">
-              <h2>模型与授权</h2>
-              <p className="settings-lead">OpenAI 同时支持 Token Plan（ChatGPT 套餐）授权与 API Key，其余厂商均通过官方 API Key 接入。</p>
+            <section className="settings-models" aria-label={tr("settings.models")}>
+              <h2>{tr("settings.models")}</h2>
+              <p className="settings-lead">{tr("settings.modelHelp")}</p>
               <div className="settings-row setting-model">
                 <span className="settings-provider-icon"><ProviderGlyph provider="OpenAI"/></span>
                 <div>
-                  <h3>OpenAI <small>Token Plan 授权 / API Key</small></h3>
-                  <p>支持通过 ChatGPT 账号的 Token Plan 授权使用，或填写 OpenAI 官方 API Key 按量使用。</p>
+                  <h3>OpenAI <small>{tr("settings.auth")} / API Key</small></h3>
+                  <p>{tr("settings.openai")}</p>
                 </div>
                 <div className="settings-actions">
-                  <PersonalSettings initialOpen={personal} disabled={busy} openTasks={openTasks} buttonLabel="Token Plan 授权"/>
-                  <button className="outline" disabled={busy} onClick={() => void openTasks("custom")}>配置 API Key</button>
+                  <PersonalSettings initialOpen={personal} disabled={busy} openTasks={openTasks} buttonLabel={tr("settings.auth")}/>
+                  <button className="outline" disabled={busy} onClick={() => void openTasks("custom")}>{tr("settings.keys")}</button>
                 </div>
               </div>
               {apiProviders.map(p => (
                 <div className="settings-row setting-model" key={p.id}>
                   <span className="settings-provider-icon"><ProviderGlyph provider={p.id}/></span>
                   <div>
-                    <h3>{p.id} <small>仅 API Key</small></h3>
-                    <p>{p.desc}</p>
+                    <h3>{p.id} <small>{tr("settings.keysOnly")}</small></h3>
+                    <p>{tr("settings.api",{name:p.provider})}</p>
                   </div>
-                  <button className="outline" disabled={busy} onClick={() => void openTasks("custom")}>配置 API Key</button>
+                  <button className="outline" disabled={busy} onClick={() => void openTasks("custom")}>{tr("settings.keys")}</button>
                 </div>
               ))}
             </section>
           ) : hasDataTab && dataProject ? (
-            <section className="settings-data" aria-label="数据与核对">
+            <section className="settings-data" aria-label={tr("settings.data")}>
               <div className="settings-data-head">
-                <h2>数据与核对</h2>
+                <h2>{tr("settings.data")}</h2>
                 {projects!.length > 1 && (
-                  <select aria-label="选择要核对的项目" className="settings-project-select" value={dataProject.id}
+                  <select aria-label={tr("settings.check")} className="settings-project-select" value={dataProject.id}
                     onChange={e => setDataSpace(e.target.value)}>
                     {projects!.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
                 )}
               </div>
-              <p className="settings-lead">查看本机任务账本统计、关联旧画布记录或在必要时暂停项目提交。日常使用无需手动干预。</p>
+              <p className="settings-lead">{tr("settings.dataHelp")}</p>
               <div className="settings-data-card">
                 <ProjectTransitionPanel key={dataProject.id} project={dataProject} command={transition!}/>
               </div>

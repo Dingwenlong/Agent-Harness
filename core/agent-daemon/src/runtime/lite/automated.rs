@@ -138,6 +138,7 @@ pub(super) unsafe fn drive(parent: HWND, body: HWND, no: HWND, yes: HWND, state:
 fn automated_native_click() {
     let ui = Lite::automated().unwrap();
     let long = Question {
+        chrome: disclosure::chrome("zh-CN").unwrap(),
         text: "复核本机客户端授权范围\r\n".repeat(80) + "末行",
         until: Instant::now() + Duration::from_secs(15),
         live: Arc::new(AtomicBool::new(true)),

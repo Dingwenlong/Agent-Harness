@@ -29,6 +29,7 @@ export type SelectionRequest=SessionKey & (
   {action:"check";ref:Anchor;revision:number;checked:boolean}
 )
 export type ConversationAPI={
+  history:(input:{space:string;query:import("./history").HistoryQuery})=>Promise<import("./history").HistoryPage>
   onFiles:(notify:(offer:FileOffer)=>void)=>()=>void
   attachFiles:(token:string,scope:AttachmentRequest)=>Promise<import("./projectTasks").ProjectSource[]|ImportedFiles|null>
   execution:(target:ExecutionTarget)=>Promise<Execution>

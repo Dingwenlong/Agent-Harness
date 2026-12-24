@@ -1,4 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, session, Tray } from "electron"
+import {applicationLocale} from "./runtime/applicationLocale"
+import {listenLocale,text} from "../shared/uiLocale"
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, safeStorage, session, Tray } from "electron"
 import { release } from "node:os"
 import { basename, extname, join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -115,7 +117,7 @@ async function open() {
   const handle = (channel: string, fn: (input: any) => Promise<unknown>) => {
     ipcMain.handle(channel, (event, value) => {
       if (
-        (!workspaceReady&&channel!=="runtime"&&channel!=="shell-caption-theme") ||
+        (!workspaceReady&&channel!=="runtime"&&channel!=="shell-caption-theme"&&channel!=="locale") ||
         event.sender !== win.webContents ||
         event.senderFrame !== win.webContents.mainFrame ||
         event.senderFrame.url !== pathToFileURL(page).href
@@ -124,6 +126,24 @@ async function open() {
       return fn(value)
     })
   }
+  const locale=applicationLocale(snapshot=>{
+    if(!win.isDestroyed()&&win.webContents.getURL()===pathToFileURL(page).href)
+      win.webContents.send("locale-changed",snapshot)
+  })
+  handle("locale",async input=>{
+    if(input?.action!=="current"&&(!win.isVisible()||!win.isFocused()||!win.isEnabled()||win.contentView.children.length))
+      throw Error("ERR_LOCALE_FOCUS")
+    if(input?.action==="revoke"&&Object.keys(input).length===1){
+      const {response}=await dialog.showMessageBox(win,{
+        type:"warning",title:text("locale.revoke"),message:text("locale.revokeTitle"),detail:text("locale.revokeDetail"),
+        buttons:[text("common.cancel"),text("locale.revoke")],cancelId:0,defaultId:0,noLink:true,
+      })
+      if(response!==1||win.isDestroyed()||!win.isVisible()||!win.isFocused())return locale.invoke({action:"current"})
+    }
+    return locale.invoke(input)
+  })
+  win.on("focus",locale.refresh)
+  win.once("closed",locale.dispose)
   let appearance:WorkAppearance={theme:"light",size:"standard"}
   let syncWorkAppearance:(look:WorkAppearance)=>void=()=>{}
   const validHex=(v:unknown):v is string=>typeof v==="string"&&/^#[0-9a-f]{6}$/i.test(v)
@@ -168,8 +188,15 @@ async function open() {
   const host=await desktopWindow(win,daemon,handle,()=>win.loadFile(page))
   if(!host)return
   active=host.daemon
+  const initialLocale=app.isPackaged&&process.platform==="win32"?locale.attach(active):Promise.resolve()
   const projects=registerProjectTasks(win, handle, active.tasks, send, active.closed,importSelection,
-    {releaseRuns:active.releaseRuns,storage:safeStorage})
+    {releaseRuns:active.releaseRuns,storage:safeStorage},active.history)
+  powerMonitor.on("lock-screen",projects.invalidateDispatch)
+  powerMonitor.on("suspend",projects.invalidateDispatch)
+  win.once("closed",()=>{
+    powerMonitor.off("lock-screen",projects.invalidateDispatch)
+    powerMonitor.off("suspend",projects.invalidateDispatch)
+  })
   if(active!==daemon||await active.reattached)await projects.ensureLedger()
   if(app.isPackaged && process.platform==="win32"){
     // Only the already-confirmed project loop can outlive this process. The
@@ -177,9 +204,9 @@ async function open() {
     const beforeClose=projectExitGuard(projects,{
       closed:()=>win.isDestroyed(),
       choose:async()=>(await dialog.showMessageBox(win,{
-        title:"退出 Centaurus",message:"多步任务仍在运行，退出后如何处理？",
-        detail:"继续时只有这次已授权的任务可以在剩余时限内使用 ChatGPT 套餐。暂停中的任务不会自行恢复。重新打开应用，到任务中心查看进度和验收成果。",
-        type:"question",buttons:["取消","继续任务并退出","停止任务并退出"],defaultId:0,cancelId:0,noLink:true,
+        title:text("exit.title"),message:text("exit.question"),
+        detail:text("exit.detail"),
+        type:"question",buttons:[text("common.cancel"),text("exit.continue"),text("exit.stop")],defaultId:0,cancelId:0,noLink:true,
       })).response,
       quit:()=>app.quit(),
       pending:()=>dialog.showErrorBox("Centaurus","尚未确认后台接管或停止结果。请留在任务中心核对进度，稍后再退出。"),
@@ -193,6 +220,14 @@ async function open() {
     let quitting=false,tray:Tray|undefined
     app.once("before-quit",()=>{quitting=true})
     const restore=()=>{if(!win.isDestroyed()){win.show();win.focus()}}
+    const syncTray=()=>{
+      tray?.setToolTip(text("tray.title"))
+      tray?.setContextMenu(Menu.buildFromTemplate([
+        {label:text("tray.show"),click:restore},
+        {label:text("tray.quit"),click:()=>app.quit()},
+      ]))
+    }
+    win.once("closed",listenLocale(syncTray))
     const clearTray=()=>{tray?.destroy();tray=undefined}
     win.on("close",event=>{
       if(quitting||!projects.background())return
@@ -200,11 +235,7 @@ async function open() {
       if(!tray){
         try{
           tray=new Tray(join(__dirname,"centaurus.ico"))
-          tray.setToolTip("Centaurus · 打开查看任务")
-          tray.setContextMenu(Menu.buildFromTemplate([
-            {label:"打开 Centaurus",click:restore},
-            {label:"退出并中断后台任务",click:()=>app.quit()},
-          ]))
+          syncTray()
           tray.on("click",restore)
         }catch{
           clearTray()
@@ -405,6 +436,11 @@ async function open() {
     return true
   })
   workspaceReady=true
+  // Never infer the locale from Chromium or the operating system. If the
+  // writer is unreachable, display the bundled default and keep listening.
+  let deadline:ReturnType<typeof setTimeout>|undefined
+  try{await Promise.race([initialLocale,new Promise<void>(resolve=>{deadline=setTimeout(resolve,2500)})])}
+  finally{clearTimeout(deadline)}
   await host.ready()
 }
 if (!app.requestSingleInstanceLock()) app.quit()

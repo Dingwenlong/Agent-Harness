@@ -38,6 +38,8 @@ fn parse(line: &[u8]) -> Result<Frame> {
         return Err(CLOSED);
     }
     let limit = match f.lane.as_str() {
+        #[cfg(windows)]
+        "locale" | "history" if f.payload.get().len() <= 4096 => 1,
         "tasks" => 8,
         "studio" => 12,
         "personal" => 1,
@@ -56,6 +58,8 @@ fn parse(line: &[u8]) -> Result<Frame> {
 mod events;
 #[cfg(windows)]
 pub(crate) mod handoff;
+#[cfg(windows)]
+mod local_reads;
 
 // Old leases retain only their original, revocable sink. Even a late error
 // from a detached run cannot be addressed to a newly connected document.
@@ -275,6 +279,8 @@ pub(crate) fn serve(root: &Path) -> Result<()> {
         false,
         #[cfg(windows)]
         &mut private,
+        #[cfg(windows)]
+        None,
     );
     tasks.control.disconnect();
     result
@@ -327,6 +333,12 @@ pub(crate) fn resident(entry: &Path, first: bool) -> Result<()> {
     let config = crate::runtime::Config::open(None)?;
     let mut tasks = tasks;
     tasks.pending_root = Some(config.path.clone());
+    // The verified private peer and its serialized background handoffs
+    // share one slot. Reserve it before advertising either endpoint.
+    let mut desktop_slot = tasks
+        .limits
+        .admit(crate::runtime::limits::SESSION, false, true)?;
+    desktop_slot.authenticated();
     let mut host = crate::runtime::Host::start(
         &physical,
         &ledger,
@@ -345,13 +357,14 @@ pub(crate) fn resident(entry: &Path, first: bool) -> Result<()> {
         Output::new(io::stdout()),
         false,
         &mut private,
+        Some(&host),
     );
     while tasks.background().is_some() {
         match handoff::accept(root, peer, || tasks.background().is_some()) {
             Ok(Some((io, client))) => {
                 private.attach(client);
                 let out = Output::new(io.try_clone().map_err(|_| CLOSED)?);
-                result = connection(root, &tasks, io, out, true, &mut private);
+                result = connection(root, &tasks, io, out, true, &mut private, Some(&host));
             }
             Ok(None) => break,
             // A rejected connection must not cancel a valid run.
@@ -374,6 +387,7 @@ fn connection(
     output: Output,
     mut rebind: bool,
     #[cfg(windows)] private: &mut crate::personal::Leases,
+    #[cfg(windows)] host: Option<&crate::runtime::Host>,
 ) -> Result<()> {
     #[cfg(windows)]
     let paired = private.paired() || rebind;
@@ -394,6 +408,8 @@ fn connection(
     let hello_ok = opened.clone();
     #[cfg(windows)]
     let authorized = bound.clone();
+    #[cfg(windows)]
+    let auxiliary = local_reads::Lanes::start(host, output.clone(), opened.clone());
     // Do not let a Studio operation stall task reads or fill the personal lane.
     let (studio_tx, studio_rx) = mpsc::sync_channel::<Frame>(32);
     let studio_sink = output.clone();
@@ -484,6 +500,11 @@ fn connection(
                         caps.push(json!("execution_authority_v1"));
                         if paired {
                             caps.push(json!("dispatch_challenge_v1"));
+                            #[cfg(windows)]
+                            if core.pending_root.is_some() {
+                                caps.push(json!("conversation.find"));
+                                caps.push(json!("settings.locale.v1"));
+                            }
                         }
                         #[cfg(windows)]
                         caps.push(json!("extension_directory_v1"));
@@ -551,7 +572,12 @@ fn connection(
         #[cfg(windows)]
         let f = {
             let mut charged = f;
-            let Ok(ticket) = tasks.limits.queued(raw.len() + 512) else {
+            let reply = match charged.lane.as_str() {
+                "history" => 2 * 65536,
+                "locale" => 8192,
+                _ => 0,
+            };
+            let Ok(ticket) = tasks.limits.queued(raw.len() + reply + 512) else {
                 if output
                     .reply(
                         &charged.lane,
@@ -568,6 +594,13 @@ fn connection(
             charged
         };
         drop(raw);
+        #[cfg(windows)]
+        if f.lane == "locale" || f.lane == "history" {
+            if auxiliary.queue(f, &output).is_err() {
+                break Err(CLOSED);
+            }
+            continue;
+        }
         if f.lane == "personal" {
             #[cfg(windows)]
             if !authorized.load(std::sync::atomic::Ordering::Acquire)
@@ -606,12 +639,16 @@ fn connection(
             }
         }
     };
+    #[cfg(windows)]
+    auxiliary.cancel();
     tasks.disconnect();
     #[cfg(windows)]
     private.disconnect();
     drop(send);
     drop(studio_tx);
     output.close();
+    #[cfg(windows)]
+    auxiliary.join()?;
     let library_result = library.join();
     let ordinary_result = ordinary.join();
     library_result.map_err(|_| CLOSED)?;

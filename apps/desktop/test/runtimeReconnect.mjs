@@ -67,7 +67,7 @@ const artifact={version:1,hash,output,evidence:"生成一条",outcome:"pending"}
 for(const scenario of ["handoff","different-owner","invalid-artifact","disconnect","stale"]){
   const daemon=await begin()
   await pair()
-  await send(session)
+  await send(scenario==="handoff"?{...session,capabilities:[...session.capabilities,"conversation.find"]}:session)
   assert.equal(await daemon.mode,"runtime_attached")
   assert.equal(await daemon.reattached,false)
   await assert.rejects(daemon.tasks({op:"task_space_v1"}))
@@ -87,7 +87,25 @@ for(const scenario of ["handoff","different-owner","invalid-artifact","disconnec
   await send(project)
   assert.deepEqual(state.frames.at(-1),{op:"task.get",space,task_ref:ref})
   await send(task)
-  const {page:{rows}}=await page
+  const {page:{rows,project:projectToken,history}}=await page
+  const lookup={action:"history",project:projectToken,query:{mode:"search",query:"原文"}}
+  if(scenario==="handoff"){
+    assert.equal(history,true)
+    const request=invoke(lookup)
+    assert.deepEqual(state.frames.at(-1),{op:"conversation.find",query:{project_ref:space,limit:12,mode:"search",query:"原文"}})
+    const status={provenance:"unverified",availability:"available",reason_code:"source_unverified",local_only:true}
+    const text="原文".repeat(1500)
+    const original={...status,source_ref:"1".repeat(64),position:1,version:1,role:"assistant",text,range:{start:0,end:text.length}}
+    await send({...status,cursor:null,items:[{...original,ticket:"never",session_id:task.session_id}]})
+    assert.deepEqual(await request,{history:{...status,cursor:null,items:[original]}})
+    const denied=invoke(lookup)
+    await send({type:"error",code:"unavailable"})
+    assert.deepEqual(await denied,{error:"stale"})
+    assert.deepEqual(await invoke({...lookup,query:{...lookup.query,send:true}}),{error:"stale"})
+  }else{
+    assert.equal(history,undefined)
+    assert.deepEqual(await invoke(lookup),{error:"stale"})
+  }
   const row=rows[0].row
   assert.notEqual(row,ref)
   assert(!JSON.stringify(rows).includes(id))
@@ -136,7 +154,7 @@ for(const scenario of ["handoff","different-owner","invalid-artifact","disconnec
   assert.equal(state.calls.length,1)
   const next=await handoff({type:"handoff.ready"})
   assert.equal(state.calls.length,2)
-  assert.equal(state.frames.some(f=>f.lane||!["desktop.pair","desktop.handoff","project.open","task.get","artifact.get"].includes(f.op)),false)
+  assert.equal(state.frames.some(f=>f.lane||!["desktop.pair","desktop.handoff","project.open","task.get","artifact.get","conversation.find"].includes(f.op)),false)
   state.child.stdout.write(JSON.stringify(scenario==="handoff"?{resident:true}:offer)+"\n")
   const host=await switching
   if(scenario==="handoff"){

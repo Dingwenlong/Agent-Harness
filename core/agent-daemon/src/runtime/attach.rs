@@ -304,6 +304,8 @@ impl State {
 #[derive(Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
 enum Frame {
+    #[serde(rename = "conversation.find")]
+    Find { query: history::Query },
     #[serde(rename = "project.open")]
     Project {
         space: Option<String>,
@@ -324,6 +326,7 @@ enum Frame {
 }
 #[derive(Default)]
 struct View {
+    history: history::History,
     space: String,
     positions: std::collections::HashMap<String, (&'static str, String)>,
     until: Option<Instant>,
@@ -345,7 +348,10 @@ impl View {
         Ok(token)
     }
 }
-use agent_storage::local_tasks::{authority::ExecutionAuthority, store::dispatch};
+use agent_storage::local_tasks::{
+    authority::ExecutionAuthority,
+    store::{checklist::history, dispatch},
+};
 impl State {
     fn desktop_read(
         &self,
@@ -357,6 +363,22 @@ impl State {
         let pool = self.work.readers.clone();
         let a = actor.clone();
         match frame {
+            Frame::Find { mut query } => {
+                let mut history = std::mem::take(&mut view.history);
+                if view.space != query.project_ref || view.space.is_empty() {
+                    return Err(DENIED);
+                }
+                if let Some(key) = &query.source_session_ref {
+                    query.source_session_ref =
+                        Some(view.get(&query.project_ref, "session_ref", key)?)
+                }
+                let (page, history) = self.reads.read(move || {
+                    let page = history.find(&pool.open(&a)?, query)?;
+                    Ok((page, history))
+                })?;
+                view.history = history;
+                Ok(page)
+            }
             Frame::Project {
                 space,
                 after_task,
@@ -442,11 +464,11 @@ impl State {
             f,
             &json!({"type":"session.describe","host_mode":"standalone","instance_epoch":self.epoch,
             "registration_id":registration,"valid_until":until,
-            "capabilities":["project.open","task.get","artifact.get","desktop.handoff"]}),
+            "capabilities":["project.open","task.get","artifact.get","conversation.find","desktop.handoff"]}),
         )?;
         let mut view = View::default();
         loop {
-            let frame: Frame = recv(f, Duration::from_secs(1800), || {
+            let frame: Frame = recv(f, Duration::from_secs(300), || {
                 self.open() && actor.check().is_ok() && peer.alive()
             })?;
             self.pins.verify()?;
@@ -468,9 +490,17 @@ impl State {
                 self.stop.store(true, Ordering::Release);
                 return send(f, &json!({"type":"handoff.ready"}));
             }
+            let history = matches!(frame, Frame::Find { .. });
+            let _bytes = if history {
+                Some(self.limits.queued(65536 * 2)?)
+            } else {
+                None
+            };
             let reply = self
                 .desktop_read(actor, registration, frame, &mut view)
-                .unwrap_or_else(|_| json!({"type":"error","code":DENIED}));
+                .unwrap_or_else(
+                    |_| json!({"type":"error","code":if history{"unavailable"}else{DENIED}}),
+                );
             self.pins.verify()?;
             actor.check()?;
             if !self.open() || !peer.alive() {

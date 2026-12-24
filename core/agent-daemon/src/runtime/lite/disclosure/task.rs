@@ -21,33 +21,9 @@ const FIELDS: &[(&str, &str)] = &[
     ("steps", "checklist"),
     ("confirmation_until", "utc_ms"),
 ];
-const LABELS: &[&str] = &[
-    "调用方",
-    "受益方",
-    "项目与范围",
-    "操作",
-    "完整目标",
-    "来源会话",
-    "必要条件与上下文",
-    "验收条件",
-    "写入位置",
-    "外发内容",
-    "计费路径",
-    "费用上限",
-    "模型调用上限",
-    "写入与后果",
-    "后台权限",
-    "运行范围",
-    "步骤与剩余预算",
-    "本次确认截止",
-];
-pub(super) fn layout() -> (
-    &'static [(&'static str, &'static str)],
-    &'static [&'static str],
-) {
-    (FIELDS, LABELS)
+pub(super) fn layout() -> &'static [(&'static str, &'static str)] {
+    FIELDS
 }
-
 pub struct LocalDecision<'a> {
     pub caller: &'a ExecutionAuthority,
     pub grant: &'a Grant,
@@ -85,7 +61,7 @@ impl LocalDecision<'_> {
         let release = self.action == "dispatch.release";
         let required = data["required"].as_str().ok_or(DENIED)?;
         let condition = if required.is_empty() {
-            "无".into()
+            "—".into()
         } else {
             quoted(&data["required"])?
         };
@@ -96,7 +72,7 @@ impl LocalDecision<'_> {
             .transpose()?
             .unwrap_or_default();
         let skill = if turn["skill"].is_null() {
-            "无".into()
+            "—".into()
         } else {
             format!(
                 "{} v{}",
@@ -104,16 +80,23 @@ impl LocalDecision<'_> {
                 turn["skill"]["version"]
             )
         };
-        let detail = format!(
-            "项目必含文字 {condition}。本机偏好 {}，技能 {skill}。无外部资料。",
-            if preferences.is_empty() {
-                "无".into()
-            } else {
-                preferences.join("、")
-            }
-        );
+        let detail = words(
+            "requirements",
+            &[
+                &condition,
+                &if preferences.is_empty() {
+                    "—".to_owned()
+                } else {
+                    preferences.join("、")
+                },
+                &skill,
+            ],
+        )?;
         let (action, target, source, context, execution, steps, policy, control) =
             if self.action != "task.submit" {
+                if !matches!(self.action, "task.takeover" | "dispatch.release") {
+                    return Err(DENIED);
+                }
                 let control = data["control_epoch"].as_u64().ok_or(DENIED)?;
                 let rows = data["steps"]
                     .as_array()
@@ -122,27 +105,26 @@ impl LocalDecision<'_> {
                 (
                     self.action,
                     "TaskRun",
-                    text(&data["session_id"])?.to_owned(),
-                    format!(
-                        "{detail} 任务修订 {}，开关修订 {}，控制代次 {control}，上下文摘要 {}",
-                        data["task_revision"],
-                        data["gate_revision"],
-                        text(&data["context_digest"])?
-                    ),
-                    format!(
-                        "仅本机，原任务 {} 的原运行 {}。{}",
-                        text(&data["task_id"])?,
-                        text(&data["run_ref"])?,
-                        if release {
-                            "解除后仍须单独接管。"
-                        } else {
-                            "仅接管本次运行，断线不续权。"
-                        }
-                    ),
-                    format!(
-                    "已完成部分不重做。仅执行尚未认领的整理清单步骤，当前状态 {}。模型预算剩余 0。",
-                    json!(rows)
-                ),
+                    Text::from(text(&data["session_id"])?),
+                    detail.join(words(
+                        "revisions",
+                        &[
+                            &data["task_revision"].as_u64().ok_or(DENIED)?.to_string(),
+                            &data["gate_revision"].as_u64().ok_or(DENIED)?.to_string(),
+                            &control.to_string(),
+                            text(&data["context_digest"])?,
+                        ],
+                    )?),
+                    words(
+                        "run.ref",
+                        &[text(&data["task_id"])?, text(&data["run_ref"])?],
+                    )?
+                    .join(word(if release {
+                        "run.release"
+                    } else {
+                        "run.takeover"
+                    })?),
+                    words("run.steps", &[&json!(rows).to_string()])?,
                     data["policy_revision"].as_u64().ok_or(DENIED)?,
                     Some(control),
                 )
@@ -151,18 +133,20 @@ impl LocalDecision<'_> {
                 (
                     "task.submit",
                     "TaskIntent",
-                    format!(
-                        "{} {}",
+                    words(
                         if binding["mode"] == "new" {
-                            "新建会话"
+                            "new.session"
                         } else {
-                            "本次继续会话"
+                            "current.session"
                         },
-                        text(&binding["session_id"])?
-                    ),
-                    format!("{detail} 上下文摘要 {}", text(&summary["context_digest"])?),
-                    "仅本机，前台执行本次清单，断线不续权".into(),
-                    "整理清单 1 步。模型预算 0。".into(),
+                        &[text(&binding["session_id"])?],
+                    )?,
+                    detail.join(words(
+                        "context.digest",
+                        &[text(&summary["context_digest"])?],
+                    )?),
+                    word("local.foreground")?,
+                    word("local.steps")?,
                     summary["expected_policy_revision"].as_u64().ok_or(DENIED)?,
                     None,
                 )
@@ -190,46 +174,41 @@ impl LocalDecision<'_> {
             input_digest: agent_proto::sha256(text(&data["goal"])?.as_bytes()),
         };
         let values = [
-            format!(
-                "Centaurus 本机客户端 · PID {} · 登记 {}",
-                self.pid, self.grant.id
-            ),
-            "当前 Windows 用户".into(),
+            words("local.client", &[&self.pid.to_string(), &self.grant.id])?,
+            word("user")?,
             self.space.into(),
-            if release {
-                "解除原运行的派发暂停"
+            word(if release {
+                "local.release"
             } else if action == "task.takeover" {
-                "接管原运行"
+                "local.takeover"
             } else {
-                "新建本机清单"
-            }
-            .into(),
-            quoted(&data["goal"])?,
+                "local.submit"
+            })?,
+            quoted(&data["goal"])?.into(),
             source,
             context,
-            quoted(&data["criterion"])?,
-            "写入本项目".into(),
-            "无外发".into(),
-            "不计费".into(),
+            quoted(&data["criterion"])?.into(),
+            word("local.write")?,
+            word("local.outbound")?,
+            word("free")?,
             "0".into(),
-            "0 次".into(),
-            if release {
-                "只解除开关，不启动、不续权、不追加费用。"
+            word("calls")?,
+            word(if release {
+                "local.resume"
             } else {
-                "保存本机任务和结果，不自动验收。"
-            }
-            .into(),
-            "无，不允许离线继续。".into(),
+                "local.save"
+            })?,
+            word("local.background")?,
             execution,
             steps,
-            utc(expires_at)?,
+            utc(expires_at)?.into(),
         ];
         let rows = FIELDS
             .iter()
             .zip(values)
             .map(|(&(id, kind), value)| {
                 let mut h = Hash::new("value-v1");
-                h.text(id).text(&value);
+                h.text(id).text(&value.0[0]);
                 Row {
                     risk: Risk {
                         id,
@@ -241,6 +220,7 @@ impl LocalDecision<'_> {
             })
             .collect();
         Ok(Disclosure {
+            language: 0,
             request,
             rows,
             expires_at,

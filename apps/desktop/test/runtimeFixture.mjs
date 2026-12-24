@@ -50,7 +50,7 @@ async function sha(path){
 // Prepare the same on-disk pairing inputs as package-win.mjs. The application
 // is disposable, the provider channels disabled, and all files stay in one test
 // directory. A feature-gated daemon must also accept explicit test isolation.
-export async function pairedDesktop(base,profile){
+export async function pairedDesktop(base,profile,fresh=false){
   assert(isolated)
   const runtime=createRequire(import.meta.url)("electron")
   const dest=join(base,"package"),exe=join(dest,"Centaurus.exe")
@@ -70,7 +70,8 @@ export async function pairedDesktop(base,profile){
   }))
   await writeFile(join(resources,"edition.json"),JSON.stringify({edition:"lite",components:[]}))
   for(const name of ["personal-text.disabled","personal-connect.disabled"])await writeFile(join(resources,name),"",{flag:"wx"})
-  await initializeFixture(base,profile,config)
+  if(fresh)await mkdir(config)
+  else await initializeFixture(base,profile,config)
   const digest=name=>sha(join(app,"dist",name))
   async function seal(){
     const text_files={}

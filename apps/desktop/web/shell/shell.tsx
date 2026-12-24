@@ -1,3 +1,4 @@
+import {text as tr,listenLocale} from "../../shared/uiLocale"
 import React, {useLayoutEffect, useRef, useState} from "react"
 import {Bell, PanelLeftClose, PanelLeftOpen, Search} from "lucide-react"
 import {captionHeight, type InboxState, type WorkSurface} from "../../shared/desktop"
@@ -28,7 +29,7 @@ function ShellLogo(){
 }
 
 const workTitles:Record<WorkSurface,string>={
-  work:"ChatGPT",history:"模型任务记录",project:"ChatGPT 规划",custom:"自定义模型",reflect:"任务复盘",
+  work:"ChatGPT",history:"chat.modelHistory",project:"chat.modelPlan",custom:"chat.modelCustom",reflect:"chat.modelReflect",
 }
 const OverlayTitle=React.createContext<string|undefined>(undefined)
 const SetOverlayTitle=React.createContext<(title?:string)=>void>(()=>{})
@@ -51,9 +52,11 @@ export function useOverlayTitle(title?:string){
 export function useOpenWork(){
   const setTitle=React.useContext(SetOverlayTitle)
   return async (surface:WorkSurface)=>{
-    setTitle(workTitles[surface])
+    const show=()=>setTitle(surface==="work"?workTitles[surface]:tr(workTitles[surface]))
+    show()
+    const off=listenLocale(show)
     try{return await api.openWork(surface)}
-    finally{setTitle()}
+    finally{off();setTitle()}
   }
 }
 
@@ -69,20 +72,20 @@ function Inbox({info,openFolder}:{info:InboxState[];openFolder:()=>void}) {
   }
   const changed = info.some(folder=>folder.changed)
   return <>
-    <button className="shell-inbox" aria-label={changed?"收件提醒，有变化":"收件提醒"}
-      title="收件提醒" onClick={()=>{toggle(true); fail(false)}}><Bell/>{changed&&<i/>}</button>
-    {open && <Sheet title="收件提醒" close={()=>toggle(false)}>
+    <button className="shell-inbox" aria-label={changed?tr("nav.inboxChange"):tr("nav.inboxTitle")}
+      title={tr("nav.inboxTitle")} onClick={()=>{toggle(true); fail(false)}}><Bell/>{changed&&<i/>}</button>
+    {open && <Sheet title={tr("nav.inboxTitle")} close={()=>toggle(false)}>
       {info.length ? <>
         {info.map(folder=><p key={folder.session}>
           <b>{folder.name}</b> · {watchText[folder.watch]} · {folder.entries.length} 份文件
           {folder.changed && " · 有变化，请刷新列表核对"}
         </p>)}
         {error&&<p role="alert">未能断开，请重试。</p>}
-      </> : <p>在画布或收件箱连接本机文件夹，选择文档导入资料库、发起任务或提炼知识。</p>}
+      </> : <p>{tr("nav.inboxEmpty")}</p>}
       <div className="row">
-        <button className="primary" disabled={busy} onClick={()=>{toggle(false);openFolder()}}>打开收件箱</button>
+        <button className="primary" disabled={busy} onClick={()=>{toggle(false);openFolder()}}>{tr("nav.inboxOpen")}</button>
         {info.length > 0 && <button className="outline" disabled={busy} onClick={disconnect}>
-          {info.length === 1 ? "断开收件箱" : "断开全部连接"}
+          {info.length === 1 ? tr("nav.inboxDisconnect") : tr("nav.disconnectAll")}
         </button>}
       </div>
     </Sheet>}
@@ -107,7 +110,7 @@ export function DesktopFrame({title,inbox,openFolder,find,blocked,children}:Fram
           <button className="shell-toggle" data-left-restore="" aria-controls="left-navigation" disabled={blocked}>
             <PanelLeftClose className="rail-close"/><PanelLeftOpen className="rail-open"/>
           </button>
-          <button className="shell-find" aria-label="全局搜索" title="全局搜索 (Ctrl+K)"
+          <button className="shell-find" aria-label={tr("nav.search")} title={tr("nav.searchTip")}
             aria-keyshortcuts="Control+K Meta+K" disabled={blocked} onClick={find}><Search/></button>
         </>}
         <span className="shell-beta">Alpha <span className="shell-version">v{__APP_VERSION__}</span></span>
@@ -122,6 +125,6 @@ export function DesktopFrame({title,inbox,openFolder,find,blocked,children}:Fram
 }
 
 export function RailSplitter(){
-  return <div role="separator" aria-orientation="vertical" aria-label="调整左侧栏宽度" aria-controls="left-navigation"
-    aria-valuemin={192} tabIndex={0} data-left-grip="" title="拖动调宽，向左拖动隐藏，双击复位"/>
+  return <div role="separator" aria-orientation="vertical" aria-label={tr("nav.resize")} aria-controls="left-navigation"
+    aria-valuemin={192} tabIndex={0} data-left-grip="" title={tr("nav.resizeTip")}/>
 }

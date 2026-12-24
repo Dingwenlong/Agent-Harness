@@ -7,6 +7,7 @@ use rusqlite::Transaction;
 use std::time::{Duration, Instant};
 
 mod dependencies;
+pub mod history;
 mod identity;
 pub mod reader;
 pub mod recovery;

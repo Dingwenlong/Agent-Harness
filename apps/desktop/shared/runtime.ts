@@ -5,9 +5,11 @@ export type RuntimeAction=
   |{action:"mode"}
   |{action:"list";project?:string}
   |{action:"next"}
+  |{action:"history";project:string;query:import("./history").HistoryQuery}
   |{action:"read";row:string}
   |{action:"handoff";row?:string}
 export type RuntimePage={
+  history?:boolean
   projects:{token:string;name:string}[]
   project:string
   rows:{row:string;title:string;state:string}[]
@@ -20,6 +22,7 @@ export type RuntimeEvidence={
 export type RuntimeResult=
   |{mode:RuntimeMode}
   |{page:RuntimePage}
+  |{history:import("./history").HistoryPage}
   |{detail:RuntimeEvidence}
   |{ready:true;review?:RuntimeReview}
   |{error:"busy"|"stale"|"unavailable"|"cancelled"}

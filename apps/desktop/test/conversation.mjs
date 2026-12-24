@@ -159,6 +159,11 @@ try{
     await click("发送")
     await page.locator(".chat-reply-note").waitFor()
     assert.equal(await page.locator(".turn-execution").count(),0)
+    await page.locator(".history-open").click()
+    await page.locator(".history-previous").click()
+    await page.locator(".history-reader [role=status]").filter({hasText:"无法核实上一轮完整问答"}).waitFor()
+    assert.equal(await page.locator(".history-item").count(),0)
+    await page.locator(".history-only").click()
     await composer.fill("保留我的草稿")
     await drag([files[0]])
     await tags.first().waitFor()
@@ -418,6 +423,39 @@ try{
       return {id,before:page.before}
     },(await list()).home)
     assert(source.before>3)
+    // A blank reader is scoped to the project. Selecting a local original
+    // never saves a session, fills the composer, or issues a sendable quote.
+    const sessions=()=>page.evaluate(()=>window.harness.projects.sessions(null,false))
+    const beforeHistory=await sessions()
+    await page.locator(".history-open").click()
+    const reader=page.locator(".history-reader")
+    await reader.waitFor()
+    assert.equal(await reader.locator(".history-previous").count(),0)
+    const term=reader.locator("input")
+    await term.fill("跨页定位内容 3")
+    await term.press("Enter")
+    const row=reader.locator(".history-item")
+    await row.getByText("来源未核实").waitFor()
+    assert.equal(await row.count(),1)
+    await row.getByRole("button",{name:"定位原文"}).click()
+    const selected=reader.locator(".history-selection")
+    await selected.waitFor()
+    assert.equal(await selected.locator("p").textContent(),"原句🙂\n跨页定位内容 3")
+    await selected.getByRole("button",{name:"移除"}).click()
+    await selected.waitFor({state:"detached"})
+    assert.equal(await row.count(),0)
+    await reader.locator(".history-only").click()
+    assert.deepEqual(await sessions(),beforeHistory)
+    assert.equal(await composer.inputValue(),"")
+    assert.equal(await page.locator(".excerpt-card").count(),0)
+    assert(await page.evaluate(async()=>{
+      const api=window.harness.projects,space=(await api.list()).home
+      for(const query of [{mode:"previous",session:"1".repeat(32)},{mode:"search",query:"",ticket:true},
+        {mode:"search",source_ref:"d".repeat(64)}]){
+        try{await api.history({space,query});return false}catch{}
+      }
+      return true
+    }))
     await composer.fill("整理清单；取消预览")
     await click("发送")
     await page.getByRole("button",{name:"继续执行",exact:true}).waitFor()

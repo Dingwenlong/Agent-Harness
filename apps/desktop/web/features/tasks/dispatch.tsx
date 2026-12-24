@@ -1,3 +1,4 @@
+import {text as tr} from "../../../shared/uiLocale"
 import React,{useLayoutEffect,useRef,useState} from "react"
 import {Pause,Play} from "lucide-react"
 import type {DispatchAction} from "../../../shared/agentConsole"
@@ -32,7 +33,7 @@ export function DispatchButton({action,disabled,recheck,confirming}:{
     finally{confirming.current=false;wait(false)}
   }
   return <button type="button" className="dispatch-action" disabled={pending||disabled}
-    onClick={()=>void submit()} title={unknown?"操作结果待核对，重新读取进度":hold?"暂停新步骤，已发出的请求可完成":"恢复原有派发资格"}>
-    {pending?"核对中…":unknown?"重新核对":hold?<><Pause size={14}/>暂停执行</>:<><Play size={14}/>继续执行</>}
+    onClick={()=>void submit()} title={unknown?tr("console.reload"):hold?tr("console.stopNew"):tr("console.resume")}>
+    {pending?tr("console.checking"):unknown?tr("console.recheck"):hold?<><Pause size={14}/>{tr("console.pause")}</>:<><Play size={14}/>{tr("chat.resume")}</>}
   </button>
 }

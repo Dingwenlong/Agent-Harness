@@ -1,3 +1,4 @@
+import {uiLocale} from "../../../shared/uiLocale"
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { FileCode2 } from "lucide-react"
 import type { Asset, Atom, EditRange } from "../../../shared/desktop"
@@ -163,7 +164,7 @@ export function useCodeSource(
       <>
         <div className="row spread project-tally">
           <b>修改范围</b>
-          <span>已选 {total} / 12 行 · {windowed ? "按行截取上下文" : size.toLocaleString("en-US") + " / 6,000 字节"}</span>
+          <span>已选 {total} / 12 行 · {windowed ? "按行截取上下文" : size.toLocaleString(uiLocale()) + " / 6,000 字节"}</span>
         </div>
         {windowed && (
           <p className="k-desc">本机按修改行及周边源码核算上下文，含参考与知识共 6,000 字节。修改行必须完整放入。</p>

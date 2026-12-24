@@ -1,3 +1,4 @@
+import {uiLocale} from "../../../shared/uiLocale"
 import {useEffect,useEffectEvent,useRef,useState} from "react"
 import {BookOpen,Boxes,ChevronDown,FolderPlus,History,Layers3,RefreshCw,Search,ShieldCheck,Wrench} from "lucide-react"
 import {categories,rights,type Category,type DirectoryInput,type DirectoryResult,type ResourceRow,type Editor,type Transfer} from "../../../shared/directory"
@@ -160,7 +161,7 @@ export function Directory({space,kind}:{space:string;kind:Category}){
         <strong>项目目录 · 最近 30 条记录</strong>
         {!page.log.length&&<p>暂无授权记录</p>}
         {page.log.map(r=><div key={r.revision} className="dir-line">
-          <small>#{r.revision} · {new Date(r.at).toLocaleString()}</small>
+          <small>#{r.revision} · {new Date(r.at).toLocaleString(uiLocale())}</small>
           <span>{r.kind==="root"?"项目目录":r.kind==="directory"?"扩展中心":categories[r.kind]}</span>
           <span>{r.action}</span><code title={r.digest}>{r.digest.slice(0,12)}</code>
         </div>)}

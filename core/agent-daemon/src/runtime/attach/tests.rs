@@ -18,7 +18,8 @@ fn profile() -> (Root, PathBuf) {
         .unwrap()
         .to_string_lossy()
         .starts_with("r14-attach-"));
-    assert_eq!(root.path.file_name().unwrap(), "profile");
+    let name = root.path.file_name().unwrap();
+    assert!(name == "profile" || name == "Centaurus 2.9 Preview");
     let app = base.join("package/resources/runtime-test-app-root");
     (root, app)
 }
@@ -28,7 +29,14 @@ fn desktop_helper() {
         return;
     }
     let (r, _) = profile();
-    crate::desktop::resident(&r.path, false).unwrap();
+    let first = std::env::args().any(|arg| arg == "fresh-package");
+    if first {
+        assert_eq!(r.path.file_name().unwrap(), "Centaurus 2.9 Preview");
+        assert!(!r.path.join("project-tasks").exists());
+        lite::FIRST_FIXTURE.set(Some(r.path.clone()));
+    }
+    crate::desktop::resident(&r.path, first).unwrap();
+    assert!(lite::FIRST_FIXTURE.take().is_none());
 }
 #[test]
 fn desktop_host() {

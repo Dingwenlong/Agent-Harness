@@ -169,6 +169,29 @@ fn native_checklist() {
     assert_ne!(a["session_id"], b["session_id"]);
     assert_ne!(a["task_id"], b["task_id"]);
 
+    cli.host(|_| {
+        let result = cli.check(json!({"action":"find","text":GOAL.lines().next().unwrap()}));
+        assert_eq!(
+            result["items"].as_array().map(Vec::len),
+            Some(2),
+            "{result}"
+        );
+        for item in result["items"].as_array().unwrap() {
+            assert_eq!(item["text"], GOAL);
+            assert_eq!(item["provenance"], "verified");
+            assert_eq!(item["local_only"], true);
+            for key in ["ticket", "source_ref", "session_id", "task_id"] {
+                assert!(item.get(key).is_none())
+            }
+        }
+        let previous = cli.check(json!({"action":"previous","session_id":a["session_id"]}));
+        assert_eq!(previous["reason_code"], "previous_missing");
+        let cleared = cli.check(json!({"action":"only_this"}));
+        assert_eq!(cleared["items"], json!([]));
+        assert_eq!(open(), entries);
+        assert_eq!(recover()["receipts"], json!([]));
+    });
+
     let (current, c, old, file, wrong, refused, pending) = cli.host(|_| {
         let current = cli.call("status", Value::Null);
         let c = cli.check(json!({"action":"submit","text":"核对版本；整理清单",

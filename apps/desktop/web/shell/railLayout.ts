@@ -1,3 +1,4 @@
+import {listenLocale,text} from "../../shared/uiLocale"
 // The same interactions are exercised in the standalone design preview.
 export function mountRail(root: HTMLElement, persist = true) {
   const bar = root.querySelector<HTMLElement>(".shell-bar")!
@@ -32,13 +33,13 @@ export function mountRail(root: HTMLElement, persist = true) {
     root.dataset.sidebar = state
     root.style.setProperty("--side-width", w+"px")
     root.toggleAttribute("data-collapse-preview", !!drag && drag.value <= 144)
-    toggle.title = state === "open" ? "收起侧栏" : "展开侧栏"
+    toggle.title = state === "open" ? text("nav.hide") : text("nav.show")
     toggle.setAttribute("aria-label",toggle.title)
     toggle.setAttribute("aria-expanded", String(state !== "closed"))
     grip.hidden = state !== "open"
     grip.setAttribute("aria-valuemax",String(maximum()))
     grip.setAttribute("aria-valuenow",String(w))
-    grip.setAttribute("aria-valuetext",w+" 像素")
+    grip.setAttribute("aria-valuetext",text("nav.pixels",{size:w}))
   }
   function timers() { window.clearTimeout(enter); window.clearTimeout(leave); enter = leave = 0 }
   function dismiss() {
@@ -148,5 +149,6 @@ export function mountRail(root: HTMLElement, persist = true) {
   window.addEventListener("resize",()=>{finish(false);dismiss();render()},options)
   window.addEventListener("blur",()=>{finish(false);timers();if(!blocked())dismiss()},options)
   render()
-  return () => { timers(); events.abort() }
+  const off=listenLocale(render)
+  return () => { off(); timers(); events.abort() }
 }

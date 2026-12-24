@@ -3,43 +3,14 @@
 import assert from "node:assert/strict"
 import {spawn} from "node:child_process"
 import {once} from "node:events"
-import {copyFile,mkdtemp,readFile,rm,writeFile} from "node:fs/promises"
+import {mkdtemp,rm} from "node:fs/promises"
 import {tmpdir} from "node:os"
 import {basename,dirname,join,resolve} from "node:path"
 import {createInterface} from "node:readline"
 import {_electron} from "playwright-core"
-import {isolated,pairedDesktop} from "./runtimeFixture.mjs"
+import {nativeRuntime} from "./nativeRuntime.mjs"
 
-assert(isolated&&process.argv[4],"expected paired isolated binaries")
-const driver=resolve(process.argv[4])
-assert.match(basename(driver),/^agent_daemon-[a-f0-9]+\.exe$/)
 const base=await mkdtemp(join(tmpdir(),"r14-attach-"))
-const profile=join(base,"profile")
-const env={...process.env,CENTAURUS_ATTACH_FIXTURE:profile}
-
-// Adapt libtest's invocation and status line. No changes to desktop startup,
-// pipe authentication, pairing, IPC, rendering or the user's handoff gesture.
-function libtestBridge(){
-  const childProcess=require("node:child_process")
-  const {PassThrough}=require("node:stream")
-  const spawn=childProcess.spawn
-  childProcess.spawn=function(file,args,options){
-    if(args?.[0]!=="desktop-resident")return spawn.apply(this,arguments)
-    if(args.length!==2||args[1]!==process.env.CENTAURUS_ATTACH_FIXTURE)throw Error("unexpected profile")
-    const child=spawn(file,["--exact","runtime::protocol::attach::tests::desktop_helper",
-      "isolated-package-flow","--nocapture","--test-threads=1"],options)
-    const raw=child.stdout,frames=new PassThrough()
-    let started=false
-    raw.on("data",chunk=>{
-      const index=started?0:chunk.indexOf(123)
-      if(index>=0){started=true;frames.write(chunk.subarray(index))}
-    })
-    raw.on("end",()=>frames.end())
-    raw.on("error",error=>frames.destroy(error))
-    Object.defineProperty(child,"stdout",{value:frames})
-    return child
-  }
-}
 
 function ready(child){
   return new Promise((resolve,reject)=>{
@@ -56,12 +27,8 @@ function ready(child){
 
 let host,closed,desktop
 try{
-  const fixture=await pairedDesktop(base,profile)
-  const daemon=join(dirname(fixture.app),"agent-daemon.exe")
-  const main=join(fixture.app,"dist","main.cjs")
-  await copyFile(driver,daemon)
-  await writeFile(main,";("+libtestBridge.toString()+")();\n"+await readFile(main,"utf8"))
-  await fixture.seal()
+  const fixture=await nativeRuntime(base)
+  const {daemon,env,profile}=fixture
   host=spawn(daemon,["--exact","runtime::protocol::attach::tests::desktop_host",
     "isolated-package-flow","--nocapture","--test-threads=1"],
     {env,windowsHide:true,stdio:["pipe","pipe","inherit"]})
@@ -76,6 +43,22 @@ try{
   page.on("pageerror",error=>errors.push(error.message))
   const mode=()=>page.evaluate(async()=>(await window.harness.runtime({action:"mode"})).mode)
   await page.locator(".runtime-browser").waitFor()
+  assert.equal(await mode(),"runtime_attached")
+  const language=page.locator(".runtime-browser header select").filter({has:page.locator('option[value="en"]')})
+  await language.selectOption("en")
+  await page.locator('html[lang="en"]').waitFor()
+  await page.locator(".history-open").click()
+  const reader=page.locator(".history-reader")
+  const term=reader.locator("input")
+  await term.fill("检查安装包")
+  await term.press("Enter")
+  await reader.getByText("Verified source",{exact:true}).waitFor()
+  assert.equal(await reader.locator(".history-item").count(),1)
+  await reader.getByRole("button",{name:"Locate original"}).click()
+  assert.match(await reader.locator(".history-selection p").innerText(),/检查安装包/)
+  await reader.locator(".history-only").click()
+  await language.selectOption("zh-CN")
+  await page.locator('html[lang="zh-CN"]').waitFor()
   assert.equal(await mode(),"runtime_attached")
   await page.locator(".runtime-columns nav button").first().click()
   const article=page.locator('article[aria-label="执行证据"]')

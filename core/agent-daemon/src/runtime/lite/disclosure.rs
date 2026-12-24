@@ -7,10 +7,17 @@ use sha2::{Digest, Sha256};
 
 const ACTION: &str = "ClientPairing";
 const EXPLANATION: u64 = 1;
-const RESOURCE: u64 = 1;
-const LOCALE: &str = "zh-CN";
-pub(crate) fn capabilities(checklist: bool) -> &'static str {
-    if checklist {
+const RESOURCE: u64 = 2;
+mod catalog;
+use catalog::{label, word, words, Text, LOCALES};
+pub(super) fn chrome(locale: &str) -> Result<[&'static str; 3]> {
+    let i = catalog::language(locale)?;
+    Ok([label("title", i)?, label("cancel", i)?, label("accept", i)?])
+}
+pub(crate) fn capabilities(checklist: bool, history: bool) -> &'static str {
+    if checklist && history {
+        "session.describe,client.revoke,checklist.local.v1,agent_dispatch_gate_v1,conversation.find"
+    } else if checklist {
         "session.describe,client.revoke,checklist.local.v1,agent_dispatch_gate_v1"
     } else {
         "session.describe,client.revoke"
@@ -20,10 +27,6 @@ mod task;
 pub use task::LocalDecision;
 const ROLE: &str = "runtime.native.v1";
 const MAX_AGE: u64 = 120_000;
-pub(super) const TITLE: &str = "Centaurus · 本机确认";
-pub(super) const NO: &str = "取消";
-pub(super) const YES: &str = "确认并继续";
-
 pub struct Pairing<'a> {
     pub instance_epoch: &'a str,
     pub connection_id: &'a str,
@@ -143,30 +146,12 @@ const SCHEMA: &[(&str, &str)] = &[
     ("valid_until", "utc_ms"),
     ("confirmation_until", "utc_ms"),
 ];
-const LABELS: &[&str] = &[
-    "调用方",
-    "受益方",
-    "项目与范围",
-    "操作",
-    "授权变化",
-    "写入位置",
-    "外发内容",
-    "计费路径",
-    "费用上限",
-    "模型调用上限",
-    "写入与后果",
-    "后台权限",
-    "读取范围",
-    "可请求操作",
-    "公钥标识",
-    "登记有效期至",
-    "本次确认截止",
-];
 struct Row {
     risk: Risk,
-    value: String,
+    value: Text,
 }
 struct Disclosure {
+    language: usize,
     request: Request,
     rows: Vec<Row>,
     expires_at: u64,
@@ -192,6 +177,9 @@ fn now() -> Result<u64> {
 
 impl Pairing<'_> {
     fn freeze(self) -> Result<Disclosure> {
+        self.freeze_for(false)
+    }
+    fn freeze_for(self, app: bool) -> Result<Disclosure> {
         let valid_until = u64::try_from(self.valid_until).map_err(|_| DENIED)?;
         let start = now()?;
         if self.pid == 0
@@ -208,21 +196,31 @@ impl Pairing<'_> {
         let key_hash = agent_proto::sha256(self.public_key.as_bytes());
         let restore = self.restore.is_some();
         let application = random(16)?;
-        let checklist = self.restore.is_none_or(|g| g.checklist);
-        let scope = if checklist {
+        let role = if app { "centaurus.desktop.v1" } else { ROLE };
+        let checklist = !app && self.restore.is_none_or(|g| g.checklist);
+        let history = checklist && self.restore.is_none_or(|g| g.history);
+        let scope = if app {
+            "settings.locale"
+        } else if history {
+            "owned.local.checklists,owned.local.history.read"
+        } else if checklist {
             "owned.local.checklists"
         } else {
             "[]"
         };
-        let permissions = capabilities(checklist);
+        let permissions = if app {
+            "settings.locale.get,settings.locale.set,settings.locale.changed,operation.get,client.revoke"
+        } else {
+            capabilities(checklist, history)
+        };
         let mut target = Hash::new("client-pairing-v1");
         target
             .text(&application)
             .text(self.proof)
-            .text("Workspace")
+            .text(if app { "Application" } else { "Workspace" })
             .text(self.workspace)
             .text(self.instance_epoch)
-            .text(ROLE)
+            .text(role)
             .text(self.public_key)
             .text(scope)
             .text(permissions)
@@ -247,23 +245,22 @@ impl Pairing<'_> {
                 return Err(DENIED);
             }
             (
-                "恢复原登记。上次异常退出，撤销可能未保存。如不确定，请取消并撤销。",
-                format!(
-                    "仅恢复原登记 {}（授权代次 {}），保留原范围和期限。",
-                    g.id, g.epoch
-                ),
+                word("restore")?,
+                words("restore.delta", &[&g.id, &g.epoch.to_string()])?,
                 g.id.clone(),
                 g.epoch as u64,
             )
         } else {
             let delta = match self.current {
-                Some(g) => format!(
-                    "撤销旧登记 {}（授权代次 {}），另发新号。旧号不可恢复。",
-                    g.id, g.epoch
-                ),
-                None => "创建新登记。".into(),
+                Some(g) => words("replace.delta", &[&g.id, &g.epoch.to_string()])?,
+                None => word("new.delta")?,
             };
-            ("配对，核对本机服务状态。", delta, application, 0)
+            (
+                word(if app { "app.pair" } else { "pair" })?,
+                delta,
+                application,
+                0,
+            )
         };
         let target_digest = target.finish();
         let request = Request {
@@ -285,30 +282,64 @@ impl Pairing<'_> {
         let values = [
             (
                 self.pid.to_string(),
-                format!("Centaurus 本机客户端 · PID {}", self.pid),
+                words("client", &[&self.pid.to_string()])?,
             ),
-            (ROLE.into(), "当前 Windows 用户的本机客户端".into()),
-            (scope.into(), if checklist {"本人在此资料实例中获权的本机清单项目"} else {"无项目访问权限"}.into()),
-            (if restore { "restore" } else { "pair" }.into(), mode.into()),
+            (role.into(), word("user.client")?),
+            (
+                scope.into(),
+                word(if app {
+                    "app.scope"
+                } else if checklist {
+                    "projects"
+                } else {
+                    "no.projects"
+                })?,
+            ),
+            (if restore { "restore" } else { "pair" }.into(), mode),
             (target_digest, delta),
             (
                 self.workspace.into(),
-                format!("本机资料实例 {}", self.workspace),
+                words(
+                    if app { "app.destination" } else { "instance" },
+                    &[self.workspace],
+                )?,
             ),
-            ("none".into(), "无".into()),
-            ("none".into(), "不计费".into()),
+            ("none".into(), word("none")?),
+            ("none".into(), word("free")?),
             ("0".into(), "0".into()),
-            ("0".into(), "0 次".into()),
+            ("0".into(), word("calls")?),
             (
                 "local_write".into(),
-                "保存本机登记，不执行任务，不恢复执行资格。".into(),
+                word(if app { "app.effect" } else { "pair.effect" })?,
             ),
-            ("none".into(), "无".into()),
-            (scope.into(), if checklist {"本登记状态、项目会话标识、本机清单状态、证据和结果"}else{"仅本登记状态"}.into()),
-            (permissions.into(), if checklist {"查看与撤销本登记。可请求本机建单、受限解除暂停和接管，须逐次确认。不能代为验收。"}else{"查看本登记状态、撤销本登记"}.into()),
-            (key_hash.clone(), key_hash),
-            (valid_until.to_string(), utc(valid_until)?),
-            (expires_at.to_string(), utc(expires_at)?),
+            ("none".into(), word("none")?),
+            (
+                scope.into(),
+                word(if app {
+                    "app.read"
+                } else if history {
+                    "scope.history"
+                } else if checklist {
+                    "scope.tasks"
+                } else {
+                    "scope.status"
+                })?,
+            ),
+            (
+                permissions.into(),
+                word(if app {
+                    "app.actions"
+                } else if history {
+                    "actions.history"
+                } else if checklist {
+                    "actions.tasks"
+                } else {
+                    "actions.status"
+                })?,
+            ),
+            (key_hash.clone(), key_hash.into()),
+            (valid_until.to_string(), utc(valid_until)?.into()),
+            (expires_at.to_string(), utc(expires_at)?.into()),
         ];
         if values.len() != SCHEMA.len() {
             return Err(DENIED);
@@ -330,6 +361,7 @@ impl Pairing<'_> {
             })
             .collect();
         Ok(Disclosure {
+            language: 0,
             request,
             rows,
             expires_at,
@@ -368,14 +400,9 @@ impl Manifest {
     }
 }
 impl Disclosure {
-    fn layout(
-        &self,
-    ) -> (
-        &'static [(&'static str, &'static str)],
-        &'static [&'static str],
-    ) {
+    fn layout(&self) -> &'static [(&'static str, &'static str)] {
         if self.request.action == ACTION {
-            (SCHEMA, LABELS)
+            SCHEMA
         } else {
             task::layout()
         }
@@ -389,10 +416,33 @@ impl Disclosure {
         h.finish()
     }
     fn manifest(&self) -> Result<Manifest> {
-        let (fields, labels) = self.layout();
-        if labels.len() != fields.len() || self.rows.len() != fields.len() {
+        let fields = self.layout();
+        if self.rows.len() != fields.len() || self.language >= LOCALES.len() {
             return Err(DENIED);
         }
+        // Fallback is confined to a missing translation. Unknown keys, schema
+        // failures or an incomplete baseline cannot authorize the action.
+        let complete = |i: usize| -> Result<bool> {
+            let mut complete = true;
+            for key in ["title", "cancel", "accept"] {
+                complete &= !label(key, i)?.is_empty()
+            }
+            for (row, &(id, kind)) in self.rows.iter().zip(fields) {
+                if row.risk.id != id || row.risk.kind != kind {
+                    return Err(DENIED);
+                }
+                complete &= !row.value.0[i].is_empty() && !label(id, i)?.is_empty();
+            }
+            Ok(complete)
+        };
+        if !complete(0)? {
+            return Err(DENIED);
+        }
+        let index = if complete(self.language)? {
+            self.language
+        } else {
+            0
+        };
         let mut schema = Hash::new("parameters-v1");
         let mut bundle = Hash::new("bundle-v1");
         schema.list(fields.len());
@@ -400,21 +450,15 @@ impl Disclosure {
             .text(self.request.action)
             .number(EXPLANATION)
             .number(RESOURCE)
-            .text(LOCALE)
-            .text(TITLE)
-            .text(NO)
-            .text(YES)
-            .list(labels.len());
-        for (row, (&(id, kind), label)) in self.rows.iter().zip(fields.iter().zip(labels)) {
-            if row.risk.id != id
-                || row.risk.kind != kind
-                || row.value.is_empty()
-                || label.is_empty()
-            {
-                return Err(DENIED);
-            }
+            .text(LOCALES[index])
+            .text(catalog::fingerprint());
+        for key in chrome(LOCALES[index])? {
+            bundle.text(key);
+        }
+        bundle.list(fields.len());
+        for &(id, kind) in fields {
             schema.text(id).text(kind);
-            bundle.text(id).text(label);
+            bundle.text(id).text(label(id, index)?);
         }
         Ok(Manifest {
             action: self.request.action,
@@ -422,9 +466,9 @@ impl Disclosure {
             required: fields.to_vec(),
             parameter_schema_digest: schema.finish(),
             originals_digest: self.digest("originals-v1"),
-            requested_locale: LOCALE,
-            effective_locale: LOCALE,
-            fallback: false,
+            requested_locale: LOCALES[self.language],
+            effective_locale: LOCALES[index],
+            fallback: index != self.language,
             resource_version: RESOURCE,
             bundle_digest: bundle.finish(),
         })
@@ -433,13 +477,16 @@ impl Disclosure {
         if self.manifest()? != *manifest {
             return Err(DENIED);
         }
-        Ok(self
-            .rows
-            .iter()
-            .zip(self.layout().1)
-            .map(|(row, label)| format!("{label}　{}", row.value))
-            .collect::<Vec<_>>()
-            .join("\r\n"))
+        let i = catalog::language(manifest.effective_locale)?;
+        let mut lines = Vec::with_capacity(self.rows.len());
+        for row in &self.rows {
+            let value = &row.value.0[i];
+            if value.contains(['\r', '\n', '\0']) {
+                return Err(DENIED);
+            }
+            lines.push(format!("{}　{}", label(row.risk.id, i)?, value));
+        }
+        Ok(lines.join("\r\n"))
     }
     fn shown(&self, manifest: &Manifest, text: &str) -> Result<Vec<Shown>> {
         if text != self.render(manifest)? {
@@ -636,9 +683,10 @@ impl Pending {
         seq: u64,
         display: &Display,
         invalidated: &Arc<AtomicBool>,
+        language: usize,
     ) -> Result<()> {
         let Self {
-            intent,
+            mut intent,
             live,
             until,
             reply,
@@ -646,8 +694,10 @@ impl Pending {
         if !live.load(Ordering::Acquire) || Instant::now() >= until {
             return Ok(());
         }
+        intent.language = language;
         let challenge = Challenge::issue(&intent, session)?;
         let q = Question {
+            chrome: chrome(challenge.manifest.effective_locale)?,
             text: intent.render(&challenge.manifest)?,
             live: live.clone(),
             until,
@@ -676,6 +726,19 @@ impl Pending {
 }
 
 impl Lite {
+    pub(crate) fn set_locale(&self, locale: &str) {
+        if let Ok(i) = catalog::language(locale) {
+            self.fifo.locale.store(i, Ordering::Release)
+        }
+    }
+    pub(crate) fn application_pairing(
+        &self,
+        pair: Pairing<'_>,
+        live: Arc<AtomicBool>,
+        until: Instant,
+    ) -> Result<Receiver<Receipt>> {
+        self.request(pair.freeze_for(true)?, live, until)
+    }
     pub(crate) fn desktop_pairing(
         &self,
         pair: Pairing<'_>,
@@ -689,43 +752,26 @@ impl Lite {
         {
             return Err(DENIED);
         }
+        let pid = pair.pid.to_string();
         let mut item = pair.freeze()?;
         let mut target = Hash::new("desktop-pairing-v1");
         target
             .text(&item.request.target_digest)
             .text(registration)
             .text("owned.local.checklists.read")
+            .text("conversation.find")
             .text("desktop.handoff");
         item.request.target_digest = target.finish();
         item.request.registration_or_application = registration.to_owned();
         for (key, value) in [
-            (
-                "caller",
-                format!("Centaurus 桌面主进程 · {}", item.rows[0].value),
-            ),
-            ("beneficiary", "当前 Windows 用户的桌面应用".to_owned()),
-            ("project", "本人在此资料实例中获权的本机清单项目".to_owned()),
-            (
-                "action",
-                "本次连接配对，允许只读查看和明确请求切回桌面。".to_owned(),
-            ),
-            (
-                "authorization_delta",
-                "只对本次连接生效，断开立即失效。保留原生客户端登记。".to_owned(),
-            ),
-            (
-                "consequence",
-                "仅在内存保存本次许可。无其他连接和未结操作时，可停止独立服务并切回桌面。"
-                    .to_owned(),
-            ),
-            (
-                "read_scope",
-                "项目名、可写会话标识、本机清单、状态、证据和结果。".to_owned(),
-            ),
-            (
-                "capabilities",
-                "只读查看。选择「回到桌面验收」或「切换到桌面工作台」才切换宿主。不能建单、执行、接管或代为验收。".to_owned(),
-            ),
+            ("caller", words("desktop.client", &[&pid])?),
+            ("beneficiary", word("desktop.user")?),
+            ("project", word("projects")?),
+            ("action", word("desktop.action")?),
+            ("authorization_delta", word("desktop.delta")?),
+            ("consequence", word("desktop.effect")?),
+            ("read_scope", word("desktop.read")?),
+            ("capabilities", word("desktop.actions")?),
         ] {
             let row = item
                 .rows
@@ -733,7 +779,7 @@ impl Lite {
                 .find(|row| row.risk.id == key)
                 .ok_or(DENIED)?;
             let mut h = Hash::new("value-v1");
-            h.text(key).text(&value);
+            h.text(key).text(&value.0[0]);
             row.risk.value_digest = h.finish();
             row.value = value;
         }
@@ -842,6 +888,48 @@ mod tests {
         assert!(!outstanding.approved());
     }
     #[test]
+    fn changing_language_does_not_reissue_or_retranslate_a_live_confirmation() {
+        let ui = Lite::automated().unwrap();
+        for (lang, cost, button) in [
+            ("en", "Cost limit　0", "Confirm"),
+            ("zh-TW", "費用上限　0", "確認並繼續"),
+            ("zh-CN", "费用上限　0", "确认并继续"),
+        ] {
+            ui.set_locale(lang);
+            let receipt = ask(&ui).recv_timeout(Duration::from_secs(7)).unwrap();
+            ui.set_locale(if lang == "en" { "zh-TW" } else { "en" });
+            let m = &receipt.challenge.manifest;
+            assert_eq!(m.effective_locale, lang);
+            assert_eq!(m.requested_locale, lang);
+            assert!(!m.fallback);
+            assert_eq!(chrome(lang).unwrap()[2], button);
+            assert!(receipt.intent.render(m).unwrap().contains(cost));
+            assert!(receipt.approved());
+        }
+    }
+    #[test]
+    fn missing_translation_falls_back_as_a_group_but_unknown_risks_block() {
+        let mut intent = pair().freeze_for(true).unwrap();
+        intent.language = 1;
+        let manifest = intent.manifest().unwrap();
+        let english = intent.render(&manifest).unwrap();
+        assert!(english.contains("application language"));
+        assert!(!english.contains("checklist"));
+        intent.rows[2].value.0[1].clear();
+        assert!(intent.render(&manifest).is_err());
+        let m = intent.manifest().unwrap();
+        assert!(m.fallback && m.requested_locale == "en" && m.effective_locale == "zh-CN");
+        let body = intent.render(&m).unwrap();
+        assert!(
+            body.contains("费用上限　0") && body.contains("应用语言") && !body.contains("Caller")
+        );
+        intent.rows[2].value.0[0].clear();
+        assert!(intent.manifest().is_err());
+        let mut unknown = pair().freeze().unwrap();
+        unknown.rows[8].risk.id = "hidden_fee";
+        assert!(unknown.manifest().is_err());
+    }
+    #[test]
     fn incompatible_lite_manifest_never_confirms() {
         let intent = pair().freeze().unwrap();
         for mutate in [
@@ -875,6 +963,7 @@ mod tests {
     #[test]
     fn restore_keeps_original_authority_and_deadline() {
         let grant = Grant {
+            history: false,
             checklist: true,
             id: EPOCH.into(),
             epoch: 5,

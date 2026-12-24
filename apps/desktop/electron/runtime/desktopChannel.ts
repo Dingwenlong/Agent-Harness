@@ -16,6 +16,7 @@ export function desktopChannel(offer:any,connected:()=>void,closed:()=>void){
     typeof offer.created!=="string"||!/^[1-9]\d{0,19}$/.test(offer.created)||BigInt(offer.created)>0xffffffffffffffffn)throw unavailable()
   const pipe=createConnection("\\\\.\\pipe\\centaurus-runtime-desktop-"+offer.connect)
   let stage:"proof"|"pairing"|"active"|"closed"="proof"
+  let history=false
   let awaiting:{op:string;resolve:(result:any)=>void;reject:(error:Error)=>void}|undefined
   let deadline=setTimeout(close,10_000)
   let expiry:ReturnType<typeof setTimeout>|undefined
@@ -51,6 +52,7 @@ export function desktopChannel(offer:any,connected:()=>void,closed:()=>void){
         message.type!=="session.describe"||message.host_mode!=="standalone"||message.instance_epoch!==offer.instance_epoch||
         !hex(message.registration_id)||!Number.isSafeInteger(message.valid_until)||ttl<=0||ttl>1_800_000||
         !Array.isArray(features)||!["project.open","task.get","artifact.get","desktop.handoff"].every(op=>features.includes(op)))return close()
+      history=features.includes("conversation.find")
       stage="active"
       clearTimeout(deadline)
       expiry=setTimeout(close,ttl)
@@ -62,13 +64,19 @@ export function desktopChannel(offer:any,connected:()=>void,closed:()=>void){
     if(call.op==="desktop.handoff"){
       if(!((exact(message,["type"])&&message.type==="handoff.ready")||
         (exact(message,["type","code"])&&message.type==="error"&&message.code==="instance_busy")))return close()
+    }else if(call.op==="conversation.find"&&message.type==="error"&&message.code==="unavailable"&&exact(message,["type","code"])){
+      clearTimeout(deadline)
+      awaiting=undefined
+      call.reject(unavailable())
+      return
     }else if(message.type)return close()
     clearTimeout(deadline)
     awaiting=undefined
     call.resolve(message)
     if(message.type==="handoff.ready")close()
   },close,()=>stage==="active"?65535:4095)
-  function request(op:"project.open"|"task.get"|"artifact.get"|"desktop.handoff",fields:Record<string,unknown>={}):Promise<any>{
+  function request(op:"project.open"|"task.get"|"artifact.get"|"conversation.find"|"desktop.handoff",fields:Record<string,unknown>={}):Promise<any>{
+    if(op==="conversation.find"&&!history)return Promise.reject(unavailable())
     if(awaiting||stage!=="active"||!pipe.writable||Object.hasOwn(fields,"op"))return Promise.reject(unavailable())
     const frame=JSON.stringify({op,...fields})+"\n"
     if(Buffer.byteLength(frame)>4096)return Promise.reject(unavailable())
@@ -78,6 +86,6 @@ export function desktopChannel(offer:any,connected:()=>void,closed:()=>void){
       try{pipe.write(frame)}catch{close()}
     })
   }
-  return {request,close}
+  return {request,close,get history(){return history}}
 }
 export type RuntimeChannel=ReturnType<typeof desktopChannel>

@@ -76,10 +76,13 @@ impl Trust {
     pub fn verify(&self, file: &File, client: bool) -> Result<Peer> {
         let pid = pipe::process(file, client).map_err(|_| DENIED)?;
         let peer = Peer::pin(pid)?;
-        if peer.digest != self.hash || !peer.alive() || pipe::process(file, client)? != pid {
+        if !self.same_image(&peer) || pipe::process(file, client)? != pid {
             return Err(DENIED);
         }
         Ok(peer)
+    }
+    pub(super) fn same_image(&self, peer: &Peer) -> bool {
+        peer.digest == self.hash && peer.alive()
     }
 }
 
@@ -137,9 +140,17 @@ pub fn identity(p: &Peer) -> (u32, u64) {
     (p.pid, p.created)
 }
 pub fn send(f: &mut File, v: &impl serde::Serialize) -> Result<()> {
+    send_bounded(f, v, 4096)
+}
+// Only after pairing, and only for a reply to a locally authorized history
+// query. Requests, negotiation and all other replies keep the 4 KiB limit.
+pub(super) fn history_reply(f: &mut File, v: &serde_json::Value) -> Result<()> {
+    send_bounded(f, v, 65536)
+}
+fn send_bounded(f: &mut File, v: &impl serde::Serialize, max: usize) -> Result<()> {
     let mut buf = serde_json::to_vec(v).map_err(|_| INVALID)?;
     buf.push(b'\n');
-    if buf.len() > 4096 {
+    if buf.len() > max {
         return Err("busy");
     }
     // Handles are nonblocking. A partial write invalidates the channel.
@@ -153,7 +164,21 @@ pub fn recv<T: DeserializeOwned>(
     timeout: Duration,
     alive: impl Fn() -> bool,
 ) -> Result<T> {
-    let mut buf = [0u8; 4096];
+    recv_bounded(f, timeout, alive, &mut [0; 4096])
+}
+pub(super) fn read_history_reply(
+    f: &mut File,
+    timeout: Duration,
+    alive: impl Fn() -> bool,
+) -> Result<serde_json::Value> {
+    recv_bounded(f, timeout, alive, &mut vec![0; 65536])
+}
+fn recv_bounded<T: DeserializeOwned>(
+    f: &mut File,
+    timeout: Duration,
+    alive: impl Fn() -> bool,
+    buf: &mut [u8],
+) -> Result<T> {
     let mut n = 0;
     let begin = Instant::now();
     while begin.elapsed() < timeout && alive() {
@@ -213,7 +238,7 @@ pub fn offer(f: &mut File, trust: &Trust, alive: impl Fn() -> bool) -> Result<(F
     }
     Ok((data, other, proof.control))
 }
-fn connect(name: &str) -> Result<File> {
+pub(super) fn connect(name: &str) -> Result<File> {
     let file = pipe::connect(name).map_err(|e| match e.raw_os_error() {
         Some(2) => "not_running",
         Some(231) => BUSY,

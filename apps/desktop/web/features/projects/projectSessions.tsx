@@ -1,3 +1,4 @@
+import {text as tr,uiLocale,uiStatus} from "../../../shared/uiLocale"
 import React,{useEffect,useLayoutEffect,useRef,useState} from "react"
 import {Archive,ArchiveRestore,Check,ChevronDown,ChevronRight,CodeXml,Ellipsis,FileText,Folder,MessageSquare,PanelsTopLeft,Plus,Settings2,Trash2,X} from "lucide-react"
 import {TaskExecution} from "../tasks/execution"
@@ -183,11 +184,11 @@ function SessionList({scope,archived,revision,projects,menu,setMenu,children}:{
     if(target&&(scope===null||scope===target.space)&&!page?.entries.some(r=>
       r.id===target.id&&r.space===target.space&&r.generation===target.generation))setMenu(undefined)
   },[menu,page,scope,setMenu])
-  return <div className="session-list" aria-label={archived?"已归档对话":scope?"项目对话":"最近对话"} aria-busy={loading}>
+  return <div className="session-list" aria-label={archived?tr("nav.archived"):scope?tr("nav.projectChats"):tr("nav.recents")} aria-busy={loading}>
     {page?.entries.map(children)}
     {error?<button onClick={()=>void load()}>重试加载对话</button>:page?.before?
       <button disabled={loading} onClick={()=>void load(page.before)}>加载更多</button>:
-      !page?.entries.length&&!loading&&<small>{archived?"暂无归档":"暂无对话"}</small>}
+      !page?.entries.length&&!loading&&<small>{archived?tr("nav.noArchive"):tr("nav.noChats")}</small>}
   </div>
 }
 
@@ -289,19 +290,19 @@ export function SessionRail({initial,projects,home,selected,session,revision,boa
     const active=session===row.id&&selected===row.space
     return <div className="session-line" key={row.space+row.id}>
       <button className={active?"current":""} aria-current={active?"page":undefined}
-        title={[project,title,row.summary,"右键查看操作"].filter(Boolean).join(" · ")} aria-label={(archived?"恢复会话 · ":"打开会话 · ")+title}
+        title={[project,title,row.summary,"右键查看操作"].filter(Boolean).join(" · ")} aria-label={(archived?tr("nav.restoreChat")+" · ":tr("nav.openChat")+" · ")+title}
         aria-haspopup="menu" aria-keyshortcuts="Shift+F10" aria-expanded={menu?.row?.id===row.id&&menu.row.space===row.space}
         onContextMenu={e=>showMenu(e,row)} onKeyDown={e=>showMenu(e,row)}
         onClick={()=>{setMenu(undefined);archived?archive(row,false):open(row)}}>
         {archived?<ArchiveRestore/>:<MessageSquare/>}
-        <span>{title}</span>{row.draft&&<small>草稿</small>}
+        <span>{title}</span>{row.draft&&<small>{tr("chat.draft")}</small>}
       </button>
     </div>
   }
   const entries=(scope:string|null)=><SessionList key={archived?"archived":"active"} scope={scope} archived={archived}
     revision={scope===null?revision.recent:revision.bySpace[scope]??revision.all} projects={projects}
     menu={menu} setMenu={setMenu}>{renderRow}</SessionList>
-  const exitArchive=archived&&<button className="session-unfilter" onClick={()=>history(false)}><ChevronRight/>退出归档视图</button>
+  const exitArchive=archived&&<button className="session-unfilter" onClick={()=>history(false)}><ChevronRight/>{tr("nav.leaveArchive")}</button>
   async function submitNewProject(e:React.FormEvent){
     e.preventDefault()
     const trimmed=newName.trim()
@@ -312,16 +313,16 @@ export function SessionRail({initial,projects,home,selected,session,revision,boa
     }finally{setSavingProject(false)}
   }
   return <div className="session-tree">
-    <div className="nav-label">项目
-      <button className="session-icon" title="创建项目" aria-label="添加项目" disabled={busy||savingProject}
+    <div className="nav-label">{tr("nav.projects")}
+      <button className="session-icon" title={tr("nav.create")} aria-label={tr("nav.add")} disabled={busy||savingProject}
         onClick={()=>{setCreating(v=>!v);setNewName("")}}><Plus/></button></div>
     {creating&&<form className="project-inline-create" onSubmit={e=>void submitNewProject(e)}>
       <Folder size={15}/>
-      <input aria-label="项目名称" autoFocus maxLength={64} disabled={busy||savingProject}
-        placeholder="项目名称，回车创建" value={newName} onChange={e=>setNewName(e.target.value)}
+      <input aria-label={tr("nav.projectName")} autoFocus maxLength={64} disabled={busy||savingProject}
+        placeholder={tr("nav.nameEnter")} value={newName} onChange={e=>setNewName(e.target.value)}
         onKeyDown={e=>{if(e.key==="Escape"){e.preventDefault();setCreating(false);setNewName("")}}}
         onBlur={()=>{if(!newName.trim()&&!savingProject)setCreating(false)}}/>
-      <button type="submit" className="session-icon" aria-label="创建项目" title="创建项目"
+      <button type="submit" className="session-icon" aria-label={tr("nav.create")} title={tr("nav.create")}
         disabled={!newName.trim()||busy||savingProject}><Check size={14}/></button>
       <button type="button" className="session-icon" aria-label="取消创建" title="取消 (Esc)"
         disabled={savingProject} onMouseDown={e=>e.preventDefault()}
@@ -335,11 +336,11 @@ export function SessionRail({initial,projects,home,selected,session,revision,boa
       const showBoards=boardsOpen[p.id]??(boardSpace===p.id)
       return <React.Fragment key={p.id}>
         <div className="session-line">
-          <button className={isCurrent?"project-active":""} aria-expanded={expanded} aria-label={"项目 · "+p.name}
+          <button className={isCurrent?"project-active":""} aria-expanded={expanded} aria-label={tr("nav.projects")+" · "+p.name}
             aria-controls={expanded?"project-branch-"+p.id:undefined} onClick={()=>toggleProject(p.id)}>
             {expanded?<ChevronDown/>:<Folder/>}<span>{p.name}</span></button>
-          <button className="session-icon" aria-label={"项目设置 · "+p.name} title={"设置「"+p.name+"」的规则与隐私权限"} onClick={()=>configureProject(p.id)}><Settings2 size={14}/></button>
-          <button className="session-icon" aria-label={"新对话 · "+p.name} title={"在「"+p.name+"」中开始新对话"} onClick={()=>create(p.id)}><Plus/></button>
+          <button className="session-icon" aria-label={tr("nav.rule")+" · "+p.name} title={tr("nav.configure",{name:p.name})} onClick={()=>configureProject(p.id)}><Settings2 size={14}/></button>
+          <button className="session-icon" aria-label={tr("nav.home")+" · "+p.name} title={tr("nav.newInProject",{name:p.name})} onClick={()=>create(p.id)}><Plus/></button>
         </div>
         {expanded&&<div className="project-branch" id={"project-branch-"+p.id} role="group" aria-label={p.name}>
           {entries(p.id)}
@@ -348,10 +349,10 @@ export function SessionRail({initial,projects,home,selected,session,revision,boa
               <button type="button" aria-expanded={showBoards}
                 onClick={()=>setBoardsOpen(prev=>({...prev,[p.id]:!showBoards}))}>
                 {showBoards?<ChevronDown size={13}/>:<ChevronRight size={13}/>}
-                <span>画布</span><small>{ownedBoards.length}</small>
+                <span>{tr("nav.boardGroup")}</span><small>{ownedBoards.length}</small>
               </button>
               <button type="button" className="session-icon" disabled={busy}
-                aria-label={"新建画布 · "+p.name} title={"在「"+p.name+"」中新建画布"}
+                aria-label={tr("nav.newBoard")+" · "+p.name} title={tr("nav.makeBoard",{name:p.name})}
                 onClick={()=>createBoard(p.id)}><Plus/></button>
             </div>
             {showBoards&&ownedBoards.map(b=>{
@@ -364,7 +365,7 @@ export function SessionRail({initial,projects,home,selected,session,revision,boa
                     <PanelsTopLeft/><span>{b.name}</span>
                   </button>
                   {removable&&<button type="button" className="session-icon board-delete-btn" disabled={busy}
-                    aria-label={"移除空画布 · "+b.name} title={"移除空画布「"+b.name+"」"}
+                    aria-label={tr("nav.removeBoard")+" · "+b.name} title={tr("nav.deleteBoard",{name:b.name})}
                     onClick={()=>deleteBoard(b)}><Trash2 size={13}/></button>}
                 </div>
                 {!!lines.length&&<div className="ct-branch">
@@ -376,36 +377,36 @@ export function SessionRail({initial,projects,home,selected,session,revision,boa
               </div>
             })}
           </div>:<button className="project-new-board" disabled={busy}
-            aria-label={"启用画布 · "+p.name}
-            title={"为「"+p.name+"」启用画布"}
-            onClick={()=>createBoard(p.id)}><PanelsTopLeft size={14}/><span>启用画布</span></button>}
+            aria-label={tr("nav.boardOn")+" · "+p.name}
+            title={tr("nav.showBoard",{name:p.name})}
+            onClick={()=>createBoard(p.id)}><PanelsTopLeft size={14}/><span>{tr("nav.boardOn")}</span></button>}
         </div>}
       </React.Fragment>
     })}
     <div className="session-line session-tabs">
       <button aria-pressed={!filtered&&!archived} onContextMenu={e=>showMenu(e)} onKeyDown={e=>showMenu(e)}
-        onClick={()=>{setMenu(undefined);history(false);setExpandedProjects(new Set())}}>最近对话</button>
-      <button aria-label="对话列表选项" title="对话列表选项" aria-haspopup="menu" aria-expanded={!!menu&&!menu.row}
+        onClick={()=>{setMenu(undefined);history(false);setExpandedProjects(new Set())}}>{tr("nav.recents")}</button>
+      <button aria-label={tr("nav.options")} title={tr("nav.options")} aria-haspopup="menu" aria-expanded={!!menu&&!menu.row}
         onClick={e=>showMenu(e)} onContextMenu={e=>showMenu(e)} onKeyDown={e=>showMenu(e)}><Ellipsis/></button>
     </div>
     {!filtered&&exitArchive}
     {!filtered&&entries(null)}
-    {menu&&<div ref={panel} popover="manual" className="session-menu" role="menu" aria-label={menu.row?"对话操作":"对话列表选项"} onKeyDown={menuKey}>
-      {menu.row&&!archived&&<button role="menuitem" onClick={()=>{setMenu(undefined);open(menu.row!)}}><MessageSquare/>打开对话</button>}
+    {menu&&<div ref={panel} popover="manual" className="session-menu" role="menu" aria-label={menu.row?tr("nav.actions"):tr("nav.options")} onKeyDown={menuKey}>
+      {menu.row&&!archived&&<button role="menuitem" onClick={()=>{setMenu(undefined);open(menu.row!)}}><MessageSquare/>{tr("nav.open")}</button>}
       {menu.row?<button role="menuitem" onClick={()=>{setMenu(undefined);archive(menu.row!,!archived)}}>
-        {archived?<><ArchiveRestore/>恢复对话</>:<><Archive/>归档对话</>}
+        {archived?<><ArchiveRestore/>{tr("nav.restore")}</>:<><Archive/>{tr("nav.archive")}</>}
       </button>:<button role="menuitem" onClick={()=>{setMenu(undefined);history(!archived)}}>
-        {archived?<><MessageSquare/>退出归档视图</>:<><Archive/>查看已归档对话</>}
+        {archived?<><MessageSquare/>{tr("nav.leaveArchive")}</>:<><Archive/>{tr("nav.viewArchive")}</>}
       </button>}
     </div>}
   </div>
 }
 
 export function TaskResultCard({task,onOpen,hasProgress=false}:{task?:TaskRow;onOpen:()=>void;hasProgress?:boolean}){
-  const status=task?taskStatus(task):""
+  const status=task?uiStatus(taskStatus(task)):""
   const isCode=task?.mode==="coding"
   const title=task?task.goal.replace(/\s+/g," "):"查看任务"
-  const meta=task?[localLabels[task.action],new Date(task.created).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})].filter(Boolean).join(" · "):""
+  const meta=task?[localLabels[task.action],new Date(task.created).toLocaleString(uiLocale(),{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})].filter(Boolean).join(" · "):""
   return <button className="ct-task-card" aria-label={"查看任务"+(status?" · "+status:"")} onClick={onOpen}>
     <span className={isCode?"ct-glyph code":"ct-glyph"}>{isCode?<CodeXml size={16}/>:<FileText size={16}/>}</span>
     <span className="ct-task-card-body">

@@ -294,9 +294,21 @@ fn release_result(mut row: Value, digest: &str) -> Value {
 
 impl reader::Reader {
     pub fn task_get(&self, space: &str, id: &str, takeover_op_key: Option<&str>) -> Result<Value> {
-        self.read(space, |s, db, a| {
-            snapshot(s, db, a, space, id, takeover_op_key).map(|x| x.row)
-        })
+        let read = || {
+            self.read(space, |s, db, a| {
+                snapshot(s, db, a, space, id, takeover_op_key).map(|x| x.row)
+            })
+        };
+        let row = read()?;
+        // A worker can commit its receipt and exit between opening the WAL
+        // snapshot and sampling occupancy. Recheck once in a fresh snapshot;
+        // no dispatch or lease is ever created by either read. A genuinely
+        // unresolved dispatch still requires review.
+        if row["reason_code"] == "unproven_dispatch" {
+            read()
+        } else {
+            Ok(row)
+        }
     }
 
     pub fn takeover_preview(&self, input: &Takeover) -> Result<Value> {

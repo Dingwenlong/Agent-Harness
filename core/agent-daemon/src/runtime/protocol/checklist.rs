@@ -72,6 +72,8 @@ impl Work {
 #[derive(Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
 enum Frame {
+    #[serde(rename = "conversation.find")]
+    Find { query: local::history::Query },
     #[serde(rename = "project.open")]
     Project {
         space: Option<String>,
@@ -174,6 +176,8 @@ struct Intent {
 }
 #[derive(Default)]
 struct View {
+    history: local::history::History,
+    session_until: Option<Instant>,
     space: String,
     refs: HashMap<String, (&'static str, String)>,
     input: Option<Input>,
@@ -221,7 +225,10 @@ struct Session<'a> {
     view: View,
 }
 impl Session<'_> {
-    fn read(&self, call: impl FnOnce(Reader) -> Result<Value> + Send + 'static) -> Result<Value> {
+    fn read<T: Send + 'static>(
+        &self,
+        call: impl FnOnce(Reader) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         let pool = self.state.work.readers.clone();
         let a = self.actor.clone();
         self.state.reads.read(move || call(pool.open(&a)?))
@@ -255,6 +262,7 @@ impl Session<'_> {
         let mut page = self.read(move |r| r.project_open(&id, t.as_deref(), s.as_deref(), 8))?;
         let mut view = View {
             space: space.clone(),
+            session_until: Some(Instant::now() + Duration::from_secs(120)),
             ..Default::default()
         };
         for (items, field, cursor) in [
@@ -281,6 +289,32 @@ impl Session<'_> {
     }
     fn handle(&mut self, frame: Frame) -> Result<Value> {
         match frame {
+            Frame::Find { mut query } => {
+                let mut history = std::mem::take(&mut self.view.history);
+                let read = || {
+                    if !self.grant.history {
+                        return Err(DENIED);
+                    }
+                    self.view.inside(&query.project_ref)?;
+                    if let Some(key) = &query.source_session_ref {
+                        if !self.view.session_until.is_some_and(|t| Instant::now() < t) {
+                            return Err(DENIED);
+                        }
+                        query.source_session_ref = Some(self.view.resolve("session_ref", key)?);
+                    }
+                    self.read(move |r| {
+                        let page = history.find(&r, query)?;
+                        Ok((page, history))
+                    })
+                };
+                match read() {
+                    Ok((page, history)) => {
+                        self.view.history = history;
+                        Ok(page)
+                    }
+                    Err(_) => Ok(json!({"type":"error","code":"unavailable"})),
+                }
+            }
             Frame::Project {
                 space,
                 after_task,
@@ -505,7 +539,8 @@ impl State {
                 let frame: Frame = recv(f, Duration::from_secs(135), || {
                     self.open() && actor.check().is_ok()
                 })?;
-                let _bytes = self.limits.queued(8192)?;
+                let history = matches!(frame, Frame::Find { .. });
+                let _bytes = self.limits.queued(if history { 65536 * 2 } else { 8192 })?;
                 self.pins.verify()?;
                 if self.grant(key)?.as_ref() != Some(&channel.grant) {
                     return Err(DENIED);
@@ -519,7 +554,11 @@ impl State {
                 {
                     return Err(DENIED);
                 }
-                send(f, &reply)?;
+                if history {
+                    history_reply(f, &reply)?
+                } else {
+                    send(f, &reply)?
+                }
             }
         })
     }

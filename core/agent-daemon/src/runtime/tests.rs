@@ -114,6 +114,50 @@ fn first_profile_whitelist() {
     assert!(!tmp.0.join("project-tasks").exists());
 }
 #[test]
+fn first_profile_accepts_only_typed_chromium_entries() {
+    let tmp = Temp::new();
+    let r = tmp.root();
+    let _guard = r.lock().unwrap();
+    let singleton = tmp.0.join("lockfile");
+    let _lock = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .open(&singleton)
+        .unwrap();
+    for name in [
+        "Cache",
+        "Network",
+        "Shared Dictionary",
+        "Dictionaries",
+        "Extension State",
+        "GPUPersistentCache",
+        "GrShaderCache",
+    ] {
+        fs::create_dir(tmp.0.join(name)).unwrap();
+    }
+    for (aux, parent) in [
+        (
+            "declarative_performance_observer.db-journal",
+            "declarative_performance_observer.db",
+        ),
+        ("DIPS-wal", "DIPS"),
+    ] {
+        fs::write(tmp.0.join(aux), []).unwrap();
+        assert!(root::first_layout(&r, true).is_err());
+        fs::write(tmp.0.join(parent), []).unwrap();
+    }
+    assert_eq!(root::first_layout(&r, true).unwrap().len(), 12);
+    assert!(root::first_layout(&r, false).is_err());
+    fs::remove_dir(tmp.0.join("Network")).unwrap();
+    fs::write(tmp.0.join("Network"), []).unwrap();
+    assert!(root::first_layout(&r, true).is_err());
+    fs::remove_file(tmp.0.join("Network")).unwrap();
+    fs::hard_link(tmp.0.join("DIPS"), tmp.0.join("Preferences")).unwrap();
+    assert!(root::first_layout(&r, true).is_err());
+    assert!(!tmp.0.join("project-tasks").exists());
+}
+#[test]
 fn init_publish() {
     let tmp = Temp::new();
     let r = tmp.root();
@@ -253,7 +297,7 @@ fn observation_only_pairing_cannot_gain_checklist_on_reopen_or_restore() {
     let original = db.pair("old", None, now().unwrap() + TTL).unwrap();
     db.finish().unwrap();
     drop(db);
-    // Recreate the exact R1.1 observation-only registry in this isolated fixture.
+    // First recreate R1.3. Even after a crash, a checklist-only grant stays narrow.
     let file = tmp
         .0
         .join("runtime")
@@ -261,12 +305,26 @@ fn observation_only_pairing_cannot_gain_checklist_on_reopen_or_restore() {
         .join("registrations-v1.sqlite3");
     Connection::open(&file)
         .unwrap()
-        .execute_batch("DROP TABLE local_grants")
+        .execute_batch("DROP TABLE history_grants")
+        .unwrap();
+    let db = start();
+    let old = db.active("old").unwrap();
+    assert!(old.checklist && !old.history);
+    drop(db);
+    let mut db = start();
+    let frozen = db.lookup("old").unwrap().unwrap();
+    assert!(!db.pair("old", Some(&frozen), old.until).unwrap().history);
+    db.finish().unwrap();
+    drop(db);
+    // Recreate the R1.1 observation-only registry.
+    Connection::open(&file)
+        .unwrap()
+        .execute_batch("DROP TABLE history_grants; DROP TABLE local_grants")
         .unwrap();
     let db = start();
     let old = db.active("old").unwrap();
     assert_eq!(old.id, original.id);
-    assert!(!old.checklist);
+    assert!(!old.checklist && !old.history);
     drop(db);
     let mut db = start();
     let frozen = db.lookup("old").unwrap().unwrap();
@@ -337,6 +395,10 @@ fn instance_limits() {
     assert!(l.admit(1, false, true).is_err());
     let control = l.admit(limits::SESSION, true, true).unwrap();
     assert!(l.admit(1, true, true).is_err());
+    assert_eq!(
+        l.usage(),
+        (4, 4, 4 * limits::SESSION, 4 * limits::SESSION, 2)
+    );
     drop(control);
     for t in &mut tickets {
         t.authenticated()
@@ -349,6 +411,10 @@ fn instance_limits() {
     assert!(l.admit(1, false, true).is_err());
     let control = l.admit(limits::SESSION, true, true).unwrap();
     assert!(l.admit(1, true, true).is_err());
+    assert_eq!(
+        l.usage(),
+        (16, 1, 16 * limits::SESSION, 16 * limits::SESSION, 4)
+    );
     drop((control, tickets));
     let chunk = 4 * 1024 * 1024;
     let queued = l.queued(12 * 1024 * 1024).unwrap();
@@ -360,7 +426,9 @@ fn instance_limits() {
     assert!(l.admit(1, false, false).is_err());
     let reserved = l.admit(chunk, true, false).unwrap();
     assert!(l.admit(1, true, false).is_err());
+    assert_eq!(l.usage(), (0, 0, 8 * chunk, 8 * chunk, 7));
     drop((reserved, pool));
+    assert_eq!(l.usage(), (0, 0, 0, 8 * chunk, 7));
     assert!(l.admit(chunk, false, false).is_ok())
 }
 #[test]
@@ -384,6 +452,7 @@ fn lite_queue() {
     }
     let ui = lite::Lite::spawn(fake).unwrap();
     let q = |s: &str| lite::Question {
+        chrome: ["test", "cancel", "ok"],
         text: s.into(),
         live: Arc::new(AtomicBool::new(true)),
         until: Instant::now() + Duration::from_secs(3),

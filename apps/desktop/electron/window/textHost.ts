@@ -1,5 +1,7 @@
-import { BrowserWindow, ipcMain, screen, WebContentsView, type WebContents, type WebPreferences, type IpcMainEvent, type IpcMainInvokeEvent } from "electron"
-import { randomUUID } from "node:crypto"
+import { BrowserWindow, powerMonitor, ipcMain, screen, WebContentsView, type WebContents, type WebPreferences, type IpcMainEvent, type IpcMainInvokeEvent } from "electron"
+import {listenLocale,uiLocale} from "../../shared/uiLocale"
+import {approved,renderReview,requestReview,reviewBytes} from "../../shared/reviewLanguage"
+import { createHash, randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { isReflection,validReflectionInput } from "../../shared/reflection"
@@ -29,6 +31,7 @@ function isolated(name:Page,surfaceOrLook?:WorkSurface|WorkAppearance,maybeLook?
   ]:[]
   const args=name==="text"?[
     "--centaurus-surface="+surface,
+    "--centaurus-locale="+uiLocale(),
     ...(look?["--centaurus-theme="+look.theme,"--centaurus-reading="+look.size,...colorArgs]:[]),
   ]:[
     ...(look?["--centaurus-theme="+look.theme,...(fill?["--centaurus-fill="+fill]:[])]:[]),
@@ -68,8 +71,11 @@ function trusted(wc:WebContents, name:Page, e:IpcMainEvent|IpcMainInvokeEvent){
     && e.senderFrame.url===pathToFileURL(file(name)).href
 }
 
-export function confirmText(owner:BrowserWindow|undefined, details:unknown, live:()=>boolean, look?:WorkAppearance):Promise<number>{
+export function confirmText(owner:BrowserWindow|undefined, details:unknown, live:()=>boolean, look?:WorkAppearance,challenge?:string):Promise<number>{
   if(!owner||owner.isDestroyed()||!owner.isVisible()||!live())return Promise.resolve(0)
+  const request=requestReview(challenge??randomUUID().replaceAll("-",""),Date.now()+115_000,uiLocale(),details)
+  let digest:string|undefined
+  try{digest=createHash("sha256").update(reviewBytes(request,renderReview(request))).digest("hex")}catch{/* cancellation only */}
   const win=confirmationWindow(owner,look)
   return new Promise(resolve=>{
     let accepted=false
@@ -78,11 +84,16 @@ export function confirmText(owner:BrowserWindow|undefined, details:unknown, live
     const expire=setTimeout(()=>{if(!win.isDestroyed())win.destroy()},115_000)
     function choose(e:IpcMainEvent, send:unknown){
       if(!trusted(win.webContents,"review",e))return
-      accepted=send===true&&live()&&win.isVisible()&&win.isFocused()
+      accepted=!!digest&&approved(send,request,digest)&&live()&&win.isVisible()&&win.isFocused()
       win.destroy()
     }
+    const invalidate=()=>{accepted=false;if(!win.isDestroyed())win.destroy()}
+    powerMonitor.on("lock-screen",invalidate)
+    powerMonitor.on("suspend",invalidate)
     ipcMain.on("personal-text-decision",choose)
     win.once("closed",()=>{
+      powerMonitor.off("lock-screen",invalidate)
+      powerMonitor.off("suspend",invalidate)
       clearInterval(guard)
       clearTimeout(expire)
       ipcMain.off("personal-text-decision",choose)
@@ -101,7 +112,7 @@ export function confirmText(owner:BrowserWindow|undefined, details:unknown, live
         Math.max(start,Math.min(Math.round(at+(size-length)/2),start+span-length))
       win.setPosition(center(bounds.x,bounds.width,area.x,area.width,width),
         center(bounds.y,bounds.height,area.y,area.height,height))
-      win.webContents.send("personal-text-details",details)
+      win.webContents.send("personal-text-details",request)
       win.show()
     }).catch(()=>{if(!win.isDestroyed())win.destroy()})
   })
@@ -170,6 +181,8 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object,mode:Wor
     const wc=view.webContents
     return new Promise<boolean>(resolve=>{
       let attached=false,closed=false
+      const sendLocale=()=>{if(attached&&!closed&&!wc.isDestroyed())wc.send("personal-text-locale",uiLocale())}
+      const unsubscribe=listenLocale(sendLocale)
       function layout(){
         if(closed||parent.isDestroyed())return
         const [width,height]=parent.getContentSize()
@@ -178,6 +191,7 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object,mode:Wor
       function close(){
         if(closed)return
         closed=true
+        unsubscribe()
         if(current===surface)current=undefined
         parent.off("resize",layout)
         parent.off("closed",close)
@@ -199,6 +213,7 @@ export function textHost(call:(win:BrowserWindow,method:string,p:object,mode:Wor
         layout()
         parent.contentView.addChildView(view)
         attached=true
+        sendLocale()
         parent.webContents.send("work-surface-visible",true)
         parent.on("resize",layout)
         wc.focus()

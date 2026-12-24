@@ -37,6 +37,13 @@ fn stdin_is_strict() {
         json!({"action":"hold","space":"a".repeat(32),"task_id":"b".repeat(32)}),
         json!({"action":"artifact","task_id":"a".repeat(32),"version":1}),
         json!({"action":"recover","text":"new input"}),
+        json!({"action":"previous"}),
+        json!({"action":"previous","session_id":"a".repeat(32),"text":"source"}),
+        json!({"action":"only_this","space":"a".repeat(32),"session_id":"b".repeat(32)}),
+        json!({"action":"find","text":"a".repeat(257)}),
+        json!({"action":"find","text":"not\na\nquery"}),
+        json!({"action":"submit","text":"submit","source_ref":"a".repeat(64)}),
+        json!({"action":"find","session_id":"a".repeat(32)}),
     ] {
         assert!(parse(&v.to_string()).is_err())
     }

@@ -445,7 +445,16 @@ fn authorized_loop_survives_eof_and_reattaches_without_replaying() {
         assert!(core.background().is_some());
         let mut leases = Leases::new(core.clone(), None);
         let old = Output::new(io::sink());
-        connection(root, &core, io::empty(), old.clone(), false, &mut leases).unwrap();
+        connection(
+            root,
+            &core,
+            io::empty(),
+            old.clone(),
+            false,
+            &mut leases,
+            None,
+        )
+        .unwrap();
         assert!(core.authority.check().is_err());
         assert!(core.background().is_some());
         assert!(old.reply("personal", "old", Value::Null).is_err());
@@ -472,7 +481,7 @@ fn authorized_loop_survives_eof_and_reattaches_without_replaying() {
         .unwrap()
         .unwrap();
         let output = Output::new(link.try_clone().unwrap());
-        connection(root, &core, link, output, true, &mut leases).unwrap();
+        connection(root, &core, link, output, true, &mut leases, None).unwrap();
         assert!(client.wait().unwrap().success());
         let (answer, rounds) = worker.join().unwrap();
         assert_eq!(answer.unwrap().is_null(), stop);

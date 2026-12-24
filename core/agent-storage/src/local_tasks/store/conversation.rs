@@ -1,16 +1,16 @@
 //! Narrow, read-only views. No historical drafts, raw evidence or model messages.
 use super::*;
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct TextRange {
-    session: String,
-    position: i64,
-    version: i64,
-    role: String,
-    start: usize,
-    end: usize,
-    digest: Option<String>,
+    pub(super) session: String,
+    pub(super) position: i64,
+    pub(super) version: i64,
+    pub(super) role: String,
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) digest: Option<String>,
 }
 
 fn turn(
@@ -38,16 +38,22 @@ fn turn(
     Ok((goal, response, task))
 }
 
-fn excerpt(db: &Connection, owner: &str, space: &str, r: &TextRange) -> Result<Value> {
+pub(super) fn source_excerpt(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    r: &TextRange,
+) -> Result<Value> {
     if !valid_id(&r.session) || r.start >= r.end || r.end - r.start > 4096 {
         return Err(INVALID);
     }
-    let title: String = db.query_row(
-        "SELECT title FROM visible_sessions WHERE owner_id=? AND space_id=? AND session_id=? AND archived=0",
-        [owner,space,&r.session], |row| row.get(0),
+    db.query_row(
+        "SELECT 1 FROM visible_sessions WHERE owner_id=? AND space_id=? AND session_id=? AND archived=0",
+        [owner,space,&r.session], |_|Ok(()),
     ).optional().map_err(db_error)?.ok_or(DENIED)?;
     let (goal, response, task) = turn(db, owner, space, &r.session, r.position, r.version)?;
     if let Some(id) = &task {
+        outcomes::readable(db, owner, space, id)?;
         let mut state = lifecycle::status(db, owner, space, id)?;
         outcomes::annotate(db, owner, space, id, &mut state)?;
         if state["invalidated"] == true || state["withdrawn"] == true {
@@ -72,8 +78,16 @@ fn excerpt(db: &Connection, owner: &str, space: &str, r: &TextRange) -> Result<V
     if r.digest.as_ref().is_some_and(|h| h != &hash) {
         return Err(STALE);
     }
+    Ok(json!({"text":text,"digest":hash,"bound":task.is_some()}))
+}
+
+fn excerpt(db: &Connection, owner: &str, space: &str, r: &TextRange) -> Result<Value> {
+    let mut item = source_excerpt(db, owner, space, r)?;
     sessions::check_labels(db, owner, space, &r.session)?;
-    Ok(json!({"text":text,"digest":hash,"title":title,"bound":task.is_some()}))
+    let title:String=db.query_row("SELECT title FROM visible_sessions WHERE owner_id=? AND space_id=? AND session_id=? AND archived=0",
+        [owner,space,&r.session],|row|row.get(0)).optional().map_err(db_error)?.ok_or(DENIED)?;
+    item["title"] = json!(title);
+    Ok(item)
 }
 
 impl Store {

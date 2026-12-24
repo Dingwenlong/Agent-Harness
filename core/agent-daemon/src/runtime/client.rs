@@ -4,7 +4,7 @@
 use super::*;
 use agent_proto::local_tasks::hex;
 mod command;
-mod pending;
+pub(super) mod pending;
 #[cfg(test)]
 mod tests;
 use command::Action;
@@ -46,7 +46,11 @@ pub(super) fn run(
         );
         transport::send(f, &msg)?;
         let timeout = Duration::from_secs(if confirmation { 125 } else { 5 });
-        let response: Value = transport::recv(f, timeout, || peer.alive())?;
+        let response: Value = if msg["op"] == "conversation.find" {
+            transport::read_history_reply(f, timeout, || peer.alive())?
+        } else {
+            transport::recv(f, timeout, || peer.alive())?
+        };
         if response["type"] == "error" {
             failure = Some(select(&response, &["type", "code"]));
             return Err(DENIED);
@@ -68,7 +72,12 @@ fn open(cmd: &Command, exchange: &mut Exchange) -> Result<Value> {
         return Err(DENIED);
     }
     let mut seen = std::collections::HashSet::new();
-    for _ in 1..cmd.page.unwrap_or(1) {
+    let pages = if matches!(cmd.action, Action::Open) {
+        cmd.page.unwrap_or(1)
+    } else {
+        1
+    };
+    for _ in 1..pages {
         let mut req = json!({"op":"project.open","space":project["space"]});
         let mut more = [false; 2];
         for (i, key) in ["after_task", "after_session"].iter().enumerate() {
@@ -140,6 +149,74 @@ fn locate(project: &Value, target: &str, is_task: bool, exchange: &mut Exchange)
     }
 }
 
+fn find(cmd: &Command, project: &Value, exchange: &mut Exchange) -> Result<Value> {
+    let mode = match cmd.action {
+        Action::Previous => "previous",
+        Action::Find => "search",
+        Action::OnlyThis => "only_this",
+        _ => return Err(INVALID),
+    };
+    let session = cmd
+        .session_id
+        .as_deref()
+        .map(|key| locate(project, key, false, exchange))
+        .transpose()?;
+    let mut query = json!({"mode":mode,"project_ref":project["space"],"source_session_ref":session,
+        "query":cmd.text,"limit":20});
+    let page = cmd.page.unwrap_or(1);
+    for i in 1..=page {
+        let mut response = exchange(json!({"op":"conversation.find","query":query}))?;
+        if response["local_only"] != true {
+            return Err(INVALID);
+        }
+        let cursor = response["cursor"].take();
+        if i < page {
+            if !cursor.as_str().is_some_and(|s| hex(s, 64)) {
+                return Err(INVALID);
+            }
+            query["cursor"] = cursor;
+            continue;
+        }
+        // One command per connection: no handle survives into a later CLI call.
+        let list = response["items"].as_array_mut().ok_or(INVALID)?;
+        if list.len() > 20 {
+            return Err(INVALID);
+        }
+        for item in list {
+            if item["local_only"] != true {
+                return Err(INVALID);
+            }
+            *item = select(
+                item,
+                &[
+                    "role",
+                    "position",
+                    "version",
+                    "range",
+                    "text",
+                    "local_only",
+                    "provenance",
+                    "availability",
+                    "reason_code",
+                ],
+            );
+        }
+        response["more"] = json!(!cursor.is_null());
+        return Ok(select(
+            &response,
+            &[
+                "items",
+                "more",
+                "local_only",
+                "provenance",
+                "availability",
+                "reason_code",
+            ],
+        ));
+    }
+    Err(INVALID)
+}
+
 fn execute(
     config: &Config,
     session: &Value,
@@ -152,14 +229,22 @@ fn execute(
             .is_some_and(|a| a.iter().any(|c| c == feature))
     };
     let dispatch = supports("agent_dispatch_gate_v1");
+    let history = matches!(
+        cmd.action,
+        Action::Find | Action::Previous | Action::OnlyThis
+    );
     if session["type"] != "session.describe"
         || !supports("checklist.local.v1")
+        || history && !supports("conversation.find")
         || (matches!(cmd.action, Action::Release) && !dispatch)
     {
         return Err("capability_unavailable");
     }
     let project = open(&cmd, exchange)?;
     let space = id(&project, "space", 32)?;
+    if history {
+        return find(&cmd, &project, exchange);
+    }
     let journal = Journal::new(config, session, &project)?;
     if matches!(cmd.action, Action::Open) {
         return list(&project);

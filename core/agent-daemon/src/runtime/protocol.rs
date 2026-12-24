@@ -88,8 +88,8 @@ struct State {
     stop: AtomicBool,
     registry: Arc<Mutex<Registry>>,
     limits: limits::Limits,
-    reads: limits::Readers,
-    lite: lite::Lite,
+    reads: Arc<limits::Readers>,
+    lite: Arc<lite::Lite>,
     mode: &'static str,
 }
 impl State {
@@ -189,7 +189,7 @@ impl State {
                     &g.id,
                     g.epoch,
                     g.until,
-                    lite::capabilities(g.checklist),
+                    lite::capabilities(g.checklist, g.history),
                 ));
                 send(
                     f,
@@ -310,11 +310,12 @@ impl State {
         drop(db);
         send(
             f,
-            &json!({"type":"session.describe","host_mode":self.mode,"session_id":random(16)?,"registration_id":current.id,"auth_epoch":current.epoch,"valid_until":current.until,"client_id":agent_proto::digest(&("runtime.native.v1",key)),"capabilities":lite::capabilities(current.checklist).split(',').collect::<Vec<_>>()}),
+            &json!({"type":"session.describe","host_mode":self.mode,"session_id":random(16)?,"registration_id":current.id,"auth_epoch":current.epoch,"valid_until":current.until,"client_id":agent_proto::digest(&("runtime.native.v1",key)),"capabilities":lite::capabilities(current.checklist,current.history).split(',').collect::<Vec<_>>()}),
         )
     }
 }
 pub struct Host {
+    application: Result<application::Application>,
     shared: Arc<State>,
     join: Option<thread::JoinHandle<Result<()>>>,
 }
@@ -327,15 +328,17 @@ impl Host {
         limits: limits::Limits,
         service: Service,
     ) -> Result<Self> {
-        Self::with_ui(
-            r,
-            ledger,
-            config,
-            mode,
-            limits,
-            lite::Lite::start()?,
-            service,
-        )
+        // Only the isolated Rust unit-test host invoked by the desktop tests
+        // can drive its own private, non-interactive Win32 desktop.
+        #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+        let ui = if mode == "desktop" && config.isolated {
+            lite::Lite::automated()?
+        } else {
+            lite::Lite::start()?
+        };
+        #[cfg(not(all(test, debug_assertions, feature = "runtime-isolation")))]
+        let ui = lite::Lite::start()?;
+        Self::with_ui(r, ledger, config, mode, limits, ui, service)
     }
     fn with_ui(
         r: &Root,
@@ -350,6 +353,8 @@ impl Host {
         let mut listener = pipe::server(&tag).map_err(|_| BUSY)?;
         let trust = Trust::new()?;
         let epoch = ledger.authority.instance_epoch().to_owned();
+        let lite = Arc::new(lite);
+        let application = application::Application::start(&config, lite.clone());
         let db = Registry::start(config, &ledger.workspace, &ledger.owner, &epoch)?;
         let shared = Arc::new(State {
             work: checklist::Work::new(ledger, service)?,
@@ -361,7 +366,7 @@ impl Host {
             stop: AtomicBool::new(false),
             registry: Arc::new(Mutex::new(db)),
             limits,
-            reads: limits::Readers::new()?,
+            reads: Arc::new(limits::Readers::new()?),
             lite,
             mode,
         });
@@ -424,9 +429,19 @@ impl Host {
             })
             .map_err(|_| BUSY)?;
         Ok(Self {
+            application,
             shared,
             join: Some(join),
         })
+    }
+    pub(crate) fn application(&self) -> Result<application::Application> {
+        self.application.clone()
+    }
+    pub(crate) fn read_pool(&self) -> Arc<limits::Readers> {
+        self.shared.reads.clone()
+    }
+    pub(crate) fn readers(&self) -> agent_storage::local_tasks::store::checklist::reader::Readers {
+        self.shared.work.readers.clone()
     }
     pub fn epoch(&self) -> &str {
         &self.shared.epoch
@@ -778,7 +793,12 @@ mod tests {
             tickets.push(t);
         }
         assert_eq!(run("status")["code"], "busy");
+        let started = std::time::Instant::now();
         assert_eq!(run("revoke")["type"], "revoked");
+        eprintln!(
+            "revoke with 15 ordinary slots occupied (includes client startup): {:?}",
+            started.elapsed()
+        );
         assert!(issuer.check().is_err());
         assert!(issuer.authorize(&execution, || panic!()).is_err());
         assert!(issuer.reconnect().is_err());

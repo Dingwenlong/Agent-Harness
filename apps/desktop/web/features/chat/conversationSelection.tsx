@@ -1,3 +1,4 @@
+import {uiLocale} from "../../../shared/uiLocale"
 import React,{useEffect,useLayoutEffect,useRef,useState} from "react"
 import {Bookmark,Check,LocateFixed,MessageCircleQuestion,Quote,Trash2,X} from "lucide-react"
 import type {Anchor,Excerpt,PrivateMark,TextRange} from "../../../shared/conversation"
@@ -58,7 +59,7 @@ function highlight(item:Excerpt){
   return true
 }
 const label=(entry:Excerpt)=>[entry.title||"未命名会话",entry.ref.role==="user"?"我":"Centaurus",
-  entry.time?new Date(entry.time).toLocaleString("zh-CN",{hour12:false}):"第 "+entry.ref.position+" 轮"].join(" · ")
+  entry.time?new Date(entry.time).toLocaleString(uiLocale(),{hour12:false}):"第 "+entry.ref.position+" 轮"].join(" · ")
 const focusComposer=()=>requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>(".turn-page .ct-composer textarea")?.focus({preventScroll:true}))
 
 export function useConversationSelection({space,session,project,turns,enabled,busy,run,jump,fail,tell}:Props){

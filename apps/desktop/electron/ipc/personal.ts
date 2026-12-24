@@ -139,7 +139,7 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
   }
   // The daemon can ask between RPCs. Bind every review to the original
   // session and current Work surface, never to a concurrent status request.
-  async function reviewTurn(d:any){
+  async function reviewTurn(d:any,challenge:string){
     const active=team,owner=textOwner()
     if(!active||d?.id!==active.id||d.step!==active.step||d.step>active.limit||!d.review)return 0
     if(active.automatic){
@@ -154,7 +154,7 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
     if(!owner.isVisible()||!owner.isFocused()||!owner.isEnabled())return 2
     if(!await active.permit()||!current())return 0
     if(!owner.isVisible()||!owner.isFocused()||!owner.isEnabled())return 2
-    const choice=await confirmText(owner,d.review,()=>current()&&owner.isVisible(),appearance())
+    const choice=await confirmText(owner,d.review,()=>current()&&owner.isVisible(),appearance(),challenge)
     if(choice!==1||!current()||!await active.permit()||!current()||!owner.isVisible())return 0
     active.step++
     return 1
@@ -182,10 +182,10 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
         const reviewSend=async()=>{
           const current=()=>live()&&!!request&&pending===request
           if(!current()||!request?.permit||!await request.permit()||!current())return 0
-          return confirmText(textOwner(),m.details,current,appearance())
+          return confirmText(textOwner(),m.details,current,appearance(),m.challenge)
         }
         const decision=request?.plain ? Promise.resolve(request.plain(m.kind,m.details)?1:0) :
-          m.kind==="team_send" ? reviewTurn(m.details) :
+          m.kind==="team_send" ? reviewTurn(m.details,m.challenge) :
           m.kind==="loop" ? confirmLoop(m.details) :
           m.kind==="api_recheck" ? request?.recheck?.(m.details,()=>live()&&pending===request)??Promise.resolve(0) :
           m.kind==="send"||m.kind==="api_tool" ? reviewSend() : prompt(win,m.kind,m.details,live)

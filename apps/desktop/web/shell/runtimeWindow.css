@@ -15,3 +15,6 @@
 .runtime-columns article p,.runtime-columns pre{margin:0;white-space:pre-wrap}
 .runtime-columns pre{font:inherit;padding:15px 18px;border:1px solid var(--line);border-radius:8px}
 .runtime-empty{margin:auto;text-align:center}
+
+.runtime-browser header{flex-wrap:wrap}
+.runtime-browser header select+select{margin-left:0}

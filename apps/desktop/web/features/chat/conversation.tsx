@@ -1,3 +1,4 @@
+import {text as tr} from "../../../shared/uiLocale"
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react"
 import {ArrowUp,Check,ChevronDown,ChevronRight,Folder,Info,PanelsTopLeft,Pencil,Plus,RefreshCw,SlidersHorizontal,X} from "lucide-react"
 import type {Board,ConfiguredModels,CustomProviderId} from "../../../shared/desktop"
@@ -9,7 +10,7 @@ import "./conversation.css"
 
 type Effort="low"|"medium"|"high"|"xhigh"
 const effortOptions:[Effort,string][]=[["low","低"],["medium","中"],["high","高"],["xhigh","极高"]]
-const effortLabel:Record<Effort,string>={low:"低",medium:"中",high:"高",xhigh:"极高"}
+const effortLabel:Record<Effort,string>={get low(){return tr("chat.levelLow")},get medium(){return tr("chat.levelMedium")},get high(){return tr("chat.levelHigh")},get xhigh(){return tr("chat.levelMax")}}
 const EFFORT_STORAGE_KEY="centaurus.modelEffort"
 function loadEfforts():Record<string,Effort>{
   try{
@@ -140,9 +141,9 @@ export function GoalBubble({text,busy,pause,apply,separate,heading}:EditProps){
   return <div className="goal-turn">
     {value===undefined?<div className="goal-message">
       {heading?<h1 className="goal-body" data-long={text.length>60||text.includes("\n")}>{text}</h1>:<div className="goal-body">{text}</div>}
-      {apply&&<button className="goal-pen" aria-label="编辑消息" title="编辑消息" onClick={begin} disabled={busy||waiting}><Pencil size={15}/></button>}
+      {apply&&<button className="goal-pen" aria-label={tr("chat.edit")} title={tr("chat.edit")} onClick={begin} disabled={busy||waiting}><Pencil size={15}/></button>}
     </div>:<div className="goal-body goal-editor">
-      <textarea ref={area} autoFocus aria-label="编辑最后一条消息" value={value}
+      <textarea ref={area} autoFocus aria-label={tr("chat.last")} value={value}
         onChange={e=>change(e.target.value)} readOnly={waiting}
         onKeyDown={e=>{
           if(e.nativeEvent.isComposing)return
@@ -155,8 +156,8 @@ export function GoalBubble({text,busy,pause,apply,separate,heading}:EditProps){
         {separate&&<button className="ct-minor" disabled={waiting||!value.trim()} onClick={()=>perform(async()=>{
           await separate(value.trim());held.current=undefined;change(undefined)
         })}>另建关联任务</button>}
-        <button aria-label="取消编辑" title="取消编辑 (Esc)" onClick={cancel} disabled={waiting}><X size={15}/></button>
-        <button className="goal-check" aria-label="提交修改并重新执行" title="提交并重新执行 (Ctrl + Enter)" onClick={save} disabled={!value.trim()||waiting}><Check size={17}/></button>
+        <button aria-label={tr("chat.cancel")} title="取消编辑 (Esc)" onClick={cancel} disabled={waiting}><X size={15}/></button>
+        <button className="goal-check" aria-label={tr("chat.compare")} title="提交并重新执行 (Ctrl + Enter)" onClick={save} disabled={!value.trim()||waiting}><Check size={17}/></button>
       </div>
     </div>}
     {waiting&&value===undefined&&pause&&<small role="status">正在核对并暂停后续步骤…</small>}
@@ -311,36 +312,36 @@ export function Composer({draft,change,send,project,projects,switchProject,board
           {ids:draft.ids.filter((_,k)=>k!==i)}:{sources:draft.sources.filter((_,k)=>k!==i)})}>
           <span className="ct-cut">{draft.sourceKind==="patch"?(i?"候选版 · ":"原版 · "):""}{f}</span><X size={14}/></button>)}
       </div>}
-      <textarea ref={input} disabled={busy} aria-label={draft.sent?"继续对话":"任务目标"} value={draft.goal}
-        placeholder={draft.sent?"继续补充或追问…":""}
+      <textarea ref={input} disabled={busy} aria-label={draft.sent?tr("chat.follow"):tr("chat.placeholder")} value={draft.goal}
+        placeholder={draft.sent?tr("chat.continue"):""}
         onFocus={()=>toggle(undefined)} onChange={e=>update({goal:e.target.value})}
         onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();if(!e.repeat)submit()}}}/>
       <div className="row ct-tools">
-        <button className="add-source" title="添加资料" aria-label="添加资料" onClick={()=>{close();add()}}><Plus size={18}/></button>
+        <button className="add-source" title={tr("chat.attach")} aria-label={tr("chat.attach")} onClick={()=>{close();add()}}><Plus size={18}/></button>
         <span className="grow"/>
         <div className="choice">
-          <button className="model-trigger" aria-label="选择模型" aria-expanded={menu==="models"}
+          <button className="model-trigger" aria-label={tr("chat.model")} aria-expanded={menu==="models"}
             onClick={()=>{if(menu==="models")close();else{toggle("models");void refreshModels()}}}>
             {selectedEntry?<>
               <ProviderGlyph provider={selectedEntry.provider}/>
               <span className="ct-cut" title={selectedEntry.slug??selectedEntry.title}>{selectedEntry.title}</span>
               {customChoice&&selectedEntry.badge&&<span className="model-row-badge">{selectedEntry.badge}</span>}
               <small className="model-pill-effort">{effortLabel[effortOf(selectedEntry.key)]}</small>
-            </>:<span>选择模型</span>}
+            </>:<span>{tr("chat.model")}</span>}
             <ChevronDown size={13}/>
           </button>
           {menu==="models"&&<div className="choice-menu model-choices" ref={modelMenuRef} onMouseLeave={()=>setHoveredKey(undefined)}>
             <div className="model-menu-head">
-              <span>{modelEntries.length?"模型 · "+modelEntries.length:"模型"}</span>
-              <button type="button" className={"model-refresh"+(spinning?" spinning":"")} aria-label="刷新模型列表" title={plan&&!savedPlanModels.length?"从 OpenAI 读取当前套餐模型":"刷新已关联模型列表"} disabled={spinning} onClick={triggerRefresh}>
+              <span>{modelEntries.length?tr("chat.models")+" · "+modelEntries.length:tr("chat.models")}</span>
+              <button type="button" className={"model-refresh"+(spinning?" spinning":"")} aria-label={tr("chat.refreshModels")} title={plan&&!savedPlanModels.length?"从 OpenAI 读取当前套餐模型":"刷新已关联模型列表"} disabled={spinning} onClick={triggerRefresh}>
                 <RefreshCw size={13}/>
               </button>
             </div>
             <div className="model-list">
               {plan&&!savedPlanModels.length&&!options&&<button type="button" className="plan-read" disabled={spinning} onMouseEnter={()=>setHoveredKey(undefined)} onClick={triggerRefresh}>
-                <RefreshCw size={14}/>{spinning?"正在读取…":"读取全部套餐模型"}
+                <RefreshCw size={14}/>{spinning?tr("runtime.reading"):tr("chat.readModels")}
               </button>}
-              {!plan&&!modelEntries.length&&<p className="choice-empty">暂未配置可用模型</p>}
+              {!plan&&!modelEntries.length&&<p className="choice-empty">{tr("chat.noModels")}</p>}
               {modelEntries.map(entry=><button key={entry.key} type="button"
                 className={"model-row"+(entry.active?" is-selected":"")+(hoveredKey===entry.key?" is-hovered":"")}
                 aria-pressed={entry.active}
@@ -359,12 +360,12 @@ export function Composer({draft,change,send,project,projects,switchProject,board
             {(draft.model==="chatgpt"||customChoice)&&<button type="button" className="model-manage-row"
               onClick={()=>{selectCustom(undefined);update({model:"auto"});close()}}>仅用本机处理</button>}
             <div className="choice-sep"/>
-            <button type="button" className="model-manage-row" aria-label="管理模型" onMouseEnter={()=>setHoveredKey(undefined)} onClick={()=>{close();manageModels()}}>
-              <SlidersHorizontal size={14}/><span>管理模型</span><span className="grow"/><ChevronRight size={14}/>
+            <button type="button" className="model-manage-row" aria-label={tr("chat.manage")} onMouseEnter={()=>setHoveredKey(undefined)} onClick={()=>{close();manageModels()}}>
+              <SlidersHorizontal size={14}/><span>{tr("chat.manage")}</span><span className="grow"/><ChevronRight size={14}/>
             </button>
-            {activeHover&&<div className={"effort-submenu"+(flipSub?" flip-left":"")} role="menu" aria-label="思考深度">
+            {activeHover&&<div className={"effort-submenu"+(flipSub?" flip-left":"")} role="menu" aria-label={tr("chat.reasoning")}>
               <div className="effort-head">
-                <span>思考深度</span>
+                <span>{tr("chat.reasoning")}</span>
                 <span className="effort-info" title="思考深度偏好保存在本机；当前各厂商接口按模型默认深度运行"><Info size={13}/></span>
               </div>
               {effortOptions.map(([level,label])=>{
@@ -378,15 +379,15 @@ export function Composer({draft,change,send,project,projects,switchProject,board
             </div>}
           </div>}
         </div>
-        <button className="ct-send" aria-label="发送" data-chat-ticket={chatTicket||undefined}
+        <button className="ct-send" aria-label={tr("chat.send")} data-chat-ticket={chatTicket||undefined}
           disabled={!draft.goal.trim()||busy||chatTicket===""} onClick={submit}><ArrowUp size={20}/></button>
       </div>
     </div>
     {project&&!draft.sent&&<div className="composer-meta">
       <div className="composer-scope">
         {switchProject?<div className="choice">
-          <button type="button" className="meta-pill" aria-label="切换当前项目" aria-expanded={menu==="projects"}
-            title={"归属项目 · "+project.name+"（点击切换）"}
+          <button type="button" className="meta-pill" aria-label={tr("chat.project")} aria-expanded={menu==="projects"}
+            title={tr("chat.location",{name:project.name})}
             onClick={()=>toggle(menu==="projects"?undefined:"projects")}>
             <Folder size={14}/><span className="ct-cut">{project.name}</span><ChevronDown size={12}/>
           </button>
@@ -399,14 +400,14 @@ export function Composer({draft,change,send,project,projects,switchProject,board
         </div>:<SessionProject project={project}/>}
         <span className="composer-meta-sep" aria-hidden="true"/>
         <div className="choice">
-          <button type="button" className={"meta-pill"+(board?" choice-active":"")} aria-label="选择画布" aria-expanded={menu==="boards"}
-            title={board?"已关联画布 · "+board.name:"当前不关联画布，可点此选择画布"}
+          <button type="button" className={"meta-pill"+(board?" choice-active":"")} aria-label={tr("chat.canvas")} aria-expanded={menu==="boards"}
+            title={board?tr("chat.canvasLink",{name:board.name}):tr("chat.canvasTitle")}
             onClick={()=>{if(menu==="boards")close();else{toggle("boards");void load()}}}>
-            <PanelsTopLeft size={14}/><span className="ct-cut">{board?.name??"不关联画布"}</span><ChevronDown size={12}/>
+            <PanelsTopLeft size={14}/><span className="ct-cut">{board?.name??tr("chat.noCanvas")}</span><ChevronDown size={12}/>
           </button>
           {menu==="boards"&&<div className="choice-menu">
-            <button aria-pressed={!board} onClick={()=>{close();choose()}}>不关联画布<span className="grow"/>{!board&&<Check size={15}/>}</button>
-            {!boards.length&&<button onClick={()=>{close();initialize()}}><Plus size={15}/>启用画布</button>}
+            <button aria-pressed={!board} onClick={()=>{close();choose()}}>{tr("chat.noCanvas")}<span className="grow"/>{!board&&<Check size={15}/>}</button>
+            {!boards.length&&<button onClick={()=>{close();initialize()}}><Plus size={15}/>{tr("nav.boardOn")}</button>}
             {boards.map(b=><button key={b.id} aria-pressed={board?.id===b.id} onClick={()=>{close();choose(b.id)}}>
               <PanelsTopLeft size={14}/><span className="ct-cut">{b.name}</span><span className="grow"/>{board?.id===b.id&&<Check size={15}/>}</button>)}
           </div>}

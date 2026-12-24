@@ -1,0 +1,13 @@
+.history-open{display:inline-flex;gap:5px;align-items:center;padding:0 7px;height:28px;color:var(--secondary);border-radius:6px;font-size:var(--read-meta);white-space:nowrap}
+.history-open:hover{background:var(--hover);color:var(--ink)}
+.history-reader{display:grid;gap:12px;color:var(--ink);min-width:0}
+.history-reader form{display:flex;gap:8px}
+.history-reader input{min-width:0;flex:1}
+.history-reader small,.history-reader>p{margin:0;color:var(--muted)}
+.history-reader article{border-top:1px solid var(--line);padding-top:10px;min-width:0}
+.history-reader article p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;margin:6px 0}
+.history-reader .history-item p{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.history-reader .history-selection{border:1px solid var(--line);border-radius:10px;padding:12px}
+.history-selection p{max-height:26vh;overflow:auto;user-select:text}
+.session-status .history-open+div{display:inline-flex;vertical-align:middle}
+@media(max-width:1050px){.history-open span{display:none}}

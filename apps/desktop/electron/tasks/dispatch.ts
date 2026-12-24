@@ -113,7 +113,10 @@ export function dispatchController(send:Send,enabled:()=>boolean,
       }
       const {dispatch:fresh,challenge_id,request_digest,scope_id}=c
       const valid=()=>live()&&Date.now()<c.expires_at
-      if(!valid()||!fresh||fresh.guard!==gate.guard||fresh.action!==action||fresh.run_id!==gate.run_id||
+      // The Rust C2 v1 transcript is a frozen, complete zh-CN group. Never
+      // interpolate the current preference or silently drop new risk fields.
+      if(Object.keys(c).sort().join(",")!=="challenge_id,detail,dispatch,expires_at,explanation_version,operation_id,request_digest,scope_id,title"||
+        !valid()||!fresh||Object.keys(fresh).sort().join(",")!=="action,expected_gate_revision,expected_revision,guard,run_id"||fresh.guard!==gate.guard||fresh.action!==action||fresh.run_id!==gate.run_id||
         fresh.expected_gate_revision!==gate.expected_gate_revision||fresh.expected_revision!==gate.expected_revision||
         c.explanation_version!==1||!Number.isSafeInteger(c.expires_at)||c.expires_at>Date.now()+120000||
         !short(challenge_id)||!short(c.operation_id)||!hex(request_digest)||!hex(scope_id)||

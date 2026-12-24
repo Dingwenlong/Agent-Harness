@@ -1,3 +1,5 @@
+import {text as tr,uiLocale} from "../../../shared/uiLocale"
+import {applyLocale,isLocale,listenLocale,uiStatus} from "../../../shared/uiLocale"
 import React,{useEffect,useRef,useState} from "react"
 import {createRoot} from "react-dom/client"
 import {parseWorkPlan,planningGoal,planningInput,type WorkPlan} from "../../../shared/workPlan"
@@ -36,7 +38,6 @@ declare global{
 const surface=window.personalText.surface
 const project=surface==="project"
 const reflecting=surface==="reflect"
-const exit="返回工作台"
 const notes:Record<string,string>={
   ERR_TEAM_MODEL:"当前 ChatGPT 账号暂不支持双模型协作所需的型号组合，已停止。不会切换计费方式。",
   ERR_REVIEW_INVALID:"没有获得完整的验收标准或逐项意见，已停止交付。",
@@ -44,14 +45,14 @@ const notes:Record<string,string>={
   ERR_VERIFIER_UNAVAILABLE:"无法核对原始用例或隔离验证器不可用，已停止交付。",
   ERR_PLAN_DISABLED:"此安装包已暂停发送，可以继续查看本机记录。",
   ERR_MODEL_CONFIG:"当前模型或服务地址不可用，请检查ChatGPT 设置。",
-  ERR_PLAN_CANCELLED:"已取消，未发送。你可以继续编辑。",
-  ERR_PLAN_EXPIRED:"确认或请求已超时。",
-  ERR_INVALID_REQUEST:"请检查输入长度，去掉隐藏的控制字符。",
+  get ERR_PLAN_CANCELLED(){return tr("work.cancelled")},
+  get ERR_PLAN_EXPIRED(){return tr("work.expired")},
+  get ERR_INVALID_REQUEST(){return tr("work.invalid")},
   ERR_PLAN_TEMPORARY:"暂时无法完成请求。请检查网络及 ChatGPT 服务状态。",
   ERR_PLAN_UNAVAILABLE:"当前账号或工作区不符合套餐共享条件。",
   ERR_PLAN_LIMIT:"ChatGPT 返回用量限制。请在 ChatGPT 管理用量，恢复后可直接重新发送。",
   ERR_PLAN_BUSY:"正在处理另一项操作。",
-  ERR_PLAN_REAUTH_REQUIRED:"授权已过期。请"+exit+"，在「管理 ChatGPT」中重新授权。",
+  ERR_PLAN_REAUTH_REQUIRED:"授权已过期。请返回工作台，在「管理 ChatGPT」中重新授权。",
   ERR_PLAN_CONSENT_REQUIRED:"缺少套餐用量许可。请在「管理 ChatGPT」中重新授权。",
   ERR_PLAN_VAULT:"无法核对本机个人库，已停止操作。",
   ERR_MODEL_CAPABILITY:"当前模型返回了不支持的内容，请在「管理 ChatGPT」中检查选择。",
@@ -83,11 +84,11 @@ const notes:Record<string,string>={
   ERR_PROJECT_RULE:"当前项目规则禁止调用模型。请检查模型限制和必需的验收条件。",
   ERR_POLICY_CHANGED:"配置或窗口已变化，请重新核对。",
   ERR_PLAN_INTERRUPTED:"上次任务中断，无法确认远端是否完成。",
-  ERR_SERVICE_CLOSED:"与本机服务的连接已断开。请"+exit+"后重新打开，查看本机记录。"
+  ERR_SERVICE_CLOSED:"与本机服务的连接已断开。请返回工作台后重新打开，查看本机记录。"
 }
-const describe=(e:unknown)=>Object.hasOwn(notes,String(e))?notes[String(e)]:"未能完成操作，请"+exit+"后检查管理 ChatGPT和本机记录。"
-const title=(i:Item)=>i.status==="completed"?({accepted:"已采纳",rejected:"未采纳"}[i.outcome]??"待确认"):
-  ({running:"生成中",stopped:"已停止",failed:"未完成",interrupted:"已中断"}[i.status])
+const describe=(e:unknown)=>Object.hasOwn(notes,String(e))?notes[String(e)]:"未能完成操作，请返回工作台后检查管理 ChatGPT和本机记录。"
+const title=(i:Item)=>uiStatus(i.status==="completed"?({accepted:"已采纳",rejected:"未采纳"}[i.outcome]??"待确认"):
+  ({running:"生成中",stopped:"已停止",failed:"未完成",interrupted:"已中断"}[i.status]))
 const sample="将周五例会改为线上，写一条简短通知。"
 const planSample="把我选的资料整理成项目进展报告，再根据报告写一段例会发言稿。"
 const projectSamples=[
@@ -362,7 +363,7 @@ function TextWork(){
     const item=run?items.find(i=>i.id===run.id):entry
     const plan=project||!!item&&!item.team&&(isProjectInput(item.text)||!!planningGoal(item.text))
     const slot=item?.team?0:plan?1:2
-    const name=item?.team?"双模型协作":plan?"任务规划":reflecting?"任务复盘":"文本任务"
+    const name=item?.team?"双模型协作":plan?"任务规划":reflecting?"任务复盘":tr("work.text")
     if(run)return [{slot,id:run.id,title:name,status:"running",note:run.stopping?"正在停止":item?.team?
       "协作中 · 已记录 "+item.team.steps.length+" 次请求":"正在生成回答"}]
     if(state?.next)return [{slot:0,id:state.next.id,title:"双模型协作",status:"review",note:"等待确认第 "+state.next.step+" 次请求"}]
@@ -377,47 +378,47 @@ function TextWork(){
   }
   return <>
     <nav>
-      <button className="back" disabled={!!run||!!busy} onClick={()=>sync("back")}>{exit}</button>
-      {surface!=="history"&&<button className="new" disabled={!!run||!!busy||!state} onClick={()=>open()}>新建任务</button>}
-      <small>{reflecting?"最近复盘":project?"最近规划":"最近任务"} · 仅在本机</small>
+      <button className="back" disabled={!!run||!!busy} onClick={()=>sync("back")}>{tr("work.exit")}</button>
+      {surface!=="history"&&<button className="new" disabled={!!run||!!busy||!state} onClick={()=>open()}>{tr("work.new")}</button>}
+      <small>{reflecting?tr("work.reflections"):project?tr("work.plans"):tr("work.recent")} · {tr("work.local")}</small>
       <section>
-        {items.length===0&&<p>发送后可在这里查看</p>}
+        {items.length===0&&<p>{tr("work.empty")}</p>}
         {items.map(i=><button key={i.id} aria-current={i.id===id} disabled={!!run||!!busy} onClick={()=>open(i.id)}>
-          <span>{historyLabel(i)}</span><small>{title(i)} · {new Date(i.created_at_ms).toLocaleDateString("zh-CN")}</small>
+          <span>{historyLabel(i)}</span><small>{title(i)} · {new Date(i.created_at_ms).toLocaleDateString(uiLocale())}</small>
         </button>)}
       </section>
-      <small>{reflecting?"仅列出最近 8 条任务中的复盘":project?"仅列出最近 8 条任务中的项目规划":"显示最近 8 条"}<br/>新任务不会带入历史</small>
+      <small>{reflecting?tr("work.latestReviews"):project?tr("work.latestPlans"):tr("work.latest")}<br/>{tr("work.fresh")}</small>
     </nav>
     <main>
       <header>
         <div className="header-model">
-          {entry?.team||teamMode?<b>双模型协作（规划核验 + 执行）</b>:state?.models&&state.models.length>1?<select className="model-switch" aria-label="切换套餐模型"
+          {entry?.team||teamMode?<b>{tr("work.team")}</b>:state?.models&&state.models.length>1?<select className="model-switch" aria-label={tr("work.switch")}
             disabled={!!busy||!!run||!!state.next} value={state.model??""}
             onChange={e=>{if(e.target.value&&e.target.value!==state.model)void sync("switch_model",{expected_config_revision:state.config,slug:e.target.value})}}>
             {state.models.map(m=><option key={m.slug} value={m.slug}>{m.display_name} ({m.slug})</option>)}
-          </select>:<b>{state?.model_name??state?.model??"ChatGPT 文本任务"}</b>}
-          <small>{state?.account??"个人空间"} · ChatGPT 套餐</small>
+          </select>:<b>{state?.model_name??state?.model??tr("work.title")}</b>}
+          <small>{state?.account??tr("nav.profile")} · {tr("work.plan")}</small>
         </div>
-        <button disabled={!!busy||!!run||!state} onClick={()=>sync("usage")}>管理用量</button>
+        <button disabled={!!busy||!!run||!state} onClick={()=>sync("usage")}>{tr("work.manage")}</button>
       </header>
       <article ref={article}>
         {notice&&<p role="alert">{notice}</p>}
         {restricted&&<p role="alert">{describe(restricted)}</p>}
-        {surface==="history"&&!entry&&!run?<p>{busy?"正在读取本机记录…":"暂无模型任务记录。请回到新对话发送消息。"}</p>:!entry&&!run?<section className="compose">
-          {reflecting?<small>记忆与技能 · ChatGPT 复盘</small>:project?<small>当前项目 · ChatGPT 规划</small>:<div className="task-kind" role="group" aria-label="任务类型">
-            <button disabled={!!busy} aria-pressed={!planning&&!teamMode} onClick={()=>{switchTeam(false);setPlanning(false)}}>文本任务</button>
-            <button disabled={!!busy} aria-pressed={planning} onClick={()=>{switchTeam(false);setPlanning(true)}}>规划任务</button>
-            {surface==="work"&&<button disabled={!!busy} aria-pressed={teamMode} onClick={()=>{switchTeam(true);setPlanning(false)}}>协作任务</button>}
+        {surface==="history"&&!entry&&!run?<p>{busy?tr("work.read"):tr("work.noHistory")}</p>:!entry&&!run?<section className="compose">
+          {reflecting?<small>{tr("work.reflect")}</small>:project?<small>{tr("work.project")}</small>:<div className="task-kind" role="group" aria-label={tr("work.type")}>
+            <button disabled={!!busy} aria-pressed={!planning&&!teamMode} onClick={()=>{switchTeam(false);setPlanning(false)}}>{tr("work.text")}</button>
+            <button disabled={!!busy} aria-pressed={planning} onClick={()=>{switchTeam(false);setPlanning(true)}}>{tr("work.planning")}</button>
+            {surface==="work"&&<button disabled={!!busy} aria-pressed={teamMode} onClick={()=>{switchTeam(true);setPlanning(false)}}>{tr("work.collaborating")}</button>}
           </div>}
-          <h1>{reflecting?"这次有哪些经验值得保留？":teamMode?"想让 AI 边做边检查什么任务？":project||planning?"想让 ChatGPT 规划什么任务？":"这次想让 ChatGPT 做什么？"}</h1>
+          <h1>{reflecting?tr("work.reflectGoal"):teamMode?tr("work.teamGoal"):project||planning?tr("work.planGoal"):tr("work.write")}</h1>
           <p>{reflecting?"用不含敏感信息的例子描述做法、问题和纠正结果。只发送此处新写的内容、复盘指令和已授权的会话提示。不会自动读取任务、纠正记录或技能。":teamMode?"规划模型列出条件，执行模型交付候选。本机核验后，规划模型在独立请求中逐项复核，最终由你验收。仅使用本页输入，每次发送前单独确认。":
             project?"ChatGPT 会根据目标建议一种本机工具。本次只发送规划说明、下方目标和固定指令。保存计划后，可选择单步执行或授权 AI 根据每步结果继续。":
             planning?"只发送规划说明、下方目标和固定指令。工具结果、资料、知识和验收条件留在本机。":
-            "只向 OpenAI 发送本次输入和下方指令，使用 ChatGPT 套餐额度。历史、文件和画布留在本机。"}请勿粘贴仅限本机的内容。</p>
+            tr("work.plain")} {tr("work.noPaste")}</p>
           {delivery&&<div className="delivery">
             <div><strong><bdi>{delivery.name}</bdi></strong> · 会话 {delivery.session} · {delivery.granted?"已授权":"首次发送将开启此项目和当前会话的云端模型权限，可在项目规则中撤销。"}</div>
             <details open={delivery.instructions.includes("\n")}>
-              <summary>附带指令 · 单次请求，最长 120 秒，最多接收 64 KiB</summary>
+              <summary>{tr("work.instructions")}</summary>
               <div>{delivery.instructions}</div>
             </details>
           </div>}
@@ -428,9 +429,9 @@ function TextWork(){
             </select></label>
             <small>含首轮共至多 {repairs+1} 轮 · 合计最多 {3+repairs*2} 次套餐请求</small>
           </div>}
-          {state&&!ready&&!restricted&&<p role="alert">{exit}，在「管理 ChatGPT」中完成套餐授权并选择模型。</p>}
+          {state&&!ready&&!restricted&&<p role="alert">{tr("work.exit")}，在「管理 ChatGPT」中完成套餐授权并选择模型。</p>}
           <div className="box">
-            <textarea aria-label="本次输入" data-plain-input={delivery?"":undefined} ref={input} autoFocus rows={5} spellCheck={false} disabled={!!busy||!ready}
+            <textarea aria-label={tr("work.input")} data-plain-input={delivery?"":undefined} ref={input} autoFocus rows={5} spellCheck={false} disabled={!!busy||!ready}
               placeholder={reflecting?"例如，两次月报都把退款算进销售额。下次应先统一净额口径，再核对总额。":project?"例如，下周要办一场产品体验会，帮我列出筹备步骤":
                 planning?"例如先整理资料，再根据报告起草一份通知":delivery?"输入文字，按 Ctrl + Enter "+(delivery.granted?"发送":"授权并发送"):"输入文字，按 Ctrl + Enter 核对发送内容"} value={text}
               aria-invalid={invalidGoal}
@@ -439,11 +440,11 @@ function TextWork(){
                 if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.nativeEvent.isComposing){e.preventDefault();if(!e.repeat)send()}
               }}/>
             <footer><small className={invalidGoal||bytes>(teamMode?4000:16384)?"warn":""}>
-              {project?Array.from(goal).length+" / 500 字":bytes.toLocaleString("en-US")+(teamMode?" / 4,000 字节":" / 16,384 字节")}
+              {project?Array.from(goal).length+" / 500 字":bytes.toLocaleString(uiLocale())+(teamMode?" / 4,000 字节":" / 16,384 字节")}
             </small>
               <button className="primary" data-plain-ticket={delivery?.ticket} disabled={!canSend} onClick={send}>
                 {delivery!==undefined?busy==="send"?"发送中…":delivery&&!delivery.granted?"授权并发送":"发送":
-                  busy==="send"||busy==="team_start"?"等待确认…":teamMode?"核对并开始":"核对并发送"}
+                  busy==="send"||busy==="team_start"?tr("work.wait"):teamMode?tr("work.startTeam"):tr("work.send")}
               </button></footer>
           </div>
           {invalidGoal&&<p role="alert">目标最多 500 字，可分行，请去掉隐藏的控制字符。</p>}
@@ -476,7 +477,7 @@ function TextWork(){
           </section>:<p role="alert">复盘格式不完整。保留原文供核对，不能带回建议。</p>)}
           {requestedPlan&&entry?<><small>本次目标</small><pre className="question">{requestedPlan}</pre>
             <details className="plan-raw"><summary>本次规划说明和目标</summary><pre>{entry.text}</pre></details></>:
-            <><small>本次输入</small><pre className="question">{entry?.text}</pre></>}
+            <><small>{tr("work.input")}</small><pre className="question">{entry?.text}</pre></>}
           {entry?.team&&<TeamTrace team={entry.team}/>}
           <h2>{entry?.model??state?.model} · {entry?.account??state?.account}</h2>
           {run?<><small role="status">{run.stopping?"正在停止…":"正在生成，内容尚未核验"}</small>
@@ -497,8 +498,8 @@ function TextWork(){
           </>}
         </section>}
       </article>
-      {run?<footer><small>停止后仍可能产生用量。</small><button disabled={!!busy||run.stopping} onClick={()=>sync("stop",{id:run.id})}>停止生成</button></footer>:
-        state?.next?<footer><small>等待确认第 {state.next.step} 次请求</small><button disabled={!!busy} onClick={()=>sync("stop",{id:state.next!.id})}>停止协作</button></footer>:
+      {run?<footer><small>停止后仍可能产生用量。</small><button disabled={!!busy||run.stopping} onClick={()=>sync("stop",{id:run.id})}>{tr("chat.stop")}</button></footer>:
+        state?.next?<footer><small>等待确认第 {state.next.step} 次请求</small><button disabled={!!busy} onClick={()=>sync("stop",{id:state.next!.id})}>{tr("work.stop")}</button></footer>:
         entry?<footer><div className="decision">
           <b>{title(entry)}</b>
           {canSave&&(reflecting?<small role="status">{saveNote||"带回后需在记忆与技能中逐项确认。"}</small>:projectRequest?<small role="status">{saveNote||(alreadySaved?"计划已保存，请返回当前项目。":"保存后转到当前项目。执行工具仍需单独确认。")}</small>:
@@ -507,20 +508,28 @@ function TextWork(){
         </div>
           {entry.status==="completed"&&entry.outcome==="pending"?<div>
             <button disabled={!!busy} onClick={()=>sync("review",{id:entry.id,accept:false})}>不采纳</button>
-            {projectRequest&&!proposal?surface!=="history"&&<button className="primary" disabled={!!busy} onClick={()=>open()}>开始新任务</button>:
+            {projectRequest&&!proposal?surface!=="history"&&<button className="primary" disabled={!!busy} onClick={()=>open()}>{tr("work.start")}</button>:
               <button className="primary" disabled={!!busy} onClick={()=>sync("review",{id:entry.id,accept:true})}>采纳回答</button>}
           </div>:<div>
-            {surface!=="history"&&<button disabled={!!busy} onClick={()=>open()}>开始新任务</button>}
+            {surface!=="history"&&<button disabled={!!busy} onClick={()=>open()}>{tr("work.start")}</button>}
             {canSave&&<button className="primary" disabled={!!busy||alreadySaved} onClick={()=>sync("save")}>
               {busy==="save"?"正在核对…":reflecting?"带回建议":projectRequest?(alreadySaved?"已保存到当前项目":"保存到当前项目"):
                 alreadySaved?"已保存到资料库":"保存到资料库"}
             </button>}
           </div>}</footer>:
-        <div className="privacy">回答保存在本机个人库。每次独立发送，不自动续问或切换到付费 API。</div>}
+        <div className="privacy">{tr("work.privacy")}</div>}
     </main>
     <BotRail names={["协作助手","规划助手","文本助手"]} scope="当前文本任务" rows={activity} unavailable={!state}/>
   </>
 }
-createRoot(document.getElementById("root")!).render(<>
-  {surface==="custom"?<CustomModels/>:<TextWork/>}
-</>)
+function language(){
+  const value=document.documentElement.lang
+  if(isLocale(value))applyLocale(value)
+}
+new MutationObserver(language).observe(document.documentElement,{attributes:true,attributeFilter:["lang"]})
+language()
+function TextApp(){
+  React.useSyncExternalStore(listenLocale,uiLocale)
+  return surface==="custom"?<CustomModels/>:<TextWork/>
+}
+createRoot(document.getElementById("root")!).render(<TextApp/>)

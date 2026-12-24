@@ -41,6 +41,11 @@ function applyLook(theme:unknown,size:unknown,colors?:{accent?:unknown;fill?:unk
   }
 }
 window.addEventListener("DOMContentLoaded",()=>{
+  function setLanguage(language:unknown){
+    if(language==="zh-CN"||language==="en"||language==="zh-TW")document.documentElement.lang=language
+  }
+  setLanguage(option("locale"))
+  ipcRenderer.on("personal-text-locale",(_event,language)=>setLanguage(language))
   const accent=safeHex(option("accent")),fill=safeHex(option("fill")),paper=safeHex(option("paper")),ink=safeHex(option("ink"))
   applyLook(option("theme"),option("reading"),accent&&fill&&paper&&ink?{accent,fill,paper,ink}:undefined)
   ipcRenderer.on("personal-text-appearance",(_event,look)=>{

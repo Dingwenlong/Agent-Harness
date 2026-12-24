@@ -31,6 +31,17 @@ pub struct Ticket {
     pending: bool,
 }
 impl Limits {
+    #[cfg(test)]
+    pub(super) fn usage(&self) -> (usize, usize, usize, usize, usize) {
+        let s = self.0.lock().unwrap();
+        (
+            s.connections,
+            s.pending,
+            s.ordinary + s.control,
+            s.peak,
+            s.rejected,
+        )
+    }
     // The legacy desktop accepts larger inbound frames. Its shared queues
     // charge their actual payloads to this same instance before enqueueing.
     pub fn queued(&self, bytes: usize) -> Result<Ticket> {

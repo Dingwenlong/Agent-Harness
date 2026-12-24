@@ -1,3 +1,5 @@
+import {text as tr,uiLocale} from "../shared/uiLocale"
+import {startLocale,useLocale} from "./features/settings/locale"
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import {RuntimeWindow} from "./shell/runtimeWindow"
@@ -52,7 +54,7 @@ import { TaskDetail, labels, Mark, taskRows, type Page } from "./shell/centaurus
 import { WorkspaceSearch, type ProjectNavigation, type SearchHit } from "./features/search/workspaceEntries"
 
 const displayDate = (ms: number) =>
-  new Date(ms).toLocaleString("zh-CN", {
+  new Date(ms).toLocaleString(uiLocale(), {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
@@ -480,9 +482,9 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
         <Mark />
         <h2>{toast || (loadFailed ? "无法打开本机工作空间" : "正在打开本机工作空间…")}</h2>
         <div className="row">
-          {loadFailed && <button className="primary" onClick={loadInitial}>重试</button>}
+          {loadFailed && <button className="primary" onClick={loadInitial}>{tr("common.retry")}</button>}
           <button className="outline" onClick={() => leave("home")}>返回首页</button>
-          <button className="outline" onClick={() => location.reload()}>重新载入</button>
+          <button className="outline" onClick={() => location.reload()}>{tr("chat.reload")}</button>
         </div>
       </div></main>
     )
@@ -728,8 +730,8 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
           <strong className="board-title ct-cut">{board.name}</strong>
           <span className="saved">{busy?"保存中…":"已保存"}</span>
           <div className="grow"/>
-          <button className="outline" onClick={()=>openDialog("note")}>新建笔记</button>
-          <button className="primary" onClick={()=>importFiles()} disabled={busy}>导入资料</button>
+          <button className="outline" onClick={()=>openDialog("note")}>{tr("nav.newNote")}</button>
+          <button className="primary" onClick={()=>importFiles()} disabled={busy}>{tr("nav.import")}</button>
           {view==="board"&&<div className="board-more" ref={boardMoreRef}>
             <button type="button" className="outline" disabled={busy} aria-expanded={boardMore} onClick={()=>setBoardMore(v=>!v)}>
               更多<ChevronDown size={14}/>
@@ -748,7 +750,7 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
               <button type="button" className="danger" disabled={!canDeleteCurrentBoard}
                 title={canDeleteCurrentBoard?"移除当前空画布":boards.length<=1?"至少保留一张画布":"清空画布内的资料和关联记录后可移除"}
                 onClick={()=>{setBoardMore(false);void deleteBoard(board.id)}}>
-                <Trash2 size={15}/><span>移除空画布</span>
+                <Trash2 size={15}/><span>{tr("nav.removeBoard")}</span>
               </button>
             </div>}
           </div>}
@@ -859,7 +861,7 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
           >
             <div className="row spread">
               <h2>{preview.name}</h2>
-              <button title="关闭" onClick={() => show(undefined)}>
+              <button title={tr("common.close")} onClick={() => show(undefined)}>
                 <X />
               </button>
             </div>
@@ -1090,8 +1092,10 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
     </>
   )
 }
-createRoot(document.getElementById("root")!).render(
-  <RuntimeWindow>{review=><ShellTitles>
+function DesktopApp(){
+  useLocale()
+  return <RuntimeWindow>{review=><ShellTitles>
     <ProjectDesk runtimeReview={review} studio={(entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating)=><Studio {...{entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating}}/>}/>
   </ShellTitles>}</RuntimeWindow>
-)
+}
+void startLocale().then(()=>createRoot(document.getElementById("root")!).render(<DesktopApp/>))

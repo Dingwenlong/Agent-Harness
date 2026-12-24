@@ -1,3 +1,4 @@
+import {uiLocale} from "../../../shared/uiLocale"
 import {stages,type ConsoleRow} from "../../../shared/agentConsole"
 import type {Execution,ExecutionPreview} from "../../../shared/conversation"
 import {localLabels,type LocalAction,type ProjectState,type TaskRow} from "../../../shared/projectTasks"
@@ -42,7 +43,7 @@ function stageOf(t:TaskRow):Stage{
   return t.state
 }
 const slotOf=(mode:TaskRow["mode"]):Slot=>mode==="coding"?0:2
-const created=new Intl.DateTimeFormat("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"})
+const created=()=>new Intl.DateTimeFormat(uiLocale(),{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"})
 function progress(stage:Stage,done:number,total:number|null,step?:string){
   const count=total?"已完成 "+done+" / "+total+" 步":done?"已完成 "+done+" 步":""
   return [stages[stage],step,count].filter(Boolean).join(" · ")
@@ -57,7 +58,7 @@ export function taskWork(task:TaskRow,view?:Execution,failed=false):Work{
   const steps=view?.steps??[]
   const current=steps.find(s=>s.state==="running"||s.state==="dispatched")
   return {id:task.id,slot:slotOf(task.mode),status:failed?"unknown":signal(stage,accepted),
-    title:localLabels[task.action]+(task.created?" · "+created.format(task.created):""),
+    title:localLabels[task.action]+(task.created?" · "+created().format(task.created):""),
     note:failed?"未能核对任务进度":stage==="ended"&&accepted?"验收已通过":
       progress(stage,steps.filter(s=>s.state==="completed").length,view?.dynamic?null:steps.length,current?.name)}
 }

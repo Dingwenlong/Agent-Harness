@@ -325,7 +325,8 @@ fn native_pairing_and_status_on_the_original_registration() {
             "session.describe",
             "client.revoke",
             "checklist.local.v1",
-            "agent_dispatch_gate_v1"
+            "agent_dispatch_gate_v1",
+            "conversation.find"
         ])
     );
     assert_eq!(f.run(&["client", "revoke"]).1["type"], "revoked");

@@ -95,6 +95,12 @@ window.addEventListener("click",event=>{
   setTimeout(()=>{if(transfer===key)transfer=undefined},0)
 },true)
 const api: Desktop = {
+  locale:command=>ipcRenderer.invoke("locale",command),
+  onLocale:listener=>{
+    const receive=(_:unknown,snapshot:import("../shared/uiLocale").LocaleState)=>listener(snapshot)
+    ipcRenderer.on("locale-changed",receive)
+    return ()=>ipcRenderer.removeListener("locale-changed",receive)
+  },
   runtime:request=>{
     if(request?.action==="handoff"){
       const key=transfer
@@ -155,6 +161,7 @@ const api: Desktop = {
       return ()=>{ipcRenderer.off("project-execution-plan",listener)}
     },
     excerpts:input=>ipcRenderer.invoke("project-excerpts",input),
+    history:input=>ipcRenderer.invoke("project-history",input),
     marks:input=>ipcRenderer.invoke("project-marks",input),
     console:{
       available:()=>ipcRenderer.invoke("project-console-available"),

@@ -1,28 +1,29 @@
+import {text as tr} from "../../../shared/uiLocale"
 import {useEffect,useId,useRef,useState,type ReactNode} from "react"
 import {Database,Folder} from "lucide-react"
 import type {Project} from "../../../shared/projectTasks"
 import "./sessionStatus.css"
 
 export function SessionProject({project}:{project:Project}){
-  return <span className="session-folder" title={"归属项目 · "+project.name+"。如需更换项目，请新建对话。"}>
+  return <span className="session-folder" title={tr("chat.owner",{name:project.name})}>
     <Folder size={14}/><span className="ct-cut">{project.name}</span>
   </span>
 }
 
-const usageLabels={tokens:"Token 用量",context:"上下文用量"}
+const usageLabels={get tokens(){return tr("chat.usage")},get context(){return tr("chat.contextTitle")}}
 type Usage=keyof typeof usageLabels
 
 // Session totals and the model's current context window have different scopes.
 // Neither can be inferred from the last turn's receipt.
 function UsageDetail({kind}:{kind:Usage}){
   const context=kind==="context"
-  const rows=context?["系统提示词","工具定义","对话消息"]:["缓存命中","输入","未缓存输入","缓存读取","缓存写入","输出"]
+  const rows=context?["system","tools","messages"]:["cache","input","uncached","read","write","output"]
   return <>
     <div className="usage-head">
-      {context?<>上下文已用 —<strong>— / —</strong></>:<><Database size={14}/>Token 用量<strong>—</strong></>}
+      {context?<>{tr("chat.contextUsed")} —<strong>— / —</strong></>:<><Database size={14}/>{tr("chat.usage")}<strong>—</strong></>}
     </div>
     {context&&<div className="usage-track" aria-hidden="true"/>}
-    <dl>{rows.map(label=><div key={label}><dt>{label}</dt><dd>—</dd></div>)}</dl>
+    <dl>{rows.map(label=><div key={label}><dt>{tr("chat."+label)}</dt><dd>—</dd></div>)}</dl>
   </>
 }
 
@@ -63,8 +64,8 @@ function SessionUsage({blocked}:{blocked:boolean}){
           onPointerEnter={e=>{if(!open?.pinned&&e.pointerType!=="touch")preview(kind)}}
           onFocus={e=>{if(e.currentTarget.matches(":focus-visible"))preview(kind)}}
           onBlur={leave} onClick={()=>setOpen(pinned?undefined:{kind,pinned:true})}>
-          {kind==="tokens"?<><Database size={14}/>总 Token —<span className="usage-cache">· 缓存命中 —</span></>:
-            <><span className="usage-ring" aria-hidden="true"/>上下文 —</>}
+          {kind==="tokens"?<><Database size={14}/>{tr("chat.total")} —<span className="usage-cache">· {tr("chat.cache")} —</span></>:
+            <><span className="usage-ring" aria-hidden="true"/>{tr("chat.context")} —</>}
         </button>
         {visible&&<div role="tooltip" id={id} className="usage-pop" data-kind={kind}>
           <UsageDetail kind={kind}/>
@@ -75,7 +76,7 @@ function SessionUsage({blocked}:{blocked:boolean}){
 }
 
 export function SessionStatus({project,blocked,children}:{project:Project;blocked:boolean;children:ReactNode}){
-  return <div className="session-status" role="group" aria-label="会话状态" inert={blocked}>
+  return <div className="session-status" role="group" aria-label={tr("chat.status")} inert={blocked}>
     <SessionProject project={project}/>
     {children}
     <SessionUsage blocked={blocked}/>

@@ -336,6 +336,22 @@ impl Ledger {
 pub(super) fn first_layout(root: &Root, host: bool) -> Result<Vec<(String, RootKey)>> {
     layout(root, host, None)
 }
+// Chromium holds its singleton file open for deletion. Query metadata and
+// the security descriptor only. Never read its contents or obstruct cleanup.
+fn host_file(path: &Path) -> Result<File> {
+    let f = OpenOptions::new()
+        .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|_| RECOVER)?;
+    let info = secure::info(&f).map_err(|_| RECOVER)?;
+    if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 || info.nNumberOfLinks != 1 {
+        return Err(RECOVER);
+    }
+    secure::project_acl(&f).map_err(|_| RECOVER)?;
+    Ok(f)
+}
 fn layout(root: &Root, host: bool, stage: Option<RootKey>) -> Result<Vec<(String, RootKey)>> {
     let mut entries = vec![];
     let mut staging = None;
@@ -353,22 +369,48 @@ fn layout(root: &Root, host: bool, stage: Option<RootKey>) -> Result<Vec<(String
             return Err(RECOVER);
         }
         let f = match n.as_str() {
+            #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+            "DevToolsActivePort" => checked(&row.path())?,
+            "lockfile" => host_file(&row.path())?,
             "Local State"
             | "Preferences"
             | "Last Version"
+            | "declarative_performance_observer.db"
+            | "declarative_performance_observer.db-journal"
             | "DIPS"
             | "DIPS-wal"
             | "Network Persistent State" => checked(&row.path())?,
-            "Crashpad" | "Cache" | "Code Cache" | "GPUCache" | "DawnGraphiteCache"
-            | "DawnWebGPUCache" | "ShaderCache" | "GraphiteDawnCache" | "Local Storage"
-            | "Session Storage" | "Network" | "Shared Dictionary" | "blob_storage"
-            | "WebStorage" => directory(&row.path())?,
+            "Cache" | "Network" | "Shared Dictionary" => {
+                let f = OpenOptions::new()
+                    .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+                    .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                    .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+                    .open(row.path())
+                    .map_err(|_| RECOVER)?;
+                secure::chromium_cache_acl(&f).map_err(|_| RECOVER)?;
+                f
+            }
+            "Dictionaries" | "Extension State" | "GPUPersistentCache" | "GrShaderCache"
+            | "Crashpad" | "Code Cache" | "GPUCache" | "DawnGraphiteCache" | "DawnWebGPUCache"
+            | "ShaderCache" | "GraphiteDawnCache" | "Local Storage" | "Session Storage"
+            | "blob_storage" | "WebStorage" => directory(&row.path())?,
             _ => return Err(RECOVER),
         };
         entries.push((n, key(&f)?))
     }
     if staging != stage {
         return Err(RECOVER);
+    }
+    for (aux, parent) in [
+        (
+            "declarative_performance_observer.db-journal",
+            "declarative_performance_observer.db",
+        ),
+        ("DIPS-wal", "DIPS"),
+    ] {
+        if entries.iter().any(|(n, _)| n == aux) && !entries.iter().any(|(n, _)| n == parent) {
+            return Err(RECOVER);
+        }
     }
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(entries)

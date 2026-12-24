@@ -1,4 +1,5 @@
 //! Local, authenticated runtime and its native command-line client.
+pub(crate) mod application;
 mod client;
 #[cfg(test)]
 mod desktop_init_tests;

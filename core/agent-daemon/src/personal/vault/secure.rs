@@ -292,6 +292,20 @@ pub(crate) fn project_file(path: &Path) -> Outcome<(File, String)> {
     Ok((f, id))
 }
 pub(crate) fn project_acl(f: &File) -> Outcome<()> {
+    verify_owned_acl(f, false)
+}
+
+// Electron grants this one sandbox capability Modify access to three
+// Chromium cache directories. It must never authorize a managed root,
+// project file, vault or any child we actually read.
+pub(crate) fn chromium_cache_acl(f: &File) -> Outcome<()> {
+    if info(f)?.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+        return Err(FAIL);
+    }
+    verify_owned_acl(f, true)
+}
+
+fn verify_owned_acl(f: &File, cache: bool) -> Outcome<()> {
     // SAFETY: each ACE pointer is borrowed from the live security descriptor.
     with_sid(|sid| unsafe {
         let (mut owner, mut acl, mut desc) = (null_mut(), null_mut(), null_mut());
@@ -329,6 +343,22 @@ pub(crate) fn project_acl(f: &File) -> Outcome<()> {
             } else if IsWellKnownSid(subject, WinLocalSystemSid) == 0
                 && IsWellKnownSid(subject, WinBuiltinAdministratorsSid) == 0
             {
+                if cache
+                    && matches!(
+                        (*raw.cast::<ACCESS_ALLOWED_ACE>()).Mask,
+                        0x1301bf | 0xe0010000
+                    )
+                {
+                    const CAPABILITY:&str="S-1-15-3-1024-395641907-2340533657-1796656376-1949871151-3167452726-3934347287-2361051074-3061173417";
+                    let mut name = null_mut();
+                    if ConvertSidToStringSidW(subject, &mut name) == 0 {
+                        return Err(FAIL);
+                    }
+                    let _name = Alloc(name.cast());
+                    if from_wide(name) == CAPABILITY {
+                        continue;
+                    }
+                }
                 return Err("ERR_PROJECT_ACL");
             }
         }

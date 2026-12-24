@@ -249,6 +249,9 @@ impl ExecutionAuthority {
     pub fn registration(&self) -> &str {
         &self.connection.registration
     }
+    pub(super) fn authorization_epoch(&self) -> u64 {
+        self.connection.auth_epoch
+    }
     pub fn client_id(&self) -> String {
         digest(&("desktop-client-v1", self.workspace(), &self.host.owner))
     }

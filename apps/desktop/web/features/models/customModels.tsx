@@ -1,3 +1,4 @@
+import {uiLocale} from "../../../shared/uiLocale"
 import React,{useState,useEffect} from "react"
 import {BotRail} from "../bots/botRail"
 import {modelWork,type Work} from "../bots/botStatus"
@@ -200,7 +201,7 @@ export function CustomModels(){
       {entry?<><article key={entry.id}>
         {notice&&<p role="alert">{notice}</p>}
         <section className="result" aria-label="API 任务详情">
-          <small><bdi>{entry.model}</bdi> · {new Date(entry.created_at_ms).toLocaleString("zh-CN")}</small>
+          <small><bdi>{entry.model}</bdi> · {new Date(entry.created_at_ms).toLocaleString(uiLocale())}</small>
           <h2>本次输入</h2>
           <pre className="question">{entry.text}</pre>
           {entry.status==="completed"?<><h2>回答</h2><pre>{entry.answer}</pre></>:

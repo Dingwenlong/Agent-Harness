@@ -1,0 +1,20 @@
+export const historyLocale={
+  "history.title":["找回历史","Find messages","尋找歷史訊息"],
+  "history.private":["仅在本机查看，不加入草稿或发送给模型。","Local viewing only. Messages stay out of drafts and model requests.","僅在本機檢視，不會加入草稿或傳送給模型。"],
+  "history.search":["搜索本项目消息","Search messages in this project","搜尋本專案訊息"],
+  "history.previous":["查看上一轮","Previous exchange","查看上一輪"],
+  "history.only":["仅本次","Current message only","僅本次"],
+  "history.next":["下一页","Next page","下一頁"],
+  "history.locate":["定位原文","Locate original","定位原文"],
+  "history.remove":["移除","Remove","移除"],
+  "history.selected":["暂选原文","Selected original","暫選原文"],
+  "history.verified":["原文已核实","Verified source","原文已核實"],
+  "history.unverified":["来源未核实","Unverified source","來源未核實"],
+  "history.unavailable":["当前不可用，请重新搜索。","Unavailable. Please search again.","目前無法使用，請重新搜尋。"],
+  "history.missing":["无法核实上一轮完整问答。可在本机搜索原文。","The last exchange could not be verified. Search for the originals locally.","無法核實上一輪完整問答。可在本機搜尋原文。"],
+  "history.changed":["原文版本已变化，请重新搜索。","The original changed. Please search again.","原文版本已變更，請重新搜尋。"],
+  "history.empty":["没有可显示的消息","No messages to display","沒有可顯示的訊息"],
+  "history.user":["提问","Question","提問"],
+  "history.assistant":["答复","Answer","答覆"],
+  "history.close":["关闭","Close","關閉"]
+} as const

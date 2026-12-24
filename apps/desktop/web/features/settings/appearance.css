@@ -46,3 +46,7 @@
   .settings-page .appearance .mode-cards button{width:69px}
   .appearance .mode-cards{gap:8px}
 }
+
+.language-row [role=status]{font-size:var(--small,12px);max-width:34em;color:var(--muted);overflow-wrap:anywhere}
+.language-row [role=status] button{margin-inline-start:4px;font-size:inherit}
+.language-row select{min-width:150px;flex-shrink:0}

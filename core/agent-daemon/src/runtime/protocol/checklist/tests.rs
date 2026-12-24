@@ -13,6 +13,7 @@ fn repeated_submit_uses_the_durable_receipt_without_a_second_window() {
     let ledger = root::init(&root, None).unwrap();
     let until = registry::now().unwrap() + registry::TTL;
     let grant = Grant {
+        history: false,
         id: random(16).unwrap(),
         until,
         epoch: 1,
@@ -55,6 +56,15 @@ fn repeated_submit_uses_the_durable_receipt_without_a_second_window() {
     let mut first = start();
     let project = first.project(None, None, None).unwrap();
     let space = project["space"].as_str().unwrap().to_owned();
+    // Existing checklist registrations do not inherit the history capability.
+    let query = serde_json::from_value(json!({"op":"conversation.find","query":{
+        "mode":"search","project_ref":space,"limit":1
+    }}))
+    .unwrap();
+    assert_eq!(
+        first.handle(query).unwrap(),
+        json!({"type":"error","code":"unavailable"})
+    );
     let key = random(16).unwrap();
     let stage = first
         .handle(Frame::Stage {

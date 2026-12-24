@@ -8,7 +8,7 @@ import {executionAuthority} from "./executionAuthority"
 import {desktopChannel,exact,hex,type RuntimeChannel} from "./desktopChannel"
 import type {RuntimeMode} from "../../shared/runtime"
 
-type Lane="tasks"|"studio"
+type Lane="tasks"|"studio"|"locale"|"history"
 type Request={lane:Lane;generation:number;op?:string;subscription?:Subscription;resolve:(value:any)=>void;reject:(error:Error)=>void}
 type Listener={id:string;generation:number;receive:(message:any)=>void;close:()=>void}
 const MiB=1024*1024
@@ -34,6 +34,11 @@ export function startDaemon(firstProfile?:string,requireOwned=false){
   const reattached=mode.then(result=>result==="reattached")
   if(!resident)negotiated("owned")
   const timeout=resident?setTimeout(shutdown,firstProfile?135_000:25_000):undefined
+  const localeListeners=new Set<(revision:number)=>void>()
+  function onLocaleChanged(callback:(revision:number)=>void){
+    localeListeners.add(callback)
+    return ()=>{localeListeners.delete(callback)}
+  }
   const events=subscriptions()
   const requests=new Map<string,Request>()
   const tasks=bind("tasks")
@@ -54,6 +59,7 @@ export function startDaemon(firstProfile?:string,requireOwned=false){
     personal=undefined
     listener?.close()
     for(const r of requests.values())r.reject(unavailable())
+    localeListeners.clear()
     requests.clear()
     events.clear()
     child.stdin.end()
@@ -81,6 +87,12 @@ export function startDaemon(firstProfile?:string,requireOwned=false){
     try{
       const frame=JSON.parse(line)
       const {id,lane,payload}=frame
+      if(lane==="locale"&&id==="locale"){
+        if(!exact(payload,["event","revision"])||payload.event!=="settings.locale.changed"||
+          !Number.isSafeInteger(payload.revision)||payload.revision<1)return shutdown()
+        for(const receive of localeListeners)receive(payload.revision)
+        return
+      }
       if(lane==="events")return events.route(frame,Buffer.byteLength(line))
       if(lane==="personal"){
         // Late challenges and replies must never enter a new document lease.
@@ -150,7 +162,7 @@ export function startDaemon(firstProfile?:string,requireOwned=false){
       if(lane==="tasks"&&commandHead?.op==="console.unsubscribe"&&commandHead.subscription)events.remove(commandHead.subscription)
       const urgent=lane==="tasks"&&["run.release","run.release_all","run.renew","dispatch.receipt","dispatch.cancel"].includes(commandHead?.op??"")
       if(stopped||!ready||requests.size>=(urgent?256:240))return Promise.reject(unavailable())
-      if(!urgent&&runs.wait())return Promise.reject(Error("ERR_SCOPE_INVALID"))
+      if(!urgent&&lane!=="locale"&&runs.wait())return Promise.reject(Error("ERR_SCOPE_INVALID"))
       const id=randomUUID()
       return new Promise<T>((resolve,reject)=>{
         write(lane,id,command,(lane==="studio"?12:8)*MiB)
@@ -182,6 +194,6 @@ export function startDaemon(firstProfile?:string,requireOwned=false){
     personal?.close()
     return result
   }
-  return {tasks,studio:bind("studio"),lease,mode,reattached,closed,releaseRuns,independent:()=>independent,shutdown}
+  return {tasks,studio:bind("studio"),locale:bind("locale"),onLocaleChanged,history:bind("history"),lease,mode,reattached,closed,releaseRuns,independent:()=>independent,shutdown}
 }
 export type DesktopDaemon=ReturnType<typeof startDaemon>

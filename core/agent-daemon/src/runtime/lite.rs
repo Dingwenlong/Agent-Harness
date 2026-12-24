@@ -26,6 +26,7 @@ use windows_sys::Win32::{
     },
 };
 pub struct Question {
+    pub chrome: [&'static str; 3],
     pub text: String,
     pub live: Arc<AtomicBool>,
     pub until: Instant,
@@ -78,6 +79,7 @@ struct Fifo {
     queue: Mutex<Queue>,
     signal: Condvar,
     invalidated: Arc<AtomicBool>,
+    locale: std::sync::atomic::AtomicUsize,
 }
 impl Fifo {
     fn next(&self) -> Option<Job> {
@@ -162,8 +164,13 @@ impl Lite {
                                 }
                             }
                             Job::Pair(pending) => {
-                                let _ =
-                                    pending.pop(&session, sequence, &display, &jobs.invalidated);
+                                let _ = pending.pop(
+                                    &session,
+                                    sequence,
+                                    &display,
+                                    &jobs.invalidated,
+                                    jobs.locale.load(Ordering::Acquire),
+                                );
                                 if CALLBACK_FAILED.with(|x| x.get()) {
                                     break;
                                 }
@@ -214,11 +221,23 @@ impl Drop for Lite {
 fn valid(q: &Question) -> bool {
     q.live.load(Ordering::Acquire) && Instant::now() < q.until
 }
+#[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+thread_local! {
+    // Only the verified package fixture can arm a single launch on its
+    // own test thread. No command line, environment or IPC approval flag.
+    pub(in crate::runtime) static FIRST_FIXTURE: std::cell::Cell<Option<PathBuf>> =
+        const { std::cell::Cell::new(None) };
+}
 pub fn first(path: &Path) -> Result<()> {
+    #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+    if let Some(expected) = FIRST_FIXTURE.take() {
+        assert_eq!(path, expected);
+        return first_with(&Lite::automated()?, path);
+    }
     first_with(&Lite::start()?, path)
 }
 pub(super) fn first_with(ui: &Lite, path: &Path) -> Result<()> {
-    let q=Question{text:format!("首次启动 Centaurus\r\n\r\n在以下新建的资料目录创建项目库、默认项目与本机身份。保留桌面设置和缓存。不会发送任何内容，不会运行任务。\r\n\r\n{}",path.display()),live:Arc::new(AtomicBool::new(true)),until:Instant::now()+Duration::from_secs(120)};
+    let q=Question{chrome:disclosure::chrome("zh-CN")?,text:format!("首次启动 Centaurus\r\n\r\n在以下新建的资料目录创建项目库、默认项目与本机身份。保留桌面设置和缓存。不会发送任何内容，不会运行任务。\r\n\r\n{}",path.display()),live:Arc::new(AtomicBool::new(true)),until:Instant::now()+Duration::from_secs(120)};
     if ui.bootstrap(q)?.recv() == Ok(true) {
         Ok(())
     } else {
@@ -509,7 +528,7 @@ fn show(q: &Question) -> Option<Readback> {
         }
         let win = Window(create(
             "STATIC",
-            disclosure::TITLE,
+            q.chrome[0],
             WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
             (GetSystemMetrics(SM_CXSCREEN) - 570) / 2,
             (GetSystemMetrics(SM_CYSCREEN) - 400) / 2,
@@ -532,10 +551,10 @@ fn show(q: &Question) -> Option<Readback> {
             262,
             parent,
         );
-        let no = create("BUTTON", disclosure::NO, style, 282, 298, 110, 38, parent);
+        let no = create("BUTTON", q.chrome[1], style, 282, 298, 110, 38, parent);
         let yes = create(
             "BUTTON",
-            disclosure::YES,
+            q.chrome[2],
             style | WS_DISABLED,
             402,
             298,
@@ -548,9 +567,9 @@ fn show(q: &Question) -> Option<Readback> {
         }
         let intact = || {
             unchanged(body, &q.text)
-                && unchanged(parent, disclosure::TITLE)
-                && unchanged(yes, disclosure::YES)
-                && unchanged(no, disclosure::NO)
+                && unchanged(parent, q.chrome[0])
+                && unchanged(yes, q.chrome[2])
+                && unchanged(no, q.chrome[1])
         };
         state.parent = parent;
         state.body = body;

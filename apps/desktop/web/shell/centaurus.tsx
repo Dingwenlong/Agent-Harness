@@ -1,3 +1,4 @@
+import {text as tr,uiLocale,uiStatus} from "../../shared/uiLocale"
 import React, { useEffect, useRef, useState } from "react"
 import {
   ChevronRight,
@@ -16,9 +17,9 @@ import mark from "../assets/centaurus.svg"
 import "./centaurus.css"
 
 export const labels = {
-  home: "新对话", tasks: "任务记录", console: "Agent 控制台", library: "资料库",
-  knowledge: "知识笔记", learning: "会话记忆与技能", board: "无限画布", apps: "扩展中心", inbox: "本地资料收件箱",
-  detail: "任务详情", settings: "设置", profile: "个人空间",
+  get home(){return tr("nav.home")}, get tasks(){return tr("nav.tasks")}, get console(){return tr("nav.console")}, get library(){return tr("nav.library")},
+  get knowledge(){return tr("nav.knowledge")}, get learning(){return tr("nav.learning")}, get board(){return tr("nav.board")}, get apps(){return tr("nav.apps")}, get inbox(){return tr("nav.inbox")},
+  get detail(){return tr("nav.detail")}, get settings(){return tr("nav.settings")}, get profile(){return tr("nav.profile")},
 }
 export type Page = keyof typeof labels
 export type Row = {
@@ -86,25 +87,25 @@ type RailProps = Navigation & {
 export function Rail({ rows, boards, view, board, pending, detail, busy, candidates, go, open, create, switchBoard, sessions, observe }: RailProps) {
   return <>
     <div className="menu">
-      <button onClick={() => go("home")} className={view === "home" ? "active" : ""} aria-label="新对话" aria-keyshortcuts="Alt+N" title="开始新对话 (Alt + N)">
-        <SquarePen/>新对话
+      <button onClick={() => go("home")} className={view === "home" ? "active" : ""} aria-label={tr("nav.home")} aria-keyshortcuts="Alt+N" title={tr("nav.newTip")}>
+        <SquarePen/>{tr("nav.home")}
       </button>
       {(["tasks", "library", "apps"] as const).map(k => (
         <React.Fragment key={k}>
-        <button aria-label={labels[k]} title={{tasks:"查看历史与验收成果",library:"文件、成果与知识笔记",apps:"插件、技能、迷你应用与小工具"}[k]} className={view===k||(view==="knowledge"&&k==="library")?"active":""} onClick={() => go(k)}>
+        <button aria-label={labels[k]} title={{tasks:tr("nav.tasksTip"),library:tr("nav.libraryTip"),apps:tr("nav.extensionsTip")}[k]} className={view===k||(view==="knowledge"&&k==="library")?"active":""} onClick={() => go(k)}>
           {React.createElement({tasks:ListChecks, library:FolderOpen, apps:Blocks}[k])}
           {labels[k]}
           {k === "library" && !!candidates && <em>{candidates}</em>}
           {k === "tasks" && !!pending && <em>{pending}</em>}
         </button>
-        {k==="tasks"&&observe&&<button aria-label={labels.console} title="查看当前项目的进度和阻塞原因"
+        {k==="tasks"&&observe&&<button aria-label={labels.console} title={tr("nav.consoleTip")}
           className={view==="console"?"active":""} onClick={observe}><Activity/>{labels.console}</button>}
         </React.Fragment>
       ))}
     </div>
     <div className="boards">
       {sessions ?? <>
-        <div className="nav-label">我的画布<button disabled={busy} aria-label="新建画布" title="新建画布" onClick={create}><Plus/></button></div>
+        <div className="nav-label">{tr("nav.myBoards")}<button disabled={busy} aria-label={tr("nav.newBoard")} title={tr("nav.newBoard")} onClick={create}><Plus/></button></div>
         {boards.map(b => {
           const lines = rows.filter(r => r.board === b.id).slice(0, 4)
           return <div className="ct-board" key={b.id}>
@@ -123,11 +124,11 @@ export function Rail({ rows, boards, view, board, pending, detail, busy, candida
       </>}
     </div>
     <footer>
-      <button className="personal-space-entry" aria-label="个人空间" title="个人空间 · 管理本机记忆和回答偏好"
+      <button className="personal-space-entry" aria-label={tr("nav.profile")} title={tr("nav.profileTip")}
         aria-current={view==="profile"?"page":undefined} disabled={busy} onClick={()=>go("profile")}>
         <span className="personal-avatar" aria-hidden="true"><UserRound/></span>
       </button>
-      <button className="settings-entry" aria-label="设置" title="设置 (Ctrl + ,)"
+      <button className="settings-entry" aria-label={tr("nav.settings")} title={tr("nav.settingsTip")}
         aria-current={view==="settings"?"page":undefined} onClick={()=>go("settings")}><Settings aria-hidden="true"/></button>
     </footer>
   </>
@@ -147,7 +148,7 @@ export function Sheet({ title, close, variant = "modal", children }: {
     onCancel={e => { e.preventDefault(); close() }}
     onClick={e => { if (e.target === e.currentTarget) close() }}>
     <div className="ct-sheet-body">
-      <div className="row spread ct-sheet-head"><h2>{title}</h2><button aria-label="关闭" onClick={close}><X size={18}/></button></div>
+      <div className="row spread ct-sheet-head"><h2>{title}</h2><button aria-label={tr("common.close")} onClick={close}><X size={18}/></button></div>
       <div className="ct-sheet-content">{children}</div>
     </div>
   </dialog>
@@ -160,8 +161,8 @@ export function Line({ row, boards, open }: { row: Row; boards: Board[]; open: (
     <span className="ct-cut">{row.title}</span>
     <small className="ct-cut">{boards.find(b => b.id === row.board)?.name}</small>
     <span className="grow" />
-    <span className={row.pending ? "ct-status pending" : "ct-status"}>{row.status}</span>
-    <time>{new Date(row.created).toLocaleString("zh-CN",{ month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false })}</time>
+    <span className={row.pending ? "ct-status pending" : "ct-status"}>{uiStatus(row.status)}</span>
+    <time>{new Date(row.created).toLocaleString(uiLocale(),{ month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false })}</time>
   </button>
 }
 
@@ -213,7 +214,7 @@ export function TaskDetail({ row, state, show, busy, decide, decideMode, stop, b
         <button className="link" onClick={()=>setExpanded(!expanded)}>{expanded?"收起详情":"任务详情"}</button>
       </div>
       <GoalBubble text={run?.task.goal??row.title} busy={busy}/>
-      <div className="row ct-sender"><Mark/><b>Centaurus</b><small>{row.status}</small></div>
+      <div className="row ct-sender"><Mark/><b>Centaurus</b><small>{uiStatus(row.status)}</small></div>
       {parent&&<button className="link" disabled={busy} onClick={()=>openRound((parent.kind==="report"?"mode:":"job:")+parent.id)}>
         查看来源任务 · {parent.title}
       </button>}
@@ -236,7 +237,7 @@ export function TaskDetail({ row, state, show, busy, decide, decideMode, stop, b
       {task&&<ModeEvidenceSummary task={task}/>}
       {blocked&&<p className="ct-note">需要先完成前置任务。</p>}
       <div className="row ct-decisions">
-        <span className="ct-status">{row.status}</span><span className="grow"/>
+        <span className="ct-status">{uiStatus(row.status)}</span><span className="grow"/>
         {task&&<ModeDecisions task={task} busy={busy||failed||(text&&body===undefined)} decide={decideMode}/>}
         {job&&job.state==="pending"&&!unavailable&&<>
           <button className="outline" disabled={busy} onClick={()=>decide(job,false)}>{asset?"不采用":"关闭待办"}</button>
@@ -246,8 +247,8 @@ export function TaskDetail({ row, state, show, busy, decide, decideMode, stop, b
       </div>
       {followup&&<button className="link" disabled={busy} onClick={()=>openRound(followup.task.key)}>查看历史后续任务</button>}
     </article>
-    {expanded&&<aside aria-label="任务详情" className="ct-proof">
-      <h2>任务详情</h2>{detail}
+    {expanded&&<aside aria-label={tr("nav.detail")} className="ct-proof">
+      <h2>{tr("nav.detail")}</h2>{detail}
     </aside>}
   </div>
 }

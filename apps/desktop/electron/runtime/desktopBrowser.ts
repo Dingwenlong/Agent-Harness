@@ -2,6 +2,7 @@ import {createHash,randomUUID} from "node:crypto"
 import {exact,hex,type RuntimeChannel} from "./desktopChannel"
 import type {RuntimeEvidence,RuntimePage,RuntimeResult} from "../../shared/runtime"
 import type {RuntimeReview} from "../../shared/projectTasks"
+import {historyPage,historyQuery} from "../tasks/history"
 
 type Row={id:string;ref:string}
 const states:Record<string,string>={
@@ -44,6 +45,7 @@ export function desktopBrowser(channel:RuntimeChannel,active:()=>boolean,
       (data.after_task===null||hex(data.after_task)))
     const options=new Map<string,string>(),refs=new Map<string,Row>()
     const page:RuntimePage={project:"",projects:[],rows:[],more:!!data.after_task}
+    if(channel.history)page.history=true
     for(const item of data.projects){
       check(hex(item.space)&&typeof item.name==="string"&&item.name.length)
       const token=randomUUID()
@@ -99,6 +101,14 @@ export function desktopBrowser(channel:RuntimeChannel,active:()=>boolean,
       if(input?.action==="list"&&exact(input,["action"]))return await list(epoch)
       if(input?.action==="handoff"&&exact(input,["action"]))return await switchHost()
       if(Date.now()>=expires)return {error:"stale"}
+      if(input?.action==="history"&&exact(input,["action","project","query"])&&channel.history&&projects.get(input.project)===space){
+        try{
+          const query=historyQuery(space,input.query)
+          const history=historyPage(await channel.request("conversation.find",{query}))
+          if(valid(epoch)&&Date.now()<expires)return {history}
+        }catch{/* Expiry or source loss must not close the read-only desktop. */}
+        return {error:"stale"}
+      }
       if(input?.action==="list"&&exact(input,["action","project"])&&projects.has(input.project))
         return await list(epoch,projects.get(input.project))
       if(input?.action==="next"&&exact(input,["action"])&&cursor)return await list(epoch,space,cursor)
