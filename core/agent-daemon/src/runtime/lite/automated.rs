@@ -6,6 +6,7 @@ use std::cell::Cell;
 use windows_sys::Win32::UI::Controls::EM_LINESCROLL;
 
 thread_local! {
+    static ACCEPT: Cell<bool> = const {Cell::new(false)};
     static PRIVATE: Cell<HDESK> = const {Cell::new(null_mut())};
     static EVENT: Cell<Option<(HWND,u32)>> = const {Cell::new(None)};
 }
@@ -15,7 +16,8 @@ pub(super) struct Desktop {
     handle: HDESK,
 }
 impl Desktop {
-    pub(super) fn enter() -> Self {
+    pub(super) fn enter(accept: bool) -> Self {
+        ACCEPT.with(|v| v.set(accept));
         unsafe {
             let original = GetThreadDesktop(GetCurrentThreadId());
             assert!(!original.is_null());
@@ -98,6 +100,11 @@ pub(super) unsafe fn drive(parent: HWND, body: HWND, no: HWND, yes: HWND, state:
     local(yes, WM_KEYUP, VK_RETURN as usize, 0);
     assert!((*state).decision.is_none());
     let point = (12 << 16) | 12;
+    if !ACCEPT.with(Cell::get) {
+        // The regular PeekMessage loop consumes the release on Cancel.
+        assert_ne!(PostMessageW(no, WM_LBUTTONUP, 0, point), 0);
+        return;
+    }
     if !bottom(body) {
         local(yes, WM_LBUTTONDOWN, 1, point);
         local(yes, WM_LBUTTONUP, 0, point);

@@ -1,4 +1,5 @@
-//! R1.1 local startup, identity and observation. No task execution here.
+//! Local, authenticated runtime and its native command-line client.
+mod client;
 #[cfg(test)]
 mod desktop_init_tests;
 pub(crate) mod limits;
@@ -98,6 +99,7 @@ pub fn cli(args: &[OsString]) -> Result<()> {
     }
     let cmd = match prefix {
         [c] if c == "connect" => "connect",
+        [c] if c == "checklist" => "checklist",
         [c, a] if c == "serve" && (a == "--open" || a == "--init") => a.to_str().ok_or(INVALID)?,
         [c, a]
             if c == "client"
@@ -121,6 +123,7 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         }
     }
     if !cmd.starts_with("--") {
+        drop(input);
         return announce(protocol::client(&root, test, cmd)?);
     }
     let since = Instant::now();
@@ -156,6 +159,9 @@ pub fn cli(args: &[OsString]) -> Result<()> {
     } else {
         Ledger::open(&root)?
     };
+    let service = std::sync::Arc::new(std::sync::Mutex::new(crate::local_tasks::Service::new(
+        root.path.join("project-tasks/tasks.sqlite3"),
+    )));
     let mut host = Host::start(
         &root,
         &ledger,
@@ -165,7 +171,9 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         },
         "standalone",
         limits::Limits::default(),
+        service.clone(),
     )?;
+    service.lock().map_err(|_| DENIED)?.attach(ledger);
     emit(
         &json!({"type":"ready","protocol":"centaurus.runtime","version":1,"instance_epoch":host.epoch()}),
     )?;

@@ -238,7 +238,7 @@ fn interrupted(db: &mut Store, r1: bool) -> (Draft, String) {
 
 #[test]
 fn r1_interrupted_release_does_not_resume_or_spend_and_uses_original_receipt() {
-    let path = Temp::new();
+    let path = checklist::tests::Managed::new();
     let mut db = Store::open(&path.0, OWNER, true).unwrap();
     let (d, run) = interrupted(&mut db, true);
     drop(db);
@@ -296,7 +296,7 @@ fn r1_interrupted_release_does_not_resume_or_spend_and_uses_original_receipt() {
 #[test]
 fn r1_release_rechecks_units_and_control_epoch_and_never_accepts_p21_or_edit_holds() {
     for r1 in [false, true] {
-        let path = Temp::new();
+        let path = checklist::tests::Managed::new();
         let mut db = Store::open(&path.0, OWNER, true).unwrap();
         let (d, run) = interrupted(&mut db, r1);
         if r1 {

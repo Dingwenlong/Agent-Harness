@@ -824,7 +824,56 @@ pub fn local(db: &Connection, owner: &str, space: &str, sid: &str) -> Result<Vec
         Err(UNAVAILABLE) => return Err(UNAVAILABLE),
         Err(_) => return Ok(vec![]),
     };
+    local_values(db, &port, None)
+}
+
+pub(super) struct CheckedLocal {
+    pub labels: Vec<String>,
+    pub versions: Vec<(String, i64)>,
+}
+
+// The standalone protocol must distinguish an empty projection from a failed binding.
+pub(super) fn checked_local(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    sid: &str,
+) -> Result<CheckedLocal> {
+    let port = MemoryPort::bind(db, owner, space, sid)?;
+    let mut versions = Vec::new();
+    let labels = local_values(db, &port, Some(&mut versions))?;
+    versions.sort_unstable();
+    Ok(CheckedLocal { labels, versions })
+}
+
+fn local_values(
+    db: &Connection,
+    port: &MemoryPort<'_>,
+    mut versions: Option<&mut Vec<(String, i64)>>,
+) -> Result<Vec<String>> {
     let mut entries = port.entries()?;
+    let note = port.note()?;
+    if versions.is_some() {
+        // The desktop projection may filter invalid or revoked rows. A current
+        // head dropped by a source/permission predicate cannot prove absence.
+        let count: i64 = db
+            .query_row(
+                "SELECT count(*) FROM memories WHERE owner_id=? AND space_id=?
+            AND scope_id=? AND is_head=1 AND deleted_at_ms IS NULL AND state='current'",
+                port.key(),
+                |r| r.get(0),
+            )
+            .map_err(db_error)?;
+        if count
+            != entries.iter().filter(|e| e.state == "current").count() as i64
+                + i64::from(note.as_ref().is_some_and(|n| n.active()))
+            || entries
+                .iter()
+                .any(|e| e.confirmed && e.state == "current" && !e.active())
+        {
+            return Err(DENIED);
+        }
+    }
     entries.retain(Entry::active);
     if entries.iter().any(|e| !e.explicit) {
         let samples = port.samples()?;
@@ -845,7 +894,18 @@ pub fn local(db: &Connection, owner: &str, space: &str, sid: &str) -> Result<Vec
         }
     }
     entries.sort_by_key(|e| (!e.explicit, e.quality != "active", e.id.clone()));
-    let personal = port.personal_defaults(&entries)?;
+    let (personal, revision) = port.personal_defaults_versioned(&entries)?;
+    if let Some(proof) = versions.as_mut() {
+        for entry in &entries {
+            if !entry.active() {
+                return Err(DENIED);
+            }
+            proof.push((entry.id.clone(), entry.revision));
+        }
+        if !personal.is_empty() {
+            proof.push(("personal".into(), revision));
+        }
+    }
     let mut local = entries
         .into_iter()
         .filter(Entry::active)
@@ -853,9 +913,14 @@ pub fn local(db: &Connection, owner: &str, space: &str, sid: &str) -> Result<Vec
         .chain(personal)
         .map(|v| v.label().to_owned())
         .collect::<Vec<_>>();
-    if let Some(n) = port.note()?.filter(|n| n.active() && n.confirmed) {
+    if let Some(n) = note.filter(|n| n.active() && n.confirmed) {
         if n.explicit || n.supported(&port.samples()?) {
+            if let Some(proof) = versions {
+                proof.push((port.note_id(), n.version));
+            }
             local.push(n.text);
+        } else if versions.is_some() {
+            return Err(DENIED);
         }
     }
     Ok(local)

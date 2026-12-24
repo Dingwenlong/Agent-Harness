@@ -276,7 +276,7 @@ pub(super) fn detail(db: &Connection, owner: &str, space: &str, id: &str) -> Res
     Ok(row)
 }
 
-fn op(
+pub(super) fn op(
     db: &Connection,
     owner: &str,
     space: &str,
@@ -324,7 +324,6 @@ pub(super) fn queue(
 
 // The R1 receipt commits to the original protocol request. The approval,
 // input, tool journal and route still bind the ordinary local preview.
-#[cfg(test)]
 pub(super) fn queue_r1(
     executors: Executors,
     db: &Connection,

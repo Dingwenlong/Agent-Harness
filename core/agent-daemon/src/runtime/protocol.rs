@@ -1,3 +1,6 @@
+mod checklist;
+#[cfg(test)]
+mod flow_tests;
 use super::{
     registry::{Grant, Registry},
     transport::*,
@@ -71,7 +74,9 @@ fn proof(
         key,
     ))
 }
+type Service = Arc<Mutex<crate::local_tasks::Service>>;
 struct State {
+    work: checklist::Work,
     authority: agent_storage::local_tasks::authority::ExecutionAuthority,
     pins: Arc<root::Pins>,
     epoch: String,
@@ -105,8 +110,7 @@ impl State {
             f,
             &json!({"type":"hello.ok","protocol":"centaurus.runtime","version":1,"instance_epoch":self.epoch,"nonce":nonce,"pairing":["native"]}),
         )?;
-        // Each native invocation has a single signed intent. No multiplexing,
-        // subscriptions or delegated execution until their own phases.
+        // Sign the connection's exact capability before exposing any private scope.
         let req: Request = recv(f, SHORT, live)?;
         if ticket.control() != (req.op == "client.revoke") {
             return Err(INVALID);
@@ -172,7 +176,7 @@ impl State {
                     &g.id,
                     g.epoch,
                     g.until,
-                    "session.describe,client.revoke",
+                    lite::capabilities(g.checklist),
                 ));
                 send(
                     f,
@@ -271,6 +275,13 @@ impl State {
             .reads
             .read(move || registry.lock().map_err(|_| DENIED)?.active(&k))?;
         ticket.authenticated();
+        if req.op == "checklist.local.v1" && grant.checklist {
+            let a = self
+                .authority
+                .connect(&grant.id, grant.epoch as u64, grant.until as u64)?;
+            self.describe(f, &key, &grant)?;
+            return self.checklist(f, peer, &key, grant, a);
+        }
         if req.op != "session.describe" {
             return Err("capability_unavailable");
         }
@@ -286,7 +297,7 @@ impl State {
         drop(db);
         send(
             f,
-            &json!({"type":"session.describe","host_mode":self.mode,"session_id":random(16)?,"registration_id":current.id,"auth_epoch":current.epoch,"valid_until":current.until,"capabilities":["session.describe","client.revoke"]}),
+            &json!({"type":"session.describe","host_mode":self.mode,"session_id":random(16)?,"registration_id":current.id,"auth_epoch":current.epoch,"valid_until":current.until,"client_id":agent_proto::digest(&("runtime.native.v1",key)),"capabilities":lite::capabilities(current.checklist).split(',').collect::<Vec<_>>()}),
         )
     }
 }
@@ -301,8 +312,17 @@ impl Host {
         config: Config,
         mode: &'static str,
         limits: limits::Limits,
+        service: Service,
     ) -> Result<Self> {
-        Self::with_ui(r, ledger, config, mode, limits, lite::Lite::start()?)
+        Self::with_ui(
+            r,
+            ledger,
+            config,
+            mode,
+            limits,
+            lite::Lite::start()?,
+            service,
+        )
     }
     fn with_ui(
         r: &Root,
@@ -311,6 +331,7 @@ impl Host {
         mode: &'static str,
         limits: limits::Limits,
         lite: lite::Lite,
+        service: Service,
     ) -> Result<Self> {
         let tag = tag(r)?;
         let mut listener = pipe::server(&tag).map_err(|_| BUSY)?;
@@ -318,6 +339,7 @@ impl Host {
         let epoch = ledger.authority.instance_epoch().to_owned();
         let db = Registry::start(config, &ledger.workspace, &ledger.owner, &epoch)?;
         let shared = Arc::new(State {
+            work: checklist::Work::new(ledger, service)?,
             authority: ledger.authority.clone(),
             pins: ledger.pins.clone(),
             epoch,
@@ -403,6 +425,7 @@ impl Host {
         self.close_admission();
         if let Some(h) = self.join.take() {
             h.join().map_err(|_| DENIED)??;
+            self.shared.work.drain()?;
             self.shared.registry.lock().map_err(|_| DENIED)?.finish()?;
         }
         Ok(())
@@ -468,6 +491,11 @@ pub fn client(root: &Root, app: Option<&Path>, action: &str) -> Result<Value> {
     invoke(root, app, action, None)
 }
 fn invoke(root: &Root, app: Option<&Path>, action: &str, replace: Option<&[u8]>) -> Result<Value> {
+    let cmd = if action == "checklist" {
+        Some(client::parse(&line(&mut io::stdin().lock(), 4095)?)?)
+    } else {
+        None
+    };
     let (mut f, peer) = dial(root, action == "revoke")?;
     send(
         &mut f,
@@ -498,6 +526,7 @@ fn invoke(root: &Root, app: Option<&Path>, action: &str, replace: Option<&[u8]>)
     let op = match action {
         "pair" | "restore" => "ClientPairing",
         "status" => "session.describe",
+        "checklist" => "checklist.local.v1",
         "revoke" => "client.revoke",
         _ => return Err(INVALID),
     };
@@ -538,6 +567,11 @@ fn invoke(root: &Root, app: Option<&Path>, action: &str, replace: Option<&[u8]>)
     {
         drop(f);
         return invoke(root, app, action, Some(signing.public_key().as_ref()));
+    }
+    if let Some(command) = cmd {
+        if result["type"] == "session.describe" {
+            return client::run(&mut f, &peer, &config, &result, command);
+        }
     }
     Ok(result)
 }
@@ -611,6 +645,11 @@ mod tests {
         let _lock = root.lock().unwrap();
         let ledger = root::init(&root, None).unwrap();
         let config = || Config::open(Some(&app.0)).unwrap();
+        let service = || {
+            Arc::new(Mutex::new(crate::local_tasks::Service::new(
+                tmp.0.join("project-tasks/tasks.sqlite3"),
+            )))
+        };
         let launch = || {
             Host::with_ui(
                 &root,
@@ -619,6 +658,7 @@ mod tests {
                 "standalone",
                 Default::default(),
                 lite::Lite::automated().unwrap(),
+                service(),
             )
             .unwrap()
         };
@@ -656,7 +696,15 @@ mod tests {
         };
         let occupied = pipe::server(&tag(&root).unwrap()).unwrap();
         assert_eq!(
-            Host::start(&root, &ledger, config(), "standalone", Default::default()).err(),
+            Host::start(
+                &root,
+                &ledger,
+                config(),
+                "standalone",
+                Default::default(),
+                service()
+            )
+            .err(),
             Some(BUSY)
         );
         drop(occupied);

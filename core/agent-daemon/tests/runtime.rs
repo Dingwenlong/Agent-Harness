@@ -321,7 +321,12 @@ fn native_pairing_and_status_on_the_original_registration() {
     assert_eq!(status["auth_epoch"], grant["auth_epoch"]);
     assert_eq!(
         status["capabilities"],
-        serde_json::json!(["session.describe", "client.revoke"])
+        serde_json::json!([
+            "session.describe",
+            "client.revoke",
+            "checklist.local.v1",
+            "agent_dispatch_gate_v1"
+        ])
     );
     assert_eq!(f.run(&["client", "revoke"]).1["type"], "revoked");
     assert_eq!(f.run(&["client", "status"]).1["code"], "pairing_required");

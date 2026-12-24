@@ -396,11 +396,15 @@ pub(super) fn freeze(
 ) -> Result<()> {
     let (_, settings) = profile(db, owner, &d.space)?;
     let route = resolve(executors, db, owner, d)?;
+    let mut rules = json!(settings);
+    if checklist::original(db, owner, d, execution)? {
+        rules["r1_context_digest"] = json!(checklist::dependencies(executors, db, owner, d)?);
+    }
     db.execute(
         "INSERT INTO execution_routes VALUES(?,?,?,?)",
         params![
             execution,
-            json!(settings).to_string(),
+            rules.to_string(),
             route.to_string(),
             digest(&(d, &route))
         ],
@@ -431,6 +435,11 @@ pub(super) fn pinned(
     d: &Draft,
     execution: &str,
 ) -> Result<Value> {
+    // Check the independent origin first. A filtered turn or invalid source
+    // must not be reduced to a generic mismatched desktop route.
+    if checklist::original(db, owner, d, execution)? {
+        checklist::revalidate(executors, db, owner, d, execution)?;
+    }
     let route = resolve(executors, db, owner, d)?;
     let stored = db
         .query_row(

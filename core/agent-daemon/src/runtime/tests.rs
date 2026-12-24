@@ -236,6 +236,44 @@ fn workspace_shutdown_recovery_and_revocation() {
     db.finish().unwrap();
 }
 #[test]
+fn observation_only_pairing_cannot_gain_checklist_on_reopen_or_restore() {
+    use registry::*;
+    let tmp = Temp::new();
+    let id = "f".repeat(64);
+    let start = || {
+        Registry::start(
+            Config::open(Some(&tmp.0)).unwrap(),
+            &id,
+            &"c".repeat(32),
+            &random(16).unwrap(),
+        )
+        .unwrap()
+    };
+    let mut db = start();
+    let original = db.pair("old", None, now().unwrap() + TTL).unwrap();
+    db.finish().unwrap();
+    drop(db);
+    // Recreate the exact R1.1 observation-only registry in this isolated fixture.
+    let file = tmp
+        .0
+        .join("runtime")
+        .join(&id)
+        .join("registrations-v1.sqlite3");
+    Connection::open(&file)
+        .unwrap()
+        .execute_batch("DROP TABLE local_grants")
+        .unwrap();
+    let db = start();
+    let old = db.active("old").unwrap();
+    assert_eq!(old.id, original.id);
+    assert!(!old.checklist);
+    drop(db);
+    let mut db = start();
+    let frozen = db.lookup("old").unwrap().unwrap();
+    assert!(!db.pair("old", Some(&frozen), old.until).unwrap().checklist);
+    db.finish().unwrap();
+}
+#[test]
 fn lost_registry_is_not_recreated() {
     use registry::*;
     let tmp = Temp::new();

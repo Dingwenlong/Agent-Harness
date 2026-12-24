@@ -326,8 +326,14 @@ pub(crate) fn resident(entry: &Path, first: bool) -> Result<()> {
     let config = crate::runtime::Config::open(None)?;
     let mut tasks = tasks;
     tasks.pending_root = Some(config.path.clone());
-    let mut host =
-        crate::runtime::Host::start(&physical, &ledger, config, "desktop", tasks.limits.clone())?;
+    let mut host = crate::runtime::Host::start(
+        &physical,
+        &ledger,
+        config,
+        "desktop",
+        tasks.limits.clone(),
+        tasks.inner.clone(),
+    )?;
     tasks.inner.lock().map_err(|_| CLOSED)?.attach(ledger);
     let mut private = crate::personal::Leases::new(tasks.clone(), Some(peer));
     writeln!(io::stdout(), "{{\"resident\":true}}").map_err(|_| CLOSED)?;
@@ -426,6 +432,12 @@ fn connection(
                 json!({"error":"ERR_SCOPE_INVALID"})
             } else {
                 if studio.is_none() {
+                    // The first Studio open can create the library. Serialize
+                    // that transition with proof of an absent library.
+                    #[cfg(windows)]
+                    let Ok(_writer) = catalog.inner.lock() else {
+                        break;
+                    };
                     studio = workspace::Service::open(&content).ok();
                 }
                 match studio.as_mut() {

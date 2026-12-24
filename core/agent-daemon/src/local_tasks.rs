@@ -388,6 +388,15 @@ impl Service {
     pub(crate) fn store(&self) -> Result<&Store> {
         self.db.as_ref().ok_or("ERR_SCOPE_INVALID")
     }
+    #[cfg(windows)]
+    pub(crate) fn checklist(&mut self) -> Result<&mut Store> {
+        let ledger = self.linked.as_mut().ok_or("ERR_SCOPE_INVALID")?;
+        ledger.pins.verify()?;
+        self.db
+            .as_mut()
+            .or(ledger.store.as_mut())
+            .ok_or("ERR_SCOPE_INVALID")
+    }
     pub(crate) fn store_mut(&mut self) -> Result<&mut Store> {
         #[cfg(windows)]
         if let Some(ledger) = self.linked.as_ref() {

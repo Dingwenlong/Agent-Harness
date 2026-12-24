@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBeha
 use std::path::Path;
 
 pub mod calls;
+pub mod checklist;
 pub mod cloud;
 pub mod console;
 pub mod context;

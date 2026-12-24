@@ -27,6 +27,27 @@ struct Message {
     separate: bool,
 }
 
+impl SessionWrite {
+    pub(super) fn checklist(space: &str, id: &str, generation: i64, goal: &str) -> Self {
+        Self {
+            space: space.into(),
+            id: id.into(),
+            generation,
+            goal: String::new(),
+            model: "auto".into(),
+            kind: String::new(),
+            sources: vec![],
+            bindings: vec![],
+            message: Some(Message {
+                goal: goal.into(),
+                response: String::new(),
+                edit: false,
+                separate: false,
+            }),
+        }
+    }
+}
+
 pub(super) fn check_bindings(db: &Connection, owner: &str) -> Result<()> {
     let missing: bool = db
         .query_row(
@@ -403,7 +424,20 @@ impl Store {
     }
 
     pub fn write_session(&mut self, input: SessionWrite) -> Result<Value> {
-        let owner = &self.owner;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        let generation = Self::write_session_in(&tx, &self.owner, input)?;
+        tx.commit().map_err(db_error)?;
+        Ok(json!(generation))
+    }
+
+    pub(super) fn write_session_in(
+        db: &rusqlite::Transaction<'_>,
+        owner: &str,
+        input: SessionWrite,
+    ) -> Result<i64> {
         let space = &input.space;
         let id = &input.id;
         if !valid_id(space)
@@ -434,11 +468,7 @@ impl Store {
             return Err(INVALID);
         }
         let op = digest(&input);
-        let db = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(db_error)?;
-        home(&db, owner)?;
+        home(db, owner)?;
         let binding: Option<(i64, Option<String>)> = db
             .query_row(
                 "SELECT generation,last_write FROM visible_sessions
@@ -451,7 +481,7 @@ impl Store {
         match binding {
             Some((generation, write)) => {
                 if write.as_ref() == Some(&op) {
-                    return Ok(json!(generation));
+                    return Ok(generation);
                 }
                 if input.generation != generation {
                     return Err(STALE);
@@ -467,7 +497,7 @@ impl Store {
         let files = refs(&input.sources);
         let bound = draft_refs(&input.sources, &input.bindings)?;
         for binding in &input.bindings {
-            let source = outcomes::draft_input(&db, owner, space, &input.kind, binding)?;
+            let source = outcomes::draft_input(db, owner, space, &input.kind, binding)?;
             let file = &input.sources[binding.index];
             if source.name != file.name || source.text != file.text {
                 return Err(DENIED);
@@ -491,7 +521,7 @@ impl Store {
         }
         let draft =
             json!({"goal":input.goal,"model":input.model,"kind":input.kind,"sources":bound});
-        let (pos, version) = latest(&db, owner, space, id)?;
+        let (pos, version) = latest(db, owner, space, id)?;
         let mut title = None;
         let mut summary = None;
         if let Some(m) = &input.message {
@@ -508,7 +538,7 @@ impl Store {
                     )
                     .map_err(db_error)?;
                 if let Some(key) = task {
-                    outcomes::readable(&db, owner, space, &key)?;
+                    outcomes::readable(db, owner, space, &key)?;
                 }
             }
             if m.edit && db.query_row("SELECT EXISTS(SELECT 1 FROM linked_turns l JOIN tasks t
@@ -558,8 +588,7 @@ impl Store {
             AND NOT EXISTS(SELECT 1 FROM json_each(?4) WHERE json_extract(value,'$.hash')=f.hash)
             AND NOT EXISTS(SELECT 1 FROM session_turns t,json_each(t.refs) j WHERE t.owner_id=?1 AND t.space_id=?2
               AND t.session_id=?3 AND json_extract(j.value,'$.hash')=f.hash)",params![owner,space,id,files.to_string()]).map_err(db_error)?;
-        db.commit().map_err(db_error)?;
-        Ok(json!(generation))
+        Ok(generation)
     }
 
     pub fn archive(

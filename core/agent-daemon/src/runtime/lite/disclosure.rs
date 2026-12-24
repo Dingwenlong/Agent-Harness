@@ -9,7 +9,15 @@ const ACTION: &str = "ClientPairing";
 const EXPLANATION: u64 = 1;
 const RESOURCE: u64 = 1;
 const LOCALE: &str = "zh-CN";
-const CAPABILITIES: &str = "session.describe,client.revoke";
+pub(crate) fn capabilities(checklist: bool) -> &'static str {
+    if checklist {
+        "session.describe,client.revoke,checklist.local.v1,agent_dispatch_gate_v1"
+    } else {
+        "session.describe,client.revoke"
+    }
+}
+mod task;
+pub use task::LocalDecision;
 const ROLE: &str = "runtime.native.v1";
 const MAX_AGE: u64 = 120_000;
 pub(super) const TITLE: &str = "Centaurus · 本机确认";
@@ -59,6 +67,11 @@ impl Hash {
 }
 
 struct Request {
+    action: &'static str,
+    target: &'static str,
+    project: Option<String>,
+    policy: u64,
+    control: Option<u64>,
     instance_epoch: String,
     connection_id: String,
     // An initial pairing has no registration or principal. Use its unique
@@ -79,13 +92,19 @@ impl Request {
             .text(&self.registration_or_application)
             .text(&self.subject_ref)
             .text(&self.workspace_ref)
-            .flag(false) // no project
-            .text(ACTION)
+            .flag(self.project.is_some());
+        if let Some(p) = &self.project {
+            h.text(p);
+        }
+        h.text(self.action)
             .text(&self.operation_digest)
             .number(self.auth_epoch)
-            .number(1)
-            .flag(false) // native policy v1, no control epoch
-            .text(ACTION)
+            .number(self.policy)
+            .flag(self.control.is_some());
+        if let Some(e) = self.control {
+            h.number(e);
+        }
+        h.text(self.target)
             .text(&self.target_digest)
             .text(&self.input_digest)
             .flag(false); // no candidate
@@ -189,6 +208,13 @@ impl Pairing<'_> {
         let key_hash = agent_proto::sha256(self.public_key.as_bytes());
         let restore = self.restore.is_some();
         let application = random(16)?;
+        let checklist = self.restore.is_none_or(|g| g.checklist);
+        let scope = if checklist {
+            "owned.local.checklists"
+        } else {
+            "[]"
+        };
+        let permissions = capabilities(checklist);
         let mut target = Hash::new("client-pairing-v1");
         target
             .text(&application)
@@ -198,8 +224,8 @@ impl Pairing<'_> {
             .text(self.instance_epoch)
             .text(ROLE)
             .text(self.public_key)
-            .text("[]")
-            .text(CAPABILITIES)
+            .text(scope)
+            .text(permissions)
             .number(valid_until)
             .flag(restore)
             .flag(self.current.is_some());
@@ -241,6 +267,11 @@ impl Pairing<'_> {
         };
         let target_digest = target.finish();
         let request = Request {
+            action: ACTION,
+            target: ACTION,
+            project: None,
+            policy: 1,
+            control: None,
             instance_epoch: self.instance_epoch.into(),
             connection_id: self.connection_id.into(),
             registration_or_application: id,
@@ -257,7 +288,7 @@ impl Pairing<'_> {
                 format!("Centaurus 本机客户端 · PID {}", self.pid),
             ),
             (ROLE.into(), "当前 Windows 用户的本机客户端".into()),
-            ("[]".into(), "无项目访问权限".into()),
+            (scope.into(), if checklist {"本人在此资料实例中获权的本机清单项目"} else {"无项目访问权限"}.into()),
             (if restore { "restore" } else { "pair" }.into(), mode.into()),
             (target_digest, delta),
             (
@@ -273,8 +304,8 @@ impl Pairing<'_> {
                 "保存本机登记，不执行任务，不恢复执行资格。".into(),
             ),
             ("none".into(), "无".into()),
-            ("self".into(), "仅本登记状态".into()),
-            (CAPABILITIES.into(), "查看本登记状态、撤销本登记".into()),
+            (scope.into(), if checklist {"本登记状态、项目会话标识、本机清单状态、证据和结果"}else{"仅本登记状态"}.into()),
+            (permissions.into(), if checklist {"查看与撤销本登记。可请求本机建单、受限解除暂停和接管，须逐次确认。不能代为验收。"}else{"查看本登记状态、撤销本登记"}.into()),
             (key_hash.clone(), key_hash),
             (valid_until.to_string(), utc(valid_until)?),
             (expires_at.to_string(), utc(expires_at)?),
@@ -337,6 +368,18 @@ impl Manifest {
     }
 }
 impl Disclosure {
+    fn layout(
+        &self,
+    ) -> (
+        &'static [(&'static str, &'static str)],
+        &'static [&'static str],
+    ) {
+        if self.request.action == ACTION {
+            (SCHEMA, LABELS)
+        } else {
+            task::layout()
+        }
+    }
     fn digest(&self, domain: &str) -> String {
         let mut h = Hash::new(domain);
         h.list(self.rows.len());
@@ -346,22 +389,23 @@ impl Disclosure {
         h.finish()
     }
     fn manifest(&self) -> Result<Manifest> {
-        if LABELS.len() != SCHEMA.len() || self.rows.len() != SCHEMA.len() {
+        let (fields, labels) = self.layout();
+        if labels.len() != fields.len() || self.rows.len() != fields.len() {
             return Err(DENIED);
         }
         let mut schema = Hash::new("parameters-v1");
         let mut bundle = Hash::new("bundle-v1");
-        schema.list(SCHEMA.len());
+        schema.list(fields.len());
         bundle
-            .text(ACTION)
+            .text(self.request.action)
             .number(EXPLANATION)
             .number(RESOURCE)
             .text(LOCALE)
             .text(TITLE)
             .text(NO)
             .text(YES)
-            .list(LABELS.len());
-        for (row, (&(id, kind), label)) in self.rows.iter().zip(SCHEMA.iter().zip(LABELS)) {
+            .list(labels.len());
+        for (row, (&(id, kind), label)) in self.rows.iter().zip(fields.iter().zip(labels)) {
             if row.risk.id != id
                 || row.risk.kind != kind
                 || row.value.is_empty()
@@ -373,9 +417,9 @@ impl Disclosure {
             bundle.text(id).text(label);
         }
         Ok(Manifest {
-            action: ACTION,
+            action: self.request.action,
             explanation_version: EXPLANATION,
-            required: SCHEMA.to_vec(),
+            required: fields.to_vec(),
             parameter_schema_digest: schema.finish(),
             originals_digest: self.digest("originals-v1"),
             requested_locale: LOCALE,
@@ -392,7 +436,7 @@ impl Disclosure {
         Ok(self
             .rows
             .iter()
-            .zip(LABELS)
+            .zip(self.layout().1)
             .map(|(row, label)| format!("{label}　{}", row.value))
             .collect::<Vec<_>>()
             .join("\r\n"))
@@ -535,6 +579,9 @@ pub struct Receipt {
 }
 impl Receipt {
     pub fn approved(self) -> bool {
+        self.intent.request.action == ACTION && self.valid()
+    }
+    fn valid(&self) -> bool {
         self.approved_at(now().unwrap_or(u64::MAX))
             && self.live.load(Ordering::Acquire)
             && !self.invalidated.load(Ordering::Acquire)
@@ -635,7 +682,14 @@ impl Lite {
         live: Arc<AtomicBool>,
         until: Instant,
     ) -> Result<Receiver<Receipt>> {
-        let intent = pair.freeze()?;
+        self.request(pair.freeze()?, live, until)
+    }
+    fn request(
+        &self,
+        intent: Disclosure,
+        live: Arc<AtomicBool>,
+        until: Instant,
+    ) -> Result<Receiver<Receipt>> {
         let left = intent.expires_at.checked_sub(now()?).ok_or(DENIED)?;
         let until = until.min(Instant::now() + Duration::from_millis(left));
         let (reply, rx) = mpsc::sync_channel(1);
@@ -757,6 +811,7 @@ mod tests {
     #[test]
     fn restore_keeps_original_authority_and_deadline() {
         let grant = Grant {
+            checklist: true,
             id: EPOCH.into(),
             epoch: 5,
             until: registry::now().unwrap() + 60_000,

@@ -8,7 +8,14 @@ use std::time::Duration;
 
 static WAKE: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static NOTIFICATIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 pub fn notify() {
+    #[cfg(test)]
+    NOTIFICATIONS.with(|n| n.set(n.get() + 1));
     let mut stamp = WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
     *stamp = stamp.wrapping_add(1);
     WAKE.1.notify_all();

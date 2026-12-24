@@ -2,7 +2,7 @@
 
 [版本入口](README.md) · [架构](architecture-v0.2.1.md) · [Runtime 契约](runtime-contract.md) · [技术评审](r1-tech-review.md) · [逐项验收](acceptance.md) · [回归矩阵](../regression/v0.2.1.md)
 
-**R1.0 已通过独立复核签核（`bf1226a`）。R1.1 启动配对和 R1.2 执行资格已完成隔离验证。R1 各阶段在 R1.5 后统一独立复核。** R1.0–R1.5 表示实施顺序，R1-01–04 表示已有验收场景。下表沿用原 14 项编号。本次独立复核另加「复核」前缀，不覆盖同号原项，不新增回归编号。用[产品纲要](../PRODUCT.md)判断是否值得做，用[领域模型](../DOMAIN.md)核对同一份工作，用[使用体验](../EXPERIENCE.md)检查用户能否继续，用[架构](../ARCHITECTURE.md)限制执行权，用[能力与证据](../CAPABILITY-MATRIX.md)决定能否宣告交付。
+**R1.0 已通过独立复核签核（`bf1226a`）。R1.1 启动配对、R1.2 执行资格与 R1.3 本机清单已在当前主机隔离验证。R1 各阶段在 R1.5 后统一独立复核。** R1.0–R1.5 表示实施顺序，R1-01–04 表示已有验收场景。下表沿用原 14 项编号。本次独立复核另加「复核」前缀，不覆盖同号原项，不新增回归编号。用[产品纲要](../PRODUCT.md)判断是否值得做，用[领域模型](../DOMAIN.md)核对同一份工作，用[使用体验](../EXPERIENCE.md)检查用户能否继续，用[架构](../ARCHITECTURE.md)限制执行权，用[能力与证据](../CAPABILITY-MATRIX.md)决定能否宣告交付。
 
 **贯穿样例。** 从[四行输入](../../README.md#在本机整理清单)开始，不配置账号、模型、目录或画布。独立端提交一次，在断线点恢复同一任务，得到按首次出现顺序保留的三项 Markdown 清单。用具备完整能力的桌面查看输入和证据，在两个独立样本中分别收下、拒收，再重启核对。每个样本始终一条已提交轮次、一个根、一次有效执行、一次本人决定，外发和模型调用均为零。中断样本单独核对未执行或未知状态，不能用正常样本代替。
 
@@ -54,7 +54,7 @@
 ### R1.1 复核入口
 
 - **启动与关闭。** Windows x64 的 `agent-daemon runtime serve --init --profile-stdin` 初始化已存在的私有空目录，`--open` 只打开既有 CTSK 8。标准输入首行写 UTF-8 绝对路径，收到 `ready` 后保持管道打开。发送 `shutdown` 一行或关闭输入可正常退出。`runtime connect --profile-stdin` 仅探测，不配对、不建库。
-- **工作区配对。** `runtime client pair --profile-stdin` 申请原生确认。同一位置可换为 `status`、`restore` 或 `revoke`。只有当前二进制同摘要的本机端进入握手，登记有效期 24 小时。崩溃后原密钥、原登记、原期限经确认才恢复。撤销后重新配对发新号。新协议只开放登记状态和撤销，清单、执行与桌面接管均未开放。
+- **工作区配对。** `runtime client pair --profile-stdin` 申请原生确认。同一位置可换为 `status`、`restore` 或 `revoke`。只有当前二进制同摘要的本机端进入握手，登记有效期 24 小时。崩溃后原密钥、原登记、原期限经确认才恢复。撤销后重新配对发新号。R1.1 当时只开放登记状态和撤销，新增清单配对见下方 R1.3。
 - **隔离复验。** `cargo test --locked -p agent-daemon --features runtime-isolation --test runtime` 在独立进程使用测试专用配置根。`cargo test --locked -p agent-daemon --bin agent-daemon runtime::` 覆盖权限、限额、原生滚动控件和配对。仅单测注入确认决定，进程集成测试不代批。连接上限 16、未配对上限 4，各留 1 个名额给撤销。新协议单次交互只接收一个请求，帧上限 4 KiB。
 - **取证起点。** 保留已推送的 `65b6b3e`。以下记录为该提交之上的 R1.1 收口。Windows x64、Rust 1.88、NTFS、协议 v1。进程测试的 `TEMP` 和 `TMP` 仅对测试子进程指向本人独占的随机目录。系统临时目录继承了其他主体写权限，直接使用时返回 `access_denied`。未更改系统 ACL。串行运行 Rust 测试，避免本机并发启动子进程偶发拒绝访问。
 
@@ -93,6 +93,30 @@
 | `node node_modules/typescript/bin/tsc --noEmit`、`node build.mjs` 和 `node test/` 下的 `runtimeAuthority.mjs`、`daemon.mjs`、`consoleEvents.mjs`、`dispatch.mjs --boundary` | 编译、租期、迟到证明、切换等待、渲染端退出、取消、持久化失败零发送、原键恢复、过时说明拒绝均通过 |
 | `node test/agentConsole.mjs --isolated $binary`、`node test/projectPlanFlow.mjs --isolated $binary --controlled` | 临时验端桌面通过 51 条任务翻页、实时更新、切项目失败恢复和多步进度推送期间确认暂停。保持已获权同页详情，失权仍清空 |
 | `node test/dispatch.mjs --isolated $binary` 和 `node test/distribution.mjs --isolated $binary` | 前者在临时验端包验证系统 DPAPI、同槽冲突、重启继续仍拒绝启动、同连接新样本显式启动后完成。后者在隔离开发包验证技能分发。原生决定回包为测试模拟，未发送模型请求 |
+
+### R1.3 复核入口
+
+**在隔离资料中重现。** 使用与服务端相同构建的 Rust 客户端。按 R1.1 从空目录显式初始化，保留启动器管道。在另一进程中运行 `runtime client pair --profile-stdin`。本机确认列出本人获权的清单范围、可请求的动作和期限。旧的只读状态登记保留原权限，重开和恢复都不会增加能力。新增授权只保存在工作区登记库，项目任务库仍为 CTSK 8。
+
+运行 `runtime checklist --profile-stdin`，标准输入首行是资料目录，第二行是下表一条 JSON。省略项目时选个人项目，其他项目显式传 `space`。调试隔离构建须为每个进程指定同一个私有 `--test-app-root`，不能与资料目录重叠。引用、确认票据和续租证明仅在当前连接有效。
+
+| 第二行 | 核对内容 |
+|---|---|
+| `{"action":"open"}` | 查看本项目可用会话和清单，按 `page` 取下一页。失权对象不提供定位引用 |
+| `{"action":"submit","text":"检查安装包\n核对版本\n检查安装包\n准备发布清单"}` | 默认预分配新会话，也可指定已获权的 `session_id`。确认前只有临时预览。拒绝缺失上下文、草稿覆盖和变更后的会话尾轮。取消时无新会话或任务 |
+| `{"action":"get","task_id":"…"}`、`{"action":"artifact","task_id":"…","version":1,"hash":"…"}` | 先查原任务，再按指定版本及摘要读取清单。四行样例按首次出现顺序保留三项，结果等待本人验收 |
+| `{"action":"recover"}` | 解密本登记、本范围的待核对操作，只按原键和摘要查账。未确定的结果保留原槽。不能换键重交 |
+| `{"action":"release","task_id":"…"}`、`{"action":"takeover","task_id":"…"}` | 解除暂停仅限方案 A，经本人确认后仍未开始。另行确认接管原运行，不能代替重新审批 |
+
+**验证边界。** 在已安装 Node 的 Windows 主机运行 Rust 子进程。清单端测试清空子进程 PATH，不启用 Electron、模型账号或网络。仅单测在独立的非活动 Win32 桌面上向自身窗口发送点击，覆盖确认、滚动和取消，不移动用户鼠标。该结果不计作未安装 Node 和 Electron 的干净 Windows 验收。按当前安排先做本机可验证项，干净环境留待补证。
+
+**R1.3 复跑记录。** 仓库根执行，所有数据库均为本机合成样本。
+
+| 命令 | 结果 |
+|---|---|
+| `cargo test --locked -p agent-storage --lib -- checklist standalone_projection_rejects dispatch_tests --test-threads=4` | 29 项通过。预览成功、错误、取消、异常均无持久增量及唤醒。核对会话尾轮、同文不同偏好版本、失效证据、Studio 残留、接管竞争、工作线程退出、受限解除与原执行键结算 |
+| `cargo test --locked -p agent-daemon --bin agent-daemon runtime:: -- --test-threads=3` | 34 项通过，原交互桌面首启手测 1 项忽略。独立进程使用真实管道与 DPAPI。确认取消后零任务、零未决。同文双会话各自唯一，换键拒绝，重查不增加窗口或租期。丢回包分别正常重开和异常退出，后者先冻结再恢复，仍是一个排队单元且 `used=0`。原运行经确认接管后得到待验收成果 |
+| `cargo test --locked -p agent-daemon --features runtime-isolation --test runtime -- --test-threads=1` | 5 项通过，原交互桌面配对手测 1 项忽略。核对并发启动、物理别名、CTSK 8 和原 385 项摘要 |
 
 ### 独立复核跟踪
 

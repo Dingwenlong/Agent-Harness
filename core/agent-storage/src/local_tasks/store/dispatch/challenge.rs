@@ -201,17 +201,94 @@ impl Store {
         workspace: &str,
         registration: &str,
         hold: bool,
-        mut c: Command,
+        c: Command,
     ) -> Result<Prepared> {
         c.validate()?;
         let a = self.dispatch_caller(workspace, registration)?;
+        let db = self.db.unchecked_transaction().map_err(db_error)?;
+        self.prepare_dispatch_in(&db, a, hold, c)
+    }
+
+    pub(in crate::local_tasks::store) fn restricted_offer(
+        &self,
+        db: &Connection,
+        space: &str,
+        id: &str,
+        op_key: &str,
+    ) -> Result<Prepared> {
+        let a = self.authority.as_ref().ok_or(DENIED)?;
+        a.check()?;
+        let gate = read(db, &self.owner, space, id)?.ok_or(DENIED)?;
+        let row = lifecycle::status(db, &self.owner, space, id)?;
+        let c = Command {
+            space_id: space.into(),
+            task_id: id.into(),
+            operation_id: op_key.into(),
+            expected_revision: row["revision"].as_i64().ok_or(STALE)?,
+            run_id: gate.run,
+            expected_gate_revision: gate.revision,
+            guard: gate.guard,
+        };
+        c.validate()?;
+        let prepared = self.prepare_dispatch_in(db, a, false, c)?;
+        if !prepared.restricted || prepared.prior.is_some() {
+            return Err(STALE);
+        }
+        Ok(prepared)
+    }
+
+    pub(in crate::local_tasks::store) fn restricted_receipt(
+        &self,
+        db: &Connection,
+        space: &str,
+        op_key: &str,
+        fingerprint: &str,
+    ) -> Result<Value> {
+        let a = self.authority.as_ref().ok_or(DENIED)?;
+        a.check()?;
+        if !valid_id(space) || !valid_id(op_key) || !hex(fingerprint, 64) {
+            return Err(INVALID);
+        }
+        let op = operation_id(a, &self.owner, space, false, op_key);
+        let Some(receipt) = self.prior_dispatch(db, space, false, &op, fingerprint, None)? else {
+            return Ok(Value::Null);
+        };
+        // A general C2 release, even on the same task, cannot stand in for
+        // the specific unclaimed R1 exception authorized via this registration.
+        let id = receipt["task_id"].as_str().ok_or(DENIED)?;
+        let proven:bool=db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM dispatch_receipts d JOIN audit_logs l USING(owner_id,space_id,task_id)
+                JOIN task_operations o USING(owner_id,space_id,task_id)
+                JOIN tasks t USING(owner_id,space_id,task_id)
+                JOIN visible_sessions s ON (s.owner_id,s.space_id,s.session_id)=(t.owner_id,t.space_id,t.session_id)
+                WHERE d.owner_id=? AND d.space_id=? AND d.task_id=? AND d.operation_id=? AND d.operation='release'
+                AND o.kind='r1.submit.v1' AND o.operation_key=t.task_id AND o.revision=1 AND s.archived=0
+                AND l.event_type='dispatch.release' AND json_type(l.payload_json,'$.restricted')='true'
+                AND json_extract(l.payload_json,'$.operation_id')=d.operation_id
+                AND json_extract(l.payload_json,'$.run_id')=d.run_id
+                AND json_extract(l.payload_json,'$.gate_revision')=d.gate_revision)",
+            [&self.owner,space,id,&op],|r|r.get(0)).map_err(db_error)?;
+        if !proven {
+            return Err(DENIED);
+        }
+        a.check()?;
+        Ok(receipt)
+    }
+
+    fn prepare_dispatch_in(
+        &self,
+        db: &Connection,
+        a: &ExecutionAuthority,
+        hold: bool,
+        mut c: Command,
+    ) -> Result<Prepared> {
+        let workspace = a.workspace();
         let owner = &self.owner;
         let (space, id) = (&c.space_id, &c.task_id);
         c.operation_id = operation_id(a, owner, space, hold, &c.operation_id);
         let fingerprint = digest(&(if hold { "hold" } else { "release" }, &c));
-        let db = self.db.unchecked_transaction().map_err(db_error)?;
         let prior =
-            self.prior_dispatch(&db, space, hold, &c.operation_id, &fingerprint, Some(&c))?;
+            self.prior_dispatch(db, space, hold, &c.operation_id, &fingerprint, Some(&c))?;
         let scope_id = project_scope(workspace, owner, space, a.registration());
         let latest = Instant::now() + Duration::from_secs(120);
         let mut expires_at = now()?
@@ -221,10 +298,10 @@ impl Store {
         let mut restricted = false;
         let mut title = String::new();
         if prior.is_none() {
-            let row = self.dispatch_row(&db, space, id)?;
-            let gate = read(&db, owner, space, id)?.ok_or(DENIED)?;
+            let row = self.dispatch_row(db, space, id)?;
+            let gate = read(db, owner, space, id)?.ok_or(DENIED)?;
             c.matches(&row, &gate, hold)?;
-            self.eligible(&db, space, id, &row, &gate)?;
+            self.eligible(db, space, id, &row, &gate)?;
             restricted = row["state"] == "needs_review";
             if row["state"] == "queued" && !gate.plan {
                 let approval: i64 = db
@@ -265,6 +342,26 @@ impl Store {
     }
 
     pub fn commit_dispatch(&self, prepared: Prepared) -> Result<Value> {
+        // The legacy private transport has already consumed its own seal.
+        self.commit_dispatch_in(prepared, None::<fn() -> Result<()>>)
+    }
+
+    pub(in crate::local_tasks::store) fn commit_restricted(
+        &self,
+        prepared: Prepared,
+        consume: impl FnOnce() -> Result<()>,
+    ) -> Result<Value> {
+        if !prepared.restricted || prepared.hold {
+            return Err(DENIED);
+        }
+        self.commit_dispatch_in(prepared, Some(consume))
+    }
+
+    fn commit_dispatch_in(
+        &self,
+        prepared: Prepared,
+        consume: Option<impl FnOnce() -> Result<()>>,
+    ) -> Result<Value> {
         let a = self.authority.as_ref().ok_or(DENIED)?;
         if prepared.instance != a.instance_epoch() || prepared.connection != a.connection_id() {
             return Err(DENIED);
@@ -297,7 +394,7 @@ impl Store {
         }
         self.eligible(&tx, space, id, &row, &gate)?;
         let key = run_key(a, owner, c, &row, &gate)?;
-        let next = self.write_decision(&tx, hold, c, &prepared.fingerprint)?;
+        let next = self.write_decision(&tx, hold, c, &prepared.fingerprint, prepared.restricted)?;
         // A worker reservation also needs the write transaction. The pool
         // lock is released before entering this last, bounded control section.
         a.gate(
@@ -307,6 +404,9 @@ impl Store {
             prepared.restricted,
             || {
                 prepared.fresh()?;
+                if let Some(consume) = consume {
+                    consume()?;
+                }
                 tx.commit().map_err(db_error)
             },
         )?;

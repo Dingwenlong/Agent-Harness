@@ -193,15 +193,24 @@ impl Store {
 
 impl MemoryPort<'_> {
     pub(super) fn personal_defaults(&self, entries: &[Entry]) -> Result<Vec<Preference>> {
+        Ok(self.personal_defaults_versioned(entries)?.0)
+    }
+    pub(super) fn personal_defaults_versioned(
+        &self,
+        entries: &[Entry],
+    ) -> Result<(Vec<Preference>, i64)> {
         let p = current(self.db, self.owner, &home(self.db, self.owner)?)?;
-        Ok([p.verbosity, p.format]
-            .into_iter()
-            .flatten()
-            .filter(|v| {
-                !entries
-                    .iter()
-                    .any(|e| e.active() && e.value.slot() == v.slot())
-            })
-            .collect())
+        Ok((
+            [p.verbosity, p.format]
+                .into_iter()
+                .flatten()
+                .filter(|v| {
+                    !entries
+                        .iter()
+                        .any(|e| e.active() && e.value.slot() == v.slot())
+                })
+                .collect(),
+            p.revision,
+        ))
     }
 }

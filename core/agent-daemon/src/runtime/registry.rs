@@ -7,6 +7,12 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 const SCHEMA: &str = include_str!("registrations.sql");
+// Extending the application registration database never grants an existing
+// observation-only key additional access. No change to the CTSK ledger.
+const PROJECT_GRANT: &str = "CREATE TABLE local_grants(
+ registration_id TEXT PRIMARY KEY REFERENCES registrations(registration_id),
+ scope TEXT NOT NULL CHECK(scope='owned.local.checklists')
+) STRICT;";
 const FAILED: &str = "registry_unavailable";
 const REQUIRED: &str = "pairing_required";
 const ROLE: &str = "runtime.native.v1";
@@ -92,13 +98,14 @@ impl Config {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grant {
+    pub checklist: bool,
     pub id: String,
     pub epoch: i64,
     pub until: i64,
     pub state: String,
 }
 fn get(db: &Connection, key: &str) -> rusqlite::Result<Option<Grant>> {
-    db.query_row("SELECT registration_id,auth_epoch,valid_until,state FROM registrations WHERE client_id=? AND public_key=?",params![ROLE,key],|r| Ok(Grant{id:r.get(0)?,epoch:r.get(1)?,until:r.get(2)?,state:r.get(3)?})).optional()
+    db.query_row("SELECT registration_id,auth_epoch,valid_until,state,EXISTS(SELECT 1 FROM local_grants g WHERE g.registration_id=registrations.registration_id) FROM registrations WHERE client_id=? AND public_key=?",params![ROLE,key],|r| Ok(Grant{checklist:r.get(4)?,id:r.get(0)?,epoch:r.get(1)?,until:r.get(2)?,state:r.get(3)?})).optional()
 }
 pub struct Registry {
     db: Connection,
@@ -171,6 +178,7 @@ impl Registry {
             .map_err(|_| FAILED)?;
         if first {
             tx.execute_batch(SCHEMA).map_err(|_| FAILED)?;
+            tx.execute_batch(PROJECT_GRANT).map_err(|_| FAILED)?;
             tx.execute(
                 "INSERT INTO workspace_state VALUES(?,?,?,?,0)",
                 params![sid, workspace, owner, epoch],
@@ -179,6 +187,10 @@ impl Registry {
         } else {
             let reference = Connection::open_in_memory().map_err(|_| FAILED)?;
             reference.execute_batch(SCHEMA).map_err(|_| FAILED)?;
+            if definition(&reference).map_err(|_| FAILED)? == definition(&tx).map_err(|_| FAILED)? {
+                tx.execute_batch(PROJECT_GRANT).map_err(|_| FAILED)?;
+            }
+            reference.execute_batch(PROJECT_GRANT).map_err(|_| FAILED)?;
             if definition(&reference).map_err(|_| FAILED)? != definition(&tx).map_err(|_| FAILED)? {
                 return Err(FAILED);
             }
@@ -295,6 +307,9 @@ impl Registry {
         if changed != 1 {
             return Err(DENIED);
         }
+        if before.is_none() {
+            if tx.execute("INSERT INTO local_grants SELECT registration_id,'owned.local.checklists' FROM registrations WHERE public_key=? AND client_id=? AND state='active'",params![key,ROLE]).map_err(|_|FAILED)? != 1 {return Err(FAILED)}
+        }
         let grant = get(&tx, key).map_err(|_| FAILED)?.ok_or(FAILED)?;
         // BEGIN IMMEDIATE may have waited past the deadline. Consume the
         // private envelope once, without any UI or pipe I/O in this transaction.
@@ -334,7 +349,7 @@ impl Registry {
         if self.blocked.load(Ordering::Acquire) {
             return Err(FAILED);
         }
-        self.db.query_row("SELECT registration_id,auth_epoch,valid_until,state FROM registrations WHERE client_id=? AND state<>'revoked'",[ROLE],|r|Ok(Grant{id:r.get(0)?,epoch:r.get(1)?,until:r.get(2)?,state:r.get(3)?})).optional().map_err(|_|FAILED)
+        self.db.query_row("SELECT registration_id,auth_epoch,valid_until,state,EXISTS(SELECT 1 FROM local_grants g WHERE g.registration_id=registrations.registration_id) FROM registrations WHERE client_id=? AND state<>'revoked'",[ROLE],|r|Ok(Grant{checklist:r.get(4)?,id:r.get(0)?,epoch:r.get(1)?,until:r.get(2)?,state:r.get(3)?})).optional().map_err(|_|FAILED)
     }
     pub fn revoke(&mut self, key: &str, grant: &Grant) -> Result<()> {
         // All reads, confirmations and outbound status frames pass the same fence.

@@ -309,7 +309,7 @@ impl Ledger {
             binding: binding.clone(),
         };
         pins.verify()?;
-        let store = Store::existing_v8(&p.join(DB), &owner, executors()).map_err(|e| {
+        let mut store = Store::existing_v8(&p.join(DB), &owner, executors()).map_err(|e| {
             if e == "schema_incompatible" {
                 e
             } else {
@@ -320,10 +320,11 @@ impl Ledger {
         root.verify()?;
         let workspace =
             agent_proto::digest(&("workspace-v1", root.id.0, root.id.1, id.0, id.1, binding));
+        let authority =
+            agent_storage::local_tasks::authority::ExecutionAuthority::desktop(&workspace, &owner)?;
+        store.bind_authority(authority.clone());
         Ok(Self {
-            authority: agent_storage::local_tasks::authority::ExecutionAuthority::desktop(
-                &workspace, &owner,
-            )?,
+            authority,
             owner,
             workspace,
             store: Some(store),

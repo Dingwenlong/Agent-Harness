@@ -1,0 +1,512 @@
+//! Authenticated, stop-and-wait local checklist channel. The pipe owner never
+//! lends a file or a responder to the write service. Reads use bounded WAL workers.
+use super::*;
+use agent_storage::local_tasks::{
+    authority::ExecutionAuthority,
+    store::{
+        checklist::{
+            self as local,
+            reader::{Reader, Readers},
+            recovery::Takeover,
+        },
+        dispatch, Store,
+    },
+};
+use std::collections::HashMap;
+
+#[cfg(test)]
+mod tests;
+mod write;
+pub(super) struct Work {
+    service: Service,
+    readers: Readers,
+    owner: String,
+    pending: Mutex<HashMap<String, String>>,
+    #[cfg(test)]
+    pub(super) lose_reply: AtomicBool,
+}
+impl Work {
+    pub(super) fn new(ledger: &Ledger, service: Service) -> Result<Self> {
+        Ok(Self {
+            service,
+            readers: ledger.store.as_ref().ok_or(DENIED)?.checklist_readers()?,
+            owner: ledger.owner.clone(),
+            pending: Default::default(),
+            #[cfg(test)]
+            lose_reply: AtomicBool::new(false),
+        })
+    }
+    fn write<T>(
+        &self,
+        actor: &ExecutionAuthority,
+        call: impl FnOnce(&mut Store) -> Result<T>,
+    ) -> Result<T> {
+        let mut service = self.service.lock().map_err(|_| DENIED)?;
+        let db = service.checklist()?;
+        actor.check()?;
+        db.bind_authority(actor.clone());
+        call(db)
+    }
+    pub(super) fn drain(&self) -> Result<()> {
+        let mut service = self.service.lock().map_err(|_| DENIED)?;
+        if let Ok(db) = service.checklist() {
+            db.checklist_drain()?;
+        }
+        Ok(())
+    }
+}
+#[derive(Deserialize)]
+#[serde(tag = "op", deny_unknown_fields)]
+enum Frame {
+    #[serde(rename = "project.open")]
+    Project {
+        space: Option<String>,
+        after_task: Option<String>,
+        after_session: Option<String>,
+    },
+    #[serde(rename = "input.stage")]
+    Stage {
+        space: String,
+        mode: String,
+        text: String,
+        session_ref: Option<String>,
+    },
+    #[serde(rename = "task.prepare")]
+    Prepare {
+        space: String,
+        input_ref: String,
+        op_key: String,
+    },
+    #[serde(rename = "task.submit")]
+    Submit {
+        space: String,
+        intent_ref: String,
+        op_key: String,
+        request_digest: String,
+        intent_summary: Value,
+    },
+    #[serde(rename = "task.get")]
+    Task {
+        space: String,
+        task_ref: String,
+        takeover_op_key: Option<String>,
+    },
+    #[serde(rename = "artifact.get")]
+    Artifact {
+        space: String,
+        task_ref: String,
+        version: i64,
+        hash: String,
+    },
+    #[serde(rename = "operation.get")]
+    Operation {
+        space: String,
+        action: String,
+        op_key: String,
+        request_digest: String,
+    },
+    #[serde(rename = "dispatch.inspect")]
+    Inspect {
+        space: String,
+        task_ref: String,
+        op_key: String,
+    },
+    #[serde(rename = "dispatch.release")]
+    Unhold {
+        space: String,
+        task_ref: String,
+        op_key: String,
+        request_digest: String,
+        control_epoch: u64,
+    },
+    #[serde(rename = "dispatch.receipt")]
+    DispatchReceipt {
+        space: String,
+        op_key: String,
+        request_digest: String,
+    },
+    #[serde(rename = "task.takeover")]
+    Takeover {
+        space: String,
+        task_ref: String,
+        run_ref: String,
+        expected_task_revision: i64,
+        expected_gate_revision: i64,
+        expected_control_epoch: u64,
+        op_key: String,
+        request_digest: String,
+    },
+    #[serde(rename = "run.renew")]
+    Renew {
+        run_ref: String,
+        control_epoch: u64,
+        proof: String,
+    },
+    #[serde(rename = "run.release")]
+    Release { run_ref: String, control_epoch: u64 },
+}
+struct Input {
+    key: String,
+    session: Option<String>,
+    text: String,
+    until: Instant,
+}
+struct Intent {
+    key: String,
+    input: String,
+    op: String,
+    prepared: local::Prepared,
+    until: Instant,
+}
+#[derive(Default)]
+struct View {
+    space: String,
+    refs: HashMap<String, (&'static str, String)>,
+    input: Option<Input>,
+    intent: Option<Intent>,
+    leases: HashMap<String, u64>,
+}
+impl View {
+    fn issue(&mut self, kind: &'static str, id: &str) -> Result<String> {
+        if self.refs.len() >= 64 {
+            return Err(BUSY);
+        }
+        let key = random(16)?;
+        self.refs.insert(key.clone(), (kind, id.to_owned()));
+        Ok(key)
+    }
+    fn resolve(&self, kind: &str, key: &str) -> Result<String> {
+        self.refs
+            .get(key)
+            .filter(|(k, _)| *k == kind)
+            .map(|(_, v)| v.clone())
+            .ok_or(DENIED)
+    }
+    fn inside(&self, space: &str) -> Result<()> {
+        if space.is_empty() || self.space != space {
+            return Err(DENIED);
+        }
+        Ok(())
+    }
+    fn receipt(&mut self, mut v: Value) -> Result<Value> {
+        if v.is_null() {
+            return Ok(json!({"status":"unknown"}));
+        }
+        let id = v["task_id"].as_str().ok_or(DENIED)?;
+        let token = self.issue("task_ref", id)?;
+        v["task_ref"] = json!(token);
+        v["status"] = json!("accepted");
+        Ok(v)
+    }
+}
+struct Session<'a> {
+    state: &'a State,
+    grant: Grant,
+    pid: u32,
+    actor: ExecutionAuthority,
+    view: View,
+}
+impl Session<'_> {
+    fn read(&self, call: impl FnOnce(Reader) -> Result<Value> + Send + 'static) -> Result<Value> {
+        let pool = self.state.work.readers.clone();
+        let a = self.actor.clone();
+        self.state.reads.read(move || call(pool.open(&a)?))
+    }
+    fn project(
+        &mut self,
+        space: Option<String>,
+        task: Option<String>,
+        session: Option<String>,
+    ) -> Result<Value> {
+        let owner = &self.state.work.owner;
+        let space = space.unwrap_or_else(|| {
+            agent_proto::digest(&("task_space_v1", owner, "home"))[..32].to_owned()
+        });
+        if task.is_some() || session.is_some() {
+            self.view.inside(&space)?;
+        }
+        let t = task
+            .map(|k| self.view.resolve("after_task", &k))
+            .transpose()?;
+        let s = session
+            .map(|k| self.view.resolve("after_session", &k))
+            .transpose()?;
+        if !self.view.space.is_empty() && self.view.space != space {
+            for (run, epoch) in std::mem::take(&mut self.view.leases) {
+                self.actor.release(&run, epoch)?;
+            }
+            self.view = View::default();
+        }
+        let id = space.clone();
+        let mut page = self.read(move |r| r.project_open(&id, t.as_deref(), s.as_deref(), 8))?;
+        let mut view = View {
+            space: space.clone(),
+            ..Default::default()
+        };
+        for (items, field, cursor) in [
+            ("sessions", "session_ref", "after_session"),
+            ("tasks", "task_ref", "after_task"),
+        ] {
+            for row in page[items].as_array_mut().ok_or(DENIED)? {
+                let token = view.issue(field, row["id"].as_str().ok_or(DENIED)?)?;
+                row[field] = json!(token);
+            }
+            if let Some(id) = page[cursor].as_str() {
+                page[cursor] = json!(view.issue(cursor, id)?)
+            }
+        }
+        page["scope_id"] = json!(dispatch::project_scope(
+            self.actor.workspace(),
+            owner,
+            &space,
+            self.actor.registration()
+        ));
+        view.leases = std::mem::take(&mut self.view.leases);
+        self.view = view;
+        Ok(page)
+    }
+    fn handle(&mut self, frame: Frame) -> Result<Value> {
+        match frame {
+            Frame::Project {
+                space,
+                after_task,
+                after_session,
+            } => self.project(space, after_task, after_session),
+            Frame::Stage {
+                space,
+                mode,
+                text,
+                session_ref,
+            } => {
+                self.view.inside(&space)?;
+                if text.trim().is_empty() || text.chars().count() > 500 {
+                    return Err(INVALID);
+                }
+                let session = match (mode.as_str(), session_ref) {
+                    ("new", None) => None,
+                    ("existing", Some(k)) => Some(self.view.resolve("session_ref", &k)?),
+                    _ => return Err(INVALID),
+                };
+                let key = random(16)?;
+                self.view.input = Some(Input {
+                    key: key.clone(),
+                    session,
+                    text,
+                    until: Instant::now() + Duration::from_secs(120),
+                });
+                self.view.intent = None;
+                Ok(json!({"input_ref":key}))
+            }
+            Frame::Prepare {
+                space,
+                input_ref,
+                op_key,
+            } => self.prepare(space, input_ref, op_key),
+            Frame::Submit {
+                space,
+                intent_ref,
+                op_key,
+                request_digest,
+                intent_summary,
+            } => {
+                let d = local::request_digest(
+                    &self.actor,
+                    &self.state.work.owner,
+                    &space,
+                    &op_key,
+                    &intent_summary,
+                )?;
+                if d != request_digest {
+                    return Err("idempotency_conflict");
+                }
+                self.commit(
+                    &space,
+                    &op_key,
+                    &d,
+                    write::Request::New {
+                        intent_ref,
+                        intent_summary,
+                    },
+                )
+            }
+            Frame::Takeover {
+                space,
+                task_ref,
+                run_ref,
+                expected_task_revision,
+                expected_gate_revision,
+                expected_control_epoch,
+                op_key,
+                request_digest,
+            } => {
+                let id = self.view.resolve("task_ref", &task_ref)?;
+                let input = Takeover {
+                    space: space.clone(),
+                    id,
+                    run_ref,
+                    expected_task_revision,
+                    expected_gate_revision,
+                    expected_control_epoch,
+                    op_key: op_key.clone(),
+                    request_digest: request_digest.clone(),
+                };
+                self.commit(
+                    &space,
+                    &op_key,
+                    &request_digest,
+                    write::Request::Resume(input),
+                )
+            }
+            Frame::Inspect {
+                space,
+                task_ref,
+                op_key,
+            } => {
+                self.view.inside(&space)?;
+                let id = self.view.resolve("task_ref", &task_ref)?;
+                let v = self.read(move |r| r.inspect_release(&space, &id, &op_key))?;
+                Ok(
+                    json!({"task_id":v["task_id"],"request_digest":v["request_digest"],"control_epoch":v["control_epoch"]}),
+                )
+            }
+            Frame::Unhold {
+                space,
+                task_ref,
+                op_key,
+                request_digest,
+                control_epoch,
+            } => {
+                let id = self.view.resolve("task_ref", &task_ref)?;
+                self.commit(
+                    &space,
+                    &op_key,
+                    &request_digest,
+                    write::Request::Unhold { id, control_epoch },
+                )
+            }
+            Frame::DispatchReceipt {
+                space,
+                op_key,
+                request_digest,
+            } => {
+                self.view.inside(&space)?;
+                let v = self.lookup(&space, "dispatch.release", &op_key, &request_digest)?;
+                self.view.receipt(v)
+            }
+            Frame::Task {
+                space,
+                task_ref,
+                takeover_op_key,
+            } => {
+                self.view.inside(&space)?;
+                let id = self.view.resolve("task_ref", &task_ref)?;
+                self.read(move |r| r.task_get(&space, &id, takeover_op_key.as_deref()))
+            }
+            Frame::Artifact {
+                space,
+                task_ref,
+                version,
+                hash,
+            } => {
+                self.view.inside(&space)?;
+                let id = self.view.resolve("task_ref", &task_ref)?;
+                self.read(move |r| r.artifact_get(&space, &id, version, &hash))
+            }
+            Frame::Operation {
+                space,
+                action,
+                op_key,
+                request_digest,
+            } => {
+                self.view.inside(&space)?;
+                if !matches!(action.as_str(), "task.submit" | "task.takeover") {
+                    return Err(INVALID);
+                }
+                let value = self.lookup(&space, &action, &op_key, &request_digest)?;
+                self.view.receipt(value)
+            }
+            Frame::Renew {
+                run_ref,
+                control_epoch,
+                proof,
+            } => {
+                self.actor.renew(&run_ref, control_epoch, &proof)?;
+                Ok(json!({"status":"ok"}))
+            }
+            Frame::Release {
+                run_ref,
+                control_epoch,
+            } => {
+                self.actor.release(&run_ref, control_epoch)?;
+                if self.view.leases.get(&run_ref) == Some(&control_epoch) {
+                    self.view.leases.remove(&run_ref);
+                }
+                Ok(json!({"status":"ok"}))
+            }
+        }
+    }
+}
+struct Disconnect<'a>(&'a AtomicBool, &'a ExecutionAuthority);
+impl Drop for Disconnect<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+        self.1.disconnect()
+    }
+}
+impl State {
+    pub(super) fn checklist(
+        &self,
+        f: &mut File,
+        peer: &Peer,
+        key: &str,
+        grant: Grant,
+        actor: ExecutionAuthority,
+    ) -> Result<()> {
+        let mut channel = Session {
+            state: self,
+            grant,
+            pid: identity(peer).0,
+            actor: actor.clone(),
+            view: View::default(),
+        };
+        let done = AtomicBool::new(false);
+        let watch = f.try_clone().map_err(|_| DENIED)?;
+        thread::scope(|scope| {
+            let _release = Disconnect(&done, &actor);
+            thread::Builder::new()
+                .name("runtime-eof".into())
+                .spawn_scoped(scope, || {
+                    while !done.load(Ordering::Acquire)
+                        && self.open()
+                        && peer.alive()
+                        && !disconnected(&watch)
+                        && actor.check().is_ok()
+                    {
+                        thread::sleep(TICK)
+                    }
+                    actor.disconnect();
+                })
+                .map_err(|_| BUSY)?;
+            loop {
+                let frame: Frame = recv(f, Duration::from_secs(135), || {
+                    self.open() && actor.check().is_ok()
+                })?;
+                let _bytes = self.limits.queued(8192)?;
+                self.pins.verify()?;
+                if self.grant(key)?.as_ref() != Some(&channel.grant) {
+                    return Err(DENIED);
+                }
+                let reply = channel.handle(frame)?;
+                self.pins.verify()?;
+                actor.check()?;
+                if !self.open()
+                    || !peer.alive()
+                    || self.grant(key)?.as_ref() != Some(&channel.grant)
+                {
+                    return Err(DENIED);
+                }
+                send(f, &reply)?;
+            }
+        })
+    }
+}

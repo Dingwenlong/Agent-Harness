@@ -4,7 +4,7 @@ use super::*;
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex, Weak,
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -13,10 +13,30 @@ use std::{
 #[derive(Default)]
 pub(super) struct Pool {
     jobs: Vec<Job>,
+    occupancy: Occupancy,
     #[cfg(test)]
     pub(super) ready: Option<std::sync::mpsc::Receiver<()>>,
     #[cfg(test)]
     pub(super) setup: Option<fn(&Connection)>,
+}
+
+// Independent WAL readers must also see the interval between reserving a
+// dispatch and starting its thread. Readers never own worker join handles.
+#[derive(Clone, Default)]
+pub(super) struct Occupancy(Arc<Mutex<Vec<(String, Weak<AtomicBool>)>>>);
+impl Occupancy {
+    fn track(&self, execution: &str, flag: &Arc<AtomicBool>) -> Result<()> {
+        let mut entries = self.0.lock().map_err(|_| UNAVAILABLE)?;
+        entries.retain(|(_, v)| v.upgrade().is_some_and(|b| b.load(Ordering::Acquire)));
+        entries.push((execution.to_owned(), Arc::downgrade(flag)));
+        Ok(())
+    }
+
+    pub(super) fn observe(&self) -> Pool {
+        let mut pool = Pool::default();
+        pool.occupancy = self.clone();
+        pool
+    }
 }
 
 struct Job {
@@ -75,10 +95,23 @@ impl Permit {
 }
 
 impl Pool {
+    pub(super) fn occupancy(&self) -> Occupancy {
+        self.occupancy.clone()
+    }
+    pub(super) fn reserve_run(&self, execution: &str) -> Result<Arc<AtomicBool>> {
+        let reservation = Arc::new(AtomicBool::new(true));
+        self.occupancy.track(execution, &reservation)?;
+        Ok(reservation)
+    }
     pub(super) fn occupied(&self, execution: &str) -> bool {
         self.jobs
             .iter()
             .any(|j| j.execution == execution && !j.thread.is_finished())
+            || self.occupancy.0.lock().map_or(true, |entries| {
+                entries.iter().any(|(key, flag)| {
+                    key == execution && flag.upgrade().is_some_and(|v| v.load(Ordering::Acquire))
+                })
+            })
     }
     pub(super) fn reserve(&mut self, db: &Connection) -> Result<Connection> {
         self.jobs.retain(|job| !job.thread.is_finished());
@@ -125,6 +158,7 @@ impl Pool {
         let space = d.space.clone();
         let lifetime = events::Lifetime::default();
         let live = lifetime.flag();
+        self.occupancy.track(&execution, &live)?;
         let thread = thread::Builder::new()
             .name("project-task".into())
             .spawn(move || {

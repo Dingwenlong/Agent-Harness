@@ -337,6 +337,35 @@ fn ignoring_an_unadopted_preference_or_instruction_never_grants_consent() {
 }
 
 #[test]
+fn standalone_projection_rejects_a_filtered_confirmation_after_evidence_loss() {
+    let path = Temp::new();
+    let mut db = path.open();
+    let (space, sid) = keys();
+    let first = review(&mut db, 1, true);
+    review(&mut db, 2, true);
+    let state = snapshot(&mut db);
+    let read = |db: &Store| checked_local(&db.db, OWNER, &space, &sid);
+    // A never-adopted suggestion is not a requirement.
+    assert!(read(&db).unwrap().labels.is_empty());
+    change(
+        &mut db,
+        json!({"action":"adopt_reference","id":state["items"][0]["id"]}),
+    )
+    .unwrap();
+    assert_eq!(read(&db).unwrap().labels, [Preference::List.label()]);
+    db.db
+        .execute(
+            "UPDATE messages SET deleted_at_ms=1 WHERE turn_id=? AND role='assistant'",
+            [first],
+        )
+        .unwrap();
+    // The p21 local projection remains unchanged. Standalone may not classify
+    // the failed proof as a turn with zero selected preferences.
+    assert!(local(&db.db, OWNER, &space, &sid).unwrap().is_empty());
+    assert!(matches!(read(&db), Err(DENIED)));
+}
+
+#[test]
 fn restore_rechecks_original_receipts_and_opposition_without_substitution() {
     let path = Temp::new();
     let mut db = path.open();

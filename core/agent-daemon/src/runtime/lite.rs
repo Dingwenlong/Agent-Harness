@@ -3,7 +3,7 @@ use super::*;
 #[cfg(test)]
 mod automated;
 mod disclosure;
-pub use disclosure::{Pairing, Receipt};
+pub(crate) use disclosure::{capabilities, LocalDecision, Pairing, Receipt};
 use std::{
     collections::VecDeque,
     panic::{catch_unwind, AssertUnwindSafe},
@@ -43,7 +43,7 @@ struct Display {
     #[cfg(test)]
     stub: Option<fn(&Question) -> bool>,
     #[cfg(test)]
-    automated: bool,
+    automated: Option<bool>,
 }
 impl Display {
     fn show(&self, q: &Question) -> Option<Readback> {
@@ -109,21 +109,28 @@ impl Lite {
             #[cfg(test)]
             stub: None,
             #[cfg(test)]
-            automated: false,
+            automated: None,
         })
     }
     #[cfg(test)]
     pub(super) fn spawn(display: fn(&Question) -> bool) -> Result<Self> {
         Self::start_with(Display {
             stub: Some(display),
-            automated: false,
+            automated: None,
         })
     }
     #[cfg(test)]
     pub(crate) fn automated() -> Result<Self> {
         Self::start_with(Display {
             stub: None,
-            automated: true,
+            automated: Some(true),
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn automated_cancel() -> Result<Self> {
+        Self::start_with(Display {
+            stub: None,
+            automated: Some(false),
         })
     }
     fn start_with(display: Display) -> Result<Self> {
@@ -135,7 +142,7 @@ impl Lite {
             .spawn(move || {
                 let _ = catch_unwind(AssertUnwindSafe(|| {
                     #[cfg(test)]
-                    let _desktop = display.automated.then(automated::Desktop::enter);
+                    let _desktop = display.automated.map(automated::Desktop::enter);
                     let mut sequence = 0u64;
                     while let Some(job) = jobs.next() {
                         let Some(next) = sequence.checked_add(1) else {

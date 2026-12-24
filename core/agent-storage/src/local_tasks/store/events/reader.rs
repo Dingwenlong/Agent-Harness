@@ -225,6 +225,10 @@ impl Watch {
 // This reader owns no execution capabilities, service mutex or pipe sink.
 pub struct Reader(Connection);
 impl Reader {
+    pub(in crate::local_tasks::store) fn into_connection(self) -> Connection {
+        self.0
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         let db = Connection::open_with_flags(
             path,

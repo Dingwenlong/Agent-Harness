@@ -441,7 +441,7 @@ impl Store {
             return Err(STALE);
         }
         self.eligible(&tx, space, id, &row, &gate)?;
-        let next = self.write_decision(&tx, hold, &c, &fingerprint)?;
+        let next = self.write_decision(&tx, hold, &c, &fingerprint, false)?;
         tx.commit().map_err(db_error)?;
         events::notify();
         Ok(json!({"decided":next,"held":hold,"gate_revision":next,"state":row["state"]}))
@@ -453,6 +453,7 @@ impl Store {
         hold: bool,
         c: &Command,
         fingerprint: &str,
+        restricted: bool,
     ) -> Result<i64> {
         let owner = &self.owner;
         let (space, id) = (&c.space_id, &c.task_id);
@@ -480,6 +481,10 @@ impl Store {
             ],
         )
         .map_err(db_error)?;
+        let mut audit = json!({"task_id":id,"operation_id":c.operation_id,"run_id":c.run_id,"revision":c.expected_revision,"gate_revision":next});
+        if restricted {
+            audit["restricted"] = json!(true);
+        }
         event(
             tx,
             owner,
@@ -490,7 +495,7 @@ impl Store {
             } else {
                 "dispatch.release"
             },
-            json!({"task_id":id,"operation_id":c.operation_id,"run_id":c.run_id,"revision":c.expected_revision,"gate_revision":next}),
+            audit,
         )?;
         Ok(next)
     }
