@@ -1,6 +1,6 @@
 # Centaurus V0.2.1 · 独立 Runtime、内部 SDK 与三语基线
 
-[本版 27 项回归](../regression/v0.2.1.md) · [产品能力继承与回归矩阵](../regression/README.md)
+[R1 实施前技术评审（待签核）](r1-tech-review.md) · [本版 27 项回归](../regression/v0.2.1.md) · [产品能力继承与回归矩阵](../regression/README.md)
 
 [架构与决策](architecture-v0.2.1.md) · [Runtime 契约](runtime-contract.md) · [内部 SDK](runtime-contract.md#typescript-sdk) · [语言契约](language-contract.md) · [验收清单](acceptance.md) · [界面设计](../ui/v0.2.1/README.md) · [体验离线原型](../ui/v0.2.1/index.html)
 

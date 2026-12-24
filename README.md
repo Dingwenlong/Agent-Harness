@@ -146,6 +146,8 @@ npm start
 
 `npm start` 可体验本机任务。联网模型需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v0.2.0-alpha.6/Centaurus.exe`。打包目录须尚不存在。此包未签名。
 
+以上是本地构建示例。当前 V0.2.0 内部基线包的文件名、源码提交和 SHA-256 以 [p21 收口记录](docs/v0.2/beta.md#当前构建与回归)为准。附注标签 `v0.2.0-internal.p21` 固定包含验收记录的提交 `6363160`。
+
 Windows 个人版沿用原有的 `%LOCALAPPDATA%\Centaurus 2.9 Preview` 数据目录，保留已有项目、对话和授权。开发版及显式隔离的测试目录保持独立。
 
 内置查重、摘要、原文摘录和代码核验可独立使用。旧版的本机模型写作、自动代码修订和模型复核已停用，原有资料及任务不会自动转交给联网模型。

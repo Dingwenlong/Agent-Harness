@@ -42,7 +42,7 @@
 
 ## 单主窗口性能与空闲观察
 
-Windows x64、Intel Core i5-12400F，1,000 条可见历史、2 个活动根、首屏 50 行。按[控制台契约 `6](agent-console-contract.md)分别记录[管道往返](../../core/agent-daemon/tests/desktop/console_load.rs)和[主窗口布局](../../apps/desktop/test/consoleWindow.mjs)。两包首屏 P95 均低于 300 ms，验收操作到更新 P95 均低于 1 s。
+Windows x64、Intel Core i5-12400F，1,000 条可见历史、2 个活动根、首屏 50 行。按[控制台契约 §6](agent-console-contract.md)分别记录[管道往返](../../core/agent-daemon/tests/desktop/console_load.rs)和[主窗口布局](../../apps/desktop/test/consoleWindow.mjs)。两包首屏 P95 均低于 300 ms，验收操作到更新 P95 均低于 1 s。
 
 | 样本 | 次数 | P50 ms | P95 ms | 最大 ms |
 | --- | ---: | ---: | ---: | ---: |

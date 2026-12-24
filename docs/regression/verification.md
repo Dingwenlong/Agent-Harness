@@ -26,7 +26,7 @@
 
 - `python -B docs/regression/check.py` 核对八表、状态统计、页面和证据路径，`python -B docs/regression/test_check.py` 的 9 项检查通过。
 - `node docs/regression/check-prototypes.mjs` 在 Edge 中通过三语、成员、交互预览、多端与离线导出五组检查。预览覆盖场景切换、调参对比、收起复位、草稿追加与去重、超长保留、纯文本意见、未登记组件回退和换项目清空。检查了 320 至 1440 px 的五档宽度。
-- 未接入真实模型或桌面任务库。正式的声明校验、权限撤回、旧修订、多端与三语支持仍按[增补约定](design-freeze.md#冻结后增补--待复核)复验。
+- 未接入真实模型或桌面任务库。正式的声明校验、权限撤回、旧修订、多端与三语支持仍按[增补约定](design-freeze.md#冻结后增补)复验。
 
 ## 按版本顺序重新核验
 
