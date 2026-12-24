@@ -66,6 +66,34 @@ class MatrixTests(unittest.TestCase):
                    for p in (self.original, self.matrix)}
         self.assert_rejected(changes, "原表 缺失 INT-01")
 
+    def test_active_docs_cannot_link_to_removed_paths(self):
+        for source in (check.ROOT / "README.md", check.DOCS / "ui/README.md",
+                       check.DOCS / "v0.2/contracts/storage.md"):
+            self.assert_rejected({source: check.read(source) + "\n[stale](missing/retired.md)"},
+                                 "无效仓库路径 missing/retired.md")
+
+    def test_inherited_cases_require_independent_sources(self):
+        for name, key in (("base", "M01"), ("engineering", "E01"), ("tasks", "V29-T01")):
+            source = check.HERE / "sources" / (name + ".md")
+            rows = [fields for _, fields in check.table(check.read(source)) if fields[0] == key]
+            self.assertEqual(len(rows), 1)
+            incomplete = "| " + key + " | | |"
+            changed = re.sub(rf"(?m)^\| {key} .*", incomplete, check.read(source))
+            self.assert_rejected({source: changed}, "原表场景不完整 " + key)
+
+    def test_inherited_groups_cannot_lose_or_duplicate_cases(self):
+        ledger = check.HERE / "sources/groups.md"
+        changed = check.read(ledger).replace("M02、A04", "M02、M02", 1)
+        self.assert_rejected({ledger: changed}, "早期实施台账 缺失 A04")
+        self.assert_rejected({ledger: changed}, "早期实施台账有重复编号")
+
+    def test_pinned_source_in_portable_export(self):
+        source = check.HERE / "sources/base.md"
+        url = check.LINK.findall(check.read(source))[0][1]
+        self.assertEqual(check.cell(f"[原表]({url})"), f"<td>原表 〈{url}〉</td>")
+        changed = re.sub("/blob/[a-f0-9]{40}/", "/blob/main/", check.read(source))
+        self.assert_rejected({source: changed}, "原表来源须指向固定提交")
+
     def test_duplicate_source(self):
         source = check.read(self.original)
         row = next(s for s in source.splitlines() if s.startswith("| R5-03 |"))

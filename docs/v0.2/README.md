@@ -1,10 +1,10 @@
 # Centaurus V0.2 实施顺序与验收边界
 
-[架构](architecture-v0.2.md) · [控制台契约](agent-console-contract.md) · [小工具契约](mini-tools-contract.md) · [扩展目录契约](extension-directory-contract.md) · [验收表](acceptance.md) · [V0.1 Beta 实施记录](../v0.1/contracts/unification-review.md)
+[架构](architecture-v0.2.md) · [控制台契约](agent-console-contract.md) · [小工具契约](mini-tools-contract.md) · [扩展目录契约](extension-directory-contract.md) · [验收表](acceptance.md) · [共用契约](contracts/README.md) · [架构决策](architecture-decisions.md)
 
 **[V0.2.0 内部基线已固定](beta.md)**　Windows x64 Alpha.6-p6 沿用 CTSK 8，小工具执行保持关闭。[Alpha.6 单任务协作与经验纠错](alpha.6.md)已签核。历史记录保留 ChatGPT 套餐实测结果。p6 使用隔离资料做离线复验，未验证 Claude、Gemini、DeepSeek 的真实 API Key 渠道，未发布公开 Beta。
 
-[桌面交互与确认边界](../ui/v0.2/desktop-shell.md) · [本版逐项回归](../regression/v0.2.md) · [产品能力继承与回归矩阵](../regression/README.md)
+[分页设计](../ui/v0.2/README.md) · [桌面交互与确认边界](../ui/v0.2/desktop-shell.md) · [本版逐项回归](../regression/v0.2.md) · [产品能力继承与回归矩阵](../regression/README.md)
 
 | 批次 | 交付范围 | 优先级 |
 | --- | --- | --- |
@@ -29,7 +29,7 @@
 
 ## 一　从哪个版本出发
 
-控制台原型沿用 [3f308e7](https://github.com/Dingwenlong/Agent-Harness/commit/3f308e72a70669d8db5eb7d61c3ca4b0efbdadb8) 的 CTSK 4 走查记录。[V0.1 Beta 架构](../v0.1/architecture-current.md)的 AD30、AD31 和 CTSK 6 是升级起点。新增控制台的验证范围见[实施评审与测量结果](alpha.1.md)。
+控制台原型沿用 [3f308e7](https://github.com/Dingwenlong/Agent-Harness/commit/3f308e72a70669d8db5eb7d61c3ca4b0efbdadb8) 的 CTSK 4 走查记录。[V0.1 Beta 架构](https://github.com/Dingwenlong/Agent-Harness/blob/3fc1256e2fe428446966507d15207172e5a8b06b/docs/v0.1/architecture-current.md)的 AD30、AD31 和 CTSK 6 是升级起点。新增控制台的验证范围见[实施评审与测量结果](alpha.1.md)。
 
 | 用户问题 | 可复用的事实 | C1 需要补什么 |
 |---|---|---|

@@ -29,7 +29,7 @@
 
 ### 2.1　新增本地变更序列
 
-[基础 DDL](../v2/phase-1/schema.sql)规定只有 `destination='sse'` 才能有序号。[任务库](../../crates/agent-storage/src/local_tasks/store.rs)的 `event()` 写本机审计和 `local` 投递，[统一账本](../../crates/agent-storage/src/local_tasks/store/cloud.rs)与任务库均拒绝含非本地投递的库。保留这些约束，不改旧迁移文件。沿用[执行协议 §4.3](../v2/phase-1/execution.md#43-sse-与快照交接)的交接语义，候选方案不启用 HTTP 或 SSE。
+[基础 DDL](../../crates/agent-storage/migrations/001-base.sql)规定只有 `destination='sse'` 才能有序号。[任务库](../../crates/agent-storage/src/local_tasks/store.rs)的 `event()` 写本机审计和 `local` 投递，[统一账本](../../crates/agent-storage/src/local_tasks/store/cloud.rs)与任务库均拒绝含非本地投递的库。保留这些约束，不改旧迁移文件。沿用[执行协议 §4.3](contracts/execution.md#43-sse-与快照交接)的交接语义，候选方案不启用 HTTP 或 SSE。
 
 | 候选记录 | 键与约束 |
 | --- | --- |
@@ -95,7 +95,7 @@
 2. 新决定核对一次性确认、执行身份、项目和写入方代次、任务与开关修订。继续还要求批准、预算、依赖、期限及当前执行资格仍有效。停止、取消、未决效果及旧身份不能通过继续绕过。允许关闭派发时不强求具备继续执行的额度。
 3. 按双修订条件更新开关状态及开关修订，写回执、审计、本机变更。任一写入冲突则整体回滚。提交后才唤醒调度，重新执行认领检查。响应丢失只按原操作键查询决定，禁止自动换键重试。决定回执只能证明开关写入结果。
 
-### 3.3　迁移前置、启用与回退
+### 3.3 迁移前置、启用与回退
 
 **方案 A 分两次原位迁移。** Alpha.3a 的 CTSK 6 → 7 仅新增 `console_heads`、`console_changes` 和受控触发器。Alpha.3b 的 CTSK 7 → 8 才引入 `dispatch_gates`、`dispatch_receipts` 及其准入与失效约束。两版分别生成权威结构并逐字校验，禁止给 CTSK 7 预置 C2 表、派发状态或写入口。
 

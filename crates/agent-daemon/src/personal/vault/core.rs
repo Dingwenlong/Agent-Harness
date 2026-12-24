@@ -5,7 +5,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-const INITIAL: &str = include_str!("../../../../../docs/v2/phase-1/schema.sql");
+const INITIAL: &str = include_str!("../../../../agent-storage/migrations/001-base.sql");
 const V2: &str = include_str!("../../../../agent-storage/migrations/002-review.sql");
 const PERSONAL: &str = include_str!("core.sql");
 const CORE: &str = "agent_local.db";

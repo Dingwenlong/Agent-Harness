@@ -39,7 +39,7 @@ const SESSIONS: &str = include_str!("store/sessions.sql");
 #[cfg(test)]
 mod tests;
 
-const BASE: &str = include_str!("../../../../docs/v2/phase-1/schema.sql");
+const BASE: &str = include_str!("../../migrations/001-base.sql");
 const REVIEW: &str = include_str!("../../migrations/002-review.sql");
 const LOCAL: &str = include_str!("store/tasks.sql");
 const DENIED: &str = "ERR_SCOPE_INVALID";

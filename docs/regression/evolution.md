@@ -1,6 +1,6 @@
 # Centaurus 版本演进规范
 
-[产品能力继承与回归矩阵](README.md) · [架构决策](../v0.1/architecture-decisions.md) · [V0.2](../v0.2/architecture-v0.2.md) · [V0.2.1](../v0.2.1/architecture-v0.2.1.md) · [V0.2.2](../v0.2.2/architecture-v0.2.2.md) · [V0.2.3](../v0.2.3/architecture-v0.2.3.md) · [统一顺序](integration.md#统一顺序)
+[产品能力继承与回归矩阵](README.md) · [架构决策](../v0.2/architecture-decisions.md) · [V0.2](../v0.2/architecture-v0.2.md) · [V0.2.1](../v0.2.1/architecture-v0.2.1.md) · [V0.2.2](../v0.2.2/architecture-v0.2.2.md) · [V0.2.3](../v0.2.3/architecture-v0.2.3.md) · [统一顺序](integration.md#统一顺序)
 
 适用于设计、原型、实现、迁移和发布。升级后，老用户应能在原权限下继续手上的工作，找到已有成果，解释每一次批准和费用。新用户仍能无企业账号、无 Bot、无模型、无画布地开始适用的本机任务。
 
@@ -73,7 +73,7 @@
 python -B docs/regression/check.py
 python -B docs/regression/test_check.py
 node docs/regression/check-prototypes.mjs
-node docs/ui/v0.1/check-pages.mjs
+node docs/ui/v0.2/check-pages.mjs
 
 cargo build --release --locked -p agent-daemon
 npm --prefix apps/desktop run build

@@ -451,8 +451,10 @@ pub(super) mod tests {
 
     pub(in crate::personal) fn fixture() -> (Connection, Context, Tasks) {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(include_str!("../../../../docs/v2/phase-1/schema.sql"))
-            .unwrap();
+        db.execute_batch(include_str!(
+            "../../../agent-storage/migrations/001-base.sql"
+        ))
+        .unwrap();
         db.execute_batch(include_str!(
             "../../../agent-storage/migrations/002-review.sql"
         ))

@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBe
 use serde_json::{json, Value};
 use std::path::Path;
 
-const SCHEMA: &str = include_str!("../../../docs/v2/phase-1/schema.sql");
+const SCHEMA: &str = include_str!("../migrations/001-base.sql");
 const UPGRADE: &str = include_str!("../migrations/002-review.sql");
 
 fn db(error: impl std::fmt::Display) -> Error {

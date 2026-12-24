@@ -1,6 +1,6 @@
 # V0.2.0 桌面主窗口与项目会话
 
-[交互回归](../../regression/interactions.md) · [V0.1 工作区](../v0.1/workspace-spec.md) · [综合验收记录](../../v0.2/beta.md)
+[交互回归](../../regression/interactions.md) · [工作区规格](workspace-spec.md) · [综合验收记录](../../v0.2/beta.md)
 
 ## 标题栏与搜索
 

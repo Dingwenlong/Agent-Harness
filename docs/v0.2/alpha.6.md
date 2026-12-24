@@ -1,6 +1,6 @@
 # V0.2.0-alpha.6　任务内协作与经验纠错
 
-[实施顺序](README.md) · [架构与角色](architecture-v0.2.md#5自动路由与逐轮验收) · [验收表](acceptance.md) · [回归矩阵](../regression/v0.2.md)
+[实施顺序](README.md) · [架构与角色](architecture-v0.2.md#5-自动路由与逐轮验收) · [验收表](acceptance.md) · [回归矩阵](../regression/v0.2.md)
 
 **Windows x64 复验包**　`target/Centaurus-v0.2.0-alpha.6-p1-win-x64.zip`，未签名。SHA-256 为 `43EB696F3E762BE2683BBF68E4B3AF16D2BC5A3687ECF98E48202D19AB5FB3D9`。程序版本 `0.2.0-alpha.6`，协议 `task_space_v1`，CTSK 8。解压后从程序目录启动，使用独立的本机资料目录。
 

@@ -27,7 +27,7 @@ impl Fixture {
         std::fs::create_dir(&dir).unwrap();
         let db = Self(dir);
         let conn = db.connect();
-        conn.execute_batch(include_str!("../../../docs/v2/phase-1/schema.sql"))
+        conn.execute_batch(include_str!("../migrations/001-base.sql"))
             .unwrap();
         conn.execute_batch(include_str!("../migrations/002-review.sql"))
             .unwrap();

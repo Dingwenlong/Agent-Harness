@@ -17,10 +17,10 @@ CASE = re.compile(r"[A-Z][A-Z0-9-]*\d{2}")
 # Keep independent floors so deleting a case from both tables cannot hide a loss.
 # Values are the first published ranges. Additional IDs come from the source tables.
 SHEETS = {
-    "v0.1-base": ("V0.1", ("archive/v2/architecture-v2.7", "v2/phase-2/acceptance"),
-                  "M:5 A:12 I:7 B:7 R:10 W:15 D:15 K:20 P:20 E:33"),
-    "v0.1-tasks": ("V0.1", ("v0.1/contracts/acceptance",),
-                   "V29-T:25 V29-U:23 V29-F:13 V29-W:8 V29-R:4 V29-M:16 V29-S:12"),
+    "inherited-base": ("V0.1", ("regression/sources/base", "regression/sources/engineering"),
+                       "M:5 A:12 I:7 B:7 R:10 W:15 D:15 K:20 P:20 E:33"),
+    "inherited-tasks": ("V0.1", ("regression/sources/tasks",),
+                        "V29-T:25 V29-U:23 V29-F:13 V29-W:8 V29-R:4 V29-M:16 V29-S:12"),
     "interactions": ("V0.1", (), "UI-:49"),
     "v0.2": ("V0.2", ("v0.2/acceptance",),
              "D:11 C1-:9 C2-:7 C3-:5 C4-:3 RUN-:7 SEL-:11 PASTE-:4 DROP-:3 "
@@ -30,7 +30,7 @@ SHEETS = {
     "v0.2.3": ("V0.2.3", ("v0.2.3/acceptance",), "R3-:4 R4-:4 R5-:5 INT-:8"),
     "cross-version": ("跨版本", (), "X-:10"),
 }
-PAGES = {"v0.1": ("interactions", 33), "v0.2.1": ("v0.2.1", 4),
+PAGES = {"v0.2": ("interactions", 33), "v0.2.1": ("v0.2.1", 4),
          "v0.2.2": ("v0.2.2", 11), "v0.2.3": ("v0.2.3", 4)}
 
 
@@ -60,9 +60,14 @@ def compare(errors, scope, expected, actual):
 def source_rows(sources, errors):
     rows = {}
     for source in sources:
-        for number, fields in table(read(DOCS / (source + ".md"))):
+        path = DOCS / (source + ".md")
+        for number, fields in table(read(path)):
             key = fields[0].strip(chr(96))
             if CASE.fullmatch(key):
+                if path.parent == HERE / "sources":
+                    width = 5 if path.stem == "engineering" else 3
+                    if len(fields) != width or not all(fields):
+                        errors.append(f"{source}:{number} 原表场景不完整 {key}")
                 if key in rows:
                     errors.append(f"{source}:{number} 重复编号 {key}")
                 rows[key] = fields[1:]
@@ -131,8 +136,8 @@ def audit():
             minimum = {key for key in required if not key.startswith("LAUNCH-")}
             compare(errors, name + " 原表", minimum, original.keys() & minimum)
             required.update(original)
-        if name == "v0.1-base":
-            ledger = read(DOCS / "v0.1/implementation-matrix.md")
+        if name == "inherited-base":
+            ledger = read(HERE / "sources/groups.md")
             groups = [key for _, row in table(ledger) for key in row[0].split("、")
                       if re.fullmatch(r"[A-Z]\d{2}", key)]
             compare(errors, "V0.1 早期实施台账", required, set(groups))
@@ -177,10 +182,20 @@ def audit():
         refs = {link.split("#")[0][len(prefix):] for _, link in LINK.findall(read(HERE / (sheet + ".md")))
                 if link.startswith(prefix) and link.split("#")[0].endswith(".md")}
         compare(errors, version + " 分页设计", pages, refs)
-    for release in ("v0.2.1", "v0.2.2", "v0.2.3"):
+    check_links("README", overview, errors, ROOT)
+    check_links("README", read(DOCS / "ui/README.md"), errors, DOCS / "ui")
+    for release in ("v0.2", "v0.2.1", "v0.2.2", "v0.2.3"):
         for folder in (DOCS / release, DOCS / "ui" / release):
             for path in folder.rglob("*.md"):
                 check_links(path.stem, read(path), errors, path.parent)
+    for path in (HERE / "sources").glob("*.md"):
+        content = read(path)
+        check_links(path.stem, content, errors, path.parent)
+        origins = [url for _, url in LINK.findall(content) if url.startswith(("https://", "http://"))]
+        if not origins or not all(re.fullmatch(
+                r"https://github\.com/Dingwenlong/Agent-Harness/blob/[a-f0-9]{40}/docs/.+", url)
+                for url in origins):
+            errors.append(f"sources/{path.name} 原表来源须指向固定提交")
     index = read(HERE / "README.md")
     check_decisions(keys, errors)
     for name in ("README", "evolution", "verification", "integration", "design-freeze"):
@@ -203,6 +218,8 @@ def audit():
 def cell(value):
     def repository_path(match):
         label, target = match.groups()
+        if target.startswith(("https://", "http://")):
+            return f"{label} 〈{target}〉"
         path, marker, section = target.partition("#")
         relative = (HERE / path).resolve().relative_to(ROOT).as_posix()
         return f"{label} 〈{relative}{marker}{section}〉"

@@ -26,7 +26,7 @@ document.body.innerHTML = `
   <header class="bar">
     <button data-action="fold" aria-label="切换侧栏">${svg("sidebar")}</button>
     <a class="brand" href="#tasks"><img src="../centaurus.svg" alt=""><span>Centaurus</span><span class="shell-beta">设计稿 <span class="shell-version">v0.2.2</span></span></a>
-    <a class="btn find" href="../v0.1/pages/search.html">${svg("search")}<span>搜索工作区</span><kbd>Ctrl K</kbd></a>
+    <a class="btn find" href="../v0.2/pages/search.html">${svg("search")}<span>搜索工作区</span><kbd>Ctrl K</kbd></a>
     <span class="demo">合成样例 · 刷新重置</span>
     <button id="replay" aria-label="重播启航" title="重播启航">${svg("orbit")}<span>重播启航</span></button>
     <a class="btn" href="#bots">我的 Bot</a><a class="btn" id="spec" href="pages/tasks.md">说明</a>
@@ -72,7 +72,7 @@ const version = () => arch()?state.version:1
 const paused = (key=id) => key==="architect" && (state.memberPaused || state.bindingPaused)
 const workStatus = (key=id) => !allowed()?"未授权":!paused(key)?"已启用":state.memberPaused?"成员已暂停":"项目已暂停"
 function rail(){
-  const legacy = (key,name,icon) => `<a class="navitem" href="../v0.1/pages/${key}.html">${svg(icon)}${name}</a>`
+  const legacy = (key,name,icon) => `<a class="navitem" href="../v0.2/pages/${key}.html">${svg(icon)}${name}</a>`
   $(".rail").innerHTML = `<a class="navitem" href="#mention"${current(page==="mention")}>${svg("home")}新对话</a>
     <a class="navitem" href="#tasks"${current(page==="tasks"||page==="handoff")}>${svg("tasks")}驾驶舱</a>
     ${legacy("library","资料库","library")}${legacy("extensions","扩展中心","plugins")}
@@ -83,8 +83,8 @@ function rail(){
     <a class="navitem" href="#mention">${svg("folder")}${state.project}</a>
     <div class="group">最近对话</div>
     ${allowed()?`<a class="navitem" href="#chat">${svg("chat")}架构一致性检查</a>`:'<small class="empty-recent">暂无可见对话</small>'}
-    <div class="push"><a class="navitem grow" href="../v0.1/pages/personal-space.html"><span class="avatar">${svg("user")}</span><span>个人空间<small>仅在本机</small></span></a>
-      <a class="btn" href="../v0.1/pages/settings.html">设置</a></div>`
+    <div class="push"><a class="navitem grow" href="../v0.2/pages/personal-space.html"><span class="avatar">${svg("user")}</span><span>个人空间<small>仅在本机</small></span></a>
+      <a class="btn" href="../v0.2/pages/settings.html">设置</a></div>`
 }
 function roster(){
   return `<section class="narrow stack"><div class="split"><h1>我的 Bot</h1>
