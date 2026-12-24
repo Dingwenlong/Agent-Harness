@@ -8,6 +8,8 @@
 
 **会话历史增补。** B1 保留[普通对话的历史入口](../v0.2.1/runtime-contract.md#对话历史)。B3 增加[长会话检索与更正](designer-learning.md#长会话与历史更正)，B6 验证 Bot 交接、独立复核与例行隔离。范围见 [CTX-07–08](acceptance.md#会话历史)。
 
+**会话状态栏。** B1 延续 [V0.2.0 的交互占位](../ui/v0.2/pages/conversation.md#会话状态栏)。组装上下文后锁定项目，底板左侧保留项目名和会话偏好，右侧分别展开会话累计 Token 与当前模型的上下文占用。真实统计随 B5 用量体检评审，须分别核验请求回执和上下文组装结果。[页面设计与数字格式](../ui/v0.2.2/pages/chat.md#会话状态栏) · [离线占位](../ui/v0.2.2/index.html#mention)
+
 **从一句想法到一次评审。** 打开 [AI Chief 离线对话](../ui/v0.2.2/index.html#chat/chief)，改写愿景草案，选择只读评审的重点，再预览技术架构师能看到的内容。确认后在驾驶舱验收这次建议。B2 确立通用指令，B3 区分专属和共享方法，B5 起草愿景，B6 在同一任务中交接。见[共创与交接契约](designer-learning.md#共创与交接)、[产品共创技能原文](skills/product-co-creation/SKILL.md)与 [BOT-49–51](acceptance.md#共创与交接)。样例尚未接入桌面派发。
 
 [架构与决策](architecture-v0.2.2.md) · [例行任务](routine-contract.md) · [创建与学习](designer-learning.md) · [逐项验收](acceptance.md) · [分页设计](../ui/v0.2.2/README.md) · [打开离线原型](../ui/v0.2.2/index.html)

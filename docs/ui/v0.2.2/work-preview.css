@@ -1,14 +1,12 @@
 /* The preview belongs to one reply. Its dimensions never reach the app shell. */
 .preview-project label{display:flex;gap:8px;align-items:center;font-size:13px}
 .preview-project select{padding-block:5px}
-.project-preview{width:100%;max-width:1060px;margin:0 auto}
-.project-preview>.row label{display:flex;align-items:center;gap:8px;font-size:13px}
-#content:has(.design-chat){max-width:1220px}
+.thread.project-preview{width:min(100%,1120px)}
+#content.member-conversation:has(.design-chat){max-width:1220px}
 #content:has(.design-chat) .tabs{margin-bottom:12px}
-.design-chat{width:100%;max-width:1060px;margin:auto;flex:1;display:flex;flex-direction:column;gap:16px}
-.design-chat>.bubble{margin-block:4px 0;padding:10px 17px;border-radius:21px;background:var(--sheet)}
-.preview-response>p{margin:8px 0 14px;color:var(--ink);font-size:15px}
-.design-chat .composer{margin-top:auto}
+.design-chat{width:100%;min-height:0;max-width:1060px;margin:auto;flex:1;display:flex;flex-direction:column}
+.design-chat .turn #work-preview{width:100%;min-width:0;margin-top:8px}
+.design-chat .thread-dock{width:min(100%,784px);margin:0 auto}
 .design-links{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:13px}
 .design-links small{margin-right:auto}
 .design-links .btn{padding-block:4px}
@@ -178,7 +176,8 @@
 @media(max-width:600px){
   .preview-project label{font-size:12px}
   .design-links small{width:100%}
-  .design-chat>.bubble{max-width:94%}
+  .design-chat .turn #work-preview{margin-left:-30px;width:calc(100% + 30px)}
+  .member-conversation .design-chat{flex:none}
 }
 @media(forced-colors:active){
   .dv-scenes button[aria-pressed=true],.dv-faces button.highlight{outline:2px solid Highlight}

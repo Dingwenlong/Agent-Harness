@@ -4,6 +4,11 @@
 body{grid-template-rows:var(--bar-height) minmax(0,1fr);background:var(--sheet)}
 body[data-sidebar=open]{grid-template-columns:var(--rail) minmax(0,1fr)}
 body:not([data-sidebar=open]){grid-template-columns:minmax(0,1fr)}
+body:has(> .session-status:not([hidden])){grid-template-rows:var(--bar-height) minmax(0,1fr) auto}
+body[data-sidebar=open]>.rail{grid-column:1;grid-row:2/-1}
+.session-folder select{padding:0 2px;height:26px;max-width:100%;border:0;border-radius:5px;background:transparent;color:inherit;outline-offset:-2px}
+.session-folder select:hover{background:var(--hover);color:var(--ink)}
+.session-folder option{color:var(--ink);background:var(--paper)}
 body>main{margin-right:var(--bot-rail-width);border-radius:8px;outline:none;
   background:color-mix(in srgb,var(--surface) 94%,transparent);
   box-shadow:inset 0 0 0 1px #ffffff70,0 0 0 1px #2a303f17,0 3px 10px #1c25390f}

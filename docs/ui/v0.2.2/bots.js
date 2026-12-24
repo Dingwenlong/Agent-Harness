@@ -2,6 +2,7 @@
 "use strict"
 const $ = selector => document.querySelector(selector)
 const icons = {
+  bookmark:"M6 3h12v18l-6-4-6 4z",
   sidebar:"M3 3h18v18H3zM9 3v18M16 9l-3 3 3 3", moon:"M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z",
   members:"M15 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M8.5 3a3.8 3.8 0 1 0 .01 0M16 3.4a3.8 3.8 0 0 1 0 7.2M18 14a4 4 0 0 1 4 4v2",
   bell:"M18 9a6 6 0 0 0-12 0c0 5-3 6-3 8h18c0-2-3-3-3-8M10 20a2.5 2.5 0 0 0 4 0",
@@ -33,6 +34,10 @@ document.body.innerHTML = `
   <div id="rail-grip" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="left-navigation"
     aria-label="调整左侧栏宽度" aria-valuemin="192" title="拖动调宽，向左拖动隐藏，双击复位"></div>
   <main tabindex="-1"><div id="content"></div></main>
+  <footer class="session-status" aria-label="会话状态（设计占位）" hidden>
+    <span class="session-folder">${svg("folder")}<span></span></span>
+    <span>${svg("design")}会话偏好</span>
+  </footer>
   <div class="bot-rail" role="group" aria-label="我的 Bot 与工作状态">
     <svg viewBox="0 0 24 24"><path d="M12 7V3H9M7 7h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3ZM2 12v3m20-3v3M9 12v2m6-2v2"/></svg>
     <svg viewBox="0 0 24 24"><path d="M3 13v-1a9 9 0 0 1 18 0v4a5 5 0 0 1-5 5h-4M5 11H3a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h2zm14 0h2a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-2zM9 11v3m6-3v3"/></svg>
@@ -57,7 +62,7 @@ const state = {
   memberPaused:false,bindingPaused:false,manual:false,memberDraft:false,scheduleDraft:false,
   occurrence:0,pending:null,lastTask:"",reviewSchedule:false
 }
-let id, page, bot, timer
+let id, page, bot, timer, newConversation
 const arch = () => id === "architect"
 const allowed = () => state.project === scope
 const token = b => `<span class="token ${b[2]}">${svg(b[1])}</span>`
@@ -73,13 +78,13 @@ const paused = (key=id) => key==="architect" && (state.memberPaused || state.bin
 const workStatus = (key=id) => !allowed()?"未授权":!paused(key)?"已启用":state.memberPaused?"成员已暂停":"项目已暂停"
 function rail(){
   const legacy = (key,name,icon) => `<a class="navitem" target="_blank" rel="noopener" href="../v0.2/pages/${key}.html">${svg(icon)}${name}</a>`
-  $(".rail").innerHTML = `<a class="navitem" href="#mention"${current(page==="mention")}>${svg("home")}新对话</a>
+  $(".rail").innerHTML = `<a class="navitem" href="#mention/new"${current(newConversation)}>${svg("home")}新对话</a>
     <a class="navitem" href="#tasks"${current(page==="tasks"||page==="handoff")}>${svg("tasks")}驾驶舱</a>
     ${legacy("library","资料库","library")}${legacy("extensions","扩展中心","plugins")}
     <div class="group">项目<a href="../v0.2/pages/projects.html" title="新建项目 · 查看原型" aria-label="新建项目" target="_blank" rel="noopener">${svg("plus")}</a></div>
     <a class="navitem" href="#mention">${svg("folder")}${state.project}</a>
     <div class="group">最近对话<a href="../v0.2/pages/conversation.html" title="对话管理 · 查看原型" aria-label="对话管理" target="_blank" rel="noopener">${svg("more")}</a></div>
-    ${allowed()?`<a class="navitem" href="#chat">${svg("chat")}架构一致性检查</a>`:'<small class="empty-recent">暂无可见对话</small>'}
+    ${allowed()?`<a class="navitem" href="#mention"${current(page==="mention"&&!newConversation&&id!=="design")}>${svg("chat")}架构一致性检查</a>`:'<small class="empty-recent">暂无可见对话</small>'}
     <div class="push"><a class="btn" href="../v0.2/pages/personal-space.html" target="_blank" rel="noopener" aria-label="个人空间" title="个人空间"><span class="avatar">${svg("user")}</span></a>
       <a class="btn" id="open-settings" href="../v0.2/pages/settings.html" target="_blank" rel="noopener" aria-label="设置" title="设置 (Ctrl+,)">${svg("settings")}</a></div>`
 }
@@ -93,7 +98,30 @@ function roster(){
     <small>离线案例仅在本页有效。切换项目不会扩大授权。</small></section>`
 }
 function project(){
-  return `<label>项目范围<select id="project"><option${allowed()?" selected":""}>Centaurus</option><option${allowed()?"":" selected"}>个人项目</option></select></label>`
+  const options=`<option${allowed()?" selected":""}>Centaurus</option><option${allowed()?"":" selected"}>个人项目</option>`
+  if(page==="mention")return `<select id="project" aria-label="选择项目">${options}</select>`
+  const label=page==="chat"?'<label title="仅切换授权示例，不迁移当前对话">授权演示':"<label>项目范围"
+  return `${label}<select id="project">${options}</select></label>`
+}
+function canChooseProject(){
+  return newConversation&&allowed()&&$(".composer textarea")?.value.trim()===""
+}
+function sessionFolder(){
+  const status=$(".session-status")
+  const hidden=!allowed() || (page!=="chat" && page!=="mention")
+  if(status.hidden!==hidden)status.hidden=hidden
+  const folder=$(".session-folder")
+  const name=folder.querySelector("span")
+  if(hidden){
+    name.textContent=""
+    folder.removeAttribute("title")
+  }else if(canChooseProject()){
+    folder.title="选择项目"
+    if(!name.querySelector("select"))name.innerHTML=project()
+  }else{
+    folder.title="如需更换项目，请新建对话。"
+    name.textContent=state.project
+  }
 }
 function blocked(){
   return `<article class="sheet stack"><h2>${svg("lock")} 个人项目未授权</h2><p>${bot[0]} 仅绑定 Centaurus。当前不能查看项目内容、提交任务或启动例行。</p>
@@ -115,22 +143,39 @@ const report = () => `<div class="report">
   <div class="row grade"><b class="p1">P1</b><div>恢复流程缺少重复提交检查<small>验收记录 §4 · 补一条断线恢复后的幂等测试。</small></div></div>
   <div class="row grade"><b class="p2">P2</b><div>任务状态名称与文档不一致<small>状态表第 6 行 · 按源码快照统一「等待核对」的名称。</small></div></div>
   <div class="foot split"><small>仅供核对 · 未修改文件</small>${btn("evidence","查看证据 "+svg("arrow"),"text")}</div></div>`
+// Only a request may default to the current user. Work always names a Bot.
+const selfActor=["我","user"]
+function turn(side,[name,glyph],content){
+  return `<article class="turn" data-side="${side}">
+    <div class="turn-author"><span class="turn-avatar actor-${glyph}">${svg(glyph)}</span>${name}</div>${content}
+  </article>`
+}
+const request=(text,author=selfActor)=>turn("request",author,`<div class="turn-text">${text}</div>`)
+const work=(author,text,detail="")=>turn("work",author,`<div class="turn-text">${text}</div>${detail}`)
 function composer(){
-  return `<div class="composer"><textarea rows="2" maxlength="240" aria-label="本次目标" placeholder="输入给 ${bot[0]} 的补充要求…"></textarea>
-    <div class="row"><a class="tag" href="${url("mention")}">@${bot[0]}</a><small class="grow">Centaurus · 只读</small>
-    ${btn("check",paused()?workStatus():"核对 "+svg("arrow"),"primary send",paused())}</div></div>`
+  const recipient=page==="mention"?
+    `<label class="thread-recipient">${svg(bot[1])}<select id="who" aria-label="选择接收方">
+      ${Object.entries(bots).map(([key,b])=>`<option value="${key}"${key===id?" selected":""}>@${b[0]}</option>`).join("")}
+    </select></label>`:
+    `<a class="thread-recipient" href="${url("mention")}">${svg(bot[1])}@${bot[0]}</a>`
+  return `<div class="thread-dock"><div class="composer">
+    <textarea rows="2" maxlength="240" aria-label="本次目标" placeholder="${newConversation?"描述你想完成的任务…":"继续补充或追问…"}"></textarea>
+    <div class="row">${recipient}<span class="grow"></span>
+      <small class="thread-mode">${svg("lock")}只读</small>
+      ${btn("check",paused()?workStatus():"核对 "+svg("arrow"),"primary send",paused())}
+    </div>
+  </div></div>`
 }
 function previewReply(){
   return `<section class="design-chat">
-    <div class="bubble" id="preview-question"></div>
-    <div class="preview-response">
-      <div class="row">${token(bot)}<b>Bot Designer</b><small>仅预览 · 合成样例</small></div>
-      <p id="preview-answer"></p>
-      <div id="work-preview"></div>
+    <div class="thread-feed" aria-label="设计对话" tabindex="0">
+      ${turn("request",selfActor,'<div class="turn-text" id="preview-question"></div>')}
+      ${turn("work",bots.design,`<div id="preview-answer" class="turn-text"></div>
+        <div id="work-preview"></div>
+        <div class="design-links"><small>合成样例 · 仅预览，未修改工作区</small>
+          ${action("role","查看职责","text")}${designer("起草技术架构师")}</div>`)}
     </div>
     ${composer()}
-    <div class="design-links"><small>仅读取职责描述。预览不会修改工作区、发起调用或授权。</small>
-      ${action("role","查看职责","text")}${designer("起草技术架构师")}</div>
   </section>`
 }
 function chat(){
@@ -140,9 +185,12 @@ function chat(){
     architect:["这周的架构检查，有哪些问题需要我处理？","有两项建议。先补恢复流程的测试，再统一文档里的任务状态。"],
     curator:["哪些知识条目需要核对？","有两份术语表对「等待核对」的解释不同。建议先核实来源，再决定保留哪一版。"]
   }[id]
-  return `<section class="stack"><div class="bubble">${messages[0]}</div><div class="stack response">
-    <div class="row">${token(bot)}<b>${bot[0]}</b><small>对话示例</small></div>
-    <p>${messages[1]}</p>${arch()?report():""}</div>${composer()}</section>`
+  return `<section class="member-chat">
+    <div class="thread-feed" aria-label="对话消息" tabindex="0">
+      ${request(messages[0])}${work(bot,messages[1],arch()?report():"")}
+    </div>
+    ${composer()}
+  </section>`
 }
 function role(){
   return `<section class="stack"><h2>岗位说明</h2>${fields([
@@ -207,10 +255,29 @@ function history(){
       ${action("chat","开始对话")}</div>`}</section>`
 }
 function mention(){
-  const preview=allowed()&&id==="design"
-  return `<section class="${preview?"project-preview":"narrow"} stack"><div class="row">${project()}
-    <label>@Bot<select id="who">${Object.entries(bots).map(([key,b])=>`<option value="${key}"${key===id?" selected":""}>@${b[0]}</option>`).join("")}</select></label></div>
-    ${!allowed()?blocked():preview?previewReply():`<p>${bot[3]}。提及同事只选择接收方，核对后才能交办。</p>${composer()}`}</section>`
+  if(!allowed())return `<section class="narrow">${blocked()}</section>`
+  if(newConversation)return `<section class="thread-blank"><h1>今天想完成什么？</h1>${composer()}</section>`
+  const design=id==="design"
+  const file=`<button class="turn-file" data-action="evidence">
+    <span class="turn-glyph">${svg("file")}</span>
+    <span><b>架构一致性报告</b><small>3 份快照 · 2 项建议</small></span>
+    <span class="turn-action">查看证据</span><span>${svg("arrow")}</span>
+  </button>`
+  return `<section class="thread${design?" project-preview":""}">
+    <div class="thread-head">
+      <span class="thread-project">${svg("folder")}<span>${scope}</span></span>
+      <b>${design?"架构报告布局":"架构一致性检查"}</b>
+      <span class="thread-count">${design?1:2} 轮对话</span>
+      <a class="btn" href="../v0.2/conversation-selection.html" target="_blank" rel="noopener">${svg("bookmark")}标记</a>
+    </div>
+    ${design?previewReply():`<div class="thread-feed" role="log" aria-label="对话消息" tabindex="0">
+      ${request('<a href="#chat/chief">@AI Chief</a> 发布前帮我检查一下，任务中途断线，恢复后会重复提交吗？')}
+      ${work(bots.chief,"关键是断线前的提交有没有收到回执。我请技术架构师对照源码和验收记录看一下。")}
+      ${request('<a href="#chat">@技术架构师</a> 请复核断线恢复流程，列出需要补测的场景。',bots.chief)}
+      ${work(bots.architect,"现有记录还不能排除重复提交。建议先补一个用例，再统一任务状态的名称。"+
+        "<ol><li>提交成功后、收到回执前断线，重连后确认只执行一次。</li><li>将文档里的「等待确认」统一为「等待核对」。</li></ol>",file)}
+    </div>${composer()}`}
+  </section>`
 }
 function handoff(){
   if(!allowed()) return blocked()
@@ -351,8 +418,10 @@ function paintBots(){
   updateBots(scope,rows)
 }
 function render(){
-  const [hash,key] = location.hash.slice(1).split("/")
+  const [hash,route,recipient] = location.hash.slice(1).split("/")
   page = Object.hasOwn(views,hash)?hash:"tasks"
+  newConversation=page==="mention"&&route==="new"
+  const key=newConversation?recipient:route
   id = (page in tabs||page==="mention")&&Object.hasOwn(bots,key)?key:"architect"
   if(page==="designer" && state.manual!==(key==="manual")){
     state.manual=key==="manual"
@@ -361,7 +430,7 @@ function render(){
   bot = bots[id]
   const preview=page==="chat"&&id==="design"&&allowed()
   rail()
-  const title=page==="designer"&&state.manual?"手工修订":page in tabs?"Bot 详情":titles[page]
+  const title=newConversation?"新对话":page==="designer"&&state.manual?"手工修订":page in tabs?"Bot 详情":titles[page]
   document.title = (page in tabs ? bot[0]+" · "+titles[page] : title)+" · Centaurus V0.2.2 离线设计"
   $(".shell-page-title").textContent=title
   document.querySelectorAll(".bot-directory").forEach(link=>{
@@ -369,11 +438,14 @@ function render(){
     else link.removeAttribute("aria-current")
   })
   $("#spec").href = "pages/"+page+".md"
+  $("#content").classList.toggle("project-conversation",page==="mention"&&allowed())
+  $("#content").classList.toggle("member-conversation",page==="chat"&&allowed())
   $("#content").innerHTML = page in tabs?`<div class="row hero">${token(bot)}<div class="grow">
     <div class="row"><h1>${bot[0]}</h1><span class="${paused()||!allowed()?"wait":"live"}">${workStatus()}${allowed()?" · v"+version():""}</span></div><small>${bot[3]}</small></div>
     ${preview?`<div class="preview-project">${project()}</div>`:""}${action("mention","@ 项目对话")}</div>
     <nav class="tabs" aria-label="Bot 详情">${Object.entries(tabs).map(([key,name])=>`<a href="${url(key)}"${current(page===key)}>${name}</a>`).join("")}</nav>
     ${preview?chat():`<div class="layout">${allowed()?views[page]():blocked()}${context()}</div>`}`:views[page]()
+  sessionFolder()
   if($("#work-preview"))workPreview.mount($("#work-preview"),$(".design-chat .composer textarea"),page==="mention"?"report":"rail")
   coCreation.mount()
   $("main").scrollTop = 0
@@ -501,8 +573,12 @@ document.addEventListener("click",event=>{
   const key=el.dataset.action
   if(key && (allowed()||["theme","return"].includes(key)))actions[key]?.(el)
 })
+document.addEventListener("input",event=>{
+  if(page==="mention"&&event.target.matches(".composer textarea")&&canChooseProject()!==!!$(".session-folder select"))sessionFolder()
+})
 document.addEventListener("change",event=>{
   if(event.target.id==="project"){
+    if(page==="mention"&&!canChooseProject()){sessionFolder();return}
     dialog.close()
     dialog.replaceChildren()
     state.project=event.target.value
@@ -514,7 +590,7 @@ document.addEventListener("change",event=>{
     coCreation.resetDraft()
     render()
   }
-  if(event.target.id==="who")location.hash=url("mention",event.target.value)
+  if(event.target.id==="who")location.hash=newConversation?"#mention/new/"+event.target.value:url("mention",event.target.value)
 })
 window.addEventListener("hashchange",()=>{
   dialog.close()

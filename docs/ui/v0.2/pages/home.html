@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
   <title>新对话 · Centaurus 离线设计</title>
   <link rel="stylesheet" href="../desktop.css">
+  <link rel="stylesheet" href="../thread.css">
   <script src="../preview.js" defer></script>
 </head>
 <body data-page="home" data-active="home">
@@ -22,6 +23,7 @@
     </div>
     <div class="row composer-foot">
       <select aria-label="切换当前项目"><option>个人项目</option><option>产品文档</option></select>
+      <span id="bound-project" title="如需更换项目，请新建对话。" hidden><span data-icon="folder"></span> <span></span></span>
       <select aria-label="选择画布"><option>不关联画布</option><option>体验会筹备</option></select>
       <span class="grow"></span><button data-open="quick"><span data-icon="star"></span>会话偏好</button>
     </div>

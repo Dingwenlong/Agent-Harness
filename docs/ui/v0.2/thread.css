@@ -1,0 +1,98 @@
+/* Both conversation prototypes use the same message and composer geometry. */
+.thread{
+  display:flex;flex-direction:column;min-height:0;height:100%;width:min(100%,840px);
+  margin-inline:auto;padding:0 28px 16px;color:var(--ink);--turn-indent:35px
+}
+.thread-head{
+  display:flex;align-items:center;gap:10px;min-height:64px;flex:none;
+  border-bottom:1px solid var(--line);font-size:13px;padding:10px 4px
+}
+.thread-head b,.thread-project span:last-child{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.thread-head b{font-weight:500;min-width:0;flex:1}
+.thread-project,.thread-count{
+  display:inline-flex;align-items:center;gap:5px;border-radius:99px;font-size:12px;
+  color:var(--muted);background:var(--sheet);white-space:nowrap;padding:2px 8px
+}
+.thread-project{max-width:36%;border:1px solid var(--line)}
+.thread-head svg{width:14px;height:14px;stroke-width:1.6}
+.thread-head .btn,.thread-head button{font-size:13px;gap:5px;min-height:30px;padding:4px 7px}
+.thread-feed{
+  flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:18px 6px 22px;
+  display:flex;flex-direction:column;gap:20px;scrollbar-width:thin;scrollbar-color:var(--edge) transparent
+}
+.thread-feed:focus-visible{outline:1px solid var(--primary);outline-offset:-1px}
+.turn{
+  position:relative;display:flex;flex:none;flex-direction:column;align-items:flex-start;
+  gap:6px;min-width:0;padding-left:var(--turn-indent,35px);font-size:15px
+}
+.turn[data-side=request]{align-items:flex-end;padding:0 var(--turn-indent,35px) 0 0}
+.turn-author{
+  display:flex;align-items:center;gap:10px;min-height:22px;
+  font-size:13px;line-height:1.5;font-weight:600;color:var(--ink)
+}
+.turn-author .turn-avatar{
+  position:absolute;top:0;left:0;display:grid;place-items:center;border-radius:50%;width:26px;height:26px
+}
+.turn-author span.turn-avatar{color:var(--primary);background:var(--tint)}
+.turn-author img.turn-avatar{padding:1px}
+.turn-author .turn-avatar svg{width:16px;height:16px;stroke-width:1.65}
+.turn[data-side=request] .turn-avatar{left:auto;right:0}
+.turn-text{
+  max-width:92%;padding:10px 15px;border-radius:4px 15px 15px 15px;
+  font-size:inherit;line-height:1.75;overflow-wrap:anywhere;color:var(--secondary);
+  border:1px solid var(--line);background:color-mix(in srgb,var(--sheet) 77%,var(--paper))
+}
+.turn[data-side=request] .turn-text{
+  max-width:84%;border-radius:15px 4px 15px 15px;white-space:pre-wrap;
+  color:var(--ink);background:color-mix(in srgb,var(--tint) 50%,var(--paper));
+  border-color:color-mix(in srgb,var(--primary) 9%,var(--line))
+}
+.turn-text ol{margin-top:6px;padding-left:1.45em}
+.turn-text li+li{margin-top:2px}
+.turn-text b{font-weight:500;color:var(--primary)}
+.turn-file{
+  display:flex;align-items:center;gap:11px;width:min(100%,390px);margin-top:4px;padding:11px 14px;
+  color:var(--ink);background:var(--paper);border:1px solid var(--edge);border-radius:12px;
+  text-align:left;font-size:14px;white-space:normal
+}
+.turn-file:hover{border-color:color-mix(in srgb,var(--primary) 45%,var(--edge));background:var(--paper);text-decoration:none}
+.turn-file>span:nth-child(2){min-width:0;flex:1;overflow-wrap:anywhere}
+.turn-file small{display:block;font-size:12px;margin-top:2px}
+.turn-file>span:last-child svg{width:14px;transform:rotate(-90deg);color:var(--muted)}
+.turn-glyph{display:grid;place-items:center;width:33px;height:36px;flex:none;border-radius:8px;background:var(--tint);color:var(--primary)}
+.turn-action{font-size:12px;white-space:nowrap;color:var(--primary)}
+.thread-dock{border-top:1px solid var(--line);padding-top:10px;flex:none}
+.thread-dock .composer,.thread-blank .composer,.home .composer{
+  padding:14px 16px 12px;border-radius:21px;border:1px solid var(--edge);background:var(--paper);
+  box-shadow:0 2px 7px #121f4106,0 12px 32px -12px #15214b12
+}
+.thread-dock .composer:focus-within,.thread-blank .composer:focus-within,.home .composer:focus-within{border-color:color-mix(in srgb,var(--primary) 42%,var(--edge))}
+.thread-dock .composer textarea,.thread-blank .composer textarea,.home .composer textarea{
+  background:transparent;font-size:16px;padding:5px;line-height:1.6;resize:none
+}
+.thread-dock .composer textarea{height:48px}
+.thread-dock .composer textarea::placeholder,.thread-blank textarea::placeholder{color:var(--muted);opacity:.85}
+.thread-dock .composer .row,.thread-blank .composer .row{min-height:36px;gap:6px;margin-top:3px;font-size:13px;flex-wrap:nowrap}
+.thread-dock .composer button,.thread-blank .composer button,.home .composer button{font-size:13px;min-height:34px}
+.thread-dock .composer [data-open=attach],.home .composer [data-open=attach]{padding:6px 8px;border-radius:18px}
+.composer .send:disabled{background:var(--line);color:var(--muted);opacity:1}
+.thread-dock .composer #choice svg{width:13px;height:13px}
+.thread-blank{max-width:760px;margin:auto;padding:30px 24px;width:100%}
+.thread-blank h1{text-align:center;font-size:27px;margin:0 0 24px}
+@media(max-width:880px){
+  .thread{padding-inline:16px}
+  .thread-head{min-height:54px}
+  .turn{font-size:14px}
+}
+@media(max-width:540px){
+  .thread{padding:0 10px 10px;--turn-indent:30px}
+  .thread-head{gap:5px;padding-inline:0}
+  .thread-head .thread-count{display:none}
+  .thread-feed{padding-inline:1px;gap:17px}
+  .turn .turn-text,.turn[data-side=request] .turn-text{max-width:98%;padding:9px 12px}
+  .turn-author .turn-avatar{width:23px;height:23px}
+  .turn-file{gap:7px;padding:9px;font-size:13px}
+  .thread-dock .composer,.thread-blank .composer{padding:10px}
+  .thread-blank{padding-inline:12px}
+  .thread-blank h1{font-size:22px}
+}

@@ -70,7 +70,42 @@ aside label{font-size:13px;color:var(--muted)}
 aside select{width:100%;font-size:14px;margin-top:5px;color:var(--ink)}
 .layout>section,.narrow{width:100%;max-width:800px;margin:0 auto}
 .narrow{margin:clamp(18px,5vh,55px) auto}
-.bubble{margin:3px 0 6px auto;background:color-mix(in srgb,var(--tint) 70%,var(--paper))}
+.turn .turn-avatar.actor-chief{color:var(--amber);background:var(--warm)}
+.turn .turn-avatar.actor-design{color:var(--violet);background:var(--lilac)}
+.turn .turn-avatar.actor-curator{color:var(--positive);background:var(--good)}
+.turn-text a{color:var(--primary);font-weight:500}
+.turn .report{width:100%;font-size:14px;margin-top:4px}
+.turn .report small{font-size:13px}
+.turn button.turn-file>span:last-child svg{transform:none}
+#content.project-conversation{padding:0;min-height:0;height:100%;max-width:none}
+#content.project-conversation .thread-blank .thread-dock{border:0;padding:0}
+.project-conversation .thread-blank .composer textarea{height:84px}
+.thread-recipient,.thread-mode{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.thread-recipient{min-width:0;color:var(--secondary);padding:2px 6px;border-radius:7px}
+.thread-recipient:is(:hover,:focus-within){background:var(--hover);text-decoration:none}
+.thread-recipient select{border:0;border-radius:5px;background:transparent;font-size:13px;padding:4px 0;min-width:0;color:inherit}
+.thread-recipient option{background:var(--paper);color:var(--ink)}
+.thread-recipient svg,.thread-mode svg{width:15px;height:15px}
+.thread-mode{font-size:12px;margin-right:5px;gap:4px}
+.thread-mode svg{width:13px}
+.member-chat{display:flex;flex-direction:column;min-width:0;min-height:0}
+.member-chat .thread-feed{padding-top:4px}
+.member-chat .thread-dock{margin-top:auto}
+.member-chat .turn .turn-text{max-width:100%}
+@media(min-width:961px) and (min-height:620px){
+  #content.member-conversation{height:100%;min-height:0;padding-block:18px 16px}
+  .member-conversation .layout{grid-template-rows:minmax(0,1fr);min-height:0}
+  .member-conversation .layout>aside{overflow:auto;scrollbar-width:thin}
+  .member-conversation .tabs,.member-conversation .hero{flex:none;margin-bottom:14px}
+}
+@media(max-width:960px),(max-height:619px){
+  .member-chat>.thread-feed,.member-conversation .design-chat>.thread-feed{overflow:visible;flex:none}
+}
+@media(max-width:560px){
+  .thread-mode{display:none}
+  .member-chat .thread-feed{padding-inline:0}
+  .member-chat .turn .co-brief,.member-chat .turn .report{margin-left:-30px;width:calc(100% + 30px);margin-top:8px}
+}
 .report{padding:0;border:1px solid var(--line);background:var(--paper);border-radius:13px;overflow:hidden}
 .report>*{padding:12px 17px}
 .report>*+*{border-top:1px solid var(--line)}
@@ -81,12 +116,9 @@ aside select{width:100%;font-size:14px;margin-top:5px;color:var(--ink)}
 .grade .p1{color:var(--amber);background:var(--warm)}
 .grade .p2{color:var(--primary);background:var(--tint)}
 .grade small{display:block;margin-top:3px}
-.response{gap:13px}
-.response>p{font-size:15px}
-.co-chat{gap:12px}
-.co-method-link{margin-left:auto;font-size:13px}
-.co-brief,.co-result{border:1px solid var(--line);border-radius:14px;padding:clamp(13px,1.6vw,21px);box-shadow:var(--shadow)}
-.co-brief{gap:12px;background:linear-gradient(150deg,color-mix(in srgb,var(--tint) 45%,var(--paper)),var(--paper) 46%)}
+.co-method-link,.co-follow{font-size:13px;margin:3px 0}
+.co-chat details .turn{margin-top:12px}
+.co-brief{width:100%;min-width:0;border:1px solid var(--line);border-radius:14px;padding:clamp(13px,1.6vw,21px);gap:12px;background:var(--paper)}
 .co-brief label b{color:var(--ink);font-size:16px}
 .co-brief textarea{min-height:6.5em;max-height:40vh}
 .co-questions{display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:4px 12px}
@@ -101,11 +133,8 @@ aside select{width:100%;font-size:14px;margin-top:5px;color:var(--ink)}
 #co-copy{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
 .co-method ol{padding-bottom:10px}
 .co-method>a,.co-method p,.co-method label{font-size:13px}
-.composer{margin-top:auto;padding:14px;border-radius:16px}
-.composer textarea{font-size:14px}
 .composer .send{width:auto;border-radius:9px;padding:7px 13px}
-.composer .row{gap:9px}
-.stack>.composer{margin-top:auto}
+.composer .send svg{width:15px;height:15px}
 .list .row{display:flex}
 .list .token{width:36px;height:36px;border-radius:10px}
 .list>a{border-bottom:1px solid var(--line);border-radius:0;padding:17px 8px}
@@ -139,8 +168,7 @@ input[type=checkbox]{flex:none;margin-top:5px}
   #content{padding-block:17px}
   .hero,.tabs{margin-bottom:10px}
   .report>*{padding-block:8px}
-  .response,aside .stack{gap:9px}
-  .bubble{padding-block:10px}
+  aside .stack{gap:9px}
   aside .rule{padding-top:12px;margin-top:4px}
   .composer textarea{height:44px}
   .composer{padding:10px 13px}

@@ -62,14 +62,12 @@ const coCreation = (() => {
     const result = taskCenter.review()
     const reason = blockedBy()
     const problem = paused("architect")?"#role":absent.has("architect")?"#tools":"#tools/chief"
-    return `<section class="stack co-chat">
-      <div class="bubble">我只想选个文件看摘要，还得先弄懂项目和画布。摘要里的数字又不知道去哪核对。</div>
-      <div class="row">${token(bot)}<b>AI Chief</b><small>合成样例</small><a class="co-method-link" href="#tools/chief">${method}</a></div>
-      ${result?`<div class="co-result stack">
-        <p>已将你确认的愿景交给技术架构师。下面是「${result.packet.label}」的示例建议。</p>
-        <div class="row">${token(bots.architect)}<b>技术架构师</b><small>只读评审 · ${result.status}</small></div>
-        <p>${result.body}</p><a href="#tasks/C-01">查看风险、验收样例和交接原文 ${svg("arrow")}</a>
-      </div>`:`<p>我先把你的想法写下来。可以试试省去建画布这一步，看看能不能更快核对数字。</p>
+    const methodLink=`<a class="co-method-link" href="#tools/chief">${method}</a>`
+    const exchange=result?
+      work(bots.chief,"已按你确认的愿景发起只读评审。",methodLink)+
+      request(`<a href="#chat">@技术架构师</a> 请复核「${result.packet.label}」，给出风险和验收样例。`,bots.chief)+
+      work(bots.architect,result.body,`<a class="co-follow" href="#tasks/C-01">查看风险、验收样例和交接原文 ${svg("arrow")}</a><small>只读评审 · ${result.status}</small>`):
+      work(bots.chief,"我先把你的想法写下来。可以试试省去建画布这一步，看看能不能更快核对数字。",methodLink+`
       <article class="co-brief stack">
         <div class="split"><label for="co-vision"><b>愿景草案</b></label><small id="co-count"></small></div>
         <textarea id="co-vision" rows="3" maxlength="480" aria-describedby="co-count"></textarea>
@@ -81,10 +79,16 @@ const coCreation = (() => {
         </div>
         ${reason?`<p class="wait" role="status">${reason}。<a href="${problem}">查看原因</a></p>`:""}
         <div class="split"><small>草案只留在本页，刷新清除</small>${btn("coPreview","预览交接 "+svg("arrow"),"primary",!!reason)}</div>
-      </article>`}
-      <details><summary>其他示例 · 这周应该先做什么？</summary>
-        <p>建议先核对架构报告中的恢复流程，再安排文档对齐。需要你确认后才会分派。</p>
-      </details>
+      </article>`)
+    return `<section class="member-chat co-chat">
+      <div class="thread-feed" aria-label="共创对话" tabindex="0">
+        ${request("我只想选个文件看摘要，还得先弄懂项目和画布。摘要里的数字又不知道去哪核对。")}
+        ${exchange}
+        <details><summary>其他示例 · 这周应该先做什么？</summary>
+          ${request("这周应该先做什么？")}
+          ${work(bots.chief,"建议先核对架构报告中的恢复流程，再安排文档对齐。需要你确认后才会分派。")}
+        </details>
+      </div>
       ${composer()}
     </section>`
   }

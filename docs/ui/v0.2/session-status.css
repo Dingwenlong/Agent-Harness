@@ -1,0 +1,43 @@
+.session-status{
+  grid-column:-2/-1;grid-row:3;container:session-status / inline-size;min-width:0;min-height:32px;
+  margin-right:var(--bot-rail-width,0px);padding:2px 10px 2px 14px;
+  display:flex;align-items:center;gap:10px;position:relative;z-index:2;
+  color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums
+}
+.session-status>span,.session-status button{display:flex;align-items:center;gap:5px;white-space:nowrap;color:var(--secondary)}
+.session-status svg{width:14px;height:14px;stroke-width:1.6}
+.session-status button{height:26px;padding:0 7px;border-radius:6px}
+.session-folder{min-width:0}
+.session-folder span:last-child{overflow:hidden;text-overflow:ellipsis}
+.session-usage{display:flex;align-items:center;gap:4px;flex:none;margin-left:auto}
+.usage-slot{position:relative}
+.usage-slot>button{color:var(--muted)}
+.usage-slot>button:is(:hover,[aria-expanded=true]){background:var(--hover);color:var(--ink)}
+.usage-ring{width:13px;height:13px;border-radius:50%;border:2px solid color-mix(in srgb,currentColor 38%,transparent)}
+.usage-pop{
+  position:absolute;right:0;bottom:100%;width:290px;max-height:calc(100dvh - 100px);overflow-y:auto;
+  background:var(--paper);color:var(--muted);border:1px solid var(--line);border-radius:12px;
+  padding:12px 16px;box-shadow:var(--shadow);line-height:1.6
+}
+.usage-head,.usage-pop dl>div,.usage-pop dt{display:flex;align-items:center;gap:6px}
+.usage-head{color:var(--ink);font-weight:500}
+.usage-head strong,.usage-pop dd{margin:0 0 0 auto;color:var(--secondary)}
+.usage-pop dl{margin:8px 0 0;display:grid;grid-template-columns:1fr;gap:5px}
+.usage-pop[data-kind=tokens] dl{padding-top:9px;border-top:1px solid var(--line)}
+.usage-pop[data-kind=context]{width:256px}
+.usage-track{height:4px;margin:10px 0 14px;border-radius:2px;background:var(--line)}
+.usage-pop[data-kind=context] dt::before{content:"";width:8px;height:8px;border-radius:2px;background:#a7afbc}
+.usage-pop[data-kind=context] dl>div:nth-child(2) dt::before{background:#aa87ed}
+.usage-pop[data-kind=context] dl>div:nth-child(3) dt::before{background:var(--primary)}
+@container session-status (max-width:560px){
+  .usage-cache{display:none}
+}
+@container session-status (max-width:400px){
+  .usage-slot{position:static}
+  .usage-pop{max-width:calc(100% - 16px);right:8px}
+  .session-usage{gap:0}
+  .usage-slot>button{padding:0 4px}
+}
+@container session-status (max-width:330px){
+  .usage-slot>button>svg,.usage-ring{display:none}
+}

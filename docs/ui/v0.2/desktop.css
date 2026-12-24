@@ -1,4 +1,5 @@
-/* V0.1 Beta 离线设计共用。应用的视觉变量以 apps/desktop/web/styles/style.css、apps/desktop/web/features/settings/appearance.css 为准。 */
+@import "./workspace-frame.css";
+/* 离线设计共用。应用的视觉变量以 apps/desktop/web/styles/style.css、apps/desktop/web/features/settings/appearance.css 为准。 */
 :root {
   color-scheme:light;
   --paper:#fff; --sheet:#f7f8fa; --ink:#191d27; --secondary:#434956; --muted:#5e687a;

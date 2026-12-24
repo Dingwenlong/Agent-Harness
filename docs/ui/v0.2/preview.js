@@ -4,6 +4,10 @@ const {page, active} = document.body.dataset
 const one = s => document.querySelector(s)
 const all = s => [...document.querySelectorAll(s)]
 const paths = {
+  pulse:"M2 12h5l3-10 4 20 3-10h5",more:"M5 12h.1M12 12h.1M19 12h.1",
+  robot:"M12 7V3H9M7 7h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3ZM2 12v3m20-3v3M9 12v2m6-2v2",
+  headset:"M3 13v-1a9 9 0 0 1 18 0v4a5 5 0 0 1-5 5h-4M5 11H3a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h2zM19 11h2v6h-2zM9 11v2m6-2v2",
+  cat:"M3 4l5 3a16 16 0 0 1 8 0l5-3v10a9 7 0 0 1-18 0ZM8 12v1m8-1v1m-5 3h2",
   home:"M14 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8 M9 12l10-10 3 3-10 10-4 1z",
   tasks:"M3 6l2 2 4-5 M3 13l2 2 4-5 M3 20l2 2 4-5 M12 6h9m-9 7h9m-9 7h9",
   library:"M2 18V6q0-2 2-2h5l3 3h7q2 0 2 2M3 20l3-9h16l-3 9Z",
@@ -13,7 +17,7 @@ const paths = {
   settings:"M9 3l1-2h4l1 2 3 2 2-.3 2 4-2 2v3l2 2-2 4-3-1-2 1-1 3h-4l-1-3-2-1-3 1-2-4 2-2v-3l-2-2 2-4 2 .3zM8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0",
   search:"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l7 7",
   bell:"M3 18q2-3 2-7 0-8 7-8t7 8q0 4 2 7zM10 21h4",
-  sidebar:"M2 4h20v16H2zM8 4v16",
+  sidebar:"M3 3h18v18H3zM9 3v18M16 9l-3 3 3 3",
   moon:"M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z",
   chat:"M3 4h18v13H9l-6 4z", plus:"M12 4v16M4 12h16", down:"M6 9l6 6 6-6",
   folder:"M3 5h6l3 3h9v12H3z", archive:"M3 3h18v5H3zM5 8v13h14V8M10 12h4",
@@ -28,28 +32,68 @@ const paths = {
 const svg = n => '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[n]+'"/></svg>'
 const isolated = active==="isolated"
 const link = (id,label,icon) => '<a class="navitem" href="'+id+'.html"'+((active===id||active==="plugins"&&id==="extensions")?' aria-current="page"':'')+'>'+svg(icon||id)+label+'</a>'
+const inDocs=new URLSearchParams(location.search).get("project")==="docs"
+const currentProject=inDocs?"产品文档":"个人项目"
 const nav = [
-  link("home","新对话"),link("tasks","任务记录"),link("library","资料库"),link("extensions","扩展中心","plugins")
+  link("home","新对话"),link("tasks","任务记录"),
+  '<a class="navitem" href="../agent-console.html">'+svg("pulse")+'Agent 控制台</a>',
+  link("library","资料库"),link("extensions","扩展中心","plugins")
 ].join("")
-const brand='<img src="../../centaurus.svg" alt="">'
-const topBar='<header class="bar">'+(isolated?'':'<button id="fold" aria-label="切换侧栏">'+svg("sidebar")+'</button>')+
-  '<a class="brand" href="../index.html" target="_top">'+brand+'<span>Centaurus</span><span class="shell-beta">Alpha <span class="shell-version">v0.2.0</span></span></a>'+
-  (isolated?'':'<a class="btn find" href="search.html">'+svg("search")+'<span>搜索工作区</span><kbd>Ctrl K</kbd></a>')+
-  '<span class="demo">离线回归样例</span><a class="btn" href="../index.html#'+page+'" target="_top">目录</a><a class="btn" href="'+page+'.md" target="_blank" rel="noopener">说明</a>'+
-  '<button class="theme" aria-label="切换明暗">'+svg("moon")+'</button>'+
-  (isolated?'':'<a class="btn" aria-label="收件提醒" href="notifications.html">'+svg("bell")+'</a>')+'</header>'
-const rail='<nav class="rail" aria-label="主导航">'+nav+
-  '<div class="group">项目<a href="projects.html#create" aria-label="添加项目">'+svg("plus")+'</a></div>'+
-  '<div class="row"><button class="navitem grow" aria-expanded="'+(active==="canvas")+'" data-toggle="project-tree">'+svg("folder")+'个人项目</button><a class="btn" href="project-rules.html" aria-label="项目设置 · 个人项目">'+svg("sliders")+'</a><a class="btn" href="home.html" aria-label="新对话 · 个人项目">'+svg("plus")+'</a></div>'+
-  '<div class="nested" id="project-tree"'+(active==="canvas"?'':' hidden')+'>'+link("conversation","筹备产品体验会","chat")+
-  '<button data-toggle="boards" class="navitem" aria-expanded="'+(active==="canvas")+'">'+svg("down")+'画布 <small>1</small></button>'+
-  '<div id="boards"'+(active==="canvas"?'':' hidden')+'>'+link("canvas","体验会筹备","canvas")+'</div></div>'+
-  '<a class="navitem" href="projects.html">'+svg("folder")+'产品文档</a>'+
-  '<div class="group"><a href="projects.html#recent">最近对话</a><a href="projects.html#options" aria-label="对话列表选项">…</a></div>'+
-  '<a class="navitem" href="conversation.html">'+svg("chat")+'资料清点</a>'+
-  '<div class="grow"></div><div class="push"><a class="navitem grow" href="personal-space.html"'+(active==="personal-space"?' aria-current="page"':'')+'>'+
-  '<span class="avatar">'+svg("user")+'</span><span>个人空间<small>仅在本机</small></span></a>'+link("settings","设置")+'</div></nav>'
-document.body.insertAdjacentHTML("afterbegin",topBar+(isolated?'':rail))
+const topBar=`<header class="workbar">
+  <div class="workbar-start">
+    <a href="../index.html" target="_top" aria-label="Centaurus · 设计目录" class="work-logo"><img src="../../centaurus.svg" alt=""></a>
+    ${isolated?"":`<button id="fold" aria-label="切换侧栏" aria-controls="left-navigation">${svg("sidebar")}</button>
+    <a href="search.html" class="btn" title="全局搜索 (Ctrl+K)" aria-label="全局搜索">${svg("search")}</a>`}
+    <span class="work-sr-only">Centaurus</span><span class="shell-beta">Alpha <span class="shell-version">v0.2.0</span></span>
+  </div>
+  <strong class="workbar-title"></strong>
+  <details class="work-options">
+    <summary title="原型选项" aria-label="原型选项">${svg("more")}</summary>
+    <div><small>离线设计 · 合成样例</small>
+      <button class="theme">${svg("moon")}切换明暗</button>
+      <a href="../index.html#${page}" target="_top">${svg("library")}页面目录</a>
+      <a href="${page}.md" target="_blank" rel="noopener">${svg("file")}页面说明</a>
+    </div>
+  </details>
+  ${isolated?"":`<a class="btn" aria-label="收件提醒" title="收件提醒" href="notifications.html">${svg("bell")}</a>`}
+</header>`
+function branch(name,key,query=""){
+  const open=active==="conversation"&&currentProject===name||active==="canvas"&&!query
+  const boards=active==="canvas"&&!query
+  return `<div class="row project-row">
+    <button class="navitem grow" aria-expanded="${open}" data-toggle="${key}">${svg("folder")}${svg("down")}${name}</button>
+    <a class="btn" href="project-rules.html" aria-label="项目设置 · ${name}">${svg("sliders")}</a>
+    <a class="btn" href="home.html${query}" aria-label="新对话 · ${name}">${svg("plus")}</a>
+  </div>
+  <div class="nested" id="${key}"${open?"":" hidden"}>
+    ${!query||open?`<a href="conversation.html${query}" class="navitem"${open&&active==="conversation"?' aria-current="page"':""}>${svg("chat")}筹备产品体验会</a>`:'<small>暂无对话</small>'}
+    <button data-toggle="${key}-boards" class="navitem" aria-expanded="${boards}">${svg("down")}画布 <small>1</small></button>
+    <div id="${key}-boards"${boards?"":" hidden"}>${link("canvas",query?"产品文档 · 画布":"体验会筹备","canvas")}</div>
+  </div>`
+}
+const rail=`<nav class="rail" id="left-navigation" aria-label="主导航">${nav}
+  <div class="work-nav-scroll">
+    <div class="group">项目<a href="projects.html#create" aria-label="添加项目">${svg("plus")}</a></div>
+    ${branch("个人项目","project-tree")}${branch("产品文档","docs-tree","?project=docs")}
+    <div class="group"><a href="projects.html#recent">最近对话</a><a href="projects.html#options" aria-label="对话列表选项">…</a></div>
+    <a class="navitem" href="conversation.html">${svg("chat")}资料清点</a>
+  </div>
+  <div class="push">
+    <a class="btn" href="personal-space.html" aria-label="个人空间" title="个人空间"${active==="personal-space"?' aria-current="page"':""}><span class="avatar">${svg("user")}</span></a>
+    <a class="btn" href="settings.html" aria-label="设置" title="设置"${active==="settings"?' aria-current="page"':""}>${svg("settings")}</a>
+  </div>
+</nav>
+<div id="work-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-label="调整左侧栏宽度" aria-controls="left-navigation" title="拖动调宽，双击复位"></div>
+<div class="work-assistants" aria-label="助手工作状态">
+  ${["代码助手","规划助手","文档助手"].map((name,i)=>`<a href="../agent-console.html" aria-label="${name} · 空闲" title="${name} · 空闲">${svg(["robot","headset","cat"][i])}</a>`).join("")}
+</div>`
+document.body.insertAdjacentHTML("afterbegin",topBar+(isolated?"":rail))
+const pageName=page==="knowledge"?"资料库":document.title.split(" · ")[0]
+one(".workbar-title").textContent=pageName
+const heading=one("main h1")
+if(heading?.textContent.trim()===pageName&&!heading.closest(".identity")){
+  heading.classList.add("work-sr-only")
+}
 document.body.insertAdjacentHTML("beforeend",'<div id="flash" hidden role="status"></div>')
 for (const i of all("[data-icon]")) i.innerHTML=svg(i.dataset.icon)
 let timer
@@ -66,9 +110,53 @@ function theme(dark){
 }
 theme(location.hash==="#dark")
 one(".theme").onclick=()=>theme(root.dataset.theme!=="dark")
-one("#fold")?.addEventListener("click",()=>{
-  document.body.classList.toggle(innerWidth<=820?"expanded":"collapsed")
+const optionsMenu=one(".work-options")
+document.addEventListener("click",e=>{
+  if(!optionsMenu.querySelector("summary").contains(e.target))optionsMenu.open=false
 })
+if(!isolated){
+  const grip=one("#work-grip"),fold=one("#fold"),body=document.body
+  const compact=matchMedia("(max-width:820px)")
+  let width,drag
+  function layout(){
+    const max=Math.min(360,Math.max(192,innerWidth-720))
+    const size=Math.max(192,Math.min(width??(innerWidth<=1200?211:244),max))
+    const open=compact.matches?body.classList.contains("expanded"):!body.classList.contains("collapsed")
+    body.style.setProperty("--rail",size+"px")
+    grip.hidden=!open||compact.matches
+    grip.setAttribute("aria-valuemin","192")
+    grip.setAttribute("aria-valuemax",max)
+    grip.setAttribute("aria-valuenow",size)
+    fold.setAttribute("aria-expanded",open)
+    fold.title=open?"收起侧栏":"展开侧栏"
+    fold.setAttribute("aria-label",fold.title)
+  }
+  fold.onclick=()=>{body.classList.toggle(compact.matches?"expanded":"collapsed");layout()}
+  grip.onpointerdown=e=>{
+    if(!e.isPrimary||e.button!==0)return
+    grip.setPointerCapture(e.pointerId)
+    drag={x:e.clientX,width:Number(grip.getAttribute("aria-valuenow"))}
+  }
+  grip.onpointermove=e=>{
+    if(!drag||!grip.hasPointerCapture(e.pointerId))return
+    width=Math.round(drag.width+e.clientX-drag.x)
+    layout()
+  }
+  grip.onlostpointercapture=()=>{drag=null}
+  grip.ondblclick=()=>{width=undefined;layout()}
+  grip.onkeydown=e=>{
+    if(e.key==="Enter")width=undefined
+    else if(["ArrowLeft","ArrowRight"].includes(e.key))width=Number(grip.getAttribute("aria-valuenow"))+(e.key==="ArrowLeft"?-10:10)
+    else return
+    e.preventDefault()
+    layout()
+  }
+  document.addEventListener("pointerdown",e=>{
+    if(body.classList.contains("expanded")&&!e.target.closest("#left-navigation,#fold")){body.classList.remove("expanded");layout()}
+  })
+  window.addEventListener("resize",layout)
+  layout()
+}
 function choose(group,value){
   for(const el of all('[data-switch="'+group+'"]')) el.setAttribute("aria-pressed",String(el.dataset.value===value))
   for(const el of all('[data-show="'+group+'"]')) el.hidden=!el.dataset.when.split(" ").includes(value)
@@ -124,7 +212,8 @@ for (const c of all("input[data-filter],select[data-filter]"))c.oninput=refreshF
 if(one("[data-filter]"))refreshFilters()
 document.addEventListener("keydown",e=>{
   if(e.isComposing||one("dialog[open]"))return
-  if(e.key==="Escape")document.body.classList.remove("expanded")
+  if(e.key==="Escape"&&optionsMenu.open){optionsMenu.open=false;optionsMenu.querySelector("summary").focus();return}
+  if(e.key==="Escape"&&document.body.classList.contains("expanded")){one("#fold").click();return}
   if(e.key==="Escape"&&page==="settings"){location.href="home.html";return}
   if(isolated)return
   const key=e.key.toLowerCase()
@@ -203,41 +292,47 @@ if(page==="home"||page==="conversation"){
   const choice=one("#choice")
   const board=one('[aria-label="选择画布"]')
   const project=one('[aria-label="切换当前项目"]')
-  project.onchange=()=>{
-    if(board){board.selectedIndex=0;board.options[1].textContent=project.selectedIndex?"产品文档 · 画布":"体验会筹备"}
-    if(one("#project-name"))one("#project-name").textContent=project.value
-    for(const field of all("#attach input"))field.checked=false
-    one("#attach").dispatchEvent(new Event("change"))
+  if(project){
+    if(inDocs){project.selectedIndex=1;board.options[1].textContent="产品文档 · 画布"}
+    project.onchange=()=>{
+      board.options[1].textContent=project.selectedIndex?"产品文档 · 画布":"体验会筹备"
+      sync()
+    }
+    board.onchange=sync
+  }else{
+    one("#project-name").textContent=one("#session-project").textContent=currentProject
   }
-  function sync(){send.disabled=!goal.value.trim()}
+  function sync(){
+    send.disabled=!goal.value.trim()
+    if(!project)return
+    const locked=!!goal.value.trim()||board.selectedIndex>0||!!one("#attach input:checked")
+    project.hidden=project.disabled=locked
+    one("#bound-project").hidden=!locked
+    one("#bound-project span:last-child").textContent=project.value
+  }
+  sync()
   goal.oninput=sync
   const routes=all("[data-route]")
   let route=""
   function selectRoute(value){
     route=value
-    choice.textContent=(value==="ChatGPT"?"示例 A · Token Plan":value==="OpenAI"?"OpenAI · API Key":value)+" · "+one("#effort").value+"　⌄"
+    choice.textContent=(value==="ChatGPT"?"示例 A":value)+" · "+one("#effort").value+"　⌄"
     for(const option of routes)option.setAttribute("aria-pressed",String(option.dataset.route===value))
   }
-  function showCloud(){
-    const isChatGPT=route==="ChatGPT"
-    one("#local-card").hidden=true
-    one("#cloud-card").hidden=false
-    one("#model-text").textContent="打开 "+route
-    one("#model-text").href=isChatGPT?"chatgpt-text.html":"custom-models.html#"+route
-    one("#model-plan").hidden=!isChatGPT
-  }
+  one("#effort").onchange=()=>{if(route)selectRoute(route)}
   for(const option of routes)option.onclick=()=>{
     selectRoute(option.dataset.route)
     goal.focus()
   }
   if(page==="conversation"){
     const initial=routes.find(b=>b.dataset.route===location.hash.slice(1))
-    if(initial){selectRoute(initial.dataset.route);showCloud()}
+    if(initial)selectRoute(initial.dataset.route)
   }
   one("#attach").addEventListener("change",()=>{
     const count=all("#attach input:checked").length
     const trigger=one('[data-open="attach"]')
     trigger.innerHTML=svg("plus")+(count?" "+count+" 份":"")
+    sync()
   })
   goal.onkeydown=e=>{
     if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){
@@ -251,16 +346,19 @@ if(page==="home"||page==="conversation"){
       toast("请先移除附件和画布，再打开云端模型。")
       return
     }
-    if(remote&&page==="home"){location.href="conversation.html#"+route;return}
-    if(remote)showCloud()
-    if(page==="home"){location.href="conversation.html";return}
-    const message=document.createElement("p")
-    message.className="bubble"
-    message.textContent=goal.value.trim()
-    one("#more-chat").append(message)
+    if(page==="home"){
+      location.href="conversation.html"+(project.selectedIndex?"?project=docs":"")+(remote?"#"+route:"")
+      return
+    }
+    const feed=one(".thread-feed")
+    const message=feed.querySelector('[data-side="request"]').cloneNode(true)
+    message.querySelector(".turn-text").textContent=goal.value.trim()
+    feed.append(message)
+    one(".thread-count").textContent=feed.querySelectorAll('[data-side="request"]').length+" 轮对话"
+    feed.scrollTop=feed.scrollHeight
     goal.value=""
     sync()
-    toast("离线稿仅预览追加的消息。")
+    toast("仅在此页预览，未发送给模型。")
   }
 }
 if(page==="search"){

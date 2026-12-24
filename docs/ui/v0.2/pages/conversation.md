@@ -8,12 +8,27 @@
 
 从新对话提交或左栏最近对话进入。顶部为对话上下文顶栏（项目徽标、首句标题与轮次），中间按时间流统一展示用户消息与 Centaurus 回复／任务交付卡，底部以分隔线固定后续输入区（模型菜单及思考深度子菜单向上展开并防溢出视口）。首轮发送后不再提供画布切换。
 
+## 消息方向与身份
+
+在[筹备产品体验会](conversation.html)的两轮对话中，右侧显示「我」的头像、名字和需求。左侧显示 Centaurus 的头像、名字和答复。头像靠外，名字与气泡边缘对齐。长消息在气泡内左对齐，清单和任务卡紧跟对应的答复。滚动消息时，标题和底部输入框保持原位。
+
+[V0.2.2 项目对话](../../v0.2.2/pages/mention.md)沿用这套[消息样式](../thread.css)，并允许提出需求的 Bot 出现在右侧。
+
+## 会话状态栏
+
+首轮发送或重新打开已有消息的会话时，在画布下方的窗口底板显示一行 32 px 的状态栏。它跟随画布宽度，独立于消息滚动区和输入框，左栏仍占满窗口高度。
+
+- 左侧显示文件夹图标、只读项目名和可操作的「会话偏好」。回到其他项目时，从左栏打开或新建对话。会话和上下文始终留在原项目。
+- 右侧显示「总 Token — · 缓存命中 —」和「上下文 —」。前者展开本会话累计用量，列出缓存命中、输入、未缓存输入、缓存读取、缓存写入、输出。后者展开当前上下文的已用比例、已用量与容量、分段条，以及系统提示词、工具定义和对话消息三项明细。空间不足时，缓存命中只在浮层展示。
+- 悬停或键盘聚焦可预览，点击或按 Enter、空格可固定。再次点击、点外部、按 Esc 或切走窗口均可收起。两个浮层互斥，切换会话时关闭。
+- V0.2.0 仅提供交互占位。未接入的数据统一显示 `—`，圆环和分段条保持空轨，不推算整段对话的数值。真实统计与格式见[后续设计](../../v0.2.2/pages/chat.md#会话状态栏)。
+
 ## 主要操作
 
 1. 按消息顺序回看，每一轮回复均统一展示 Centaurus 头像与说明卡片或带标题、类型、时间与状态徽标的任务卡，点任务卡进入对应详情。缺少资料时在原对话补充。
 2. 只有最后一条可编辑的消息提供修改操作。悬停或键盘聚焦后显示编辑，核对再提交。
 3. 从「会话偏好」切换本次要求或管理模板。
-4. 选择已配置的 ChatGPT 后分别提供[文本任务](chatgpt-text.md)与[项目规划](project-planning.md)入口。选择 OpenAI API Key、Claude、Gemini 或 DeepSeek 时只提供对应的[自定义模型](custom-models.md)入口。文本在对应页面另填，发前重新核对。
+4. 在输入框内选择模型并继续追问。ChatGPT 套餐沿用[新对话的发送流程](../desktop-shell.md#新对话中的-chatgpt-套餐)。离线稿仅把补充需求追加到当前页，刷新后恢复示例。
 
 ## 边界与异常
 
@@ -21,9 +36,9 @@
 
 ## 走查
 
-从首页进入本页。核对附件和模型入口仍在、画布选择已消失。打开任务卡与会话偏好，检查对象正确。
+从首页进入本页。核对附件和模型入口仍在，项目和画布选择已消失。打开任务卡与会话偏好，检查对象正确。滚动消息、开合侧栏、切换主题，核对两项用量浮层均能独立打开和收起，底栏位置稳定。
 
-桌面对照　[conversation.tsx](../../../../apps/desktop/web/features/chat/conversation.tsx) · [projectDesk.tsx](../../../../apps/desktop/web/shell/projectDesk.tsx) · [projectSessions.tsx](../../../../apps/desktop/web/features/projects/projectSessions.tsx)
+桌面对照　[conversation.tsx](../../../../apps/desktop/web/features/chat/conversation.tsx) · [sessionStatus.tsx](../../../../apps/desktop/web/features/chat/sessionStatus.tsx) · [projectDesk.tsx](../../../../apps/desktop/web/shell/projectDesk.tsx) · [projectSessions.tsx](../../../../apps/desktop/web/features/projects/projectSessions.tsx)
 
 相关测试　[centaurus.mjs](../../../../apps/desktop/test/centaurus.mjs) · [projectTasks.mjs](../../../../apps/desktop/test/projectTasks.mjs)
 

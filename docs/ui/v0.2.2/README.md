@@ -2,6 +2,8 @@
 
 [打开离线设计稿](index.html) · [启航动画预览](launch.webp) · [启航与品牌表达](launch.md) · [版本方案](../../v0.2.2/README.md) · [界面设计总览](../README.md)
 
+[对话中的分工](pages/chat.md#消息方向与身份)可在[架构一致性检查](index.html#mention)中查看。左侧是执行工作的 Bot，右侧是提出需求的我或另一位 Bot。点左栏「新对话」进入[空白输入页](index.html#mention/new)。
+
 [对话中的历史来源](pages/chat.md#历史参考与交接)沿用[新对话走查](../v0.2.1/index.html#chat/history)。长会话检索、纠错和成员交接见 [CTX-07–08](../../v0.2.2/acceptance.md#会话历史)，实际权限变化待运行验收。
 
 **[AD37 单入口设计](../../v0.2.2/task-center-contract.md)**　启航后进入「驾驶舱」。按任务状态找工作，点击一行进入原任务或计划。原任务记录和控制台不再并列。[查看主界面截图](task-center.png) · [专项验收](../../v0.2.2/acceptance.md#驾驶舱专项验收)
@@ -11,6 +13,8 @@
 打开 [index.html](index.html) 体验 3 秒启航动画，按 Esc 或点「跳过」可立即进入。[直接进驾驶舱](task-center.html)和下面的页面链接都跳过动画。右上角「原型选项」提供当前页说明、重播启航和明暗切换。
 
 **主窗口。** 沿用 [V0.2.0 桌面布局](../v0.2/desktop-shell.md#标题栏与搜索)。40 px 标题栏左侧依次放 C 图标、侧栏开关、全局搜索和设计稿版本。页标题跟随内容区左缘，收件提醒在右上。中间工作区使用 8 px 圆角。左栏保留新对话、驾驶舱、资料库、扩展中心、项目和最近对话，底部为个人空间、设置两个图标。
+
+**[会话状态栏](pages/chat.md#会话状态栏)。** 打开[项目对话](index.html#mention)或[成员对话](index.html#chat)，底板左侧显示项目和会话偏好。悬停或点击右侧两个入口，分别查看累计 Token 和当前上下文用量的占位浮层。离开对话后，画布恢复到底边。
 
 **我的 Bot。** 右栏三个头像可查看工作进度，点击后选「进入对话」。头像下方分隔线后的成员图标打开[完整名单](index.html#bots)，包括 Bot Designer、手工修订和新建入口。窗口宽度不超过 720 px 时，名单入口移至右上角。左栏不再显示成员分组、名单或创建按钮。见[角标优先顺序与项目隔离](pages/bots.md#走查)。
 
@@ -31,7 +35,7 @@
 | [例行任务](pages/routines.md) | [打开](index.html#routines) | 从对话侧栏或已验收交付打开。检查负责人版本、触发条件、时区、执行方式及范围。 |
 | [工作记录](pages/history.md) | [打开](index.html#history) | 查看技术架构师的历史报告、版本、验收结论与本页操作。点「追溯」核对证据，再决定是否复盘。 |
 | [Bot Designer](pages/designer.md) | [打开](index.html#designer) | 从名单页的「新建 Bot」、Designer 对话、职责修订或已验收的报告进入。样例遇到同名技术架构师，建议修订 v1。 |
-| [项目对话 · @Bot](pages/mention.md) | [打开](index.html#mention) | 从新对话或 Bot 详情进入。用 @Bot 选择接收方，核对当前项目，填写补充目标。 |
+| [项目对话 · @Bot](pages/mention.md) | [打开](index.html#mention) | 查看两轮对话和报告证据。在输入框左下角选接收方，核对补充目标。 |
 | [验收后复用](pages/handoff.md) | [打开](index.html#handoff) | 从驾驶舱或成员工作记录打开 A-17。先追溯证据，再从三个独立入口选择。 |
 
 ## 建议走查顺序
