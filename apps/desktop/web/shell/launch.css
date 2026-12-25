@@ -1,0 +1,100 @@
+/* 启航是一次短暂的加载状态，复用品牌星芒和当前主题。 */
+#launch{
+  --sky:#f7fbff;--air:#c8e3ff;--sea:#3476ed;--deep:#1436a5;--star:#3072ed;
+  width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;
+  background:var(--sky);border:0;border-radius:0;box-shadow:none;overflow:hidden;
+}
+:root[data-theme=dark] #launch{
+  --sky:#080f22;--air:#163880;--sea:#102e74;--deep:#050d22;--star:#8dc6ff;
+}
+#launch::backdrop{background:var(--paper);backdrop-filter:none}
+#launch[open]{display:grid;place-items:center}
+.launch-sky{
+  position:absolute;inset:0;overflow:hidden;pointer-events:none;
+  background:radial-gradient(ellipse 80% 48% at 50% 93%,var(--air),transparent);
+}
+.launch-horizon{
+  position:absolute;left:50%;transform:translateX(-50%);top:81%;
+  width:180%;height:175%;border-radius:50%;
+  background:radial-gradient(ellipse closest-side at center,var(--deep) 74%,var(--sea) 97%,#68ceff 99.35%,#fff 100%);
+  box-shadow:0 -2px 6px #fff,0 -7px 30px #7cdbffac,0 -20px 75px #3176ff47;
+}
+.launch-sky svg{position:absolute;inset:0;width:100%;height:100%;color:var(--star);stroke:none;fill:currentColor}
+.launch-stars{opacity:.55}
+.launch-stars path{stroke:currentColor;stroke-width:2.2}
+.launch-chart{stroke:currentColor;stroke-width:.6;opacity:.32}
+.launch-chart path{fill:none}
+.launch-flight{position:absolute;inset:0;width:100%;height:100%;overflow:visible;color:var(--star);stroke-width:1.2;pointer-events:none}
+.launch-track{opacity:.36;stroke-dasharray:.007 .014}
+.launch-trail,.launch-charge,.launch-arrival,.launch-ignition,.launch-bubbles,.launch-traveller{opacity:0}
+.launch-charge{stroke-width:4;stroke-dasharray:0 .31;filter:drop-shadow(0 0 4px var(--star))}
+.launch-trail{stroke-width:2;stroke-dasharray:.19 1;filter:drop-shadow(0 0 3px var(--star))}
+.launch-traveller{offset-path:url(#launch-course);offset-rotate:0deg;offset-anchor:0 0}
+.launch-spark{fill:var(--star);stroke:#acfcff;stroke-width:1;filter:drop-shadow(0 0 6px var(--star))}
+.launch-arrival,.launch-ignition{fill:none;stroke:var(--star);stroke-width:1.3;transform-box:fill-box;transform-origin:center}
+.launch-destination{filter:drop-shadow(0 0 6px var(--star))}
+.launch-copy{text-align:center;transform:translateY(-20%)}
+.launch-tank{position:relative;width:clamp(72px,12vmin,112px);aspect-ratio:1;margin:auto}
+.launch-tank img,.launch-tank svg{display:block;width:100%;height:100%}
+.launch-tank svg{position:absolute;inset:0;overflow:visible;stroke:none;fill:none}
+.launch-tank svg{display:none}
+.launch-wave{transform:translate(-80px,-6px);fill:#fff}
+.launch-tank g>.launch-wave{stroke:#62edff;stroke-width:4;fill:none}
+.launch-bubbles{fill:#b7faff}
+#launch-message{margin-top:clamp(12px,2.4vmin,22px);color:var(--secondary);font-size:clamp(14px,1.9vmin,17px);letter-spacing:.03em}
+#launch .launch-skip{position:absolute;top:calc(var(--bar-height,0px) + 12px);right:18px;white-space:nowrap;font-size:13px;color:var(--secondary);app-region:no-drag}
+#launch .launch-skip svg{width:15px}
+@media(prefers-reduced-motion:no-preference){
+  /* 加注、点火、飞行共用同一条三秒时间线。 */
+  .launch-tank svg{display:block}
+  .launch-tank img{opacity:.22}
+  .launch-charge{animation:launch-feed 1.3s ease-out both}
+  .launch-wave{animation:launch-refuel 1.35s ease-in-out both}
+  .launch-bubbles{animation:launch-rise 1.3s ease-out both}
+  #launch-message span:first-child{animation:launch-accent 1.4s both}
+  #launch-message span:last-child{animation:launch-accent 1.5s 1.4s both}
+  .launch-ignition{animation:launch-pulse .66s 1.19s ease-out both}
+  .launch-flight{--flight:1s 1.46s cubic-bezier(.47,0,.35,1) both}
+  .launch-trail{animation:launch-travel var(--flight)}
+  .launch-traveller{animation:launch-depart var(--flight),launch-signal 1.45s 1.13s both}
+  .launch-spark{animation:launch-spin 1.45s 1.13s both}
+  .launch-destination{animation:launch-light-up .64s 2.31s both}
+  .launch-arrival{animation:launch-pulse .52s 2.44s ease-out both}
+  @keyframes launch-feed{from{stroke-dashoffset:0}15%,78%{opacity:1}to{stroke-dashoffset:-1.23}}
+  @keyframes launch-refuel{from{transform:translate(0,72px)}}
+  @keyframes launch-rise{from{transform:translateY(14px)}25%,78%{opacity:.9}to{transform:translateY(-32px)}}
+  @keyframes launch-accent{15%,80%{color:var(--primary)}}
+  @keyframes launch-pulse{from{transform:scale(.45);opacity:0}14%{opacity:.9}to{transform:scale(3);opacity:0}}
+  @keyframes launch-depart{from{offset-distance:0%}to{offset-distance:100%}}
+  @keyframes launch-signal{0%,100%{opacity:0}15%,90%{opacity:1}}
+  @keyframes launch-spin{0%{transform:scale(.5)}22%{transform:scale(1.65)}50%{transform:scale(.78) rotate(90deg)}100%{transform:rotate(180deg)}}
+  @keyframes launch-travel{from{stroke-dashoffset:.19}20%,75%{opacity:.85}to{stroke-dashoffset:-.81}}
+  @keyframes launch-light-up{from{opacity:.6}30%{filter:drop-shadow(0 0 12px var(--star));transform:scale(1.55)}to{opacity:1}}
+}
+@media(max-aspect-ratio:7/5), (max-width:900px){
+  .launch-sky svg{height:60vw;top:calc(50% - 30vw)}
+}
+@media(min-aspect-ratio:2/1){
+  .launch-sky svg{width:200vh;height:100%;left:calc(50% - 100vh);top:0}
+}
+@media(max-width:600px){
+  .launch-sky svg{height:90vw;width:150%;top:calc(50% - 45vw);left:-25%}
+  .launch-target-star{transform:translate(-82px,-16px)}
+  .launch-stars use{display:none}
+  .launch-horizon{width:260%}
+}
+@media(max-height:420px){
+  .launch-tank{width:48px}
+  .launch-sky svg{width:min(100vw,180vh);height:min(60vw,108vh);top:50%;left:50%;transform:translate(-50%,-50%)}
+  .launch-target-star{transform:translate(-55px,40px)}
+  #launch .launch-skip{top:calc(var(--bar-height,0px) + 6px);right:8px}
+}
+#launch[data-motion=false] *,#launch[data-motion=false] #launch-message span{animation:none}
+#launch[data-motion=false] .launch-tank img{opacity:1}
+#launch[data-motion=false] .launch-tank svg{display:none}
+#launch[data-scene=false]{background:var(--surface-paper,var(--paper))}
+#launch .launch-wait{width:min(92vw,560px);max-height:90vh;overflow:auto;padding:20px;text-align:center;outline:none}
+#launch .launch-wait button{margin-top:20px}
+#launch .launch-wait p{font-size:var(--read-label);overflow-wrap:anywhere;letter-spacing:normal}
+#launch .launch-copy{max-width:calc(100vw - 32px)}
+#launch .launch-flight:where(svg){fill:none;stroke:currentColor;stroke-linecap:round}

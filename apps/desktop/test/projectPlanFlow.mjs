@@ -12,6 +12,7 @@ import { build } from "esbuild"
 import { _electron } from "playwright-core"
 
 const parent = resolve(tmpdir())
+const center=process.argv.includes("--center")
 const root = await mkdtemp(join(parent, "centaurus-project-plan-"))
 let profile = join(root, "profile")
 let dir = join(root, "apps", "desktop"),paired
@@ -176,6 +177,7 @@ async function prepare() {
   await writeFile(join(dir,"package.json"),JSON.stringify({name:"project-plan-offline",version:"1.0.0",main:"dist/main.cjs"}))
   let substituted=false
   await build({entryPoints:["electron/main.ts"],bundle:true,platform:"node",external:["electron"],
+    define:{__TASK_CENTER__:JSON.stringify(center)},
     outfile:join(dir,"dist","main.cjs"),plugins:[{name:"isolated-personal",setup(build){
       // Synthetic decisions use the same SQLite commands as the previous
       // offline suite. Only this disposable test bundle can drive the adapter.
@@ -183,7 +185,19 @@ async function prepare() {
         const source=await readFile(path,"utf8")
         const entry="const daemon=startDaemon(firstProfile)"
         assert(source.includes(entry))
-        return {loader:"ts",contents:source.replace(entry,entry+';const tasks=daemon.tasks;daemon.tasks=(cmd,sub)=>cmd.op.startsWith("agent.")&&app.control?app.control(cmd):tasks(cmd,sub)')}
+        return {loader:"ts",contents:source.replace(entry,entry+`
+          const tasks=daemon.tasks
+          daemon.tasks=(cmd,sub)=>{
+            if(cmd.op.startsWith("agent.")&&app.control)return app.control(cmd)
+            const reply=tasks(cmd,sub)
+            // Only inject the reconnect notice on the old list. The cockpit,
+            // task identity, scope checks and delivery remain authoritative.
+            if(cmd.op==="space.page"&&cmd.view!=="center"&&app.background&&!app.settled)
+              return reply.then(page=>({...page,plans:page.plans.map(p=>p.id===app.background?
+                {...p,background:true,delivered:false}:p)}))
+            return reply
+          }
+        `)}
       })
       build.onLoad({filter:/[\\/]personal\.ts$/},async({path})=>{
         const source=await readFile(path,"utf8")
@@ -195,6 +209,8 @@ async function prepare() {
       })
     }}]})
   assert(substituted)
+  if(center)await build({entryPoints:["web/app.tsx"],bundle:true,target:"chrome136",loader:{".svg":"dataurl"},
+    outfile:join(dir,"dist","app.js"),define:{"process.env.NODE_ENV":'"production"',__APP_VERSION__:'"0.2.2"',__BUILD_LABEL__:'"Test"'}})
   await paired?.seal()
 }
 
@@ -207,7 +223,7 @@ async function until(test,description) {
   assert.fail("Timed out waiting for "+description)
 }
 
-const onlyControlled=process.argv.includes("--controlled")
+const onlyControlled=center||process.argv.includes("--controlled")
 async function session(scenario,test){
   if(onlyControlled&&!scenario?.controlled)return
   const app=await _electron.launch({executablePath:paired?.exe??createRequire(import.meta.url)("electron"),
@@ -380,6 +396,24 @@ async function deliver({app,page,allow,click,list,trace},ref,expected,decision,l
 const loopRuns=trace=>trace.calls.filter(c=>c.method==="text.loop_run").map(c=>c.p)
 const progress=(page,ref)=>page.evaluate(r=>window.harness.projects.loopStatus(r),ref)
 
+async function observeCenter({page,trace},goal){
+  const before=await trace()
+  await page.locator(".project-plan-footer").getByRole("button",{name:"驾驶舱",exact:true}).click()
+  const view=page.locator('.task-center[aria-busy="false"]')
+  const row=view.locator(".tc-line").filter({hasText:goal})
+  await row.waitFor()
+  assert.equal(await view.locator(".tc-line").count(),1)
+  assert.equal(await row.getAttribute("data-kind"),"task")
+  assert.equal(await row.getAttribute("aria-disabled"),"true")
+  assert.equal(await view.locator(".tc-scope,.tc-source,.dispatch-action,.ac-detail").count(),0)
+  assert.equal(await view.getByRole("button",{name:/暂停执行|继续执行|停止执行|编辑消息/}).count(),0)
+  await row.press("Enter")
+  await view.locator(".tc-back").waitFor()
+  const after=await trace()
+  for(const key of ["sent","feedback","prompts","grants","calls"])assert.deepEqual(after[key],before[key])
+  return row
+}
+
 async function openLoop(ctx,scenario){
   const ref=await plan(ctx,scenario)
   const {click,page,trace}=ctx
@@ -547,6 +581,7 @@ try{
     assert.deepEqual((await trace()).prompts,[])
   })
   const gated={...multiple,goal:"分步核对两份报告并整理进展。",controlled:true,holdAt:1}
+  let centerRef
   await session(gated,async ctx=>{
     const {page,click,trace,app,allow}=ctx
     const ref=await openLoop(ctx,gated)
@@ -598,6 +633,27 @@ try{
     await page.locator(".project-loop-current").filter({hasText:"已暂停"}).waitFor()
     await page.getByRole("button",{name:"规划助手 · 已暂停"}).waitFor()
     assert.equal((await trace()).feedback.length,1)
+    if(center){
+      const observed=await observeCenter(ctx,gated.goal)
+      assert.equal(await observed.getAttribute("data-stage"),"paused")
+      await click("返回执行")
+      await page.locator(".project-loop-current").filter({hasText:"已暂停"}).waitFor()
+      assert.equal((await progress(page,ref)).dispatch.action,"release")
+      await allow("继续执行")
+      await click("继续执行")
+      await until(async()=>(await trace()).feedback.length===2,"original decision resumed once")
+      await app.evaluate(({app})=>{app.scenario.holdAt=0})
+      await page.locator(".project-detail .project-outcome.pending").waitFor()
+      const run=await trace()
+      assert.equal(run.feedback.length,6)
+      assert.equal(loopRuns(run).length,1)
+      assert.deepEqual(run.feedback.at(-1).facts.map(f=>f.action),gated.steps.slice(0,-1))
+      const after=await ctx.list()
+      assert.equal(after.tasks.filter(t=>t.id===ref.id).length,1)
+      assert(after.plans.some(p=>p.id===ref.id&&p.delivered))
+      centerRef=ref
+      return
+    }
     await click("查看 Agent 控制台")
     const row=page.locator(".ac-row").filter({hasText:gated.goal})
     await row.click()
@@ -639,6 +695,27 @@ try{
     await page.locator(".project-detail .project-outcome.pending").waitFor()
     assert.equal((await trace()).feedback.length,6)
     assert.equal(loopRuns(await trace()).length,1)
+  })
+  if(center)await session(gated,async ctx=>{
+    const {page,app,trace,click}=ctx
+    await app.evaluate(({app,ipcMain},id)=>{
+      app.background=id
+      app.settled=false
+      ipcMain.removeHandler("project-loop-status")
+      ipcMain.handle("project-loop-status",(_,ref)=>ref.id===id&&!app.settled?{stage:"planning",facts:[]}:null)
+    },centerRef.id)
+    await page.reload()
+    await page.locator(".menu").getByRole("button",{name:"驾驶舱",exact:true}).click()
+    await page.locator('.task-center[aria-busy="false"] .tc-line').filter({hasText:gated.goal}).click()
+    for(const settled of [false,true]){
+      await page.locator(".project-loop-current").filter({hasText:"选择下一步"}).waitFor()
+      await observeCenter(ctx,gated.goal)
+      if(settled)await app.evaluate(({app})=>{app.settled=true})
+      await click("返回执行")
+    }
+    await page.locator(".project-detail .project-outcome.pending").waitFor()
+    assert.equal(loopRuns(await trace()).length,0)
+    assert.equal((await trace()).prompts.length,0)
   })
   await session({...interrupted,holdAt:1},async ctx=>{
     const {page,click,allow,trace,list}=ctx
@@ -868,7 +945,8 @@ try{
     const summary=(await trace()).prompts.at(-1).detail
     assert(summary.includes("统计口径")&&!summary.includes("为关键结论")&&!summary.includes("核对本机资料")&&!summary.includes("先核对金额"))
   })
-  console.log(onlyControlled?"Controlled loop cancellation, native confirmation and in-flight progress passed":
+  console.log(center?"TC-04: controlled plan observation, same-run resume and simulated background return passed":
+    onlyControlled?"Controlled loop cancellation, native confirmation and in-flight progress passed":
     "Offline project planning, bounded feedback, stop, restart, report, checklist, review and replay passed")
 }finally{
   if(dirname(root)===parent&&basename(root).startsWith("centaurus-project-plan-"))

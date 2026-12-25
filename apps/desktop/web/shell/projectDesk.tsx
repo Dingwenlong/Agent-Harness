@@ -26,6 +26,10 @@ import {SettingsPage} from "../features/settings/settings"
 import {useAppearance} from "../features/settings/appearancePanel"
 import {PlanEvidence,ProjectPlanView} from "../features/tasks/projectPlanView"
 import {AgentConsole} from "../features/tasks/agentConsole"
+import {Launch} from "./launch"
+import type {CenterLink} from "./centerLink"
+import {TaskCenter,type CenterPosition} from "../features/tasks/taskCenter"
+import type {CenterTarget} from "../../shared/taskCenter"
 import {ProposedExecution,TaskExecution} from "../features/tasks/execution"
 import {quoteBlock,type Execution,type Excerpt,type FileOffer,type ImportedFiles} from "../../shared/conversation"
 import {useConversationSelection} from "../features/chat/conversationSelection"
@@ -47,7 +51,7 @@ export type StudioBridge={
   openRow:(key:string)=>void;openSearch:()=>void;openInbox:()=>void;disconnect:()=>Promise<void>
 }
 export type Leave=(page:"home"|"tasks"|"library"|"learning"|"profile",goal?:string,board?:number,ids?:number[],target?:LibraryTarget)=>void
-type Props={runtimeReview?:RuntimeReview;studio:(entry:StudioEntry,leave:Leave,appearance:ReturnType<typeof useAppearance>,projects:ProjectNavigation,
+type Props={initialRoute?:CenterLink;coldStart?:boolean;runtimeReview?:RuntimeReview;studio:(entry:StudioEntry,leave:Leave,appearance:ReturnType<typeof useAppearance>,projects:ProjectNavigation,
   onShell:(shell:StudioShellState)=>void,bridge:React.RefObject<StudioBridge|null>,
   preparePersonal:()=>Promise<void>,canvasAllowed:boolean,navigating:boolean)=>React.ReactNode}
 const api=window.harness.projects
@@ -66,7 +70,9 @@ function dispatchPaused(task:TaskRow,stage?:Execution["stage"]){
   return (task.state==="queued"||task.state==="running")&&(stage==="paused"||stage==="pausing")
 }
 
-function Delivery({task,project,back,review,save,revise,source,changed,run,resume,open,reuse,learn}:{
+function Delivery({task,project,back,review,save,revise,source,changed,run,resume,open,reuse,learn,center,origin}:{
+  center?:boolean
+  origin?:boolean
   learn:(tab:LearningScope["tab"])=>void
   changed:(task:TaskDetail)=>Promise<void>;run:(fn:()=>Promise<void>)=>Promise<void>;resume:()=>void;open:(task:TaskRow)=>void
   source?:number;reuse:(target:ReuseTarget)=>Promise<void>
@@ -94,7 +100,7 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
   return <section className="ct-thread project-detail">
     <article>
       <div className="row spread detail-navigation">
-        <button className="ct-minor" onClick={back}><ArrowLeft size={16}/>{tr("workspace.back")}</button>
+        <button className="ct-minor" onClick={back}><ArrowLeft size={16}/>{tr(origin?"center.origin":center?"center.return":"workspace.back")}</button>
         <button type="button" className="ct-minor" aria-expanded={proofOpen} onClick={()=>setProofOpen(v=>!v)}><PanelRight size={15}/>{tr(proofOpen?"workspace.hideProof":"workspace.proof")}</button>
       </div>
       <TaskGoal heading key={task.id} task={task} fallback={revise} changed={changed}
@@ -171,7 +177,7 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
   </section>
 }
 
-export function ProjectDesk({studio,runtimeReview}:Props){
+export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props){
   const appearance=useAppearance()
   const openWork=useOpenWork()
   const [entry,setEntry]=useState<StudioEntry>()
@@ -184,10 +190,20 @@ export function ProjectDesk({studio,runtimeReview}:Props){
   const [canvas,selectCanvas]=useState<number>()
   const [page,navigate]=useState<"home"|"tasks"|"console"|"detail"|"plan"|"library"|"learning"|"profile">("home")
   const [canObserve,setCanObserve]=useState(false)
+  const [center,setCenter]=useState(false)
+  const [observingPlan,setObservingPlan]=useState(false)
+  const [centerCount,setCenterCount]=useState(0)
+  const [visit,revisit]=useState(0)
+  const position=useRef<CenterPosition|undefined>(undefined)
+  const origin=useRef<{page:"home"|"library";space:string;canvas?:number;session:string}|undefined>(undefined)
+  const indexOnly=useRef(false)
+  const embedded=useRef<CenterPosition|undefined>(undefined)
+  const viewingCenter=center&&!entry&&(page==="tasks"||page==="plan"&&observingPlan)
   const [proposal,setProposal]=useState<Preview>()
   useEffect(()=>{
     let live=true
     void api.console?.available().then(allowed=>{if(live)setCanObserve(allowed)}).catch(()=>{})
+    void api.center?.available().then(allowed=>{if(live)setCenter(allowed)}).catch(()=>{})
     return ()=>{live=false}
   },[])
   const [planId,viewPlan]=useState("")
@@ -220,11 +236,11 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     let current=true
     setLibraryError(false)
     setLibrary([])
-    if(id&&snapshot&&!entry)Promise.all([desktop.library.list(id),desktop.library.list("personal")])
+    if(id&&snapshot&&!entry&&!viewingCenter)Promise.all([desktop.library.list(id),desktop.library.list("personal")])
       .then(rows=>{if(current)setLibrary(rows.flat())})
       .catch(()=>{if(current)setLibraryError(true)})
     return ()=>{current=false}
-  },[snapshot,id,entry,libraryRevision])
+  },[snapshot,id,entry,libraryRevision,viewingCenter])
   const availableKnowledge=React.useMemo(()=>visibleKnowledge(library,snapshot,id,data?.home??""),[library,snapshot,id,data?.home])
   const project=data?.spaces.find(s=>s.id===id)
   const tasks=data?.tasks??[]
@@ -287,6 +303,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     if(dest==="tasks"&&page!=="detail"){filterBy("全部");filterMode("all");byScope("all");setMoreFilters(false)}
   }
   const switchTo=async(space:string)=>{
+    if(indexOnly.current)await refresh()
     await sessions.start(space)
     choose(space);selectCanvas(undefined);setCustomChoice(undefined);go("home")
   }
@@ -328,7 +345,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     setCustomChoice(undefined)
     openLibrary({tab})
   })
-  async function refresh(){setData(await api.list());sessions.refresh()}
+  async function refresh(){setData(await api.list());indexOnly.current=false;sessions.refresh()}
   async function loadBoard(){
     const state=await desktop.command({op:"state"})
     setSnapshot(state)
@@ -342,7 +359,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
   const running=tasks.some(t=>t.managed&&t.state==="running"&&!t.paused)
   const watch=page==="detail"&&detail?.managed&&detail.state==="running"&&!detail.paused?detail:undefined
   useEffect(()=>{
-    if(entry||page==="console"||busy||(!watch&&!running))return
+    if(entry||page==="console"||viewingCenter||busy||(!watch&&!running))return
     let current=true
     let timer:ReturnType<typeof setTimeout>
     async function poll(){
@@ -368,7 +385,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     }
     timer=setTimeout(poll,300)
     return ()=>{current=false;clearTimeout(timer)}
-  },[entry,page,busy,running,watch?.space,watch?.id,watch?.revision])
+  },[entry,page,viewingCenter,busy,running,watch?.space,watch?.id,watch?.revision])
   function refreshModels(){
     // Opening the menu only reads local status. A catalog request is explicit.
     if(modelRead.current)return modelRead.current
@@ -401,8 +418,34 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     }
   })
   const find=()=>show("find")
-  useEffect(()=>{void run(async()=>{
+  const [animate,setAnimate]=useState(false)
+  const startup=useRef({attempt:0,restored:false})
+  const initialize=()=>run(async()=>{
+    const boot=startup.current
+    const attempt=++boot.attempt
+    const initial=await api.center?.initial?.()
+    if(boot.attempt!==attempt)return
+    const direct=initial?.enabled&&!runtimeReview&&initialRoute
+    if(initial){
+      const target=readProjectRail(initial.home,initial.spaces)
+      setCenter(initial.enabled)
+      if(direct){
+        // Do not mount the old record list or load the Studio snapshot for a direct read.
+        const selected=initial.spaces.find(p=>p.id===target.space)
+        if(!selected)throw Error(tr("runtime.stale"))
+        // An explicit filter never switches the active project or its session.
+        position.current={query:direct(initial.spaces,target.unavailable?undefined:selected.id),scroll:0}
+        setInitialRail(target)
+        indexOnly.current=true
+        setData({home:initial.home,spaces:initial.spaces,tasks:[],plans:[]})
+        choose(target.space)
+        go("tasks")
+        return
+      }
+      setAnimate(!!coldStart&&attempt===1&&!runtimeReview&&!target.session&&target.board===undefined&&!initialRoute)
+    }
     const state=await api.list()
+    if(boot.attempt!==attempt)return
     const rail=readProjectRail(state.home,state.spaces)
     if(runtimeReview){
       // A host switch carries a read-only locator. Reopen the same task and
@@ -423,15 +466,17 @@ export function ProjectDesk({studio,runtimeReview}:Props){
         go("tasks")
         fail("原任务的会话、成果版本或执行依据已变化。请从任务记录重新核对。")
       }
-      await existing()
       return
     }
     const {space,session,board}=rail
     // Resolve the saved selection through the same scoped reads as a click, before mounting the composer.
-    if(session){
-      try{await sessions.open({space,id:session})}
-      catch{await sessions.start(space)} // The session may have been archived or become inaccessible.
-    }else if(space!==state.home)await sessions.start(space)
+    if(!boot.restored){
+      if(session){
+        try{await sessions.open({space,id:session})}
+        catch{await sessions.start(space)}
+      }else if(space!==state.home)await sessions.start(space)
+      boot.restored=true
+    }
     if(board!==undefined){
       const snapshot=await existing().catch(()=>{fail("画布暂不可用。");return undefined})
       if(snapshot?.boards.some(b=>b.id===board&&(b.space??state.home)===space)){
@@ -441,14 +486,32 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     choose(space)
     setInitialRail(rail)
     setData(state)
-    if(board===undefined)await existing()
-  })},[])
+  })
+  useEffect(()=>{
+    void initialize()
+    return ()=>{startup.current.attempt++}
+  },[])
+  // The optional catalog is not a readiness condition or a source of center rows.
+  const catalogLoaded=useRef(false)
+  useEffect(()=>{
+    if(!project||entry||viewingCenter||snapshot||catalogLoaded.current)return
+    let live=true
+    void desktop.hasStudio().then(async exists=>{
+      if(!live)return
+      if(exists){
+        const state=await desktop.command({op:"state"})
+        if(live)setSnapshot(state)
+      }
+      if(live)catalogLoaded.current=true
+    }).catch(()=>{if(live)fail(tr("runtime.stale"))})
+    return ()=>{live=false}
+  },[!!project,!!entry,viewingCenter,!!snapshot])
   useEffect(()=>{
     if(!settings&&!entry&&page==="home"&&id)void refreshModels()
   },[settings,entry,page,id,thread.id])
   useEffect(()=>{if(notice){const timer=setTimeout(()=>tell(""),3500);return ()=>clearTimeout(timer)}},[notice])
   useEffect(()=>{
-    if(!working||entry)return
+    if(!working||entry||viewingCenter)return
     let live=true,timer:ReturnType<typeof setTimeout>
     const key=working.task.key
     async function poll(){
@@ -460,10 +523,10 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     }
     timer=setTimeout(poll,900)
     return ()=>{live=false;clearTimeout(timer)}
-  },[entry,working?.task.key])
+  },[entry,working?.task.key,viewingCenter])
   useEffect(()=>{
     const hotkey=(e:KeyboardEvent)=>{
-      if(entry||busy||modal||e.isComposing||document.querySelector("dialog[open]"))return
+      if(!data||entry||busy||modal||e.isComposing||document.querySelector("dialog[open]"))return
       if(e.altKey&&e.key.toLowerCase()==="n"){e.preventDefault();start()}
       if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();find()}
       if((e.ctrlKey||e.metaKey)&&e.key===","){e.preventDefault();configure(settings?undefined:"main")}
@@ -473,13 +536,23 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     return ()=>window.removeEventListener("keydown",hotkey)
   })
   function delivered(task:TaskDetail,source?:number){
+    if(page!=="detail")origin.current=center&&!entry&&(page==="home"||page==="library")&&id?
+      {page,space:id,canvas,session:thread.id}:undefined
     focusSource(source)
     choose(task.space);selectCanvas(undefined);inspect(task);go("detail")
+  }
+  function backFromDetail(){
+    const from=origin.current
+    origin.current=undefined
+    if(from&&from.session===sessions.latest().id&&data?.spaces.some(p=>p.id===from.space)){
+      choose(from.space);selectCanvas(from.canvas);go(from.page)
+    }else go("tasks")
   }
   async function resume(key:string,space?:string){
     const state=await api.list()
     setData(state)
-    const plan=state.plans.find(p=>p.id===key&&(space===undefined||p.space===space))
+    const matches=state.plans.filter(p=>p.id===key&&(space===undefined||p.space===space))
+    const plan=matches.length===1?matches[0]:undefined
     if(!plan)throw Error("计划不可用，请在任务中心核对记录。")
     if(plan.delivered){delivered(await api.detail({space:plan.space,id:plan.id}));return}
     const selected=sessions.latest()
@@ -538,9 +611,49 @@ export function ProjectDesk({studio,runtimeReview}:Props){
   const openRow=(key:string,boardId=rows.find(r=>r.key===key)?.board)=>{
     show(undefined);enter({page:"detail",detail:key,board:boardId})
   }
+  const openCenter=async(target:CenterTarget)=>{
+    const {kind,space,id:key,session,board}=target
+    const unavailable=()=>Error(tr("runtime.stale"))
+    await run(async()=>{
+      if(!data?.spaces.some(s=>s.id===space))throw unavailable()
+      if(kind==="task"||kind==="plan"){
+        if(!session)throw unavailable()
+        if(kind==="plan"||background?.id===key&&background.space===space){
+          const state=await api.list()
+          const plan=state.plans.find(p=>p.id===key&&p.space===space&&p.session===session)
+          if(!plan)throw unavailable()
+          setData(state)
+          if(!plan.delivered){
+            const selected=sessions.latest()
+            if(selected.space!==space||selected.id!==session)await sessions.open({space,id:session})
+            choose(space);selectCanvas(undefined);viewPlan(key);go("plan")
+            return
+          }
+        }
+        const original=await api.detail({id:key,space})
+        if(original.space!==space||original.id!==key||original.session!==session)throw unavailable()
+        delivered(original)
+        return
+      }
+      if(!await desktop.hasStudio())throw unavailable()
+      const state=await desktop.command({op:"state"})
+      const matches=taskRows(state).filter(r=>r.key===key)
+      const row=matches[0],origin=state.boards.find(b=>b.id===row?.board)
+      if(matches.length!==1||!row||board!==null&&board!==row.board||
+        (origin?boardOwner(origin):homeId)!==space||
+        (row.job?"job":row.task?"mode":"run")!==kind)throw unavailable()
+      setSnapshot(state)
+      enter({page:"detail",detail:key,board:row.board,space,initialSnapshot:state})
+    })
+  }
   const renderPage=(p:Page)=>{
     if(busy)return
     if(p==="home")start()
+    else if(p==="tasks"&&center){
+      position.current=undefined
+      revisit(v=>v+1)
+      go("tasks")
+    }
     else if(p==="tasks"){go("tasks");void run(async()=>{await refresh();await existing()})}
     else if(p==="library")void run(async()=>{await existing();openLibrary()})
     else if(p==="profile")void run(async()=>go("profile"))
@@ -789,6 +902,11 @@ export function ProjectDesk({studio,runtimeReview}:Props){
         return
       }
       await prepareStudioExit(false)
+      if(destination==="tasks"&&center){
+        if(entry?.page!=="detail")position.current=undefined
+        go("tasks")
+        return
+      }
       if(destination==="home")await switchTo(id)
       else if(destination==="learning")await openLearningPage("memory")
       else if(destination==="library"){
@@ -817,7 +935,16 @@ export function ProjectDesk({studio,runtimeReview}:Props){
   const review=(accept:boolean)=>run(async()=>{
     if(!detail)return
     const task=await api.review({...refOf(detail),revision:detail.revision,hash:detail.hash,decision:accept?"accept":"reject",
-      ...(detail.reviewSeal?{reviewSeal:detail.reviewSeal}:{})})
+      ...(detail.reviewSeal?{reviewSeal:detail.reviewSeal}:{})}).catch(async error=>{
+        // A competing reviewer can settle while the native dialog is open.
+        // Never resubmit. Reopen exactly this task or retire its stale detail.
+        if(center){
+          const current=await api.detail(refOf(detail)).catch(()=>undefined)
+          if(current?.session===detail.session)inspect(current)
+          else{inspect(undefined);go("tasks")}
+        }
+        throw error
+      })
     if(task){inspect(task);await refresh()}
   })
   const save=()=>run(async()=>{if(detail&&await api.export(refOf(detail)))tell("已导出成果副本")})
@@ -847,7 +974,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
   })
 
   const projectPending=tasks.filter(t=>!t.invalidated&&t.outcome==="pending"&&t.state==="completed").length
-  const pending=projectPending+(entry&&studioShell?.ready?studioShell.pending:rows.filter(t=>t.pending).length)
+  const pending=center?(viewingCenter&&!settings?centerCount:0):projectPending+(entry&&studioShell?.ready?studioShell.pending:rows.filter(t=>t.pending).length)
   const spaces=data?.spaces??[]
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
   const action=route(draft,canvas)
@@ -860,7 +987,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     page==="home"&&!entry&&!settings&&!modal&&!draft.invalidated,draft.goal,thread.generation)
   const pendingChat=chat.pending
   const inConversation=!!draft.sent||!!pendingChat
-  const pageTitle=settings?labels.settings:page==="home"&&inConversation?tr("nav.chat"):page==="plan"?tr("nav.plan"):labels[page]
+  const pageTitle=settings?labels.settings:viewingCenter?tr("center.title"):page==="home"&&inConversation?tr("nav.chat"):page==="plan"?tr("nav.plan"):labels[page]
   // A saved draft can be empty again. Check its session preferences before allowing a fresh start elsewhere.
   const hasSessionContext=learningBound&&sessionContextLocked(preview.turn)
   const canSwitchProject=!inConversation&&!thread.turns.length&&!draft.goal.trim()&&!draft.ticket&&!draft.invalidated&&
@@ -983,7 +1110,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
   const locationOf=(t:TaskRow)=>[projectName(t.space),...linked(t),...(t.detached?[tr("workspace.detached")]:[])].join(" · ")
   // Only the visible history page needs JSX and localized timestamps.
   // Constructing every task row here also stalls unrelated console updates.
-  const items=[
+  const items=center?[]:[
     ...tasks.filter(t=>background?.id!==t.id||background.space!==t.space).map(t=>({boards:t.boards??[],detached:!!t.detached,scope:"p/"+t.space,status:taskStatus(t),mode:t.mode,created:t.created,element:()=>
       <button key={"p/"+t.space+"/"+t.id} className="ct-line project-row" data-space={t.space} data-task={t.id} onClick={()=>open(t)}>
         <span className="ct-glyph">{t.mode==="coding"?<CodeXml/>:<FileText/>}</span><span className="ct-cut">{titleOf(t)}</span>
@@ -1038,7 +1165,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     blocked={frameBlocked}>
     <div className="shell project-shell" inert={personal}>
       <nav id="left-navigation" data-left-rail="" inert={frameBlocked} aria-label={tr("nav.menu")}>
-        <Rail sessions={data&&initialRail&&<SessionRail initial={initialRail} projects={data.spaces} home={homeId} selected={id} revision={sessions.revision}
+        <Rail center={center} sessions={data&&initialRail&&<SessionRail initial={initialRail} projects={data.spaces} home={homeId} selected={id} revision={sessions.revision}
           boards={studioReady?studioShell!.boards:boards}
           board={studioReady?studioShell!.board:board}
           rows={studioReady?studioShell!.rows:rows}
@@ -1085,18 +1212,18 @@ export function ProjectDesk({studio,runtimeReview}:Props){
           create={()=>{if(entry){if(studioReady)studioBridge.current?.createBoard()}else enter({page:"board",create:true,space:id})}}/>
       </nav>
       <RailSplitter/>
-      <ProjectBots space={id} data={data} preview={proposal} blocked={modal||!!entry&&!!studioShell?.modalOpen}
+      <ProjectBots space={id} data={data} preview={proposal} center={viewingCenter} blocked={modal||!!entry&&!!studioShell?.modalOpen}
         open={frameBlocked?undefined:openProject}>
       {entry?<React.Fragment key={id}>
         {studio({space:id,...entry},leave,appearance,{state:data,open:openProject},setStudioShell,studioBridge,ensureSessionBound,canvasAllowed,busy)}
       </React.Fragment>:
       <main aria-label={pageTitle} className={settings?"show-settings":undefined}>
-        {!sheet&&alert}
+        {project&&!sheet&&alert}
         {settings?<SettingsPage appearance={appearance} openTasks={openPersonal}
           back={()=>{configure(undefined);void refreshModels()}} personal={settings==="personal"} focusModels={settings==="models"}
           projects={data?.spaces} currentSpace={id} transition={api.transition}
           busy={busy}/>:
-          !project?<div className="start"><Mark/>{!problem?tr("chat.wait"):<button onClick={()=>location.reload()}>{tr("chat.reload")}</button>}</div>:
+          !project?<Launch animate={animate} error={problem||undefined} retry={busy?undefined:()=>void initialize()}/>:
           <div className="workspace" inert={busy&&!pendingChat&&page!=="plan"||modal}>
             {page==="home"&&(!inConversation?<section className="ct-start">
               <div className="ct-home single-home">
@@ -1179,7 +1306,8 @@ export function ProjectDesk({studio,runtimeReview}:Props){
                 return switched
               }}
               open={task=>{delivered(task);void refresh().catch(()=>fail("任务记录暂时无法更新。"))}}/>}
-            {page==="tasks"&&<section className="ct-start"><div className="project-tasks unified-center">
+            {page==="tasks"&&center&&<TaskCenter key={visit} project={project} open={openCenter} badge={setCenterCount} restore={position}/>}
+            {page==="tasks"&&!center&&<section className="ct-start"><div className="project-tasks unified-center">
               <div className="filters">
                 <div className="filter-pills" role="group" aria-label={tr("task.filters")}>
                   {statusChoices.map(f=><button className={filter===f?"active":""} aria-pressed={filter===f} key={f} onClick={()=>filterBy(f)}>{uiStatus(f)}</button>)}
@@ -1216,13 +1344,15 @@ export function ProjectDesk({studio,runtimeReview}:Props){
             {page==="learning"&&learningPage?.session===thread.id&&learningPage.space===id&&<LearningPage key={learningPage.space+":"+learningPage.session+":"+learningPage.tab}
               scope={learningPage} back={()=>go("home")} onBusy={wait}/>}
             {page==="plan"&&currentPlan&&<ProjectPlanView key={currentPlan.id} plan={currentPlan} project={projectName(currentPlan.space)} busy={busy}
-              observe={canObserve?close=><AgentConsole project={project} projects={[project]} close={close}/>:undefined}
+              center={center} onObservation={setObservingPlan}
+              observe={center?close=><TaskCenter project={project} restore={embedded} back={close}/>:
+                canObserve?close=><AgentConsole project={project} projects={[project]} close={close}/>:undefined}
               back={()=>go("tasks")} run={run} refresh={refresh} delivered={delivered}
               revise={text=>void revisePlan(text).catch(()=>fail("修改未保存，请重新打开会话。"))}/>}
-            {page==="detail"&&detail&&<Delivery key={detail.space+"/"+detail.id} task={detail} source={sourceIndex} project={projectName(detail.space)} review={review} save={save}
+            {page==="detail"&&detail&&<Delivery center={center} origin={!!origin.current} key={detail.space+"/"+detail.id} task={detail} source={sourceIndex} project={projectName(detail.space)} review={review} save={save}
               learn={tab=>void run(()=>openLearning(tab,detail))}
               changed={taskChanged} run={run} open={open} resume={()=>void resumeSession(detail.space,detail.session)}
-              reuse={reuse} revise={reviseProject} back={()=>go("tasks")}/>}
+              reuse={reuse} revise={reviseProject} back={backFromDetail}/>}
           </div>}
       </main>}
       {!entry&&!settings&&page==="home"&&project&&inConversation&&

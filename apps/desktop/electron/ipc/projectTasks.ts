@@ -15,6 +15,9 @@ import type {OutcomeBinding,OutcomeDetail,ReuseInput} from "../../shared/outcome
 import type {PersonalMemory,Routing} from "../../shared/projectTasks"
 import {dispatchController,DispatchNotSent,type NativeGate} from "../tasks/dispatch"
 import {consoleReader,supportsConsole} from "../tasks/agentConsole"
+import {centerReader} from "../tasks/taskCenter"
+declare const __TASK_CENTER__:boolean
+declare const __LAUNCH__:boolean
 import {runtimeReviewSeal} from "../tasks/runtimeReview"
 import {historyPage,historyQuery} from "../tasks/history"
 import {quoteBlock,type AttachmentRequest,type Execution,type ExecutionTarget,type ImportedFiles,type Excerpt} from "../../shared/conversation"
@@ -156,9 +159,18 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(hell
     resume(run)
   }
   negotiated(hello,tag)
+  // Only a subscription acknowledged on this exact transport may be
+  // retired after a binding change. Never forward renderer-supplied frames.
+  const subscriptions=new Set<string>()
   const verifyBinding=async()=>requireValid(await identity(db)===bound && (await readFile(active,"utf8"))===tag &&
       (await readFile(intent,"utf8"))===owner,"ERR_SCOPE_INVALID")
   return async <T>(cmd:unknown,subscription?:Subscription,current?:()=>boolean)=>{
+    const operation=cmd as {op:string;subscription?:string}
+    if(operation.op==="console.unsubscribe"){
+      const id=operation.subscription
+      requireValid(typeof id==="string"&&subscriptions.delete(id),"ERR_SCOPE_INVALID")
+      return send<T>({op:"console.unsubscribe",subscription:id})
+    }
     try{
       await verifyBinding()
       if(current)requireValid(current(),"ERR_APPROVAL_STALE")
@@ -167,11 +179,17 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(hell
       throw error
     }
     const response=await send<T>(cmd,subscription)
-    if(/^(console\.|session\.|dispatch\.|directory\.)/.test((cmd as {op:string}).op)){
+    if(/^(console\.|session\.|dispatch\.|directory\.)/.test((cmd as {op:string}).op)||
+      (cmd as {op:string}).op==="space.page"&&(cmd as {view?:string}).view==="center"){
       try{await verifyBinding()}catch(error){
         if(subscription)void send({op:"console.unsubscribe",subscription:(response as {subscription:string}).subscription}).catch(()=>{})
         throw error
       }
+    }
+    if(subscription&&operation.op==="console.subscribe"){
+      const id=(response as {subscription:string}).subscription
+      requireValid(typeof id==="string","ERR_SCOPE_INVALID")
+      subscriptions.add(id)
     }
     return response
   }
@@ -184,7 +202,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let journal:PendingJournal|undefined
   let contexts:ContextJournal|undefined
   let authority=false
-  let canObserve=false,canWatch=false,canDispatch=false,disconnected=false
+  let canObserve=false,canWatch=false,canDispatch=false,canCenter=false,disconnected=false
   let conversationTag="",directoryTag=""
   let canFind=false
   let canDistribute=false,deletingBoard=false
@@ -194,6 +212,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   },({capabilities,client_id,registration_ref,pending_root},tag)=>{
     const has=(feature:string)=>capabilities?.includes(feature)===true
     canObserve=supportsConsole(capabilities)
+    canCenter=typeof __TASK_CENTER__!=="undefined"&&__TASK_CENTER__&&has("task_center_read_v1")
     canWatch=canObserve&&has("agent_console_events_v1")
     conversationTag=has("conversation_read_v1")?tag:""
     canFind=has("conversation.find")
@@ -206,7 +225,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       contexts=contextJournal(pending_root,{client_id,registration_ref},execution.storage)
       canDispatch=true
     }
-  })
+  }).catch(error=>{init=undefined;throw error})
   const send:Send=async<T>(cmd:unknown,subscription?:Subscription)=>{
     const document=epoch,session=sessionEpoch
     const op=(cmd as {op:string}).op
@@ -220,6 +239,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   const gates=dispatchController(send,()=>canDispatch&&!disconnected,
     (title,message,body,action,cancel)=>confirm(epoch,title,message,body,action,cancel),()=>journal)
   const observer=consoleReader(send,detail,()=>canWatch&&!disconnected,notify,gates.issue)
+  const center=centerReader(send,()=>canWatch&&!disconnected,notify)
   // Inline runs and the console share the native reader. A session event only
   // invalidates its own projection. Re-read the exact message and task binding.
   const executions=new Map<string,{watch:ReturnType<typeof watchPage>;timer:ReturnType<typeof setTimeout>}>()
@@ -243,19 +263,25 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   }
   void closed?.then(()=>{
     disconnected=true
+    center.reset()
     invalidate()
     observer.close()
     if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send("project-console-disconnected")
   })
   // Only main follows backend cursors. Keep the combined search index and
   // status counts complete without putting an unbounded page on the pipe.
-  let recovering:Promise<unknown>|undefined
+  let recovery:Promise<void>|undefined
+  async function recoverConnection(){
+    const prior=attached
+    await (recovery??=gates.recover().catch(()=>{}))
+    if(prior&&await prior.job.progress()===null&&prior===attached)attached=undefined
+  }
   async function list():Promise<ProjectState>{
     type Cursor=[number,string,string]
     type Page=ProjectState & {next:Cursor|null}
     const {home,spaces,plans,tasks,next}=await send<Page>({op:"space.page",after:null})
     // A restart can settle a pending receipt but can never replay a decision.
-    recovering??=gates.recover().catch(()=>{})
+    await recoverConnection()
     let after=next
     const seen=new Set<string>()
     while(after){
@@ -271,10 +297,11 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     if(prior){
       const {id,space}=prior.job
       const plan=plans.find(p=>p.id===id&&p.space===space&&p.session===prior.session)
-      if(!plan?.delivered&&await prior.job.progress()){
+      if(!plan?.delivered){
         if(plan)plan.background=true
       }else if(attached===prior)attached=undefined
     }
+    if(canCenter)for(const space of spaces)space.centerRef=center.project(space.id)
     return {home,spaces,plans,tasks}
   }
   let epoch=0,busy=false
@@ -306,7 +333,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let leaving=false
   const currentLoop=()=>loop??attached?.job
   const stopPending=()=>{if(!leaving&&!currentLoop()?.authorized())void currentLoop()?.stop().catch(()=>{})}
-  const reset=()=>{epoch++;observer.close();stopPending();void release().catch(()=>{});selected.clear();holds.clear()}
+  const reset=()=>{epoch++;observer.close();center.reset();stopPending();void release().catch(()=>{});selected.clear();holds.clear()}
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
   win.once("closed",reset)
@@ -350,22 +377,47 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       task.reviewSeal=runtimeReviewSeal(task)
     return task
   }
-  bind("list",false,async input=>{requireValid(input===undefined);return list()})
+  bind("list",false,async input=>{
+    if(input===undefined)return list()
+    requireValid(canCenter&&!disconnected&&input?.view==="center")
+    return Object.hasOwn(input,"ref")?center.resolve(input):center.list(input)
+  })
   bind("dispatch",false,token=>gates.act(token))
   bind("console-available",false,async input=>{
+    if(exact(input,["view","initial"])&&input.view==="center"&&input.initial===true){
+      if(!(typeof __TASK_CENTER__!=="undefined"&&__TASK_CENTER__||typeof __LAUNCH__!=="undefined"&&__LAUNCH__))return null
+      await ready()
+      requireValid(!disconnected,"ERR_SCOPE_INVALID")
+      const {home,spaces}=await send<ProjectState>({op:"space.page",after:null})
+      await recoverConnection()
+      return {home,enabled:canCenter,spaces:spaces.map(({id,session,revision,name})=>({
+        id,session,revision,name,...(canCenter?{centerRef:center.project(id)}:{})
+      }))}
+    }
+    if(exact(input,["view"])&&input.view==="center"){
+      await ready()
+      return canCenter&&!disconnected
+    }
     requireValid(input===undefined)
     await ready()
     return canObserve&&!disconnected
   })
   bind("console-watch",false,async input=>{
+    if(canCenter&&canWatch&&!disconnected&&input?.view==="center")return center.observation("watch",input)
     requireValid(canWatch&&!disconnected&&valid(input),"ERR_SCOPE_INVALID")
     const execution=executions.get(input)
     if(!execution)return observer.watch(input)
     clearTimeout(execution.timer)
     try{return await execution.watch.start()}catch{releaseObservation(input);return false}
   })
-  bind("console-release",false,async input=>{requireValid(valid(input));releaseObservation(input)})
-  bind("console-close",false,async input=>{requireValid(input===undefined);observer.close()})
+  bind("console-release",false,async input=>{
+    if(canCenter&&input?.view==="center")return center.observation("release",input)
+    requireValid(valid(input));releaseObservation(input)
+  })
+  bind("console-close",false,async input=>{
+    if(canCenter&&input?.view==="center")return center.observation("close",input)
+    requireValid(input===undefined);observer.close()
+  })
   for(const [name,read] of [
     ["snapshot",observer.snapshot],["detail",observer.detail],["open",observer.openTask],
   ] as const){
@@ -827,6 +879,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   bind("loop-status",false,async ref=>{
     const job=activeLoop(ref)
     const status=await job?.progress()
+    if(job&&status===null&&attached?.job===job)attached=undefined
     if(!job||!status||!canDispatch||["authorizing","stopping"].includes(status.stage))return status??null
     const view=await planGate(ref)
     if(!view.controlled)return status

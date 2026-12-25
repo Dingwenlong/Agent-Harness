@@ -43,6 +43,10 @@ for (const [name, entry] of Object.entries(entries)) {
     alias: { "@jitl/quickjs-wasmfile-release-sync/emscripten-module":
       require.resolve("@jitl/quickjs-wasmfile-release-sync/emscripten-module") },
     external: ["electron"],
+    define: {
+      __TASK_CENTER__: JSON.stringify(process.argv.includes("--task-center")),
+      __LAUNCH__: JSON.stringify(process.argv.includes("--launch")),
+    },
     outfile: "dist/" + name + ".cjs",
   })
 }

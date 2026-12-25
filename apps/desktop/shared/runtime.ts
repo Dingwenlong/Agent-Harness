@@ -21,7 +21,7 @@ export type RuntimeEvidence={
   version?:number;hash?:string;evidence?:string;output?:string;reviewable?:boolean
 }
 export type RuntimeResult=
-  |{mode:RuntimeMode}
+  |{mode:RuntimeMode;coldStart?:boolean}
   |{session:{protocol:"centaurus.runtime";version:1;valid_until:number;capabilities:string[]}}
   |{page:RuntimePage}
   |{history:import("./history").HistoryPage}

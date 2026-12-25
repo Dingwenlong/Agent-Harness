@@ -2,7 +2,7 @@ import {text as tr,uiLocale,uiStatus} from "../../shared/uiLocale"
 import React, { useEffect, useRef, useState } from "react"
 import {
   ChevronRight,
-  SquarePen, ListChecks, FolderOpen, Blocks, Activity,
+  SquarePen, ListChecks, FolderOpen, Blocks, Activity, Gauge,
   PanelsTopLeft, UserRound, Settings,
   CodeXml, FileText, Plus, X,
 } from "lucide-react"
@@ -81,10 +81,11 @@ type RailProps = Navigation & {
   view: Page; board?: Board; detail?: string; busy: boolean
   pending: number; candidates: number; create: () => void
   sessions?: React.ReactNode
+  center?:boolean
   observe?:()=>void
   switchBoard: (id: number) => void
 }
-export function Rail({ rows, boards, view, board, pending, detail, busy, candidates, go, open, create, switchBoard, sessions, observe }: RailProps) {
+export function Rail({ rows, boards, view, board, pending, detail, busy, candidates, go, open, create, switchBoard, sessions, observe,center }: RailProps) {
   return <>
     <div className="menu">
       <button onClick={() => go("home")} className={view === "home" ? "active" : ""} aria-label={tr("nav.home")} aria-keyshortcuts="Alt+N" title={tr("nav.newTip")}>
@@ -92,13 +93,13 @@ export function Rail({ rows, boards, view, board, pending, detail, busy, candida
       </button>
       {(["tasks", "library", "apps"] as const).map(k => (
         <React.Fragment key={k}>
-        <button aria-label={labels[k]} title={{tasks:tr("nav.tasksTip"),library:tr("nav.libraryTip"),apps:tr("nav.extensionsTip")}[k]} className={view===k||(view==="knowledge"&&k==="library")?"active":""} onClick={() => go(k)}>
-          {React.createElement({tasks:ListChecks, library:FolderOpen, apps:Blocks}[k])}
-          {labels[k]}
+        <button aria-label={center&&k==="tasks"?tr("center.title"):labels[k]} title={{tasks:tr(center?"center.tip":"nav.tasksTip"),library:tr("nav.libraryTip"),apps:tr("nav.extensionsTip")}[k]} className={view===k||(view==="knowledge"&&k==="library")?"active":""} onClick={() => go(k)}>
+          {React.createElement({tasks:center?Gauge:ListChecks, library:FolderOpen, apps:Blocks}[k])}
+          {center&&k==="tasks"?tr("center.title"):labels[k]}
           {k === "library" && !!candidates && <em>{candidates}</em>}
           {k === "tasks" && !!pending && <em>{pending}</em>}
         </button>
-        {k==="tasks"&&observe&&<button aria-label={labels.console} title={tr("nav.consoleTip")}
+        {k==="tasks"&&!center&&observe&&<button aria-label={labels.console} title={tr("nav.consoleTip")}
           className={view==="console"?"active":""} onClick={observe}><Activity/>{labels.console}</button>}
         </React.Fragment>
       ))}

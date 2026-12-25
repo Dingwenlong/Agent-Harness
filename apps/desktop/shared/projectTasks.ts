@@ -12,7 +12,7 @@ export type KnowledgeCitation=Pick<import("./library").LibraryAtom,
   "id"|"name"|"body"|"scope"|"version"|"source"|"filename"|"sourceVersion"|"location"|"sourceHash"|"quote"|"seal">
 export type Routing={mode:string;revision:number;executor:Executor;packageHash?:string|null;model:string;required:string;cases:ProjectCase[];maxModelCalls:number;units:RouteUnit[];delivery:"message"|"file";knowledge?:KnowledgeCitation[];turn?:{preferences:string[];skill:{name:string;version:number;digest:string}|null}}
 export type BoardSelection={board:number;revision:number;items:{id:number;version:number}[];backfill:boolean}
-export type Project = { id:string; name:string; revision:number; session:string }
+export type Project = { id:string; name:string; revision:number; session:string; centerRef?:string }
 export type ProjectSource = { name:string; snapshot:string }
 export type LocalAction = "checklist" | "report" | "review" | "patch"
 export const localLabels:Record<LocalAction,string> = {
@@ -127,6 +127,7 @@ export type PersonalMemory = {
 }
 export type PersonalMemoryInput = {action:"read"} | ({action:"save"} & PersonalMemory)
 export type ProjectAPI = OutcomeAPI & import("./conversation").ConversationAPI & {
+  center:import("./taskCenter").CenterAPI
   console:import("./agentConsole").ConsoleAPI
   dispatch:(token:string)=>Promise<boolean>
   personalMemory:(input:PersonalMemoryInput)=>Promise<PersonalMemory>

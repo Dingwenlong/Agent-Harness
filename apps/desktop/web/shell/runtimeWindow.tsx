@@ -11,21 +11,24 @@ import {DesktopFrame} from "./shell"
 import {HistoryPicker} from "../features/chat/historyPicker"
 import "./runtimeWindow.css"
 
-export function RuntimeWindow({children}:{children:(review?:RuntimeReview)=>React.ReactNode}){
+export function RuntimeWindow({children}:{children:(review?:RuntimeReview,coldStart?:boolean)=>React.ReactNode}){
+  const [coldStart,setColdStart]=useState(false)
   const [mode,setMode]=useState<RuntimeMode>()
   const [review,setReview]=useState<RuntimeReview>()
   useEffect(()=>{
     let disconnected=false
     const off=window.harness.onRuntimeClosed(()=>{disconnected=true;setMode("unavailable")})
     void window.harness.runtime({action:"mode"}).then(result=>{
-      if(!disconnected)setMode("mode" in result?result.mode:"unavailable")
+      if(disconnected)return
+      setColdStart("mode" in result&&result.mode==="owned"&&result.coldStart===true)
+      setMode("mode" in result?result.mode:"unavailable")
     }).catch(()=>setMode("unavailable"))
     return off
   },[])
   if(!mode)return null
-  if(mode==="owned"||mode==="reattached")return children(review)
+  if(mode==="owned"||mode==="reattached")return children(review,coldStart)
   return <Attached key={mode} unavailable={mode==="unavailable"}
-    ready={value=>{setReview(value);setMode("owned")}} offline={()=>setMode("unavailable")}/>
+    ready={value=>{setColdStart(false);setReview(value);setMode("owned")}} offline={()=>setMode("unavailable")}/>
 }
 
 function Attached({unavailable,ready,offline}:{

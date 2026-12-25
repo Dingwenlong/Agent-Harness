@@ -164,6 +164,15 @@ const api: Desktop = {
     excerpts:input=>ipcRenderer.invoke("project-excerpts",input),
     history:input=>ipcRenderer.invoke("project-history",input),
     marks:input=>ipcRenderer.invoke("project-marks",input),
+    center:{
+      initial:()=>ipcRenderer.invoke("project-console-available",{view:"center",initial:true}),
+      available:()=>ipcRenderer.invoke("project-console-available",{view:"center"}),
+      page:input=>ipcRenderer.invoke("project-list",{...input,view:"center"}),
+      resolve:(snapshot,ref)=>ipcRenderer.invoke("project-list",{view:"center",snapshot,ref}),
+      watch:snapshot=>ipcRenderer.invoke("project-console-watch",{view:"center",snapshot}),
+      release:snapshot=>ipcRenderer.invoke("project-console-release",{view:"center",snapshot}),
+      close:snapshot=>ipcRenderer.invoke("project-console-close",{view:"center",snapshot}),
+    },
     console:{
       available:()=>ipcRenderer.invoke("project-console-available"),
       snapshot:input=>ipcRenderer.invoke("project-console-snapshot",input),

@@ -3,6 +3,7 @@ import {startLocale,useLocale} from "./features/settings/locale"
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import {RuntimeWindow} from "./shell/runtimeWindow"
+import {centerLink} from "./shell/centerLink"
 import {CanvasLinks} from "./features/extensions/directoryCanvas"
 import {
   BookOpen,
@@ -484,7 +485,6 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
         <div className="row">
           {loadFailed && <button className="primary" onClick={loadInitial}>{tr("common.retry")}</button>}
           <button className="outline" onClick={() => leave("home")}>返回首页</button>
-          <button className="outline" onClick={() => location.reload()}>{tr("chat.reload")}</button>
         </div>
       </div></main>
     )
@@ -1094,8 +1094,12 @@ function Studio({entry,leave,appearance,projects,onShell,bridge,preparePersonal,
 }
 function DesktopApp(){
   useLocale()
-  return <RuntimeWindow>{review=><ShellTitles>
-    <ProjectDesk runtimeReview={review} studio={(entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating)=><Studio {...{entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating}}/>}/>
+  return <RuntimeWindow>{(review,coldStart)=><ShellTitles>
+    <ProjectDesk runtimeReview={review} coldStart={coldStart} initialRoute={initialRoute} studio={(entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating)=><Studio {...{entry,leave,appearance,projects,onShell,bridge,preparePersonal,canvasAllowed,navigating}}/>}/>
   </ShellTitles>}</RuntimeWindow>
 }
+// Consume only known local navigation hints before IPC. Keep the main
+// process's exact file URL, main-frame and sender checks unchanged.
+const initialRoute=centerLink(location.hash)
+if(initialRoute)history.replaceState(null,"",location.href.split("#")[0])
 void startLocale().then(()=>createRoot(document.getElementById("root")!).render(<DesktopApp/>))

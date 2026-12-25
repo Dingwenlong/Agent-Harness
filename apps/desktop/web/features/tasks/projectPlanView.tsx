@@ -36,7 +36,7 @@ function statistics(f:ToolFact,checklist:boolean){
   }
 }
 
-function Running({plan,replace,settled,observe}:{plan:PlanRow;replace:(text:string)=>Promise<void>;settled?:()=>Promise<void>;observe?:()=>void}){
+function Running({plan,replace,settled,observe,center}:{center?:boolean;plan:PlanRow;replace:(text:string)=>Promise<void>;settled?:()=>Promise<void>;observe?:()=>void}){
   const api=window.harness.projects
   const [state,set]=useState<LoopProgress>({stage:"authorizing",facts:[]})
   const [records,expand]=useState(false)
@@ -105,7 +105,7 @@ function Running({plan,replace,settled,observe}:{plan:PlanRow;replace:(text:stri
     </ExecutionPanel>}
     <div className="row project-plan-footer">
       <span>限时 10 分钟 · 停止后不会重跑，已发出的请求可能消耗额度</span><span className="grow"/>
-      {observe&&!editing&&<button className="ct-minor" onClick={observe}>查看 Agent 控制台</button>}
+      {observe&&!editing&&<button className="ct-minor" onClick={observe}>{center?tr("center.title"):"查看 Agent 控制台"}</button>}
       {!editing&&(!state.controlled||state.dispatch)&&<button className="outline" disabled={!canHold}
         onClick={()=>void hold(!paused).catch(()=>fail(true))}>
         {holding?"核对中…":state.dispatch?.review?tr("console.recheck"):paused?"继续执行":"暂停执行"}</button>}
@@ -115,7 +115,8 @@ function Running({plan,replace,settled,observe}:{plan:PlanRow;replace:(text:stri
   </article></section>
 }
 
-export function ProjectPlanView({plan,project,back,run,refresh,delivered,busy,revise,observe}:{
+export function ProjectPlanView({plan,project,back,run,refresh,delivered,busy,revise,observe,center,onObservation}:{
+  center?:boolean;onObservation?:(active:boolean)=>void
   observe?:(close:()=>void)=>React.ReactNode
   plan:PlanRow;project:string;back:()=>void;run:(fn:()=>Promise<void>)=>Promise<void>;busy:boolean
   revise:(text:string)=>void;refresh:()=>Promise<void>;delivered:(task:TaskDetail)=>void
@@ -128,6 +129,12 @@ export function ProjectPlanView({plan,project,back,run,refresh,delivered,busy,re
   const [multi,setMulti]=useState(false)
   const [running,setRunning]=useState(false)
   const [observing,showConsole]=useState(false)
+  const watching=!!(observing&&observe&&(running||plan.background))
+  React.useLayoutEffect(()=>{
+    if(!watching)return
+    onObservation?.(true)
+    return ()=>onObservation?.(false)
+  },[watching,onObservation])
   const replacement=useRef<string|undefined>(undefined)
   const replace=async(text:string)=>{
     replacement.current=text
@@ -171,8 +178,8 @@ export function ProjectPlanView({plan,project,back,run,refresh,delivered,busy,re
   })
   if((running||plan.background)&&observing&&observe)return observe(()=>showConsole(false))
   const inspect=observe?()=>showConsole(true):undefined
-  if(running)return <Running plan={plan} replace={replace} observe={inspect}/>
-  if(plan.background)return <Running plan={plan} replace={replace} observe={inspect} settled={async()=>{
+  if(running)return <Running center={center} plan={plan} replace={replace} observe={inspect}/>
+  if(plan.background)return <Running center={center} plan={plan} replace={replace} observe={inspect} settled={async()=>{
     const saved=(await api.list()).plans.find(p=>p.id===ref.id&&p.space===ref.space&&p.session===plan.session)
     if(saved?.background)throw Error("正在核对后台任务")
     if(saved?.delivered)delivered(await api.detail(ref))
@@ -181,7 +188,7 @@ export function ProjectPlanView({plan,project,back,run,refresh,delivered,busy,re
   return <section className="ct-start">
     <article className="project-plan" inert={busy}>
       <div className="row spread">
-        <button className="ct-minor" onClick={back}><ArrowLeft size={16}/>返回任务中心</button>
+        <button className="ct-minor" onClick={back}><ArrowLeft size={16}/>{center?tr("center.return"):"返回任务中心"}</button>
         <span className="project-path">{project} · 计划已保存</span>
       </div>
       <p className="row project-plan-origin"><Sparkles size={16}/>ChatGPT 规划</p>

@@ -116,13 +116,15 @@ export function useProjectSessions(fail:(s:string)=>void){
 const railKey=(home:string)=>"centaurus.projectRail.v1."+home
 export type ProjectRailState={
   expanded:Set<string>;boardsOpen:Record<string,boolean>;archived:boolean
-  space:string;session?:string;board?:number
+  space:string;session?:string;board?:number;unavailable?:boolean
 }
 export function readProjectRail(home:string,projects:Project[]):ProjectRailState{
   const state:ProjectRailState={expanded:new Set(),boardsOpen:{},archived:false,space:home}
   try{
     const saved=JSON.parse(localStorage.getItem(railKey(home))??"null")
-    if(!saved||!Array.isArray(saved.expanded))return state
+    if(!saved)return state
+    if(!Array.isArray(saved.expanded)||!projects.some(p=>p.id===saved.space))state.unavailable=true
+    if(!Array.isArray(saved.expanded))return state
     const expanded=new Set(saved.expanded)
     for(const {id} of projects){
       if(expanded.has(id))state.expanded.add(id)
@@ -133,7 +135,7 @@ export function readProjectRail(home:string,projects:Project[]):ProjectRailState
       else if(Number.isSafeInteger(saved.board)&&saved.board>0)state.board=saved.board
     }
     state.archived=saved.archived===true
-  }catch{ /* Storage can be unavailable or contain a partial preference. */ }
+  }catch{state.unavailable=true}
   return state
 }
 

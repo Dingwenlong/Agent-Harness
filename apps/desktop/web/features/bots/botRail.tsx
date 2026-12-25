@@ -10,13 +10,14 @@ const faces=[
 
 // A live view publishes only its already-authorized read model. Never open
 // another console page: doing so would retire the foreground page's grants.
-export const BotActivity=React.createContext<(value?:Observation)=>void>(()=>{})
+export const BotActivity=React.createContext<React.Dispatch<React.SetStateAction<Observation|undefined>>>(()=>{})
 export function useBotActivity(value?:Observation){
   const publish=useContext(BotActivity)
   useLayoutEffect(()=>{
     if(!value)return
     publish(value)
-    return ()=>publish()
+    // A late cleanup can only retire its own publication.
+    return ()=>publish(current=>current===value?undefined:current)
   },[publish,value])
 }
 

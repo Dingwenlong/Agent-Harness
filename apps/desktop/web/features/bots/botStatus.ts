@@ -12,7 +12,7 @@ export type BotState=keyof typeof statusLabels
 export type Work={
   id:string;slot:Slot;status:BotState;title:string;note:string;view?:()=>void
 }
-export type Observation={space:string;rows:Work[];scope?:string;unavailable?:boolean}
+export type Observation={space:string;rows:Work[];scope?:string;unavailable?:boolean;center?:boolean}
 export type Preview=ExecutionPreview & {action:LocalAction}
 const rank:Record<BotState,number>={review:0,blocked:1,unknown:2,running:3,queued:4,paused:5,done:6,idle:7}
 export function groupWork(rows:Work[]){

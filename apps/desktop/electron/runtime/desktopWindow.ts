@@ -8,14 +8,23 @@ import {exact} from "./desktopChannel"
 type Register=(channel:string,fn:(input:any)=>Promise<unknown>)=>void
 type Switch={review?:RuntimeReview;finish:(result:RuntimeResult)=>void}
 type Host={daemon:DesktopDaemon;ready:()=>Promise<void>}
+declare const __LAUNCH__:boolean
+let firstWindow=true
 
 // No legacy handler is registered until the caller owns the profile or has
 // passed resident handoff. Switching requires an explicit one-shot gesture.
 export async function desktopWindow(win:BrowserWindow,daemon:DesktopDaemon,register:Register,load:()=>Promise<void>):Promise<Host|undefined>{
   let mode:RuntimeMode=await daemon.mode
+  // Take the original handshake once, before a handoff can change mode.
+  let cold=firstWindow&&mode==="owned"&&typeof __LAUNCH__!=="undefined"&&__LAUNCH__
+  firstWindow=false
   let browser:ReturnType<typeof desktopBrowser>|undefined
   register("runtime",async input=>{
-    if(exact(input,["action"])&&input.action==="mode")return {mode}
+    if(exact(input,["action"])&&input.action==="mode"){
+      const coldStart=cold
+      cold=false
+      return coldStart?{mode,coldStart}:{mode}
+    }
     if(mode!=="runtime_attached"||!browser)return {error:"unavailable"}
     return browser.invoke(input)
   })
