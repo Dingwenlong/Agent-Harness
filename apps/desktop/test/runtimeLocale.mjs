@@ -5,12 +5,15 @@ import {bundle} from "./daemonFixture.mjs"
 const {outputFiles}=await build({stdin:{contents:[
   'export * from "./shared/uiLocale"','export * from "./shared/desktopCopy"','export * from "./shared/historyLocale"',
   'export * from "./shared/workspaceLocale"','export * from "./shared/textSurfaceLocale"',
+  'export * from "./shared/homeChatLocale"','export * from "./shared/homeChat"',
+  'export {homeReply} from "./electron/models/homeChat"',
   'export * from "./electron/runtime/applicationLocale"'].join("\n"),resolveDir:process.cwd(),loader:"ts"},
   platform:"node",bundle:true,write:false,format:"esm"})
-const {applicationLocale,desktopCopy,historyLocale,workspaceLocale,textSurfaceLocale,text,applyLocale,uiLocale,uiStatus,loadCopy,listenLocale,uiNumber}=
+const {applicationLocale,desktopCopy,historyLocale,workspaceLocale,textSurfaceLocale,homeChatLocale,
+  text,applyLocale,uiLocale,uiStatus,loadCopy,listenLocale,uiNumber,kindLabel,chatKind,chatError,homeReply}=
   await import("data:text/javascript;base64,"+Buffer.from(outputFiles[0].contents).toString("base64"))
-const lines={...desktopCopy,...historyLocale,...workspaceLocale,...textSurfaceLocale}
-assert.equal(Object.keys(lines).length,[desktopCopy,historyLocale,workspaceLocale,textSurfaceLocale]
+const lines={...desktopCopy,...historyLocale,...workspaceLocale,...textSurfaceLocale,...homeChatLocale}
+assert.equal(Object.keys(lines).length,[desktopCopy,historyLocale,workspaceLocale,textSurfaceLocale,homeChatLocale]
   .reduce((count,part)=>count+Object.keys(part).length,0),"duplicate language keys")
 const flush=()=>new Promise(resolve=>setImmediate(resolve))
 const exchanges=[]
@@ -73,6 +76,25 @@ for(const [key,values] of Object.entries(lines)){
   }
 }
 const fallback=loadCopy(1,{"nav.settings":["设置","","設定"],"chat.turns":["{count} 轮对话","broken {other}","{count} 輪對話"]})
+for(const key of ["nav.console","console.project","console.mode","bot.page"])assert.match(lines[key][2],/主控台/,key)
+for(const key of ["locale.conflict","locale.resolveDetail","dispatch.revisions","ctx.revision"])assert.match(lines[key][2],/版本/,key)
+for(const [key,[cn,,tw]] of Object.entries(lines)){
+  if(cn.includes("请求"))assert.match(tw,/請求/,key)
+}
+const sent={id:"synthetic",text:"原文 / Original",kind:"text"}
+const failed={...sent,model:"example",status:"failed",error:"ERR_PLAN_LIMIT"}
+const original=homeReply(sent,[failed])
+for(const [lang,kind,rule] of [["en","Planning","project rules"],["zh-TW","規劃","專案規則"],["zh-CN","规划","项目规则"]]){
+  applyLocale(lang)
+  assert.equal(kindLabel(chatKind("列出准备步骤")),kind)
+  assert(chatError("ERR_PROJECT_RULE").includes(rule))
+  assert.equal(chatError("ERR_APPROVAL_STALE"),chatError("ERR_POLICY_CHANGED"))
+  for(const key of Object.keys(homeChatLocale).filter(k=>k.startsWith("home.error."))){
+    assert.equal(chatError(key.slice("home.error.".length)),text(key))
+  }
+  assert.equal(chatError("ERR_UNKNOWN"),text("home.failed"))
+  assert.deepEqual(homeReply(sent,[failed]),original,"display language must not change the saved transcript")
+}
 assert.equal(fallback("nav.settings",{},"en"),"设置")
 for(const broken of ["Settings {bad_name}","Settings }","Settings\0hidden","   "]){
   assert.equal(loadCopy(1,{"nav.settings":["设置",broken,"設定"]})("nav.settings",{},"en"),"设置")
@@ -217,10 +239,18 @@ closed();await flush()
 assert.equal(listener,undefined)
 await choose("en");await flush()
 assert.equal(count("set"),refused+1)
-mode="invalid"
-const blank=applicationLocale(()=>{})
-await blank.attach({...bridge,closed:new Promise(()=>{})})
-assert.deepEqual(await blank.invoke({action:"current"}),{language:"zh-CN",issue:"unavailable",temporary:false,saving:false,connected:false})
+for(mode of ["invalid","offline","other_session"]){
+  const blank=applicationLocale(()=>{})
+  const writes=count("set")
+  await blank.attach({...bridge,closed:new Promise(()=>{})})
+  assert.deepEqual(await blank.invoke({action:"current"}),{language:"zh-CN",issue:mode==="other_session"?"other_session":"unavailable",
+    temporary:false,saving:false,connected:false})
+  const temp=await blank.invoke({action:"choose",language:"zh-TW"})
+  assert.equal(temp.language,"zh-TW")
+  assert(temp.temporary)
+  assert.equal(count("set"),writes)
+  blank.dispose()
+}
 
 // The private lane must deliver revision notices without leaking any value or
 // confusing an in-flight task response with a settings response.

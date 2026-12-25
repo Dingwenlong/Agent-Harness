@@ -46,14 +46,14 @@ export function useAppearance() {
 
 function ColorField({name, value, commit}:{name:ColorKey;value:string;commit:(value:string)=>boolean}) {
   const [draft, edit]=useState(value)
-  const [error, warn]=useState("")
+  const [error, warn]=useState<""|"settings.invalidHex"|"settings.lowContrast">("")
   const label=tr("settings."+name)
   useEffect(()=>{edit(value);warn("")},[value])
   function save(input:string){
     const hex=input.trim().toUpperCase().replace(/^#?/,"#")
     if(hex===value){edit(value);warn("");return}
-    if(!validHex(hex))warn("请输入 6 位十六进制颜色")
-    else if(!commit(hex))warn("前景和背景太接近，请换一个颜色")
+    if(!validHex(hex))warn("settings.invalidHex")
+    else if(!commit(hex))warn("settings.lowContrast")
     else {edit(hex);warn("");return}
     edit(value)
   }
@@ -68,7 +68,7 @@ function ColorField({name, value, commit}:{name:ColorKey;value:string;commit:(va
           if(e.key==="Escape"){e.stopPropagation();edit(value);warn("")}
         }}/>
     </div>
-    <small role="status" hidden={!error}>{error}</small>
+    <small role="status" hidden={!error}>{error&&tr(error)}</small>
   </div>
 }
 

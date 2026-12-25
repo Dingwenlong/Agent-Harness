@@ -419,6 +419,11 @@ try{
       await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
       await page.waitForFunction(()=>document.hasFocus())
     }
+    const language=async language=>{
+      await foreground()
+      await page.evaluate(language=>window.harness.locale({action:"choose",language}),language)
+      await page.waitForFunction(language=>document.documentElement.lang===language,language)
+    }
     const send=async(keyboard=false)=>{
       await foreground()
       if(keyboard)await ask.press("Enter")
@@ -432,6 +437,19 @@ try{
     await delivery.getByLabel("必含文字").fill("local check only")
     await delivery.getByLabel("最多字数").fill("0")
     assert(await button("发送").isDisabled())
+    const instructions=await delivery.getByText(/以下指令一起发送给 OpenAI/).textContent()
+    for(const [lang,kind,warning] of [["en","Auto · Text","Check the character limit for local checks."],
+      ["zh-TW","自動 · 文字","請核對本機驗收的字數上限。"]]){
+      await language(lang)
+      await delivery.getByText(kind,{exact:false}).waitFor()
+      await delivery.getByText(warning,{exact:true}).waitFor()
+      assert.equal(await ask.inputValue(),"synthetic first")
+      assert.equal(await delivery.locator(".criteria input").first().inputValue(),"local check only")
+      assert.equal(await delivery.locator("details > div").filter({hasText:"OpenAI"}).last()
+        .evaluate(el=>el.textContent.split("\n").slice(1).join("\n")),instructions.split("\n").slice(1).join("\n"))
+      assert(await page.locator(".ct-send").isDisabled())
+    }
+    await language("zh-CN")
     await delivery.getByLabel("最多字数").fill("100")
     assert.equal(await page.evaluate(()=>window.harness.claimChat(document.querySelector(".ct-send").dataset.chatTicket,"synthetic first")===undefined),true)
     assert.equal((await page.evaluate(()=>window.harness.homeChat({action:"send",body:"synthetic first",ticket:"a".repeat(32)}))).error,"ERR_INVALID_REQUEST")
@@ -478,6 +496,15 @@ try{
     await delivery.getByText(/自动 · 协作/).click()
     await delivery.getByLabel("原始源码").fill("synthetic")
     assert(await button("发送").isDisabled())
+    await language("en")
+    await delivery.getByText(/Auto · Collaboration/).waitFor()
+    assert.equal(await delivery.getByLabel("Original source code").inputValue(),"synthetic")
+    await delivery.getByText("Check the additional requirements, source code and test cases.").waitFor()
+    await language("zh-TW")
+    await delivery.getByText(/自動 · 協作/).waitFor()
+    assert.equal(await delivery.getByLabel("原始碼").inputValue(),"synthetic")
+    assert.equal((await trace()).calls.filter(c=>c.method==="text.send").length,4)
+    await language("zh-CN")
     await delivery.getByLabel("原始源码").fill("")
     await delivery.getByLabel("必含文字").fill("通知")
     await delivery.getByText(/自动 · 协作/).click()

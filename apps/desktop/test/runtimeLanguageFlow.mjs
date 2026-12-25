@@ -30,6 +30,34 @@ const appearance=page=>page.locator(".appearance").evaluate(root=>({
   theme:root.querySelector(".theme-picker select").value,
   size:root.querySelector('input[name="reading"]:checked').value,
 }))
+async function invalidColors(page){
+  const messages={
+    "zh-CN":["请输入 6 位十六进制颜色","前景和背景太接近，请换一个颜色"],
+    en:["Enter a 6-digit hex color","Text and background colors are too similar. Choose another color."],
+    "zh-TW":["請輸入 6 位十六進位色碼","前景與背景顏色太接近，請改用其他顏色"],
+  }
+  const stored=()=>page.evaluate(()=>localStorage.getItem("centaurus.appearance.v1"))
+  const before=await stored()
+  assert(before)
+  const color=name=>page.locator(`.color-field[data-field="${name}"]`)
+  const hex=name=>color(name).locator('input[type="text"]')
+  const fields=["accent","ink"]
+  const original=await Promise.all(fields.map(name=>hex(name).inputValue()))
+  // Keep both validation errors visible across locale changes. Each failed
+  // commit should revert to its previous value without changing preferences.
+  await hex("accent").fill("#ZZZZZZ")
+  await hex("accent").press("Enter")
+  await hex("ink").fill(await hex("paper").inputValue())
+  await hex("ink").press("Enter")
+  return async lang=>{
+    for(const [i,name] of fields.entries()){
+      const status=color(name).getByRole("status")
+      assert.equal(await status.innerText(),messages[lang][i])
+      assert.equal(await hex(name).inputValue(),original[i])
+    }
+    assert.equal(await stored(),before)
+  }
+}
 try{
   // Exercise the production first-profile path. Only this process sees the
   // disposable LOCALAPPDATA. Do not pre-create the profile or ledger.
@@ -207,11 +235,14 @@ try{
         const customized=await appearance(page)
         assert.notEqual(customized.theme,defaults.theme)
         assert.notEqual(customized.size,defaults.size)
+        const checkColors=await invalidColors(page)
+        await checkColors("zh-CN")
         for(const lang of ["en","zh-TW"]){
           await select.selectOption(lang)
           await check(page,lang)
           assert(await field.evaluate(node=>node.isConnected))
           assert.deepEqual(await appearance(page),customized)
+          await checkColors(lang)
         }
         const saved=data()
         await page.locator(".pref-reset").click()

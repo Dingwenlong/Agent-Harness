@@ -2,6 +2,7 @@ import {historyLocale} from "./historyLocale"
 import {desktopCopy} from "./desktopCopy"
 import {workspaceLocale} from "./workspaceLocale"
 import {textSurfaceLocale} from "./textSurfaceLocale"
+import {homeChatLocale} from "./homeChatLocale"
 
 export const languages={"zh-CN":"简体中文",en:"English","zh-TW":"繁體中文（台灣）"} as const
 export type Locale=keyof typeof languages
@@ -22,7 +23,7 @@ export function applyLocale(locale:Locale){
 }
 export function uiNumber(value:number){return value.toLocaleString(current)}
 export type Copy=Readonly<Record<string,readonly [string,string,string]>>
-const source:Copy={...desktopCopy,...historyLocale,...workspaceLocale,...textSurfaceLocale}
+const source:Copy={...desktopCopy,...historyLocale,...workspaceLocale,...textSurfaceLocale,...homeChatLocale}
 const baseline=new Map(Object.entries(source).map(([key,line])=>[key,line[0]]))
 export const catalogVersion=1
 const token=/\{[A-Za-z][A-Za-z0-9]*\}/g

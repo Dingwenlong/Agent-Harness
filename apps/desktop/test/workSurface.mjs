@@ -404,7 +404,7 @@ try{
   await fill("本次输入","核对接口兼容")
   await language("zh-TW","返回工作區")
   assert(await view(()=>document.querySelector('select[aria-label="協作最多修改次數"]')?.value==="0"&&
-    document.querySelector(".team-limit small").textContent.includes("最多 3 次方案要求")&&
+    document.querySelector(".team-limit small").textContent.includes("最多 3 次方案請求")&&
     document.querySelector(".criteria summary").textContent.includes("TypeScript 測試案例")&&
     document.querySelector(".box textarea").value==="核对接口兼容"))
   await language("zh-CN","返回工作台")

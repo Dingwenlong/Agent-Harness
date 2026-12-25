@@ -854,8 +854,8 @@ export function ProjectDesk({studio,runtimeReview}:Props){
   const usingPlan=draft.model==="chatgpt"&&!customChoice&&!/^\/learn(?:\s|$)/i.test(draft.goal.trim())
   const hasMaterials=canvas!=null||draft.ids.length>0||draft.sources.length>0||selection.refs.length>0
   const chatBlock=hasMaterials?
-    "画布、附件和引用仅供本机使用。请移除它们，或在模型菜单选择「仅用本机处理」。":
-    !models.plan?.selected?"请在模型菜单选择已授权的 ChatGPT 套餐模型。":undefined
+    tr("home.materials"):
+    !models.plan?.selected?tr("home.select"):undefined
   const chat=useHomeChat(id,thread.id,models.plan,usingPlan&&!chatBlock&&!!thread.generation&&thread.space===id&&
     page==="home"&&!entry&&!settings&&!modal&&!draft.invalidated,draft.goal,thread.generation)
   const pendingChat=chat.pending

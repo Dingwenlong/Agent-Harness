@@ -76,7 +76,8 @@ export function homeReply(sent:HomeRequest,items:any[],teamError?:string):ChatRe
   const answer=typeof item.answer==="string"?item.answer:""
   if(status==="completed"&&(!answer||Buffer.byteLength(answer)>65536))throw stale
   const plan=sent.kind==="plan"?parseProjectPlan(answer):undefined
-  const body=status==="stopped"?"已停止生成。":status==="failed"?chatError(teamError??item.error):
+  // This body may be persisted. Keep the existing transcript independent of the UI locale.
+  const body=status==="stopped"?"已停止生成。":status==="failed"?chatError(teamError??item.error,"zh-CN"):
     sent.kind!=="plan"?answer:plan?[plan.title,...(plan.items?.map((s,i)=>(i+1)+". "+s)??[localLabels[plan.action]+" · 保存后选择本机资料。"])].join("\n"):
       "未生成可执行的项目计划。请明确需要整理的清单、资料检查或版本对比。"
   return {kind:sent.kind,body,status,model:item.model,total:Number.isSafeInteger(item.total)?item.total:undefined,
