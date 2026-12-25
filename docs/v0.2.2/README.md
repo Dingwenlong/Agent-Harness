@@ -2,13 +2,13 @@
 
 [驾驶舱、Bot 与启航逐项回归](../regression/v0.2.2.md) · [产品能力继承与回归矩阵](../regression/README.md)
 
-**[B1 实施前技术评审](b1-tech-review.md)已签核。** 以 V0.2.1 Preview 1 内部基线为准入范围，按修订稿 `598faca` 依次实施只读投影、桌面驾驶舱和启航。沿用当前任务库，运行验收与放行另行复核。
+**B1 已签核，B2 实施前技术评审待独立复核。** [B1 评审稿](b1-tech-review.md) `598faca` 与[实现复验](b1-implementation.md) `3733199` 分别通过。下一步请复核 [B2 身份、项目与委托](b2-tech-review.md)。本轮只评审方案，成员持久化的候选模式与隔离迁移、回滚演练另行签核。
 
 **产品方向**　让个人在本机组建自己的 AI 团队，按项目委托工作，自由选择获准的模型，并保有自己的资料、技能和工作记录。
 
 **长期成员与执行实例。** [Bot 负责什么](architecture-v0.2.2.md#bot-与-agent)由用户按项目指定，[Agent 如何执行](bot-agent-contract.md)由 Runtime 按分派安排。可以不设 Bot，一位成员可用多个技能独立完成工作。专业交接、独立复核和并行分工按实际需要启用，闲置成员没有常驻执行循环。
 
-**状态**　AD34–AD37 和增补 AD49–51、AD53 已纳入[三版冻结基线](../regression/design-freeze.md)。[B1 实施与逐项取证](b1-implementation.md)待独立复核，B2–B6 尚未开放。按[跨版本实施总纲](../regression/integration.md)，[V0.2.1](../v0.2.1/architecture-v0.2.1.md) 先完成 R1 独立 Runtime、R2 内部 SDK 与三语基线。V0.2.2 按 B1–B6 交付驾驶舱、启航与 Bot，各批同步接入三语。[V0.2.3](../v0.2.3/README.md) 先接入终端和手机遥控，再验证自托管服务、云端独立任务、云端 Bot 与 Routine，最后推进 R3–R5 并完成 INT 联合验收。桌面实现、数据库迁移、后台调度、真实模型和计费均需单独验收。
+**状态**　AD34–AD37 和增补 AD49–51、AD53 已纳入[三版冻结基线](../regression/design-freeze.md)。B1 签核覆盖原 29 个编号，后补的 WORK-01–02 另行取证。B2–B6 尚未开放。按[跨版本实施总纲](../regression/integration.md)，[V0.2.1](../v0.2.1/architecture-v0.2.1.md) 先完成 R1 独立 Runtime、R2 内部 SDK 与三语基线。V0.2.2 按 B1–B6 交付驾驶舱、启航与 Bot，各批同步接入三语。[V0.2.3](../v0.2.3/README.md) 先接入终端和手机遥控，再验证自托管服务、云端独立任务、云端 Bot 与 Routine，最后推进 R3–R5 并完成 INT 联合验收。桌面实现、数据库迁移、后台调度、真实模型和计费均需单独验收。
 
 **会话历史增补。** B1 保留[普通对话的历史入口](../v0.2.1/runtime-contract.md#对话历史)。B3 增加[长会话检索与更正](designer-learning.md#长会话与历史更正)，B6 验证 Bot 交接、独立复核与例行隔离。范围见 [CTX-07–08](acceptance.md#会话历史)。
 
