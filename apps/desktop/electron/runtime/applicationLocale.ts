@@ -16,11 +16,13 @@ function validRevision(n:unknown):n is number{return Number.isSafeInteger(n)&&Nu
 
 // Application scope is supplied by the verified native peer. The renderer
 // cannot select a profile, provide a CAS revision or replay a pending key.
-export function applicationLocale(notify:(snapshot:LocaleState)=>void){
+export function applicationLocale(notify:(snapshot:LocaleState)=>void,
+  confirmUnknown:(language:Locale,revision:number)=>Promise<boolean>){
   let peer:Bridge|undefined,off:(()=>void)|undefined
   let state:LocaleState={language:"zh-CN",saving:false,temporary:false,connected:false}
   let saved:Locale|undefined,revision=-1,desired:Locale|undefined,version=0
   let blockedThrough=0,pending=false,blocked=false,refreshing=false,watermark=-1,checking=false
+  let unknown:{slot:string;current:{uiLocale:Locale;revision:number}}|undefined
   let queue=Promise.resolve()
   const enqueue=(run:()=>Promise<void>)=>{queue=queue.then(run,run);return queue}
   const publish=(patch:Partial<LocaleState>)=>{
@@ -39,22 +41,31 @@ export function applicationLocale(notify:(snapshot:LocaleState)=>void){
   }
   async function recover(){
     if(!peer)return
-    const result=await peer.locale({op:"settings.locale.recover"}) as {pending:number;receipts:unknown[]}
+    const result=await peer.locale({op:"settings.locale.recover"}) as {pending:number;receipts:unknown[];unknown?:typeof unknown}
     if(!validRevision(result?.pending)||!Array.isArray(result.receipts))throw Error()
     pending=result.pending>0
+    unknown=undefined
+    if(pending){
+      const item=result.unknown
+      if(!item||typeof item.slot!=="string"||!/^[0-9a-f]{64}$/.test(item.slot)||!isLocale(item.current?.uiLocale)||
+        !validRevision(item.current.revision)||item.current.revision<1)throw Error()
+      unknown=item
+    }
   }
   async function read(lookup=false){
     if(!peer)return
     try{
       const value=await peer.locale({op:"settings.locale.get"}) as {uiLocale:Locale;revision:number}
       if(!isLocale(value?.uiLocale)||!validRevision(value.revision)||value.revision<1||value.revision<revision)throw Error()
-      if(lookup||!checking){
+      if(lookup||!checking||pending){
         await recover()
         if(!peer)return
         checking=true
       }
-      revision=value.revision
-      saved=value.uiLocale
+      const current=unknown?.current??value
+      if(current.revision<value.revision)throw Error()
+      revision=current.revision
+      saved=current.uiLocale
       if(!pending&&desired===saved&&!state.saving)desired=undefined
       blocked=false
       publish({language:desired??saved,persisted:saved,connected:true,temporary:!!desired,issue:pending?"unknown":
@@ -112,8 +123,9 @@ export function applicationLocale(notify:(snapshot:LocaleState)=>void){
         const code=issue(error)
         blockedThrough=version
         blocked=true
-        if(code!=="conflict")pending=true
-        publish({saving:false,temporary:true,issue:code==="conflict"?"conflict":"unknown"})
+        const rejected=error instanceof Error&&error.message==="not_committed"
+        pending=code!=="conflict"&&!rejected
+        publish({saving:false,temporary:true,issue:pending?"unknown":rejected?"temporary":"conflict"})
         await read(true)
       }
     })
@@ -125,11 +137,30 @@ export function applicationLocale(notify:(snapshot:LocaleState)=>void){
       const action=input.action
       if(action==="current")return {...state}
       if(!peer||state.saving)return {...state}
-      if(action==="retry"||action==="recover"){
+      if(action==="resolveUnknown"&&state.issue==="unknown"&&pending&&unknown){
+        const selected=unknown.slot
+        publish({saving:true})
+        await enqueue(async()=>{
+          try{
+            await read(true)
+            if(!peer||blocked||!unknown||unknown.slot!==selected)return
+            const {slot,current}=unknown
+            if(!await confirmUnknown(current.uiLocale,current.revision)||!peer)return
+            // Rust rechecks this exact registration, slot, receipt and revision.
+            // Clearing local tracking never invokes choose() or sends a write.
+            await peer.locale({op:"settings.locale.resolve_unknown",slot})
+          }catch{ /* Reconcile a stale confirmation or a lost reply below. */ }
+          finally{
+            publish({saving:false})
+            await read(true)
+          }
+        })
+      }else if(action==="retry"||action==="recover"){
         const seq=version
+        const retry=action==="retry"&&!pending
         await enqueue(()=>read(true))
-        if(seq===version&&action==="retry"&&desired&&!pending&&!blocked)choose(desired)
-      }else if(action==="pair"&&state.issue==="pairing_required"||action==="restore"&&state.issue==="restore_required"||
+        if(seq===version&&retry&&desired&&!pending&&!blocked)choose(desired)
+      }else if(action==="pair"&&(state.issue==="pairing_required"||state.issue==="revoked")||action==="restore"&&state.issue==="restore_required"||
         action==="revoke"&&state.connected&&!pending){
         publish({saving:true})
         await enqueue(async()=>{

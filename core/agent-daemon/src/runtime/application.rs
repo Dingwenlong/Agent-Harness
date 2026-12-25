@@ -30,6 +30,7 @@ const RESTORE: &str = "restore_required";
 const REKEY: &str = "new_key_required";
 const CONFLICT: &str = "idempotency_conflict";
 const UNKNOWN: &str = "operation_unknown";
+const NOT_COMMITTED: &str = "not_committed";
 const DIFFERENT: &str = "other_session";
 const SET: &str = "settings.locale.set";
 pub(super) const ROLE: &str = "centaurus.desktop.v1";
@@ -60,6 +61,12 @@ enum Action {
     },
     #[serde(rename = "settings.locale.recover")]
     Recover,
+    #[serde(rename = "settings.locale.resolve_unknown")]
+    ResolveUnknown { slot: String },
+}
+
+fn recovery_slot(op: &PendingOperation, current: &Value) -> String {
+    agent_proto::digest(&("locale-unknown-v1", op.slot(), current))
 }
 fn digest(locale: &str, revision: i64, key: &str) -> Result<String> {
     if !matches!(locale, "zh-CN" | "en" | "zh-TW") || revision < 1 || !hex(key, 32) {
@@ -190,6 +197,7 @@ struct Inner {
     lite: Arc<lite::Lite>,
     updates: Arc<Mutex<Updates>>,
     writer: Mutex<Option<endpoint::Running>>,
+    stopped: AtomicBool,
 }
 #[derive(Clone)]
 pub(crate) struct Application(Arc<Inner>);
@@ -200,16 +208,29 @@ impl Application {
             lite,
             updates: Default::default(),
             writer: Default::default(),
+            stopped: false.into(),
         }));
         app.elect()?;
         Ok(app)
     }
     fn elect(&self) -> Result<Option<Arc<service::Writer>>> {
         let mut state = self.0.writer.lock().map_err(|_| FAILED)?;
+        if self.0.stopped.load(Ordering::Acquire) {
+            return Err(FAILED);
+        }
         if state.is_none() {
             *state = endpoint::Running::try_start(&self.0)?;
         }
         Ok(state.as_ref().map(|w| w.service.clone()))
+    }
+    pub(super) fn stop(&self) -> Result<()> {
+        // A retained desktop handle must not elect another writer on shutdown.
+        // Release the election mutex before joining any endpoint threads.
+        self.0.stopped.store(true, Ordering::Release);
+        let mut running = self.0.writer.lock().map_err(|_| FAILED)?.take();
+        let stopped = running.as_mut().map_or(Ok(()), endpoint::Running::stop);
+        *self.0.updates.lock().map_err(|_| FAILED)? = Updates::default();
+        stopped
     }
     pub(crate) fn subscribe(&self) -> Receiver<u64> {
         let (tx, rx) = mpsc::sync_channel(8);
@@ -248,6 +269,8 @@ impl Application {
                 )?;
             }
             Action::Lookup { .. } => {}
+            Action::ResolveUnknown { slot } if size == 2 && hex(slot, 64) => {}
+            Action::ResolveUnknown { .. } => return Err(INVALID),
             _ if size != 1 => return Err(INVALID),
             _ => {}
         }
@@ -269,7 +292,10 @@ impl Application {
          -> Result<service::Reply> {
             route.exchange(scope, key, command, grant, &live)
         };
-        let needs_journal = matches!(action, Action::Set { .. } | Action::Recover);
+        let needs_journal = matches!(
+            action,
+            Action::Set { .. } | Action::Recover | Action::ResolveUnknown { .. }
+        );
         let first = if needs_journal {
             Action::Get
         } else {
@@ -303,7 +329,13 @@ impl Application {
         let id = &answer.id;
         let namespace = agent_proto::digest(&("application-pending-v1", &scope.id, id));
         let journal = Journal::application(&scope.config, ROLE, &namespace, id, &scope.id)?;
-        let perform = |cmd| run(&key, cmd, Some(id)).map(|response| response.value);
+        let perform = |cmd| {
+            let response = run(&key, cmd, Some(id))?;
+            if response.id != *id {
+                return Err(DENIED);
+            }
+            Ok(response.value)
+        };
         let lookup = |record: &PendingOperation| {
             perform(Action::Lookup {
                 op_ref: None,
@@ -311,12 +343,30 @@ impl Application {
                 request_digest: Some(record.request_digest.clone()),
             })
         };
+        // The desktop host retained this opaque reference while displaying the
+        // authoritative language and revision. This path never dispatches Set.
+        if let Action::ResolveUnknown { slot } = &action {
+            let op = journal
+                .read_all()?
+                .into_iter()
+                .find(|op| recovery_slot(op, &answer.value) == *slot)
+                .ok_or(CONFLICT)?;
+            if !lookup(&op)?.is_null() || perform(Action::Get)? != answer.value {
+                return Err(CONFLICT);
+            }
+            journal.clear(&op)?;
+            return Ok(json!({"status":"unknown","cleared":true}));
+        }
         let mut receipts = Vec::new();
         let mut pending = 0;
+        let mut unknown = None;
         for p in journal.read_all()? {
             let found = lookup(&p)?;
             if found.is_null() {
                 pending += 1;
+                if unknown.is_none() {
+                    unknown = Some(p);
+                }
                 continue;
             }
             journal.clear(&p)?;
@@ -342,7 +392,12 @@ impl Application {
             op_key: Some(op_key),
         } = action
         else {
-            return Ok(json!({"pending":pending,"receipts":receipts}));
+            let mut result = json!({"pending":pending,"receipts":receipts});
+            if let Some(op) = unknown {
+                let current = perform(Action::Get)?;
+                result["unknown"] = json!({"slot":recovery_slot(&op, &current),"current":current});
+            }
+            return Ok(result);
         };
         if pending != 0 {
             return Err(UNKNOWN);
@@ -350,16 +405,23 @@ impl Application {
         let d = digest(&ui_locale, expected_revision, &op_key)?;
         let (record, fresh) = journal.save(SET, &op_key, &d)?;
         let result = if fresh {
-            match perform(Action::Set {
+            let pin = match journal.pin(&record) {
+                Ok(pin) => pin,
+                Err(e) => {
+                    journal.clear(&record)?;
+                    return Err(e);
+                }
+            };
+            let reply = perform(Action::Set {
                 ui_locale,
                 expected_revision,
                 op_key: Some(op_key),
-            }) {
-                Err(CONFLICT) => {
-                    // The authenticated writer has ruled out this operation.
-                    // The other digest's receipt remains intact.
+            });
+            drop(pin);
+            match reply {
+                Err(code @ (CONFLICT | NOT_COMMITTED)) => {
                     journal.clear(&record)?;
-                    return Err(CONFLICT);
+                    return Err(code);
                 }
                 outcome => outcome?,
             }

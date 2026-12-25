@@ -160,6 +160,48 @@ fn command(stream: &mut BufReader<File>, cmd: Value) -> Value {
 }
 
 #[test]
+fn dispatch_rejection_only_attests_the_consumed_losing_challenge() {
+    let profile = Profile::new();
+    let core = Tasks::new(
+        &profile.0,
+        ExecutionAuthority::desktop("test", OWNER).unwrap(),
+    );
+    let call = |op| core.call(op).unwrap();
+    call(json!({"op":"task_space_v1","owner":OWNER,"create":true}));
+    let space = call(json!({"op":"space.list"}))["home"].clone();
+    let session = "1".repeat(32);
+    let id = "2".repeat(32);
+    let goal = "整理清单；核对暂停";
+    let generation = call(
+        json!({"op":"session.save","input":{"space":space,"id":session,
+        "generation":0,"goal":"","model":"auto","kind":"","sources":[],
+        "message":{"goal":goal,"response":"整理清单","edit":false}}}),
+    );
+    let draft = json!({"space":space,"session":session,"id":id,"revision":1,"generation":generation,
+        "goal":goal,"mode":"work","action":"checklist","sources":[]});
+    let preview = call(json!({"op":"task.mode.preview","draft":draft}));
+    call(json!({"op":"task.mode.submit","draft":draft,"digest":preview["digest"]}));
+    let view = call(json!({"op":"dispatch.inspect","space":space,"id":id}));
+    let prepare = || {
+        let op = decision(&draft, view["dispatch"].clone(), true);
+        core.dispatch(&op.to_string()).unwrap()
+    };
+    let first = prepare();
+    let second = prepare();
+    let winner = confirm(&first, "hold").to_string();
+    let loser = confirm(&second, "hold").to_string();
+    assert_eq!(core.dispatch(&winner).unwrap()["decided"], 2);
+    assert_eq!(
+        core.dispatch(&loser).unwrap(),
+        json!({"status":"rejected","challenge_id":second["challenge_id"],
+            "request_digest":second["request_digest"]})
+    );
+    // A replay can be a lost reply. Neither used challenge proves rejection.
+    assert!(core.dispatch(&winner).is_err());
+    assert!(core.dispatch(&loser).is_err());
+}
+
+#[test]
 fn revoked_plan_keeps_one_reserved_receipt_without_reviving_execution_or_cancelling() {
     use agent_storage::local_tasks::authority::RELEASED;
     let profile = Profile::new();

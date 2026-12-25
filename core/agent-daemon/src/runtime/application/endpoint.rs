@@ -1,7 +1,7 @@
 //! FILE_FLAG_FIRST_PIPE_INSTANCE is scoped to a fresh random name per election.
 //! Only the owner of preferences.lock can recover, publish or retire a writer.
 use super::*;
-use service::{Challenge, Reply, Request, Writer};
+use service::{Challenge, Reply, Request, RestoreProof, Writer};
 use std::os::windows::fs::OpenOptionsExt;
 use transport::{identity, recv, send, Peer, Trust, SHORT, TICK};
 use windows_sys::Win32::{
@@ -189,17 +189,19 @@ impl Running {
             _lock: lock,
         }))
     }
+    pub fn stop(&mut self) -> Result<()> {
+        self.service.stop.store(true, Ordering::Release);
+        if let Some(listener) = self.listener.take() {
+            listener.join().map_err(|_| FAILED)?;
+            self.endpoint.retire(&self.service.scope)?;
+            self.service.db.lock().map_err(|_| FAILED)?.finish()?;
+        }
+        Ok(())
+    }
 }
 impl Drop for Running {
     fn drop(&mut self) {
-        self.service.stop.store(true, Ordering::Release);
-        if self.listener.take().is_some_and(|h| h.join().is_ok())
-            && self.endpoint.retire(&self.service.scope).is_ok()
-        {
-            if let Ok(mut db) = self.service.db.lock() {
-                let _ = db.finish();
-            }
-        }
+        let _ = self.stop();
     }
 }
 
@@ -208,18 +210,28 @@ fn serve(writer: &Writer, pipe: &mut File, trust: &Trust) -> Result<()> {
     let challenge = Challenge::new(&writer.epoch)?;
     send(pipe, &challenge)?;
     let request: Request = recv(pipe, SHORT, || writer.open() && peer.alive())?;
+    let digest = request.write_digest();
     // The pipe watcher owns no DB handles. A disconnected client invalidates
     // both an open window and an approval waiting to enter BEGIN IMMEDIATE.
     let live = AtomicBool::new(writer.open() && peer.alive() && !transport::disconnected(pipe));
+    let monitor = pipe.try_clone().map_err(|_| FAILED)?;
     let answer = thread::scope(|scope| {
         let task = thread::Builder::new()
             .name("application-operation".into())
             .spawn_scoped(scope, || {
-                writer.handle(challenge, request, identity(&peer), &live)
+                writer.handle(challenge, request, identity(&peer), &live, |challenge| {
+                    send(
+                        pipe,
+                        &json!({"type":"restore.challenge","challenge":challenge}),
+                    )?;
+                    recv(pipe, SHORT, || {
+                        writer.open() && peer.alive() && live.load(Ordering::Acquire)
+                    })
+                })
             })
             .map_err(|_| BUSY)?;
         while !task.is_finished() {
-            if !writer.open() || !peer.alive() || transport::disconnected(pipe) {
+            if !writer.open() || !peer.alive() || transport::disconnected(&monitor) {
                 live.store(false, Ordering::Release);
                 break;
             }
@@ -232,11 +244,36 @@ fn serve(writer: &Writer, pipe: &mut File, trust: &Trust) -> Result<()> {
     }
     match answer {
         Ok(v) => send(pipe, &json!({"ok":v}))?,
+        Err(e @ (NOT_COMMITTED | CONFLICT)) => send(
+            pipe,
+            &json!({"error":e,"request_digest":digest.ok_or(FAILED)?}),
+        )?,
         Err(e) => send(pipe, &json!({"error":e}))?,
     }
     // DisconnectNamedPipe discards unread buffers; wait for a bounded ACK.
     let _: Value = recv(pipe, SHORT, || writer.open() && peer.alive())?;
     Ok(())
+}
+
+fn reply(response: Value, digest: Option<&str>, missing_proof: bool) -> Result<Reply> {
+    if let Some(code) = response["error"].as_str() {
+        let bound =
+            || digest.is_some() && response == json!({"error":code,"request_digest":digest});
+        return Err(match code {
+            REQUIRED => REQUIRED,
+            RESTORE => RESTORE,
+            REKEY => REKEY,
+            NOT_COMMITTED if bound() => NOT_COMMITTED,
+            CONFLICT if bound() => CONFLICT,
+            BUSY => BUSY,
+            "cancelled" => "cancelled",
+            _ => FAILED,
+        });
+    }
+    if missing_proof || response.as_object().is_none_or(|r| r.len() != 1) {
+        return Err(DENIED);
+    }
+    serde_json::from_value(response["ok"].clone()).map_err(|_| FAILED)
 }
 
 pub(super) enum Route {
@@ -264,6 +301,22 @@ impl Route {
         registration: Option<&str>,
         live: &AtomicBool,
     ) -> Result<Reply> {
+        // A second connection can fail during preflight after publication of
+        // a local slot. From the first attempted send onward, only the writer
+        // can attest that the operation did not commit.
+        let mut unsent = matches!(action, Action::Set { .. });
+        let result = self.exchange_inner(scope, key, action, registration, live, &mut unsent);
+        result.map_err(|e| if unsent { NOT_COMMITTED } else { e })
+    }
+    fn exchange_inner(
+        &self,
+        scope: &Scope,
+        key: &Ed25519KeyPair,
+        action: Action,
+        registration: Option<&str>,
+        live: &AtomicBool,
+        unsent: &mut bool,
+    ) -> Result<Reply> {
         let active = || live.load(Ordering::Acquire);
         if !active() {
             return Err(DENIED);
@@ -273,7 +326,10 @@ impl Route {
                 let challenge = Challenge::new(&writer.epoch)?;
                 let caller = transport::own()?;
                 let request = challenge.sign(scope, key, action, registration, caller)?;
-                writer.handle(challenge, request, caller, live)
+                *unsent = false;
+                writer.handle(challenge, request, caller, live, |challenge| {
+                    RestoreProof::sign(challenge, key)
+                })
             }
             Self::Remote(endpoint, trust, host) => {
                 if !host.alive() || &Endpoint::read(scope)? != endpoint {
@@ -307,26 +363,60 @@ impl Route {
                 {
                     return Err(DENIED);
                 }
+                let restore = matches!(action, Action::Restore);
                 let proof = challenge.sign(scope, key, action, registration, identity(host))?;
+                *unsent = false;
                 send(&mut pipe, &proof)?;
-                let response: Value = recv(&mut pipe, Duration::from_secs(125), alive)?;
+                let mut response: Value = recv(&mut pipe, Duration::from_secs(125), alive)?;
+                let challenged = response["type"] == "restore.challenge";
+                if challenged {
+                    if !restore
+                        || response.as_object().is_none_or(|r| r.len() != 2)
+                        || &Endpoint::read(scope)? != endpoint
+                        || !alive()
+                    {
+                        return Err(DENIED);
+                    }
+                    let digest = response["challenge"].as_str().ok_or(DENIED)?;
+                    send(&mut pipe, &RestoreProof::sign(digest, key)?)?;
+                    response = recv(&mut pipe, Duration::from_secs(125), alive)?;
+                }
                 send(&mut pipe, &json!({"ack":true}))?;
                 if &Endpoint::read(scope)? != endpoint || !alive() {
                     return Err(FAILED);
                 }
-                if let Some(code) = response["error"].as_str() {
-                    return Err(match code {
-                        REQUIRED => REQUIRED,
-                        RESTORE => RESTORE,
-                        REKEY => REKEY,
-                        CONFLICT => CONFLICT,
-                        BUSY => BUSY,
-                        "cancelled" => "cancelled",
-                        _ => FAILED,
-                    });
-                }
-                serde_json::from_value(response["ok"].clone()).map_err(|_| FAILED)
+                reply(
+                    response,
+                    proof.write_digest().as_deref(),
+                    restore && !challenged,
+                )
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reject_missing_restore_challenge_and_unbound_write_refusals() {
+        let ok = json!({"ok":{"id":"id","until":1,"value":{}}});
+        assert_eq!(reply(ok, None, true).err(), Some(DENIED));
+        for code in [NOT_COMMITTED, CONFLICT] {
+            let response = json!({"error":code,"request_digest":"expected"});
+            assert_eq!(
+                reply(response.clone(), Some("expected"), false).err(),
+                Some(code)
+            );
+            assert_eq!(
+                reply(response.clone(), Some("other"), false).err(),
+                Some(FAILED)
+            );
+            assert_eq!(reply(response, None, false).err(), Some(FAILED));
+            assert_eq!(
+                reply(json!({"error":code}), Some("expected"), false).err(),
+                Some(FAILED)
+            );
         }
     }
 }

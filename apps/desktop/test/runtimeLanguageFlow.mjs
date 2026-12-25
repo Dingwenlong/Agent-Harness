@@ -82,6 +82,26 @@ try{
         await check(page,"zh-TW")
         await select.selectOption("zh-CN")
         await check(page,"zh-CN")
+        // Stub only Electron's revoke question in the disposable host. The
+        // replacement registration goes through the regular Win32 test driver.
+        await app.evaluate(({dialog})=>{
+          const original=dialog.showMessageBox
+          dialog.showMessageBox=async function(_window,options){
+            dialog.showMessageBox=original
+            if(options.message!=="撤销这台电脑上的设置授权？"||options.defaultId!==0)
+              throw Error("unexpected confirmation")
+            return {response:1,checkboxChecked:false}
+          }
+        })
+        await page.locator('[data-locale-action="revoke"]').click()
+        const pair=page.locator('[data-locale-action="pair"]:enabled')
+        await pair.waitFor()
+        assert.equal(await pair.innerText(),"重新配对")
+        assert.equal(data().grants,0)
+        await pair.click()
+        await check(page,"zh-CN")
+        assert.deepEqual(read(prefs,`SELECT count(DISTINCT registration_id) AS ids,
+          count(DISTINCT public_key) AS keys FROM app_clients`),{ids:2,keys:2})
       }
       const n=start==="zh-CN"?2:3
       assert.deepEqual(data(),{ui_locale:n===2?"zh-TW":"zh-CN",revision:n+1,legacy_state:"absent",receipts:n,grants:1})
@@ -95,7 +115,7 @@ try{
     }
     assert(clean,"application writer did not drain")
   }
-  console.log("Application locale: first profile, native pairing, three languages, persisted restart, preserved draft and unchanged task events passed")
+  console.log("Application locale: first profile, native pairing, three languages, persisted restart, direct re-pair, preserved draft and unchanged task events passed")
 }finally{
   assert.equal(dirname(resolve(base)),resolve(tmpdir()))
   assert.match(basename(base),/^r14-attach-[a-zA-Z0-9]+$/)

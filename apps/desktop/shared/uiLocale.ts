@@ -6,7 +6,7 @@ export type Locale=keyof typeof languages
 export const isLocale=(value:unknown):value is Locale=>typeof value==="string"&&Object.hasOwn(languages,value)
 export type LocaleIssue="pairing_required"|"restore_required"|"other_session"|"unavailable"|"conflict"|"unknown"|"temporary"|"revoked"
 export type LocaleState={language:Locale;persisted?:Locale;issue?:LocaleIssue;saving:boolean;temporary:boolean;connected:boolean}
-export type LocaleCommand={action:"current"|"retry"|"pair"|"restore"|"revoke"|"recover"}|{action:"choose";language:Locale}
+export type LocaleCommand={action:"current"|"retry"|"pair"|"restore"|"revoke"|"recover"|"resolveUnknown"}|{action:"choose";language:Locale}
 export type LocaleApi=(command:LocaleCommand)=>Promise<LocaleState>
 
 const listeners=new Set<()=>void>()

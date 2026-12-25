@@ -5,6 +5,7 @@ import {ExecutionPanel} from "./execution"
 import {useBotActivity} from "../bots/botRail"
 import type {Observation} from "../bots/botStatus"
 import {parseProjectPlan} from "../../../shared/projectPlan"
+import {text as tr} from "../../../shared/uiLocale"
 import {localLabels, projectTools, type LoopProgress, type PlanRow, type ProjectSource, type TaskDetail, type ToolFact} from "../../../shared/projectTasks"
 
 const scope = {
@@ -86,7 +87,7 @@ function Running({plan,replace,settled,observe}:{plan:PlanRow;replace:(text:stri
   }]}),[space,id,plan.action,error,paused,state.stage,message,state.facts.length]))
   return <section className="ct-start"><article className="project-plan">
     <p className="row project-plan-origin"><Sparkles size={16}/>ChatGPT · 多步自主执行</p>
-    <GoalBubble text={plan.goal} busy={!!plan.background||!canHold||paused}
+    <GoalBubble text={plan.goal} busy={!!plan.background||!canHold||paused||!!state.dispatch?.review}
       pause={async paused=>{
         // Cancelling an edit may restore the legacy edit lease. It cannot
         // release a persistent dispatch hold on unmount or navigation.
@@ -107,7 +108,7 @@ function Running({plan,replace,settled,observe}:{plan:PlanRow;replace:(text:stri
       {observe&&!editing&&<button className="ct-minor" onClick={observe}>查看 Agent 控制台</button>}
       {!editing&&(!state.controlled||state.dispatch)&&<button className="outline" disabled={!canHold}
         onClick={()=>void hold(!paused).catch(()=>fail(true))}>
-        {holding?"核对中…":paused?"继续执行":"暂停执行"}</button>}
+        {holding?"核对中…":state.dispatch?.review?tr("console.recheck"):paused?"继续执行":"暂停执行"}</button>}
       <button className="outline" disabled={editing||state.stage==="saving"||state.stage==="stopping"}
         onClick={()=>void api.stopLoop({id,space}).then(ok=>{if(!ok)fail(true)}).catch(()=>fail(true))}><Square size={14}/>停止执行</button>
     </div>

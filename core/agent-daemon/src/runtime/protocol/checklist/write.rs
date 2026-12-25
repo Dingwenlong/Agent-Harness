@@ -32,7 +32,67 @@ fn public_preview(intent: &local::Prepared, token: &str) -> Value {
     // resolved local preferences, skill names and the project policy text.
     json!({"intent_ref":token,"intent_summary":intent.summary(),"request_digest":intent.request_digest()})
 }
+pub(super) fn rejected(digest: &str, reason: &str) -> Value {
+    let code = match reason {
+        "cancelled" => "cancelled",
+        "idempotency_conflict" | "ERR_IDEMPOTENCY_CONFLICT" => "idempotency_conflict",
+        BUSY | "busy" | "ERR_WORKERS_BUSY" => "busy",
+        _ => "not_committed",
+    };
+    json!({"status":"rejected","request_digest":digest,"code":code})
+}
 impl Session<'_> {
+    fn reservation_key(&self, space: &str, action: &str, key: &str) -> Result<String> {
+        let domain = match action {
+            "task.submit" => "r1-submit-v1",
+            "dispatch.release" => "r1-dispatch-key-v1",
+            "task.takeover" => "r1-takeover-key-v1",
+            _ => return Err(INVALID),
+        };
+        Ok(local::operation_key(
+            &self.actor,
+            &self.state.work.owner,
+            space,
+            key,
+            action,
+            domain,
+        ))
+    }
+    // A reader must not offer an unknown slot for manual resolution while
+    // the original writer owns the key (in particular while Lite is open).
+    pub(super) fn recover(
+        &mut self,
+        space: &str,
+        action: &str,
+        key: &str,
+        digest: &str,
+    ) -> Result<Value> {
+        let reservation = self.reservation_key(space, action, key)?;
+        let reserved = || {
+            let table = self.state.work.pending.lock().map_err(|_| DENIED)?;
+            match table.get(&reservation) {
+                Some(d) if d != digest => Err("idempotency_conflict"),
+                row => Ok(row.is_some()),
+            }
+        };
+        let previous = self.lookup(space, action, key, digest)?;
+        if !previous.is_null() {
+            return self.view.receipt(previous);
+        }
+        if reserved()? {
+            return Ok(json!({"status":"pending"}));
+        }
+        // The reservation may have been released after the WAL snapshot.
+        // Read again to catch an acceptance published during that interval.
+        let latest = self.lookup(space, action, key, digest)?;
+        if !latest.is_null() {
+            return self.view.receipt(latest);
+        }
+        if reserved()? {
+            return Ok(json!({"status":"pending"}));
+        }
+        Ok(json!({"status":"unknown","request_digest":digest}))
+    }
     pub(super) fn prepare(
         &mut self,
         space: String,
@@ -101,50 +161,74 @@ impl Session<'_> {
         space: &str,
         key: &str,
         digest: &str,
-        request: Request,
+        action: &'static str,
+        request: Result<Request>,
     ) -> Result<Value> {
         self.view.inside(space)?;
-        let (action, domain) = match &request {
-            Request::New { .. } => ("task.submit", "r1-submit-v1"),
-            Request::Unhold { .. } => ("dispatch.release", "r1-dispatch-key-v1"),
-            Request::Resume(_) => ("task.takeover", "r1-takeover-key-v1"),
-        };
-        let a = &self.actor;
         let work = &self.state.work;
-        if let Request::Resume(t) = &request {
-            t.verify(a, &work.owner)?;
-        }
-        // Neither a lookup hit nor a failed read may recreate an intent.
-        let previous = self.lookup(space, action, key, digest)?;
-        if !previous.is_null() {
-            if let Request::Unhold { id, .. } = &request {
+        // A missing ephemeral reference can reject a new operation, never
+        // negate a prior acceptance or a concurrent attempt with the same key.
+        let prior = |session: &mut Self| -> Result<Option<Value>> {
+            let previous = match session.lookup(space, action, key, digest) {
+                Ok(v) if v.is_null() => return Ok(None),
+                Ok(v) => v,
+                // Only a direct write attempt gets these admission errors.
+                // A failed recovery read remains inconclusive.
+                Err(e @ (BUSY | "busy" | "ERR_WORKERS_BUSY")) => {
+                    return Ok(Some(rejected(digest, e)))
+                }
+                Err(e @ "ERR_IDEMPOTENCY_CONFLICT") if action != "dispatch.release" => {
+                    return Ok(Some(rejected(digest, e)))
+                }
+                Err(e) => return Err(e),
+            };
+            if let Request::Unhold { id, .. } = request.as_ref().map_err(|e| *e)? {
                 if previous["task_id"] != *id {
                     return Err("idempotency_conflict");
                 }
             }
-            return self.view.receipt(previous);
+            session.view.receipt(previous).map(Some)
+        };
+        if let Some(reply) = prior(self)? {
+            return Ok(reply);
         }
-        let reservation = local::operation_key(a, &work.owner, space, key, action, domain);
+        let reservation = self.reservation_key(space, action, key)?;
         {
             let mut table = work.pending.lock().map_err(|_| DENIED)?;
             if let Some(d) = table.get(&reservation) {
                 if d != digest {
-                    return Err("idempotency_conflict");
+                    return Ok(rejected(digest, "idempotency_conflict"));
                 }
                 return Ok(json!({"status":"pending"}));
             }
             table.insert(reservation.clone(), digest.into());
         }
         let _reservation = Reservation(work, reservation);
-        let previous = self.lookup(space, action, key, digest)?;
-        if !previous.is_null() {
-            if let Request::Unhold { id, .. } = &request {
-                if previous["task_id"] != *id {
-                    return Err("idempotency_conflict");
-                }
-            }
-            return self.view.receipt(previous);
+        if let Some(reply) = prior(self)? {
+            return Ok(reply);
         }
+        // Only this owner can certify rejection. Both lookups have ruled
+        // out replay and all three writers must call consume before COMMIT.
+        // Once COMMIT is possible, even a familiar error is inconclusive.
+        let mut commit_possible = false;
+        let outcome = request
+            .and_then(|r| self.write_reserved(space, key, action, digest, r, &mut commit_possible));
+        match outcome {
+            Err(e) if !commit_possible => Ok(rejected(digest, e)),
+            other => other,
+        }
+    }
+    fn write_reserved(
+        &mut self,
+        space: &str,
+        key: &str,
+        action: &'static str,
+        digest: &str,
+        request: Request,
+        commit_possible: &mut bool,
+    ) -> Result<Value> {
+        let a = &self.actor;
+        let work = &self.state.work;
         let mut deadline = Instant::now() + Duration::from_secs(120);
         let mut intent = None;
         let data = match &request {
@@ -206,11 +290,7 @@ impl Session<'_> {
             match response.recv_timeout(Duration::from_millis(40)) {
                 Ok(v) => break v,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(_) => {
-                    return Ok(
-                        json!({"status":"rejected","request_digest":digest,"code":"cancelled"}),
-                    )
-                }
+                Err(_) => return Err("cancelled"),
             }
         };
         self.state.pins.verify()?;
@@ -218,7 +298,9 @@ impl Session<'_> {
             if !self.state.open() {
                 return Err("cancelled");
             }
-            seal.consume_task(a, action, digest)
+            seal.consume_task(a, action, digest)?;
+            *commit_possible = true;
+            Ok(())
         };
         let (receipt, lease) = work.write(a, |db| match (&request, &intent) {
             (Request::New { .. }, Some(p)) => db.submit_checklist(a, p, consume),
@@ -228,6 +310,9 @@ impl Session<'_> {
             (Request::Resume(t), None) => db.checklist_takeover(t, consume),
             _ => Err(DENIED),
         })?;
+        // A transaction-level replay can return an existing receipt without
+        // consuming the seal. Later projection failures must not reject it.
+        *commit_possible = true;
         drop(waiting);
         #[cfg(test)]
         if lease.is_some() {

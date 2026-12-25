@@ -13,6 +13,19 @@ use pending::{Journal, PendingOperation};
 
 type Exchange<'a> = dyn FnMut(Value) -> Result<Value> + 'a;
 
+#[cfg(test)]
+pub(super) fn exercise(
+    config: &Config,
+    session: &Value,
+    input: Value,
+    exchange: &mut Exchange,
+) -> Result<Value> {
+    execute(config, session, parse(&input.to_string())?, exchange)
+}
+// Local-only signal. A remote error frame never sets it, even if it
+// contains this code. A send error may already have delivered bytes.
+const NOT_SENT: &str = "checklist_not_sent";
+
 fn id<'a>(value: &'a Value, key: &str, len: usize) -> Result<&'a str> {
     value[key].as_str().filter(|s| hex(s, len)).ok_or(INVALID)
 }
@@ -37,13 +50,13 @@ pub(super) fn run(
 ) -> Result<Value> {
     let mut failure = None;
     let result = execute(config, session, cmd, &mut |msg| {
-        if !peer.alive() {
-            return Err(DENIED);
-        }
         let confirmation = matches!(
             msg["op"].as_str(),
             Some("task.submit" | "task.takeover" | "dispatch.release")
         );
+        if !peer.alive() {
+            return Err(if confirmation { NOT_SENT } else { DENIED });
+        }
         transport::send(f, &msg)?;
         let timeout = Duration::from_secs(if confirmation { 125 } else { 5 });
         let response: Value = if msg["op"] == "conversation.find" {
@@ -249,16 +262,45 @@ fn execute(
     if matches!(cmd.action, Action::Open) {
         return list(&project);
     }
-    if matches!(cmd.action, Action::Recover) {
+    if matches!(cmd.action, Action::Recover | Action::ResolveUnknown) {
         let mut receipts = vec![];
         let pending = journal.read_all()?;
+        if let Some(slot) = &cmd.slot {
+            // An explicit acknowledgement applies to one reviewed operation
+            // and project revision. Never treat "unknown" as a failed write.
+            let op = pending
+                .iter()
+                .find(|op| recovery_slot(&project, op).as_ref() == Some(slot))
+                .ok_or("pending_changed")?;
+            if !dispatch && op.action == "dispatch.release" {
+                return Err("capability_unavailable");
+            }
+            let mut result = lookup(&project, &journal, op, exchange)?;
+            if result["status"] == "unknown" {
+                if result["slot"] != *slot
+                    || recovery_slot(&open(&cmd, exchange)?, op).as_ref() != Some(slot)
+                {
+                    return Err("pending_changed");
+                }
+                journal.clear(op)?;
+                result = json!({"status":"unknown","action":op.action,"cleared":true});
+            }
+            return Ok(result);
+        }
         if !dispatch && pending.iter().any(|op| op.action == "dispatch.release") {
             return Err("capability_unavailable");
         }
         for op in pending {
-            receipts.push(lookup(space, &journal, &op, exchange)?);
+            receipts.push(lookup(&project, &journal, &op, exchange)?);
         }
-        return Ok(json!({"space":space,"receipts":receipts}));
+        let mut result = json!({"space":space,"receipts":receipts});
+        if receipts.iter().any(|r| r["status"] == "unknown") {
+            result["project"] = list(&project)?;
+            if let Ok(revision) = id(&project, "recovery_revision", 64) {
+                result["project_revision"] = json!(revision);
+            }
+        }
+        return Ok(result);
     }
     let task_ref = cmd
         .task_id
@@ -345,9 +387,22 @@ fn execute(
         id(&msg, "request_digest", 64)?,
     )?;
     if !fresh {
-        return lookup(space, &journal, &op, exchange);
+        return lookup(&project, &journal, &op, exchange);
     }
-    let response = exchange(msg)?;
+    let pin = match journal.pin(&op) {
+        Ok(pin) => pin,
+        Err(e) => {
+            journal.clear(&op)?;
+            return Err(e);
+        }
+    };
+    let response = exchange(msg);
+    drop(pin);
+    if matches!(response, Err(NOT_SENT)) {
+        journal.clear(&op)?;
+        return Err(DENIED);
+    }
+    let response = response?;
     if let Some(task) = cmd.task_id.as_deref() {
         if response["status"] == "accepted" && response["task_id"] != task {
             return Err(DENIED);
@@ -362,21 +417,41 @@ fn execute(
     }
     Ok(out)
 }
+fn recovery_slot(project: &Value, op: &PendingOperation) -> Option<String> {
+    let revision = id(project, "recovery_revision", 64).ok()?;
+    let scope = id(project, "scope_id", 64).ok()?;
+    Some(agent_proto::digest(&(
+        "checklist-resolve-v1",
+        op.slot(),
+        scope,
+        revision,
+    )))
+}
 fn lookup(
-    space: &str,
+    project: &Value,
     journal: &Journal,
     op: &PendingOperation,
     exchange: &mut Exchange,
 ) -> Result<Value> {
+    let space = id(project, "space", 32)?;
     let request = if op.action == "dispatch.release" {
         json!({"op":"dispatch.receipt","space":space,"op_key":op.op_key,"request_digest":op.request_digest})
     } else {
         json!({"op":"operation.get","space":space,"action":op.action,"op_key":op.op_key,"request_digest":op.request_digest})
     };
     let response = exchange(request)?;
-    let result = receipt(op, &response)?;
+    // Only the original write response can prove an admission refusal.
+    // A rejected status query says nothing about the original write.
+    if response["status"] == "rejected" {
+        return Err(INVALID);
+    }
+    let mut result = receipt(op, &response)?;
     if resolved(&result) {
         journal.clear(op)?
+    } else if result["status"] == "unknown" && response["request_digest"] == op.request_digest {
+        if let Some(slot) = recovery_slot(project, op) {
+            result["slot"] = json!(slot);
+        }
     }
     Ok(result)
 }
@@ -393,7 +468,12 @@ fn receipt(op: &PendingOperation, response: &Value) -> Result<Value> {
             if response["status"] == "accepted" {
                 id(response, "task_id", 32)?;
                 id(response, "task_ref", 32)?;
-            } else if response["code"] != "cancelled" {
+            } else if response.as_object().is_none_or(|r| r.len() != 3)
+                || !matches!(
+                    response["code"].as_str(),
+                    Some("cancelled" | "not_committed" | "busy" | "idempotency_conflict")
+                )
+            {
                 return Err(INVALID);
             }
             let mut out = select(

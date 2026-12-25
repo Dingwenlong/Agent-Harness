@@ -3,6 +3,8 @@ use super::*;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
 const DB: &str = "preferences-v1.sqlite3";
+pub(super) const CAPABILITIES: &str =
+    "settings.locale.get,settings.locale.set,settings.locale.changed,operation.get,client.revoke";
 const SCHEMA: &str = include_str!("preferences.sql");
 const COLUMNS: &str = "SELECT op_ref,status,result_revision,result_locale FROM locale_receipts";
 
@@ -22,23 +24,30 @@ fn read(conn: &Connection) -> Result<Value> {
     .map_err(|_| FAILED)
 }
 fn lookup(db: &Connection, key: Option<&str>) -> Result<Option<Grant>> {
-    db.query_row(
-        "SELECT registration_id,auth_epoch,valid_until,state FROM app_clients
+    let record = db
+        .query_row(
+            "SELECT registration_id,auth_epoch,valid_until,state,capabilities FROM app_clients
         WHERE client_id=?1 AND ((?2 IS NULL AND state!='revoked') OR public_key=?2)",
-        params![ROLE, key],
-        |r| {
-            Ok(Grant {
-                history: false,
-                checklist: false,
-                id: r.get(0)?,
-                epoch: r.get(1)?,
-                until: r.get(2)?,
-                state: r.get(3)?,
-            })
-        },
-    )
-    .optional()
-    .map_err(|_| FAILED)
+            params![ROLE, key],
+            |r| {
+                let grant = Grant {
+                    history: false,
+                    checklist: false,
+                    id: r.get(0)?,
+                    epoch: r.get(1)?,
+                    until: r.get(2)?,
+                    state: r.get(3)?,
+                };
+                Ok((grant, r.get::<_, String>(4)?))
+            },
+        )
+        .optional()
+        .map_err(|_| FAILED)?;
+    match record {
+        Some((grant, scope)) if scope == CAPABILITIES => Ok(Some(grant)),
+        Some(_) => Err(DENIED),
+        None => Ok(None),
+    }
 }
 fn receipt(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     Ok(
@@ -243,10 +252,9 @@ impl Database {
             if lookup(&tx,Some(key))?.is_some(){return Err(DENIED)}
             tx.execute("UPDATE app_clients SET state='revoked',auth_epoch=auth_epoch+1
                 WHERE client_id=? AND state!='revoked'",[ROLE]).map_err(|_|FAILED)?;
-            tx.execute("INSERT INTO app_clients SELECT user_key,config_id,?,?,?,
-              'settings.locale.get,settings.locale.set,settings.locale.changed,operation.get,client.revoke',
+            tx.execute("INSERT INTO app_clients SELECT user_key,config_id,?,?,?,?,
               1,?,'active' FROM app_writer_state WHERE writer_epoch=? AND clean_shutdown=0",
-              params![random(16)?,ROLE,key,until,self.epoch])
+              params![random(16)?,ROLE,key,CAPABILITIES,until,self.epoch])
         }.map_err(|_|FAILED)?;
         if count != 1 || until <= now()? || until > now()? + registry::TTL || !consume() {
             return Err("cancelled");
@@ -284,16 +292,26 @@ impl Database {
         command: &Action,
         active: impl Fn() -> bool,
     ) -> Result<(Value, bool)> {
-        self.ensure()?;
+        // Only the authenticated writer can certify a pre-commit rejection.
+        // Commit and rollback failures must remain indeterminate to the caller.
+        let writing = matches!(command, Action::Set { .. });
+        let refused = |e| {
+            if writing && e != CONFLICT {
+                NOT_COMMITTED
+            } else {
+                e
+            }
+        };
+        self.ensure().map_err(refused)?;
         let s = &self.scope;
         let tx = self
             .conn
-            .transaction_with_behavior(if matches!(command, Action::Set { .. }) {
+            .transaction_with_behavior(if writing {
                 TransactionBehavior::Immediate
             } else {
                 TransactionBehavior::Deferred
             })
-            .map_err(|_| FAILED)?;
+            .map_err(|_| refused(FAILED))?;
         let work = || -> Result<(Value, bool)> {
             if !active()
                 || grant.state != "active"
@@ -362,18 +380,22 @@ impl Database {
                 _ => Err(INVALID),
             }
         };
-        match work() {
-            Ok(_) if !active() || grant.until <= now()? => {
-                tx.rollback().map_err(|_| FAILED)?;
-                Err(DENIED)
+        match work().and_then(|result| {
+            if !active() || grant.until <= now()? {
+                return Err(DENIED);
             }
+            Ok(result)
+        }) {
             Ok(value) => {
                 tx.commit().map_err(|_| FAILED)?;
                 Ok(value)
             }
             Err(e) => {
-                tx.rollback().map_err(|_| FAILED)?;
-                Err(e)
+                // SQLite may already have rolled back (e.g. RAISE(ROLLBACK)).
+                if !tx.is_autocommit() {
+                    tx.rollback().map_err(|_| FAILED)?;
+                }
+                Err(refused(e))
             }
         }
     }

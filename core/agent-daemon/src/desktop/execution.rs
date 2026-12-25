@@ -6,7 +6,7 @@ use agent_proto::local_tasks::hex;
 use agent_storage::local_tasks::{
     authority::nonce,
     store::{
-        dispatch::{Command, Prepared},
+        dispatch::{Command, DispatchFailure, Prepared},
         events,
     },
 };
@@ -191,7 +191,7 @@ impl Tasks {
             .map_err(|_| CLOSED)?
             .remove(id)
             .ok_or(STALE)?;
-        if p.caller != self.authority.connection_id() || p.until <= Instant::now() {
+        if p.caller != self.authority.connection_id() {
             return Err(STALE);
         }
         Ok(p)
@@ -204,6 +204,17 @@ impl Tasks {
         {
             return Err(STALE);
         }
+        // A bare error (including a missing/consumed challenge) never proves
+        // non-submission. Only attest rejection for this authenticated answer.
+        let rejected = || {
+            Ok(
+                json!({"status":"rejected","challenge_id":answer.challenge_id,
+                "request_digest":answer.request_digest}),
+            )
+        };
+        if p.until <= Instant::now() {
+            return rejected();
+        }
         let cmd = p.prepared.command();
         let mut service = self.inner.lock().map_err(|_| CLOSED)?;
         let db = service.store_mut()?;
@@ -213,10 +224,14 @@ impl Tasks {
                 &json!({"op":"agent.progress","space":cmd.space_id,"id":cmd.task_id}).to_string(),
             )?;
             if progress["stage"] == "stopping" {
-                return Err(STALE);
+                return rejected();
             }
         }
-        db.commit_dispatch(p.prepared)
+        match db.commit_dispatch(p.prepared) {
+            Ok(decision) => Ok(decision),
+            Err(DispatchFailure::Rejected(_)) => rejected(),
+            Err(DispatchFailure::Unknown(code)) => Err(code),
+        }
     }
     pub(super) fn dispatch(&self, raw: &str) -> Result<Value> {
         if raw.len() > 2048 {
@@ -285,7 +300,9 @@ impl Tasks {
             Dispatch::Hold(result) => self.decide(true, result),
             Dispatch::Release(result) => self.decide(false, result),
             Dispatch::Cancel { challenge_id } => {
-                self.pending(&challenge_id)?;
+                if self.pending(&challenge_id)?.until <= Instant::now() {
+                    return Err(STALE);
+                }
                 Ok(json!(true))
             }
             Dispatch::Receipt {

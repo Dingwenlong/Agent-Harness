@@ -6,7 +6,7 @@ fn session() -> Value {
     json!({"type":"session.describe","capabilities":["checklist.local.v1"],"client_id":"a".repeat(64),"registration_id":"b".repeat(32)})
 }
 fn project() -> Value {
-    json!({"space":"c".repeat(32),"scope_id":"d".repeat(64),
+    json!({"space":"c".repeat(32),"scope_id":"d".repeat(64),"recovery_revision":"e".repeat(64),
     "sessions":[{"id":"1".repeat(32),"session_ref":"2".repeat(32)}],
     "tasks":[{"id":"3".repeat(32),"task_ref":"4".repeat(32)}]})
 }
@@ -37,6 +37,10 @@ fn stdin_is_strict() {
         json!({"action":"hold","space":"a".repeat(32),"task_id":"b".repeat(32)}),
         json!({"action":"artifact","task_id":"a".repeat(32),"version":1}),
         json!({"action":"recover","text":"new input"}),
+        json!({"action":"recover","slot":"a".repeat(64)}),
+        json!({"action":"resolve_unknown"}),
+        json!({"action":"resolve_unknown","slot":"a".repeat(32)}),
+        json!({"action":"resolve_unknown","slot":"a".repeat(64),"text":"retry"}),
         json!({"action":"previous"}),
         json!({"action":"previous","session_id":"a".repeat(32),"text":"source"}),
         json!({"action":"only_this","space":"a".repeat(32),"session_id":"b".repeat(32)}),
@@ -223,6 +227,134 @@ fn lost_reply_recovers_by_the_original_key_only() {
         "3".repeat(32)
     );
     assert!(journal.read_all().unwrap().is_empty());
+}
+
+#[test]
+fn authoritative_precommit_rejection_allows_a_fresh_command() {
+    let tmp = Temp::new();
+    let cfg = Config::open(Some(&tmp.0)).unwrap();
+    let (s, p) = (session(), project());
+    let journal = Journal::new(&cfg, &s, &p).unwrap();
+    let before_send = execute(&cfg, &s, submit(), &mut |msg| {
+        if msg["op"] == "task.submit" {
+            return Err(NOT_SENT);
+        }
+        staged(&msg)
+    });
+    assert_eq!(before_send, Err(DENIED));
+    assert!(journal.read_all().unwrap().is_empty());
+    let mut keys = vec![];
+    for code in ["not_committed", "cancelled", "busy", "idempotency_conflict"] {
+        let result = execute(&cfg, &s, submit(), &mut |msg| {
+            if msg["op"] != "task.submit" {
+                return staged(&msg);
+            }
+            keys.push(msg["op_key"].clone());
+            let op = journal.read_all()?.pop().unwrap();
+            // An in-flight first send pins the original ciphertext.
+            assert!(journal.clear(&op).is_err());
+            Ok(json!({"status":"rejected","code":code,"request_digest":msg["request_digest"]}))
+        })
+        .unwrap();
+        assert_eq!(
+            result,
+            json!({"action":"task.submit","status":"rejected","code":code})
+        );
+        assert!(journal.read_all().unwrap().is_empty());
+    }
+    assert_ne!(keys[0], keys[1]);
+    let invalid = execute(&cfg, &s, submit(), &mut |msg| {
+        if msg["op"] != "task.submit" {
+            return staged(&msg);
+        }
+        Ok(json!({"status":"rejected","code":"not_committed","request_digest":"1".repeat(64)}))
+    });
+    assert_eq!(invalid, Err(INVALID));
+    assert_eq!(journal.read_all().unwrap().len(), 1);
+}
+
+#[test]
+fn resolve_unknown_requires_the_same_snapshot_and_fresh_ledger_lookup() {
+    let tmp = Temp::new();
+    let cfg = Config::open(Some(&tmp.0)).unwrap();
+    let (mut s, p) = (session(), project());
+    s["capabilities"] = json!(["checklist.local.v1", "agent_dispatch_gate_v1"]);
+    let journal = Journal::new(&cfg, &s, &p).unwrap();
+    for action in ["task.submit", "task.takeover", "dispatch.release"] {
+        let (op, _) = journal
+            .save(action, &random(16).unwrap(), &random(32).unwrap())
+            .unwrap();
+        let call = |cmd, reply: Value, changed| {
+            let mut opens = 0;
+            execute(&cfg, &s, cmd, &mut |msg| {
+                if msg["op"] == "project.open" {
+                    opens += 1;
+                    let mut current = p.clone();
+                    if changed && opens > 1 {
+                        current["recovery_revision"] = json!(random(32)?);
+                    }
+                    return Ok(current);
+                }
+                assert_eq!(
+                    msg["op"],
+                    if action == "dispatch.release" {
+                        "dispatch.receipt"
+                    } else {
+                        "operation.get"
+                    }
+                );
+                assert_eq!(msg["op_key"], op.op_key);
+                assert_eq!(msg["request_digest"], op.request_digest);
+                Ok(reply.clone())
+            })
+        };
+        let unknown = json!({"status":"unknown","request_digest":op.request_digest});
+        let review = call(recover(), unknown.clone(), false).unwrap();
+        assert_eq!(review["project"], list(&p).unwrap());
+        assert_eq!(review["project_revision"], p["recovery_revision"]);
+        assert!(!review.to_string().contains(&op.op_key));
+        assert!(!review.to_string().contains(&op.request_digest));
+        let slot = id(&review["receipts"][0], "slot", 64).unwrap();
+        let resolve = || command(json!({"action":"resolve_unknown","slot":slot}));
+        assert_eq!(
+            call(
+                command(json!({"action":"resolve_unknown","slot":random(32).unwrap()})),
+                unknown.clone(),
+                false
+            ),
+            Err("pending_changed")
+        );
+        assert_eq!(
+            call(resolve(), unknown.clone(), true),
+            Err("pending_changed")
+        );
+        assert_eq!(
+            call(resolve(), json!({"status":"unknown"}), false),
+            Err("pending_changed")
+        );
+        assert_eq!(
+            call(resolve(), json!({"status":"pending"}), false).unwrap()["status"],
+            "pending"
+        );
+        let refused_read =
+            json!({"status":"rejected","code":"busy","request_digest":op.request_digest});
+        assert_eq!(call(resolve(), refused_read, false), Err(INVALID));
+        assert_eq!(journal.read_all().unwrap().len(), 1);
+        if action == "task.takeover" {
+            // A late receipt always wins over the attempted acknowledgement.
+            let confirmed = json!({"status":"accepted","task_id":"3".repeat(32),"task_ref":"4".repeat(32),"request_digest":op.request_digest});
+            let result = call(resolve(), confirmed, false).unwrap();
+            assert_eq!(result["status"], "accepted");
+            assert!(result.get("cleared").is_none());
+        } else {
+            assert_eq!(
+                call(resolve(), unknown.clone(), false).unwrap(),
+                json!({"action":action,"status":"unknown","cleared":true})
+            );
+        }
+        assert!(journal.read_all().unwrap().is_empty());
+        assert_eq!(call(resolve(), unknown, false), Err("pending_changed"));
+    }
 }
 
 #[test]

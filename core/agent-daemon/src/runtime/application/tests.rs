@@ -1,6 +1,9 @@
 use super::*;
 use std::process::{Command, Stdio};
 
+#[path = "restore_tests.rs"]
+mod restore_tests;
+
 const CHILD: &str = "runtime::application::tests::writer_during_failure";
 #[test]
 fn repeated_reattachments_replace_the_only_authorized_sink() {
@@ -74,13 +77,93 @@ fn transaction_aborts_if_the_receipt_does_not_persist() {
         "CREATE TEMP TRIGGER refuse_receipt BEFORE INSERT ON main.locale_receipts
         BEGIN SELECT RAISE(ABORT,'failed'); END;",
     );
-    assert_eq!(app.handle(set("en", 1, &random(16).unwrap())), Err(FAILED));
+    let request = set("en", 1, &random(16).unwrap());
+    assert_eq!(app.handle(request.clone()), Err(NOT_COMMITTED));
     assert_eq!(
         app.handle(command("get")).unwrap(),
         json!({"uiLocale":"zh-CN","revision":1})
     );
     assert!(events.try_recv().is_err());
-    assert_eq!(app.handle(command("recover")).unwrap()["pending"], 1);
+    assert_eq!(app.handle(command("recover")).unwrap()["pending"], 0);
+    db.db.lock().unwrap().inject("DROP TRIGGER refuse_receipt");
+    assert_eq!(app.handle(request).unwrap()["result_revision"], 2);
+    assert_eq!(events.try_recv().unwrap(), 2);
+}
+#[test]
+fn readonly_locale_writer_allows_manual_retry_only() {
+    let t = Temp::new();
+    let app = isolated(&t);
+    app.handle(command("pair")).unwrap();
+    let db = app.elect().unwrap().unwrap();
+    db.db.lock().unwrap().inject("PRAGMA query_only=ON");
+    assert_eq!(
+        app.handle(set("en", 1, &random(16).unwrap())),
+        Err(NOT_COMMITTED)
+    );
+    db.db.lock().unwrap().inject("PRAGMA query_only=OFF");
+    assert_eq!(
+        app.handle(command("recover")).unwrap(),
+        json!({"pending":0,"receipts":[]})
+    );
+    assert_eq!(app.handle(command("get")).unwrap()["revision"], 1);
+    assert_eq!(
+        app.handle(set("en", 1, &random(16).unwrap())).unwrap()["result_revision"],
+        2
+    );
+    assert_eq!(
+        reader(&t)
+            .query_row("SELECT count(*) FROM locale_receipts", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+#[test]
+fn commit_failure_requires_explicit_resolution_bound_to_saved_state() {
+    let t = Temp::new();
+    let app = isolated(&t);
+    app.handle(command("pair")).unwrap();
+    let writer = app.elect().unwrap().unwrap();
+    // A deferred foreign key fails at COMMIT, after both writes succeeded.
+    writer.db.lock().unwrap().inject(
+        "CREATE TEMP TABLE parent(id INTEGER PRIMARY KEY);
+         CREATE TEMP TABLE child(id REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);
+         CREATE TEMP TRIGGER fail_commit AFTER INSERT ON main.locale_receipts
+         BEGIN INSERT INTO child VALUES(1); END;",
+    );
+    assert_eq!(app.handle(set("en", 1, &random(16).unwrap())), Err(FAILED));
+    writer.db.lock().unwrap().inject("DROP TRIGGER fail_commit");
+    let recover = || app.handle(command("recover")).unwrap();
+    let resolve = |r: &Value| {
+        app.handle(json!({"op":"settings.locale.resolve_unknown","slot":r["unknown"]["slot"]}))
+    };
+    let before = recover();
+    assert_eq!(before["pending"], 1);
+    assert_eq!(
+        before["unknown"]["current"],
+        json!({"uiLocale":"zh-CN","revision":1})
+    );
+    assert_eq!(app.handle(set("en", 1, &random(16).unwrap())), Err(UNKNOWN));
+    writer
+        .db
+        .lock()
+        .unwrap()
+        .inject("UPDATE locale_settings SET revision=2");
+    assert_eq!(resolve(&before), Err(CONFLICT));
+    let current = recover();
+    assert_eq!(current["pending"], 1);
+    assert_eq!(current["unknown"]["current"]["revision"], 2);
+    assert_eq!(
+        resolve(&current),
+        Ok(json!({"status":"unknown","cleared":true}))
+    );
+    assert_eq!(resolve(&current), Err(CONFLICT));
+    assert_eq!(recover(), json!({"pending":0,"receipts":[]}));
+    assert_eq!(app.handle(command("get")).unwrap()["revision"], 2);
+    assert_eq!(
+        app.handle(set("en", 2, &random(16).unwrap())).unwrap()["result_revision"],
+        3
+    );
 }
 #[test]
 fn no_guessed_role_or_workspace_and_expired_user_requires_new_key() {
@@ -377,6 +460,10 @@ fn pending_failure_never_dispatches_and_lost_response_queries_only() {
     assert!(new);
     let attempt = app.handle(command("recover")).unwrap();
     assert_eq!(attempt["pending"], 1);
+    let pinned = journal.pin(&record).unwrap();
+    let clear = json!({"op":"settings.locale.resolve_unknown","slot":attempt["unknown"]["slot"]});
+    assert!(app.handle(clear.clone()).is_err());
+    drop(pinned);
     assert_eq!(
         app.handle(set("zh-TW", 1, &random(16).unwrap())),
         Err(UNKNOWN)
@@ -394,6 +481,7 @@ fn pending_failure_never_dispatches_and_lost_response_queries_only() {
         )
         .unwrap();
     drop(route);
+    assert_eq!(app.handle(clear), Err(CONFLICT));
     drop(app);
     let app = isolated(&t);
     assert_eq!(

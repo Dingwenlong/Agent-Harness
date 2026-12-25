@@ -1,5 +1,5 @@
 import {applicationLocale} from "./runtime/applicationLocale"
-import {listenLocale,text} from "../shared/uiLocale"
+import {languages,listenLocale,text} from "../shared/uiLocale"
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, safeStorage, session, Tray } from "electron"
 import { release } from "node:os"
 import { basename, extname, join } from "node:path"
@@ -129,6 +129,14 @@ async function open() {
   const locale=applicationLocale(snapshot=>{
     if(!win.isDestroyed()&&win.webContents.getURL()===pathToFileURL(page).href)
       win.webContents.send("locale-changed",snapshot)
+  },async (language,revision)=>{
+    if(win.isDestroyed()||!win.isVisible()||!win.isFocused()||!win.isEnabled()||win.contentView.children.length)return false
+    const {response}=await dialog.showMessageBox(win,{
+      type:"warning",title:text("locale.resolveUnknown"),message:text("locale.resolveTitle"),
+      detail:text("locale.resolveDetail",{language:languages[language],revision:String(revision)}),
+      buttons:[text("common.cancel"),text("locale.resolveUnknown")],cancelId:0,defaultId:0,noLink:true,
+    })
+    return response===1&&!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()&&!win.contentView.children.length
   })
   handle("locale",async input=>{
     if(input?.action!=="current"&&(!win.isVisible()||!win.isFocused()||!win.isEnabled()||win.contentView.children.length))
@@ -209,7 +217,7 @@ async function open() {
         type:"question",buttons:[text("common.cancel"),text("exit.continue"),text("exit.stop")],defaultId:0,cancelId:0,noLink:true,
       })).response,
       quit:()=>app.quit(),
-      pending:()=>dialog.showErrorBox("Centaurus","尚未确认后台接管或停止结果。请留在任务中心核对进度，稍后再退出。"),
+      pending:()=>dialog.showErrorBox("Centaurus",text("exit.pending")),
     })
     app.on("before-quit",beforeClose)
     win.on("close",beforeClose)

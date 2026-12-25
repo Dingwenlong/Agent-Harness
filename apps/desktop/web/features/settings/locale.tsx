@@ -33,8 +33,8 @@ export const useLocale=()=>useSyncExternalStore(subscribe,snapshot)
 
 export function LanguagePicker(){
   const {language,persisted,saving,temporary,issue,connected}=useLocale()
-  const command=issue==="pairing_required"?"pair":issue==="restore_required"?"restore":
-    issue==="unknown"?"recover":issue==="revoked"?undefined:issue?"retry":connected?"revoke":undefined
+  const command=issue==="pairing_required"||issue==="revoked"?"pair":issue==="restore_required"?"restore":
+    issue==="unknown"?"recover":issue?"retry":connected?"revoke":undefined
   const warning=issue==="unavailable"&&(temporary||language!=="zh-CN")?"temporary":issue
   return <div className="pref-row language-row">
     <div>
@@ -46,7 +46,11 @@ export function LanguagePicker(){
         {temporary&&connected&&persisted&&persisted!==language&&" "+text("locale.persisted",{language:languages[persisted]})}
         {command&&<button type="button" disabled={saving} className="link" data-locale-action={command}
           onClick={()=>void send({action:command})}>
-          {text(command==="retry"?"common.retry":"locale."+command)}
+          {text(command==="retry"?"common.retry":issue==="revoked"?"locale.repair":"locale."+command)}
+        </button>}
+        {issue==="unknown"&&connected&&<button type="button" disabled={saving} className="link"
+          data-locale-action="resolveUnknown" onClick={()=>void send({action:"resolveUnknown"})}>
+          {text("locale.resolveUnknown")}
         </button>}
       </div>
     </div>

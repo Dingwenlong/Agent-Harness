@@ -105,7 +105,8 @@
 | `{"action":"open"}` | 查看本项目可用会话和清单，按 `page` 取下一页。失权对象不提供定位引用 |
 | `{"action":"submit","text":"检查安装包\n核对版本\n检查安装包\n准备发布清单"}` | 默认预分配新会话，也可指定已获权的 `session_id`。确认前只有临时预览。拒绝缺失上下文、草稿覆盖和变更后的会话尾轮。取消时无新会话或任务 |
 | `{"action":"get","task_id":"…"}`、`{"action":"artifact","task_id":"…","version":1,"hash":"…"}` | 先查原任务，再按指定版本及摘要读取清单。四行样例按首次出现顺序保留三项，结果等待本人验收 |
-| `{"action":"recover"}` | 解密本登记、本范围的待核对操作，只按原键和摘要查账。未确定的结果保留原槽。不能换键重交 |
+| `{"action":"recover"}` | 按本登记、原键和摘要查账。`pending` 保持等待。`unknown` 时提供本项目可见清单与会话首页、项目修订摘要和单笔 `slot`。用 `open` 翻页、`get` 核对原任务 |
+| `{"action":"resolve_unknown","slot":"…"}` | 明确确认解除上一步选中的单笔本机记录。需指定同一项目，清理前重查回执和修订。只有仍未知且未变化才返回 `status=unknown, cleared=true`。此命令不提交任务 |
 | `{"action":"release","task_id":"…"}`、`{"action":"takeover","task_id":"…"}` | 解除暂停仅限方案 A，经本人确认后仍未开始。另行确认接管原运行，不能代替重新审批 |
 
 **验证边界。** 在已安装 Node 的 Windows 主机运行 Rust 子进程。清单端测试清空子进程 PATH，不启用 Electron、模型账号或网络。仅单测在独立的非活动 Win32 桌面上向自身窗口发送点击，覆盖确认、滚动和取消，不移动用户鼠标。该结果不计作未安装 Node 和 Electron 的干净 Windows 验收。按当前安排先做本机可验证项，干净环境留待补证。
@@ -189,6 +190,20 @@
 **文档核验。** 在仓库根执行 `python -B docs/regression/check.py`、`python -B docs/regression/test_check.py` 和 `node docs/ui/v0.2/check-pages.mjs`。519 项、8 份明细、15 项检查器测试、33 组页面与两个目录均通过。
 
 **待补证与 R2 边界。** 当前机器已安装 Node。移除子进程 PATH 的独立 Rust 测试不能替代未安装 Node/Electron 的干净 Windows。真实锁屏、同用户跨登录桌面切换仍待具备条件的主机验证。保留这些分支的未验状态。R2 待验多客户端流控和事件回放、内部 SDK、跨资料实例的并发保存和订阅补读、跨端审批冻结，以及获准的历史预览、送出和撤权。跨会话持久化先另审存储、迁库与回滚，本轮只读。
+
+### R1 签核前修订
+
+| 复核项 | 复验方法与预期 |
+|---|---|
+| P1-01 · 应用语言 | 禁写或回执插入失败后查账，未决计数为 0。恢复可写、手动重试只新增一条回执。用延迟外键模拟提交失败，保留原槽。旧修订的解除确认失效 |
+| P1-01 · 独立清单 | 等待 Lite 到期、缺失必要上下文或会话尾轮变化时，原提交返回带摘要的拒绝，随后能显式重新提交。在途保留键只返回等待。误配摘要、丢包或查账失败均不能清槽 |
+| P1-01 · 桌面暂停与继续 | 两份挑战竞争同一修订，只允许一份生效。落败的原回答收到绑定挑战号和摘要的拒绝，刷新后可重新操作。未决时点「重新核对」，原生窗口展示标题、状态及任务和派发修订。取消或状态变化保留记录。点「仅解除待核对」不会执行控制动作。已结束且没有控制入口的任务保留未决记录，获权查到回执时再清理 |
+| P1-02 · 应用恢复 | 本机与管道共用二次签名验证。新挑战绑定首轮证明、新随机数、应用作用域、冻结登记号、授权代次、原期限与权限范围。二次签名通过并复查原登记后，才以该挑战摘要请求 Lite 确认。拒收首轮签名、旧签名及被改动的登记 |
+| P2-01–03 | 停机显式等待应用写入方退出、撤下公告并核验正常退出标志。任一步失败须报告错误。撤销后不切窗口即可重新配对。后台交接或停止尚未确认时，退出提示随界面三语切换 |
+
+**本轮定向复跑。** Windows 隔离资料中，`agent-storage` 的 `checklist`、`dispatch_tests` 共 34 项通过。`agent-daemon` 启用 `runtime-isolation`，筛选 `runtime::application::`、`runtime::protocol::`、`runtime::client::`、`desktop::handoff::tests::` 与 `desktop::execution::`，46 项通过。依赖 p21 成包的同根回接用例按默认标记忽略，本轮未重跑。另扩大到整个 `runtime::` 时，目录联接用例创建首个 Junction 被 Windows 拒绝。改动前的测试程序也能复现，未修改该用例和系统权限。
+
+桌面类型检查及构建通过。复跑 `runtimeLocale`、`runtimeConfirm`、`daemon`、`runtimeAuthority`、`runtimeReconnect`、`runtimeReview`、`consoleEvents`、`projectPlan` 和 `dispatch --boundary`。隔离桌面复跑 `runtimeLanguageFlow`、`runtimeAttach`、`dispatch`、`agentConsole` 和 `projectPlanFlow --controlled`，均通过。语言用例在临时宿主模拟 Electron 撤销弹窗的选择，新配对经隔离 Win32 确认器完成，核对两次登记号及公钥不同。
 
 ### 独立复核跟踪
 

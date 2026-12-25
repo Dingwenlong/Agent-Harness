@@ -19,6 +19,7 @@ export function DispatchButton({action,disabled,recheck,confirming}:{
     return ()=>{latest.current=undefined}
   },[action.token,recheck])
   const hold=action.action==="hold"
+  const review=unknown||action.review
   async function submit(){
     if(pending||confirming.current)return
     if(unknown){recheck();return}
@@ -33,7 +34,7 @@ export function DispatchButton({action,disabled,recheck,confirming}:{
     finally{confirming.current=false;wait(false)}
   }
   return <button type="button" className="dispatch-action" disabled={pending||disabled}
-    onClick={()=>void submit()} title={unknown?tr("console.reload"):hold?tr("console.stopNew"):tr("console.resume")}>
-    {pending?tr("console.checking"):unknown?tr("console.recheck"):hold?<><Pause size={14}/>{tr("console.pause")}</>:<><Play size={14}/>{tr("chat.resume")}</>}
+    onClick={()=>void submit()} title={review?tr("console.reload"):hold?tr("console.stopNew"):tr("console.resume")}>
+    {pending?tr("console.checking"):review?tr("console.recheck"):hold?<><Pause size={14}/>{tr("console.pause")}</>:<><Play size={14}/>{tr("chat.resume")}</>}
   </button>
 }

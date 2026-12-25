@@ -13,7 +13,7 @@ import {bounded,identity as fileIdentity,safeName} from "../security/staticFiles
 import {projectExtensions,routeNotes} from "../extensions/projectExtensions"
 import type {OutcomeBinding,OutcomeDetail,ReuseInput} from "../../shared/outcomes"
 import type {PersonalMemory,Routing} from "../../shared/projectTasks"
-import {dispatchController,type NativeGate} from "../tasks/dispatch"
+import {dispatchController,DispatchNotSent,type NativeGate} from "../tasks/dispatch"
 import {consoleReader,supportsConsole} from "../tasks/agentConsole"
 import {runtimeReviewSeal} from "../tasks/runtimeReview"
 import {historyPage,historyQuery} from "../tasks/history"
@@ -48,7 +48,7 @@ const errors:Record<string,string> = {
   ERR_PACKAGE_WRITE:"无法新建完整包，请核对目录写入权限和空间。",
   ERR_DISPATCH_HELD:"任务已暂停，请先核对派发状态。",
   ERR_RUN_RELEASED:"原执行端已断开，请核对任务后重新接管。",
-  ERR_DISPATCH_UNKNOWN:"操作结果待核对，请刷新任务进度。",
+  ERR_DISPATCH_UNKNOWN:"上次操作结果不明。请刷新任务进度，点击「重新核对」查看原操作。",
   ERR_POSTER_TITLE:"请用「海报」加 1 至 12 字的标题。",
   ERR_POSTER_SOURCES:"海报仅支持文本快照，副标题含分隔符最多 35 字。",
   ERR_EXECUTOR_UNAVAILABLE:"当前项目缺少相应的技能或插件。模型任务请使用 ChatGPT 独立入口，资料不会自动发送。",
@@ -159,8 +159,13 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(hell
   const verifyBinding=async()=>requireValid(await identity(db)===bound && (await readFile(active,"utf8"))===tag &&
       (await readFile(intent,"utf8"))===owner,"ERR_SCOPE_INVALID")
   return async <T>(cmd:unknown,subscription?:Subscription,current?:()=>boolean)=>{
-    await verifyBinding()
-    if(current)requireValid(current(),"ERR_APPROVAL_STALE")
+    try{
+      await verifyBinding()
+      if(current)requireValid(current(),"ERR_APPROVAL_STALE")
+    }catch(error){
+      if(["dispatch.hold","dispatch.release"].includes((cmd as {op:string}).op))throw new DispatchNotSent()
+      throw error
+    }
     const response=await send<T>(cmd,subscription)
     if(/^(console\.|session\.|dispatch\.|directory\.)/.test((cmd as {op:string}).op)){
       try{await verifyBinding()}catch(error){

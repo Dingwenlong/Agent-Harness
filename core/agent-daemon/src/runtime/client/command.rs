@@ -12,6 +12,7 @@ pub(super) enum Action {
     OnlyThis,
     Submit,
     Recover,
+    ResolveUnknown,
     Get,
     Takeover,
     Release,
@@ -31,6 +32,8 @@ pub(in crate::runtime) struct Command {
     pub(super) action: Action,
     #[serde(default, deserialize_with = "present")]
     pub(super) space: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    pub(super) slot: Option<String>,
     #[serde(default, deserialize_with = "present")]
     pub(super) session_id: Option<String>,
     #[serde(default, deserialize_with = "present")]
@@ -62,6 +65,8 @@ pub(in crate::runtime) fn parse(line: &str) -> Result<Command> {
         .into_iter()
         .flatten()
         .any(|s| !hex(s, 32))
+        || c.slot.is_some() != matches!(c.action, Action::ResolveUnknown)
+        || c.slot.as_ref().is_some_and(|s| !hex(s, 64))
         || c.task_id.is_some() != need_task
         || matches!(c.action, Action::Release) && c.space.is_none()
         || !submit && c.session_id.is_some() != previous

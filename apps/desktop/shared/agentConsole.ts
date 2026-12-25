@@ -27,7 +27,7 @@ export type ConsolePage={
   snapshot:string;at:number;counts:Record<ConsoleFilter["group"],number>;rows:ConsoleRow[]
   offset:number;current:string;next:string|null;previous:string|null
 }
-export type DispatchAction={token:string;action:"hold"|"release"}
+export type DispatchAction={token:string;action:"hold"|"release";review?:boolean}
 export type ConsoleDetail={
   dispatch?:DispatchAction
   steps:ConsoleStep[];decision:number;policy:number|null

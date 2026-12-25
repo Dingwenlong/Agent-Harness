@@ -6,7 +6,7 @@ use rusqlite::functions::FunctionFlags;
 
 mod challenge;
 mod recovery;
-pub use challenge::{project_scope, Prepared};
+pub use challenge::{project_scope, DispatchFailure, Prepared};
 
 pub fn task_run_key(attempt: i64, execution_id: &str) -> String {
     format!("{attempt}:{execution_id}")

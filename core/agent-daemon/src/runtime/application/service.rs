@@ -9,6 +9,41 @@ pub(super) struct Request {
     action: Action,
     signature: String,
 }
+impl Request {
+    // Bind a definitive write refusal to this exact signed request, including
+    // its operation key and the one-use pipe challenge.
+    pub fn write_digest(&self) -> Option<String> {
+        matches!(self.action, Action::Set { .. })
+            .then(|| agent_proto::digest(&("application-write-v1", self)))
+    }
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RestoreProof {
+    signature: String,
+}
+impl RestoreProof {
+    pub fn sign(challenge: &str, key: &Ed25519KeyPair) -> Result<Self> {
+        if !hex(challenge, 64) {
+            return Err(DENIED);
+        }
+        Ok(Self {
+            signature: B64.encode(key.sign(challenge.as_bytes()).as_ref()),
+        })
+    }
+}
+fn verify(key: &str, challenge: &str, signature: &str) -> Result<()> {
+    let public = B64.decode(key).map_err(|_| DENIED)?;
+    if public.len() != 32 || B64.encode(&public) != key {
+        return Err(DENIED);
+    }
+    UnparsedPublicKey::new(&ED25519, public)
+        .verify(
+            challenge.as_bytes(),
+            &B64.decode(signature).map_err(|_| DENIED)?,
+        )
+        .map_err(|_| DENIED)
+}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Reply {
@@ -115,12 +150,17 @@ impl Writer {
     fn pair(
         &self,
         c: &Challenge,
-        proof: &str,
+        proof: String,
         pid: u32,
-        key: &str,
-        restore: bool,
+        request: &Request,
         alive: &impl Fn() -> bool,
+        respond: impl FnOnce(&str) -> Result<RestoreProof>,
     ) -> Result<Grant> {
+        let key = request.key.as_str();
+        let restore = matches!(request.action, Action::Restore);
+        if request.registration.is_some() {
+            return Err(DENIED);
+        }
         if self.pairing.swap(true, Ordering::AcqRel) {
             return Err(BUSY);
         }
@@ -140,13 +180,42 @@ impl Writer {
         if !self.open() || !alive() {
             return Err(DENIED);
         }
+        // The initial request proves the key, endpoints and writer epoch but
+        // does not identify the frozen grant. Bind Lite to its second proof.
+        let proof = if let Some(g) = &old {
+            if prior.as_ref() != Some(g) {
+                return Err(DENIED);
+            }
+            let challenge = agent_proto::digest(&(
+                "application-restore-v1",
+                &proof,
+                random(32)?,
+                &self.scope.id,
+                &g.id,
+                g.epoch,
+                g.until,
+                db::CAPABILITIES,
+            ));
+            let response = respond(&challenge)?;
+            verify(key, &challenge, &response.signature)?;
+            if !self.open() || !alive() || self.db()?.current(Some(key))?.as_ref() != Some(g) {
+                return Err(DENIED);
+            }
+            challenge
+        } else {
+            proof
+        };
         let live = Lifetime(Arc::new(AtomicBool::new(true)));
-        let end = Instant::now() + Duration::from_secs(120);
+        let remaining = until.saturating_sub(now()?).clamp(0, 120_000);
+        if remaining == 0 {
+            return Err("cancelled");
+        }
+        let end = Instant::now() + Duration::from_millis(remaining as u64);
         let approval = self.lite.application_pairing(
             lite::Pairing {
                 instance_epoch: &c.epoch,
                 connection_id: &c.nonce,
-                proof,
+                proof: &proof,
                 workspace: &self.scope.id,
                 pid,
                 public_key: key,
@@ -185,59 +254,55 @@ impl Writer {
         r: Request,
         client: Identity,
         live: &AtomicBool,
+        respond: impl FnOnce(&str) -> Result<RestoreProof>,
     ) -> Result<Reply> {
         let alive = || live.load(Ordering::Acquire);
         if !self.open() || !alive() || c.epoch != self.epoch {
             return Err(DENIED);
         }
         let key = &r.key;
-        let public = B64.decode(key).map_err(|_| DENIED)?;
-        if public.len() != 32 || B64.encode(&public) != *key {
-            return Err(DENIED);
-        }
         let proof = c.digest(&self.scope, client, transport::own()?, &r);
-        UnparsedPublicKey::new(&ED25519, public)
-            .verify(
-                proof.as_bytes(),
-                &B64.decode(&r.signature).map_err(|_| DENIED)?,
-            )
-            .map_err(|_| DENIED)?;
-        let (grant, command) = match r.action {
+        verify(key, &proof, &r.signature)?;
+        let command = match r.action {
             Action::Pair | Action::Restore => {
-                let grant = self.pair(
-                    &c,
-                    &proof,
-                    client.0,
-                    key,
-                    matches!(r.action, Action::Restore),
-                    &alive,
-                )?;
-                (grant, Action::Get)
+                self.pair(&c, proof, client.0, &r, &alive, respond)?;
+                Action::Get
             }
-            command => (self.db()?.current(Some(key))?.ok_or(REQUIRED)?, command),
+            command => command,
         };
-        if !self.open() || !alive() || r.registration.as_ref().is_some_and(|id| id != &grant.id) {
-            return Err(DENIED);
-        }
-        let mut db = self.db()?;
-        let value = if matches!(command, Action::Revoke) {
+        // Only this authenticated, pre-transaction check can translate every
+        // Set failure to a definitive refusal. Never translate lost replies.
+        let writing = matches!(command, Action::Set { .. });
+        let authorize = || {
+            let db = self.db()?;
+            let grant = db.current(Some(key))?.ok_or(REQUIRED)?;
+            if !self.open()
+                || !alive()
+                || r.registration.as_ref().is_some_and(|id| id != &grant.id)
+                || (writing && r.registration.is_none())
+            {
+                return Err(DENIED);
+            }
             if grant.state == "revoked" {
                 return Err(REQUIRED);
             }
+            if !matches!(command, Action::Revoke) {
+                if grant.until <= now()? {
+                    return Err(REQUIRED);
+                }
+                if grant.state == "frozen" {
+                    return Err(RESTORE);
+                }
+            }
+            Ok((db, grant))
+        };
+        let (mut db, grant) = authorize().map_err(|e| if writing { NOT_COMMITTED } else { e })?;
+        let value = if matches!(command, Action::Revoke) {
             self.updates.lock().map_err(|_| FAILED)?.grant = None;
             self.lite.set_locale("zh-CN");
             db.revoke(key, &grant)?;
             json!({"revoked":true})
         } else {
-            if grant.until <= now()? || grant.state == "revoked" {
-                return Err(REQUIRED);
-            }
-            if grant.state == "frozen" {
-                return Err(RESTORE);
-            }
-            if matches!(command, Action::Set { .. }) && r.registration.is_none() {
-                return Err(DENIED);
-            }
             let (value, changed) = db.perform(key, &grant, &command, || self.open() && alive())?;
             if changed {
                 self.lite

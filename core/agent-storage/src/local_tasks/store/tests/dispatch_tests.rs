@@ -1,6 +1,6 @@
 use super::*;
 use crate::local_tasks::authority::ExecutionAuthority;
-use dispatch::Command;
+use dispatch::{Command, DispatchFailure};
 
 fn desktop(db: &mut Store) -> ExecutionAuthority {
     let a = ExecutionAuthority::desktop(&digest(&"c2-workspace"), OWNER).unwrap();
@@ -50,7 +50,10 @@ fn two_prepared_decisions_commit_once_and_restart_receipt_is_registration_scoped
     let decision = db.commit_dispatch(first).unwrap();
     assert_eq!(decision["task_id"], d.id);
     assert_eq!(db.commit_dispatch(second).unwrap(), decision);
-    assert_eq!(db.commit_dispatch(stale), Err(STALE));
+    assert_eq!(
+        db.commit_dispatch(stale),
+        Err(DispatchFailure::Rejected(STALE))
+    );
     assert_eq!(offer(&db, true, &c).prior(), Some(&decision));
     assert_eq!(
         db.db
@@ -72,7 +75,10 @@ fn two_prepared_decisions_commit_once_and_restart_receipt_is_registration_scoped
     drop(db);
     let mut db = Store::open(&path.0, OWNER, false).unwrap();
     let caller = desktop(&mut db);
-    assert_eq!(db.commit_dispatch(release), Err(DENIED));
+    assert_eq!(
+        db.commit_dispatch(release),
+        Err(DispatchFailure::Unknown(DENIED))
+    );
     assert_eq!(
         db.dispatch_receipt(
             caller.workspace(),
@@ -134,6 +140,54 @@ fn two_prepared_decisions_commit_once_and_restart_receipt_is_registration_scoped
 }
 
 #[test]
+fn desktop_dispatch_rejection_requires_no_prior_receipt_and_no_commit_attempt() {
+    let path = Temp::new();
+    let mut db = Store::open(&path.0, OWNER, true).unwrap();
+    let (d, _) = enqueue(&mut db, 1);
+    desktop(&mut db);
+    let c = command(&db, &d.space, &d.id, 1);
+    let first = offer(&db, true, &c);
+    let competing = rusqlite::Connection::open(&path.0).unwrap();
+    db.db.execute_batch("PRAGMA busy_timeout=20").unwrap();
+    competing.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(matches!(
+        db.commit_dispatch(first),
+        Err(DispatchFailure::Rejected(_))
+    ));
+    competing.execute_batch("ROLLBACK").unwrap();
+    db.db
+        .execute_batch(
+            "CREATE TEMP TRIGGER reject_write BEFORE INSERT ON main.dispatch_receipts
+         BEGIN SELECT RAISE(ABORT,'write denied'); END;",
+        )
+        .unwrap();
+    assert_eq!(
+        db.commit_dispatch(offer(&db, true, &c)),
+        Err(DispatchFailure::Rejected(UNAVAILABLE))
+    );
+    // The same database error, this time raised by COMMIT itself.
+    db.db
+        .execute_batch(
+            "DROP TRIGGER temp.reject_write;
+         CREATE TEMP TABLE deferred_check(id INTEGER PRIMARY KEY,
+           parent INTEGER REFERENCES deferred_check(id) DEFERRABLE INITIALLY DEFERRED);
+         CREATE TEMP TRIGGER reject_commit AFTER INSERT ON main.dispatch_receipts
+         BEGIN INSERT INTO deferred_check VALUES(1,2); END;",
+        )
+        .unwrap();
+    assert_eq!(
+        db.commit_dispatch(offer(&db, true, &c)),
+        Err(DispatchFailure::Unknown(UNAVAILABLE))
+    );
+    db.db
+        .execute_batch("DROP TRIGGER temp.reject_commit;")
+        .unwrap();
+    let retry = offer(&db, true, &c);
+    assert!(retry.prior().is_none());
+    assert_eq!(db.commit_dispatch(retry).unwrap()["decided"], 2);
+}
+
+#[test]
 fn lost_connection_before_gate_commit_rolls_back_receipt_gate_audit_and_events() {
     let path = Temp::new();
     let mut db = Store::open(&path.0, OWNER, true).unwrap();
@@ -162,7 +216,9 @@ fn lost_connection_before_gate_commit_rolls_back_receipt_gate_audit_and_events()
         .unwrap();
     assert_eq!(
         db.commit_dispatch(ticket),
-        Err(crate::local_tasks::authority::RELEASED)
+        Err(DispatchFailure::Rejected(
+            crate::local_tasks::authority::RELEASED
+        ))
     );
     assert_eq!(events::Head::read(&db.db, OWNER, &d.space).unwrap(), before);
     assert_eq!(

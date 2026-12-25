@@ -455,9 +455,16 @@ impl Host {
     pub fn stop(&mut self) -> Result<()> {
         self.close_admission();
         if let Some(h) = self.join.take() {
-            h.join().map_err(|_| DENIED)??;
-            self.shared.work.drain()?;
+            // Both domains must attempt shutdown. An unavailable application
+            // at startup owns no writer. A live one's finish must be observed.
+            let settings = match &self.application {
+                Ok(app) => app.stop(),
+                Err(_) => Ok(()),
+            };
+            let joined = h.join().unwrap_or(Err(DENIED));
+            joined.and(self.shared.work.drain())?;
             self.shared.registry.lock().map_err(|_| DENIED)?.finish()?;
+            settings?;
         }
         Ok(())
     }
@@ -632,6 +639,52 @@ mod tests {
         assert!(
             serde_json::from_str::<Request>(r#"{"op":"ClientPairing","approve":true}"#).is_err()
         );
+    }
+    #[test]
+    fn host_stop_retires_application_even_with_a_retained_handle_and_reports_failures() {
+        let tmp = super::super::tests::Temp::new();
+        let app = super::super::tests::Temp::new();
+        let root = tmp.root();
+        let _guard = root.lock().unwrap();
+        let ledger = root::init(&root, None).unwrap();
+        for fail in [false, true] {
+            let mut host = Host::with_ui(
+                &root,
+                &ledger,
+                Config::open(Some(&app.0)).unwrap(),
+                "standalone",
+                Default::default(),
+                lite::Lite::spawn(|_| false).unwrap(),
+                Arc::new(Mutex::new(crate::local_tasks::Service::new(
+                    tmp.0.join("project-tasks/tasks.sqlite3"),
+                ))),
+            )
+            .unwrap();
+            let retained = host.application().unwrap();
+            let endpoint = app.0.join("preferences.endpoint");
+            if fail {
+                // Losing the signed-in writer's announcement prevents a
+                // verifiable retirement and must leave the marker unclean.
+                fs::remove_file(&endpoint).unwrap();
+            }
+            assert_eq!(host.stop().is_err(), fail);
+            assert!(!endpoint.exists());
+            assert!(retained
+                .handle(json!({"op":"settings.locale.get"}))
+                .is_err());
+            assert!(!endpoint.exists());
+            let reader = rusqlite::Connection::open_with_flags(
+                app.0.join("preferences-v1.sqlite3"),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            let clean: bool = reader
+                .query_row("SELECT clean_shutdown FROM app_writer_state", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(clean, !fail);
+        }
     }
     fn unauthenticated(root: &Root, old: bool) -> Result<Value> {
         let (mut pipe, peer) = dial(root, false)?;

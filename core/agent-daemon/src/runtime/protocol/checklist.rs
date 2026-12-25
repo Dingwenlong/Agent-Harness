@@ -357,25 +357,23 @@ impl Session<'_> {
                 request_digest,
                 intent_summary,
             } => {
-                let d = local::request_digest(
+                let request = local::request_digest(
                     &self.actor,
                     &self.state.work.owner,
                     &space,
                     &op_key,
                     &intent_summary,
-                )?;
-                if d != request_digest {
-                    return Err("idempotency_conflict");
-                }
-                self.commit(
-                    &space,
-                    &op_key,
-                    &d,
-                    write::Request::New {
+                )
+                .and_then(|d| {
+                    if d != request_digest {
+                        return Err("idempotency_conflict");
+                    }
+                    Ok(write::Request::New {
                         intent_ref,
                         intent_summary,
-                    },
-                )
+                    })
+                });
+                self.commit(&space, &op_key, &request_digest, "task.submit", request)
             }
             Frame::Takeover {
                 space,
@@ -387,23 +385,21 @@ impl Session<'_> {
                 op_key,
                 request_digest,
             } => {
-                let id = self.view.resolve("task_ref", &task_ref)?;
-                let input = Takeover {
-                    space: space.clone(),
-                    id,
-                    run_ref,
-                    expected_task_revision,
-                    expected_gate_revision,
-                    expected_control_epoch,
-                    op_key: op_key.clone(),
-                    request_digest: request_digest.clone(),
-                };
-                self.commit(
-                    &space,
-                    &op_key,
-                    &request_digest,
-                    write::Request::Resume(input),
-                )
+                let request = self.view.resolve("task_ref", &task_ref).and_then(|id| {
+                    let input = Takeover {
+                        space: space.clone(),
+                        id,
+                        run_ref,
+                        expected_task_revision,
+                        expected_gate_revision,
+                        expected_control_epoch,
+                        op_key: op_key.clone(),
+                        request_digest: request_digest.clone(),
+                    };
+                    input.verify(&self.actor, &self.state.work.owner)?;
+                    Ok(write::Request::Resume(input))
+                });
+                self.commit(&space, &op_key, &request_digest, "task.takeover", request)
             }
             Frame::Inspect {
                 space,
@@ -424,12 +420,16 @@ impl Session<'_> {
                 request_digest,
                 control_epoch,
             } => {
-                let id = self.view.resolve("task_ref", &task_ref)?;
+                let request = self
+                    .view
+                    .resolve("task_ref", &task_ref)
+                    .map(|id| write::Request::Unhold { id, control_epoch });
                 self.commit(
                     &space,
                     &op_key,
                     &request_digest,
-                    write::Request::Unhold { id, control_epoch },
+                    "dispatch.release",
+                    request,
                 )
             }
             Frame::DispatchReceipt {
@@ -438,8 +438,7 @@ impl Session<'_> {
                 request_digest,
             } => {
                 self.view.inside(&space)?;
-                let v = self.lookup(&space, "dispatch.release", &op_key, &request_digest)?;
-                self.view.receipt(v)
+                self.recover(&space, "dispatch.release", &op_key, &request_digest)
             }
             Frame::Task {
                 space,
@@ -470,8 +469,7 @@ impl Session<'_> {
                 if !matches!(action.as_str(), "task.submit" | "task.takeover") {
                     return Err(INVALID);
                 }
-                let value = self.lookup(&space, &action, &op_key, &request_digest)?;
-                self.view.receipt(value)
+                self.recover(&space, &action, &op_key, &request_digest)
             }
             Frame::Renew {
                 run_ref,
@@ -540,12 +538,37 @@ impl State {
                     self.open() && actor.check().is_ok()
                 })?;
                 let history = matches!(frame, Frame::Find { .. });
-                let _bytes = self.limits.queued(if history { 65536 * 2 } else { 8192 })?;
+                let bytes = self.limits.queued(if history { 65536 * 2 } else { 8192 });
                 self.pins.verify()?;
                 if self.grant(key)?.as_ref() != Some(&channel.grant) {
                     return Err(DENIED);
                 }
-                let reply = channel.handle(frame)?;
+                let reply = match (&bytes, &frame) {
+                    (
+                        Err("busy"),
+                        Frame::Submit {
+                            space,
+                            request_digest,
+                            ..
+                        }
+                        | Frame::Takeover {
+                            space,
+                            request_digest,
+                            ..
+                        }
+                        | Frame::Unhold {
+                            space,
+                            request_digest,
+                            ..
+                        },
+                    ) if channel.view.inside(space).is_ok()
+                        && agent_proto::local_tasks::hex(request_digest, 64) =>
+                    {
+                        write::rejected(request_digest, "busy")
+                    }
+                    (Err(e), _) => return Err(*e),
+                    (Ok(_), _) => channel.handle(frame)?,
+                };
                 self.pins.verify()?;
                 actor.check()?;
                 if !self.open()

@@ -13,7 +13,12 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve))
 const exchanges=[]
 let mode,rev=1,locale="zh-CN",listener,delay,pending=0,closed
 const states=[]
-const host=applicationLocale(next=>states.push(next))
+let confirm=false
+const confirmations=[]
+const host=applicationLocale(next=>states.push(next),async(language,revision)=>{
+  confirmations.push({language,revision})
+  return confirm
+})
 const current=()=>host.invoke({action:"current"})
 const choose=language=>host.invoke({action:"choose",language})
 const count=op=>exchanges.filter(e=>e.op==="settings.locale."+op).length
@@ -29,10 +34,16 @@ const bridge={
         return {uiLocale:mode==="invalid"?"en-US":locale,revision:rev}
       case "settings.locale.pair":case "settings.locale.restore":mode=undefined;return {uiLocale:locale,revision:rev}
       case "settings.locale.revoke":mode="pairing_required";return {revoked:true}
-      case "settings.locale.recover":return {pending,receipts:[]}
+      case "settings.locale.recover":return {pending,receipts:[],
+        ...(pending&&{unknown:{slot:"c".repeat(64),current:{uiLocale:locale,revision:rev}}})}
+      case "settings.locale.resolve_unknown":
+        assert.deepEqual(q,{op:"settings.locale.resolve_unknown",slot:"c".repeat(64)})
+        pending=0
+        return {status:"unknown",cleared:true}
       case "settings.locale.set":{
         assert.deepEqual(Object.keys(q).sort(),["expected_revision","op","uiLocale"])
         if(mode==="blocked")throw Error("pending_unwritable")
+        if(mode==="readonly")throw Error("not_committed")
         if(mode==="unknown"){pending=1;throw Error("lost")}
         if(mode==="conflict"){locale="en";rev++;return {status:"conflict"}}
         assert.equal(q.expected_revision,rev)
@@ -45,6 +56,8 @@ const bridge={
   }
 }
 assert.equal(uiLocale(),"zh-CN")
+assert.match(text("exit.pending",{},"en"),/handoff/)
+assert.match(text("exit.pending",{},"zh-TW"),/背景接手/)
 for(const [key,values] of Object.entries(lines)){
   assert.match(key,/^[A-Za-z0-9._]+$/)
   assert.equal(values.length,3)
@@ -138,10 +151,21 @@ mode="unknown"
 await choose("en");await flush()
 const unknown=count("set")
 assert.equal((await current()).issue,"unknown")
+assert.equal("slot" in (await current()),false)
+await assert.rejects(host.invoke({action:"resolveUnknown",slot:"c".repeat(64)}))
+await host.invoke({action:"resolveUnknown"})
+assert.deepEqual(confirmations,[{language:"zh-CN",revision:rev}])
+assert.equal(count("resolve_unknown"),0)
+assert.equal((await current()).issue,"unknown")
 await choose("zh-TW")
 await host.invoke({action:"recover"})
 assert.equal(count("set"),unknown)
-pending=0;mode=undefined
+confirm=true
+await host.invoke({action:"resolveUnknown"})
+assert.equal(count("resolve_unknown"),1)
+assert.equal((await current()).issue,"temporary")
+assert.equal(pending,0)
+mode=undefined
 await host.invoke({action:"recover"})
 assert.equal(count("set"),unknown)
 assert((await current()).temporary)
@@ -166,10 +190,25 @@ mode=undefined;host.refresh();await flush()
 assert.equal(count("set"),blocked)
 await host.invoke({action:"revoke"})
 assert.equal((await current()).issue,"revoked")
+const pairs=count("pair")
+await host.invoke({action:"pair"})
+assert.equal(count("pair"),pairs+1)
+assert.equal((await current()).connected,true)
+assert.equal(count("set"),blocked)
+mode="readonly"
+await choose("en");await flush()
+assert.equal((await current()).issue,"temporary")
+const refused=count("set")
+mode=undefined;host.refresh();await flush()
+assert.equal(count("set"),refused)
+await host.invoke({action:"retry"});await flush()
+assert.equal(count("set"),refused+1)
+assert.equal(locale,"en")
+assert.equal((await current()).temporary,false)
 closed();await flush()
 assert.equal(listener,undefined)
 await choose("en");await flush()
-assert.equal(count("set"),blocked)
+assert.equal(count("set"),refused+1)
 mode="invalid"
 const blank=applicationLocale(()=>{})
 await blank.attach({...bridge,closed:new Promise(()=>{})})

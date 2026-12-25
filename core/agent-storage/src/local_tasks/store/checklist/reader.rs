@@ -202,8 +202,14 @@ impl Reader {
         {
             return Err(INVALID);
         }
-        self.read(space,|s,db,_|{
+        self.read(space,|s,db,a|{
             let owner=&s.owner;
+            // Bind manual recovery to this authorized project snapshot without
+            // exposing the raw event counter or adding a second write ledger.
+            let head: u64 = db.query_row(
+                "SELECT head FROM console_heads WHERE owner_id=? AND space_id=?",
+                [owner,space],|r|r.get(0)).map_err(db_error)?;
+            let revision=digest(&("checklist-recovery-v1",a.workspace(),a.registration(),owner,space,head));
             let (tasks,after_task)=page(db,
                 "SELECT t.task_id FROM tasks t JOIN task_operations o USING(owner_id,space_id,task_id)
                  JOIN visible_sessions s USING(owner_id,space_id,session_id)
@@ -216,7 +222,8 @@ impl Reader {
                     WHERE owner_id=? AND space_id=? AND session_id>? AND archived=0 ORDER BY session_id LIMIT ?",
                     owner,space,after_session,limit,|id|bind_session(db,owner,space,id,false).map(|_|()))?
             }else{(Vec::new(),None)};
-            Ok(json!({"space":space,"tasks":tasks,"sessions":sessions,"after_task":after_task,"after_session":after_session}))
+            Ok(json!({"space":space,"tasks":tasks,"sessions":sessions,"after_task":after_task,"after_session":after_session,
+                "recovery_revision":revision}))
         })
     }
 

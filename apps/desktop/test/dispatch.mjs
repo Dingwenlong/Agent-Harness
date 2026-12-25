@@ -18,7 +18,7 @@ async function load(entry){
   const result=await build({entryPoints:["electron/"+entry+".ts"],bundle:true,write:false,format:"esm",platform:"node"})
   return import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].contents).toString("base64"))
 }
-const {dispatchController}=await load("tasks/dispatch")
+const {dispatchController,DispatchNotSent}=await load("tasks/dispatch")
 const gate={action:"hold",run_id:"1".repeat(64),expected_revision:1,expected_gate_revision:1,guard:"2".repeat(64)}
 const store={client_id:"1".repeat(64),registration_ref:"2".repeat(64),data:[],
   record(p){this.data.push(p);return true},
@@ -89,7 +89,8 @@ async function recovery(){
   const original=store.list()[0]
   commands=[]
   const restarted=create()
-  await assert.rejects(act(restarted),/ERR_DISPATCH_UNKNOWN/)
+  await restarted.recover()
+  assert.deepEqual(store.list(),[original])
   committed=true
   await restarted.recover()
   assert.equal(store.list().length,0)
@@ -99,6 +100,100 @@ async function recovery(){
     op_key:original.op_key,request_digest:original.request_digest})
 }
 await recovery()
+
+async function reconciliation(action){
+  const space="a".repeat(32),current={...gate,action},result={...decision,held:action==="hold"}
+  const commands=[],dialogs=[]
+  let mode="cancel",receipt=null,inspect=current,approve=()=>false
+  const send=async cmd=>{
+    commands.push(cmd)
+    if(cmd.op==="dispatch.prepare")return {...challenge(),dispatch:current}
+    if(cmd.op==="dispatch.cancel")throw Error("cancel reply lost")
+    if(cmd.op==="dispatch.receipt"){
+      if(receipt instanceof Error)throw receipt
+      return receipt
+    }
+    if(cmd.op==="dispatch.inspect")return {
+      controlled:true,stage:action==="hold"?"queued":"paused",title:"核对清单",dispatch:inspect,
+    }
+    assert.equal(cmd.op,"dispatch."+action)
+    if(mode==="success")return result
+    if(mode==="preflight")throw new DispatchNotSent()
+    if(mode==="lost")throw Error("ERR_APPROVAL_STALE") // a used challenge alone proves nothing
+    return {status:"rejected",challenge_id:cmd.challenge_id,
+      request_digest:mode==="wrong"?"0".repeat(64):cmd.request_digest}
+  }
+  const open=()=>dispatchController(send,()=>true,async(title,message,detail,button)=>{
+    dialogs.push(button)
+    if(button!=="仅解除待核对")return mode!=="cancel"
+    assert.equal(message,"核对清单")
+    assert.match(detail,/任务修订 1 · 派发修订 1/)
+    assert.match(detail,/不会撤销或重发/)
+    return approve()
+  },()=>store)
+  let controller=open()
+  const act=()=>controller.act(controller.issue(current,space,result.task_id,()=>true).token)
+  assert.equal(await act(),false)
+  assert.equal(store.list().length,0)
+  mode="preflight"
+  await assert.rejects(act(),/ERR_APPROVAL_STALE/)
+  assert.equal(store.list().length,0)
+  mode="reject"
+  await assert.rejects(act(),/ERR_APPROVAL_STALE/)
+  assert.equal(store.list().length,0)
+  assert.equal(commands.some(c=>c.op==="dispatch.receipt"),false)
+  mode="wrong"
+  await assert.rejects(act(),/ERR_DISPATCH_UNKNOWN/)
+  const [original]=store.list()
+  assert(original)
+  controller=open()
+  dialogs.length=commands.length=0
+  await controller.recover()
+  const review=controller.issue(current,space,result.task_id,()=>true)
+  assert.equal(review.review,true)
+  receipt=Error("ERR_SCOPE_INVALID")
+  await assert.rejects(act(),/ERR_SCOPE_INVALID/)
+  receipt={...result,task_id:"0".repeat(32)}
+  await assert.rejects(act(),/ERR_DISPATCH_UNKNOWN/)
+  assert.deepEqual(dialogs,[])
+  receipt=null
+  assert.equal(await act(),false) // user cancels reconciliation
+  assert.deepEqual(dialogs,["仅解除待核对"])
+  assert.deepEqual(store.list(),[original])
+  approve=()=>{inspect={...current,expected_gate_revision:2};return true}
+  await assert.rejects(act(),/ERR_APPROVAL_STALE/)
+  assert.deepEqual(store.list(),[original])
+  inspect=current
+  approve=()=>true
+  assert.equal(await act(),false) // release is not a successful dispatch
+  assert.equal(store.list().length,0)
+  assert.equal(await controller.act(review.token),false) // stale review token cannot submit
+  assert(commands.every(cmd=>["dispatch.inspect","dispatch.receipt"].includes(cmd.op)))
+  mode="lost"
+  await assert.rejects(act(),/ERR_DISPATCH_UNKNOWN/)
+  assert.equal(store.list().length,1)
+  assert.notEqual(store.list()[0].op_key,original.op_key)
+  // An opposite action must also check the old slot. A late receipt for the
+  // old action cannot authorize the new one, or allow a pending edit.
+  inspect={...current,action:action==="hold"?"release":"hold",expected_gate_revision:2}
+  const opposite=controller.issue(inspect,space,result.task_id,()=>true)
+  assert.equal(opposite.review,true)
+  receipt=result
+  assert.equal(await controller.act(opposite.token),false)
+  assert.equal(store.list().length,0)
+  assert.equal(commands.filter(cmd=>cmd.op==="dispatch."+action).length,1)
+  receipt=null
+  inspect=current
+  await assert.rejects(act(),/ERR_DISPATCH_UNKNOWN/)
+  approve=()=>{receipt=result;return true}
+  assert.equal(await act(),false) // receipt arrived while the dialog was open
+  assert.equal(store.list().length,0)
+  assert.equal(commands.filter(cmd=>cmd.op==="dispatch."+action).length,2)
+  mode="success"
+  assert.equal(await act(),true)
+  assert.equal(store.list().length,0)
+}
+for(const action of ["hold","release"])await reconciliation(action)
 
 // Feed the real frame router, subscription and console reader while the
 // confirmation callback is pending. Only a scope change cancels the intent.
@@ -164,7 +259,7 @@ async function duringPrompt(change){
 }
 for(const change of [null,"close","switch"])await duringPrompt(change)
 if(process.argv[2]==="--boundary"){
-  console.log("Dispatch boundary, cancellation, old explanation, save failure, recovery and progress passed")
+  console.log("Dispatch boundary, cancellation, old explanation, save failure, rejection, reconciliation, recovery and progress passed")
   process.exit(0)
 }
 const [, ,target,previous]=isolated?[]:process.argv

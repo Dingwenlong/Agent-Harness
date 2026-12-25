@@ -22,6 +22,14 @@ pub(in crate::runtime) struct PendingOperation {
     created_at: i64,
 }
 
+impl PendingOperation {
+    // A confirmation identifies this exact saved request, including its registration
+    // and creation time. Never use a file name or a bare operation key as consent.
+    pub(in crate::runtime) fn slot(&self) -> String {
+        agent_proto::digest(&("r1-pending-ref-v1", self))
+    }
+}
+
 pub(in crate::runtime) struct Journal<'a> {
     application: bool,
     client: &'a str,
@@ -194,6 +202,19 @@ impl<'a> Journal<'a> {
                 return Err(CONFLICT);
             }
             Ok((saved, true))
+        })
+    }
+    // Keep this ciphertext readable but not deletable during the first send.
+    // No directory mutex is retained. Windows releases the pin on process exit.
+    pub fn pin(&self, op: &PendingOperation) -> Result<fs::File> {
+        self.check(op)?;
+        self.locked(|dir, app| {
+            let slot = Self::slot(&op.op_key);
+            let file = root::checked(&dir.join(&slot))?;
+            if self.read(dir, app, &slot)? != *op {
+                return Err(CONFLICT);
+            }
+            Ok(file)
         })
     }
     pub fn clear(&self, op: &PendingOperation) -> Result<()> {

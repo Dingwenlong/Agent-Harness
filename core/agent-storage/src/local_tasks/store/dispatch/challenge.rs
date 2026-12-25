@@ -61,6 +61,14 @@ pub struct Prepared {
     instance: String,
 }
 
+/// Only Rejected proves that the desktop may release its pending slot.
+/// A failed COMMIT and a failed lookup of an existing decision are ambiguous.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DispatchFailure {
+    Rejected(&'static str),
+    Unknown(&'static str),
+}
+
 impl Prepared {
     pub fn command(&self) -> &Command {
         &self.command
@@ -341,9 +349,19 @@ impl Store {
         })
     }
 
-    pub fn commit_dispatch(&self, prepared: Prepared) -> Result<Value> {
-        // The legacy private transport has already consumed its own seal.
-        self.commit_dispatch_in(prepared, None::<fn() -> Result<()>>)
+    pub fn commit_dispatch(
+        &self,
+        prepared: Prepared,
+    ) -> std::result::Result<Value, DispatchFailure> {
+        let mut can_reject = false;
+        self.commit_dispatch_in(prepared, &mut can_reject, || Ok(()))
+            .map_err(|code| {
+                if can_reject && self.db.is_autocommit() {
+                    DispatchFailure::Rejected(code)
+                } else {
+                    DispatchFailure::Unknown(code)
+                }
+            })
     }
 
     pub(in crate::local_tasks::store) fn commit_restricted(
@@ -354,13 +372,14 @@ impl Store {
         if !prepared.restricted || prepared.hold {
             return Err(DENIED);
         }
-        self.commit_dispatch_in(prepared, Some(consume))
+        self.commit_dispatch_in(prepared, &mut false, consume)
     }
 
     fn commit_dispatch_in(
         &self,
         prepared: Prepared,
-        consume: Option<impl FnOnce() -> Result<()>>,
+        can_reject: &mut bool,
+        consume: impl FnOnce() -> Result<()>,
     ) -> Result<Value> {
         let a = self.authority.as_ref().ok_or(DENIED)?;
         if prepared.instance != a.instance_epoch() || prepared.connection != a.connection_id() {
@@ -370,8 +389,11 @@ impl Store {
         let c = &prepared.command;
         let hold = prepared.hold;
         let (owner, space, id) = (&self.owner, &c.space_id, &c.task_id);
+        // A verified first attempt blocked at BEGIN cannot have committed.
+        *can_reject = prepared.prior().is_none();
         let tx = rusqlite::Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)
             .map_err(db_error)?;
+        *can_reject = false;
         if let Some(receipt) = self.prior_dispatch(
             &tx,
             space,
@@ -383,6 +405,8 @@ impl Store {
             a.check()?;
             return Ok(receipt);
         }
+        // This writer now owns the transaction and has ruled out a prior receipt.
+        *can_reject = true;
         prepared.fresh()?;
         let row = self.dispatch_row(&tx, space, id)?;
         let gate = read(&tx, owner, space, id)?.ok_or(DENIED)?;
@@ -404,9 +428,8 @@ impl Store {
             prepared.restricted,
             || {
                 prepared.fresh()?;
-                if let Some(consume) = consume {
-                    consume()?;
-                }
+                consume()?;
+                *can_reject = false;
                 tx.commit().map_err(db_error)
             },
         )?;
