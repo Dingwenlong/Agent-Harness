@@ -280,6 +280,96 @@ fn workspace_shutdown_recovery_and_revocation() {
     db.finish().unwrap();
 }
 #[test]
+fn project_grants_recover_independently_across_revoke_crash_boundaries() {
+    use registry::*;
+    let temp = Temp::new();
+    let workspace = random(32).unwrap();
+    let owner = random(16).unwrap();
+    let a = random(16).unwrap();
+    let b = random(16).unwrap();
+    let start = || {
+        Registry::start(
+            Config::open(Some(&temp.0)).unwrap(),
+            &workspace,
+            &owner,
+            &random(16).unwrap(),
+        )
+        .unwrap()
+    };
+    let mut db = start();
+    let until = now().unwrap() + TTL;
+    let legacy = db.pair("native", None, until).unwrap();
+    let first = db
+        .commit_pair("A", Some(&a), None, until, Decision::Fixture)
+        .unwrap();
+    let second = db
+        .commit_pair("B", Some(&b), None, until, Decision::Fixture)
+        .unwrap();
+    assert_eq!(db.current(None).unwrap().as_ref(), Some(&legacy));
+    assert_eq!(db.current(Some(&a)).unwrap().as_ref(), Some(&first));
+    assert!(db
+        .commit_pair("A", Some(&b), None, until, Decision::Fixture)
+        .is_err());
+    assert_eq!(db.active("B").unwrap(), second);
+    // Interrupt the revocation before COMMIT. No clean shutdown record.
+    let conn = Connection::open(
+        temp.0
+            .join("runtime")
+            .join(&workspace)
+            .join("registrations-v1.sqlite3"),
+    )
+    .unwrap();
+    conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert_eq!(conn.execute("UPDATE registrations SET state='revoked',auth_epoch=auth_epoch+1 WHERE registration_id=?",[&first.id]).unwrap(),1);
+    drop(conn);
+    drop(db);
+    let mut db = start();
+    for key in ["A", "B", "native"] {
+        assert!(db.active(key).is_err());
+        assert_eq!(db.lookup(key).unwrap().unwrap().state, "frozen");
+    }
+    let frozen = db.current(Some(&a)).unwrap().unwrap();
+    assert!(db
+        .commit_pair("A", Some(&b), Some(&frozen), until, Decision::Fixture)
+        .is_err());
+    assert!(db.pair("A", Some(&frozen), until).is_err());
+    let restored = db
+        .commit_pair("A", Some(&a), Some(&frozen), until, Decision::Fixture)
+        .unwrap();
+    assert_eq!(restored.id, first.id);
+    assert!(db.active("B").is_err());
+    let frozen_b = db.current(Some(&b)).unwrap().unwrap();
+    db.commit_pair("B", Some(&b), Some(&frozen_b), until, Decision::Fixture)
+        .unwrap();
+    // Committed revocation, reply lost. Drop again during cleanup: an
+    // already frozen registration must not be silently restored or re-keyed.
+    db.revoke("A", &restored).unwrap();
+    drop(db);
+    let db = start();
+    let frozen_b = db.current(Some(&b)).unwrap().unwrap();
+    assert_eq!(frozen_b.state, "frozen");
+    assert_eq!(frozen_b.epoch, second.epoch + 3);
+    assert_eq!(db.lookup("A").unwrap().unwrap().state, "revoked");
+    drop(db);
+    let mut db = start();
+    assert_eq!(db.current(Some(&b)).unwrap().as_ref(), Some(&frozen_b));
+    assert!(db
+        .commit_pair("A", Some(&a), Some(&restored), until, Decision::Fixture)
+        .is_err());
+    let active = db
+        .commit_pair("B", Some(&b), Some(&frozen_b), until, Decision::Fixture)
+        .unwrap();
+    assert_eq!(active.id, second.id);
+    let new = db
+        .commit_pair("A2", Some(&a), None, until, Decision::Fixture)
+        .unwrap();
+    assert_ne!(new.id, first.id);
+    assert_eq!(db.active("B").unwrap(), active);
+    assert!(db.active("native").is_err());
+    db.finish().unwrap();
+}
+
+#[test]
 fn observation_only_pairing_cannot_gain_checklist_on_reopen_or_restore() {
     use registry::*;
     let tmp = Temp::new();

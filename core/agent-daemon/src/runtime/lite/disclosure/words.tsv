@@ -35,6 +35,8 @@ pair	配对，核对本机服务状态。	Pair and check local service status.	�
 client	Centaurus 本机客户端 · PID {}	Centaurus local client · PID {}	Centaurus 本機用戶端 · PID {}
 user.client	当前 Windows 用户的本机客户端	Local client of the current Windows user	目前 Windows 使用者的本機用戶端
 projects	本人在此资料实例中获权的本机清单项目	Authorized local checklist projects in this workspace	本人在此資料實例中獲授權的本機清單專案
+project.only	仅限此项目（{}）「{}」	Only this project ({}) “{}”	僅限此專案（{}）「{}」
+actions.events	查看项目快照和变更提示，在本机查找与定位原文，查看与撤销本登记。建单、解除暂停和接管须逐次确认，不能代为验收。	View project snapshots and change notices. Find messages locally. Check or revoke this registration. Creating checklists, releasing holds and taking over runs require separate confirmation. Cannot accept results.	查看專案快照和變更提示，在本機搜尋與定位原文，查看及撤銷此登記。建立清單、解除暫停與接管須逐次確認，無法代為驗收。
 no.projects	无项目访问权限	No project access	無專案存取權
 instance	本机资料实例 {}	Local workspace {}	本機資料實例 {}
 pair.effect	保存本机登记，不执行任务，不恢复执行资格。	Save the registration locally. No tasks run and no execution rights are restored.	儲存本機登記，不執行任務，不恢復執行權限。

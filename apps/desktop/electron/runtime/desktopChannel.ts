@@ -16,7 +16,7 @@ export function desktopChannel(offer:any,connected:()=>void,closed:()=>void){
     typeof offer.created!=="string"||!/^[1-9]\d{0,19}$/.test(offer.created)||BigInt(offer.created)>0xffffffffffffffffn)throw unavailable()
   const pipe=createConnection("\\\\.\\pipe\\centaurus-runtime-desktop-"+offer.connect)
   let stage:"proof"|"pairing"|"active"|"closed"="proof"
-  let history=false
+  let history=false,validUntil=0
   let awaiting:{op:string;resolve:(result:any)=>void;reject:(error:Error)=>void}|undefined
   let deadline=setTimeout(close,10_000)
   let expiry:ReturnType<typeof setTimeout>|undefined
@@ -53,6 +53,7 @@ export function desktopChannel(offer:any,connected:()=>void,closed:()=>void){
         !hex(message.registration_id)||!Number.isSafeInteger(message.valid_until)||ttl<=0||ttl>1_800_000||
         !Array.isArray(features)||!["project.open","task.get","artifact.get","desktop.handoff"].every(op=>features.includes(op)))return close()
       history=features.includes("conversation.find")
+      validUntil=message.valid_until
       stage="active"
       clearTimeout(deadline)
       expiry=setTimeout(close,ttl)
@@ -86,6 +87,6 @@ export function desktopChannel(offer:any,connected:()=>void,closed:()=>void){
       try{pipe.write(frame)}catch{close()}
     })
   }
-  return {request,close,get history(){return history}}
+  return {request,close,get history(){return history},get validUntil(){return validUntil}}
 }
 export type RuntimeChannel=ReturnType<typeof desktopChannel>

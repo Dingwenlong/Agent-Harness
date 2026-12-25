@@ -99,10 +99,23 @@ pub fn cli(args: &[OsString]) -> Result<()> {
     if flag != "--profile-stdin" {
         return Err(INVALID);
     }
+    let (prefix, project) = match prefix {
+        [cmd @ .., opt, space] if opt == "--project" => {
+            let id = space
+                .to_str()
+                .filter(|s| agent_proto::local_tasks::hex(s, 32))
+                .ok_or(INVALID)?;
+            (cmd, Some(id))
+        }
+        _ => (prefix, None),
+    };
     let cmd = match prefix {
-        [c] if c == "connect" => "connect",
+        [c] if c == "connect" && project.is_none() => "connect",
         [c] if c == "checklist" => "checklist",
-        [c, a] if c == "serve" && (a == "--open" || a == "--init") => a.to_str().ok_or(INVALID)?,
+        [c, a] if c == "client" && a == "observe" && project.is_some() => "observe",
+        [c, a] if c == "serve" && project.is_none() && (a == "--open" || a == "--init") => {
+            a.to_str().ok_or(INVALID)?
+        }
         [c, a]
             if c == "client"
                 && matches!(a.to_str(), Some("pair" | "restore" | "status" | "revoke")) =>
@@ -126,7 +139,7 @@ pub fn cli(args: &[OsString]) -> Result<()> {
     }
     if !cmd.starts_with("--") {
         drop(input);
-        return announce(protocol::client(&root, test, cmd)?);
+        return announce(protocol::invoke(&root, test, cmd, project, None)?);
     }
     let since = Instant::now();
     let mut delay = 80;

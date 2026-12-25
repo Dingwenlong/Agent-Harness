@@ -14,8 +14,10 @@ pub(super) fn chrome(locale: &str) -> Result<[&'static str; 3]> {
     let i = catalog::language(locale)?;
     Ok([label("title", i)?, label("cancel", i)?, label("accept", i)?])
 }
-pub(crate) fn capabilities(checklist: bool, history: bool) -> &'static str {
-    if checklist && history {
+pub(crate) fn capabilities(checklist: bool, history: bool, scoped: bool) -> &'static str {
+    if scoped && checklist && history {
+        "session.describe,client.revoke,checklist.local.v1,agent_dispatch_gate_v1,conversation.find,project.snapshot,events.next,events.cancel"
+    } else if checklist && history {
         "session.describe,client.revoke,checklist.local.v1,agent_dispatch_gate_v1,conversation.find"
     } else if checklist {
         "session.describe,client.revoke,checklist.local.v1,agent_dispatch_gate_v1"
@@ -28,6 +30,7 @@ pub use task::LocalDecision;
 const ROLE: &str = "runtime.native.v1";
 const MAX_AGE: u64 = 120_000;
 pub struct Pairing<'a> {
+    pub project: Option<(&'a str, &'a str)>,
     pub instance_epoch: &'a str,
     pub connection_id: &'a str,
     pub proof: &'a str,
@@ -196,7 +199,13 @@ impl Pairing<'_> {
         let key_hash = agent_proto::sha256(self.public_key.as_bytes());
         let restore = self.restore.is_some();
         let application = random(16)?;
-        let role = if app { "centaurus.desktop.v1" } else { ROLE };
+        let role = if app {
+            "centaurus.desktop.v1"
+        } else if self.project.is_some() {
+            "runtime.project.v1"
+        } else {
+            ROLE
+        };
         let checklist = !app && self.restore.is_none_or(|g| g.checklist);
         let history = checklist && self.restore.is_none_or(|g| g.history);
         let scope = if app {
@@ -211,7 +220,41 @@ impl Pairing<'_> {
         let permissions = if app {
             "settings.locale.get,settings.locale.set,settings.locale.changed,operation.get,client.revoke"
         } else {
-            capabilities(checklist, history)
+            capabilities(checklist, history, self.project.is_some())
+        };
+        let project = self.project.map(|(id, _)| id);
+        if self
+            .current
+            .is_some_and(|g| g.project.as_deref() != project)
+        {
+            return Err(DENIED);
+        }
+        let (scope_id, description) = if let Some((id, name)) = self.project {
+            if app
+                || !history
+                || !agent_proto::local_tasks::hex(id, 32)
+                || name.trim().is_empty()
+                || name.chars().any(|c| {
+                    c.is_control() || matches!(c,'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+                })
+            {
+                return Err(DENIED);
+            }
+            (
+                agent_proto::digest(&(scope, id, name)),
+                words("project.only", &[id, name])?,
+            )
+        } else {
+            (
+                scope.to_owned(),
+                word(if app {
+                    "app.scope"
+                } else if checklist {
+                    "projects"
+                } else {
+                    "no.projects"
+                })?,
+            )
         };
         let mut target = Hash::new("client-pairing-v1");
         target
@@ -222,7 +265,7 @@ impl Pairing<'_> {
             .text(self.instance_epoch)
             .text(role)
             .text(self.public_key)
-            .text(scope)
+            .text(&scope_id)
             .text(permissions)
             .number(valid_until)
             .flag(restore)
@@ -266,7 +309,7 @@ impl Pairing<'_> {
         let request = Request {
             action: ACTION,
             target: ACTION,
-            project: None,
+            project: project.map(str::to_owned),
             policy: 1,
             control: None,
             instance_epoch: self.instance_epoch.into(),
@@ -285,16 +328,7 @@ impl Pairing<'_> {
                 words("client", &[&self.pid.to_string()])?,
             ),
             (role.into(), word("user.client")?),
-            (
-                scope.into(),
-                word(if app {
-                    "app.scope"
-                } else if checklist {
-                    "projects"
-                } else {
-                    "no.projects"
-                })?,
-            ),
+            (scope_id, description),
             (if restore { "restore" } else { "pair" }.into(), mode),
             (target_digest, delta),
             (
@@ -329,6 +363,8 @@ impl Pairing<'_> {
                 permissions.into(),
                 word(if app {
                     "app.actions"
+                } else if self.project.is_some() {
+                    "actions.events"
                 } else if history {
                     "actions.history"
                 } else if checklist {
@@ -823,6 +859,7 @@ mod tests {
 
     fn pair() -> Pairing<'static> {
         Pairing {
+            project: None,
             instance_epoch: EPOCH,
             connection_id: CONNECTION,
             proof: PROOF,
@@ -961,8 +998,30 @@ mod tests {
         assert!(fresh.approved());
     }
     #[test]
+    fn scoped_pairing_discloses_only_the_selected_project_in_each_locale() {
+        let mut intent = Pairing {
+            project: Some((EPOCH, "Example")),
+            ..pair()
+        }
+        .freeze()
+        .unwrap();
+        for language in 0..3 {
+            intent.language = language;
+            let rendered = intent.render(&intent.manifest().unwrap()).unwrap();
+            assert!(rendered.contains(EPOCH) && rendered.contains("Example"));
+            assert!(rendered.contains(["变更提示", "change notices", "變更提示"][language]));
+        }
+        assert!(Pairing {
+            project: Some((EPOCH, "invisible\u{202e}scope")),
+            ..pair()
+        }
+        .freeze()
+        .is_err());
+    }
+    #[test]
     fn restore_keeps_original_authority_and_deadline() {
         let grant = Grant {
+            project: None,
             history: false,
             checklist: true,
             id: EPOCH.into(),

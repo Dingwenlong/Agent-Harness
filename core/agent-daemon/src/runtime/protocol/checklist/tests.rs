@@ -1,12 +1,16 @@
 use super::*;
 use crate::runtime::tests::Temp;
 
+mod occurrence;
+mod streams;
+
 fn fixture(tmp: &Temp, app: &Temp, lite: lite::Lite) -> (File, Grant, Host) {
     let root = tmp.root();
     let _lock = root.lock().unwrap();
     let ledger = root::init(&root, None).unwrap();
     let until = registry::now().unwrap() + registry::TTL;
     let grant = Grant {
+        project: None,
         history: false,
         id: random(16).unwrap(),
         until,

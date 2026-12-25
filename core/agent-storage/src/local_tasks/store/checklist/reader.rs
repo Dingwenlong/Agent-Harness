@@ -51,6 +51,25 @@ pub struct Reader {
     store: Store,
     _slot: Slot,
 }
+
+/// The continuation never crosses the wire. Only the original live connection
+/// can advance this fixed projection, even if a caller mixes reader factories.
+pub struct ProjectEvents {
+    binding: String,
+    watch: events::Watch,
+}
+fn binding(a: &ExecutionAuthority, owner: &str, space: &str) -> String {
+    digest(&(
+        "centaurus.runtime.v1/checklist.first-eight",
+        owner,
+        a.workspace(),
+        a.instance_epoch(),
+        a.registration(),
+        a.authorization_epoch(),
+        a.connection_id(),
+        space,
+    ))
+}
 impl Readers {
     pub fn open(&self, a: &ExecutionAuthority) -> Result<Reader> {
         if self.instance != a.instance_epoch() || self.workspace != a.workspace() {
@@ -159,6 +178,20 @@ pub(super) fn visible(
 }
 
 impl Reader {
+    pub fn pairing_project(&self, space: &str) -> Result<String> {
+        self.read(space, |s, db, _| {
+            db.query_row(
+                "SELECT name FROM local_spaces JOIN visible_sessions USING(owner_id,space_id,session_id)
+                 WHERE owner_id=? AND space_id=? AND first_session=1 AND archived=0",
+                [&s.owner, space],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_error)?
+            .ok_or(DENIED)
+        })
+    }
+
     pub fn desktop_projects(&self) -> Result<Value> {
         let home = project_id(&self.store.owner);
         self.read(&home,|s,db,_|{
@@ -194,6 +227,22 @@ impl Reader {
         after_session: Option<&str>,
         limit: usize,
     ) -> Result<Value> {
+        self.project_page(space, after_task, after_session, limit, false)
+            .map(|(page, _)| page)
+    }
+
+    pub fn project_snapshot(&self, space: &str) -> Result<(Value, Option<ProjectEvents>)> {
+        self.project_page(space, None, None, 8, true)
+    }
+
+    fn project_page(
+        &self,
+        space: &str,
+        after_task: Option<&str>,
+        after_session: Option<&str>,
+        limit: usize,
+        subscribe: bool,
+    ) -> Result<(Value, Option<ProjectEvents>)> {
         if !(1..=20).contains(&limit)
             || [after_task, after_session]
                 .into_iter()
@@ -222,8 +271,50 @@ impl Reader {
                     WHERE owner_id=? AND space_id=? AND session_id>? AND archived=0 ORDER BY session_id LIMIT ?",
                     owner,space,after_session,limit,|id|bind_session(db,owner,space,id,false).map(|_|()))?
             }else{(Vec::new(),None)};
-            Ok(json!({"space":space,"tasks":tasks,"sessions":sessions,"after_task":after_task,"after_session":after_session,
-                "recovery_revision":revision}))
+            // Read both the page and the authority watermark in this same WAL
+            // transaction. A Studio projection can only provide a snapshot.
+            let mut events = None;
+            if subscribe {
+                if let Some(mark) = events::Head::read(db, owner, space)? {
+                    let ids = tasks.iter().map(|row| row["id"].as_str().map(str::to_owned).ok_or(DENIED))
+                        .collect::<Result<Vec<_>>>()?;
+                    let now = db.query_row("SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)",
+                        [], |r| r.get(0)).map_err(db_error)?;
+                    // This projection contains identities only, no process-local
+                    // worker state. It cannot claim a task is still running.
+                    let watch = events::Watch::new(s, space, mark, now, ids, vec![], None)?;
+                    watch.check(db)?;
+                    events = Some(ProjectEvents { binding: binding(a, owner, space), watch });
+                }
+            }
+            Ok((json!({"space":space,"tasks":tasks,"sessions":sessions,"after_task":after_task,"after_session":after_session,
+                "recovery_revision":revision}), events))
+        })
+    }
+
+    /// Validate continuity and visibility even when replaying the previous
+    /// response. Never expose raw watermarks, classes or off-page identities.
+    pub fn project_changes(
+        &self,
+        space: &str,
+        events: &mut ProjectEvents,
+        replay: bool,
+    ) -> Result<bool> {
+        self.read(space, |s, db, a| {
+            if binding(a, &s.owner, space) != events.binding {
+                return Err(DENIED);
+            }
+            let watch = &mut events.watch;
+            let (mark, changes) = watch.changes(db, watch.mark.head)?;
+            for id in &watch.ids {
+                if changes.iter().any(|change| &change.id == id) {
+                    visible(db, &s.owner, space, id)?;
+                }
+            }
+            if !replay {
+                watch.mark = mark;
+            }
+            Ok(!changes.is_empty())
         })
     }
 

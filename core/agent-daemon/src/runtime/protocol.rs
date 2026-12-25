@@ -3,6 +3,7 @@ pub(crate) mod attach;
 mod checklist;
 #[cfg(test)]
 mod flow_tests;
+mod observer;
 use super::{
     registry::{Grant, Registry},
     transport::*,
@@ -39,6 +40,7 @@ fn compatible(h: &Hello) -> bool {
 #[serde(deny_unknown_fields)]
 struct Request {
     op: String,
+    project: Option<String>,
     desktop: Option<attach::Desktop>,
     public_key: Option<String>,
     signature: Option<String>,
@@ -64,8 +66,9 @@ fn proof(
     server: (u32, u64),
     tag: &str,
     key: &str,
+    project: Option<&str>,
 ) -> String {
-    agent_proto::digest(&(
+    let proof = agent_proto::digest(&(
         "centaurus.runtime.v1",
         epoch,
         nonce,
@@ -75,7 +78,11 @@ fn proof(
         server,
         tag,
         key,
-    ))
+    ));
+    match project {
+        None => proof,
+        Some(id) => agent_proto::digest(&("runtime.project.v1", proof, id)),
+    }
 }
 type Service = Arc<Mutex<crate::local_tasks::Service>>;
 struct State {
@@ -99,6 +106,18 @@ impl State {
     fn grant(&self, key: &str) -> Result<Option<Grant>> {
         self.registry.lock().map_err(|_| DENIED)?.lookup(key)
     }
+    fn pairing_project(&self, project: Option<&str>) -> Result<Option<String>> {
+        let Some(space) = project else {
+            return Ok(None);
+        };
+        let pool = self.work.readers.clone();
+        let owner = self.authority.clone();
+        let space = space.to_owned();
+        self.reads
+            .read(move || pool.open(&owner)?.pairing_project(&space))
+            .map(Some)
+            .map_err(|_| DENIED)
+    }
     fn session(&self, f: &mut File, peer: &Peer, mut ticket: limits::Ticket) -> Result<()> {
         let live = || self.open() && peer.alive();
         let hello = recv::<Hello>(f, SHORT, live);
@@ -115,6 +134,12 @@ impl State {
         )?;
         // Sign the connection's exact capability before exposing any private scope.
         let req: Request = recv(f, SHORT, live)?;
+        let project = req.project.as_deref();
+        if project.is_some_and(|id| {
+            !agent_proto::local_tasks::hex(id, 32) || req.desktop.is_some() || req.op == "probe"
+        }) {
+            return Err(INVALID);
+        }
         if ticket.control() != (req.op == "client.revoke") {
             return Err(INVALID);
         }
@@ -144,6 +169,7 @@ impl State {
             own()?,
             &self.tag,
             &key,
+            project,
         );
         let pk = B64.decode(&key).map_err(|_| DENIED)?;
         if B64.encode(&pk) != key {
@@ -158,8 +184,14 @@ impl State {
         if req.op == "ClientPairing" {
             let (old, current) = {
                 let db = self.registry.lock().map_err(|_| DENIED)?;
-                (db.lookup(&key)?, db.current()?)
+                (db.lookup(&key)?, db.current(project)?)
             };
+            if old
+                .as_ref()
+                .is_some_and(|g| g.project.as_deref() != project)
+            {
+                return Err(DENIED);
+            }
             if !restore
                 && old.as_ref().is_some_and(|g| {
                     g.state == "revoked" || g.until <= registry::now().unwrap_or(0)
@@ -173,7 +205,7 @@ impl State {
             let until = match old.as_ref() {
                 Some(g) if restore && g.state == "frozen" && g.until > registry::now()? => g.until,
                 Some(g) if !restore && g.state == "active" && g.until > registry::now()? => {
-                    return self.describe(f, &key, g)
+                    return self.describe(f, &key, g, false)
                 }
                 None if !restore => registry::now()? + registry::TTL,
                 _ => return Err("pairing_required"),
@@ -189,7 +221,7 @@ impl State {
                     &g.id,
                     g.epoch,
                     g.until,
-                    lite::capabilities(g.checklist, g.history),
+                    lite::capabilities(g.checklist, g.history, project.is_some()),
                 ));
                 send(
                     f,
@@ -206,6 +238,7 @@ impl State {
             } else {
                 challenge
             };
+            let project_name = self.pairing_project(project)?;
             let active = Arc::new(AtomicBool::new(true));
             let remaining = until.saturating_sub(registry::now()?).clamp(0, 120_000);
             if remaining == 0 {
@@ -214,6 +247,7 @@ impl State {
             let deadline = Instant::now() + Duration::from_millis(remaining as u64);
             let reply = self.lite.pairing(
                 lite::Pairing {
+                    project: project.zip(project_name.as_deref()),
                     instance_epoch: &self.epoch,
                     connection_id: &nonce,
                     proof: &pairing_proof,
@@ -246,13 +280,17 @@ impl State {
                 active.store(false, Ordering::Release);
                 return Err("cancelled");
             }
+            if self.pairing_project(project)? != project_name {
+                return Err("cancelled");
+            }
             let mut db = self.registry.lock().map_err(|_| DENIED)?;
             self.pins.verify()?;
-            if db.current()? != current || !live() || Instant::now() >= deadline {
+            if db.current(project)? != current || !live() || Instant::now() >= deadline {
                 return Err("cancelled");
             }
             let g = db.commit_pair(
                 &key,
+                project,
                 old.as_ref(),
                 until,
                 registry::Decision::Native {
@@ -277,6 +315,9 @@ impl State {
             // Reserved at admission, independent of ordinary read workers.
             let mut db = self.registry.lock().map_err(|_| DENIED)?;
             let g = db.lookup(&key)?.ok_or("pairing_required")?;
+            if g.project.as_deref() != project {
+                return Err(DENIED);
+            }
             self.authority.revoke(&g.id, g.epoch as u64)?;
             db.revoke(&key, &g)?;
             drop(db);
@@ -287,20 +328,24 @@ impl State {
         let grant = self
             .reads
             .read(move || registry.lock().map_err(|_| DENIED)?.active(&k))?;
+        if grant.project.as_deref() != project {
+            return Err(DENIED);
+        }
         ticket.authenticated();
-        if req.op == "checklist.local.v1" && grant.checklist {
+        let observe = req.op == "client.observe.v1" && grant.project.is_some();
+        if (observe || req.op == "checklist.local.v1") && grant.checklist {
             let a = self
                 .authority
                 .connect(&grant.id, grant.epoch as u64, grant.until as u64)?;
-            self.describe(f, &key, &grant)?;
-            return self.checklist(f, peer, &key, grant, a);
+            self.describe(f, &key, &grant, observe)?;
+            return self.checklist(f, peer, &key, grant, a, observe);
         }
         if req.op != "session.describe" {
             return Err("capability_unavailable");
         }
-        self.describe(f, &key, &grant)
+        self.describe(f, &key, &grant, false)
     }
-    fn describe(&self, f: &mut File, key: &str, expected: &Grant) -> Result<()> {
+    fn describe(&self, f: &mut File, key: &str, expected: &Grant, observe: bool) -> Result<()> {
         let db = self.registry.lock().map_err(|_| DENIED)?;
         self.pins.verify()?;
         let current = db.active(key)?;
@@ -308,10 +353,24 @@ impl State {
             return Err(DENIED);
         }
         drop(db);
-        send(
-            f,
-            &json!({"type":"session.describe","host_mode":self.mode,"session_id":random(16)?,"registration_id":current.id,"auth_epoch":current.epoch,"valid_until":current.until,"client_id":agent_proto::digest(&("runtime.native.v1",key)),"capabilities":lite::capabilities(current.checklist,current.history).split(',').collect::<Vec<_>>()}),
-        )
+        let role = if current.project.is_some() {
+            "runtime.project.v1"
+        } else {
+            "runtime.native.v1"
+        };
+        let mut result = json!({"type":"session.describe","host_mode":self.mode,"session_id":random(16)?,
+            "registration_id":current.id,"auth_epoch":current.epoch,"valid_until":current.until,
+            "client_id":agent_proto::digest(&(role,key)),
+            "capabilities":lite::capabilities(current.checklist,current.history,current.project.is_some()).split(',').collect::<Vec<_>>()});
+        if let Some(space) = current.project {
+            result["project"] = json!(space);
+        }
+        if observe {
+            result["capabilities"] = json!(observer::CAPABILITIES);
+            result["protocol"] = json!("centaurus.runtime");
+            result["version"] = json!(1);
+        }
+        send(f, &result)
     }
 }
 pub struct Host {
@@ -483,6 +542,7 @@ struct RestoreProof {
 fn keypair(
     config: &mut Config,
     r: &Root,
+    project: Option<&str>,
     create: bool,
     replace: Option<&[u8]>,
 ) -> Result<Ed25519KeyPair> {
@@ -497,11 +557,18 @@ fn keypair(
         r.id.0,
         r.id.1,
     ));
+    let id = match project {
+        Some(p) if agent_proto::local_tasks::hex(p, 32) => {
+            agent_proto::digest(&("project-key-v1", &id, p))
+        }
+        Some(_) => return Err(INVALID),
+        None => id,
+    };
     let dir = config.path.join("clients");
     let _guard = root::private(&dir)?;
     let path = dir.join(format!("{id}.dpapi"));
     if let Some(expected) = replace {
-        let previous = keypair(config, r, false, None)?;
+        let previous = keypair(config, r, project, false, None)?;
         if !create || previous.public_key().as_ref() != expected {
             return Err(DENIED);
         }
@@ -526,9 +593,34 @@ fn keypair(
     Ed25519KeyPair::from_pkcs8(&bytes).map_err(|_| DENIED)
 }
 pub fn client(root: &Root, app: Option<&Path>, action: &str) -> Result<Value> {
-    invoke(root, app, action, None)
+    invoke(root, app, action, None, None)
 }
-fn invoke(root: &Root, app: Option<&Path>, action: &str, replace: Option<&[u8]>) -> Result<Value> {
+// A non-error restore response is not authoritative until this client has
+// signed the separate proof bound to the frozen registration.
+fn restore_challenge(response: &Value, restore: bool) -> Result<Option<&str>> {
+    match response["type"].as_str() {
+        Some("restore.challenge")
+            if restore && response.as_object().is_some_and(|v| v.len() == 2) =>
+        {
+            response["challenge"]
+                .as_str()
+                .filter(|s| agent_proto::local_tasks::hex(s, 64))
+                .map(Some)
+                .ok_or(DENIED)
+        }
+        Some("restore.challenge") => Err(DENIED),
+        Some("error") => Ok(None),
+        _ if restore => Err(DENIED),
+        _ => Ok(None),
+    }
+}
+pub(super) fn invoke(
+    root: &Root,
+    app: Option<&Path>,
+    action: &str,
+    project: Option<&str>,
+    replace: Option<&[u8]>,
+) -> Result<Value> {
     let cmd = if action == "checklist" {
         Some(client::parse(&line(&mut io::stdin().lock(), 4095)?)?)
     } else {
@@ -565,12 +657,13 @@ fn invoke(root: &Root, app: Option<&Path>, action: &str, replace: Option<&[u8]>)
         "pair" | "restore" => "ClientPairing",
         "status" => "session.describe",
         "checklist" => "checklist.local.v1",
+        "observe" if project.is_some() => "client.observe.v1",
         "revoke" => "client.revoke",
         _ => return Err(INVALID),
     };
     let restore = action == "restore";
     let mut config = Config::open(app)?;
-    let signing = keypair(&mut config, root, action == "pair", replace)?;
+    let signing = keypair(&mut config, root, project, action == "pair", replace)?;
     let key = B64.encode(signing.public_key().as_ref());
     let hash = proof(
         &hello.instance_epoch,
@@ -581,33 +674,47 @@ fn invoke(root: &Root, app: Option<&Path>, action: &str, replace: Option<&[u8]>)
         identity(&peer),
         &tag(root)?,
         &key,
+        project,
     );
     let signature = B64.encode(signing.sign(hash.as_bytes()).as_ref());
-    send(
-        &mut f,
-        &json!({"op":op,"public_key":key,"restore":restore,"signature":signature}),
-    )?;
+    let mut request = json!({"op":op,"public_key":key,"restore":restore,"signature":signature});
+    if let Some(space) = project {
+        request["project"] = json!(space);
+    }
+    send(&mut f, &request)?;
     let result: Value = recv(&mut f, Duration::from_secs(125), || peer.alive())?;
-    if restore && result["type"] == "restore.challenge" {
-        let digest = result["challenge"]
-            .as_str()
-            .filter(|s| agent_proto::local_tasks::hex(s, 64))
-            .ok_or(DENIED)?;
+    if let Some(digest) = restore_challenge(&result, restore)? {
         send(
             &mut f,
             &json!({"signature":B64.encode(signing.sign(digest.as_bytes()).as_ref())}),
         )?;
-        return recv(&mut f, Duration::from_secs(125), || peer.alive());
+        let reply: Value = recv(&mut f, Duration::from_secs(125), || peer.alive())?;
+        return match reply["type"].as_str() {
+            Some("paired" | "error") => Ok(reply),
+            _ => Err(DENIED),
+        };
     }
     if action == "pair"
         && replace.is_none()
         && result == json!({"type":"error","code":"pairing_required","replace_key":true})
     {
         drop(f);
-        return invoke(root, app, action, Some(signing.public_key().as_ref()));
+        return invoke(
+            root,
+            app,
+            action,
+            project,
+            Some(signing.public_key().as_ref()),
+        );
+    }
+    if action == "observe" && result["type"] == "session.describe" {
+        return observer::run(&mut f, &peer, project.ok_or(INVALID)?, result);
     }
     if let Some(command) = cmd {
         if result["type"] == "session.describe" {
+            if project != result["project"].as_str() {
+                return Err(DENIED);
+            }
             return client::run(&mut f, &peer, &config, &result, command);
         }
     }
@@ -621,6 +728,33 @@ mod tests {
         fs,
         process::{Command, Stdio},
     };
+    #[test]
+    fn restore_never_accepts_success_without_a_second_challenge() {
+        let digest = random(32).unwrap();
+        let challenge = json!({"type":"restore.challenge","challenge":digest});
+        assert_eq!(
+            restore_challenge(&challenge, true),
+            Ok(Some(digest.as_str()))
+        );
+        assert_eq!(restore_challenge(&challenge, false), Err(DENIED));
+        for malformed in [
+            json!({"type":"paired"}),
+            json!({"type":"session.describe"}),
+            json!({"type":"restore.challenge","challenge":"x"}),
+            json!({"type":"restore.challenge","challenge":digest,"extra":true}),
+            Value::Null,
+        ] {
+            assert_eq!(restore_challenge(&malformed, true), Err(DENIED));
+        }
+        assert_eq!(
+            restore_challenge(&json!({"type":"error","code":"pairing_required"}), true),
+            Ok(None)
+        );
+        assert_eq!(
+            restore_challenge(&json!({"type":"paired"}), false),
+            Ok(None)
+        );
+    }
     #[test]
     fn negotiation() {
         let hello = |min, max| {

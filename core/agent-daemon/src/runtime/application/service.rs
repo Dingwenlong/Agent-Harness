@@ -213,6 +213,7 @@ impl Writer {
         let end = Instant::now() + Duration::from_millis(remaining as u64);
         let approval = self.lite.application_pairing(
             lite::Pairing {
+                project: None,
                 instance_epoch: &c.epoch,
                 connection_id: &c.nonce,
                 proof: &proof,

@@ -4,9 +4,9 @@
 
 [架构与决策](architecture-v0.2.1.md) · [Runtime 契约](runtime-contract.md) · [内部 SDK](runtime-contract.md#typescript-sdk) · [语言契约](language-contract.md) · [验收清单](acceptance.md) · [界面设计](../ui/v0.2.1/README.md) · [体验离线原型](../ui/v0.2.1/index.html)
 
-**版本状态**　[R1.0 契约与兼容基线](r1-implementation.md#基线核对清单)已签核（`bf1226a`）。R1.1–R1.5 已完成当前主机的隔离取证，待统一独立复核。见[本机证据与待验范围](r1-implementation.md#r15-复核入口)。版本范围沿用[三版冻结基线](../regression/design-freeze.md)，内部 SDK 留在 R2。先完成 R1 与 R2，再开发 [V0.2.2 驾驶舱与 Bot](../v0.2.2/README.md)。[V0.2.3 多端接入](../v0.2.3/README.md)沿用前两版交付。
+**版本状态**　以 `7e1a93b` 为 R1 收口点，进入 [R2 多客户端、事件流控与内部 SDK](r2-implementation.md)。[R1 当前主机取证与待验环境](r1-implementation.md#r15-复核入口)继续单列。版本范围沿用[三版冻结基线](../regression/design-freeze.md)。先完成 R1 与 R2，再开发 [V0.2.2 驾驶舱与 Bot](../v0.2.2/README.md)。[V0.2.3 多端接入](../v0.2.3/README.md)沿用前两版交付。
 
-**会话历史增补。** [新对话示例](../ui/v0.2.1/index.html#chat/history)演示从空白对话直接询问上次的结论。R1 先提供本机找回、来源复核和存储评审。R2 在普通套餐对话中提供连续追问、从历史消息继续和可选的项目自动参考。无需 Bot 或画布。见[运行约束](runtime-contract.md#对话历史)与 [CTX-01–06](acceptance.md#会话历史)。
+**会话历史增补。** [新对话示例](../ui/v0.2.1/index.html#chat/history)演示从空白对话直接询问上次的结论。当前只开放本机找回与来源复核。普通套餐连续追问、从历史消息继续和可选项目自动参考，须先通过[历史续用专项存储评审](r2-history-storage-review.md)和隔离迁移、回滚演练。见[运行约束](runtime-contract.md#对话历史)与 [CTX-01–06](acceptance.md#会话历史)。
 
 ## 实施顺序
 

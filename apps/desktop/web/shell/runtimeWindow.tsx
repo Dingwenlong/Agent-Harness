@@ -3,6 +3,8 @@ import {WindowLanguage} from "../features/settings/locale"
 import React,{useEffect,useState} from "react"
 import {ArrowRight,ClipboardList,RefreshCw} from "lucide-react"
 import type {RuntimeAction,RuntimeEvidence,RuntimeMode,RuntimePage} from "../../shared/runtime"
+import {HarnessClient,HarnessError} from "../../shared/sdk"
+import {desktopTransport} from "./harnessTransport"
 import type {RuntimeReview} from "../../shared/projectTasks"
 import {useAppearance} from "../features/settings/appearancePanel"
 import {DesktopFrame} from "./shell"
@@ -30,27 +32,48 @@ function Attached({unavailable,ready,offline}:{
   unavailable:boolean;ready:(review?:RuntimeReview)=>void;offline:()=>void
 }){
   useAppearance()
+  const [client,connected]=useState<HarnessClient>()
   const [page,setPage]=useState<RuntimePage>()
   const [view,setView]=useState<{row:string;detail:RuntimeEvidence}>()
   const [busy,wait]=useState(false)
   const [error,notice]=useState("")
-  async function act(command:RuntimeAction){
-    if(busy||unavailable)return
+  async function act(command:Extract<RuntimeAction,{action:"list"|"next"|"read"|"handoff"}>,api=client){
+    if(busy||unavailable||!api)return
     wait(true);notice("")
     try{
-      const result=await window.harness.runtime(command)
-      if("page" in result){setPage(result.page);setView(undefined)}
-      else if("detail" in result&&command.action==="read")setView({row:command.row,detail:result.detail})
-      else if("ready" in result)ready(result.review)
-      else if("error" in result){
-        if(result.error==="unavailable")return offline()
-        if(result.error==="stale"){setPage(undefined);setView(undefined);notice("runtime.stale")}
-        if(result.error==="busy")notice("runtime.busy")
-        if(result.error==="cancelled")notice("runtime.cancelled")
+      if(command.action==="handoff"){
+        // This one-shot user gesture belongs only to the native host.
+        const result=await window.harness.runtime(command)
+        if("ready" in result)return ready(result.review)
+        if("error" in result&&result.error!=="unavailable")throw new HarnessError(result.error)
+        return offline()
       }
-    }catch{offline()}finally{wait(false)}
+      if(command.action==="read")setView({row:command.row,detail:await api.task(command.row)})
+      else{
+        const next=await api.open(command.action==="next"?{next:true}:{project:command.project})
+        setPage(next);setView(undefined)
+      }
+    }catch(e){
+      if(!(e instanceof HarnessError))return offline()
+      if(e.code==="stale"){setPage(undefined);setView(undefined);notice("runtime.stale")}
+      else if(e.code==="busy")notice("runtime.busy")
+      else if(e.code==="cancelled")notice("runtime.cancelled")
+      else offline()
+    }finally{wait(false)}
   }
-  useEffect(()=>{if(!unavailable)void act({action:"list"})},[unavailable])
+  useEffect(()=>{
+    if(unavailable)return
+    let disposed=false,session:HarnessClient|undefined
+    const lost=()=>{if(!disposed)offline()}
+    const {runtime,onRuntimeClosed}=window.harness
+    void HarnessClient.connect(desktopTransport({runtime,onRuntimeClosed}),lost).then(api=>{
+      if(disposed)return api.disconnect()
+      session=api
+      connected(api)
+      void act({action:"list"},api)
+    }).catch(lost)
+    return ()=>{disposed=true;session?.disconnect()}
+  },[unavailable])
   const detail=view?.detail
   return <DesktopFrame title={tr("runtime.title")}>
     <main className="runtime-browser">
@@ -66,11 +89,7 @@ function Attached({unavailable,ready,offline}:{
             {page?.projects.map(p=><option key={p.token} value={p.token}>{p.name}</option>)}
           </select>
           <WindowLanguage/>
-          {page?.history&&<HistoryPicker key={page.project} read={async query=>{
-            const result=await window.harness.runtime({action:"history",project:page.project,query})
-            if("history" in result)return result.history
-            throw Error("unavailable")
-          }}/>}
+          {client&&page?.history&&<HistoryPicker key={page.project} read={query=>client.find(page.project,query)}/>}
           <button className="outline" disabled={busy} onClick={()=>void act({action:"list",...(page?{project:page.project}:{})})}>
             <RefreshCw size={14}/>{tr("common.refresh")}
           </button>

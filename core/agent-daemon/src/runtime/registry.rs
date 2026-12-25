@@ -20,6 +20,17 @@ const HISTORY_GRANT: &str = "CREATE TABLE history_grants(
 const FAILED: &str = "registry_unavailable";
 const REQUIRED: &str = "pairing_required";
 const ROLE: &str = "runtime.native.v1";
+const PROJECT_ROLE: &str = "runtime.project.v1.";
+
+// The single-client R1 slot and each project slot have different keys. The
+// role is derived here, never supplied as a client_id by a connecting peer.
+fn role(project: Option<&str>) -> Result<String> {
+    match project {
+        None => Ok(ROLE.into()),
+        Some(id) if agent_proto::local_tasks::hex(id, 32) => Ok(format!("{PROJECT_ROLE}{id}")),
+        _ => Err(DENIED),
+    }
+}
 pub const TTL: i64 = 24 * 3600 * 1000;
 pub fn now() -> Result<i64> {
     Ok(std::time::SystemTime::now()
@@ -119,6 +130,7 @@ impl Config {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grant {
+    pub project: Option<String>,
     pub checklist: bool,
     pub history: bool,
     pub id: String,
@@ -127,7 +139,41 @@ pub struct Grant {
     pub state: String,
 }
 fn get(db: &Connection, key: &str) -> rusqlite::Result<Option<Grant>> {
-    db.query_row("SELECT registration_id,auth_epoch,valid_until,state,EXISTS(SELECT 1 FROM local_grants g WHERE g.registration_id=registrations.registration_id),EXISTS(SELECT 1 FROM history_grants h WHERE h.registration_id=registrations.registration_id) FROM registrations WHERE client_id=? AND public_key=?",params![ROLE,key],|r| Ok(Grant{history:r.get(5)?,checklist:r.get(4)?,id:r.get(0)?,epoch:r.get(1)?,until:r.get(2)?,state:r.get(3)?})).optional()
+    let mut stmt = db.prepare_cached(
+        "SELECT registration_id,auth_epoch,valid_until,state,
+         EXISTS(SELECT 1 FROM local_grants g WHERE g.registration_id=r.registration_id),
+         EXISTS(SELECT 1 FROM history_grants h WHERE h.registration_id=r.registration_id),client_id
+         FROM registrations r WHERE public_key=? LIMIT 2",
+    )?;
+    let mut rows = stmt.query([key])?;
+    let Some(r) = rows.next()? else {
+        return Ok(None);
+    };
+    let client: String = r.get(6)?;
+    let project = match client.as_str() {
+        ROLE => None,
+        value => Some(
+            value
+                .strip_prefix(PROJECT_ROLE)
+                .filter(|s| agent_proto::local_tasks::hex(s, 32))
+                .ok_or(rusqlite::Error::InvalidQuery)?
+                .to_owned(),
+        ),
+    };
+    let g = Grant {
+        project,
+        history: r.get(5)?,
+        checklist: r.get(4)?,
+        id: r.get(0)?,
+        epoch: r.get(1)?,
+        until: r.get(2)?,
+        state: r.get(3)?,
+    };
+    // A key may never identify two slots, including retired registrations.
+    if rows.next()?.is_some() || g.project.is_some() && !(g.checklist && g.history) {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(Some(g))
 }
 pub struct Registry {
     db: Connection,
@@ -283,16 +329,22 @@ impl Registry {
     }
     #[cfg(test)]
     pub fn pair(&mut self, key: &str, before: Option<&Grant>, until: i64) -> Result<Grant> {
-        self.commit_pair(key, before, until, Decision::Fixture)
+        self.commit_pair(key, None, before, until, Decision::Fixture)
     }
     pub(super) fn commit_pair(
         &mut self,
         key: &str,
+        project: Option<&str>,
         before: Option<&Grant>,
         until: i64,
         decision: Decision<'_>,
     ) -> Result<Grant> {
-        if self.blocked.load(Ordering::Acquire) || until <= now()? || until > now()? + TTL {
+        let client = role(project)?;
+        if before.is_some_and(|g| g.project.as_deref() != project)
+            || self.blocked.load(Ordering::Acquire)
+            || until <= now()?
+            || until > now()? + TTL
+        {
             return Err(DENIED);
         }
         let tx = self
@@ -320,14 +372,14 @@ impl Registry {
                 tx.execute(
                     "UPDATE registrations SET state='revoked',auth_epoch=auth_epoch+1
                      WHERE client_id=? AND state<>'revoked'",
-                    [ROLE],
+                    [&client],
                 )
                 .map_err(|_| FAILED)?;
                 tx.execute(
                     "INSERT INTO registrations SELECT user_key,workspace_id,owner_id,
                      ?,?,?,'[]','session.describe,client.revoke',1,?,'active'
                      FROM workspace_state WHERE instance_epoch=? AND clean_shutdown=0",
-                    params![random(16)?, ROLE, key, until, self.epoch],
+                    params![random(16)?, client, key, until, self.epoch],
                 )
             }
         }
@@ -336,8 +388,8 @@ impl Registry {
             return Err(DENIED);
         }
         if before.is_none() {
-            if tx.execute("INSERT INTO local_grants SELECT registration_id,'owned.local.checklists' FROM registrations WHERE public_key=? AND client_id=? AND state='active'",params![key,ROLE]).map_err(|_|FAILED)? != 1 {return Err(FAILED)}
-            if tx.execute("INSERT INTO history_grants SELECT registration_id,'owned.local.history.read' FROM registrations WHERE public_key=? AND client_id=? AND state='active'",params![key,ROLE]).map_err(|_|FAILED)? != 1 {return Err(FAILED)}
+            if tx.execute("INSERT INTO local_grants SELECT registration_id,'owned.local.checklists' FROM registrations WHERE public_key=? AND client_id=? AND state='active'",params![key,client]).map_err(|_|FAILED)? != 1 {return Err(FAILED)}
+            if tx.execute("INSERT INTO history_grants SELECT registration_id,'owned.local.history.read' FROM registrations WHERE public_key=? AND client_id=? AND state='active'",params![key,client]).map_err(|_|FAILED)? != 1 {return Err(FAILED)}
         }
         let grant = get(&tx, key).map_err(|_| FAILED)?.ok_or(FAILED)?;
         // BEGIN IMMEDIATE may have waited past the deadline. Consume the
@@ -374,11 +426,23 @@ impl Registry {
         self.blocked.store(false, Ordering::Release);
         Ok(grant)
     }
-    pub fn current(&self) -> Result<Option<Grant>> {
+    pub fn current(&self, project: Option<&str>) -> Result<Option<Grant>> {
         if self.blocked.load(Ordering::Acquire) {
             return Err(FAILED);
         }
-        self.db.query_row("SELECT registration_id,auth_epoch,valid_until,state,EXISTS(SELECT 1 FROM local_grants g WHERE g.registration_id=registrations.registration_id),EXISTS(SELECT 1 FROM history_grants h WHERE h.registration_id=registrations.registration_id) FROM registrations WHERE client_id=? AND state<>'revoked'",[ROLE],|r|Ok(Grant{history:r.get(5)?,checklist:r.get(4)?,id:r.get(0)?,epoch:r.get(1)?,until:r.get(2)?,state:r.get(3)?})).optional().map_err(|_|FAILED)
+        let key: Option<String> = self
+            .db
+            .query_row(
+                "SELECT public_key FROM registrations WHERE client_id=? AND state<>'revoked'",
+                [role(project)?],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| FAILED)?;
+        match key {
+            Some(k) => self.lookup(&k),
+            None => Ok(None),
+        }
     }
     pub fn revoke(&mut self, key: &str, grant: &Grant) -> Result<()> {
         // All reads, confirmations and outbound status frames pass the same fence.

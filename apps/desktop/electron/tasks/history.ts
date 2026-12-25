@@ -1,8 +1,8 @@
 import {exact,hex} from "../runtime/desktopChannel"
-import type {HistoryItem,HistoryPage,HistoryQuery} from "../../shared/history"
+import type {HistoryQuery} from "../../shared/history"
+export {historyPage} from "../../shared/history"
 
 function check(ok:unknown):asserts ok{if(!ok)throw Error("unavailable")}
-const integer=(n:unknown)=>Number.isSafeInteger(n)&&Number(n)>0
 export function historyQuery(space:string,q:HistoryQuery,session?:string){
   check(hex(space))
   const base={project_ref:space,limit:12,mode:q?.mode}
@@ -25,26 +25,4 @@ export function historyQuery(space:string,q:HistoryQuery,session?:string){
       return {...base,source_ref:q.source_ref}
     default:throw Error("unavailable")
   }
-}
-function item(row:any):HistoryItem{
-  const {source_ref,position,version,role,range,text,local_only,provenance,availability,reason_code}=row
-  check(hex(source_ref,64)&&integer(position)&&integer(version)&&(role==="user"||role==="assistant"))
-  const {start,end}=range
-  check(Number.isSafeInteger(start)&&start>=0&&integer(end)&&typeof text==="string"&&text.trim()&&
-    text.length===end-start&&text.length<=4096&&local_only===true&&availability==="available")
-  check(provenance==="verified"&&reason_code==="ok"&&role==="user"||
-    provenance==="unverified"&&reason_code==="source_unverified")
-  return {source_ref,position,version,role,range:{start,end},text,local_only,provenance,availability,reason_code}
-}
-export function historyPage(data:any):HistoryPage{
-  const {items,cursor,local_only,provenance,availability,reason_code}=data
-  check(local_only===true&&Array.isArray(items)&&items.length<=12&&(cursor===null||hex(cursor,64)))
-  const rows:HistoryItem[]=items.map(item)
-  if(availability==="available"){
-    const unverified=rows.some(x=>x.provenance==="unverified")
-    check(reason_code===(unverified?"source_unverified":"ok")&&
-      provenance===(unverified?"unverified":rows.length?"verified":"unknown"))
-  }else check(provenance==="unknown"&&!rows.length&&!cursor&&
-    (availability==="missing"&&reason_code==="previous_missing"||availability==="stale"&&reason_code==="version_changed"))
-  return {items:rows,cursor,local_only,provenance,availability,reason_code}
 }

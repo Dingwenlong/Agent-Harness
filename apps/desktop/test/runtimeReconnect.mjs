@@ -80,6 +80,9 @@ for(const scenario of ["handoff","different-owner","invalid-artifact","disconnec
     isVisible:()=>true,contentView:{children:[]},webContents:contents})
   const switching=desktopWindow(win,daemon,(channel,fn)=>{assert.equal(channel,"runtime");invoke=fn},async()=>{loaded++})
   await flush()
+  assert.deepEqual(await invoke({action:"describe"}),{session:{protocol:"centaurus.runtime",version:1,
+    valid_until:session.valid_until,capabilities:["project.open","task.get","artifact.get",
+      ...(scenario==="handoff"?["conversation.find"]:[])]}})
   assert.equal(loaded,1)
   assert.deepEqual(await invoke({action:"mode"}),{mode:"runtime_attached"})
   const page=invoke({action:"list"})

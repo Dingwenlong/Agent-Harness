@@ -31,6 +31,7 @@ fn lookup(db: &Connection, key: Option<&str>) -> Result<Option<Grant>> {
             params![ROLE, key],
             |r| {
                 let grant = Grant {
+                    project: None,
                     history: false,
                     checklist: false,
                     id: r.get(0)?,
@@ -275,6 +276,7 @@ impl Database {
             WHERE registration_id=? AND auth_epoch=? AND public_key=? AND state IN ('active','frozen')",
             params![grant.id,grant.epoch,key]).map_err(|_|FAILED)?!=1{return Err(FAILED)}
         let expected = Grant {
+            project: None,
             state: "revoked".into(),
             epoch: grant.epoch + 1,
             ..grant.clone()

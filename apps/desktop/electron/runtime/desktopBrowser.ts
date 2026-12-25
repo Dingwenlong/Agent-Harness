@@ -98,6 +98,13 @@ export function desktopBrowser(channel:RuntimeChannel,active:()=>boolean,
     busy=true
     const epoch=generation
     try{
+      // The attach helper negotiated v1. Only describe the read capabilities
+      // verified during desktop.pair, never the native handoff or registration.
+      if(input?.action==="describe"&&exact(input,["action"])){
+        const capabilities=["project.open","task.get","artifact.get"]
+        if(channel.history)capabilities.push("conversation.find")
+        return {session:{protocol:"centaurus.runtime",version:1,valid_until:channel.validUntil,capabilities}}
+      }
       if(input?.action==="list"&&exact(input,["action"]))return await list(epoch)
       if(input?.action==="handoff"&&exact(input,["action"]))return await switchHost()
       if(Date.now()>=expires)return {error:"stale"}

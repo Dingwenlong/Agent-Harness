@@ -52,6 +52,11 @@ impl LocalDecision<'_> {
         let summary = &data["intent_summary"];
         let expires_at = (now()? + MAX_AGE).min(a.expires_at());
         if self.grant.id != a.registration()
+            || self
+                .grant
+                .project
+                .as_deref()
+                .is_some_and(|id| id != self.space)
             || !self.grant.checklist
             || self.grant.state != "active"
             || data["request_digest"] != self.digest

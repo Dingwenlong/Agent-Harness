@@ -260,6 +260,7 @@ impl State {
         let deadline = Instant::now() + Duration::from_secs(120);
         let approval = self.lite.desktop_pairing(
             lite::Pairing {
+                project: None,
                 instance_epoch: &self.epoch,
                 connection_id: nonce,
                 proof: &proof,

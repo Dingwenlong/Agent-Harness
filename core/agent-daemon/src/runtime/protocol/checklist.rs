@@ -14,6 +14,7 @@ use agent_storage::local_tasks::{
 };
 use std::collections::HashMap;
 
+mod events;
 #[cfg(test)]
 mod tests;
 mod write;
@@ -80,6 +81,16 @@ enum Frame {
         after_task: Option<String>,
         after_session: Option<String>,
     },
+    #[serde(rename = "project.snapshot")]
+    Snapshot { space: String },
+    #[serde(rename = "events.next")]
+    Next {
+        space: String,
+        cursor: String,
+        wait_ms: u64,
+    },
+    #[serde(rename = "events.cancel")]
+    Cancel { space: String, cursor: String },
     #[serde(rename = "input.stage")]
     Stage {
         space: String,
@@ -176,6 +187,7 @@ struct Intent {
 }
 #[derive(Default)]
 struct View {
+    stream: Option<events::Stream>,
     history: local::history::History,
     session_until: Option<Instant>,
     space: String,
@@ -240,9 +252,13 @@ impl Session<'_> {
         session: Option<String>,
     ) -> Result<Value> {
         let owner = &self.state.work.owner;
-        let space = space.unwrap_or_else(|| {
-            agent_proto::digest(&("task_space_v1", owner, "home"))[..32].to_owned()
-        });
+        let space = match &self.grant.project {
+            Some(id) if space.as_ref().is_some_and(|s| s != id) => return Err(DENIED),
+            Some(id) => id.clone(),
+            None => space.unwrap_or_else(|| {
+                agent_proto::digest(&("task_space_v1", owner, "home"))[..32].to_owned()
+            }),
+        };
         if task.is_some() || session.is_some() {
             self.view.inside(&space)?;
         }
@@ -259,7 +275,10 @@ impl Session<'_> {
             self.view = View::default();
         }
         let id = space.clone();
-        let mut page = self.read(move |r| r.project_open(&id, t.as_deref(), s.as_deref(), 8))?;
+        let page = self.read(move |r| r.project_open(&id, t.as_deref(), s.as_deref(), 8))?;
+        self.publish(space, page)
+    }
+    fn publish(&mut self, space: String, mut page: Value) -> Result<Value> {
         let mut view = View {
             space: space.clone(),
             session_until: Some(Instant::now() + Duration::from_secs(120)),
@@ -279,7 +298,7 @@ impl Session<'_> {
         }
         page["scope_id"] = json!(dispatch::project_scope(
             self.actor.workspace(),
-            owner,
+            &self.state.work.owner,
             &space,
             self.actor.registration()
         ));
@@ -288,6 +307,7 @@ impl Session<'_> {
         Ok(page)
     }
     fn handle(&mut self, frame: Frame) -> Result<Value> {
+        self.actor.check()?;
         match frame {
             Frame::Find { mut query } => {
                 let mut history = std::mem::take(&mut self.view.history);
@@ -320,6 +340,13 @@ impl Session<'_> {
                 after_task,
                 after_session,
             } => self.project(space, after_task, after_session),
+            Frame::Snapshot { space } => self.snapshot(space),
+            Frame::Next {
+                space,
+                cursor,
+                wait_ms,
+            } => self.next(&space, cursor, wait_ms),
+            Frame::Cancel { space, cursor } => self.cancel(&space, &cursor),
             Frame::Stage {
                 space,
                 mode,
@@ -357,6 +384,7 @@ impl Session<'_> {
                 request_digest,
                 intent_summary,
             } => {
+                self.view.inside(&space)?;
                 let request = local::request_digest(
                     &self.actor,
                     &self.state.work.owner,
@@ -385,6 +413,7 @@ impl Session<'_> {
                 op_key,
                 request_digest,
             } => {
+                self.view.inside(&space)?;
                 let request = self.view.resolve("task_ref", &task_ref).and_then(|id| {
                     let input = Takeover {
                         space: space.clone(),
@@ -420,6 +449,7 @@ impl Session<'_> {
                 request_digest,
                 control_epoch,
             } => {
+                self.view.inside(&space)?;
                 let request = self
                     .view
                     .resolve("task_ref", &task_ref)
@@ -507,6 +537,7 @@ impl State {
         key: &str,
         grant: Grant,
         actor: ExecutionAuthority,
+        observe: bool,
     ) -> Result<()> {
         let mut channel = Session {
             state: self,
@@ -533,10 +564,36 @@ impl State {
                     actor.disconnect();
                 })
                 .map_err(|_| BUSY)?;
+            let mut next_frame = Instant::now();
+            let idle = Duration::from_secs(if observe { 30 } else { 135 });
             loop {
-                let frame: Frame = recv(f, Duration::from_secs(135), || {
-                    self.open() && actor.check().is_ok()
-                })?;
+                let frame: Frame = recv(f, idle, || self.open() && actor.check().is_ok())
+                    .map_err(|e| if actor.check().is_err() { DENIED } else { e })?;
+                // The authenticated operation selects the connection's ceiling.
+                // A consumer cannot upgrade a read channel by crafting a frame.
+                if observe
+                    && !matches!(
+                        &frame,
+                        Frame::Project {
+                            after_task: None,
+                            after_session: None,
+                            ..
+                        } | Frame::Snapshot { .. }
+                            | Frame::Next { .. }
+                            | Frame::Cancel { .. }
+                    )
+                {
+                    return Err("capability_unavailable");
+                }
+                // R2 is stop-and-wait: one frame, one stream and no push queue.
+                // Pace on the connection thread before reserving any read job.
+                if channel.grant.project.is_some() {
+                    if let Some(delay) = next_frame.checked_duration_since(Instant::now()) {
+                        thread::sleep(delay);
+                    }
+                    actor.check()?;
+                    next_frame = Instant::now() + Duration::from_millis(32);
+                }
                 let history = matches!(frame, Frame::Find { .. });
                 let bytes = self.limits.queued(if history { 65536 * 2 } else { 8192 });
                 self.pins.verify()?;
@@ -577,7 +634,9 @@ impl State {
                 {
                     return Err(DENIED);
                 }
-                if history {
+                if observe && reply.get("tasks").is_some() {
+                    send(f, &observer::page(reply)?)?
+                } else if history {
                     history_reply(f, &reply)?
                 } else {
                     send(f, &reply)?

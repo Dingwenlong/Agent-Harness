@@ -3,6 +3,7 @@ import type {RuntimeReview} from "./projectTasks"
 export type RuntimeMode="owned"|"reattached"|"runtime_attached"|"unavailable"
 export type RuntimeAction=
   |{action:"mode"}
+  |{action:"describe"}
   |{action:"list";project?:string}
   |{action:"next"}
   |{action:"history";project:string;query:import("./history").HistoryQuery}
@@ -21,6 +22,7 @@ export type RuntimeEvidence={
 }
 export type RuntimeResult=
   |{mode:RuntimeMode}
+  |{session:{protocol:"centaurus.runtime";version:1;valid_until:number;capabilities:string[]}}
   |{page:RuntimePage}
   |{history:import("./history").HistoryPage}
   |{detail:RuntimeEvidence}
