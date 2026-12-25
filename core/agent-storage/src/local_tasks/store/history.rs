@@ -92,6 +92,7 @@ impl Target<'_> {
 }
 
 mod policy;
+pub(super) use policy::revoke_project;
 pub use policy::{policy, policy_lookup, revoke_session, set_policy};
 fn op_ref(owner: &str, space: &str, registration: &str, action: &str, key: &str) -> String {
     digest(&(

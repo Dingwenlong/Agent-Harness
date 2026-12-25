@@ -20,6 +20,7 @@ export function useHomeChat(space:string,session:string,plan:PlanModels|undefine
   const [prepared,prepare]=useState<Prepared>()
   const [nonce,reload]=useState(0)
   const [choices,choose]=useState<HistoryOptions>({})
+  const openPicker=useRef<()=>void>(null)
   const [historyKey,allow]=useState("")
   const [receipt,record]=useState<Receipt>()
   const [pending,show]=useState<Pending>()
@@ -50,7 +51,7 @@ export function useHomeChat(space:string,session:string,plan:PlanModels|undefine
         const response:ChatResult=await api.homeChat({action:"prepare",space,session,model:model!,config:config!,body,options:choices})
           .catch(()=>({error:"ERR_SERVICE_CLOSED"}))
         if(!active)return
-        if(attempt<5&&["ERR_PLAN_BUSY","ERR_SCOPE_INVALID"].includes(response.error??"")){
+        if(attempt<5&&["ERR_PLAN_BUSY","ERR_SCOPE_INVALID","ERR_APPROVAL_STALE"].includes(response.error??"")){
           await delay(140)
           continue
         }
@@ -94,7 +95,7 @@ export function useHomeChat(space:string,session:string,plan:PlanModels|undefine
         stopped||=stop
       }
       if(!state.result)throw Error(chatError("ERR_SERVICE_CLOSED"))
-      if(state.unbound)throw Error(tr("ctx.unbound"))
+      if(state.unbound)throw Error(state.result.status==="completed"?tr("ctx.unbound"):state.result.body)
       const reply=state.result
       const key=await save(reply.body,state.committed)
       choose({})
@@ -118,7 +119,7 @@ export function useHomeChat(space:string,session:string,plan:PlanModels|undefine
   // Preparing the next message and reviewing this reply share one host channel.
   // A failed preparation is settled too. Keep the previous receipt actionable.
   const history=ready?.delivery?.history
-  const context={space,session,blank:!generation,choices,choose,delivery:ready?.delivery,refresh,available:enabled&&historyKey===identity}
+  const context={space,session,blank:!generation,choices,choose,delivery:ready?.delivery,refresh,openPicker,available:enabled&&historyKey===identity}
   return {ready,preparing:!!key&&!ready,refresh,execute,receipt,pending,decide,stop,fields,context,
     invalid:invalid||history?.error||history?.pending,
     options:{kind,extra,setExtra,criteria,setCriteria,invalid,expanded,expand,context}}

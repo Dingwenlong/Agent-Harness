@@ -22,6 +22,7 @@ pub(super) fn narrow<'a>(a: &'a str, b: &'a str) -> Result<&'a str> {
 #[derive(Clone, Serialize)]
 struct Policy {
     revision: i64,
+    epoch: i64,
     read: String,
     future: String,
 }
@@ -29,6 +30,7 @@ impl Default for Policy {
     fn default() -> Self {
         Self {
             revision: 0,
+            epoch: 0,
             read: "none".into(),
             future: "none".into(),
         }
@@ -37,6 +39,7 @@ impl Default for Policy {
 
 pub(super) struct Grants {
     project: Policy,
+    project_read_revocations: i64,
     source: Policy,
     target: Policy,
 }
@@ -66,9 +69,9 @@ impl Grants {
     }
     pub(super) fn epochs(&self) -> [i64; 3] {
         [
-            self.project.revision,
-            self.target.revision.max(1),
-            self.source.revision.max(1),
+            self.project.epoch,
+            self.target.epoch.max(1) + self.project_read_revocations,
+            self.source.epoch.max(1),
         ]
     }
     pub(super) fn stamp(&self, t: &Target) -> String {
@@ -104,12 +107,13 @@ pub(super) fn grants(db: &Connection, t: &Target) -> Result<Grants> {
     let load = |kind: &str, subject: &str| -> Result<Policy> {
         Ok(db
             .query_row(
-                "SELECT revision,read_scope,future_scope FROM history_current
+                "SELECT revision,read_scope,future_scope,epoch FROM history_current
             WHERE owner_id=? AND space_id=? AND recipient=? AND subject_kind=? AND subject_id=?",
                 [t.owner, t.space, &recipient, kind, subject],
                 |r| {
                     Ok(Policy {
                         revision: r.get(0)?,
+                        epoch: r.get(3)?,
                         read: r.get(1)?,
                         future: r.get(2)?,
                     })
@@ -121,6 +125,10 @@ pub(super) fn grants(db: &Connection, t: &Target) -> Result<Grants> {
     };
     Ok(Grants {
         project: load("project", t.space)?,
+        project_read_revocations: db.query_row(
+            "SELECT read_revocations FROM history_project WHERE owner_id=? AND space_id=? AND recipient=?",
+            [t.owner, t.space, &recipient], |r| r.get(0)
+        ).optional().map_err(db_error)?.unwrap_or(0),
         source: load("source", t.session)?,
         target: load("target", t.session)?,
     })
@@ -166,6 +174,22 @@ impl Change<'_> {
             return Err(DENIED);
         }
         let next = self.revision.checked_add(1).ok_or(INVALID)?;
+        let epoch = if self.revision == 0 {
+            1
+        } else {
+            let (previous, read, future): (i64, String, String) = db.query_row(
+                "SELECT epoch,read_scope,future_scope FROM history_policy WHERE owner_id=? AND space_id=?
+                 AND recipient=? AND subject_kind=? AND subject_id=? AND revision=?",
+                params![self.owner, self.space, self.recipient, self.kind, self.subject, self.revision],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            ).map_err(db_error)?;
+            let revoked = if self.kind == "target" {
+                rank(self.read)? < rank(&read)?
+            } else {
+                rank(self.future)? < rank(&future)?
+            };
+            previous + i64::from(revoked)
+        };
         let result = digest(&(self.recipient, self.kind, self.subject, next));
         let reference = op_ref(self.owner, self.space, registration, "policy", key);
         db.execute(
@@ -186,7 +210,7 @@ impl Change<'_> {
         db.execute(
             "INSERT INTO history_policy(owner_id,space_id,op_ref,recipient,subject_kind,subject_id,
              revision,epoch,read_scope,future_scope,cross_session,disclosure_version)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?7,?8,?9,?10,1)",
+             VALUES(?,?,?,?,?,?,?,?,?,?,?,1)",
             params![
                 self.owner,
                 self.space,
@@ -195,6 +219,7 @@ impl Change<'_> {
                 self.kind,
                 self.subject,
                 next,
+                epoch,
                 self.read,
                 self.future,
                 self.read == "project" || self.future == "project"
@@ -246,6 +271,15 @@ pub fn set_policy(
         .write(db, t.registration, key, &request)
     };
     let p = &grants.project;
+    // The public operation key must identify one session row even for a
+    // future-only edit or an explicit affirmation of the existing scopes.
+    let next_read = if disable { "none" } else { read };
+    let write_target = grants.target.revision == 0 || next_read != grants.target.read;
+    let (anchor, revision) = if write_target {
+        ("target", grants.target.revision)
+    } else {
+        ("source", grants.source.revision)
+    };
     if disable {
         // No dormant opt-in may become effective when the ceiling is raised again.
         let mut q = db
@@ -267,7 +301,7 @@ pub fn set_policy(
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(db_error)?;
         for (subject, kind, revision) in rows {
-            if kind != "target" || subject != t.session {
+            if kind != anchor || subject != t.session {
                 change(
                     &kind,
                     &subject,
@@ -286,14 +320,7 @@ pub fn set_policy(
             "none",
             &format!("project:{op_key}"),
         )?;
-        change(
-            "target",
-            t.session,
-            grants.target.revision,
-            "none",
-            "none",
-            op_key,
-        )?;
+        change(anchor, t.session, revision, "none", "none", op_key)?;
         return policy(db, t);
     }
     // "session" raises the project ceiling only to "session"; other
@@ -318,7 +345,7 @@ pub fn set_policy(
             &format!("project:{op_key}"),
         )?;
     }
-    if grants.source.revision == 0 || future != grants.source.future {
+    if write_target && (grants.source.revision == 0 || future != grants.source.future) {
         change(
             "source",
             t.session,
@@ -329,11 +356,11 @@ pub fn set_policy(
         )?;
     }
     change(
-        "target",
+        anchor,
         t.session,
-        grants.target.revision,
-        read,
-        "none",
+        revision,
+        if write_target { read } else { "none" },
+        if write_target { "none" } else { future },
         op_key,
     )?;
     policy(db, t)
@@ -379,6 +406,19 @@ pub(super) fn inherit(
 // Runs inside the same writer transaction as archive or network revocation.
 // Cover every previous recipient, not only the currently selected account.
 pub fn revoke_session(db: &Connection, owner: &str, space: &str, sid: &str) -> Result<()> {
+    revoke(db, owner, space, Some(sid))
+}
+
+// A project restriction also retires defaults, even if no session inherits them.
+pub(in crate::local_tasks::store) fn revoke_project(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+) -> Result<()> {
+    revoke(db, owner, space, None)
+}
+
+fn revoke(db: &Connection, owner: &str, space: &str, sid: Option<&str>) -> Result<()> {
     if !v9(db)? {
         return Ok(());
     }
@@ -387,28 +427,29 @@ pub fn revoke_session(db: &Connection, owner: &str, space: &str, sid: &str) -> R
     }
     let mut q = db
         .prepare(
-            "SELECT recipient,subject_kind,revision FROM history_current
-         WHERE owner_id=? AND space_id=? AND subject_id=? AND subject_kind<>'project'
+            "SELECT recipient,subject_kind,subject_id,revision FROM history_current
+         WHERE owner_id=?1 AND space_id=?2 AND (?3 IS NULL OR (subject_id=?3 AND subject_kind<>'project'))
           AND (read_scope<>'none' OR future_scope<>'none')",
         )
         .map_err(db_error)?;
     let rows = q
-        .query_map([owner, space, sid], |r| {
+        .query_map(params![owner, space, sid], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
             ))
         })
         .map_err(db_error)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(db_error)?;
-    for (recipient, kind, revision) in rows {
+    for (recipient, kind, subject, revision) in rows {
         let key = digest(&(
             "ctsk9.revoke.v1",
             owner,
             space,
-            sid,
+            &subject,
             &recipient,
             &kind,
             revision,
@@ -418,7 +459,7 @@ pub fn revoke_session(db: &Connection, owner: &str, space: &str, sid: &str) -> R
             space,
             recipient: &recipient,
             kind: &kind,
-            subject: sid,
+            subject: &subject,
             revision,
             read: "none",
             future: "none",

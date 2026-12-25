@@ -199,6 +199,62 @@ if(process.platform==="win32"){
     assert.throws(()=>reopen.clear({...op,created_at:1}))
     reopen.clear(op)
     assert.deepEqual(write.list(),[])
+
+    // Reserve under P1, lose the response and reopen the file-backed slot.
+    // Only an authenticated lookup of the original key and digest may settle it.
+    const scope={space,session}
+    const request={action:"prepare",...scope,body,model:delivery.model,config:delivery.config}
+    const noPrompt=async()=>assert.fail("reconciliation cannot authorize or resend")
+    function reserve(){
+      delivery.permit=sha(["P1"])
+      delivery.granted=true
+      const controller=historyController(()=>write,noPrompt)
+      return controller.prepare(host,delivery,request).then(prepared=>{
+        const flight=prepared.bind(body)
+        flight.begin()
+        expectedKey=flight.params.id
+        return {action:"lookup",kind:"send",id:expectedKey,op_digest:flight.params.op_digest}
+      })
+    }
+    const recovered=()=>historyController(()=>reopen,noPrompt)
+    for(const granted of [false,true]){
+      const expected=await reserve()
+      delivery.permit=sha(["P2"])
+      delivery.granted=granted
+      const start=trace.length
+      const prepared=await recovered().prepare(host,delivery,request)
+      assert(prepared.history.pending)
+      assert.throws(()=>prepared.bind(body))
+      await denied(()=>prepared.control(command("grant"),permit),"ERR_HISTORY_UNKNOWN")
+      assert.deepEqual(await prepared.control(command("recover"),permit),{committed:{position:2,version:1}})
+      assert.deepEqual(trace.slice(start),[{action:"status"},expected])
+      assert.deepEqual(write.list(),[])
+    }
+    const expected=await reserve()
+    const status={lookup_only:true,registration,recipient}
+    let authority=status,receipt=turn
+    const restricted={async rpc(method,params){
+      assert.equal(method,"text.context")
+      if(params.action==="status")return authority
+      assert.deepEqual(params,expected)
+      return receipt
+    }}
+    const blocked=()=>recovered().reconcileBlocked(restricted,scope,permit)
+    for(authority of [{...status,registration:sha(["other"])},{...status,recipient:sha(["other"])},{}]){
+      await blocked()
+      assert.equal(write.list().length,1)
+    }
+    authority=status
+    for(receipt of [{status:"unknown"},{status:"running"}]){
+      await blocked()
+      assert.equal(write.list().length,1)
+    }
+    receipt={status:"completed"}
+    await denied(blocked,"ERR_HISTORY_UNKNOWN")
+    assert.equal(write.list().length,1)
+    receipt=turn
+    assert.equal(await blocked(),undefined)
+    assert.deepEqual(write.list(),[])
   }finally{await rm(root,{recursive:true,force:true})}
 }
 console.log("Context: blank selection, capability gate, provenance, challenge, permissions, pending and recovery passed")

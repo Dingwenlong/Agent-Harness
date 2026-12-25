@@ -289,22 +289,124 @@ pub(crate) fn exercise_history(scratch: &Path, tasks_db: &Path, owner: &str) {
     drop(unified);
     let resumed = Store::unified(Vault::open_test(scratch).unwrap(), tasks_db, owner).unwrap();
     let (key, op) = last.unwrap();
+    let mut tasks = agent_storage::local_tasks::store::Store::existing(
+        tasks_db,
+        owner,
+        agent_kernel::local_tasks::executors(crate::chief::project_cases),
+    )
+    .unwrap();
+    let revise =
+        |tasks: &mut agent_storage::local_tasks::store::Store, no_model, required: &str| {
+            let current = tasks
+                .context(json!({"action":"get","space":space}))
+                .unwrap();
+            tasks
+                .context(
+                    json!({"action":"set","space":space,"revision":current["revision"],
+            "settings":{"model":"off","skill":true,"inspector":false,
+                "no_model":no_model,"required":required}}),
+                )
+                .unwrap();
+        };
+    // A lost reply is reconciled under the original operation digest, not the
+    // new network permit. Exercise both sides of an explicit network regrant.
+    revise(&mut tasks, false, "");
+    let check_receipt = |granted: Option<bool>| {
+        resumed
+            .snapshot(|db, _| {
+                assert!(db.is_readonly(rusqlite::DatabaseName::Main).unwrap());
+                let status = super::text::read_status(db, &target)?;
+                if let Some(granted) = granted {
+                    assert_eq!(status["granted"], granted);
+                } else {
+                    assert_eq!(
+                        status,
+                        json!({"lookup_only":true,"registration":target.registration,
+                    "recipient":target.recipient()})
+                    );
+                }
+                let receipt = super::text::lookup(db, &target, "send", &key, &op)?;
+                assert_eq!(
+                    receipt,
+                    json!({"status":"completed","position":2,"version":1})
+                );
+                assert!(super::text::lookup(db, &target, "send", &key, &digest(&"wrong")).is_err());
+                for wrong in [
+                    Target {
+                        registration: "unrelated",
+                        ..target
+                    },
+                    Target {
+                        auth_epoch: 2,
+                        ..target
+                    },
+                    Target {
+                        session: &id()?,
+                        ..target
+                    },
+                    Target {
+                        space: &id()?,
+                        ..target
+                    },
+                    Target {
+                        owner: &id()?,
+                        ..target
+                    },
+                ] {
+                    assert_eq!(
+                        super::text::lookup(db, &wrong, "send", &key, &op)?,
+                        json!({"status":"unknown"})
+                    );
+                }
+                assert_eq!(history::sources(db, &target, 2, 1)?, json!({"items":[]}));
+                assert_eq!(
+                    db.query_row("SELECT count(*) FROM history_attempts", [], |r| r
+                        .get::<_, i64>(0))
+                        .unwrap(),
+                    4
+                );
+                Ok(())
+            })
+            .unwrap();
+    };
+    check_receipt(Some(false));
+    resumed
+        .with_core(|db, _| {
+            let permit = cloud::permit(db, owner, space, session)?;
+            let old: String = db
+                .query_row(
+                    "SELECT network_digest FROM history_attempts WHERE task_id=?",
+                    [&key],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_ne!(permit, old);
+            assert!(cloud::allowed(db, owner, space, session, &old).is_err());
+            cloud::grant(db, owner, space, session, &permit)
+        })
+        .unwrap();
+    check_receipt(Some(true));
+    revise(&mut tasks, true, "");
+    check_receipt(None);
+    revise(&mut tasks, false, "必须包含");
+    check_receipt(None);
+    let generation: i64 = resumed
+        .snapshot(|db, _| {
+            Ok(db.query_row(
+        "SELECT generation FROM session_heads WHERE owner_id=? AND space_id=? AND session_id=?",
+        [owner,space,session],|r|r.get(0)).unwrap())
+        })
+        .unwrap();
+    tasks.archive(space, session, generation, true).unwrap();
     resumed
         .snapshot(|db, _| {
-            assert!(db.is_readonly(rusqlite::DatabaseName::Main).unwrap());
-            let receipt = super::text::lookup(db, &target, "send", &key, &op)?;
-            assert_eq!(
-                receipt,
-                json!({"status":"completed","position":2,"version":1})
-            );
-            assert_eq!(
-                db.query_row("SELECT count(*) FROM history_attempts", [], |r| r
-                    .get::<_, i64>(0))
-                    .unwrap(),
-                4
-            );
+            assert!(super::text::read_status(db, &target).is_err());
+            assert!(super::text::lookup(db, &target, "send", &key, &op).is_err());
             Ok(())
         })
+        .unwrap();
+    tasks
+        .archive(space, session, generation + 1, false)
         .unwrap();
 }
 

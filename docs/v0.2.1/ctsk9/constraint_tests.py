@@ -60,13 +60,17 @@ def _operation(db, action, key, revision, result, project=P):
     return ref
 
 
-def _policy(db, kind, subject, revision=1, scope="project", epoch=None, project=P):
+def _policy(db, kind, subject, revision=1, scope="project", *, read=None, epoch=1, project=P):
+    # As in the writer, only a project row carries both directions. Tests
+    # supply the expected revocation epoch independently of the revision.
+    read = "none" if kind == "source" else (scope if read is None else read)
+    future = "none" if kind == "target" else scope
     ref = _sha(_json([RECIPIENT, kind, subject, revision]))
     op = _operation(db, "policy", ref, revision - 1, ref, project)
     db.execute("""INSERT INTO history_policy(owner_id,space_id,op_ref,recipient,subject_kind,subject_id,
                 revision,epoch,read_scope,future_scope,cross_session,disclosure_version)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,1)""",
-               (*project, op, RECIPIENT, kind, subject, revision, epoch or revision, scope, scope, scope == "project"))
+               (*project, op, RECIPIENT, kind, subject, revision, epoch, read, future, "project" in (read, future)))
 
 
 def _scope(project, message=None):
@@ -74,13 +78,13 @@ def _scope(project, message=None):
                       policy_revision=1, source_refs=[dict(resource_ref=message, revision=1)] if message else []))
 
 
-def _seed(db, project=P, sessions=SESSIONS, *, profile=None):
+def _seed(db, project=P, sessions=SESSIONS, *, profile=None, read="project"):
     db.execute("""INSERT INTO spaces(owner_id,space_id,privacy_mode,manifest_json,profile_revision,
                 operation_id,origin_device_id) VALUES(?,?,'sync_to_platform','{"name":"Review"}',1,?,?)""",
                (*project, project[1], _id("device")))
     if profile is not None:
         db.execute("INSERT INTO task_profiles VALUES(?,?,2,?)", (*project, _json(profile)))
-    _policy(db, "project", project[1], project=project)
+    _policy(db, "project", project[1], read=read, project=project)
     for sid in sessions:
         db.execute("""INSERT INTO sessions(owner_id,space_id,session_id,privacy_mode,scope_json)
                     VALUES(?,?,?,'sync_to_platform',?)""", (*project, sid, _scope(project)))
@@ -88,7 +92,7 @@ def _seed(db, project=P, sessions=SESSIONS, *, profile=None):
         permit = _sha(_json([*project, sid, 2 if profile is not None else 1, 1]))
         db.execute("INSERT INTO model_access VALUES(?,?,?,?)", (*project, sid, permit))
         _policy(db, "source", sid, project=project)
-        _policy(db, "target", sid, project=project)
+        _policy(db, "target", sid, read=read, project=project)
 
 
 def _root(db, task, sid, extra, project):
@@ -118,9 +122,10 @@ def _segment(task, ordinal=1, start=1, end=3, text="😀"):
     return [ordinal, task, "assistant", start, end, _sha(text), 1, "manual"]
 
 
-def _claim(db, task, sid, segments=(), *, future="project", legacy=False,
+def _claim(db, task, sid, segments=(), *, read="project", future="project", legacy=False,
            omit=False, count=None, digest=None, custom_scope=None, canonical=True, extra=None,
-           channel="chatgpt_plan", source_epoch=1, recipient=RECIPIENT, infer=True, project=P):
+           channel="chatgpt_plan", project_epoch=1, target_epoch=1, source_epoch=1,
+           recipient=RECIPIENT, infer=True, project=P):
     _root(db, task, sid, extra or {}, project)
     revision = db.execute("""SELECT generation FROM session_heads
         WHERE owner_id=? AND space_id=? AND session_id=?""", (*project, sid)).fetchone()[0]
@@ -130,10 +135,11 @@ def _claim(db, task, sid, segments=(), *, future="project", legacy=False,
         ref = _operation(db, "send", task, revision, task, project)
         permit = db.execute("""SELECT permit FROM model_access
             WHERE owner_id=? AND space_id=? AND session_id=?""", (*project, sid)).fetchone()[0]
-        db.execute("""INSERT INTO history_attempts VALUES(?,?,?,?,?,?,?,?,?,?,1,1,'fixture',?,?,1,1,?,
-                      'project',?,1,?,?,?,?,?)""",
+        db.execute("""INSERT INTO history_attempts VALUES(?,?,?,?,?,?,?,?,?,?,1,1,'fixture',?,?,?,?,?,
+                      ?,?,1,?,?,?,?,?)""",
                    (*project, task, ref, sid, revision, *tail, recipient, ACCOUNT, permit, _sha("preferences"),
-                    source_epoch, future, len(segments) if count is None else count, digest or _sha(_json(segments)),
+                    project_epoch, target_epoch, source_epoch, read, future,
+                    len(segments) if count is None else count, digest or _sha(_json(segments)),
                     _sha("wire"), _sha(task), _sha("approval")))
         for segment in segments:
             db.execute("INSERT INTO history_sources VALUES(?,?,?,?,?,?,?,?,?,?,?)", (*project, task, *segment))
@@ -225,6 +231,16 @@ def verify_constraints(db, register=True):
             _claim(db, a, one)
             _settle(db, a, one)
             _claim(db, b, two, [_segment(a)])
+        with _undo(db, "publish_then_read"):
+            _seed(db, read="none")
+            _claim(db, a, one, read="none")
+            _settle(db, a, one)
+            with rejects("history preauthorization"):
+                _claim(db, b, two, [_segment(a)])
+            _policy(db, "project", P[1], 2)
+            _policy(db, "target", two, 2)
+            _claim(db, b, two, [_segment(a)])
+            _settle(db, b, two)
         _seed(db)
         # Operations may not outlive their effect. No inference can upgrade
         # an old receipt or claim future reuse without a matching operation.
@@ -247,8 +263,16 @@ def verify_constraints(db, register=True):
             _settle(db, old, one)
         with rejects("stale history policy"):
             _policy(db, "source", one, revision=3)
-        with rejects("epoch=revision"):
-            _policy(db, "source", one, revision=2, epoch=1)
+        # No-op edits must not advance the epoch. A partial downgrade must
+        # advance it, even if the next edit restores full access.
+        for kind, subject in (("source", one), ("target", one), ("project", P[1])):
+            with rejects("stale history policy"):
+                _policy(db, kind, subject, 2, epoch=2)
+            with rejects("stale history policy"):
+                _policy(db, kind, subject, 2, "session")
+            with rejects("stale history policy"):
+                _policy(db, kind, subject, 2, "session", epoch=2)
+                _policy(db, kind, subject, 3, epoch=3)
         for key in ("team", "project_permit", "decision_for"):
             with rejects("history preauthorization"):
                 _claim(db, d, one, extra={key: _sha("not plain text")})
@@ -277,6 +301,36 @@ def verify_constraints(db, register=True):
             db.execute("UPDATE session_heads SET generation=generation+1 WHERE session_id=?", (one,))
             _settle(db, a, one)
         _settle(db, a, one)
+        with _undo(db, "unchanged_grants"):
+            _policy(db, "project", P[1], 2)
+            _policy(db, "source", one, 2)
+            _policy(db, "target", two, 2)
+            _claim(db, b, two, [_segment(a)])
+            _settle(db, b, two)
+        with _undo(db, "read_revocation"):
+            # Read revocations invalidate old claims but never the publication
+            # of A. The project read cut and session read cut both count.
+            _policy(db, "target", one, 2, "none", epoch=2)
+            _policy(db, "project", P[1], 2, read="session")
+            _policy(db, "project", P[1], 3)
+            with rejects("history preauthorization"):
+                _claim(db, b, two, [_segment(a)])
+            _claim(db, b, two, [_segment(a)], target_epoch=2)
+            _settle(db, b, two)
+            _policy(db, "target", one, 3, epoch=2)
+            with rejects("history preauthorization"):
+                _claim(db, c, one, [_segment(b)], target_epoch=2)
+            _claim(db, c, one, [_segment(b)], target_epoch=3)
+            _settle(db, c, one)
+        with _undo(db, "project_future_revocation"):
+            _policy(db, "project", P[1], 2, "session", read="project", epoch=2)
+            _policy(db, "project", P[1], 3, epoch=2)
+            with rejects("history preauthorization"):
+                _claim(db, b, two)
+            with rejects("invalid history segment"):
+                _claim(db, b, two, [_segment(a)], project_epoch=2)
+            _claim(db, b, two, project_epoch=2)
+            _settle(db, b, two)
         # A stored permit becomes stale even if a later policy still allows
         # network access or a disabled dispatch gate has since reopened.
         for change in ("profile", "gate"):
@@ -335,7 +389,11 @@ def verify_constraints(db, register=True):
         with rejects("invalid history segment"):
             db.execute("INSERT INTO history_sources VALUES(?,?,?,?,?,?,?,?,?,?,?)", (*P, b, *second))
         with rejects("invalid history settlement"):
-            _policy(db, "source", one, 2, "none")
+            _policy(db, "source", one, 2, "none", epoch=2)
+            _settle(db, b, two)
+        with rejects("invalid history settlement"):
+            _policy(db, "target", two, 2, "none", epoch=2)
+            _policy(db, "target", two, 3, epoch=2)
             _settle(db, b, two)
         _settle(db, b, two)
         _claim(db, c, three, [_segment(b)])
@@ -360,17 +418,21 @@ def verify_constraints(db, register=True):
                 db.execute(session_mode, ("local_only", *P, one))
             with rejects("revoke history before space privacy change"):
                 db.execute(space_mode, ("local_only", *P))
-            _policy(db, "source", one, 2, "none")
+            _policy(db, "source", one, 2, "none", epoch=2)
             with rejects("revoke history before session privacy change"):
                 db.execute(session_mode, ("local_only", *P, one))
-            _policy(db, "target", one, 2, "none")
+            _policy(db, "target", one, 2, "none", epoch=2)
             _check(db.execute(session_mode, ("local_only", *P, one)).rowcount == 1,
                    "revoked session could not leave sync")
             with rejects("revoke history before space privacy change"):
                 db.execute(space_mode, ("local_only", *P))
             for sid in (two, three):
                 for kind in ("source", "target"):
-                    _policy(db, kind, sid, 2, "none")
+                    _policy(db, kind, sid, 2, "none", epoch=2)
+            # A project ceiling by itself still blocks a privacy downgrade.
+            with rejects("revoke history before space privacy change"):
+                db.execute(space_mode, ("local_only", *P))
+            _policy(db, "project", P[1], 2, "none", epoch=2)
             _check(db.execute(space_mode, ("local_only", *P)).rowcount == 1,
                    "revoked project could not leave sync")
             db.execute(space_mode, ("sync_to_platform", *P))
@@ -395,13 +457,13 @@ def verify_constraints(db, register=True):
             db.execute("""INSERT OR REPLACE INTO history_operations SELECT owner_id,space_id,registration_id,
                 action,op_key,op_ref,request_digest,expected_revision,result_ref FROM history_operations
                 WHERE owner_id=? AND action='send' LIMIT 1""", (P[0],))
-        _policy(db, "source", one, 2, "none")
-        _policy(db, "source", one, 3)
+        _policy(db, "source", one, 2, "none", epoch=2)
+        _policy(db, "source", one, 3, epoch=2)
         with rejects("history scope or manifest"):
             _claim(db, d, two, [_segment(c)])
         with rejects("history preauthorization"):
             _claim(db, d, one)
-        _claim(db, d, one, source_epoch=3)
+        _claim(db, d, one, source_epoch=2)
         _settle(db, d, one)
         _check(not db.execute("PRAGMA foreign_key_check").fetchone(), "broken valid chain")
         _check(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok", "broken candidate integrity")
@@ -446,14 +508,14 @@ def verify_commits(db, on_claim=None):
     other, remote = (P[0], _id("other project")), _id("other session")
     a, b, c, d, e = map(_id, ("a", "b", "c", "d", "e"))
     with transaction():
-        _seed(db)
+        _seed(db, read="none")
         _seed(db, other, [remote])
     with transaction(rejected="FOREIGN KEY", deferred=True):
         _operation(db, "policy", "orphan", 1, "orphan")
     with transaction(rejected="FOREIGN KEY", deferred=True):
-        _claim(db, a, one, infer=False)
+        _claim(db, a, one, read="none", infer=False)
     with transaction():
-        _claim(db, a, one)
+        _claim(db, a, one, read="none")
     if on_claim:
         on_claim(db)
     with transaction(rejected="FOREIGN KEY", deferred=True):
@@ -475,6 +537,15 @@ def verify_commits(db, on_claim=None):
     _check([tuple(r) for r in row] == [(a, "completed", 1, 1, 1)], "ambiguous settlement")
     with transaction(rejected="UNIQUE constraint"):
         _operation(db, "send", a, 2, d)
+    # A opted in to publication only. Enabling reading afterwards must
+    # preserve that opt-in, including across independently committed edits.
+    with transaction():
+        _policy(db, "project", P[1], 2)
+        _policy(db, "target", one, 2)
+    with transaction():
+        _policy(db, "target", two, 2)
+    with transaction():
+        _policy(db, "target", three, 2)
     # A and B share a session. C uses B in a different session of the same
     # project. Identical account and owner in another project never suffice.
     with transaction():
@@ -488,21 +559,21 @@ def verify_commits(db, on_claim=None):
     with transaction(rejected="invalid history segment"):
         _claim(db, d, remote, [_segment(c)], project=other)
     with transaction():
-        _policy(db, "source", one, 2, "none")
+        _policy(db, "source", one, 2, "none", epoch=2)
     with transaction():
-        _policy(db, "source", one, 3)
+        _policy(db, "source", one, 3, epoch=2)
     with transaction(rejected="invalid history segment"):
         _claim(db, d, three, [_segment(a)])
     with transaction(rejected="history scope or manifest"):
         _claim(db, d, three, [_segment(c)])
     with transaction():
-        _claim(db, d, one, source_epoch=3)
+        _claim(db, d, one, source_epoch=2)
     with transaction():
         _settle(db, d, one)
     with transaction(rejected="invalid history segment"):
         _claim(db, e, three, [_segment(d)])
     new = _segment(d)
-    new[6] = 3
+    new[6] = 2
     with transaction():
         _claim(db, e, three, [new])
     with transaction():

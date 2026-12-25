@@ -110,6 +110,17 @@ fn status(db: &Connection, t: &Target) -> Result<Value> {
         "granted":cloud::allowed(db,t.owner,t.space,t.session,&permit)?,"policy":history::policy(db,t)?}),
     )
 }
+// A blocked project cannot prepare a delivery. The authenticated host still
+// needs to select its own pending slot without disclosing policy or content.
+pub(in crate::personal) fn read_status(db: &Connection, t: &Target) -> Result<Value> {
+    match status(db, t) {
+        Err("ERR_PROJECT_RULE") => {
+            // permit() checked project access and a visible, unarchived session.
+            Ok(json!({"lookup_only":true,"registration":t.registration,"recipient":t.recipient()}))
+        }
+        result => result,
+    }
+}
 fn operation(key: &str, goal: &str, request: &str) -> String {
     digest(&("ctsk9.send.v1", key, goal, request))
 }
@@ -134,19 +145,25 @@ pub(in crate::personal) fn lookup(
     if kind != "send" {
         return Err(INVALID);
     }
-    let row:Option<(String,String,String,String,i64)>=db.query_row(
-        "SELECT a.task_id,t.goal,a.request_digest,i.status,a.tail_position+1
+    send_receipt(db, t, key, hash, false)
+}
+
+fn send_receipt(db: &Connection, t: &Target, key: &str, hash: &str, replay: bool) -> Result<Value> {
+    let row:Option<(String,String,String,String,i64,String)>=db.query_row(
+        "SELECT a.task_id,t.goal,a.request_digest,i.status,a.tail_position+1,a.network_digest
         FROM history_operations o JOIN history_attempts a USING(owner_id,space_id,op_ref)
         JOIN tasks t USING(owner_id,space_id,task_id) JOIN personal_inference i USING(owner_id,space_id,task_id)
         WHERE o.owner_id=?1 AND o.space_id=?2 AND o.registration_id=?3 AND o.action='send'
         AND o.op_key=?4 AND a.session_id=?5 AND a.recipient=?6 AND i.request_digest=a.request_digest",
         params![t.owner,t.space,t.registration,key,t.session,t.recipient()],
-        |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional().map_err(|_|VAULT)?;
-    let Some((task, goal, binding, state, position)) = row else {
-        return Ok(unknown);
+        |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional().map_err(|_|VAULT)?;
+    let Some((task, goal, binding, state, position, permit)) = row else {
+        return Ok(json!({"status":"unknown"}));
     };
     if operation(key, &goal, &binding) != hash
         || history::lookup(db, t, key, &binding)?.as_ref() != Some(&task)
+        // A duplicate send returns view(), which is broader than a receipt.
+        || replay && !cloud::allowed(db, t.owner, t.space, t.session, &permit)?
     {
         return Err(STALE);
     }
@@ -335,7 +352,7 @@ impl Runtime {
                 if !supported(db)? {
                     return Ok(json!({"supported":false}));
                 }
-                status(db, &target_for(scope, ui, &s.history_identity()?, None)?)
+                read_status(db, &target_for(scope, ui, &s.history_identity()?, None)?)
             }),
             Action::Sources { position, version } => {
                 if position <= 0 || version <= 0 {
@@ -437,12 +454,12 @@ impl Runtime {
         r: &Request,
     ) -> Result<Value> {
         let x: Send = r.params()?;
-        if operation(&x.id, &x.text, &x.request_digest) != x.op_digest {
+        if !valid_id(&x.id) || operation(&x.id, &x.text, &x.request_digest) != x.op_digest {
             return Err(INVALID);
         }
         ui.peer.verify_send()?;
         let prior = snapshot(s, ui, None, |db, t| {
-            lookup(db, t, "send", &x.id, &x.op_digest)
+            send_receipt(db, t, &x.id, &x.op_digest, true)
         })?;
         if prior["status"] != "unknown" {
             return self.view(s);

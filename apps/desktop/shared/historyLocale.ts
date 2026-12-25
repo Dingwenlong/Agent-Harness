@@ -1,5 +1,6 @@
 export const historyLocale={
   "ctx.title":["历史参考","Conversation context","歷史參考"],
+  "ctx.review":["核对原文","Review messages","核對原文"],
   "ctx.receipt":["核对本次参考","Check included messages","核對本次參考"],
   "ctx.noSources":["没有可核对的参考消息。","No references available to review.","沒有可核對的參考訊息。"],
   "ctx.network":["请先在历史参考中授权联网，再核对本次发送清单。","Enable online access in Conversation context, then review the selection.","請先在歷史參考中授權連線，再核對本次傳送清單。"],

@@ -48,6 +48,41 @@ export function historyController(journal:()=>ContextJournal|undefined,approve:A
     })
   }
   const scopeRef=(space:string,session:string)=>space+":"+session
+  const scopeId=(registration:string,{space,session}:ProjectScope,recipient:string)=>
+    hash(["ctsk9.desktop.v1",registration,space,session,recipient])
+  const lookup=(host:Host,op:ContextOperation)=>host.rpc("text.context",{
+    action:"lookup",kind:op.action,id:op.op_key,op_digest:op.request_digest
+  })
+  function settle(store:ContextJournal,op:ContextOperation,result:any){
+    ensure(journal()===store,stale)
+    if(op.action==="send"&&result?.status==="completed"){
+      const {position,version}=result
+      ensure(exact(result,"position,status,version")&&Number.isSafeInteger(position)&&position>0&&
+        Number.isSafeInteger(version)&&version>0,unknown)
+      store.clear(op)
+      return {committed:{position,version}}
+    }
+    ensure(exact(result,"status")&&(op.action==="policy"?result.status==="completed":
+      ["failed","stopped","interrupted"].includes(result.status)),unknown)
+    store.clear(op)
+    return {unbound:op.action==="send"}
+  }
+  // A project rule can prevent text.delivery from issuing a ticket. Only
+  // reconcile a known local receipt. Never offer a grant, send or discard
+  // an unknown operation in this path.
+  async function reconcileBlocked(host:Host,scope:ProjectScope,current:()=>Promise<boolean>){
+    const store=journal()
+    if(!store)return
+    const slots=store.list().filter(p=>p.scope_ref===scopeRef(scope.space,scope.session))
+    if(!slots.length||!await current())return
+    const state=await host.rpc("text.context",{action:"status"})
+    if(state?.lookup_only!==true||state.registration!==store.registration_ref||!hex(state.recipient))return
+    const id=scopeId(state.registration,scope,state.recipient)
+    const pending=slots.find(p=>p.scope_id===id)
+    if(!pending||!await current()||journal()!==store)return
+    const result=await lookup(host,pending)
+    if(await current()&&result?.status!=="unknown"&&result?.status!=="running")settle(store,pending,result)
+  }
   async function find(host:Host,input:Search|Extract<ChatRequest,{op:"sources"}>,current?:ProjectScope){
     if(input.op==="sources"){
       const {space,session,position,version}=input
@@ -78,7 +113,7 @@ export function historyController(journal:()=>ContextJournal|undefined,approve:A
     ensure(state.supported===true&&registration===self.registration_ref&&granted===d.granted&&
       hex(state.recipient)&&range(policy?.read)&&range(policy?.future)&&hex(policy.revision))
     const scope_ref=scopeRef(space,session)
-    const scope_id=hash(["ctsk9.desktop.v1",registration,space,session,state.recipient])
+    const scope_id=scopeId(registration,input,state.recipient)
     const list=()=>self.list().filter(p=>p.scope_ref===scope_ref&&p.scope_id===scope_id)
     const info={name:d.name,account:d.account,session:d.session}
     const history:HistoryPreview={account:d.account,model:d.model,read:policy.read,future:policy.future,items:[],
@@ -104,30 +139,22 @@ export function historyController(journal:()=>ContextJournal|undefined,approve:A
     }
 
     async function resolve(op:ContextOperation,interactive=false,permit?:()=>Promise<boolean>){
-      const lookup=()=>host.rpc("text.context",{action:"lookup",kind:op.action,id:op.op_key,op_digest:op.request_digest})
-      let result=await lookup()
+      let result=await lookup(host,op)
+      if(interactive)ensure(live()&&await permit?.(),stale)
       if(result?.status==="unknown"&&interactive){
         const now=await host.rpc("text.context",{action:"status"})
-        ensure(now?.policy?.revision===policy.revision&&now.registration===registration&&await permit?.(),stale)
+        ensure(equal(now,state)&&await permit?.(),stale)
         if(!await approve({...info,recover:history,revision:policy.revision}))return {cancelled:true}
         ensure(await permit?.(),stale)
-        result=await lookup()
+        result=await lookup(host,op)
         if(result.status==="unknown"){
           const after=await host.rpc("text.context",{action:"status"})
-          ensure(after?.policy?.revision===policy.revision&&after.registration===registration&&await permit?.(),stale)
+          ensure(equal(after,state)&&await permit?.()&&live(),stale)
           self.clear(op)
           return {}
         }
       }
-      ensure(["completed","failed","stopped","interrupted"].includes(result?.status),unknown)
-      const {position,version}=result
-      if(position!=null||version!=null){
-        ensure(op.action==="send"&&result.status==="completed"&&Number.isSafeInteger(position)&&position>0&&Number.isSafeInteger(version)&&version>0,unknown)
-        self.clear(op)
-        return {committed:{position,version}}
-      }
-      self.clear(op)
-      return {unbound:op.action==="send"}
+      return settle(self,op,result)
     }
     async function control(input:any,permit:()=>Promise<boolean>){
       ensure(live()&&await permit(),stale)
@@ -241,7 +268,7 @@ export function historyController(journal:()=>ContextJournal|undefined,approve:A
     }
     return {history,bind,control,instructions}
   }
-  return {prepare,find,reset}
+  return {prepare,find,reconcileBlocked,reset}
 }
 export type PreparedHistory=Awaited<ReturnType<ReturnType<typeof historyController>["prepare"]>>
 export type ActiveHistory=ReturnType<NonNullable<ReturnType<NonNullable<PreparedHistory>["bind"]>>["begin"]>

@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from "react"
+import {useEffect,useImperativeHandle,useRef,useState} from "react"
 import {createPortal} from "react-dom"
 import {MessagesSquare,Search} from "lucide-react"
 import {text as tr} from "../../../shared/uiLocale"
@@ -70,6 +70,7 @@ export function ContextLine({context,issue}:{context:Context;issue?:string}){
     {h?.pending?<span role="alert">{tr("ctx.recover")}</span>:<>
       {h?.error?<span role="alert">{delivery?.granted?status(h.error):tr("ctx.network")}</span>:
         h&&<span>{tr("ctx.count",{n:count})} · OpenAI · {h.account} · {tr("ctx.future")}{tr("ctx."+h.future)}</span>}
+      {count>0&&<button type="button" aria-haspopup="dialog" onClick={()=>context.openPicker.current?.()}>{tr("ctx.review")}</button>}
       {!only?<button type="button" onClick={()=>choose({mode:"none"})}>{tr("ctx.only")}</button>:
         <button type="button" onClick={()=>choose({})}>{tr("ctx.auto")}</button>}
     </>}
@@ -78,6 +79,7 @@ export function ContextLine({context,issue}:{context:Context;issue?:string}){
 
 export function ContextPicker({context,recovered}:{context:Context;recovered:()=>void}){
   const [open,show]=useState(false)
+  useImperativeHandle(context.openPicker,()=>()=>show(true),[])
   const h=context.delivery?.history
   const selected=context.choices.manual?.length??0
   if(!open&&!context.blank&&context.delivery&&!h&&!selected)return null

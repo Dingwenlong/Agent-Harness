@@ -306,7 +306,7 @@ pub fn prepare(db: &Connection, plan: &Plan, options: &Options) -> Result<Frozen
     {
         return Err(STALE);
     }
-    if cloud::permit(db, t.owner, t.space, t.session)? != plan.permit {
+    if !cloud::allowed(db, t.owner, t.space, t.session, plan.permit)? {
         return Err(STALE);
     }
     let (pos, version) = sessions::latest(db, t.owner, t.space, t.session)?;

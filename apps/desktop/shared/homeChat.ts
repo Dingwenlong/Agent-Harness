@@ -63,6 +63,7 @@ export type ChatResult = {
   items?:HistorySource[];committed?:CommittedTurn;unbound?:boolean
 }
 
+const changed="项目、会话或模型已变化，请重新核对后发送。"
 const errors:Record<string,string>={
   ERR_HISTORY_UNKNOWN:"上次提交尚未核实，请先查账。不会自动重发。",
   ERR_HISTORY_PREVIOUS_MISSING:"无法核实上一轮完整问答，请手选原文。",
@@ -83,7 +84,8 @@ const errors:Record<string,string>={
   ERR_PROJECT_RULE:"此项目禁止使用云端模型或设置了必须包含的文字，请核对项目规则。",
   ERR_PLAN_CANCELLED:"已取消发送，草稿已保留。",
   ERR_INVALID_REQUEST:"本次输入不可用，请核对内容和长度。",
-  ERR_POLICY_CHANGED:"项目、会话或模型已变化，请重新核对后发送。",
+  ERR_POLICY_CHANGED:changed,
+  ERR_APPROVAL_STALE:changed,
   ERR_SCOPE_INVALID:"会话已变化，请重新打开原会话。",
   ERR_REVIEW_EXHAUSTED:"复核未通过，可调整目标后继续。",
   ERR_REVIEW_INVALID:"本轮复核没有返回完整意见。",

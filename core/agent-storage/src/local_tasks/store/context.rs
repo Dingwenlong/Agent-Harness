@@ -124,6 +124,9 @@ impl Store {
                     return Err(INVALID);
                 }
                 let version = r.checked_add(1).ok_or(INVALID)?;
+                if next.no_model || !next.required.is_empty() {
+                    history::revoke_project(&tx, owner, &space)?;
+                }
                 tx.execute(
                     "INSERT INTO task_profiles VALUES(?,?,?,?)",
                     params![owner, space, version, json!(&next).to_string()],

@@ -11,7 +11,7 @@ use super::{
 use agent_kernel::model::ModelPort;
 use agent_storage::local_tasks::store::{cloud, memory};
 #[cfg(test)]
-pub(super) use context::lookup;
+pub(super) use context::{lookup, read_status};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::{

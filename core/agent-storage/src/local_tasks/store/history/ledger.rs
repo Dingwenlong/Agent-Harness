@@ -20,8 +20,8 @@ pub fn scope(db: &Connection, owner: &str, space: &str, task: &str) -> Result<Op
     .map_err(db_error)
 }
 
-// Recover only an opaque reference. Replaying a request never reassembles
-// context or bypasses the current project, account or registration.
+// An own-operation receipt confers no right to send, read sources or reuse a
+// turn. A new network grant cannot validate the attempt's frozen old permit.
 pub fn lookup(
     db: &Connection,
     t: &Target,
@@ -29,14 +29,15 @@ pub fn lookup(
     request_digest: &str,
 ) -> Result<Option<String>> {
     t.check(db)?;
+    transition::enabled(db, t.owner, t.space)?;
     sessions::head(db, t.owner, t.space, t.session)?;
     if !valid_id(op_key) || !hash(request_digest) {
         return Err(INVALID);
     }
     let row = db
         .query_row(
-            "SELECT a.task_id,a.session_id,a.recipient,a.network_digest,
-        a.request_digest,b.grant_revision FROM history_operations o
+            "SELECT a.task_id,a.session_id,a.recipient,a.request_digest,b.grant_revision
+        FROM history_operations o
         JOIN history_attempts a USING(owner_id,space_id,op_ref)
         JOIN personal_text b USING(owner_id,space_id,session_id,task_id)
         JOIN personal_inference i USING(owner_id,space_id,task_id,request_digest)
@@ -49,21 +50,16 @@ pub fn lookup(
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(4)?,
                 ))
             },
         )
         .optional()
         .map_err(db_error)?;
-    let Some((task, session, recipient, permit, request, valid)) = row else {
+    let Some((task, session, recipient, request, valid)) = row else {
         return Ok(None);
     };
-    if session != t.session
-        || recipient != t.recipient()
-        || valid != 1
-        || !cloud::allowed(db, t.owner, t.space, t.session, &permit)?
-    {
+    if session != t.session || recipient != t.recipient() || valid != 1 {
         return Err(ABSENT);
     }
     if request != request_digest {

@@ -485,3 +485,8 @@ fn legacy_and_upgrade() {
     a.policy(db, "disable_project", "none");
     assert_eq!(find(db, &a.target(), "").unwrap(), json!({"items":[]}));
 }
+
+#[path = "permissions_tests.rs"]
+mod permissions_tests;
+#[path = "revoke_tests.rs"]
+mod revoke_tests;

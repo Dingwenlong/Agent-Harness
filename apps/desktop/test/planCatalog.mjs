@@ -64,6 +64,10 @@ function mockLease(app,receive,daemon){
         case "find":return reply({items:[row]})
         case "preview":{
           const {id,text,options}=params
+          if(text==="synthetic context stop"&&!state.staleOnce){
+            state.staleOnce=true
+            return send({request_id,error:{code:"ERR_APPROVAL_STALE"}})
+          }
           const manual=options.manual.includes(row.id)
           const items=options.excluded.includes(row.id)||!manual&&options.mode==="none"?[]:[{...row,selection:manual?"manual":"project"}]
           const request_digest="2".repeat(64)
@@ -84,6 +88,25 @@ function mockLease(app,receive,daemon){
         const target={space:scope.space,id:scope.session}
         const old=await daemon.tasks({op:"session.open",...target,before:null})
         if(old.draft.goal!==params.text)throw Error("preview was not bound to persisted text")
+        if(params.text==="synthetic context stale"){
+          return reply({rejected:true,op_digest:params.op_digest,code:"ERR_APPROVAL_STALE"})
+        }
+        const stop=params.text==="synthetic context stop"
+        const error=new Map([
+          ["synthetic context quota","ERR_PLAN_LIMIT"],
+          ["synthetic context offline","ERR_PLAN_TEMPORARY"],
+          ["synthetic context expired","ERR_PLAN_REAUTH_REQUIRED"],
+          ["synthetic context revoked","ERR_POLICY_CHANGED"]
+        ]).get(params.text)
+        if(stop||error||params.text==="synthetic context unbound"){
+          const status=stop?"running":error?"failed":"completed"
+          // Even a completed answer from the text surface cannot create a
+          // conversation turn if the binding receipt reports interruption.
+          state.lastTurn={status:status==="completed"?"interrupted":status}
+          items.unshift({...params,...review,status,error,outcome:"pending",answer:status==="completed"?"unattached reply":null})
+          if(stop)state.worker={id:params.id,stopping:false}
+          return reply({run:{id:params.id}})
+        }
         const answer="synthetic context reply"
         await daemon.tasks({op:"session.save",input:{...target,generation:old.generation,goal:"",model:"chatgpt",kind:"",
           sources:[],bindings:[],message:{goal:params.text,response:answer,edit:false}}})
@@ -95,7 +118,9 @@ function mockLease(app,receive,daemon){
     }
     if(method==="text.stop"){
       if(state.worker?.id!==params.id)throw Error("wrong stop target")
-      items.find(item=>item.id===params.id).status="stopped"
+      const item=items.find(item=>item.id===params.id)
+      item.status="stopped"
+      if(item.preview_ref)state.lastTurn={status:"stopped"}
       state.worker=null
       return reply({run:null})
     }
@@ -512,10 +537,18 @@ try{
       await picker.getByRole("button",{name:"允许联网"}).click()
       await delivery.getByText(/本次参考 1 条/).waitFor()
       assert.equal((await trace()).calls.filter(c=>c.params?.action==="preview").at(-1).params.options.manual.length,1)
+      await delivery.getByRole("button",{name:"核对原文"}).click()
+      await picker.locator(".history-selection").getByText("39 px",{exact:true}).waitFor()
+      assert.equal(await picker.count(),1)
+      await page.keyboard.press("Escape")
       await button("本次不用历史").click()
       await delivery.getByText(/本次参考 0 条/).waitFor()
+      assert.equal(await delivery.getByRole("button",{name:"核对原文"}).count(),0)
       await button("按授权自动参考").click()
       await delivery.getByText(/本次参考 1 条/).waitFor()
+      await delivery.getByRole("button",{name:"核对原文"}).click()
+      await picker.locator(".history-selection").getByText("39 px",{exact:true}).waitFor()
+      await page.keyboard.press("Escape")
       await send()
       await turn.getByText("synthetic context reply",{exact:true}).waitFor()
       const calls=(await trace()).calls
@@ -536,6 +569,34 @@ try{
       await button("核对本次参考").click()
       await sources.getByText("没有可核对的参考消息。").waitFor()
       assert.equal(await sources.getByText("39 px",{exact:true}).count(),0,"no cached original after revocation")
+      await page.keyboard.press("Escape")
+      for(const [message,reason] of [
+        ["stop","已停止生成。"],
+        ["quota","ChatGPT 返回用量限制"],
+        ["offline","ChatGPT 暂时无法响应"],
+        ["expired","ChatGPT 授权已过期"],
+        ["revoked","项目、会话或模型已变化"],
+        ["stale","项目、会话或模型已变化"],
+        ["unbound","未绑定到当前会话"]
+      ]){
+        const draft="synthetic context "+message
+        await ask.fill(draft)
+        await delivery.getByText(/本次参考 1 条/).waitFor()
+        await send()
+        if(message==="stop")await button("停止生成").click()
+        await page.locator(".project-error").filter({hasText:reason}).waitFor()
+        assert.equal(await ask.inputValue(),draft)
+        await turn.getByText("synthetic context reply",{exact:true}).waitFor()
+        assert.equal(await page.locator(".chat-history-turn").count(),0,"no unbound turn may be appended")
+        const attempts=(await trace()).calls.filter(c=>c.params?.text===draft)
+        assert.equal(attempts.filter(c=>c.method==="text.context_send").length,1,"never retry a send")
+        if(message==="stop")assert(attempts.filter(c=>c.params.action==="preview").length>=2,"retry only stale preview")
+      }
+      await button("新对话").click()
+      await history.getByRole("button",{name:/打开会话 · 沿用顶栏决定/}).first().click()
+      await turn.getByText("synthetic context reply",{exact:true}).waitFor()
+      assert.equal(await ask.inputValue(),"synthetic context unbound")
+      assert.equal(await page.locator(".chat-history-turn").count(),0)
     }
   }
   assert.deepEqual(errors,[])

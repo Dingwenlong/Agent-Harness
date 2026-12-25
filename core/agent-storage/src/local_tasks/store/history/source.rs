@@ -442,7 +442,7 @@ fn disclosed(db: &Connection, t: &Target, position: i64) -> Result<Vec<Value>> {
     let permit: String = row.get(5).map_err(db_error)?;
     if rows.next().map_err(db_error)?.is_some()
         || policy::narrow(grants.read()?, &read)? != read
-        || grants.future()? != future
+        || policy::narrow(grants.future()?, &future)? != future
         || !cloud::allowed(db, t.owner, t.space, t.session, &permit)?
     {
         return Err(ABSENT);

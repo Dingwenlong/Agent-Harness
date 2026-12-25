@@ -587,7 +587,10 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
         const bound=await connected(doc,scope)
         const state=await bound.rpc("text.status")
         if(state.model!==input.model||state.config!==input.config)throw "ERR_POLICY_CHANGED"
-        const delivery=await bound.rpc("text.delivery")
+        const delivery=await bound.rpc("text.delivery").catch(async(error:unknown)=>{
+          if(error==="ERR_PROJECT_RULE")await history.reconcileBlocked(bound,scope,()=>current(bound))
+          throw error
+        })
         const offer=homeOffer(delivery,state)
         const context=await history.prepare(bound,delivery,input)
         if(!await current(bound)||offer.preview.session!==scope.session.slice(0,8))throw "ERR_POLICY_CHANGED"

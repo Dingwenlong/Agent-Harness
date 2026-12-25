@@ -27,14 +27,15 @@ CREATE TABLE history_operations(
         DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 
--- The first candidate invalidates conservatively on every policy revision.
+-- Every edit advances CAS. Only a reduction of the relevant right revokes
+-- previously frozen grants. The project read ceiling is tracked separately.
 CREATE TABLE history_policy(
     owner_id TEXT NOT NULL, space_id TEXT NOT NULL, op_ref TEXT NOT NULL,
     recipient TEXT NOT NULL CHECK(length(recipient)=64 AND recipient NOT GLOB '*[^0-9a-f]*'),
     subject_kind TEXT NOT NULL CHECK(subject_kind IN ('project','source','target')),
     subject_id TEXT NOT NULL,
     revision INTEGER NOT NULL CHECK(revision>0),
-    epoch INTEGER NOT NULL CHECK(epoch=revision),
+    epoch INTEGER NOT NULL CHECK(epoch BETWEEN 1 AND revision),
     read_scope TEXT NOT NULL CHECK(read_scope IN ('none','session','project')),
     future_scope TEXT NOT NULL CHECK(future_scope IN ('none','session','project')),
     cross_session INTEGER NOT NULL CHECK(cross_session IN (0,1)),
@@ -56,6 +57,12 @@ WHEN NOT EXISTS (
       AND o.expected_revision=coalesce((SELECT max(revision) FROM history_policy p
         WHERE p.owner_id=o.owner_id AND p.space_id=o.space_id AND p.recipient=NEW.recipient
           AND p.subject_kind=NEW.subject_kind AND p.subject_id=NEW.subject_id),0))
+OR NEW.epoch<>coalesce((SELECT p.epoch + CASE WHEN NEW.subject_kind='target'
+        THEN instr('none session project',NEW.read_scope)<instr('none session project',p.read_scope)
+        ELSE instr('none session project',NEW.future_scope)<instr('none session project',p.future_scope) END
+    FROM history_policy p WHERE p.owner_id=NEW.owner_id AND p.space_id=NEW.space_id
+      AND p.recipient=NEW.recipient AND p.subject_kind=NEW.subject_kind
+      AND p.subject_id=NEW.subject_id AND p.revision=NEW.revision-1),1)
 BEGIN SELECT RAISE(ABORT,'stale history policy'); END;
 
 CREATE VIEW history_current AS SELECT p.* FROM history_policy p
@@ -95,12 +102,23 @@ CREATE TABLE history_attempts(
         DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 
+-- Count just project read reductions in the immutable chain. Adding this
+-- monotone count to the target epoch preserves the three frozen counters.
+CREATE VIEW history_project AS
+SELECT p.*,(SELECT count(*) FROM history_policy n
+    JOIN history_policy b USING(owner_id,space_id,recipient,subject_kind,subject_id)
+    WHERE n.owner_id=p.owner_id AND n.space_id=p.space_id AND n.recipient=p.recipient
+      AND n.subject_kind='project' AND n.subject_id=p.space_id AND n.revision=b.revision+1
+      AND instr('none session project',n.read_scope)<instr('none session project',b.read_scope)
+    ) AS read_revocations
+FROM history_current p WHERE p.subject_kind='project';
+
 CREATE VIEW history_permissions AS
 SELECT p.owner_id,p.space_id,p.recipient,s.subject_id AS session_id,
-       p.epoch AS project_epoch,t.epoch AS target_epoch,s.epoch AS source_epoch,
+       p.epoch AS project_epoch,t.epoch+p.read_revocations AS target_epoch,s.epoch AS source_epoch,
        p.read_scope AS project_read,p.future_scope AS project_future,
        t.read_scope AS target_read,s.future_scope AS source_future
-FROM history_current p JOIN history_current t USING(owner_id,space_id,recipient)
+FROM history_project p JOIN history_current t USING(owner_id,space_id,recipient)
 JOIN history_current s USING(owner_id,space_id,recipient)
 WHERE p.subject_kind='project' AND s.subject_kind='source' AND t.subject_kind='target'
   AND s.subject_id=t.subject_id;
@@ -173,9 +191,11 @@ CREATE INDEX history_dependents ON history_sources(owner_id,space_id,source_task
 -- A project policy or dispatch revision invalidates the previous permit even
 -- while model_access still stores it. Mirror cloud::permit's digest of the
 -- current tuple; the caller also checks the typed profile with cloud::allowed.
-CREATE VIEW history_live AS
-SELECT a.* FROM history_attempts a
-JOIN history_permissions p USING(owner_id,space_id,session_id,recipient,project_epoch,source_epoch,target_epoch)
+CREATE VIEW history_origin AS
+SELECT a.*, (a.target_epoch=p.target_epoch AND (a.read_scope='none' OR
+    (p.project_read IN (a.read_scope,'project') AND p.target_read IN (a.read_scope,'project')))) AS read_live
+FROM history_attempts a
+JOIN history_permissions p USING(owner_id,space_id,session_id,recipient,project_epoch,source_epoch)
 JOIN visible_sessions h USING(owner_id,space_id,session_id)
 JOIN sessions x USING(owner_id,space_id,session_id)
 JOIN model_access m USING(owner_id,space_id,session_id)
@@ -187,12 +207,18 @@ LEFT JOIN task_profiles r ON r.owner_id=a.owner_id AND r.space_id=a.space_id
   AND r.revision=(SELECT max(n.revision) FROM task_profiles n
                   WHERE n.owner_id=a.owner_id AND n.space_id=a.space_id)
 WHERE h.archived=0 AND m.permit=a.network_digest AND b.grant_revision=1
+  AND (a.future_scope='none' OR (p.project_future IN (a.future_scope,'project')
+       AND p.source_future IN (a.future_scope,'project')))
   AND x.privacy_mode='sync_to_platform' AND g.enabled=1
   AND (r.revision IS NULL OR (json_type(r.policy,'$.no_model')='false'
        AND json_extract(r.policy,'$.required')=''))
   AND m.permit=ctsk9_sha256(json_array(a.owner_id,a.space_id,a.session_id,coalesce(r.revision,1),g.generation))
   AND u.revision=1 AND u.deleted_at_ms IS NULL AND json_extract(u.body_json,'$.text')=t.goal
   AND u.privacy_mode='sync_to_platform' AND t.privacy_mode=u.privacy_mode;
+
+-- A consumer still needs its frozen read grant. Its own read settings do
+-- not revoke the independent permission to use this turn as a source.
+CREATE VIEW history_live AS SELECT * FROM history_origin WHERE read_live;
 
 CREATE VIEW history_ready AS
 SELECT a.* FROM history_live a JOIN session_heads h USING(owner_id,space_id,session_id)
@@ -204,7 +230,7 @@ WHERE a.draft_revision=h.generation
       FROM session_turns t WHERE t.owner_id=a.owner_id AND t.space_id=a.space_id AND t.session_id=a.session_id);
 
 CREATE VIEW history_eligible AS
-SELECT a.*,v.goal,v.response FROM history_live a
+SELECT a.*,v.goal,v.response FROM history_origin a
 JOIN history_turns b USING(owner_id,space_id,session_id,task_id)
 JOIN session_turns v USING(owner_id,space_id,session_id,position,version)
 JOIN personal_inference i ON i.owner_id=a.owner_id AND i.space_id=a.space_id AND i.task_id=a.task_id
@@ -351,6 +377,7 @@ WHEN OLD.privacy_mode='sync_to_platform' AND NEW.privacy_mode<>'sync_to_platform
 BEGIN SELECT RAISE(ABORT,'revoke history before session privacy change'); END;
 CREATE TRIGGER history_space_privacy BEFORE UPDATE OF privacy_mode ON spaces
 WHEN OLD.privacy_mode='sync_to_platform' AND NEW.privacy_mode<>'sync_to_platform'
-  AND EXISTS (SELECT 1 FROM history_enabled e
-    WHERE e.owner_id=OLD.owner_id AND e.space_id=OLD.space_id)
+  AND EXISTS (SELECT 1 FROM history_current e
+    WHERE e.owner_id=OLD.owner_id AND e.space_id=OLD.space_id
+      AND (e.read_scope<>'none' OR e.future_scope<>'none'))
 BEGIN SELECT RAISE(ABORT,'revoke history before space privacy change'); END;
