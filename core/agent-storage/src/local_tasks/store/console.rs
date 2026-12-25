@@ -117,7 +117,7 @@ fn title_separator(prefix: &str, rest: &str) -> bool {
 
 // The goal and attachments are separate fields. Never search the unredacted
 // tail, including paths with spaces, quoted material or a pasted second line.
-fn short_title(goal: &str) -> String {
+pub(super) fn short_title(goal: &str) -> String {
     let line = goal
         .split(['\r', '\n', '\u{2028}', '\u{2029}'])
         .next()
@@ -335,7 +335,7 @@ pub(super) fn label(row: &Value, id: &str, owner: &str, space: &str) -> Result<S
     Ok(label)
 }
 
-fn dispatch_phase(r: &rusqlite::Row<'_>, row: &mut Value) -> Result<()> {
+pub(super) fn dispatch_phase(r: &rusqlite::Row<'_>, row: &mut Value) -> Result<()> {
     if matches!(row["state"].as_str(), Some("running" | "queued"))
         && r.get::<_, Option<bool>>("dispatch_held")
             .map_err(db_error)?

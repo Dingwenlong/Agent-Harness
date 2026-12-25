@@ -13,6 +13,7 @@ use std::{
     sync::OnceLock,
 };
 
+pub mod center;
 #[cfg(test)]
 mod tests;
 
@@ -118,6 +119,14 @@ fn checked_file(path: &Path) -> Result<Option<String>> {
 }
 
 fn connect(path: &Path, write: bool) -> Result<(Connection, String)> {
+    connect_with_budget(path, write, None)
+}
+
+fn connect_with_budget(
+    path: &Path,
+    write: bool,
+    timeout: Option<std::time::Duration>,
+) -> Result<(Connection, String)> {
     let file = physical(path)?;
     for suffix in SIDES {
         let mut name = path.as_os_str().to_owned();
@@ -134,6 +143,9 @@ fn connect(path: &Path, write: bool) -> Result<(Connection, String)> {
         access | OpenFlags::SQLITE_OPEN_NOFOLLOW | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(db)?;
+    if let Some(timeout) = timeout {
+        c.busy_timeout(timeout).map_err(db)?;
+    }
     c.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;").map_err(db)?;
     if !write {
         c.execute_batch("PRAGMA query_only=ON;").map_err(db)?;
@@ -347,8 +359,15 @@ pub(crate) fn read(profile: &Path) -> Result<(Connection, String)> {
         return Err(Error::Denied);
     }
     let (c, file) = connect(&profile.join(LEGACY), false)?;
+    check_legacy(&schema(&c)?)?;
+    if directory(&active)? || directory(&profile.join(RECEIPT))? {
+        return Err(Error::Stale);
+    }
+    Ok((c, digest(&("studio", file))))
+}
+
+fn check_legacy(actual: &Schema) -> Result<()> {
     // A historical catalog can predate optional document and library tables.
-    let actual = schema(&c)?;
     for entry in expected()? {
         if matches!(
             entry.0.as_str(),
@@ -368,10 +387,7 @@ pub(crate) fn read(profile: &Path) -> Result<(Connection, String)> {
             return Err(Error::Denied);
         }
     }
-    if directory(&active)? || directory(&profile.join(RECEIPT))? {
-        return Err(Error::Stale);
-    }
-    Ok((c, digest(&("studio", file))))
+    Ok(())
 }
 
 // An interrupted unpublished copy is not an authority. Remove only files

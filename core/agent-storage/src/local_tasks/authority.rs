@@ -65,6 +65,7 @@ struct Connection {
     expires: u64,
     closed: std::sync::atomic::AtomicBool,
 }
+#[derive(Clone)]
 struct Control {
     key: RunKey,
     epoch: u64,
@@ -128,7 +129,50 @@ pub struct ExecutionAuthority {
     connection: Arc<Connection>,
     document: Option<Arc<AtomicBool>>,
 }
+
+// One read-only observation for all local roots. Never hand an authority,
+// renewal proof, or mutable control to a page reader.
+#[derive(PartialEq, Eq)]
+pub(super) struct RunPresence {
+    workspace: String,
+    instance: String,
+    live: HashSet<String>,
+}
+impl RunPresence {
+    pub(super) fn owns(&self, owner: &str, space: &str, id: &str, run: &str) -> bool {
+        self.live.contains(&digest(&(
+            "r1-run-v1",
+            &self.workspace,
+            owner,
+            space,
+            id,
+            id,
+            run,
+        )))
+    }
+}
 impl ExecutionAuthority {
+    pub(super) fn presence(&self) -> Result<RunPresence> {
+        let state = self.lock()?;
+        self.current(&state)?;
+        let now = self.now();
+        let utc = wall();
+        let mut live = HashSet::new();
+        for (id, control) in state.runs.iter().filter(|(_, c)| c.active()) {
+            // Apply the ordinary expiry rules to a copy only. Merely viewing
+            // the center must not release, acquire or renew any lease.
+            let mut current = control.clone();
+            current.expire(now, utc);
+            if current.active() {
+                live.insert(id.clone());
+            }
+        }
+        Ok(RunPresence {
+            workspace: self.workspace().to_owned(),
+            instance: self.instance_epoch().to_owned(),
+            live,
+        })
+    }
     pub fn document(&self, live: Arc<AtomicBool>) -> Self {
         Self {
             document: Some(live),

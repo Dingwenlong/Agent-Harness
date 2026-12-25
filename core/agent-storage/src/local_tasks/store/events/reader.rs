@@ -70,6 +70,7 @@ pub struct Watch {
     issued: i64,
     expires: Instant,
     live: Vec<Arc<AtomicBool>>,
+    center: Option<Arc<AtomicBool>>,
 }
 
 pub struct Change {
@@ -99,21 +100,33 @@ impl Watch {
         live: Vec<Arc<AtomicBool>>,
         task: Option<&str>,
     ) -> Result<Self> {
-        let boundary: i64 = store
-            .db
+        Self::from_snapshot(&store.db, &store.owner, space, mark, at, ids, live, task)
+    }
+
+    pub(in crate::local_tasks::store) fn from_snapshot(
+        db: &Connection,
+        owner: &str,
+        space: &str,
+        mark: Head,
+        at: i64,
+        ids: Vec<String>,
+        live: Vec<Arc<AtomicBool>>,
+        task: Option<&str>,
+    ) -> Result<Self> {
+        let boundary: i64 = db
             .query_row(
                 "SELECT coalesce(min(a.expires_at_ms),9223372036854775807)
             FROM tasks t JOIN task_runs r USING(owner_id,space_id,task_id)
             JOIN approvals a USING(execution_id) WHERE t.owner_id=?1 AND t.space_id=?2
             AND t.state='queued' AND t.acceptance_revision=r.attempt AND a.expires_at_ms>?3
             AND (?4 IS NULL OR t.task_id=?4)",
-                params![store.owner, space, at, task],
+                params![owner, space, at, task],
                 |r| r.get(0),
             )
             .map_err(db_error)?;
         let deadline = boundary.min(at + 120000);
         Ok(Self {
-            owner: store.owner.clone(),
+            owner: owner.to_owned(),
             space: space.into(),
             mark,
             deadline,
@@ -121,8 +134,14 @@ impl Watch {
             issued: at,
             ids,
             live,
+            center: None,
             expires: Instant::now() + Duration::from_secs(120),
         })
+    }
+
+    // A failed first-open also retires the original Studio absence proof.
+    pub fn guard_center(&mut self, absence: Arc<AtomicBool>) {
+        self.center = Some(absence);
     }
 
     // Exits invalidate the flags already held by this watch. A worker or
@@ -168,6 +187,13 @@ impl Watch {
             return Err(STALE);
         }
         let next = Head::read(db, &self.owner, &self.space)?.ok_or(STALE)?;
+        if let Some(absence) = &self.center {
+            if !absence.load(Ordering::Acquire)
+                || !center::observable(db, &self.owner, &self.space)?
+            {
+                return Err(STALE);
+            }
+        }
         if self.mark.stream != next.stream
             || self.mark.epoch != next.epoch
             || self.mark.head > next.head

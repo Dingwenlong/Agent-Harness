@@ -17,6 +17,8 @@ const OPEN: &str = "task_space_v1";
 
 #[path = "desktop/console_load.rs"]
 mod console_load;
+#[path = "desktop/task_center_tests.rs"]
+mod task_center_tests;
 
 struct Profile(PathBuf);
 
@@ -171,6 +173,7 @@ impl Desktop {
             "agent_console_read_v1",
             "conversation_read_v1",
             "agent_console_events_v1",
+            "task_center_read_v1",
             "agent_dispatch_gate_v1",
             "execution_authority_v1",
         ];

@@ -449,7 +449,6 @@ fn connection(
     let (studio_tx, studio_rx) = mpsc::sync_channel::<Frame>(32);
     let studio_sink = output.clone();
     let ready = bound.clone();
-    #[cfg(windows)]
     let catalog = tasks.clone();
     #[cfg(windows)]
     let profile = root.to_owned();
@@ -486,10 +485,14 @@ fn connection(
                 if studio.is_none() {
                     // The first Studio open can create the library. Serialize
                     // that transition with proof of an absent library.
-                    #[cfg(windows)]
-                    let Ok(_writer) = catalog.inner.lock() else {
+                    let Ok(mut writer) = catalog.inner.lock() else {
                         break;
                     };
+                    writer
+                        .studio_epoch
+                        .store(false, std::sync::atomic::Ordering::Release);
+                    agent_storage::local_tasks::store::events::notify();
+                    writer.studio_epoch = Arc::new(std::sync::atomic::AtomicBool::new(true));
                     studio = workspace::Service::open(&content).ok();
                 }
                 match studio.as_mut() {
@@ -507,6 +510,7 @@ fn connection(
         #[derive(Deserialize)]
         struct Head<'a> {
             op: &'a str,
+            view: Option<&'a str>,
         }
         for f in rx {
             if let Some(caller) = f.caller {
@@ -520,9 +524,11 @@ fn connection(
                         bound.store(true, std::sync::atomic::Ordering::Release);
                     }
                 })
-            } else if serde_json::from_str::<Head>(body)
-                .is_ok_and(|head| head.op.starts_with("console.") || head.op == "session.execution")
-            {
+            } else if serde_json::from_str::<Head>(body).is_ok_and(|head| {
+                head.op.starts_with("console.")
+                    || head.op == "session.execution"
+                    || (head.op == "space.page" && head.view.is_some())
+            }) {
                 bridge.request(&core, body, &sink)
             } else {
                 core.handle(body, paired)
@@ -531,6 +537,7 @@ fn connection(
                 if v["capability"] == "task_space_v1" {
                     if let Some(caps) = v["capabilities"].as_array_mut() {
                         caps.push(json!("agent_console_events_v1"));
+                        caps.push(json!("task_center_read_v1"));
                         caps.push(json!("agent_dispatch_gate_v1"));
                         caps.push(json!("execution_authority_v1"));
                         if paired {

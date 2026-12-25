@@ -231,6 +231,38 @@ pub(super) fn verify_legacy(db: &Connection, owner: &str, space: &str, id: &str)
     read_entry(db, owner, space, id, false).map(|_| ())
 }
 
+pub(super) fn verify_entry(
+    owner: &str,
+    space: &str,
+    id: &str,
+    row: &rusqlite::Row<'_>,
+) -> Result<(Value, Draft, Value, String, Option<String>)> {
+    let field = |n: usize| row.get::<_, String>(n).map_err(db_error);
+    let result = parse(&field(0)?)?;
+    let d: Draft = serde_json::from_str(&field(1)?).map_err(|_| DENIED)?;
+    let candidate = parse(&field(2)?)?;
+    let prompt = field(3)?;
+    let hash = sha256(candidate["output"].as_str().ok_or(DENIED)?.as_bytes());
+    let report = candidate["evidence"].as_str().ok_or(DENIED)?;
+    let reference = digest(&(owner, space, id, "output"));
+    let plan_ref = row.get::<_, Option<String>>(8).map_err(db_error)?;
+    let plan = plan_ref.as_deref();
+    if d.id != id
+        || d.space != space
+        || result["goal"] != d.goal
+        || result["mode"] != d.mode
+        || result["action"] != d.action
+        || result["hash"] != hash
+        || field(4)? != preview_digest(owner, &d, &prompt, plan)
+        || field(5)? != source(owner, &d, plan).1.to_string()
+        || parse(&field(6)?)?[0] != evidence(id, space, &reference, &hash, report)
+        || field(7)? != digest(&candidate)
+    {
+        return Err(DENIED);
+    }
+    Ok((result, d, candidate, prompt, plan_ref))
+}
+
 fn read_entry(
     db: &Connection,
     owner: &str,
@@ -253,29 +285,11 @@ fn read_entry(
     .map_err(db_error)?;
     let mut rows = q.query(params![owner, space, id]).map_err(db_error)?;
     let row = rows.next().map_err(db_error)?.ok_or(DENIED)?;
+    let (mut result, d, candidate, prompt, plan_ref) = verify_entry(owner, space, id, row)?;
     let field = |n: usize| row.get::<_, String>(n).map_err(db_error);
-    let mut result = parse(&field(0)?)?;
-    let d: Draft = serde_json::from_str(&field(1)?).map_err(|_| DENIED)?;
-    let candidate = parse(&field(2)?)?;
-    let prompt = field(3)?;
-    let hash = sha256(candidate["output"].as_str().ok_or(DENIED)?.as_bytes());
-    let report = candidate["evidence"].as_str().ok_or(DENIED)?;
     let reference = digest(&(owner, space, id, "output"));
-    let plan_ref = row.get::<_, Option<String>>(8).map_err(db_error)?;
+    let hash = result["hash"].clone();
     let plan = plan_ref.as_deref();
-    if d.id != id
-        || d.space != space
-        || result["goal"] != d.goal
-        || result["mode"] != d.mode
-        || result["action"] != d.action
-        || result["hash"] != hash
-        || field(4)? != preview_digest(owner, &d, &prompt, plan)
-        || field(5)? != source(owner, &d, plan).1.to_string()
-        || parse(&field(6)?)?[0] != evidence(id, space, &reference, &hash, report)
-        || field(7)? != digest(&candidate)
-    {
-        return Err(DENIED);
-    }
     authorize(db, owner, &d, plan)?;
     if let Some(key) = plan {
         result["plan"] = plans::for_detail(db, owner, &d, key)?;

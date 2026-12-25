@@ -7,7 +7,11 @@ use std::time::Instant;
 #[path = "console_seed.rs"]
 mod console_seed;
 
-fn seed(profile: &Profile) -> (Store, String, Vec<(String, i64, String)>) {
+pub(super) fn seed(
+    profile: &Profile,
+    history: usize,
+    other: Option<&str>,
+) -> (Store, String, Vec<(String, i64, String)>) {
     let mut db = Store::open_with(
         &profile.0.join("project-tasks/tasks.sqlite3"),
         OWNER,
@@ -15,11 +19,17 @@ fn seed(profile: &Profile) -> (Store, String, Vec<(String, i64, String)>) {
         agent_kernel::local_tasks::executors(|_, _, _, _, _| Err(agent_proto::Error::Denied)),
     )
     .unwrap();
-    let (space, ready) = console_seed::populate(&mut db, 1000);
+    let (space, ready) = match other {
+        Some(other) => {
+            db.create_space(other, "第二项目").unwrap();
+            console_seed::populate_across(&mut db, history, Some(other))
+        }
+        None => console_seed::populate(&mut db, history),
+    };
     (db, space, ready)
 }
 
-fn sample(app: &mut Desktop, request: &Value, studio: usize) -> (u128, Value) {
+pub(super) fn sample(app: &mut Desktop, request: &Value, studio: usize) -> (u128, Value) {
     let queued: Vec<_> = (0..studio)
         .map(|_| app.send("studio", json!({"op":"state"})))
         .collect();
@@ -45,22 +55,24 @@ fn sample(app: &mut Desktop, request: &Value, studio: usize) -> (u128, Value) {
     (elapsed, page.clone())
 }
 
-fn report(name: &str, mut values: Vec<u128>) {
+pub(super) fn report(name: &str, mut values: Vec<u128>) -> u128 {
     println!("{name} microseconds {values:?}");
     values.sort_unstable();
+    let p95 = values[(values.len() * 95).div_ceil(100) - 1];
     println!(
         "{name} p50={} us p95={} us max={} us",
         values[values.len() / 2 - 1],
-        values[(values.len() * 95).div_ceil(100) - 1],
+        p95,
         values.last().unwrap()
     );
+    p95
 }
 
 #[test]
 #[ignore = "release-only 1000-task performance fixture"]
 fn console_latency() {
     let profile = Profile::new();
-    let (mut writer, space, tasks) = seed(&profile);
+    let (mut writer, space, tasks) = seed(&profile, 1000, None);
     let mut app = Desktop::start(&profile);
     assert_eq!(
         app.task(json!({"op":OPEN,"owner":OWNER,"create":false}))["ok"]["capability"],

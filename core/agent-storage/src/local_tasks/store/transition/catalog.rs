@@ -61,7 +61,23 @@ pub(super) fn receipt(
     } else {
         None
     };
-    Ok(digest(&(
+    Ok(receipt_key(
+        owner, space, source, library, kind, id, version, hash, identity,
+    ))
+}
+
+pub(in crate::local_tasks::store) fn receipt_key(
+    owner: &str,
+    space: &str,
+    source: &str,
+    library: &str,
+    kind: &str,
+    id: &str,
+    version: i64,
+    hash: &str,
+    identity: Option<String>,
+) -> String {
+    digest(&(
         "explicit-reference-v1",
         owner,
         space,
@@ -73,7 +89,7 @@ pub(super) fn receipt(
         hash,
         identity,
         "local_only",
-    )))
+    ))
 }
 
 // The query text and page size are fixed here. Neither the caller nor a

@@ -8,10 +8,23 @@ use std::{
 };
 
 pub fn populate(db: &mut Store, history: usize) -> (String, Vec<(String, i64, String)>) {
+    populate_across(db, history, None)
+}
+
+pub fn populate_across(
+    db: &mut Store,
+    history: usize,
+    other: Option<&str>,
+) -> (String, Vec<(String, i64, String)>) {
     let initial = db.list().unwrap();
     let space = initial["home"].as_str().unwrap().to_owned();
     let mut ready = Vec::new();
     for n in 0..history {
+        let space = if n % 2 == 0 {
+            space.as_str()
+        } else {
+            other.unwrap_or(&space)
+        };
         let session = format!("{:032x}", n + 10000);
         let id = format!("{:032x}", n + 1);
         let goal = format!("核对项目清单第 {n} 组；确认库存");
@@ -39,7 +52,7 @@ pub fn populate(db: &mut Store, history: usize) -> (String, Vec<(String, i64, St
         .unwrap();
         let start = Instant::now();
         loop {
-            let result = db.detail(&space, &id).unwrap();
+            let result = db.detail(space, &id).unwrap();
             if result["state"] == "completed" {
                 ready.push((
                     id,

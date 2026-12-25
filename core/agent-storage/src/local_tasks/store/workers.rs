@@ -235,6 +235,14 @@ impl Pool {
             .map(|j| j.live.clone())
             .collect()
     }
+    pub(super) fn observations(&self) -> Vec<(String, String, Arc<AtomicBool>)> {
+        self.jobs
+            .iter()
+            .filter(|job| job.live.load(Ordering::Acquire))
+            .map(|job| (job.space.clone(), job.execution.clone(), job.live.clone()))
+            .collect()
+    }
+
     pub(super) fn live_keys(&self) -> Vec<String> {
         self.jobs
             .iter()

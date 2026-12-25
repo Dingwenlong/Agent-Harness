@@ -1081,3 +1081,54 @@ fn scoped_project_boards_isolated_from_home_and_each_other() {
     assert_eq!(synced["space"], other);
     assert_eq!(synced["board"], board_id);
 }
+
+#[test]
+fn task_center_tests_merged_boards_and_consumed_sources_revalidate() {
+    let profile = Profile::new();
+    let mut db = profile.open();
+    let studio = profile.studio();
+    sync(&mut db, 1, 1);
+    import(&mut db, 1);
+    let selected = pick(&mut db, json!([1])).unwrap();
+    let d = with_sources(&mut db, 41, selected["sources"].clone(), "report", 1);
+    select(&mut db, &d, selected["items"].clone(), false).unwrap();
+    let (_, task) = run(&mut db, &d);
+    let artifact = task["artifacts"][0].clone();
+    studio
+        .execute(
+            "INSERT INTO boards(id,name,scene) VALUES(2,'Board 2',?)",
+            [json!(Scene::default()).to_string()],
+        )
+        .unwrap();
+    sync(&mut db, 2, 1);
+    view(
+        &mut db,
+        2,
+        1,
+        attach(
+            1,
+            1,
+            &json!({"kind":"artifact","id":artifact["artifact"],"version":artifact["version"]}),
+        ),
+    )
+    .unwrap();
+    let center = |source: &str, board: Option<i64>| {
+        let reader = db.center_reader().unwrap();
+        let (p,w)=reader.page(serde_json::from_value(json!({"space":space(),"mode":"all","source":source,"board":board,"group":"all","query":""})).unwrap()).unwrap();
+        assert!(w.is_none());
+        p
+    };
+    let first = center("all", None);
+    assert_eq!(first["coverage"], "full", "{first}");
+    assert_eq!(first["counts"]["all"], 1);
+    assert_eq!(first["rows"][0]["boards"], json!([1, 2]));
+    assert_eq!(center("board", Some(2))["counts"]["acceptance"], 1);
+    assert_eq!(center("conversation", None)["counts"]["all"], 0);
+    studio.execute("DELETE FROM boards WHERE id=1", []).unwrap();
+    let removed = center("removed", None);
+    assert_eq!(removed["rows"][0]["id"], d.id);
+    assert_eq!(removed["rows"][0]["boards"], json!([2]));
+    studio.execute("DELETE FROM assets WHERE id=1", []).unwrap();
+    assert_eq!(center("all", None)["rows"], json!([]));
+    assert_eq!(db.list().unwrap()["tasks"], json!([]));
+}

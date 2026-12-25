@@ -4,7 +4,7 @@
 use super::*;
 use crate::local_tasks::{planned_criterion, PlanCopy, Source, ToolPlan};
 mod steps;
-pub(super) use steps::Run;
+pub(super) use steps::{PlanRun, Run};
 
 const BLOCKED: &str = "ERR_PLAN_BLOCKED";
 
@@ -20,7 +20,7 @@ fn authorized(db: &Connection, owner: &str, d: &Draft) -> Result<()> {
 
 // One-shot personal channels cannot be resumed by the ordinary local scheduler.
 // Bind their original authorization event to a single identifiable production run.
-fn run_id(owner: &str, d: &Draft, binding: &str, kind: &str) -> String {
+pub(super) fn run_id(owner: &str, d: &Draft, binding: &str, kind: &str) -> String {
     digest(&(
         "plan_run_v1",
         owner,
@@ -72,6 +72,7 @@ struct Plan {
     state: Option<String>,
     submitted: Option<String>,
     last_tool: Option<String>,
+    created: i64,
 }
 
 impl Plan {
@@ -96,6 +97,7 @@ impl Plan {
             state: None,
             submitted: None,
             last_tool: None,
+            created: 0,
         })
     }
 
@@ -150,6 +152,15 @@ impl Plan {
 }
 
 fn load(db: &Connection, owner: &str, space: &str, id: Option<&str>) -> Result<Vec<Plan>> {
+    load_batch(db, owner, Some(space), id)
+}
+
+fn load_batch(
+    db: &Connection,
+    owner: &str,
+    selected: Option<&str>,
+    id: Option<&str>,
+) -> Result<Vec<Plan>> {
     // A pending intent is deliberately distinct from a newly saved answer.
     // Missing or invalid grants never turn an existing task into a fresh intent.
     let mut stmt = db
@@ -163,35 +174,33 @@ fn load(db: &Connection, owner: &str, space: &str, id: Option<&str>) -> Result<V
                       AND j.state='completed' AND j.tool_version='project_loop_v1'
                       AND j.tool_name IN ('inspect','measure','dedupe','prepare','verify')
                     ORDER BY j.step DESC LIMIT 1
-                ) END,m.session_id
+                ) END,m.session_id,m.space_id,m.scope_json,m.created_at_ms
          FROM messages m LEFT JOIN tasks t
            ON t.owner_id=m.owner_id AND t.space_id=m.space_id AND t.task_id=m.turn_id
-         WHERE m.owner_id=?1 AND m.space_id=?2 AND m.scope_json=?3
+         WHERE m.owner_id=?1 AND (?2 IS NULL OR m.space_id=?2)
            AND EXISTS (SELECT 1 FROM visible_sessions v WHERE v.owner_id=m.owner_id
               AND v.space_id=m.space_id AND v.session_id=m.session_id)
            AND (t.task_id IS NULL OR t.session_id=m.session_id)
            AND m.privacy_mode='local_only' AND m.role='assistant' AND m.revision=1
            AND m.deleted_at_ms IS NULL AND m.operation_id GLOB 'plan:*'
-           AND (?4 IS NULL OR m.operation_id='plan:'||?4) ORDER BY m.created_at_ms DESC,m.ordinal DESC",
+           AND (?3 IS NULL OR m.operation_id='plan:'||?3) ORDER BY m.created_at_ms DESC,m.ordinal DESC",
         )
         .map_err(db_error)?;
-    let mut rows = stmt
-        .query(params![
-            owner,
-            space,
-            scope(owner, space, json!([])).to_string(),
-            id
-        ])
-        .map_err(db_error)?;
+    let mut rows = stmt.query(params![owner, selected, id]).map_err(db_error)?;
     let mut entries = Vec::new();
     while let Some(row) = rows.next().map_err(db_error)? {
         let field = |i: usize| row.get::<_, String>(i).map_err(|_| DENIED);
+        let space = field(11)?;
+        if field(12)? != scope(owner, &space, json!([])).to_string() {
+            continue;
+        }
         let copy = PlanCopy {
             origin: field(3)?,
             goal: field(4)?,
             answer: field(5)?,
         };
-        let mut plan = Plan::new(owner, space, &field(10)?, copy).map_err(|_| DENIED)?;
+        let mut plan = Plan::new(owner, &space, &field(10)?, copy).map_err(|_| DENIED)?;
+        plan.created = row.get(13).map_err(db_error)?;
         plan.state = row.get(6).map_err(db_error)?;
         plan.submitted = row.get(7).map_err(db_error)?;
         plan.last_tool = row.get(9).map_err(db_error)?;
@@ -205,6 +214,33 @@ fn load(db: &Connection, owner: &str, space: &str, id: Option<&str>) -> Result<V
         entries.push(plan)
     }
     Ok(entries)
+}
+
+pub(super) struct Saved {
+    pub id: String,
+    pub space: String,
+    pub session: String,
+    pub reference: String,
+    pub submitted: Option<String>,
+    pub goal: String,
+    pub action: String,
+    pub created: i64,
+}
+
+pub(super) fn saved(db: &Connection, owner: &str, space: Option<&str>) -> Result<Vec<Saved>> {
+    Ok(load_batch(db, owner, space, None)?
+        .into_iter()
+        .map(|p| Saved {
+            id: p.id,
+            space: p.space,
+            session: p.session,
+            reference: p.reference,
+            submitted: p.submitted,
+            goal: p.copy.goal,
+            action: p.tool.action,
+            created: p.created,
+        })
+        .collect())
 }
 
 pub(super) fn list(db: &Connection, owner: &str, space: &str) -> Result<Vec<Value>> {

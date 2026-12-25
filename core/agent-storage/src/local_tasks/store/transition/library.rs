@@ -34,20 +34,28 @@ pub(in crate::local_tasks::store) fn asset(
     }
     // The source ledger decides whether an output is still reusable. Merely
     // having a matching name, text or receipt does not grant permission.
-    let src=studio.query_row(
-        "SELECT a.name,a.body FROM assets a
-          WHERE a.id=?1 AND a.version=?2 AND a.hash=?3 AND a.series IS NOT NULL
-          AND a.mime IN ('text/plain','text/csv','text/markdown','application/json')
-          AND length(a.bytes) BETWEEN 1 AND ?4 AND a.bytes=CAST(a.body AS BLOB)
-          AND (a.origin IN ('sample','import','note') OR
-            (a.origin='output'
-             AND (SELECT count(*) FROM jobs WHERE output=a.id)+(SELECT count(*) FROM mode_tasks WHERE output=a.id)=1
-             AND (EXISTS(SELECT 1 FROM jobs j LEFT JOIN jobs p ON p.id=j.dependency
-                    WHERE j.output=a.id AND j.state='accepted' AND (j.dependency IS NULL OR (p.state='accepted' AND p.board=j.board)))
-                  OR EXISTS(SELECT 1 FROM current_modes m LEFT JOIN current_modes p ON p.id=m.dependency
-                    WHERE m.output=a.id AND m.outcome='accepted' AND json_extract(m.evidence,'$.hash')=a.hash
-                    AND (m.dependency IS NULL OR (p.board=m.board AND p.outcome='accepted' AND p.revision=m.dependency_revision))))))",
-        params![id,version,hash,PROJECT_BYTES as i64],|r| Ok(Source{name:r.get(0)?,text:r.get(1)?})).optional().map_err(db_error)?.ok_or(DENIED)?;
+    let src = studio
+        .query_row(
+            concat!(
+                "SELECT a.name,a.body FROM assets a
+          WHERE a.id=?1 AND a.version=?2 AND a.hash=?3 AND ",
+                include_str!("asset.sql")
+            ),
+            params![id, version, hash, PROJECT_BYTES as i64],
+            |r| {
+                Ok(Source {
+                    name: r.get(0)?,
+                    text: r.get(1)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(db_error)?
+        .ok_or(DENIED)?;
+    validate_asset(src, hash)
+}
+
+fn validate_asset(src: Source, hash: &str) -> Result<Source> {
     if !valid_target(&src.name)
         || src.text.trim().is_empty()
         || src.text.contains('\0')
@@ -56,4 +64,44 @@ pub(in crate::local_tasks::store) fn asset(
         return Err(DENIED);
     }
     Ok(src)
+}
+
+// Only inspect explicitly needed assets, using exactly the normal eligibility
+// predicate. Bytes are verified and dropped here, never cached on a page.
+pub(in crate::local_tasks::store) fn center_assets(
+    studio: &Connection,
+    ids: &std::collections::BTreeSet<i64>,
+) -> Result<std::collections::HashMap<i64, (i64, String, String, String)>> {
+    let mut result = std::collections::HashMap::new();
+    if ids.is_empty() {
+        return Ok(result);
+    }
+    let mut q=studio.prepare(concat!(
+        "SELECT a.id,a.version,a.hash,a.name,a.body,json_array(a.series,a.origin,a.mime,a.created,a.name)
+            FROM assets a WHERE a.id IN (SELECT value FROM json_each(?1)) AND ",
+        include_str!("asset.sql")
+    )).map_err(db_error)?;
+    let mut rows = q
+        .query(params![
+            json!(ids).to_string(),
+            None::<i64>,
+            None::<i64>,
+            PROJECT_BYTES as i64
+        ])
+        .map_err(db_error)?;
+    while let Some(r) = rows.next().map_err(db_error)? {
+        let id: i64 = r.get(0).map_err(db_error)?;
+        let version: i64 = r.get(1).map_err(db_error)?;
+        let hash: String = r.get(2).map_err(db_error)?;
+        let src = Source {
+            name: r.get(3).map_err(db_error)?,
+            text: r.get(4).map_err(db_error)?,
+        };
+        if id > 0 && version > 0 && hex(&hash, 64) {
+            if let Ok(src) = validate_asset(src, &hash) {
+                result.insert(id, (version, hash, src.name, r.get(5).map_err(db_error)?));
+            }
+        }
+    }
+    Ok(result)
 }

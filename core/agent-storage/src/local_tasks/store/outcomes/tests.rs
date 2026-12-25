@@ -588,3 +588,56 @@ fn t21_supplementary_evidence_must_be_valid_for_acceptance() {
     assert_eq!(count(&db, "feedback_events"), 0);
     assert_eq!(count(&db, "active_artifact_evidence"), 0);
 }
+
+#[test]
+fn task_center_tests_inherited_proofs_follow_withdrawals_and_source_loss() {
+    let dir = super::super::checklist::tests::Managed::new();
+    let mut db = Store::open(&dir.0, OWNER, true).unwrap();
+    let queued = queue(&mut db, patch(1));
+    let pair = advance(&mut db, &queued).unwrap();
+    let accepted = review(&mut db, &pair, true).unwrap();
+    let first = command(&mut db, &accepted["artifacts"][1], "read").unwrap();
+    let queued = queue(&mut db, reuse(2, &first, "input"));
+    let report = advance(&mut db, &queued).unwrap();
+    let accepted = review(&mut db, &report, true).unwrap();
+    let second = command(&mut db, &accepted["artifacts"][0], "read").unwrap();
+    queue(&mut db, reuse(3, &second, "input"));
+    let center = |store: &Store| {
+        let r = store.center_reader().unwrap();
+        r.page(serde_json::from_value(json!({"space":project_id(OWNER),"source":"all","group":"all","mode":"all","query":""})).unwrap()).unwrap().0
+    };
+    let p = center(&db);
+    assert_eq!(p["counts"]["all"], 3, "{p}");
+    assert_eq!(p["counts"]["active"], 1);
+    command(&mut db, &first, "withdraw").unwrap();
+    let p = center(&db);
+    assert_eq!(p["counts"]["ended"], 2);
+    assert_eq!(p["counts"]["attention"], 1);
+    assert_eq!(
+        p["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["invalidated"] == true)
+            .count(),
+        2
+    );
+    assert_eq!(
+        p["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["withdrawn"] == true)
+            .count(),
+        1
+    );
+    db.db
+        .execute(
+            "UPDATE messages SET deleted_at_ms=1 WHERE turn_id=? AND role='assistant'",
+            [pair["id"].as_str().unwrap()],
+        )
+        .unwrap();
+    let p = center(&db);
+    assert_eq!(p["counts"]["all"], 1);
+    assert_eq!(p["rows"][0]["id"], pair["id"]);
+}

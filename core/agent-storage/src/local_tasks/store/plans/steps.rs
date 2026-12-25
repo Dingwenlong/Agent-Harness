@@ -32,6 +32,29 @@ pub(in crate::local_tasks::store) struct Run {
     candidate: Option<(Output, String)>,
 }
 
+pub(in crate::local_tasks::store) struct PlanRun {
+    pub space: String,
+    pub id: String,
+    pub binding: String,
+    pub step: i64,
+    pub flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+impl PlanRun {
+    pub(in crate::local_tasks::store) fn waiting(
+        &self,
+        db: &Connection,
+        owner: &str,
+    ) -> Result<bool> {
+        let key = digest(&("model_call", owner, &self.binding, self.step));
+        db.query_row(
+            Run::RECEIPT,
+            params![owner, self.space, self.id, self.binding, key, self.step],
+            |r| r.get(0),
+        )
+        .map_err(db_error)
+    }
+}
+
 impl Drop for Run {
     fn drop(&mut self) {
         // Compatibility callers have no personal host to release the lease.
@@ -100,14 +123,25 @@ impl Run {
 
     // A display hint only. Never settle the journal or relax the dispatch gate.
     // Any other unresolved effect (including a child callback) wins.
+    pub(in crate::local_tasks::store) fn observation(&self) -> PlanRun {
+        PlanRun {
+            space: self.draft.space.clone(),
+            id: self.draft.id.clone(),
+            binding: self.binding.clone(),
+            step: self.facts.len() as i64 + 1,
+            flag: self.lifetime.flag(),
+        }
+    }
+
     pub(in crate::local_tasks::store) fn waiting_for_receipt(
         &self,
         db: &Connection,
         owner: &str,
     ) -> bool {
-        let step = self.facts.len() as i64 + 1;
-        let key = digest(&("model_call", owner, &self.binding, step));
-        db.query_row(
+        self.observation().waiting(db, owner).unwrap_or(false)
+    }
+
+    const RECEIPT: &'static str =
             "SELECT count(*)=1 AND coalesce(max(t.task_id=?3 AND t.state='running' AND t.outcome='pending'
              AND t.submit_hash=?4 AND j.execution_id=?5 AND j.state='dispatched'
              AND j.tool_name='model' AND j.tool_version='project_loop_call_v1'
@@ -116,11 +150,7 @@ impl Run {
              FROM tasks t JOIN tool_journal j USING(owner_id,space_id,task_id)
              WHERE t.owner_id=?1 AND t.root_space_id=?2 AND t.root_task_id=?3
                AND (j.state IN ('dispatched','suspended','needs_review','partial')
-                 OR (j.parent_execution_id IS NOT NULL AND j.state IN ('planned','pending_approval')))",
-            params![owner,self.draft.space,self.draft.id,self.binding,key,step],
-            |r| r.get(0),
-        ).unwrap_or(false)
-    }
+                 OR (j.parent_execution_id IS NOT NULL AND j.state IN ('planned','pending_approval')))";
     fn fact(&self, action: &str) -> Option<&Fact> {
         self.facts.iter().find(|f| f.action == action)
     }

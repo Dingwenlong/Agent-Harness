@@ -4,7 +4,7 @@ use super::*;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub(super) enum Reference {
+pub(in crate::local_tasks::store) enum Reference {
     Task { id: String },
     Session { id: String },
     Artifact { id: String, version: i64 },

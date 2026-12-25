@@ -4,6 +4,7 @@ use super::*;
 use crate::local_tasks::hex;
 use record::parse;
 mod archive;
+pub(super) mod batch;
 mod inputs;
 mod review;
 #[cfg(test)]
@@ -41,6 +42,28 @@ fn metadata(mut result: Value) -> Value {
     result
 }
 
+fn snapshot_sql(columns: &'static str, predicate: &'static str) -> String {
+    format!(
+        "SELECT json_object('task',d.task_id,'hash',d.sha256,'scope',d.scope_json,'ref',d.resource_ref,
+            'attempt',coalesce(a.attempt,d.version),'revision',a.task_revision,'slot',coalesce(a.slot,'main'),
+            'seal',a.candidate_digest,'current',t.acceptance_revision,'outcome',t.outcome,
+            'decision',t.evaluation_revision,'evidence',t.evidence_json,'session',t.session_id,
+            'result',t.result_ref,'run',r.execution_id,'input',r.input_ref,'criterion',r.criterion,
+            'request',r.request_hash,'primary',j.result_ref,'journalHash',j.result_hash,
+            'evaluation',t.evaluation_json,'headSeal',json_extract(t.grant_json,'$.candidate_digest')){columns}
+         FROM deliverables d JOIN tasks t USING(owner_id,space_id,task_id)
+         JOIN visible_sessions s USING(owner_id,space_id,session_id)
+         LEFT JOIN artifact_outputs a ON a.owner_id=d.owner_id AND a.space_id=d.space_id
+             AND a.deliverable_id=d.deliverable_id AND a.version=d.version AND a.task_id=d.task_id
+         LEFT JOIN task_runs r ON r.owner_id=t.owner_id AND r.space_id=t.space_id AND r.task_id=t.task_id
+             AND r.session_id=t.session_id AND r.attempt=coalesce(a.attempt,d.version)
+         LEFT JOIN tool_journal j ON j.execution_id=r.execution_id AND j.owner_id=r.owner_id
+             AND j.space_id=r.space_id AND j.session_id=r.session_id AND j.task_id=r.task_id
+             AND j.scope_json=d.scope_json AND j.privacy_mode='local_only' AND j.state='completed'
+         WHERE {predicate}
+           AND d.privacy_mode='local_only' AND d.state='ready' AND ({})",lifecycle::status_query().1)
+}
+
 // Re-read the exact producer run, input, message, evidence and content.
 // Pre-v4 tasks may have a real Run but no artifact manifest. Never manufacture
 // approval or execution references for a legacy result that lacks a Run.
@@ -51,25 +74,12 @@ fn snapshot(db: &Connection, owner: &str, space: &str, id: &str, version: i64) -
     // No status summary is needed to verify an artifact. Apply the same
     // session and task visibility guards without joining the recovery log.
     static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let sql=SQL.get_or_init(||format!(
-        "SELECT json_object('task',d.task_id,'hash',d.sha256,'scope',d.scope_json,'ref',d.resource_ref,
-            'attempt',coalesce(a.attempt,d.version),'revision',a.task_revision,'slot',coalesce(a.slot,'main'),
-            'seal',a.candidate_digest,'current',t.acceptance_revision,'outcome',t.outcome,
-            'decision',t.evaluation_revision,'evidence',t.evidence_json,'session',t.session_id,
-            'result',t.result_ref,'run',r.execution_id,'input',r.input_ref,'criterion',r.criterion,
-            'request',r.request_hash,'primary',j.result_ref,'journalHash',j.result_hash,
-            'evaluation',t.evaluation_json,'headSeal',json_extract(t.grant_json,'$.candidate_digest'))
-         FROM deliverables d JOIN tasks t USING(owner_id,space_id,task_id)
-         JOIN visible_sessions s USING(owner_id,space_id,session_id)
-         LEFT JOIN artifact_outputs a ON a.owner_id=d.owner_id AND a.space_id=d.space_id
-             AND a.deliverable_id=d.deliverable_id AND a.version=d.version AND a.task_id=d.task_id
-         LEFT JOIN task_runs r ON r.owner_id=t.owner_id AND r.space_id=t.space_id AND r.task_id=t.task_id
-             AND r.session_id=t.session_id AND r.attempt=coalesce(a.attempt,d.version)
-         LEFT JOIN tool_journal j ON j.execution_id=r.execution_id AND j.owner_id=r.owner_id
-             AND j.space_id=r.space_id AND j.session_id=r.session_id AND j.task_id=r.task_id
-             AND j.scope_json=d.scope_json AND j.privacy_mode='local_only' AND j.state='completed'
-         WHERE d.owner_id=? AND d.space_id=? AND d.deliverable_id=? AND d.version=?
-           AND d.privacy_mode='local_only' AND d.state='ready' AND ({})",lifecycle::status_query().1));
+    let sql = SQL.get_or_init(|| {
+        snapshot_sql(
+            "",
+            "d.owner_id=? AND d.space_id=? AND d.deliverable_id=? AND d.version=?",
+        )
+    });
     let raw: String = db
         .query_row(sql, params![owner, space, id, version], |r| r.get(0))
         .optional()
@@ -117,9 +127,41 @@ fn snapshot(db: &Connection, owner: &str, space: &str, id: &str, version: i64) -
             params![owner,space,field(&row,"session")?,task,key,role,scope.to_string()],|r|r.get(0))
             .optional().map_err(db_error)?.ok_or(DENIED)
     };
-    let d: Draft = serde_json::from_str(&read_message(&input, "human")?).map_err(|_| DENIED)?;
+    verify_run(
+        owner,
+        space,
+        id,
+        version,
+        &row,
+        &read_message(&input, "human")?,
+        &read_message(reference, "assistant")?,
+        |digest| {
+            db.query_row("SELECT EXISTS(SELECT 1 FROM feedback_events f WHERE owner_id=? AND space_id=?
+            AND task_id=? AND event_type='task.review' AND json_extract(payload_json,'$.acceptance_revision')=?
+            AND json_extract(payload_json,'$.outcome')='accepted' AND json_extract(payload_json,'$.evidence_digest')=?
+            AND privacy_mode='local_only' AND scope_json=?)",params![owner,space,task,attempt,
+                digest,scope.to_string()],|r|r.get(0)).map_err(db_error)
+        },
+    )
+}
+fn verify_run(
+    owner: &str,
+    space: &str,
+    id: &str,
+    version: i64,
+    row: &Value,
+    human: &str,
+    assistant: &str,
+    approved: impl FnOnce(&str) -> Result<bool>,
+) -> Result<Value> {
+    let task = field(row, "task")?;
+    let attempt = number(row, "attempt")?;
+    let hash = field(row, "hash")?;
+    let (input, scope) = lifecycle::source(owner, space, task, None, attempt);
+    let reference = field(row, "ref")?;
+    let d: Draft = serde_json::from_str(human).map_err(|_| DENIED)?;
     let prompt = field(&row, "criterion")?;
-    let body = parse(&read_message(reference, "assistant")?)?;
+    let body = parse(assistant)?;
     let evidence = field(&body, "evidence")?;
     let report = row["slot"] == "report";
     let primary = field(&row, "primary")?;
@@ -157,11 +199,7 @@ fn snapshot(db: &Connection, owner: &str, space: &str, id: &str, version: i64) -
     };
     if status == "accepted" {
         let evaluation = parse(field(&row, "evaluation")?)?;
-        let valid:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM feedback_events f WHERE owner_id=? AND space_id=?
-            AND task_id=? AND event_type='task.review' AND json_extract(payload_json,'$.acceptance_revision')=?
-            AND json_extract(payload_json,'$.outcome')='accepted' AND json_extract(payload_json,'$.evidence_digest')=?
-            AND privacy_mode='local_only' AND scope_json=?)",params![owner,space,task,attempt,
-                field(&evaluation,"evidence_digest")?,scope.to_string()],|r|r.get(0)).map_err(db_error)?;
+        let valid = approved(field(&evaluation, "evidence_digest")?)?;
         if !valid || decision < 1 {
             return Err(DENIED);
         }

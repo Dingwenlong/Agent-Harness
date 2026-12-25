@@ -293,6 +293,44 @@ fn interrupted(db: &mut Store, r1: bool) -> (Draft, String) {
 }
 
 #[test]
+fn task_center_tests_r1_release_only_changes_the_read_hint() {
+    let path = checklist::tests::Managed::new();
+    let mut store = Store::open(&path.0, OWNER, true).unwrap();
+    let (d, run) = interrupted(&mut store, true);
+    let stage = |db: &Store| {
+        let current = db.center_reader().unwrap();
+        let (p, w) = current
+            .page(
+                serde_json::from_value(json!({"space":d.space,
+            "source":"all","mode":"all","group":"all","query":""}))
+                .unwrap(),
+            )
+            .unwrap();
+        current.verify(db).unwrap();
+        assert!(w.is_none());
+        assert_eq!(p["counts"]["attention"], 1);
+        p["rows"][0]["stage"].clone()
+    };
+    assert_eq!(stage(&store), "paused");
+    let c = command(&store, &d.space, &d.id, 84);
+    let release = offer(&store, false, &c);
+    store.commit_dispatch(release).unwrap();
+    let before = store.db.total_changes();
+    assert_eq!(stage(&store), "awaiting_takeover");
+    assert_eq!(before, store.db.total_changes());
+    assert!(!store.workers.occupied(&run));
+    assert_eq!(store.detail(&d.space, &d.id).unwrap()["spent"], 1);
+    store
+        .db
+        .execute(
+            "UPDATE task_units SET state='running' WHERE execution_id=?",
+            [run],
+        )
+        .unwrap();
+    assert_eq!(stage(&store), "reconcile");
+}
+
+#[test]
 fn r1_interrupted_release_does_not_resume_or_spend_and_uses_original_receipt() {
     let path = checklist::tests::Managed::new();
     let mut db = Store::open(&path.0, OWNER, true).unwrap();

@@ -1,9 +1,9 @@
 use super::*;
 
-struct Profile(PathBuf);
+pub(super) struct Profile(pub(super) PathBuf);
 
 impl Profile {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut nonce = [0; 16];
         getrandom::getrandom(&mut nonce).unwrap();
         let path = std::env::temp_dir().join(format!("centaurus-content-{}", sha256(&nonce)));
@@ -11,11 +11,11 @@ impl Profile {
         Self(path)
     }
 
-    fn legacy(&self) -> PathBuf {
+    pub(super) fn legacy(&self) -> PathBuf {
         self.0.join(LEGACY)
     }
 
-    fn seed(&self) -> Studio {
+    pub(super) fn seed(&self) -> Studio {
         Studio::open(
             &self.legacy(),
             vec![(
@@ -31,7 +31,7 @@ impl Profile {
         .unwrap()
     }
 
-    fn active(&self) -> Result<Studio> {
+    pub(super) fn active(&self) -> Result<Studio> {
         open(&self.legacy(), vec![]).map(|(db, _)| db)
     }
 }

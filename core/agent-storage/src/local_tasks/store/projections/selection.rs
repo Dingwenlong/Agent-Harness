@@ -189,6 +189,36 @@ fn claim(db: &Connection, owner: &str, space: &str, task: &str) -> Result<Option
     Ok(Some(Claim { input, proof, used }))
 }
 
+pub(in crate::local_tasks::store) struct SourceClaim {
+    pub board: i64,
+    pub session: String,
+    pub library: String,
+    pub items: Vec<(i64, i64, String, String, String)>,
+}
+
+pub(in crate::local_tasks::store) fn center_claim(
+    owner: &str,
+    space: &str,
+    task: &str,
+    raw: &str,
+    proof: &str,
+) -> Result<SourceClaim> {
+    let input: Selection = serde_json::from_str(raw).map_err(|_| DENIED)?;
+    if input.proof(owner, space, task) != proof || input.items.len() > 8 {
+        return Err(DENIED);
+    }
+    Ok(SourceClaim {
+        board: input.board,
+        session: input.session,
+        library: input.library,
+        items: input
+            .items
+            .into_iter()
+            .map(|i| (i.id, i.version, i.hash, i.name, i.identity))
+            .collect(),
+    })
+}
+
 pub(super) fn origin(
     db: &Connection,
     owner: &str,

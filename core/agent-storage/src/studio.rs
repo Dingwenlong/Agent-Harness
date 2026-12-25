@@ -1,6 +1,7 @@
 //! A private, offline workspace. The renderer never supplies a filesystem path.
 mod chief;
 pub mod content;
+pub use content::center;
 mod documents;
 mod index;
 mod knowledge;

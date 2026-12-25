@@ -1,5 +1,6 @@
 use super::*;
 mod dispatch_tests;
+mod task_center_tests;
 use crate::local_tasks::{PlanCopy, Source};
 use agent_local_tools::execute::produce;
 use std::path::PathBuf;

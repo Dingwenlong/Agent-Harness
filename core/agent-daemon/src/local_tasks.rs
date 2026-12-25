@@ -369,6 +369,9 @@ fn request(db: &mut Option<Store>, path: &Path, r: Request) -> Result<Value> {
 pub(crate) struct Service {
     path: PathBuf,
     db: Option<Store>,
+    // Rotated under the same catalog lock as Studio's first open. The
+    // event pump only keeps the old flag, never a reference to the lock.
+    pub(crate) studio_epoch: std::sync::Arc<std::sync::atomic::AtomicBool>,
     #[cfg(windows)]
     linked: Option<crate::runtime::Ledger>,
 }
@@ -377,6 +380,7 @@ impl Service {
         Self {
             path,
             db: None,
+            studio_epoch: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             #[cfg(windows)]
             linked: None,
         }

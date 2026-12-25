@@ -4,7 +4,9 @@ use super::*;
 use crate::local_tasks::{hex, Source};
 use serde::Deserialize;
 mod catalog;
+pub(super) use catalog::receipt_key;
 mod library;
+pub(super) use library::center_assets;
 pub(super) use library::{asset, studio};
 #[cfg(test)]
 mod tests;

@@ -10,6 +10,8 @@ mod selection;
 #[cfg(test)]
 mod tests;
 
+pub(super) use cards::Reference;
+pub(super) use selection::center_claim;
 pub(super) use selection::{binding, consume, enqueue, prefix, readable};
 
 #[derive(Deserialize)]

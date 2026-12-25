@@ -2,6 +2,7 @@
 //! reader has no reference to Tasks and sends only invalidations after commit.
 use super::*;
 use agent_storage::local_tasks::store::{
+    center,
     console::{Anchor, Cursor, Filter},
     events::{self, Reader, Watch},
 };
@@ -18,6 +19,11 @@ const LIMIT: usize = 8;
 #[derive(Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
 enum Command {
+    #[serde(rename = "space.page")]
+    Center {
+        view: String,
+        input: center::Request,
+    },
     #[serde(rename = "console.snapshot")]
     Snapshot {
         space: String,
@@ -220,6 +226,33 @@ impl Bridge {
         self.pages
             .retain(|_, p| p.valid.load(Ordering::Acquire) && !p.watch.expired());
         match cmd {
+            Command::Center { view, input } => {
+                if view != "center" {
+                    return Err(INVALID);
+                }
+                let (reader, epoch) = {
+                    let mut service = tasks.inner.lock().map_err(|_| CLOSED)?;
+                    (
+                        service.store_mut()?.center_reader()?,
+                        service.studio_epoch.clone(),
+                    )
+                };
+                // The reader pins both catalog identities and its absence proof.
+                // Do not hold the execution mutex while either WAL is busy.
+                let (page, observed) = reader.page(input)?;
+                {
+                    let mut service = tasks.inner.lock().map_err(|_| CLOSED)?;
+                    reader.verify(service.store_mut()?)?;
+                    if !epoch.load(Ordering::Acquire) {
+                        return Err(STALE);
+                    }
+                }
+                if let Some(mut watch) = observed {
+                    watch.guard_center(epoch);
+                    return self.remember(page, watch, None);
+                }
+                Ok(page)
+            }
             Command::Snapshot {
                 space,
                 filter,
