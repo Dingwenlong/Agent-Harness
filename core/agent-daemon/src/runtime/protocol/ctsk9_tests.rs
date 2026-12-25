@@ -3,6 +3,10 @@ use super::*;
 use agent_storage::local_tasks::store::cloud;
 use std::io::{BufRead, BufReader};
 
+#[cfg(all(debug_assertions, feature = "runtime-isolation"))]
+#[path = "ctsk9_native.rs"]
+mod native;
+
 fn samples(cli: &Caller, root: &Root) -> Value {
     let (first, second, space, queued) = cli.host(|host| {
         assert_eq!(cli.call("pair", Value::Null)["type"], "paired");
@@ -142,6 +146,10 @@ fn rehearsal() {
                     old = Some(db);
                 }
                 "v9" => {
+                    #[cfg(all(debug_assertions, feature = "runtime-isolation"))]
+                    native::pinned(&path, &scratch.0, &pins, &owner, |fixture| {
+                        fixture.verify_cutover().unwrap();
+                    });
                     assert_eq!(Ledger::open(&root).err(), Some("schema_incompatible"));
                     assert!(cloud::connection(&path, &owner).is_err());
                     let conn = old.take().unwrap();
@@ -156,6 +164,8 @@ fn rehearsal() {
         }
         assert!(proc.wait().unwrap().success());
         assert_eq!(verified, ["v8", "prepare", "v9", "v8"]);
+        #[cfg(all(debug_assertions, feature = "runtime-isolation"))]
+        native::settled_receipts(&scratch.0);
         pins.verify().unwrap();
         crate::personal::verify_ctsk9(&scratch.0, &path, &owner);
         pins.verify().unwrap();

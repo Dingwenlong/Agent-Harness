@@ -20,8 +20,8 @@ def _slice(text, start, end):
         return None
 
 
-def _json(value):
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+def _json(value, *, sort_keys=False):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=sort_keys)
 
 
 def _id(name):
@@ -47,7 +47,7 @@ P = (_id("fixture owner"), _id("fixture project"))
 SESSIONS = tuple(map(_id, ("one", "two", "three")))
 ACCOUNT = _sha("synthetic account")
 RECIPIENT = _sha(_json(["chatgpt_plan", "openai.responses", ACCOUNT, 1]))
-NETWORK = _sha("network")
+PROFILE = dict(skill=False, inspector=False, poster=False, model="off", no_model=False, required="", cases=[])
 GOAL = "Review the dates"
 ANSWER = "A😀B"
 
@@ -74,15 +74,19 @@ def _scope(project, message=None):
                       policy_revision=1, source_refs=[dict(resource_ref=message, revision=1)] if message else []))
 
 
-def _seed(db, project=P, sessions=SESSIONS):
+def _seed(db, project=P, sessions=SESSIONS, *, profile=None):
     db.execute("""INSERT INTO spaces(owner_id,space_id,privacy_mode,manifest_json,profile_revision,
                 operation_id,origin_device_id) VALUES(?,?,'sync_to_platform','{"name":"Review"}',1,?,?)""",
                (*project, project[1], _id("device")))
+    if profile is not None:
+        db.execute("INSERT INTO task_profiles VALUES(?,?,2,?)", (*project, _json(profile)))
     _policy(db, "project", project[1], project=project)
     for sid in sessions:
         db.execute("""INSERT INTO sessions(owner_id,space_id,session_id,privacy_mode,scope_json)
                     VALUES(?,?,?,'sync_to_platform',?)""", (*project, sid, _scope(project)))
-        db.execute("INSERT INTO model_access VALUES(?,?,?,?)", (*project, sid, NETWORK))
+        # cloud::permit hashes (owner, space, session, profile revision, gate generation).
+        permit = _sha(_json([*project, sid, 2 if profile is not None else 1, 1]))
+        db.execute("INSERT INTO model_access VALUES(?,?,?,?)", (*project, sid, permit))
         _policy(db, "source", sid, project=project)
         _policy(db, "target", sid, project=project)
 
@@ -115,7 +119,7 @@ def _segment(task, ordinal=1, start=1, end=3, text="😀"):
 
 
 def _claim(db, task, sid, segments=(), *, future="project", legacy=False,
-           omit=False, count=None, digest=None, custom_scope=None, extra=None,
+           omit=False, count=None, digest=None, custom_scope=None, canonical=True, extra=None,
            channel="chatgpt_plan", source_epoch=1, recipient=RECIPIENT, infer=True, project=P):
     _root(db, task, sid, extra or {}, project)
     revision = db.execute("""SELECT generation FROM session_heads
@@ -124,9 +128,11 @@ def _claim(db, task, sid, segments=(), *, future="project", legacy=False,
         AND session_id=? ORDER BY position DESC,version DESC LIMIT 1""", (*project, sid)).fetchone() or (0, 0)
     if not (legacy or omit):
         ref = _operation(db, "send", task, revision, task, project)
+        permit = db.execute("""SELECT permit FROM model_access
+            WHERE owner_id=? AND space_id=? AND session_id=?""", (*project, sid)).fetchone()[0]
         db.execute("""INSERT INTO history_attempts VALUES(?,?,?,?,?,?,?,?,?,?,1,1,'fixture',?,?,1,1,?,
                       'project',?,1,?,?,?,?,?)""",
-                   (*project, task, ref, sid, revision, *tail, recipient, ACCOUNT, NETWORK, _sha("preferences"),
+                   (*project, task, ref, sid, revision, *tail, recipient, ACCOUNT, permit, _sha("preferences"),
                     source_epoch, future, len(segments) if count is None else count, digest or _sha(_json(segments)),
                     _sha("wire"), _sha(task), _sha("approval")))
         for segment in segments:
@@ -140,14 +146,14 @@ def _claim(db, task, sid, segments=(), *, future="project", legacy=False,
     scope.update(custom_scope or {})
     db.execute("""INSERT INTO personal_inference(owner_id,space_id,task_id,config_revision,
                 request_digest,model,scope_json,created_at_ms) VALUES(?,?,?,1,?,'fixture',?,1)""",
-               (*project, task, _sha(task), _json(scope)))
+               (*project, task, _sha(task), _json(scope, sort_keys=canonical)))
     db.execute("""UPDATE tasks SET state='running',revision=2,budget_json=json_set(budget_json,
         '$.attempts.'||task_id,json_object('status','running','channel',?,'config_revision',1,
         'provider','openai','auth_method','chatgpt_oauth','dispatch','may_have_sent'))
         WHERE owner_id=? AND space_id=? AND task_id=?""", (channel, *project, task))
 
 
-def _settle(db, task, sid, *, bind=True, answer=ANSWER, turn=ANSWER):
+def _settle(db, task, sid, *, bind=True, answer=ANSWER, turn=ANSWER, string_scope=False):
     result = _sha(_json([task, ANSWER]))
     index = db.execute("""SELECT coalesce(max(position),0)+1 FROM session_turns
         WHERE owner_id=? AND space_id=? AND session_id=?""", (*P, sid)).fetchone()[0]
@@ -160,11 +166,15 @@ def _settle(db, task, sid, *, bind=True, answer=ANSWER, turn=ANSWER):
                       WHERE owner_id=? AND space_id=? AND session_id=?""", (*P, sid))
     db.execute("""UPDATE personal_inference SET status='completed',answer=?,finished_at_ms=2
                   WHERE owner_id=? AND space_id=? AND task_id=?""", (answer, *P, task))
+    # Like the Rust ledger, round-trip through serde_json::Value (sorted keys).
+    raw = db.execute("""SELECT scope_json FROM personal_inference
+        WHERE owner_id=? AND space_id=? AND task_id=?""", (*P, task)).fetchone()[0]
+    evidence = _json([dict(kind="text", result_ref=result, scope=raw if string_scope else json.loads(raw))],
+                     sort_keys=True)
     db.execute("""UPDATE tasks SET state='needs_review',revision=3,
         budget_json=json_set(budget_json,'$.attempts.'||task_id||'.status','completed'),
-        evidence_json=json_array(json_object('kind','text','result_ref',?,'scope',
-          json((SELECT scope_json FROM personal_inference WHERE owner_id=? AND task_id=?)))),result_ref=?
-        WHERE owner_id=? AND space_id=? AND task_id=?""", (result, P[0], task, result, *P, task))
+        evidence_json=?,result_ref=?
+        WHERE owner_id=? AND space_id=? AND task_id=?""", (evidence, result, *P, task))
 
 
 def verify_constraints(db, register=True):
@@ -200,10 +210,22 @@ def verify_constraints(db, register=True):
             cases += 1
 
     with _undo(db, "constraints"):
-        _seed(db)
         one, two, three = SESSIONS
         a, b, c = map(_id, ("a", "b", "c"))
         d, old = _id("next"), _id("old")
+        # A matching digest alone grants nothing under a disabled model,
+        # required output text or an invalid/null policy.
+        for profile in (dict(PROFILE, no_model=True), dict(PROFILE, required="signed"),
+                        dict(PROFILE, no_model=None), dict(PROFILE, required=None)):
+            with rejects("history scope or manifest"):
+                _seed(db, profile=profile)
+                _claim(db, a, one)
+        with _undo(db, "allowed_profile"):
+            _seed(db, profile=PROFILE)
+            _claim(db, a, one)
+            _settle(db, a, one)
+            _claim(db, b, two, [_segment(a)])
+        _seed(db)
         # Operations may not outlive their effect. No inference can upgrade
         # an old receipt or claim future reuse without a matching operation.
         with missing_effect("history_policy"):
@@ -235,10 +257,18 @@ def verify_constraints(db, register=True):
         for field in ("approval_digest", "session_id", "task_id", "space_id", "request_digest", "privacy_mode"):
             with rejects("history scope or manifest"):
                 _claim(db, d, one, custom_scope={field: "local_only" if field == "privacy_mode" else _sha("wrong")})
+        with rejects("history scope or manifest"):
+            _claim(db, d, one, canonical=False)
+        with rejects("history scope or manifest"):
+            _claim(db, d, one, custom_scope={"request_digest": None})
+        with rejects("invalid history route"):
+            _claim(db, d, one, channel=None)
         with rejects("invalid history route"):
             _claim(db, d, one, channel="api_project")
 
         _claim(db, a, one)
+        with rejects("invalid history evidence"):
+            _settle(db, a, one, string_scope=True)
         with rejects("history answer mismatch"):
             _settle(db, a, one, answer="forged")
         with rejects("history turn mismatch"):
@@ -247,6 +277,21 @@ def verify_constraints(db, register=True):
             db.execute("UPDATE session_heads SET generation=generation+1 WHERE session_id=?", (one,))
             _settle(db, a, one)
         _settle(db, a, one)
+        # A stored permit becomes stale even if a later policy still allows
+        # network access or a disabled dispatch gate has since reopened.
+        for change in ("profile", "gate"):
+            with _undo(db, "revised_permit"):
+                if change == "profile":
+                    db.execute("INSERT INTO task_profiles VALUES(?,?,2,?)", (*P, _json(PROFILE)))
+                else:
+                    for enabled in (0, 1):
+                        db.execute("""UPDATE submission_gates SET enabled=?,generation=generation+1
+                                      WHERE owner_id=? AND space_id=?""", (enabled, *P))
+                _check(not db.execute("""SELECT 1 FROM history_eligible
+                           WHERE owner_id=? AND space_id=? AND task_id=?""", (*P, a)).fetchone(),
+                       "stale network permit exposed a source")
+                with rejects("history scope or manifest"):
+                    _claim(db, d, one)
         with rejects("UNIQUE constraint"):
             _operation(db, "send", a, 1, d)
         with rejects("history scope or manifest"):

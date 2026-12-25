@@ -1,6 +1,6 @@
 # CTSK 9 候选 DDL 与隔离迁移记录
 
-**待独立签核。** 运行基线为 R2 的 `c8d7b32` 和 `ab173ac`，产品仍只打开 CTSK 8。本文对应[专项评审第五节](../r2-history-storage-review.md#五ctsk-9-迁移与回滚演练)。候选不进入生产构建，不授予任何实际历史使用权。CTX-01–06 保留原验收状态。
+**待独立签核。** 在 `fabb9f4` 的 Python 演练基础上增加 Rust 隔离验证，范围限于 [CTX-06 的存储与兼容性](../r2-history-storage-review.md#五ctsk-9-迁移与回滚演练)。产品仍只打开 CTSK 8。普通构建无升级入口，旧对话没有新增外发许可。CTX-01–06 保留原验收状态。
 
 ## 本次请复核的三项决定
 
@@ -14,15 +14,25 @@
 
 ```powershell
 $env:CTSK9_VERIFY_P21 = "1"
-cargo test --locked -p agent-daemon --bin agent-daemon --features runtime-isolation runtime::protocol::flow_tests::ctsk9_tests::rehearsal -- --ignored --exact --nocapture
+cargo test --locked -p agent-storage --lib -- ctsk9:: --test-threads=2
+cargo test --locked -p agent-daemon --bin agent-daemon --features runtime-isolation -- runtime::protocol::flow_tests::ctsk9_tests:: --include-ignored --nocapture --test-threads=3
 ```
 
-[测试宿主](../../../core/agent-daemon/src/runtime/protocol/ctsk9_tests.rs)创建三个私有临时根并持有唯一工作区锁和原文件防删句柄。测试使用隔离的 Win32 桌面、本机模型账合成数据和独立应用配置。无交互输入、外部模型、用户资料参数或生产迁移命令。测试结束释放句柄并清理样本。
+[测试宿主](../../../core/agent-daemon/src/runtime/protocol/ctsk9_tests.rs)创建私有临时根并持有唯一工作区锁和原文件防删句柄。测试使用隔离的 Win32 桌面、本机模型账合成数据和独立应用配置。无交互输入、外部模型、用户资料参数或生产迁移命令。测试结束释放句柄并清理样本。
 
 - [模型样本](../../../core/agent-daemon/src/personal/ctsk9.rs)通过 CTPA 原登记和只读导入生成同文异轮、采纳与拒收各一、已中断但用量待查的一笔，再在统一账本中结算一笔两轮工具任务。调用的是本机账本接口，未向服务商发请求。
 - [迁移事务](candidate.py)先核对已知依赖和外键，重建 `personal_inference` 与 `api_rounds`。保留原 rowid，按父、子顺序复制并双向比对，再按子、父顺序移除旧表，复原依赖。保留 writer8，业务表增加 writer9 的增删改校验。
 - [演练程序](drill.py)使用 SQLite 一致性备份和独立只读连接，按表比较行数、有序内容摘要及模式。打开 WAL、FULL、外键和递归触发器，磁盘连接保持 `trusted_schema=OFF`。从已验证的 8 备份独立生成内存参考模式，校验通过才在同一 IMMEDIATE 事务末尾置版本 9。
-- [约束测试](constraint_tests.py)只在迁移后的合成内存副本执行。Python 的标量函数接口不能标记 `SQLITE_INNOCUOUS`，仅该副本启用受信模式。未来 Rust 实现需逐一审查并注册无副作用的写入方、摘要和 UTF-16 切片函数，保留磁盘连接原有防护。
+- [约束测试](constraint_tests.py)只在迁移后的合成内存副本执行。Python 的标量函数接口不能标记 `SQLITE_INNOCUOUS`，仅该副本启用受信模式。Rust 在 `trusted_schema=OFF` 下验证新旧写入方、摘要和 UTF-16 切片函数，拒绝越界或截断代理对。
+
+## Rust 隔离验证
+
+[隔离宿主](../../../core/agent-daemon/src/runtime/protocol/ctsk9_native.rs)只在调试测试并开启 `runtime-isolation` 时进入。存储侧的 `ctsk9-rehearsal` 由测试依赖启用，常规 daemon 依赖图不含该特性。没有生产协议、启动参数或自动开库迁移。
+
+1. [离线切换](../../../core/agent-storage/src/local_tasks/store/ctsk9.rs)要求原库和备份位于两个独立测试根。持锁期间重复核对目录、文件、主体、绑定及原导入目标。拒绝运行中的任务、在途工具或模型认领。已中断且费用未知的原单保留待查状态。
+2. [备份](../../../core/agent-storage/src/local_tasks/store/ctsk9/backup.rs)只接受新建空目标。在独占连接内再次核对空文件和页数，独立重开对照每张表的行数、类型、值、rowid 或复合主键顺序，含 FTS 影子表。实际原位恢复并复核一次，才允许开始升级。迁移期间独占已验证备份，直到提交并重开复核结束。
+3. [模式核验](../../../core/agent-storage/src/local_tasks/store/ctsk9/schema.rs)按原顺序构造完整 8，再从参考定义生成 9，逐项对照类型、名称、所属表及 SQL。Python 升级的文件也由 Rust 独立复核。迁移读写事务最后更新版本，提交或恢复结果不明即停写。仅同一离线窗口中尚未放行、备份和新库仍与两次快照相符时能消耗一次性恢复凭据。进程退出后只有复核能力。
+4. 本次修正了两个约束。新回执范围按 Rust `serde_json::Value` 的键序生成，证据必须是同一对象，拒绝把 JSON 字符串伪装成范围。认领、结算和追溯来源时同步复核当前项目规则与提交开关代次，旧许可在禁用再开启后仍失效。实际派发仍须经过 Runtime 的身份、授权和网络校验。
 
 ## 本机结果
 
@@ -32,10 +42,13 @@ cargo test --locked -p agent-daemon --bin agent-daemon --features runtime-isolat
 | 中断后重新开库 | 建表后、父表复制途中及完成后、子表复制途中及完成后、模式就绪、更新版本后提交前，7 次均为完整 8。提交成功后未回包即退出，重开为完整 9。所有阶段检查模式、完整性、外键、文件身份与有序内容 |
 | 迁移后 | 含 FTS 内部表共 57 → 62 张。原 57 张逐表一致，5 张新表全空。审批、暂停回执、归档、验收反馈证据、模型用量和未知原单保留。原 4 行推理与 2 行 API 轮次逐行保留原序 |
 | 拒绝旧写入方 | p21 原版守护进程的 `local-tasks` 开库返回 `ERR_SCOPE_INVALID`。沿用 R1 的 Runtime 严格打开返回 `schema_incompatible`，模型连接拒绝。保留的 CTSK 8 WAL 连接重用已编译写语句因无 `ctsk9_writer` 失败 |
-| 新关系约束 | 55 项拒绝断言及 21 组独立事务，后者 13 次提交、8 次拒绝，其中 3 次由延迟外键在 COMMIT 时拒绝。覆盖同会话、同项目跨会话、跨项目拒绝、A → B → C 上游撤权再开、摘要和顺序、重复操作、未返回预留、结算后丢响应按原单查询 |
+| Rust 原生中断 | 6 个独立子进程在建表、父表复制、子表复制、复原模式、更新版本及提交后分别退出。前 5 次重开并比对完整 8，最后一次重开比对完整 9。保留父进程原文件句柄，每次重新取得根锁 |
+| Rust 并发拒绝 | 备份被篡改时未进入升级，升级中第二写入方不能改备份，恢复时如有 WAL 读者则保留 9。原 8 预编译写语句也不能跨版本执行 |
+| 跨实现复核 | Rust 独立打开 Python 留下的已结算合成副本。5 条新回执逐条通过 `cloud::allowed`、范围序列化、结果摘要和证据对象比对。此副本没有写回演练原库 |
+| 新关系约束 | 65 项拒绝断言及 21 组独立事务，后者 13 次提交、8 次拒绝，其中 3 次由延迟外键在 COMMIT 时拒绝。覆盖同会话、同项目跨会话、跨项目拒绝、A → B → C 上游撤权再开、摘要和顺序、重复操作、未返回预留、结算后丢响应按原单查询 |
 | 回滚与回接 | 未放行且精确匹配时恢复成功。业务已开放、状态不明、模式不符及已写入新回执的副本均拒绝回退。p21 重开恢复后的 8 成功，Runtime 原登记查回一次待查操作，第二次为空。DPAPI 重开原合成账本，不重导入、不重授权。已结算总计 16 Token 的工具任务与另一笔未知用量保持区分 |
 
-本轮 Python SQLite 为 3.49.1。候选模式摘要为 `9567cba2baa9c20cc6ad0e58f85165f694c73e30228696cece52dfc975c8f91c`。取 `sqlite_schema` 的 type、name、tbl_name、sql 按 type 和 name 排序后，对 Python 行列表的 UTF-8 repr 求 SHA-256。摘要只对照本轮候选，正式发布还需固化 Rust 参考模式。
+本轮 Python SQLite 为 3.49.1。候选模式摘要为 `8b03d217f4f4fae1ad475fde12f061108d5e16c4b4413f1ec4f326f29b3b6d0f`。取 `sqlite_schema` 的 type、name、tbl_name、sql 按 type 和 name 排序后，对 Python 行列表的 UTF-8 repr 求 SHA-256。仅供本轮核对，Rust 参考模式尚待签核冻结。
 
 ## 留到签核后
 

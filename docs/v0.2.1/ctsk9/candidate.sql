@@ -170,15 +170,27 @@ CREATE TABLE history_sources(
 CREATE INDEX history_dependents ON history_sources(owner_id,space_id,source_task,consumer_task);
 
 -- Evaluate the same live grants at claim, at settlement and for each ancestor.
+-- A project policy or dispatch revision invalidates the previous permit even
+-- while model_access still stores it. Mirror cloud::permit's digest of the
+-- current tuple; the caller also checks the typed profile with cloud::allowed.
 CREATE VIEW history_live AS
 SELECT a.* FROM history_attempts a
 JOIN history_permissions p USING(owner_id,space_id,session_id,recipient,project_epoch,source_epoch,target_epoch)
 JOIN visible_sessions h USING(owner_id,space_id,session_id)
+JOIN sessions x USING(owner_id,space_id,session_id)
 JOIN model_access m USING(owner_id,space_id,session_id)
 JOIN personal_text b USING(owner_id,space_id,session_id,task_id)
 JOIN messages u USING(owner_id,space_id,session_id,message_id)
 JOIN tasks t USING(owner_id,space_id,session_id,task_id)
+JOIN submission_gates g USING(owner_id,space_id)
+LEFT JOIN task_profiles r ON r.owner_id=a.owner_id AND r.space_id=a.space_id
+  AND r.revision=(SELECT max(n.revision) FROM task_profiles n
+                  WHERE n.owner_id=a.owner_id AND n.space_id=a.space_id)
 WHERE h.archived=0 AND m.permit=a.network_digest AND b.grant_revision=1
+  AND x.privacy_mode='sync_to_platform' AND g.enabled=1
+  AND (r.revision IS NULL OR (json_type(r.policy,'$.no_model')='false'
+       AND json_extract(r.policy,'$.required')=''))
+  AND m.permit=ctsk9_sha256(json_array(a.owner_id,a.space_id,a.session_id,coalesce(r.revision,1),g.generation))
   AND u.revision=1 AND u.deleted_at_ms IS NULL AND json_extract(u.body_json,'$.text')=t.goal
   AND u.privacy_mode='sync_to_platform' AND t.privacy_mode=u.privacy_mode;
 
@@ -241,6 +253,8 @@ AND (WITH RECURSIVE upstream(task_id,depth) AS (
   FROM upstream u LEFT JOIN history_eligible b ON b.owner_id=a.owner_id AND b.space_id=a.space_id
     AND b.task_id=u.task_id AND b.recipient=a.recipient);
 
+-- serde_json::Value (without preserve_order) sorts object keys. The NEW
+-- scope must survive parsing and reserialization into evidence_json.
 CREATE TRIGGER history_scope BEFORE INSERT ON personal_inference
 WHEN (json_extract(NEW.scope_json,'$.privacy_mode')='conversation_reuse_v1'
     OR EXISTS (SELECT 1 FROM history_attempts a WHERE a.owner_id=NEW.owner_id AND a.task_id=NEW.task_id))
@@ -249,9 +263,9 @@ AND NOT EXISTS (
       AND a.task_id=NEW.task_id AND a.config_revision=NEW.config_revision AND a.model=NEW.model
       AND a.request_digest=NEW.request_digest AND CASE WHEN a.future_scope='none' THEN
         json_extract(NEW.scope_json,'$.privacy_mode')='local_only'
-      ELSE NEW.scope_json=json_object('owner_id',a.owner_id,'privacy_mode','conversation_reuse_v1',
-        'space_id',a.space_id,'session_id',a.session_id,'task_id',a.task_id,
-        'request_digest',a.request_digest,'approval_digest',a.approval_digest) END)
+      ELSE NEW.scope_json=json_object('approval_digest',a.approval_digest,'owner_id',a.owner_id,
+        'privacy_mode','conversation_reuse_v1','request_digest',a.request_digest,
+        'session_id',a.session_id,'space_id',a.space_id,'task_id',a.task_id) END)
 BEGIN SELECT RAISE(ABORT,'history scope or manifest mismatch'); END;
 
 CREATE TRIGGER history_channel BEFORE UPDATE OF budget_json ON tasks
@@ -270,6 +284,7 @@ WHEN NEW.state='needs_review' AND EXISTS (
     WHERE a.owner_id=NEW.owner_id AND a.space_id=NEW.space_id AND a.task_id=NEW.task_id
       AND (json_extract(NEW.evidence_json,'$[0].kind') IS NOT 'text' OR
            json_extract(NEW.evidence_json,'$[0].result_ref') IS NOT NEW.result_ref OR
+           json_type(NEW.evidence_json,'$[0].scope') IS NOT 'object' OR
            json_extract(NEW.evidence_json,'$[0].scope') IS NOT i.scope_json OR
            NEW.result_ref IS NOT ctsk9_sha256(json_array(NEW.task_id,i.answer))))
 BEGIN SELECT RAISE(ABORT,'invalid history evidence'); END;

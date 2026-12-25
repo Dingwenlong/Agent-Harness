@@ -10,6 +10,8 @@ pub mod cloud;
 pub mod console;
 pub mod context;
 pub mod conversation;
+#[cfg(any(test, all(debug_assertions, feature = "ctsk9-rehearsal")))]
+pub mod ctsk9;
 pub mod dispatch;
 pub mod events;
 pub mod learn;

@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# Explicitly enabled by the isolated daemon test harness, never by an app.
+ctsk9-rehearsal = []
+
 [dependencies]
 agent-proto.workspace = true
 serde.workspace = true

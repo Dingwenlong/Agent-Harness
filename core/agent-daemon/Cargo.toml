@@ -7,6 +7,9 @@ publish.workspace = true
 [features]
 runtime-isolation = []
 
+[dev-dependencies]
+agent-storage = { workspace = true, features = ["ctsk9-rehearsal"] }
+
 [dependencies]
 agent-proto.workspace = true
 agent-kernel.workspace = true

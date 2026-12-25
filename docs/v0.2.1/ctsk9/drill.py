@@ -264,7 +264,7 @@ def run(config):
         count = verify_constraints(clone)
         check(manifest(clone) == new, "constraint tests leaked rows")
         transactions = verify_commits(clone, pending_claim)
-        check(count >= 55 and transactions >= 21, "missing candidate tests")
+        check(count >= 65 and transactions >= 21, "missing candidate tests")
         # A real post-cutover receipt changes the manifest even when a caller
         # erroneously asserts that business writes stayed disabled.
         advanced = scratch/"advanced.sqlite3"
