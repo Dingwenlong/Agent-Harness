@@ -21,7 +21,7 @@ function workView(s, heading, note, frozen = false) {
   const bar = add(surface, "div", null, "work-bar")
   const icon = $('.navitem[aria-current="page"] svg').cloneNode(true)
   bar.append(icon)
-  add(bar, "b", t(pages[page].cloud ? "cloudHost" : "thisComputer"))
+  add(bar, "b", t(page === "quality" && s.step === "revoked" ? "quality" : pages[page].cloud ? "cloudHost" : "thisComputer"))
   add(bar, "small", t("sample"))
   const body = add(surface, "div", null, "work-body")
   const title = add(body, "h2", t(heading))
@@ -55,6 +55,7 @@ function workView(s, heading, note, frozen = false) {
       heading.focus({ preventScroll: true })
       heading.scrollIntoView({ block: "nearest" })
     }
+    return el
   }
   function result() {
     add(body, "blockquote", "01   核对场地\n02   确认出席名单\n03   安排彩排")
@@ -98,6 +99,7 @@ function terminalExample(s) {
     else {
       command("status --key demo-01 --json")
       line(JSON.stringify({ version: 1, state: "running", code: "ok", location: "local", task_ref: "L-24" }), "success")
+      add(body, "p", t("qCliReceipt"), "quality-caption")
       button("restart", "start", "outline")
     }
     return
@@ -116,6 +118,7 @@ function terminalExample(s) {
   } else {
     line("✓  L-24    3 / 3   " + t("done"), "success")
     line("核对场地、确认出席名单、安排彩排。")
+    add(body, "p", t("qCliFacts"), "quality-caption")
     if (stage === "answer") button("followUp", "continued")
     else {
       line("› 只列出最后一步")
@@ -156,6 +159,7 @@ function phoneExample(s) {
   } else {
     field("sampleTask", "L-24 · " + t("launchProject"))
     field("workScope", t(stage === "viewer" ? "readOnly" : "mobileOnly"))
+    if (stage === "paused") field("qEvidence", t("qMobileReceipt"))
     progress()
     if (stage === "online") {
       button("pauseTask", "paused")
@@ -179,7 +183,7 @@ function cloudExample(s) {
     candidate: ["cloudCandidate", "cloudResult", true],
     accepted: ["cloudAccepted", "cloudResult"]
   }
-  const { field, button, result, progress, t } = workView(s, ...info[stage])
+  const { field, button, result, progress, t, add, body } = workView(s, ...info[stage])
   if (stage === "start" || stage === "blocked") {
     field("sampleTask", t("mobileTask"))
     field("workInput", t("noFiles"))
@@ -209,7 +213,14 @@ function cloudExample(s) {
     field("cloudUsage", stage === "stopped" ? "0.2 / 1" : "0.6 / 1")
     if (stage !== "stopped") {
       field("cloudVersion", "C-91 · v1")
+      field("qExecution", t("qCloudRead"))
+      field("qEvidence", t("qCloudEvidence"))
+      field("qDecision", t(stage === "accepted" ? "qAccepted" : "qCandidate"))
       result()
+      const source = add(body, "details")
+      add(source, "summary", t("qSourceDetails"))
+      add(source, "blockquote", "agenda.md v3 · L4–6\n04   确认活动场地\n05   核对出席人员\n06   安排彩排")
+      add(source, "small", t("qSourceNote"))
     }
     if (stage === "candidate") button("cloudAccept", "accepted")
     else button("restart", "start", "outline")

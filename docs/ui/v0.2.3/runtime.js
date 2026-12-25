@@ -16,6 +16,7 @@ const pages = {
   cloud: { render: cloudExample, cases: "CLOUD-01–06", work: true, cloud: true },
   "cloud-bot": { render: cloudBotExample, cases: "CBOT-01–06", work: true, cloud: true },
   "cloud-routine": { render: cloudRoutineExample, cases: "CRUN-01–06", work: true, cloud: true },
+  quality: { render: qualityExample, cases: "EDGE-09–10", work: true, cloud: true },
   background: { render: background, cases: "R1-03 · INT-02" },
   recovery: { render: recovery, cases: "R2-02/03 · R3-03 · INT-01" },
   delegation: { render: delegation, cases: "R5-03/04/05 · INT-08" },
@@ -147,6 +148,7 @@ function delegation(s) {
   fact("roots", s.sent ? "twoRoots" : "oneRoot")
   fact("mcpResult", s.revoked ? "noAccess" : s.unknown ? "noMatch" : s.found ? "receipt" :
     s.sent ? "lost" : s.denied && !s.granted ? "denied" : "none")
+  if (s.found && !s.revoked && !s.unknown) fact("qEvidence", "qExternal")
   if (s.revoked) {
     decision(s.refused ? "refused" : "revoked", "retain", true)
     action("status", { refused: true }, "outline")

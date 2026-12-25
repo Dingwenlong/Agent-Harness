@@ -14,6 +14,8 @@
 
 [V0.2.3 多端接入与联合验收](v0.2.3/README.md)可按阶段体验 [CLI](v0.2.3/index.html#cli)、[手机遥控](v0.2.3/index.html#mobile)、[自托管](v0.2.3/index.html#host)、[云任务](v0.2.3/index.html#cloud)、[云端 Bot](v0.2.3/index.html#cloud-bot)与[例行任务](v0.2.3/index.html#cloud-routine)。第六阶段依次覆盖 Web、VS Code、MCP 与外部 SDK。用[多端原型](v0.2.3/index.html)核对 Web 查单与[外部委派](v0.2.3/index.html#delegation)，或打开[会话内交互预览](v0.2.3/index.html#preview)对照各端的调参、只读和交付范围。各版自有页面沿用三语基线。原型只模拟部分路径，实际交付范围以对应版本验收为准。
 
+[本机工作表现](v0.2.2/index.html#performance/architect)可对照[页面说明](v0.2.2/pages/performance.md)核对统计范围，回到原任务并试做复盘。[云端工作表现](v0.2.3/index.html#quality)可按[跨端说明](v0.2.3/pages/quality.md)试走暂停、交接与换版重验。两处均为独立合成样例。
+
 ## 桌面主窗口与分页原型
 
 本机打开 `v0.2/index.html`，从「个人空间」开始，按页面名称搜索或沿界面跳转。每页有独立的 Markdown 说明与同名 HTML 交互稿。页面只操作虚构样例，刷新即复原。GitHub 上可直接阅读设计说明，预览交互时请保留目录结构。

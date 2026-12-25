@@ -115,7 +115,9 @@ const taskCenter = (() => {
       ${r.packet?`<h2>风险</h2><p>${r.risk}</p>`:""}
       ${r.second?`<h2>${r.packet?"验收样例 · 尚未实测":"下一轮验证清单 · v1"}</h2><p>${r.second}</p>`:""}
       ${r.packet?`<details><summary>交接原文 · 愿景 r${r.packet.revision}</summary>
-        <p id="co-copy"></p><p>待确认 · ${r.question}</p><a href="#chat/chief">回到 AI Chief 对话</a></details>`:""}
+        <p id="co-copy"></p><p>已排除方案 · ${r.packet.excluded}</p>
+        <p>待确认 · ${r.question}</p><a href="#chat/chief">回到 AI Chief 对话</a></details>`:""}
+      ${r.id==="report"?`<details open><summary>交付核对 · A-17</summary>${workQuality.report()}</details>`:""}
       ${r.evidence?`<details><summary>核对依据</summary><p>${r.evidence}</p></details>`:""}
       <details ${expanded?"open":""}><summary>执行过程</summary><ol>${r.steps.map(step=>"<li>"+step+"</li>").join("")}</ol></details>
       ${r.id==="report"?'<a class="btn primary" href="#handoff">查看报告与复用选项</a>':""}

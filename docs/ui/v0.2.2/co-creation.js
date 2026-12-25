@@ -8,6 +8,7 @@ const coCreation = (() => {
   }
   const reviews = {
     start: {
+      excluded:"不要求先建画布。首次使用要能直接查看摘要。",
       label:"首次使用路径",
       question:"文件更新后，旧摘要的出处怎么核对？",
       suggestion:"在已获准的当前项目中，从新对话选一份文件，摘要里的数字可以点回原文。用户需要整理资料时再加入画布。",
@@ -15,6 +16,7 @@ const coCreation = (() => {
       test:"用空白账号选择一份标有 32 人的文档，生成摘要后换成 35 人的新版。点旧摘要中的 32，仍应定位到旧版原句。"
     },
     resume: {
+      excluded:"不自动重提。原任务可能仍在执行，重复请求会增加费用。",
       label:"中断恢复",
       question:"摘要生成到一半关了窗口，回来时应该看到什么？",
       suggestion:"重开对话时先找回已有任务。已完成就显示原摘要，结果未知时先查进度。",
@@ -123,10 +125,11 @@ const coCreation = (() => {
   }
   function preview(){
     if(page!=="chat" || id!=="chief" || blockedBy() || !draft.trim() || taskCenter.review())return
-    pending=Object.freeze({vision:draft,revision,version:state.version,focus,label:reviews[focus].label})
+    pending=Object.freeze({vision:draft,revision,version:state.version,focus,label:reviews[focus].label,excluded:reviews[focus].excluded})
     show("交给技术架构师看什么？",fields([
       ["接收方",`Centaurus · 技术架构师 v${pending.version}`],
       ["愿景 r"+revision,'<p id="co-copy"></p>'],["待确认",reviews[pending.focus].question],
+      ["已排除方案",pending.excluded],
       ["交付",pending.label+" · 一条建议、一个风险和可复验的例子。"],
       ["方法",method+" · 仅用本次文字，不带文件、历史对话、记忆或审批。"],
       ["本次限制","只读评审，不写代码、不排期、不外发。仅模拟一次，无模型调用，0 元。"]

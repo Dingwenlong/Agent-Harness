@@ -27,13 +27,14 @@
 | 设计说明 | 离线交互 | 核对重点 |
 | --- | --- | --- |
 | [驾驶舱](pages/tasks.md) | [打开](index.html#tasks) | 组合筛选、查看进度和成果、核对两项交付、模拟验收，返回后保留原位置与条件。 |
-| [我的 Bot](pages/bots.md) | [打开](index.html#bots) | 从右栏或窄屏右上角打开名单，选择成员查看六个页签，也可手工修订或新建。 |
+| [我的 Bot](pages/bots.md) | [打开](index.html#bots) | 从右栏或窄屏右上角打开名单，B2 保留六个基础页签，B5 增加第七页「工作表现」。 |
 | [对话](pages/chat.md) | [打开](index.html#chat) | 点击右侧头像后选「进入对话」，也可从名单选择成员。技术架构师的只读报告可核对原任务与输入版本。 |
 | [职责](pages/role.md) | [打开](index.html#role) | 从 Bot 名称进入「职责」，核对目标、项目、可用材料、交付、禁止事项和生效版本。 |
 | [记忆](pages/memory.md) | [打开](index.html#memory) | 从工作记录提交复盘建议，回到「记忆」核对来源、作用项目和内容。 |
 | [技能与工具](pages/tools.md) | [打开](index.html#tools) | 核对岗位绑定的工作方法、版本和本机只读工具。文件写入、Git 和外发单独标明禁止。 |
 | [例行任务](pages/routines.md) | [打开](index.html#routines) | 从对话侧栏或已验收交付打开。检查负责人版本、触发条件、时区、执行方式及范围。 |
 | [工作记录](pages/history.md) | [打开](index.html#history) | 查看技术架构师的历史报告、版本、验收结论与本页操作。点「追溯」核对证据，再决定是否复盘。 |
+| [工作表现](pages/performance.md) | [打开](index.html#performance/architect) | 切换 7 / 30 天，核对首次通过、返工与主动停止，查看原任务、记忆对照和换模型后的重验范围。 |
 | [Bot Designer](pages/designer.md) | [打开](index.html#designer) | 从名单页的「新建 Bot」、Designer 对话、职责修订或已验收的报告进入。样例遇到同名技术架构师，建议修订 v1。 |
 | [项目对话 · @Bot](pages/mention.md) | [打开](index.html#mention) | 查看两轮对话和报告证据。在输入框左下角选接收方，核对补充目标。 |
 | [验收后复用](pages/handoff.md) | [打开](index.html#handoff) | 从驾驶舱或成员工作记录打开 A-17。先追溯证据，再从三个独立入口选择。 |
@@ -45,9 +46,10 @@
 3. [手工修订](index.html#designer/manual)试跑、发布后模拟回读不符。再从 A-17 接续新成员草案，Designer 演示同名岗位修订。重新核对、试跑、发布、启用并回读。
 4. 进入[例行任务](index.html#routines)单独开启触发，暂停，再恢复。模拟版本变化，先跳过一次，再核对下一次。只有确认本次执行才向驾驶舱添加一条待验收任务。
 5. 从[工作记录](index.html#history)追溯 A-17，将复盘建议交给用户确认，再试用撤回。
+6. 进入[工作表现](index.html#performance/architect)，展开「恢复流程检查」，切换近 7 天核对样本提示。模拟更换评审模型，展开 A-26 看当时为什么需要本人决定。切到个人项目，核对原报告、数字和建议均被清除。
 
 ## 演示边界
 
-保留目录结构即可离线打开。两个入口共用 frame.js、frame.css、bots.js、co-creation.js、task-center.js、work-preview.js、launch.js 和对应样式。「最近对话」回到当前项目样例。资料库、扩展中心、个人空间、设置、收件和搜索等既有静态稿在新标签页打开，保留本页草稿。其他同事可用 `#chat/chief`、`#chat/design`、`#chat/curator` 直接定位。
+保留目录结构即可离线打开。两个入口共用 frame.js、frame.css、bots.js、co-creation.js、task-center.js、work-preview.js、performance.js、launch.js 和对应样式。「最近对话」回到当前项目样例。资料库、扩展中心、个人空间、设置、收件和搜索等既有静态稿在新标签页打开，保留本页草稿。其他同事可用 `#chat/chief`、`#chat/design`、`#chat/curator` 直接定位。
 
 所有材料和结果均为合成样例。操作只影响当前页面，刷新重置。没有账号、网络、模型、文件访问或真实调度。回读、回退和权限拦截只演示界面状态，实际功能须独立验收。

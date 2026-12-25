@@ -26,13 +26,13 @@ SHEETS = {
              "D:11 C1-:9 C2-:7 C3-:5 C4-:3 RUN-:7 SEL-:11 PASTE-:4 DROP-:3 "
              "DIR1-:4 DIR2-:4 DIR3-:4 MT1-:3 MT2-:4 MT3-:4 MT4-:3"),
     "v0.2.1": ("V0.2.1", ("v0.2.1/acceptance",), "R1-:4 R2-:5 LANG-:12 CTX-:6"),
-    "v0.2.2": ("V0.2.2", ("v0.2.2/acceptance",), "TC-:16 BOT-:51 LAUNCH-:10 CTX-:7-8"),
+    "v0.2.2": ("V0.2.2", ("v0.2.2/acceptance",), "TC-:16 BOT-:51 LAUNCH-:10 CTX-:7-8 WORK-:18"),
     "v0.2.3": ("V0.2.3", ("v0.2.3/acceptance",),
-               "CLI-:6 MOB-:6 HOST-:6 CLOUD-:6 CBOT-:6 CRUN-:6 R3-:4 R4-:4 R5-:5 INT-:8 CTX-:9-10"),
+               "CLI-:6 MOB-:6 HOST-:6 CLOUD-:6 CBOT-:6 CRUN-:6 R3-:4 R4-:4 R5-:5 INT-:8 CTX-:9-10 EDGE-:12"),
     "cross-version": ("跨版本", (), "X-:10"),
 }
 PAGES = {"v0.2": ("interactions", 33), "v0.2.1": ("v0.2.1", 4),
-         "v0.2.2": ("v0.2.2", 11), "v0.2.3": ("v0.2.3", 10)}
+         "v0.2.2": ("v0.2.2", 12), "v0.2.3": ("v0.2.3", 11)}
 
 
 def read(path):
@@ -116,6 +116,32 @@ def check_decisions(keys, errors):
     compare(errors, "设计修订", expected, seen)
 
 
+def check_quality_batches(cases, errors):
+    """Catch coordinated edits to both the source and the matrix that move a gate."""
+    gates = {key: (goal, expected) for _, key, goal, _, _, expected, _ in cases
+             if key.startswith(("WORK-", "EDGE-"))}
+    plan = [row for _, row in table(read(HERE / "integration.md"))
+            if row[0].isdigit() and 3 <= int(row[0]) <= 14]
+    if [row[0] for row in plan] != [str(n) for n in range(3, 15)]:
+        errors.append("实施总纲缺少批次或顺序变化")
+        return
+    for group, start, sizes in (("WORK", 0, (2, 3, 5, 2, 4, 2)), ("EDGE", 6, (2,) * 6)):
+        first = 1
+        for batch, size in enumerate(sizes, 1):
+            last = first + size - 1
+            label = f"B{batch}" if group == "WORK" else f"阶段 {batch}"
+            span = f"{group}-{first:02}–{last:02}"
+            row = plan[start + batch - 1]
+            assigned = [item for item in row[-1].split("、") if item.startswith(("WORK-", "EDGE-"))]
+            if len(row) != 4 or assigned != [span]:
+                errors.append(f"实施总纲 {label} 应核对 {span}")
+            for number in range(first, last + 1):
+                key = f"{group}-{number:02}"
+                if key in gates and not all(field.startswith(label + " ") for field in gates[key]):
+                    errors.append(f"{key} 应随 {label} 验收")
+            first = last + 1
+
+
 def audit():
     errors, cases, keys = [], [], set()
     version = json.loads(read(ROOT / "apps/desktop/package.json"))["version"]
@@ -168,7 +194,7 @@ def audit():
                 errors.append(at + " 缺桌面实现或测试")
             if name == "interactions" and not any("/test/" in r for r in refs):
                 errors.append(at + " 缺交互回归入口")
-            if (name == "v0.2.3" or key.startswith("CTX-") or key in ("BOT-49", "BOT-50", "BOT-51")
+            if (name == "v0.2.3" or key.startswith(("CTX-", "WORK-")) or key in ("BOT-49", "BOT-50", "BOT-51")
                     or (name == "v0.2.1" and key.startswith(("R", "INT-")))):
                 fields = original.get(key, [])
                 if len(fields) != 2 or not all(fields) or expected != "。".join(fields) + "。":
@@ -201,6 +227,7 @@ def audit():
             errors.append(f"sources/{path.name} 原表来源须指向固定提交")
     index = read(HERE / "README.md")
     check_decisions(keys, errors)
+    check_quality_batches(cases, errors)
     for name in ("README", "evolution", "verification", "integration", "design-freeze"):
         check_links(name, read(HERE / (name + ".md")), errors)
     for name in SHEETS:

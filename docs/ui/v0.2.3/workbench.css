@@ -2,6 +2,21 @@
 .rail label,.rail #scene-menu{display:none}
 #workbench{max-width:540px;margin:0 auto 26px}
 #workbench[data-scene=cli]{max-width:none}
+#workbench[data-scene=quality]{max-width:700px}
+.quality-caption{font-size:13px;line-height:1.6;margin-top:12px;color:var(--muted)}
+.quality-scope{margin-top:4px}
+#workbench[data-scene=quality] :is(h2,h3){display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.quality-totals{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--sheet);border-radius:12px;margin-top:18px;padding:14px 0;font-variant-numeric:tabular-nums}
+.quality-totals>div{display:flex;align-items:center;flex-direction:column;gap:2px;padding:0 6px;text-align:center}
+.quality-totals strong{font-size:24px;line-height:1.35}
+.quality-totals span{font-size:13px;color:var(--secondary)}
+.quality-totals>div:first-child{color:var(--primary);border-right:1px solid var(--line)}
+.quality-row{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto;gap:16px;border-top:1px solid var(--line);padding-top:18px;margin-top:18px}
+.quality-row h3{font-size:15px}
+.quality-row p{font-size:14px;color:var(--secondary);margin-top:6px}
+.quality-question{background:var(--tint);color:var(--ink);border-radius:10px;padding:12px 16px;margin-top:16px}
+#workbench[data-scene=quality] .work-buttons .danger{margin-inline-start:auto}
+.work-buttons .btn{white-space:normal}
 .work-surface{border:1px solid var(--edge);border-radius:18px;overflow:hidden;box-shadow:var(--shadow)}
 .work-bar{display:flex;align-items:center;gap:9px;background:var(--sheet);border-bottom:1px solid var(--line);padding:14px 22px}
 .work-bar svg{color:var(--primary);width:19px;height:19px;flex:none}
@@ -50,6 +65,11 @@
   .rail #scene-menu{display:block;width:100%;padding:7px 10px;font-size:14px;min-height:40px}
 }
 @media(max-width:570px){
+  .quality-totals{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 0}
+  .quality-totals>div:first-child{grid-column:1/-1;flex-direction:row;justify-content:center;gap:8px;border-right:none}
+  .quality-row{grid-template-columns:minmax(0,1fr);gap:8px}
+  .quality-row button{min-height:44px;white-space:normal}
+  .work-buttons .btn{width:100%;min-height:44px}
   .work-bar{padding:12px 15px}
   .work-body{padding:15px 15px 0}
   .work-note{padding:0 15px}

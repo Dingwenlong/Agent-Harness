@@ -22,7 +22,10 @@ V0.2.3 的 R3–R5 在既有核心上接入 Web、VS Code、MCP 和外部 SDK，
 | ④ [云端任务](pages/cloud.md) | [选择云端快照](index.html#cloud) | 拦截仅本机输入、限额确认、查回原单、停止或验收 |
 | ⑤ [云端 Bot](pages/cloud-bot.md) | [试跑技术架构师](index.html#cloud-bot) | 独立草案、只读试跑、绑定回读、版本不符与暂停 |
 | ⑤ [云端例行](pages/cloud-routine.md) | [模拟每周或资料触发](index.html#cloud-routine) | 仅提醒、只执行一次、限额自动执行、去重、超限停派及撤销 |
+| ⑤ [云端工作表现](pages/quality.md) | [核对暂停中的评审](index.html#quality) | 对照原证据和历史样本、接管、切换模型、独立重验及再授权 |
 | ⑥ Web、VS Code、MCP 与外部 SDK | [继续核对多端行为](index.html#recovery) | 按下表检查端点权限和跨版本继承 |
+
+[跨端工作质量与执行资格](../../v0.2.3/execution-quality.md)贯穿六阶段。按 [EDGE-01–12](../../v0.2.3/acceptance.md#跨端工作质量与表现) 核对查单、暂停、云端验收、例行停派和委派权限。试跑与工作表现使用各自的合成记录，不合计本机与云端数据。
 
 ### 第六阶段与继承场景
 

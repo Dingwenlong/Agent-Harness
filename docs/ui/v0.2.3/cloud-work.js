@@ -60,6 +60,7 @@ function hostExample(s) {
     field("inFlight", step === "stopped" ? "0" : "1")
     if (step === "online") {
       log("runtimeChecks", t(s.recovered ? "sameAuthority" : "allReady"))
+      field("qEvidence", t("qHostChecks"))
       button("loseHost", "offline", "outline")
       button("drainHost", "draining", "outline")
     } else if (step === "draining") {
@@ -120,7 +121,10 @@ function cloudBotExample(s) {
     button("testMismatch", "mismatch", "text")
   } else {
     log("effectiveBinding", t("botVersion") + "\n" + t(step === "active" ? "readbackDone" : "futureBlocked"))
-    if (step === "active") button("pauseBot", "paused", "danger")
+    if (step === "active") {
+      button("pauseBot", "paused", "danger")
+      qualityLink(t)
+    }
     else button("restart", "start", "outline")
   }
 }
@@ -193,4 +197,5 @@ function cloudRoutineExample(s) {
     if (step !== "limited") button("nextRoutine", "limited", "outline")
   }
   button("revokeRoutine", "revoked", "danger")
+  if (s.ran) qualityLink(t)
 }

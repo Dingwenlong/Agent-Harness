@@ -46,7 +46,7 @@ document.body.innerHTML = `
   <dialog aria-labelledby="dialog-title"></dialog>
   <div id="flash" hidden role="status"></div>`
 previewFrame.mount()
-const tabs = {chat:"对话",role:"职责",memory:"记忆",tools:"技能与工具",routines:"例行任务",history:"工作记录"}
+const tabs = {chat:"对话",role:"职责",memory:"记忆",tools:"技能与工具",routines:"例行任务",history:"工作记录",performance:"工作表现"}
 const titles = {...tabs,tasks:"驾驶舱",bots:"我的 Bot",designer:"Bot Designer",mention:"项目对话",handoff:"验收后复用"}
 const bots = {
   chief:["AI Chief","chief","gold","梳理目标和优先级，建议由谁接手","本次需求与获准的任务摘要","优先列出等待你决定的事项"],
@@ -70,7 +70,7 @@ const current = active => active ? ' aria-current="page"' : ''
 const btn = (key,name,style="outline",disabled=false) =>
   `<button class="${style}" data-action="${key}"${disabled?" disabled":""}>${name}</button>`
 const fields = pairs => `<dl>${pairs.map(([key,val])=>`<dt>${key}</dt><dd>${val}</dd>`).join("")}</dl>`
-const url = (view,who=id) => `#${view}${who==="architect"?"":"/"+who}`
+const url = (view,who=id) => `#${view}${who==="architect"&&view!=="performance"?"":"/"+who}`
 const action = (view,label,style="outline",who=id) => `<a href="${url(view,who)}" class="btn ${style}">${label}</a>`
 const designer = (label="打开 Bot Designer") => action("designer",label,"primary","architect")
 const version = () => arch()?state.version:1
@@ -196,6 +196,7 @@ function role(){
   return `<section class="stack"><h2>岗位说明</h2>${fields([
     ["工作目标",bot[3]],["绑定项目",scope],["可读材料",bot[4]],["交付",arch()?"方案评审给出风险和验收样例。一致性检查按 P0 / P1 / P2 列出证据和修复建议。":"提供建议，由你决定是否采用。"],
     ["禁止事项",forbidden],["生效版本","v"+version()+(arch()&&state.version>1?" · 新增断线恢复核对":" · 已确认")]])}
+    ${arch()?workQuality.boundary():""}
     <details class="sheet"><summary>通用指令 · 随职责版本生效</summary><p>${coCreation.instruction}</p></details>
     <p>每次任务都要核对当下的项目权限。职责变更只影响后续任务。</p>
     ${arch()?`<div class="lines">
@@ -211,7 +212,7 @@ function memory(){
     <div class="lines"><div><div class="grow"><b>${bot[5]}</b><small>Centaurus · 来源于职责核对</small></div><span class="ok">已确认</span></div>
     ${arch()&&state.review?`<div><div class="grow"><b>优先检查恢复流程的幂等性</b><small>来自架构报告 A-17 · 复盘建议</small></div>
     ${state.review==="accepted"?'<span class="ok">已确认</span>':btn("remember","确认采用")}${btn("forget",state.review==="accepted"?"撤回":"忽略","text")}</div>`:""}</div>
-    ${arch()?action("history","从工作记录复盘","text"):""}</section>`
+    ${arch()?workQuality.layers()+action("history","从工作记录复盘","text"):""}</section>`
 }
 function toolsPage(){
   return `<section class="stack"><h2>技能与工具</h2><p>技能描述工作方法。每次读取资料前仍要核对范围和版本。</p>
@@ -243,7 +244,7 @@ function routines(){
 function history(){
   const review=taskCenter.review()
   const involved=review && (arch() || id==="chief")
-  return `<section class="stack"><h2>工作记录</h2>
+  return `<section class="stack"><div class="split"><h2>工作记录</h2>${action("performance","查看工作表现 "+svg("arrow"),"text")}</div>
     ${involved?`<div class="split"><div><a href="#tasks/C-01">${review.title}</a><small class="co-origin">${review.meta} · 产品共创 v1</small></div><span class="tag">${review.status}</span></div>`:""}
     ${arch()?`<div class="lines">
     ${log.map(([title,v])=>`<div><div class="grow"><b>${title}</b><small>本页操作 · Centaurus · v${v}</small></div></div>`).join("")}
@@ -312,7 +313,7 @@ function designPage(){
     <div class="actions">${n?btn("cancel",n===4?"暂不绑定":"退回草案","text"):""}${n===4?btn("mismatch","模拟回读不符"):""}
     ${paused()?action("role","查看暂停原因"):btn("advance",["核对草案","确认范围并冻结","批准试跑一次","确认发布 v"+next,"确认启用 v"+next][n],"primary")}</div>`}</section>`
 }
-const views = {tasks:()=>allowed()?taskCenter.view():blocked(),bots:roster,chat,role,memory,tools:toolsPage,routines,history,designer:designPage,mention,handoff}
+const views = {tasks:()=>allowed()?taskCenter.view():blocked(),bots:roster,chat,role,memory,tools:toolsPage,routines,history,performance:workQuality.view,designer:designPage,mention,handoff}
 // Read only the current sample. No activity is inferred from the avatar alone.
 function mountStatusRail(keys){
   const names=keys.map(key=>bots[key][0])
@@ -450,6 +451,7 @@ function render(){
   coCreation.mount()
   $("main").scrollTop = 0
   if(page==="tasks" && allowed()) taskCenter.mount(key)
+  if(page==="performance" && allowed()) workQuality.mount()
   paintBots()
 }
 const dialog = $("dialog")

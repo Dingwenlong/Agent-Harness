@@ -49,9 +49,9 @@ class MatrixTests(unittest.TestCase):
         rows, errors = check.audit()
         self.assertEqual(errors, [])
         self.assertEqual(len(check.SHEETS), 8)
-        self.assertEqual(len(rows), 555)
+        self.assertEqual(len(rows), 585)
         self.assertEqual(len({(r[0], r[1]) for r in rows}), len(rows))
-        for v, size in [("V0.2.1", 27), ("V0.2.2", 79), ("V0.2.3", 59)]:
+        for v, size in [("V0.2.1", 27), ("V0.2.2", 97), ("V0.2.3", 71)]:
             self.assertEqual(sum(r[0] == v for r in rows), size)
         page = check.render(rows)
         parsed = ExportRows()
@@ -72,18 +72,41 @@ class MatrixTests(unittest.TestCase):
     def test_host_cloud_members_and_routines_required_and_matched(self):
         self.assert_groups_required_and_matched(("HOST", "CBOT", "CRUN"))
 
-    def assert_groups_required_and_matched(self, groups):
+    def test_work_quality_required_and_matched(self):
+        self.assert_groups_required_and_matched(("WORK",), count=18, version="v0.2.2")
+
+    def test_edge_quality_required_and_matched(self):
+        self.assert_groups_required_and_matched(("EDGE",), count=12)
+
+    def test_quality_gates_stay_in_the_original_batches(self):
+        # Swap the milestones everywhere a normal source/matrix equality check looks.
+        changes = {}
+        for version, key, before, after in (("v0.2.2", "WORK-14", "B5", "B2"),
+                                            ("v0.2.3", "EDGE-09", "阶段 5", "阶段 4")):
+            for path in (check.DOCS / version / "acceptance.md", check.HERE / (version + ".md")):
+                changes[path] = re.sub(rf"(?m)^\| {key} \|.*$",
+                                       lambda m: m.group().replace(before, after), check.read(path))
+        self.assert_rejected(changes, "WORK-14 应随 B5 验收")
+        self.assert_rejected(changes, "EDGE-09 应随 阶段 5 验收")
+        plan = check.HERE / "integration.md"
+        self.assert_rejected({plan: check.read(plan).replace("EDGE-07–08", "EDGE-09–10")},
+                             "实施总纲 阶段 4 应核对 EDGE-07–08")
+
+    def assert_groups_required_and_matched(self, groups, count=6, version="v0.2.3"):
+        original = check.DOCS / version / "acceptance.md"
+        matrix = check.HERE / (version + ".md")
         prefix = r"(?m)^\| (?:" + "|".join(groups) + r")-\d{2} \|"
-        changes = {p: re.sub(prefix + r".*$", "", check.read(p)) for p in (self.original, self.matrix)}
-        keys = [f"{group}-{n:02}" for group in groups for n in range(1, 7)]
+        changes = {p: re.sub(prefix + r".*$", "", check.read(p)) for p in (original, matrix)}
+        keys = [f"{group}-{n:02}" for group in groups for n in range(1, count + 1)]
         self.assert_rejected(changes, "原表 缺失 " + "、".join(sorted(keys)))
-        changed = re.sub(prefix + r" [^|]+\| ", r"\g<0>变更", check.read(self.original))
         read = check.read
-        with patch.object(check, "read", lambda p: changed if p == self.original else read(p)):
-            _, errors = check.audit()
-        reasons = "\n".join(errors)
-        for key in keys:
-            self.assertIn(key + " 与原表场景或通过条件不一致", reasons)
+        for column in (" ", r" [^|]+\| "):
+            changed = re.sub(prefix + column, r"\g<0>变更", read(original))
+            with patch.object(check, "read", lambda p: changed if p == original else read(p)):
+                _, errors = check.audit()
+            reasons = "\n".join(errors)
+            for key in keys:
+                self.assertIn(key + " 与原表场景或通过条件不一致", reasons)
 
     def test_active_docs_cannot_link_to_removed_paths(self):
         for source in (check.ROOT / "README.md", check.DOCS / "ui/README.md",
@@ -151,7 +174,7 @@ class MatrixTests(unittest.TestCase):
         matrix = check.read(self.matrix).replace("| 设计 |", "| 未知 |", 1)
         self.assert_rejected({self.matrix: matrix}, "未知状态")
         index = check.HERE / "README.md"
-        self.assert_rejected({index: check.read(index).replace("| 555 |", "| 537 |")},
+        self.assert_rejected({index: check.read(index).replace("| 585 |", "| 555 |")},
                              "合计应为")
 
     def test_missing_page_and_section(self):

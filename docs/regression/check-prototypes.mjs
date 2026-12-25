@@ -6,6 +6,8 @@ import { mkdtemp, rmdir, unlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { workPerformance } from "./work-prototype.mjs"
+import { edgeQuality } from "./edge-prototype.mjs"
 
 const { chromium } = createRequire(new URL("../../apps/desktop/package.json", import.meta.url))("playwright-core")
 const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || "msedge", headless: true })
@@ -798,11 +800,12 @@ async function exportView() {
     execFileSync("python", ["-B", fileURLToPath(new URL("check.py", import.meta.url)), "--html", file])
     const { page } = await example()
     await page.goto(pathToFileURL(file).href)
-    const total = 555
+    const total = 585
     assert.equal(await page.locator("tbody tr").count(), total)
     for (const [name, id, count] of [
-      ["V0.2.1", "R1-03", 27], ["V0.2.2", "BOT-28", 79], ["V0.2.2", "BOT-51", 79],
-      ...["CLI", "MOB", "HOST", "CLOUD", "CBOT", "CRUN"].map(group => ["V0.2.3", group + "-06", 59])
+      ["V0.2.1", "R1-03", 27], ["V0.2.2", "BOT-28", 97], ["V0.2.2", "BOT-51", 97],
+      ["V0.2.2", "WORK-18", 97], ["V0.2.3", "EDGE-12", 71],
+      ...["CLI", "MOB", "HOST", "CLOUD", "CBOT", "CRUN"].map(group => ["V0.2.3", group + "-06", 71])
     ]) {
       await page.getByRole("button", { name, exact: true }).click()
       assert.equal(await page.innerText("#count"), count + " / " + total + " 项")
@@ -811,7 +814,7 @@ async function exportView() {
       await page.click("#reset")
     }
     await page.getByRole("button", { name: "V0.2.3", exact: true }).click()
-    assert.equal(await page.innerText("#count"), "59 / " + total + " 项")
+    assert.equal(await page.innerText("#count"), "71 / " + total + " 项")
     await page.fill("#query", "INT-")
     assert.equal(await page.innerText("#count"), "8 / " + total + " 项")
     await page.fill("#query", "INT-08")
@@ -830,8 +833,8 @@ async function exportView() {
 }
 
 try {
-  for (const test of [language, chatHistory, desktopFrame, members, coCreation, preview, clientPreview, connections, terminalAndMobile, hostedWork, exportView]) {
-    await test()
+  for (const test of [language, chatHistory, desktopFrame, members, coCreation, preview, clientPreview, connections, terminalAndMobile, hostedWork, workPerformance, edgeQuality, exportView]) {
+    await test(example)
     assert.deepEqual(errors, [])
     console.log(test.name + " OK")
   }

@@ -191,7 +191,7 @@ python -B docs/v0.2/contracts/check_provider_auth.py
 
 新增需求先对照[产品取舍与维护分工](docs/PRODUCT.md#这五份文档怎样保持有效)，按[当前证据](docs/CAPABILITY-MATRIX.md)确认已有能力与缺口。版本目录保留具体契约、变更历史和验收条件。涉及原行为的变更，同步维护受影响的长期文档和回归明细。
 
-跨版本开发及验收请先查[三版设计基线](docs/regression/design-freeze.md)、[跨版本实施总纲](docs/regression/integration.md)、[产品能力继承与回归矩阵](docs/regression/README.md)和[版本演进规范](docs/regression/evolution.md)。执行 `python docs/regression/check.py` 自动核对八张表的 555 项场景，含[会话历史与连续追问](docs/regression/integration.md#会话历史)、[共创与交接](docs/v0.2.2/designer-learning.md#共创与交接)、[CLI、手机遥控及云任务](docs/v0.2.3/terminal-mobile.md)、[自托管](docs/v0.2.3/self-hosted.md)和[云端 Bot 与 Routine](docs/v0.2.3/cloud-bots.md)。按 [V0.2.1 核心](docs/regression/v0.2.1.md)、[V0.2.2 驾驶舱与 Bot](docs/regression/v0.2.2.md)、[V0.2.3 多端与联合验收](docs/regression/v0.2.3.md)依次开发，三语贯穿各版。矩阵检查只核对设计与证据索引，运行验收另行取证。
+跨版本开发及验收请先查[三版设计基线](docs/regression/design-freeze.md)、[跨版本实施总纲](docs/regression/integration.md)、[产品能力继承与回归矩阵](docs/regression/README.md)和[版本演进规范](docs/regression/evolution.md)。执行 `python docs/regression/check.py` 自动核对八张表的 585 项场景，含[会话历史与连续追问](docs/regression/integration.md#会话历史)、[共创与交接](docs/v0.2.2/designer-learning.md#共创与交接)、[CLI、手机遥控及云任务](docs/v0.2.3/terminal-mobile.md)、[自托管](docs/v0.2.3/self-hosted.md)、[云端 Bot 与 Routine](docs/v0.2.3/cloud-bots.md)、[工作表现](docs/v0.2.2/work-quality.md)和[跨端执行资格](docs/v0.2.3/execution-quality.md)。按 [V0.2.1 核心](docs/regression/v0.2.1.md)、[V0.2.2 驾驶舱与 Bot](docs/regression/v0.2.2.md)、[V0.2.3 多端与联合验收](docs/regression/v0.2.3.md)依次开发，三语贯穿各版。矩阵检查只核对设计与证据索引，运行验收另行取证。
 
 | 主题 | 阅读入口 |
 | --- | --- |
