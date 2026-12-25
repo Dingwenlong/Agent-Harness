@@ -1,6 +1,6 @@
 # V0.2.1 R1 实施前技术评审
 
-**R1.0 契约与兼容基线已签核（`bf1226a`），R1.1 待复核。** 按[实施方案与 14 项对照](r1-implementation.md)执行。资源数值是首轮验证预算，调整须记录同等隔离和压力证据。文中的只读样本不能代替 Windows 实机、迁移或桌面验收。
+**R1.0 契约与兼容基线已签核（`bf1226a`）。** R1.1–R1.5 的修订已进入 R2，见[实施方案与 14 项对照](r1-implementation.md)及[本版收口复核](closeout.md)。资源数值是首轮验证预算，调整须记录同等隔离和压力证据。文中的只读样本不能代替 Windows 实机、迁移或桌面验收。
 
 [AD38 与 AD42](architecture-v0.2.1.md) · [Runtime 契约](runtime-contract.md) · [语言契约](language-contract.md) · [验收原表](acceptance.md) · [历史来源](../v0.2/conversation-context.md) · [实施验证矩阵](#六实施验证矩阵)
 

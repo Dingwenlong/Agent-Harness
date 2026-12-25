@@ -4,7 +4,7 @@
 
 Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工具整理资料、检查代码，也可以让 ChatGPT 根据每一步的结果继续规划。**任务按项目（Space）组织，无需创建画布，最终成果由你验收。**
 
-**Windows x64 · [V0.2.0-alpha.6 内部基线 · p21](docs/v0.2/beta.md)**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
+**Windows x64 · [V0.2.1-preview.1 内部复验](docs/v0.2.1/closeout.md)**　[快速开始](#快速开始) · [数据与权限](#数据与权限) · [开发与验证](#开发与验证) · [文档导航](#文档导航)
 
 当前维护 [V0.2.0](docs/v0.2/README.md)。[V0.2.1](docs/v0.2.1/README.md)、[V0.2.2](docs/v0.2.2/README.md) 和 [V0.2.3](docs/v0.2.3/README.md) 依次实施。设计稿与原型的功能范围以各版验收为准。
 
@@ -146,7 +146,7 @@ npm start
 
 `npm start` 和 `npm test` 会校验桌面构建与实际启动的守护进程。若版本、协议、CTSK 版本或文件摘要不一致，请在仓库根目录依次执行 `cargo build --release --locked -p agent-daemon` 和 `npm --prefix apps/desktop run build`。
 
-`npm start` 可体验本机任务。联网模型需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v0.2.0-alpha.6/Centaurus.exe`。打包目录须尚不存在。此包未签名。
+`npm start` 可体验本机任务。联网模型需要打包后的个人版。退出开发窗口后，在 `apps/desktop` 目录执行 `npm run package:personal`，然后打开仓库下的 `target/desktop-v0.2.1-preview.1/Centaurus.exe`。打包目录须尚不存在。此包未签名。
 
 以上是本地构建示例。当前 V0.2.0 内部基线包的文件名、源码提交和 SHA-256 以 [p21 收口记录](docs/v0.2/beta.md#当前构建与回归)为准。附注标签 `v0.2.0-internal.p21` 固定包含验收记录的提交 `6363160`。
 
@@ -157,11 +157,14 @@ Windows 个人版沿用原有的 `%LOCALAPPDATA%\Centaurus 2.9 Preview` 数据�
 <details>
 <summary>运行 Rust 工作区测试、桌面回归和离线契约检查</summary>
 
-先完成上方构建，再从仓库根目录运行。
+先完成上方构建，再从仓库根目录运行。Windows 测试使用仅当前用户可写的私有临时目录。若 Rust 子进程无法创建目录联接，改用 [Junction 复验入口](docs/v0.2.1/closeout.md#真实目录联接)的 `-Workspace` 模式。它会执行发布配置的全量测试，结束后须重建默认特性的发布程序与桌面，再运行桌面检查。
 
 ```powershell
 cargo test --workspace
+cargo build --locked -p agent-daemon --features runtime-isolation
+$env:CENTAURUS_TEST_DAEMON = (Resolve-Path .\target\debug\agent-daemon.exe).Path
 npm --prefix apps/desktop test
+Remove-Item Env:CENTAURUS_TEST_DAEMON
 npm --prefix apps/desktop run test:legacy
 ```
 

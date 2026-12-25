@@ -82,3 +82,5 @@ Rust 定向执行 Runtime 70 项、存储 34 项，另跑 R2 专项 8 项（部�
 **三语专项**　[LANG-01–12 复验记录](lang-verification.md)按原型、桌面和 Lite 分列。保留 [R1 的环境缺口](r1-implementation.md#r15-复核入口)，包括未安装 Node.js 和 Electron 的干净 Windows、真实锁屏及同用户跨登录桌面切换。原型与隔离结果不能代替这些实测。
 
 **停用与回接**　先关观察连接并核对待结算项。只有仍在 8 的资料可直接回接原 R1 入口。已有 9 的新回执时保留原账并前向修复，禁止自动替换登记或重发操作。
+
+**Preview 1 增补**　独立清单端的 `operation.get` 可按 `dispatch.release` 查询同一份受限继续决定。原桌面保持专用查账，详见[派发控制迁移](runtime-contract.md#客户端重启与查账)。双入口同时读取、排队写入、慢端与 Lite 等待共同负载的数据及复跑命令见[收口清单](closeout.md)。
