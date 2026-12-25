@@ -6,7 +6,7 @@
 
 **版本状态**　以 `7e1a93b` 为 R1 收口点，进入 [R2 多客户端、事件流控与内部 SDK](r2-implementation.md)。[R1 当前主机取证与待验环境](r1-implementation.md#r15-复核入口)继续单列。版本范围沿用[三版冻结基线](../regression/design-freeze.md)。先完成 R1 与 R2，再开发 [V0.2.2 驾驶舱与 Bot](../v0.2.2/README.md)。[V0.2.3 多端接入](../v0.2.3/README.md)沿用前两版交付。
 
-**会话历史增补。** [新对话示例](../ui/v0.2.1/index.html#chat/history)演示从空白对话直接询问上次的结论。当前只开放本机找回与来源复核。[CTSK 9 候选及隔离演练](ctsk9/README.md)已补充 Rust 原生切换、进程中断与回滚复核。普通套餐连续追问、从历史消息继续和可选项目自动参考，待[专项存储评审](r2-history-storage-review.md)独立签核后再开发。见[运行约束](runtime-contract.md#对话历史)与 [CTX-01–06](acceptance.md#会话历史)。
+**会话历史增补。** [新对话示例](../ui/v0.2.1/index.html#chat/history)演示从空白对话直接询问上次的结论。[CTSK 9 候选及隔离演练](ctsk9/README.md)已通过[专项存储评审](r2-history-storage-review.md)，允许实施普通套餐连续追问、从历史消息继续和可选项目自动参考。当前产品只开放本机找回与来源复核。见[运行约束](runtime-contract.md#对话历史)与 [CTX-01–06](acceptance.md#会话历史)。
 
 ## 实施顺序
 

@@ -316,10 +316,20 @@ def verify_constraints(db, register=True):
         with _undo(db, "limited"):
             _claim(db, d, one, future="session")
             _settle(db, d, one)
-            _claim(db, b, one, [_segment(d)])
+            # The first derivative cannot widen its own reuse, even before
+            # anyone attempts to read that derivative in another session.
+            with rejects("history scope or manifest"):
+                _claim(db, b, one, [_segment(d)], future="project")
+            _claim(db, b, one, [_segment(d)], future="session")
             _settle(db, b, one)
             with rejects("history scope or manifest"):
+                _claim(db, c, one, [_segment(b)], future="project")
+            with rejects("history scope or manifest"):
                 _claim(db, c, three, [_segment(b)])
+            with rejects("history scope or manifest"):
+                _claim(db, c, three, [_segment(b)], future="none")
+            _claim(db, c, one, [_segment(b)], future="none")
+            _settle(db, c, one, bind=False)
 
         _claim(db, b, two, [_segment(a)])
         with rejects("invalid history segment"):
@@ -336,6 +346,37 @@ def verify_constraints(db, register=True):
             db.execute("UPDATE session_heads SET archived=1 WHERE session_id=?", (one,))
         with rejects("revoke history before permit change"):
             db.execute("DELETE FROM model_access WHERE session_id=?", (one,))
+        with _undo(db, "privacy"):
+            # No-op writes and grants for an unrelated project must not
+            # interfere with a downgrade once this scope has been revoked.
+            _seed(db, (P[0], _id("other project")), [_id("other session")])
+            session_mode = """UPDATE sessions SET privacy_mode=?1,
+                scope_json=json_set(scope_json,'$.privacy_mode',?1)
+                WHERE owner_id=?2 AND space_id=?3 AND session_id=?4"""
+            space_mode = "UPDATE spaces SET privacy_mode=? WHERE owner_id=? AND space_id=?"
+            db.execute(session_mode, ("sync_to_platform", *P, one))
+            db.execute(space_mode, ("sync_to_platform", *P))
+            with rejects("revoke history before session privacy change"):
+                db.execute(session_mode, ("local_only", *P, one))
+            with rejects("revoke history before space privacy change"):
+                db.execute(space_mode, ("local_only", *P))
+            _policy(db, "source", one, 2, "none")
+            with rejects("revoke history before session privacy change"):
+                db.execute(session_mode, ("local_only", *P, one))
+            _policy(db, "target", one, 2, "none")
+            _check(db.execute(session_mode, ("local_only", *P, one)).rowcount == 1,
+                   "revoked session could not leave sync")
+            with rejects("revoke history before space privacy change"):
+                db.execute(space_mode, ("local_only", *P))
+            for sid in (two, three):
+                for kind in ("source", "target"):
+                    _policy(db, kind, sid, 2, "none")
+            _check(db.execute(space_mode, ("local_only", *P)).rowcount == 1,
+                   "revoked project could not leave sync")
+            db.execute(space_mode, ("sync_to_platform", *P))
+            db.execute(session_mode, ("sync_to_platform", *P, one))
+            _check(not db.execute("SELECT 1 FROM history_eligible WHERE owner_id=? AND space_id=?", P).fetchone(),
+                   "returning to sync resurrected prior history")
         with rejects("bound history position"):
             db.execute("UPDATE session_turns SET response='changed' WHERE session_id=?", (one,))
         with _undo(db, "edit"):

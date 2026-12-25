@@ -1,10 +1,10 @@
 # CTSK 9 候选 DDL 与隔离迁移记录
 
-**待独立签核。** 在 `fabb9f4` 的 Python 演练基础上增加 Rust 隔离验证，范围限于 [CTX-06 的存储与兼容性](../r2-history-storage-review.md#五ctsk-9-迁移与回滚演练)。产品仍只打开 CTSK 8。普通构建无升级入口，旧对话没有新增外发许可。CTX-01–06 保留原验收状态。
+**CTSK 9 候选方案已签核。** 在 `fabb9f4` 和 `3bd732a` 的隔离演练基础上修正许可范围与隐私降级约束，复跑并冻结下方模式摘要。签核范围限于[存储与兼容性](../r2-history-storage-review.md#五ctsk-9-迁移与回滚演练)，允许开展 CTX-01–06 实施。产品仍只打开 CTSK 8。普通构建无升级入口，旧对话没有新增外发许可。CTX-01–06 保留原验收状态。
 
-## 本次请复核的三项决定
+## 冻结的三项决定
 
-1. **旧回执不补授权。** 仅提议本人主窗口、同一资料实例和项目内的 ChatGPT 套餐普通文本使用新用途。已存在的问答不建立来源。只读取历史、没有未来许可时，回答仍为 `local_only`。新范围 `conversation_reuse_v1` 只属于模型回执，禁止解释为通用同步许可。使用某条回答与接受成果、积累经验分开。
+1. **旧回执不补授权。** 仅允许本人主窗口、同一资料实例和项目内的 ChatGPT 套餐普通文本使用新用途。已存在的问答不建立来源。只读取历史、没有未来许可时，回答仍为 `local_only`。新范围 `conversation_reuse_v1` 只属于模型回执，禁止解释为通用同步许可。使用某条回答与接受成果、积累经验分开。
 2. **受理、派发、结算必须可逐项核对。** [候选 DDL](candidate.sql) 的五张表以主体和项目限定操作、策略、请求、轮次及有序来源。项目和目标会话共同限制读入，项目和来源会话共同限制未来用途。策略每次修订都推进代次。撤销再开启不能复活旧来源。完整依赖按最终目标复核，最多 16 层、256 个不同任务，递归查询另设 4,096 个任务与深度组合的上限，超限整组拒绝。
 3. **原文件恢复仅限尚未放行业务的窗口。** 需同时确认未放行、原文件身份一致、当前模式及逐表摘要与刚迁移的结果完全相符、备份仍可验证。任一条件未知或已有新回执均保留 9，停写并向前修复。应用偏好、配对、待查记录和密钥不跟随任务库回滚。
 
@@ -45,13 +45,26 @@ cargo test --locked -p agent-daemon --bin agent-daemon --features runtime-isolat
 | Rust 原生中断 | 6 个独立子进程在建表、父表复制、子表复制、复原模式、更新版本及提交后分别退出。前 5 次重开并比对完整 8，最后一次重开比对完整 9。保留父进程原文件句柄，每次重新取得根锁 |
 | Rust 并发拒绝 | 备份被篡改时未进入升级，升级中第二写入方不能改备份，恢复时如有 WAL 读者则保留 9。原 8 预编译写语句也不能跨版本执行 |
 | 跨实现复核 | Rust 独立打开 Python 留下的已结算合成副本。5 条新回执逐条通过 `cloud::allowed`、范围序列化、结果摘要和证据对象比对。此副本没有写回演练原库 |
-| 新关系约束 | 65 项拒绝断言及 21 组独立事务，后者 13 次提交、8 次拒绝，其中 3 次由延迟外键在 COMMIT 时拒绝。覆盖同会话、同项目跨会话、跨项目拒绝、A → B → C 上游撤权再开、摘要和顺序、重复操作、未返回预留、结算后丢响应按原单查询 |
+| 新关系约束 | 72 项拒绝断言及 21 组独立事务，后者 13 次提交、8 次拒绝，其中 3 次由延迟外键在 COMMIT 时拒绝。覆盖同会话、同项目跨会话、跨项目拒绝、A → B → C 上游撤权再开、摘要和顺序、重复操作、未返回预留、结算后丢响应按原单查询 |
+| P1-01 · 最窄许可 | A 仅限当前会话。B 即使在同一会话引用 A，申请项目范围也在认领时被拒。B 改为会话范围后可结算。C 在同会话仍不能提至项目范围，跨会话即使选择不供后续参考也不能读取 B |
+| P2-01 · 隐私降级 | 退出同步前必须撤销对应会话的来源和目标许可。项目内任一会话仍有许可时，项目不能降级。其他项目不受影响。全部撤销后可降级，重开同步不会恢复旧来源 |
 | 回滚与回接 | 未放行且精确匹配时恢复成功。业务已开放、状态不明、模式不符及已写入新回执的副本均拒绝回退。p21 重开恢复后的 8 成功，Runtime 原登记查回一次待查操作，第二次为空。DPAPI 重开原合成账本，不重导入、不重授权。已结算总计 16 Token 的工具任务与另一笔未知用量保持区分 |
 
-本轮 Python SQLite 为 3.49.1。候选模式摘要为 `8b03d217f4f4fae1ad475fde12f061108d5e16c4b4413f1ec4f326f29b3b6d0f`。取 `sqlite_schema` 的 type、name、tbl_name、sql 按 type 和 name 排序后，对 Python 行列表的 UTF-8 repr 求 SHA-256。仅供本轮核对，Rust 参考模式尚待签核冻结。
+本轮 Python SQLite 为 3.49.1。冻结的候选模式摘要为 `fb6124969d835ea479822cd5dca8939162997a7d2feb834fb921559cbfd4b4e7`。取 `sqlite_schema` 的 type、name、tbl_name、sql 按 type 和 name 排序后，对 Python 行列表的 UTF-8 repr 求 SHA-256。Rust 独立构造参考模式并逐行核对。
 
-## 留到签核后
+## 运行时接入核对
+
+下表记录本次核对的现有入口和接入 9 时必须一起验证的行为。正式构建、资料库和验收矩阵尚未切换。
+
+| 入口 | 当前行为 | CTX 实施与验证 |
+| --- | --- | --- |
+| [Store](../../../core/agent-storage/src/local_tasks/store.rs) 和 [Runtime](../../../core/agent-daemon/src/runtime/root.rs) | `existing_v8` 先只读核对版本，再在事务内复查。初始化与旧版回接继续用 8 | 显式离线升级。保留 8 的建表顺序，再装 9。核对唯一锁、原文件绑定及完整模式，拒绝静默升级和不兼容时建空库 |
+| [模型连接](../../../core/agent-storage/src/local_tasks/store/cloud.rs) 和 [统一账本](../../../core/agent-daemon/src/personal/store/unified.rs) | 模型每次重开均按 8 的参考模式、主体和物理文件核验 | 对绑定的版本选择参考模式，保留 CTPA 的原导入身份。升级、回接和重连均不得重复导入或改变许可 |
+| [工作线程](../../../core/agent-storage/src/local_tasks/store/workers.rs) 和 [事件读取](../../../core/agent-storage/src/local_tasks/store/events/reader.rs) | 工作线程另开写连接，事件和清单共用严格读连接 | 主库、模型和工作线程写连接只在确认是 9 后同时注册 `ctsk8_writer`、`ctsk9_writer` 和受限函数。8 的旧句柄不得获得新函数。读连接核验匹配版本，不注册写入方 |
+| [模型账](../../../core/agent-daemon/src/personal/ledger.rs) 和 [回执](../../../core/agent-daemon/src/personal/ledger/record.rs) | 版本检查及 `calls::close` 分别列出 6、7、8。现有范围核验只接受 `local_only` | 同步验证 API 多轮用量结算和中断恢复。新范围按冻结尝试逐字段核对。撤权后按原键结算费用，丢弃不可交付的回答，不再次发送 |
+| [桌面会话](../../../apps/desktop/web/shell/projectDesk.tsx) 与 [构建配对](../../../apps/desktop/verify-build.mjs) | 当前在 `chat.execute` 返回后调用 `sessions.record`，构建身份声明 8 | 9 已在同一事务落轮次时，按位置与版本回读，禁止双写。覆盖同文异轮、丢响应与重连。同步核对 [daemon](../../../core/agent-daemon/src/main.rs) 的版本声明，保留 [p21 回接](../../../apps/desktop/test/runtimeP21.mjs) 的 8 样本 |
+
+## 验证边界
 
 - 桌面 p21 此处仅调用原版守护进程，R1 复用与 `7e1a93b` 相同的严格打开代码，未启动另一份 R1 整包。未模拟整机掉电、真实磁盘耗尽或存储介质故障。
-- 正式迁移需同时复核 [Store](../../../core/agent-storage/src/local_tasks/store.rs)、[Runtime](../../../core/agent-daemon/src/runtime/root.rs)、[模型连接](../../../core/agent-storage/src/local_tasks/store/cloud.rs)、[工作线程](../../../core/agent-storage/src/local_tasks/store/workers.rs)、[事件读取](../../../core/agent-storage/src/local_tasks/store/events/reader.rs)及[模型账版本与结算](../../../core/agent-daemon/src/personal/ledger.rs)。旧版安装顺序和 writer8 不得改变，新版写连接须同时满足两代校验。
-- DDL 只能验证存储关系。实际账号证明、同意手势、受限派发、撤销与网络首包交错、跨库故障、字节预算、请求正文和零重复调用，须在独立签核后按 [CTX 验证矩阵](../r2-history-storage-review.md#六复验矩阵)另行取证。
+- DDL 只能验证存储关系。实际账号证明、同意手势、受限派发、撤销与网络首包交错、跨库故障、字节预算、请求正文和零重复调用，须在实施中按 [CTX 验证矩阵](../r2-history-storage-review.md#六复验矩阵)另行取证。

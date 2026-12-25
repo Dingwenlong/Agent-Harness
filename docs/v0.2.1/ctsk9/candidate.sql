@@ -249,6 +249,7 @@ AND (WITH RECURSIVE upstream(task_id,depth) AS (
     LIMIT 4097)
   SELECT count(DISTINCT u.task_id)<=256 AND count(*)<=4096
     AND count(*) FILTER (WHERE u.depth>16 OR b.task_id IS NULL OR
+      (a.future_scope='project' AND b.future_scope<>'project') OR
       (b.session_id<>a.session_id AND (a.read_scope<>'project' OR b.future_scope<>'project')))=0
   FROM upstream u LEFT JOIN history_eligible b ON b.owner_id=a.owner_id AND b.space_id=a.space_id
     AND b.task_id=u.task_id AND b.recipient=a.recipient);
@@ -343,3 +344,13 @@ CREATE TRIGGER history_network_remove BEFORE DELETE ON model_access
 WHEN EXISTS (SELECT 1 FROM history_enabled e WHERE e.owner_id=OLD.owner_id
     AND e.space_id=OLD.space_id AND e.session_id=OLD.session_id)
 BEGIN SELECT RAISE(ABORT,'revoke history before permit change'); END;
+CREATE TRIGGER history_session_privacy BEFORE UPDATE OF privacy_mode ON sessions
+WHEN OLD.privacy_mode='sync_to_platform' AND NEW.privacy_mode<>'sync_to_platform'
+  AND EXISTS (SELECT 1 FROM history_enabled e WHERE e.owner_id=OLD.owner_id
+    AND e.space_id=OLD.space_id AND e.session_id=OLD.session_id)
+BEGIN SELECT RAISE(ABORT,'revoke history before session privacy change'); END;
+CREATE TRIGGER history_space_privacy BEFORE UPDATE OF privacy_mode ON spaces
+WHEN OLD.privacy_mode='sync_to_platform' AND NEW.privacy_mode<>'sync_to_platform'
+  AND EXISTS (SELECT 1 FROM history_enabled e
+    WHERE e.owner_id=OLD.owner_id AND e.space_id=OLD.space_id)
+BEGIN SELECT RAISE(ABORT,'revoke history before space privacy change'); END;
