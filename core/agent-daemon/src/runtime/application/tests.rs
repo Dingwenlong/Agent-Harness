@@ -1,6 +1,8 @@
 use super::*;
 use std::process::{Command, Stdio};
 
+#[path = "multi.rs"]
+pub(super) mod multi;
 #[path = "restore_tests.rs"]
 mod restore_tests;
 

@@ -9,9 +9,10 @@ import {setTimeout as delay} from "node:timers/promises"
 
 const {outputFiles}=await build({stdin:{contents:[
   'export * from "./shared/uiLocale"','export * from "./shared/reviewLanguage"',
+  'export * from "./electron/runtime/applicationLocale"',
   'export * from "./electron/tasks/dispatch"'].join("\n"),resolveDir:process.cwd(),loader:"ts"},
   platform:"node",bundle:true,write:false,format:"esm"})
-const {requestReview,renderReview,reviewBytes,packs,approved,applyLocale,dispatchController}=
+const {requestReview,renderReview,reviewBytes,packs,approved,applyLocale,uiLocale,applicationLocale,dispatchController}=
   await import("data:text/javascript;base64,"+Buffer.from(outputFiles[0].contents).toString("base64"))
 const hash=(request,presentation)=>createHash("sha256").update(reviewBytes(request,presentation)).digest("hex")
 const original="<b>不要变更</b>\nEnglish and 繁體中文 · 原文"
@@ -126,6 +127,53 @@ for(const mutate of [view=>view.get("meter").hidden=true,view=>view.get("text").
   view.get("no").emit("click")
   assert.equal(view.events.length,1)
   assert.equal(view.events[0].value,false)
+}
+
+// LANG-09. A notification from a second client refreshes ordinary UI during
+// review, without replacing the disclosure, extending its TTL or granting it.
+{
+  let changed,saved={uiLocale:"zh-CN",revision:1}
+  const host=applicationLocale(()=>{},async()=>assert.fail("unexpected pending operation"))
+  await host.attach({
+    closed:new Promise(()=>{}),
+    onLocaleChanged(fn){changed=fn;return ()=>{changed=undefined}},
+    async locale({op}){
+      if(op==="settings.locale.recover")return {pending:0,receipts:[]}
+      assert.equal(op,"settings.locale.get")
+      return saved
+    }
+  })
+  for(const next of ["en","zh-TW","zh-CN"]){
+    const current=saved.uiLocale
+    assert.equal(uiLocale(),current)
+    const req=requestReview(String(saved.revision).repeat(32),expires,uiLocale(),{...tools,text:(original+"\n").repeat(48)})
+    const shown=renderReview(req),digest=hash(req,shown)
+    const view=show(req),scroll=view.get("disclosure")
+    scroll.scrollTop=180
+    scroll.emit("scroll")
+    saved={uiLocale:next,revision:saved.revision+1}
+    changed(saved.revision)
+    await new Promise(resolve=>setImmediate(resolve))
+    assert.equal(uiLocale(),next)
+    assert.equal(view.document.documentElement.lang,current)
+    assert.equal(view.document.title,shown.title)
+    for(const [id,text] of Object.entries(shown.fields))assert.equal(view.get(id).textContent,text)
+    assert.equal(scroll.scrollTop,180)
+    assert.equal(view.get("yes").disabled,true)
+    view.click()
+    assert.deepEqual(view.events,[])
+    view.bottom()
+    view.click()
+    for(let i=0;i<20&&!view.events.length;i++)await delay(5)
+    assert.equal(view.events.length,1)
+    const proof=view.events[0].value
+    const alternate=hash(req,renderReview({...req,locale:next}))
+    assert(!approved({...proof,presentation_digest:alternate},req,digest))
+    assert(approved(proof,req,digest))
+    assert(!approved(proof,req,digest,expires))
+    assert.equal(show(issue(uiLocale())).document.documentElement.lang,next)
+  }
+  host.dispose()
 }
 
 // The original Rust desktop-dispatch v1 transcript accepts no unrecognized

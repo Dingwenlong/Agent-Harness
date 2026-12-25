@@ -23,6 +23,9 @@ mod endpoint;
 mod service;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(in crate::runtime) use tests::multi::Peer as LocalePeer;
+mod watch;
 
 const FAILED: &str = "preferences_unavailable";
 const REQUIRED: &str = "pairing_required";
@@ -40,6 +43,9 @@ pub(super) const ROLE: &str = "centaurus.desktop.v1";
 enum Action {
     #[serde(rename = "settings.locale.get")]
     Get,
+    // Internal signed RPC only. The desktop cannot nominate a callback.
+    #[serde(rename = "settings.locale.subscribe")]
+    Subscribe { suffix: String },
     #[serde(rename = "settings.locale.pair")]
     Pair,
     #[serde(rename = "settings.locale.restore")]
@@ -166,11 +172,18 @@ impl Scope {
 
 #[derive(Default)]
 struct Updates {
-    // R1 has exactly one current desktop connection per resident daemon.
+    // One desktop connection per resident daemon. Lite also runs standalone.
     sender: Option<SyncSender<u64>>,
     grant: Option<(String, i64)>,
+    applied: u64,
 }
 impl Updates {
+    fn apply(&mut self, lite: &lite::Lite, language: &str, revision: u64) {
+        if revision >= self.applied {
+            self.applied = revision;
+            lite.set_locale(language)
+        }
+    }
     fn emit(&mut self, id: &str, revision: u64) {
         if !self
             .grant
@@ -197,6 +210,7 @@ struct Inner {
     lite: Arc<lite::Lite>,
     updates: Arc<Mutex<Updates>>,
     writer: Mutex<Option<endpoint::Running>>,
+    observer: Mutex<Option<watch::Observer>>,
     stopped: AtomicBool,
 }
 #[derive(Clone)]
@@ -208,9 +222,14 @@ impl Application {
             lite,
             updates: Default::default(),
             writer: Default::default(),
+            observer: Default::default(),
             stopped: false.into(),
         }));
-        app.elect()?;
+        if app.elect()?.is_none() {
+            // A standalone follower also hosts Lite confirmations. Only
+            // reuse existing approval, never pair or create a key on start.
+            let _ = app.handle_live(json!({"op":"settings.locale.get"}), Arc::new(true.into()));
+        }
         Ok(app)
     }
     fn elect(&self) -> Result<Option<Arc<service::Writer>>> {
@@ -228,6 +247,7 @@ impl Application {
         // Release the election mutex before joining any endpoint threads.
         self.0.stopped.store(true, Ordering::Release);
         let mut running = self.0.writer.lock().map_err(|_| FAILED)?.take();
+        self.0.observer.lock().map_err(|_| FAILED)?.take();
         let stopped = running.as_mut().map_or(Ok(()), endpoint::Running::stop);
         *self.0.updates.lock().map_err(|_| FAILED)? = Updates::default();
         stopped
@@ -236,10 +256,9 @@ impl Application {
         let (tx, rx) = mpsc::sync_channel(8);
         // Drop the previous sender even if it never saw an event.
         // A replacement must prove its registration before receiving changes.
-        *self.0.updates.lock().unwrap_or_else(|e| e.into_inner()) = Updates {
-            sender: Some(tx),
-            grant: None,
-        };
+        let mut updates = self.0.updates.lock().unwrap_or_else(|e| e.into_inner());
+        updates.sender = Some(tx);
+        updates.grant = None;
         rx
     }
     #[cfg(test)]
@@ -270,7 +289,7 @@ impl Application {
             }
             Action::Lookup { .. } => {}
             Action::ResolveUnknown { slot } if size == 2 && hex(slot, 64) => {}
-            Action::ResolveUnknown { .. } => return Err(INVALID),
+            Action::ResolveUnknown { .. } | Action::Subscribe { .. } => return Err(INVALID),
             _ if size != 1 => return Err(INVALID),
             _ => {}
         }
@@ -301,7 +320,7 @@ impl Application {
         } else {
             action.clone()
         };
-        let answer = match run(&key, first.clone(), None) {
+        let mut answer = match run(&key, first.clone(), None) {
             Err(REKEY) if create => {
                 key = scope.credentials(true, Some(&B64.encode(key.public_key().as_ref())))?;
                 run(&key, first, None)?
@@ -309,6 +328,19 @@ impl Application {
             Err(REKEY) => return Err(REQUIRED),
             other => other?,
         };
+        if matches!(action, Action::Revoke) {
+            self.0.observer.lock().map_err(|_| FAILED)?.take();
+        } else if answer.value["revision"].is_u64()
+            && watch::attach(&self.0, &route, &key, &live, &mut answer).is_err()
+        {
+            // Notifications are optional, including at callback capacity.
+            // Revalidate the same registration on the authenticated lane.
+            // Do not replay a pairing, a restore or a locale write.
+            if self.0.stopped.load(Ordering::Acquire) {
+                return Err(FAILED);
+            }
+            answer = run(&key, Action::Get, Some(&answer.id))?;
+        }
         let mut updates = self.0.updates.lock().map_err(|_| FAILED)?;
         if !live.load(Ordering::Acquire) {
             return Err(DENIED);
@@ -319,15 +351,34 @@ impl Application {
             return Ok(answer.value);
         }
         updates.grant = Some((answer.id.clone(), answer.until));
-        drop(updates);
-        if let Some(language) = answer.value["uiLocale"].as_str() {
-            self.0.lite.set_locale(language)
+        if let (Some(language), Some(revision)) = (
+            answer.value["uiLocale"].as_str(),
+            answer.value["revision"].as_u64(),
+        ) {
+            updates.apply(&self.0.lite, language, revision)
         }
+        drop(updates);
         if !needs_journal {
             return Ok(answer.value);
         }
         let id = &answer.id;
         let namespace = agent_proto::digest(&("application-pending-v1", &scope.id, id));
+        // An in-flight slot from another profile is not an unknown result.
+        // Serialize the client journal lifecycle only. The RPC service, first
+        // Get, pairing and workspace code never acquire this private lock.
+        let dir = scope.config.path.join("locale-writes");
+        let _pin = root::private(&dir)?;
+        let gate = Root::resolve(&dir)?;
+        let end = Instant::now() + transport::SHORT;
+        let _guard = loop {
+            if !live.load(Ordering::Acquire) || self.0.stopped.load(Ordering::Acquire) {
+                return Err(DENIED);
+            }
+            match gate.lock() {
+                Err(BUSY) if Instant::now() < end => thread::sleep(transport::TICK),
+                other => break other?,
+            }
+        };
         let journal = Journal::application(&scope.config, ROLE, &namespace, id, &scope.id)?;
         let perform = |cmd| {
             let response = run(&key, cmd, Some(id))?;
@@ -436,8 +487,14 @@ impl Application {
             // A duplicate may be older than the latest revision. Read back,
             // never promote stale receipts to the current display language.
             if let Ok(current) = perform(Action::Get) {
-                if let Some(locale) = current["uiLocale"].as_str() {
-                    self.0.lite.set_locale(locale)
+                if let (Some(locale), Some(revision), Ok(mut updates)) = (
+                    current["uiLocale"].as_str(),
+                    current["revision"].as_u64(),
+                    self.0.updates.lock(),
+                ) {
+                    if updates.grant.as_ref().is_some_and(|(g, _)| g == id) {
+                        updates.apply(&self.0.lite, locale, revision)
+                    }
                 }
             }
         }

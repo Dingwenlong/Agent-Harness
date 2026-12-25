@@ -104,6 +104,7 @@ pub(super) struct Writer {
     pub lite: Arc<lite::Lite>,
     pub stop: AtomicBool,
     pub updates: Arc<Mutex<Updates>>,
+    pub followers: Mutex<watch::Followers>,
     pairing: AtomicBool,
 }
 struct Busy<'a>(&'a AtomicBool);
@@ -120,6 +121,8 @@ impl Drop for Lifetime {
 }
 impl Writer {
     pub fn start(app: &Inner, epoch: &str) -> Result<Self> {
+        // Cancel any readback from the departed writer before taking over.
+        app.observer.lock().map_err(|_| FAILED)?.take();
         let db = db::Database::open(app.scope.clone(), epoch)?;
         if db
             .current(None)?
@@ -135,6 +138,7 @@ impl Writer {
             epoch: epoch.into(),
             lite: app.lite.clone(),
             updates: app.updates.clone(),
+            followers: Default::default(),
             stop: false.into(),
             pairing: false.into(),
         })
@@ -245,6 +249,7 @@ impl Writer {
         let grant = db.pair(key, prior.as_ref(), restore, until, || {
             self.open() && alive() && receipt.approved()
         })?;
+        self.followers.lock().map_err(|_| FAILED)?.clear();
         self.lite.set_locale(&db.language()?);
         Ok(grant)
     }
@@ -280,7 +285,8 @@ impl Writer {
             if !self.open()
                 || !alive()
                 || r.registration.as_ref().is_some_and(|id| id != &grant.id)
-                || (writing && r.registration.is_none())
+                || ((writing || matches!(command, Action::Subscribe { .. }))
+                    && r.registration.is_none())
             {
                 return Err(DENIED);
             }
@@ -298,20 +304,45 @@ impl Writer {
             Ok((db, grant))
         };
         let (mut db, grant) = authorize().map_err(|e| if writing { NOT_COMMITTED } else { e })?;
-        let value = if matches!(command, Action::Revoke) {
+        let value = if let Action::Subscribe { suffix } = &command {
+            // Authenticate both ends with no database guard held. Recheck
+            // the exact grant before atomically arming and taking a snapshot.
+            drop(db);
+            let sink = watch::Sink::connect(suffix, client, &grant)?;
+            let (mut db, current) = authorize()?;
+            if current != grant {
+                return Err(DENIED);
+            }
+            self.followers.lock().map_err(|_| FAILED)?.insert(sink)?;
+            let (value, _) = db.perform(key, &grant, &Action::Get, || self.open() && alive())?;
+            return Ok(Reply {
+                id: grant.id,
+                until: grant.until,
+                value,
+            });
+        } else if matches!(command, Action::Revoke) {
             self.updates.lock().map_err(|_| FAILED)?.grant = None;
             self.lite.set_locale("zh-CN");
             db.revoke(key, &grant)?;
+            self.followers.lock().map_err(|_| FAILED)?.clear();
             json!({"revoked":true})
         } else {
             let (value, changed) = db.perform(key, &grant, &command, || self.open() && alive())?;
             if changed {
-                self.lite
-                    .set_locale(value["result_locale"].as_str().ok_or(FAILED)?);
-                self.updates
-                    .lock()
-                    .map_err(|_| FAILED)?
-                    .emit(&grant.id, value["result_revision"].as_u64().ok_or(FAILED)?);
+                let revision = value["result_revision"].as_u64().ok_or(FAILED)?;
+                let mut updates = self.updates.lock().map_err(|_| FAILED)?;
+                updates.apply(
+                    &self.lite,
+                    value["result_locale"].as_str().ok_or(FAILED)?,
+                    revision,
+                );
+                updates.emit(&grant.id, revision);
+                drop(updates);
+                // Notification delivery cannot turn a committed save into
+                // a failed write. Every callback uses PIPE_NOWAIT.
+                if let Ok(mut followers) = self.followers.lock() {
+                    followers.emit(&grant, revision);
+                }
             }
             value
         };

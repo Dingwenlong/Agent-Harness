@@ -2,6 +2,8 @@
 use super::*;
 #[cfg(test)]
 mod automated;
+#[cfg(test)]
+mod cross_client;
 mod disclosure;
 pub(crate) use disclosure::{capabilities, LocalDecision, Pairing, Receipt};
 use std::{
@@ -583,6 +585,7 @@ fn show(q: &Question) -> Option<Readback> {
         present(parent, no);
         #[cfg(test)]
         if automated::isolated() {
+            cross_client::during_read(q, parent, body, no, yes);
             automated::drive(parent, body, no, yes, std::ptr::addr_of!(*state));
         }
         let mut msg = std::mem::zeroed();
