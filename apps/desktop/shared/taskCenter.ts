@@ -20,7 +20,7 @@ export type CenterPage={
   rows:CenterRow[];offset:number;previous:string|null;next:string|null;current:string|null
   live:boolean;focus?:string
 }
-export type CenterTarget={kind:CenterKind;space:string;id:string;board:number|null;session:string|null}
+export type CenterTarget={kind:CenterKind;space:string;id:string;board:number|null;session:string|null;background?:true}
 export type CenterAPI={
   initial:()=>Promise<{home:string;spaces:import("./projectTasks").Project[];enabled:boolean}|null>
   available:()=>Promise<boolean>

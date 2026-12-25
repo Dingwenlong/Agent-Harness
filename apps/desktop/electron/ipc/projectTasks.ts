@@ -179,8 +179,8 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(hell
       throw error
     }
     const response=await send<T>(cmd,subscription)
-    if(/^(console\.|session\.|dispatch\.|directory\.)/.test((cmd as {op:string}).op)||
-      (cmd as {op:string}).op==="space.page"&&(cmd as {view?:string}).view==="center"){
+    if(/^(console\.|session\.|dispatch\.|directory\.)/.test(operation.op)||
+      operation.op==="space.page"||operation.op==="space.create"){
       try{await verifyBinding()}catch(error){
         if(subscription)void send({op:"console.unsubscribe",subscription:(response as {subscription:string}).subscription}).catch(()=>{})
         throw error
@@ -263,6 +263,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   }
   void closed?.then(()=>{
     disconnected=true
+    opening=undefined
     center.reset()
     invalidate()
     observer.close()
@@ -276,12 +277,35 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     await (recovery??=gates.recover().catch(()=>{}))
     if(prior&&await prior.job.progress()===null&&prior===attached)attached=undefined
   }
-  async function list():Promise<ProjectState>{
-    type Cursor=[number,string,string]
-    type Page=ProjectState & {next:Cursor|null}
-    const {home,spaces,plans,tasks,next}=await send<Page>({op:"space.page",after:null})
+  type Page=ProjectState & {next:[number,string,string]|null}
+  // A cold launch requests the rail and the full listing together. Share
+  // only that in-flight first read. Never cache a page for a later visit.
+  let opening:Promise<Page>|undefined
+  async function firstPage(){
+    const page=await send<Page>({op:"space.page",after:null})
     // A restart can settle a pending receipt but can never replay a decision.
     await recoverConnection()
+    return page
+  }
+  function projects(spaces:ProjectState["spaces"]){
+    return spaces.map(({id,session,revision,name})=>({
+      id,session,revision,name,...(canCenter?{centerRef:center.project(id)}:{})
+    }))
+  }
+  function projectState({home,spaces,plans,tasks}:ProjectState):ProjectState{
+    const prior=attached
+    if(prior){
+      const {id,space}=prior.job
+      const plan=plans.find(p=>p.id===id&&p.space===space&&p.session===prior.session)
+      if(plan?.delivered)attached=undefined
+      else if(plan)plan.background=true
+    }
+    return {home,spaces:projects(spaces),plans,tasks}
+  }
+  async function list():Promise<ProjectState>{
+    const first=opening??firstPage()
+    opening=undefined
+    const {home,spaces,plans,tasks,next}=await first
     let after=next
     const seen=new Set<string>()
     while(after){
@@ -293,16 +317,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       tasks.push(...page.tasks)
       after=page.next
     }
-    const prior=attached
-    if(prior){
-      const {id,space}=prior.job
-      const plan=plans.find(p=>p.id===id&&p.space===space&&p.session===prior.session)
-      if(!plan?.delivered){
-        if(plan)plan.background=true
-      }else if(attached===prior)attached=undefined
-    }
-    if(canCenter)for(const space of spaces)space.centerRef=center.project(space.id)
-    return {home,spaces,plans,tasks}
+    return projectState({home,spaces,plans,tasks})
   }
   let epoch=0,busy=false
   let loop:ProjectLoop|undefined,loopChannel:LoopChannel|undefined
@@ -333,7 +348,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let leaving=false
   const currentLoop=()=>loop??attached?.job
   const stopPending=()=>{if(!leaving&&!currentLoop()?.authorized())void currentLoop()?.stop().catch(()=>{})}
-  const reset=()=>{epoch++;observer.close();center.reset();stopPending();void release().catch(()=>{});selected.clear();holds.clear()}
+  const reset=()=>{epoch++;opening=undefined;observer.close();center.reset();stopPending();void release().catch(()=>{});selected.clear();holds.clear()}
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
   win.once("closed",reset)
@@ -380,19 +395,28 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   bind("list",false,async input=>{
     if(input===undefined)return list()
     requireValid(canCenter&&!disconnected&&input?.view==="center")
-    return Object.hasOwn(input,"ref")?center.resolve(input):center.list(input)
+    if(!Object.hasOwn(input,"ref"))return center.list(input)
+    const result=await center.resolve(input)
+    if("ok" in result&&attached){
+      const {kind,space,id,session}=result.ok
+      // Only the host knows which execution returned on this connection.
+      // A hint selects the route, never authorizes a control or a session.
+      if(kind==="task"&&space===attached.job.space&&id===attached.job.id&&session===attached.session)
+        return {ok:{...result.ok,background:true}}
+    }
+    return result
   })
   bind("dispatch",false,token=>gates.act(token))
   bind("console-available",false,async input=>{
     if(exact(input,["view","initial"])&&input.view==="center"&&input.initial===true){
       if(!(typeof __TASK_CENTER__!=="undefined"&&__TASK_CENTER__||typeof __LAUNCH__!=="undefined"&&__LAUNCH__))return null
-      await ready()
       requireValid(!disconnected,"ERR_SCOPE_INVALID")
-      const {home,spaces}=await send<ProjectState>({op:"space.page",after:null})
-      await recoverConnection()
-      return {home,enabled:canCenter,spaces:spaces.map(({id,session,revision,name})=>({
-        id,session,revision,name,...(canCenter?{centerRef:center.project(id)}:{})
-      }))}
+      const first=opening=firstPage()
+      try{
+        const {home,spaces}=await first
+        requireValid(!disconnected,"ERR_SCOPE_INVALID")
+        return {home,enabled:canCenter,spaces:projects(spaces)}
+      }finally{if(opening===first)opening=undefined}
     }
     if(exact(input,["view"])&&input.view==="center"){
       await ready()
@@ -429,7 +453,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   bind("files",false,async input=>{requireValid(input===undefined);return send({op:"task.files"})})
   bind("create",true,async(name,v)=>{
     requireValid(live(v)&&typeof name==="string"&&name.trim()&&[...name].length<=64&&!/[\p{Cc}\p{Cf}]/u.test(name))
-    return send({op:"space.create",id:key(),name:name.trim()})
+    return projectState(await send<ProjectState>({op:"space.create",id:key(),name:name.trim()}))
   })
   async function pick(space:string,action:string,v:number,plan?:string,paths?:string[]){
     requireValid(live(v)&&["report","patch","review"].includes(action))

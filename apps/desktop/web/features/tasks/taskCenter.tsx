@@ -352,7 +352,7 @@ export function TaskCenter({project,back,open,badge,restore}:Props){
             disabled={busy} onClick={()=>select({legacyStatus:null})}>
             {tr("center.legacy",{status:legacy})}<X size={14} aria-hidden="true"/>
           </button>}
-          {filtered&&<button className="tc-clear" disabled={busy} onClick={clearFilters}>{tr("task.clear")}</button>}
+          {filtered&&error!=="offline"&&<button className="tc-clear" disabled={busy} onClick={clearFilters}>{tr("task.clear")}</button>}
         </div>
         <div className="tc-reading" role="status">
           {busy?tr("console.refreshing"):page?<>{live===page.snapshot&&tr("console.live")}
@@ -362,9 +362,9 @@ export function TaskCenter({project,back,open,badge,restore}:Props){
         </div>
         {error&&<div className="tc-empty" role="alert">
           <span>{tr("center."+error)}</span>
-          <button className="outline tc-retry" disabled={busy} onClick={()=>void load({...query,cursor:null})}>
+          {error!=="offline"&&<button className="outline tc-retry" disabled={busy} onClick={()=>void load({...query,cursor:null})}>
             <RefreshCw size={15}/>{tr("common.retry")}
-          </button>
+          </button>}
         </div>}
         {page?.coverage==="partial"&&<div className="tc-partial" role="status">{tr("center.partial")}</div>}
         {page&&page.rows.length===0&&<div className="tc-empty">

@@ -99,7 +99,18 @@ const barrier=`
 {
   const {app,ipcMain,BrowserWindow}=require("electron")
   const handle=ipcMain.handle.bind(ipcMain)
-  const state=app.launchTest={modes:[],reads:0,open:0,start:0,board:0,pages:[]}
+  const state=app.launchTest={modes:[],reads:0,firstPages:0,open:0,start:0,board:0,pages:[]}
+  // Count private pipe frames, not just IPC invocations. The rail lookup
+  // and legacy listing must not each read the same first page at startup.
+  const socket=process.getBuiltinModule("node:net").Socket.prototype
+  const write=socket.write
+  socket.write=function(frame,...args){
+    if(typeof frame==="string"&&frame.startsWith('{"lane":"tasks",')&&frame.includes('"op":"space.page"')){
+      const {payload}=JSON.parse(frame)
+      if(payload.op==="space.page"&&!payload.view&&payload.after===null)state.firstPages++
+    }
+    return write.call(this,frame,...args)
+  }
   ipcMain.handle=(name,fn)=>handle(name,async(event,value)=>{
     if(name==="project-release-session")state.start++
     if(name==="project-open-session")state.open++
@@ -168,6 +179,8 @@ async function seedRoutes(root,profile){
       const {digest}=await send("task.mode.preview",{draft})
       await send("task.mode.submit",{draft,digest})
     }
+    await send("plan.save",{plan:{origin:"a".repeat(64),goal:"核对直达计划",
+      answer:JSON.stringify([["checklist","核对清单",["复核文案","确认时间"]]])}})
     return {home,other,unavailable:id()}
   }finally{
     child.stdin.end()
@@ -202,6 +215,8 @@ async function desktop(dir,profile,{center,launch,restore=false,hash="",sample,d
         assert(Date.now()<end,"Project list was not requested")
         await delay(40)
       }
+      const {firstPages,reads}=await state()
+      assert.equal(firstPages,reads,"one first page per attempt including retry and reload")
       await page.waitForSelector("#launch[open][aria-busy=true][data-scene="+animated+"]")
       assert.equal(await page.locator(".workspace").count(),0)
     }
@@ -218,7 +233,7 @@ async function desktop(dir,profile,{center,launch,restore=false,hash="",sample,d
       assert.equal(await page.evaluate(()=>location.hash),"")
       const scoped=hash==="console"
       const {pages,...before}=await state()
-      assert.deepEqual(before,{modes:[{mode:"owned",coldStart:true}],reads:0,open:0,start:0,board:0,pending:false})
+      assert.deepEqual(before,{modes:[{mode:"owned",coldStart:true}],reads:0,firstPages:1,open:0,start:0,board:0,pending:false})
       if(denied){
         assert.deepEqual(pages,[])
         assert.match(await page.textContent(".task-center [role=alert]"),/无法核实当前范围的权限/)
@@ -256,13 +271,21 @@ async function desktop(dir,profile,{center,launch,restore=false,hash="",sample,d
         console.log("Scoped legacy route passed · opaque project, source, mode, keyword, group, removable original status")
         return
       }
-      assert(pages.length&&pages.every(size=>size===(scoped?1:2)))
-      const expected=scoped?["直达项目清单"]:["默认项目清单","直达项目清单"]
+      const expected=scoped?["直达项目清单"]:["默认项目清单","直达项目清单","核对直达计划"]
+      assert(pages.length&&pages.every(size=>size===expected.length))
       assert.deepEqual((await page.locator(".tc-info b").allTextContents()).sort(),expected.sort())
       assert.equal(await page.textContent(".tc-scope option:checked"),scoped?"直达验证项目":"全部项目")
       assert.equal(await page.locator("#launch").count(),0)
+      if(!scoped){
+        await page.locator('.tc-line[data-kind="plan"]').click()
+        await page.locator(".project-plan").waitFor()
+        assert.equal((await state()).reads,1)
+      }
       await page.locator(".menu").getByRole("button",{name:"新对话",exact:true}).click()
       await entered()
+      // A direct visit starts with the index only. Opening a plan above
+      // already loaded its backing list, so only one read is needed either way.
+      assert.equal((await state()).reads,1)
       assert.equal((await state()).start,1)
       await page.evaluate(({home,space})=>{
         localStorage.setItem("centaurus.projectRail.v1."+home,JSON.stringify({expanded:[space],space}))

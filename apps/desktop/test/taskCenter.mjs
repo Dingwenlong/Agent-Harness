@@ -39,6 +39,54 @@ async function noOtherTasks(page){
   assert.doesNotMatch(await page.locator(".bot-rail").innerText(),/库存|隔离项目|发货准备/)
   await page.keyboard.press("Escape")
 }
+async function createdProjectScope(page,homeName,otherName){
+  const tree=page.locator("nav .session-tree")
+  const button=name=>tree.getByRole("button",{name,exact:true})
+  const scope=cockpit(page).locator(".tc-scope")
+  const name="新项目观察"
+  await button("添加项目").click()
+  const input=tree.getByLabel("项目名称",{exact:true})
+  await input.fill(name)
+  await button("创建项目").click()
+  await input.waitFor({state:"detached"})
+  await tree.locator(".project-active").filter({hasText:name}).waitFor()
+  // Enter directly from the create response. A full project-list refresh
+  // would repair missing aliases and hide a broken project-create reply.
+  await menu(page,"驾驶舱").click()
+  await scope.selectOption({label:name})
+  await counts(page,[0,0,0,0,0])
+  await page.locator('.bot-face[data-state="idle"]').nth(2).waitFor()
+  await page.locator(".bot-face").last().click()
+  await page.locator(".bot-scope").filter({hasText:name}).waitFor()
+  assert.equal(await page.locator(".bot-view").count(),0)
+  await page.keyboard.press("Escape")
+
+  const options=await scope.locator("option").evaluateAll(items=>items.map(o=>[o.label,o.value]))
+  const refs=new Map(options)
+  const spaces=await page.evaluate(async()=>(await window.harness.projects.center.initial()).spaces)
+  assert.deepEqual(spaces.map(p=>p.name).sort(),[homeName,otherName,name].sort())
+  assert.equal(new Set(spaces.map(p=>p.centerRef)).size,spaces.length)
+  for(const p of spaces){
+    assert.match(p.centerRef,/^[0-9a-f]{32}$/)
+    assert(!spaces.some(s=>s.id===p.centerRef))
+    assert.equal(refs.get(p.name),p.centerRef)
+  }
+  for(const previous of [otherName,homeName]){
+    await scope.selectOption(refs.get(previous))
+    await rows(page).first().filter({hasText:previous}).waitFor()
+    await noOtherTasks(page)
+  }
+  // Both old projects in the same create response must remain observable
+  // once active again. Leave home selected for the legacy run.
+  for(const previous of [otherName,homeName]){
+    await button("新对话 · "+previous).click()
+    await tree.locator(".project-active").filter({hasText:previous}).waitFor()
+    await menu(page,"驾驶舱").click()
+    await scope.selectOption(refs.get(previous))
+    await cockpit(page).locator(".tc-reading").filter({hasText:"实时更新"}).waitFor()
+    await page.locator('.bot-face[data-state="review"]').first().waitFor()
+  }
+}
 async function filters({app,page,profile,homeName,otherName,ready,calls,permit}){
   const before=ledger(profile)
   const center=cockpit(page)
@@ -204,14 +252,10 @@ async function filters({app,page,profile,homeName,otherName,ready,calls,permit})
     assert.deepEqual(values,Array(i?3:6).fill("—"))
     await page.keyboard.press("Escape")
   }
-  await nav.click()
-  await center.waitFor()
+  await createdProjectScope(page,homeName,otherName)
 
   // A changed binding must block reads, but the host must still be able
   // to unsubscribe the one handle it already owns on this transport.
-  await center.locator(".tc-scope:not(:disabled)").waitFor()
-  await project.selectOption({label:homeName})
-  await center.locator(".tc-reading").filter({hasText:"实时更新"}).waitFor()
   await app.evaluate(({app})=>{
     const socket=process.getBuiltinModule("node:net").Socket.prototype
     const write=socket.write
@@ -234,6 +278,19 @@ async function filters({app,page,profile,homeName,otherName,ready,calls,permit})
     await writeFile(binding,original)
     assert.deepEqual(await readFile(binding),original)
   }
+  // An ordinary read error can be retried. A lost connection cannot:
+  // neither retry nor clearing a filter may replace the disconnect notice.
+  await center.locator(".tc-retry").click()
+  await center.locator(".tc-reading").filter({hasText:"实时更新"}).waitFor()
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.send("project-console-disconnected"))
+  const offline=center.getByRole("alert").filter({hasText:"连接已断开"})
+  await offline.waitFor()
+  assert.equal(await center.locator(".tc-retry,.tc-clear:enabled,.tc-refresh:enabled").count(),0)
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")))
+  await page.locator(".bot-face[data-state=unknown]").nth(2).waitFor()
+  assert.equal(await rows(page).count(),0)
+  assert.equal(await tabs(page).locator("span").count(),0)
+  assert.match(await offline.innerText(),/连接已断开/)
 }
 
 async function legacy({page,profile,calls}){

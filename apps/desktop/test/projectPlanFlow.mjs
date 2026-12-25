@@ -2,7 +2,7 @@
 // project daemon, SQLite store and local tools run unchanged.
 import {isolated,initializeFixture,pairedDesktop} from "./runtimeFixture.mjs"
 import assert from "node:assert/strict"
-import { createHash } from "node:crypto"
+import { createHash,randomUUID } from "node:crypto"
 import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
@@ -160,6 +160,49 @@ function attach(win,file,valid,textOwner,confirmLoop,daemon) {
 }
 `
 
+// Bundled into the disposable main process only. Exercise the real project-create
+// reply, main-process attachment, row resolution and renderer routing. Substitute
+// the resident notification, progress and a delay before publishing the delivery.
+function centerFixture(app,win,daemon,ipcMain){
+  const [hash,space,session,id]=app.commandLine.getSwitchValue("tc04").split(",")
+  const state=app.observation={lists:0,targets:[],created:[],opened:[],progress:0}
+  const handle=ipcMain.handle.bind(ipcMain)
+  ipcMain.handle=(name,fn)=>handle(name,async(event,input)=>{
+    if(name==="project-list"&&input===undefined)state.lists++
+    if(name==="project-open-session")state.opened.push(input.ref)
+    const reply=await fn(event,input)
+    if(name==="project-create")state.created=reply.spaces.map(({id,centerRef})=>({id,centerRef}))
+    if(name==="project-list"&&input?.ref)state.targets.push(reply.ok)
+    return reply
+  })
+  const tasks=daemon.tasks
+  if(!hash){
+    // Same project and title as the attached job, different session and root.
+    app.enqueue=async({space,session,id,goal})=>{
+      const generation=await tasks({op:"session.save",input:{space,id:session,generation:0,model:"auto",
+        goal:"",kind:"",sources:[],message:{goal,response:"检查交付",edit:false}}})
+      const draft={space,session,id,revision:1,generation,goal,mode:"work",action:"checklist",sources:[]}
+      const {digest}=await tasks({op:"task.mode.preview",draft})
+      await tasks({op:"task.mode.submit",draft,digest})
+    }
+    return
+  }
+  const load=win.loadFile.bind(win)
+  win.loadFile=file=>load(file,{hash})
+  daemon.tasks=async(cmd,sub)=>{
+    if(cmd.op==="agent.progress"&&cmd.id===id&&cmd.space===space){
+      state.progress++
+      return app.settled?null:{stage:"planning",facts:[]}
+    }
+    const reply=await tasks(cmd,sub)
+    if(cmd.op==="task_space_v1")return {...reply,active:{id,space,session}}
+    if(cmd.op==="space.page"&&cmd.view!=="center"&&!app.settled)
+      return {...reply,plans:reply.plans.map(p=>p.id===id&&p.space===space&&p.session===session?
+        {...p,delivered:false}:p)}
+    return reply
+  }
+}
+
 async function prepare() {
   const bin = process.platform === "win32" ? "agent-daemon.exe" : "agent-daemon"
   if(isolated){
@@ -187,16 +230,8 @@ async function prepare() {
         assert(source.includes(entry))
         return {loader:"ts",contents:source.replace(entry,entry+`
           const tasks=daemon.tasks
-          daemon.tasks=(cmd,sub)=>{
-            if(cmd.op.startsWith("agent.")&&app.control)return app.control(cmd)
-            const reply=tasks(cmd,sub)
-            // Only inject the reconnect notice on the old list. The cockpit,
-            // task identity, scope checks and delivery remain authoritative.
-            if(cmd.op==="space.page"&&cmd.view!=="center"&&app.background&&!app.settled)
-              return reply.then(page=>({...page,plans:page.plans.map(p=>p.id===app.background?
-                {...p,background:true,delivered:false}:p)}))
-            return reply
-          }
+          daemon.tasks=(cmd,sub)=>cmd.op.startsWith("agent.")&&app.control?app.control(cmd):tasks(cmd,sub)
+          ${center?";("+centerFixture.toString()+")(app,win,daemon,ipcMain)":""}
         `)}
       })
       build.onLoad({filter:/[\\/]personal\.ts$/},async({path})=>{
@@ -224,10 +259,11 @@ async function until(test,description) {
 }
 
 const onlyControlled=center||process.argv.includes("--controlled")
-async function session(scenario,test){
+async function session(scenario,test,route){
   if(onlyControlled&&!scenario?.controlled)return
   const app=await _electron.launch({executablePath:paired?.exe??createRequire(import.meta.url)("electron"),
-    args:[...(paired?[]:[dir]),"--user-data-dir="+profile,"--disable-gpu"],timeout:30000})
+    args:[...(paired?[]:[dir]),"--user-data-dir="+profile,"--disable-gpu",
+      ...(route?["--tc04="+[route.hash,route.space,route.session,route.id].join(",")]:[])],timeout:30000})
   try{
     const page=await app.firstWindow()
     page.setDefaultTimeout(12000)
@@ -270,10 +306,18 @@ async function session(scenario,test){
     const trace=()=>app.evaluate(({app})=>app.trace)
     const list=()=>page.evaluate(()=>window.harness.projects.list())
     const home=page.getByLabel("任务目标",{exact:true})
-    await page.locator(".ct-composer textarea:enabled").waitFor({timeout:45000})
+    await page.locator(route?'.task-center[aria-busy="false"] .tc-line':".ct-composer textarea:enabled").first().waitFor({timeout:45000})
     await test({app,page,home,click,allow,trace,list})
     assert.deepEqual(errors,[])
     for(const call of (await trace()).metadata)assert.deepEqual(call.p,{})
+  }catch(error){
+    // Retire the synthetic active notice even when an assertion fails, so
+    // the packaged exit guard cannot keep the disposable process running.
+    if(route){
+      await app.evaluate(({app})=>{app.settled=true}).catch(()=>{})
+      await app.windows()[0]?.evaluate(()=>window.harness.projects.list()).catch(()=>{})
+    }
+    throw error
   }finally{
     for(const w of app.windows().reverse())if(!w.isClosed())await w.close().catch(()=>{})
     await app.close()
@@ -396,13 +440,14 @@ async function deliver({app,page,allow,click,list,trace},ref,expected,decision,l
 const loopRuns=trace=>trace.calls.filter(c=>c.method==="text.loop_run").map(c=>c.p)
 const progress=(page,ref)=>page.evaluate(r=>window.harness.projects.loopStatus(r),ref)
 
-async function observeCenter({page,trace},goal){
+async function observeCenter({page,trace},goal,other=false){
   const before=await trace()
   await page.locator(".project-plan-footer").getByRole("button",{name:"驾驶舱",exact:true}).click()
   const view=page.locator('.task-center[aria-busy="false"]')
-  const row=view.locator(".tc-line").filter({hasText:goal})
+  const row=view.locator(other?'.tc-line[data-group="acceptance"]':".tc-line").filter({hasText:goal})
   await row.waitFor()
-  assert.equal(await view.locator(".tc-line").count(),1)
+  assert.equal(await view.locator(".tc-line").count(),other?2:1)
+  await view.getByText("执行页验收",{exact:true}).first().waitFor()
   assert.equal(await row.getAttribute("data-kind"),"task")
   assert.equal(await row.getAttribute("aria-disabled"),"true")
   assert.equal(await view.locator(".tc-scope,.tc-source,.dispatch-action,.ac-detail").count(),0)
@@ -581,9 +626,23 @@ try{
     assert.deepEqual((await trace()).prompts,[])
   })
   const gated={...multiple,goal:"分步核对两份报告并整理进展。",controlled:true,holdAt:1}
-  let centerRef
+  let attachedPlan,ordinary
   await session(gated,async ctx=>{
     const {page,click,trace,app,allow}=ctx
+    if(center){
+      await click("添加项目")
+      await page.getByLabel("项目名称",{exact:true}).fill("执行页验收")
+      await click("创建项目")
+      await page.getByLabel("项目名称",{exact:true}).waitFor({state:"hidden"})
+      const created=await app.evaluate(({app})=>app.observation.created)
+      assert.equal(created.length,2)
+      assert(created.every(p=>/^[a-f0-9]{32}$/.test(p.centerRef)&&p.id!==p.centerRef))
+      const data=await ctx.list()
+      gated.space=data.spaces.find(s=>s.name==="执行页验收").id
+      assert.notEqual(gated.space,data.home)
+      for(const project of data.spaces)
+        assert.equal(created.find(s=>s.id===project.id)?.centerRef,project.centerRef)
+    }
     const ref=await openLoop(ctx,gated)
     await allow("允许本次执行")
     await click("授权并开始")
@@ -650,8 +709,13 @@ try{
       assert.deepEqual(run.feedback.at(-1).facts.map(f=>f.action),gated.steps.slice(0,-1))
       const after=await ctx.list()
       assert.equal(after.tasks.filter(t=>t.id===ref.id).length,1)
-      assert(after.plans.some(p=>p.id===ref.id&&p.delivered))
-      centerRef=ref
+      const plan=after.plans.find(p=>p.id===ref.id&&p.space===ref.space)
+      assert(plan.delivered)
+      assert.equal(plan.session,await page.evaluate(async r=>(await window.harness.projects.detail(r)).session,ref))
+      attachedPlan={...ref,session:plan.session}
+      const key=()=>randomUUID().replaceAll("-","")
+      ordinary={space:ref.space,session:key(),id:key()}
+      await app.evaluate(({app},input)=>app.enqueue(input),{...ordinary,goal:gated.goal})
       return
     }
     await click("查看 Agent 控制台")
@@ -696,27 +760,46 @@ try{
     assert.equal((await trace()).feedback.length,6)
     assert.equal(loopRuns(await trace()).length,1)
   })
-  if(center)await session(gated,async ctx=>{
+  if(center)for(const hash of ["tasks","console"])await session(gated,async ctx=>{
     const {page,app,trace,click}=ctx
-    await app.evaluate(({app,ipcMain},id)=>{
-      app.background=id
-      app.settled=false
-      ipcMain.removeHandler("project-loop-status")
-      ipcMain.handle("project-loop-status",(_,ref)=>ref.id===id&&!app.settled?{stage:"planning",facts:[]}:null)
-    },centerRef.id)
-    await page.reload()
-    await page.locator(".menu").getByRole("button",{name:"驾驶舱",exact:true}).click()
-    await page.locator('.task-center[aria-busy="false"] .tc-line').filter({hasText:gated.goal}).click()
+    const state=()=>app.evaluate(({app})=>app.observation)
+    const view=page.locator('.task-center[aria-busy="false"]')
+    const rows=view.locator('.tc-line[data-kind="task"]').filter({hasText:gated.goal})
+    assert.equal(await page.evaluate(()=>location.hash),"")
+    assert.equal(await rows.count(),2)
+    assert.equal(await view.locator(".tc-scope").inputValue()==="all",hash==="tasks")
+    const initial=await state()
+    assert.equal(initial.lists,0)
+    assert.deepEqual(initial.opened,[])
+    assert(initial.progress>0)
+    if(hash==="tasks"){
+      await rows.and(page.locator('[data-stage="queued"]')).click()
+      await page.locator(".project-detail").waitFor()
+      const {targets,lists}=await state()
+      assert.equal(lists,0)
+      assert.equal(targets.length,1)
+      assert.equal(targets[0].id,ordinary.id)
+      assert.equal(targets[0].session,ordinary.session)
+      assert(!targets[0].background)
+      await page.locator(".project-detail .detail-navigation button").first().click()
+    }
+    await rows.and(page.locator('[data-group="acceptance"]')).click()
     for(const settled of [false,true]){
       await page.locator(".project-loop-current").filter({hasText:"选择下一步"}).waitFor()
-      await observeCenter(ctx,gated.goal)
+      const {targets,opened}=await state()
+      const target=targets.at(-1)
+      assert.equal(target.kind,"task")
+      assert.equal(target.background,true)
+      for(const key of ["space","session","id"])assert.equal(target[key],attachedPlan[key])
+      assert.deepEqual(opened.at(-1),{space:attachedPlan.space,id:attachedPlan.session})
+      await observeCenter(ctx,gated.goal,true)
       if(settled)await app.evaluate(({app})=>{app.settled=true})
       await click("返回执行")
     }
     await page.locator(".project-detail .project-outcome.pending").waitFor()
     assert.equal(loopRuns(await trace()).length,0)
     assert.equal((await trace()).prompts.length,0)
-  })
+  },{hash,...attachedPlan})
   await session({...interrupted,holdAt:1},async ctx=>{
     const {page,click,allow,trace,list}=ctx
     stopped=await openLoop(ctx,interrupted)
@@ -945,7 +1028,7 @@ try{
     const summary=(await trace()).prompts.at(-1).detail
     assert(summary.includes("统计口径")&&!summary.includes("为关键结论")&&!summary.includes("核对本机资料")&&!summary.includes("先核对金额"))
   })
-  console.log(center?"TC-04: controlled plan observation, same-run resume and simulated background return passed":
+  console.log(center?"TC-04: fresh project, same-run resume, #tasks / #console main attachment and same-title task isolation passed":
     onlyControlled?"Controlled loop cancellation, native confirmation and in-flight progress passed":
     "Offline project planning, bounded feedback, stop, restart, report, checklist, review and replay passed")
 }finally{

@@ -183,7 +183,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
   const [entry,setEntry]=useState<StudioEntry>()
   const [studioShell,setStudioShell]=useState<StudioShellState>()
   const studioBridge=useRef<StudioBridge>(null)
-  const [data,setData]=useState<ProjectState>()
+  const [data,updateData]=useState<ProjectState>()
   const [initialRail,setInitialRail]=useState<ProjectRailState>()
   const [snapshot,setSnapshot]=useState<Snapshot>()
   const [active,choose]=useState("")
@@ -197,6 +197,10 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
   const position=useRef<CenterPosition|undefined>(undefined)
   const origin=useRef<{page:"home"|"library";space:string;canvas?:number;session:string}|undefined>(undefined)
   const indexOnly=useRef(false)
+  function setData(state:ProjectState){
+    indexOnly.current=false
+    updateData(state)
+  }
   const embedded=useRef<CenterPosition|undefined>(undefined)
   const viewingCenter=center&&!entry&&(page==="tasks"||page==="plan"&&observingPlan)
   const [proposal,setProposal]=useState<Preview>()
@@ -345,7 +349,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
     setCustomChoice(undefined)
     openLibrary({tab})
   })
-  async function refresh(){setData(await api.list());indexOnly.current=false;sessions.refresh()}
+  async function refresh(){setData(await api.list());sessions.refresh()}
   async function loadBoard(){
     const state=await desktop.command({op:"state"})
     setSnapshot(state)
@@ -423,28 +427,35 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
   const initialize=()=>run(async()=>{
     const boot=startup.current
     const attempt=++boot.attempt
-    const initial=await api.center?.initial?.()
-    if(boot.attempt!==attempt)return
-    const direct=initial?.enabled&&!runtimeReview&&initialRoute
-    if(initial){
-      const target=readProjectRail(initial.home,initial.spaces)
-      setCenter(initial.enabled)
-      if(direct){
+    if(initialRoute&&!runtimeReview){
+      const initial=await api.center?.initial?.()
+      if(boot.attempt!==attempt)return
+      if(initial?.enabled){
+        const target=readProjectRail(initial.home,initial.spaces)
+        setCenter(true)
         // Do not mount the old record list or load the Studio snapshot for a direct read.
         const selected=initial.spaces.find(p=>p.id===target.space)
         if(!selected)throw Error(tr("runtime.stale"))
         // An explicit filter never switches the active project or its session.
-        position.current={query:direct(initial.spaces,target.unavailable?undefined:selected.id),scroll:0}
+        position.current={query:initialRoute(initial.spaces,target.unavailable?undefined:selected.id),scroll:0}
         setInitialRail(target)
         indexOnly.current=true
-        setData({home:initial.home,spaces:initial.spaces,tasks:[],plans:[]})
+        updateData({home:initial.home,spaces:initial.spaces,tasks:[],plans:[]})
         choose(target.space)
         go("tasks")
         return
       }
-      setAnimate(!!coldStart&&attempt===1&&!runtimeReview&&!target.session&&target.board===undefined&&!initialRoute)
     }
-    const state=await api.list()
+    // Only an eligible cold launch needs the rail before the full list.
+    // Start both reads together so the host can reuse the first page.
+    async function previewRail(){
+      if(!coldStart||attempt!==1||runtimeReview||initialRoute)return
+      const initial=await api.center?.initial?.()
+      if(!initial||boot.attempt!==attempt)return
+      const rail=readProjectRail(initial.home,initial.spaces)
+      setAnimate(!rail.session&&rail.board===undefined)
+    }
+    const [,state]=await Promise.all([previewRail(),api.list()])
     if(boot.attempt!==attempt)return
     const rail=readProjectRail(state.home,state.spaces)
     if(runtimeReview){
@@ -618,7 +629,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
       if(!data?.spaces.some(s=>s.id===space))throw unavailable()
       if(kind==="task"||kind==="plan"){
         if(!session)throw unavailable()
-        if(kind==="plan"||background?.id===key&&background.space===space){
+        if(kind==="plan"||target.background||background?.id===key&&background.space===space&&background.session===session){
           const state=await api.list()
           const plan=state.plans.find(p=>p.id===key&&p.space===space&&p.session===session)
           if(!plan)throw unavailable()
