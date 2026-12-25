@@ -27,11 +27,12 @@ SHEETS = {
              "DIR1-:4 DIR2-:4 DIR3-:4 MT1-:3 MT2-:4 MT3-:4 MT4-:3"),
     "v0.2.1": ("V0.2.1", ("v0.2.1/acceptance",), "R1-:4 R2-:5 LANG-:12 CTX-:6"),
     "v0.2.2": ("V0.2.2", ("v0.2.2/acceptance",), "TC-:16 BOT-:51 LAUNCH-:10 CTX-:7-8"),
-    "v0.2.3": ("V0.2.3", ("v0.2.3/acceptance",), "R3-:4 R4-:4 R5-:5 INT-:8 CTX-:9-10"),
+    "v0.2.3": ("V0.2.3", ("v0.2.3/acceptance",),
+               "CLI-:6 MOB-:6 HOST-:6 CLOUD-:6 CBOT-:6 CRUN-:6 R3-:4 R4-:4 R5-:5 INT-:8 CTX-:9-10"),
     "cross-version": ("跨版本", (), "X-:10"),
 }
 PAGES = {"v0.2": ("interactions", 33), "v0.2.1": ("v0.2.1", 4),
-         "v0.2.2": ("v0.2.2", 11), "v0.2.3": ("v0.2.3", 4)}
+         "v0.2.2": ("v0.2.2", 11), "v0.2.3": ("v0.2.3", 10)}
 
 
 def read(path):
@@ -167,8 +168,8 @@ def audit():
                 errors.append(at + " 缺桌面实现或测试")
             if name == "interactions" and not any("/test/" in r for r in refs):
                 errors.append(at + " 缺交互回归入口")
-            if (key.startswith("CTX-") or key in ("BOT-49", "BOT-50", "BOT-51")
-                    or (name in ("v0.2.1", "v0.2.3") and key.startswith(("R", "INT-")))):
+            if (name == "v0.2.3" or key.startswith("CTX-") or key in ("BOT-49", "BOT-50", "BOT-51")
+                    or (name == "v0.2.1" and key.startswith(("R", "INT-")))):
                 fields = original.get(key, [])
                 if len(fields) != 2 or not all(fields) or expected != "。".join(fields) + "。":
                     errors.append(at + " 与原表场景或通过条件不一致")

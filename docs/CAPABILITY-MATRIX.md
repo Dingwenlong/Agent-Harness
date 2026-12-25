@@ -11,7 +11,7 @@
 | [内部 p21](v0.2/beta.md) · 标签 `v0.2.0-internal.p21` 对应 `6363160`，成包源码 `815de6b` | Windows x64、Alpha.6、CTSK 8、`task_space_v1`。收口记录中有 Rust、桌面、旧库和打包专项结果 | 尚未公开发布 Beta。相同版本号的后续源码不自动获得该包实测结论 |
 | [p20 实机](v0.2/beta.md#p20-真实渠道复验) · `de92dba` | ChatGPT 套餐 Astra 的直接发送、生成中停止、撤权恢复及规划，四次请求有本机结算证据 | 不能证明 p21 上所有模型、双模型全流程、API Key 渠道或平台最终扣费 |
 | p21 后源码 · `ac24c16`，本次对照至 `9be6a2a` | 项目切换约束、会话状态栏和侧栏调整可在源码定位。多角色对话有最新页面设计 | 未将这些变更记为 p21 成包行为。用量数字、后续 Bot 与跨端功能另验 |
-| [冻结设计与增补](regression/design-freeze.md) | 决定各版本应提供哪些能力和拒绝路径。原 506 项加历史 10 项、共创 3 项 | 519 是场景索引规模。p21 记录里的 516 项是当时快照，不能追记新增三项已经通过 |
+| [冻结设计与增补](regression/design-freeze.md) | 决定各版本应提供哪些能力和拒绝路径。原 506 项加历史 10 项、共创 3 项、终端与手机及云任务 18 项、自托管与云端 Bot 和 Routine 18 项 | 555 是场景索引规模。p21 记录里的 516 项是当时快照，不能追记后续增补已经通过 |
 
 ## 当前能做什么
 
@@ -43,11 +43,14 @@
 | V0.2.2 B1–B2 | 合并驾驶舱和旧链接，保留无 Bot 路径。建立长期成员、职责和项目绑定，隔离试跑，启用前后独立回读 | [TC、LAUNCH、BOT-01–15](regression/v0.2.2.md) |
 | V0.2.2 B3–B4 | 四域学习、独立技能绑定与撤回。例行发生先待确认，再核权认领。双端确认不重复建单，后台不自动发云请求 | [BOT-16–34、49、TC-15、CTX-07](v0.2.2/acceptance.md) |
 | V0.2.2 B5–B6 | 可修改愿景、会话内交互预览、Designer、条件检查、同根交接、独立复核与有限并行。关闭预览不自动派发 | [BOT-35–48、50–51、TC-16、CTX-08](regression/v0.2.2.md) |
-| V0.2.3 R3 → R4 → R5 | 本机单项目 Web、VS Code 明确选区、外部 MCP 与 SDK 依次验收。先证明确实拒绝无权限的委派，再核准一次独立委派。撤权后禁止再查 | [R3–R5、CTX-09–10、INT-01–08](regression/v0.2.3.md) |
+| V0.2.3 阶段 1–2 | [终端与手机遥控](v0.2.3/terminal-mobile.md)验证交互、脚本查单、在线控制和断网拒绝。本版六阶段均待实机取证 | [CLI、MOB 各 6 项](regression/v0.2.3.md#cli-命令行终端) |
+| V0.2.3 阶段 3–4 | [自托管服务](v0.2.3/self-hosted.md)完成身份核对、隔离、停机和恢复后，再验[云任务](v0.2.3/terminal-mobile.md)。电脑关机时独立受理、查账和验收 | [HOST、CLOUD 各 6 项](regression/v0.2.3.md#host-自托管-cloud-runtime) |
+| V0.2.3 阶段 5 | [云端成员与例行](v0.2.3/cloud-bots.md)单独绑定项目并试跑。验证提醒、限额自动执行、重复触发、撤权和恢复 | [CBOT、CRUN 各 6 项](regression/v0.2.3.md#cbot-云端-bot) |
+| V0.2.3 阶段 6 | 本机单项目 Web、VS Code 明确选区、外部 MCP 与 SDK 依次验收。先证明确实拒绝无权限的委派，再核准一次独立委派。撤权后禁止再查 | [R3–R5、CTX-09–10、INT-01–08](regression/v0.2.3.md) |
 
 ## 维护规则
 
-[基础场景](regression/inherited-base.md) 144 项、[统一任务](regression/inherited-tasks.md) 101 项、[界面](regression/interactions.md) 49 项、[V0.2.0](regression/v0.2.md) 86 项、[V0.2.1](regression/v0.2.1.md) 27 项、[V0.2.2](regression/v0.2.2.md) 79 项、[V0.2.3](regression/v0.2.3.md) 23 项、[跨版本](regression/cross-version.md) 10 项。行级状态由[回归总表](regression/README.md)维护，本页不另建编号或逐条复制断言。
+[基础场景](regression/inherited-base.md) 144 项、[统一任务](regression/inherited-tasks.md) 101 项、[界面](regression/interactions.md) 49 项、[V0.2.0](regression/v0.2.md) 86 项、[V0.2.1](regression/v0.2.1.md) 27 项、[V0.2.2](regression/v0.2.2.md) 79 项、[V0.2.3](regression/v0.2.3.md) 59 项、[跨版本](regression/cross-version.md) 10 项。行级状态由[回归总表](regression/README.md)维护，本页不另建编号或逐条复制断言。
 
 1. 设计变动先确定继承、增强、迁移、合并、替代、新增、暂缓或退场。保留旧键。改变默认值或去掉入口时写明去向、拒绝行为及回退。
 2. 先更新原验收表、对应明细和总表，再刷新本页受影响行。给出源码入口、实际可达范围、待补条件。原型和部分接入始终标清限制。

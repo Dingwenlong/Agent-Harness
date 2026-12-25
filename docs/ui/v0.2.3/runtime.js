@@ -4,11 +4,18 @@
 const $ = selector => document.querySelector(selector)
 const root = document.documentElement
 const language = $("#locale")
+const sceneMenu = $("#scene-menu")
 const text = (key, locale = root.lang) => {
   const row = messages[key]
   return row?.[["zh-CN", "en", "zh-TW"].indexOf(locale)] || row?.[0] || "—"
 }
 const pages = {
+  cli: { render: terminalExample, cases: "CLI-01–06", work: true },
+  mobile: { render: phoneExample, cases: "MOB-01–06", work: true },
+  host: { render: hostExample, cases: "HOST-01–06", work: true, cloud: true },
+  cloud: { render: cloudExample, cases: "CLOUD-01–06", work: true, cloud: true },
+  "cloud-bot": { render: cloudBotExample, cases: "CBOT-01–06", work: true, cloud: true },
+  "cloud-routine": { render: cloudRoutineExample, cases: "CRUN-01–06", work: true, cloud: true },
   background: { render: background, cases: "R1-03 · INT-02" },
   recovery: { render: recovery, cases: "R2-02/03 · R3-03 · INT-01" },
   delegation: { render: delegation, cases: "R5-03/04/05 · INT-08" },
@@ -172,10 +179,13 @@ function render() {
   $("#cases").textContent = pages[page].cases
   $("#guide").href = "pages/" + page + ".md"
   const preview = page === "preview"
+  const work = pages[page].work
+  $("#workbench").hidden = !work
+  $("#workbench").replaceChildren()
   $("#client-preview").hidden = !preview
-  $(".card").hidden = $("#ledger").parentElement.hidden = preview
+  $(".card").hidden = $("#ledger").parentElement.hidden = preview || !!work
   $("#client-preview").replaceChildren()
-  if (preview) return pages[page].render(state)
+  if (preview || work) return pages[page].render(state)
   $(".panel").lang = root.lang
   $("#decision").dataset.blocked = false
   $("#facts").replaceChildren()
@@ -186,8 +196,9 @@ function render() {
 
 function navigate() {
   const id = location.hash.slice(1)
-  if (page === "preview" && id !== page) examples.delete(page)
-  page = Object.hasOwn(pages, id) ? id : "background"
+  if ((page === "preview" || pages[page]?.work) && id !== page) examples.delete(page)
+  page = Object.hasOwn(pages, id) ? id : "cli"
+  sceneMenu.value = page
   if (!examples.has(page)) examples.set(page, {})
   for (const link of document.querySelectorAll(".navitem")) {
     if (link.hash === "#" + page) link.setAttribute("aria-current", "page")
@@ -200,6 +211,8 @@ function navigate() {
 function localize() {
   root.lang = language.value
   for (const node of document.querySelectorAll("[data-text]")) node.textContent = text(node.dataset.text)
+  sceneMenu.replaceChildren(...Object.keys(pages).map(id => new Option(text(id), id)))
+  if (page) sceneMenu.value = page
   for (const [selector, key] of [["#locale", "language"], ["#theme", "dark"], ["#guide", "guide"], ["nav", "scenes"]]) {
     $(selector).setAttribute("aria-label", text(key))
     $(selector).title = text(key)
@@ -212,6 +225,7 @@ function theme(dark) {
 }
 
 language.onchange = () => { localize(); render() }
+sceneMenu.onchange = () => { location.hash = sceneMenu.value }
 $("#theme").onclick = () => theme(root.dataset.theme !== "dark")
 $("#reset").onclick = () => { examples.set(page, {}); render() }
 window.addEventListener("hashchange", navigate)

@@ -4,7 +4,7 @@
 
 **产品方向**　让个人在本机组建自己的 AI 团队，按项目委托工作，自由选择获准的模型，并保有自己的资料、技能和工作记录。
 
-**状态**　AD34–AD37 已纳入[三版冻结基线](../regression/design-freeze.md)，仍待实施。按[跨版本实施总纲](../regression/integration.md)，[V0.2.1](../v0.2.1/architecture-v0.2.1.md) 先完成 R1 独立 Runtime、R2 内部 SDK 与三语基线。V0.2.2 按 B1–B6 交付驾驶舱、启航与 Bot，各批同步接入三语。[V0.2.3](../v0.2.3/README.md) 再接入 R3–R5 外部客户端并完成 INT 联合验收。桌面实现、数据库迁移、后台调度、真实模型和计费均需单独验收。
+**状态**　AD34–AD37 已纳入[三版冻结基线](../regression/design-freeze.md)，仍待实施。按[跨版本实施总纲](../regression/integration.md)，[V0.2.1](../v0.2.1/architecture-v0.2.1.md) 先完成 R1 独立 Runtime、R2 内部 SDK 与三语基线。V0.2.2 按 B1–B6 交付驾驶舱、启航与 Bot，各批同步接入三语。[V0.2.3](../v0.2.3/README.md) 先接入终端和手机遥控，再验证自托管服务、云端独立任务、云端 Bot 与 Routine，最后推进 R3–R5 并完成  INT 联合验收。桌面实现、数据库迁移、后台调度、真实模型和计费均需单独验收。
 
 **会话历史增补。** B1 保留[普通对话的历史入口](../v0.2.1/runtime-contract.md#对话历史)。B3 增加[长会话检索与更正](designer-learning.md#长会话与历史更正)，B6 验证 Bot 交接、独立复核与例行隔离。范围见 [CTX-07–08](acceptance.md#会话历史)。
 

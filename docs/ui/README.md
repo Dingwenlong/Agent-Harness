@@ -12,7 +12,7 @@
 
 [B5 会话内交互预览](v0.2.2/index.html#chat/design)在回复中切换场景、调整参数并对比原稿。也可从[项目对话](v0.2.2/index.html#mention/design)试排报告，选择要带入草稿的修改意见。
 
-[V0.2.3 多端接入与联合验收](v0.2.3/README.md)覆盖 R3–R5 的 Web、VS Code、MCP 与外部 SDK 设计。用[多端原型](v0.2.3/index.html)核对 Web 查单与[外部委派](v0.2.3/index.html#delegation)，或打开[会话内交互预览](v0.2.3/index.html#preview)对照各端的调参、只读和交付范围。各版自有页面沿用三语基线。原型只模拟部分路径，实际交付范围以对应版本验收为准。
+[V0.2.3 多端接入与联合验收](v0.2.3/README.md)可按阶段体验 [CLI](v0.2.3/index.html#cli)、[手机遥控](v0.2.3/index.html#mobile)、[自托管](v0.2.3/index.html#host)、[云任务](v0.2.3/index.html#cloud)、[云端 Bot](v0.2.3/index.html#cloud-bot)与[例行任务](v0.2.3/index.html#cloud-routine)。第六阶段依次覆盖 Web、VS Code、MCP 与外部 SDK。用[多端原型](v0.2.3/index.html)核对 Web 查单与[外部委派](v0.2.3/index.html#delegation)，或打开[会话内交互预览](v0.2.3/index.html#preview)对照各端的调参、只读和交付范围。各版自有页面沿用三语基线。原型只模拟部分路径，实际交付范围以对应版本验收为准。
 
 ## 桌面主窗口与分页原型
 

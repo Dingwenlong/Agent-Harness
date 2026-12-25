@@ -1,5 +1,28 @@
 # Centaurus 回归矩阵核验记录
 
+## V0.2.3 自托管 Cloud Runtime、云端 Bot 与 Routine
+
+按[六阶段计划](../v0.2.3/README.md#实施顺序)保留原编号，增补 [HOST](v0.2.3.md#host-自托管-cloud-runtime)、[CBOT 和 CRUN](v0.2.3.md#cbot-云端-bot) 各 6 项。V0.2.3 共 59 项，均处于设计状态。
+
+| 核验 | 实测结果 |
+|---|---|
+| `python -B docs/regression/check.py` | 8 份明细、555 项通过，含原表、状态、页面与证据路径 |
+| `python -B docs/regression/test_check.py` | 17 项通过。原表与明细同时删组、单边修改通过条件等反例均被拦截 |
+| `node docs/regression/check-prototypes.mjs` | Edge 离线 11 组通过，含三语切换时核对内容保持不变、窄屏布局、云端工作及 59 项导出筛选 |
+| `node docs/ui/v0.2/check-pages.mjs` | 33 组既有页面、两个目录和本地链接通过 |
+
+[自托管服务](../ui/v0.2.3/pages/host.md)验证身份不符拒绝、断线重核和排空结算。[云端 Bot](../ui/v0.2.3/pages/cloud-bot.md)验证草案导入、试跑失败、版本不符冻结、激活与暂停。[云端例行](../ui/v0.2.3/pages/cloud-routine.md)验证两条独立路径。单次许可只生成 C-93，下一次回到提醒。限额许可下 O-02 重复触发仍只对应 C-92，O-03 超限未认领，撤权后保留原报告。
+
+以上使用离线合成数据。真实服务器、手机、模型调用、计费、备份恢复和多端并发均待[电脑关机时的云端例行验收](../v0.2.3/acceptance.md#电脑关机时的云端例行验收)等实机测试取证。
+
+## V0.2.3 命令行、手机遥控与云端任务
+
+以 `84193fb` 为变更对照，新增 [CLI、MOB、CLOUD 各 6 项](v0.2.3.md#cli-命令行终端)。`python -B docs/regression/check.py` 核对 8 张明细表共 537 项，V0.2.3 从 23 项增至 41 项。`python -B docs/regression/test_check.py` 的 16 项测试通过，含同时删除新增原表与明细、仅改写验收条件时的拒绝。`node docs/ui/v0.2/check-pages.mjs` 核对 33 组页面与两个目录通过。
+
+`node docs/regression/check-prototypes.mjs` 在 Edge 通过 10 组离线检查，含[三个新场景](../ui/v0.2.3/README.md)及导出筛选。终端覆盖绑定前无文件信息、连续追问、退出跟随、脚本丢包后查回原单。手机覆盖只读设备、切语冻结、超时、断线重核、暂停、重连与撤销。云端覆盖阻断仅限本机输入、预算核对、查回原单、停止和验收，复核 390 与 320 像素宽度。
+
+本次只验证设计索引和合成操作。真实 CLI、手机配对、分网遥控、电脑关机时的云执行、额度结算与资源回收，须按[连续验收](../v0.2.3/acceptance.md#从终端到手机的连续验收)另行取证。
+
 ## V0.2.2 主窗口与右侧成员入口
 
 沿用 [TC-01 与 BOT-06](v0.2.2.md)，总数保持 519 项。[两个离线入口](../ui/v0.2.2/README.md)共用 40 px 标题栏、可收放的左栏及右侧成员入口。运行 `node docs/regression/check-prototypes.mjs`，9 组 Edge 走查通过。新增的主窗口检查覆盖标题位置、左栏调宽和临时浮出、头像悬停与键盘操作、原任务定位、进入对话、项目隔离、完整名单、720 px 切换和重播启航。

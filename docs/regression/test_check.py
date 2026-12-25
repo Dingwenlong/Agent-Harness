@@ -49,9 +49,9 @@ class MatrixTests(unittest.TestCase):
         rows, errors = check.audit()
         self.assertEqual(errors, [])
         self.assertEqual(len(check.SHEETS), 8)
-        self.assertEqual(len(rows), 519)
+        self.assertEqual(len(rows), 555)
         self.assertEqual(len({(r[0], r[1]) for r in rows}), len(rows))
-        for v, size in [("V0.2.1", 27), ("V0.2.2", 79), ("V0.2.3", 23)]:
+        for v, size in [("V0.2.1", 27), ("V0.2.2", 79), ("V0.2.3", 59)]:
             self.assertEqual(sum(r[0] == v for r in rows), size)
         page = check.render(rows)
         parsed = ExportRows()
@@ -65,6 +65,25 @@ class MatrixTests(unittest.TestCase):
         changes = {p: re.sub(r"(?m)^\| INT-.*$", "", check.read(p))
                    for p in (self.original, self.matrix)}
         self.assert_rejected(changes, "原表 缺失 INT-01")
+
+    def test_terminal_mobile_cloud_required_and_matched(self):
+        self.assert_groups_required_and_matched(("CLI", "MOB", "CLOUD"))
+
+    def test_host_cloud_members_and_routines_required_and_matched(self):
+        self.assert_groups_required_and_matched(("HOST", "CBOT", "CRUN"))
+
+    def assert_groups_required_and_matched(self, groups):
+        prefix = r"(?m)^\| (?:" + "|".join(groups) + r")-\d{2} \|"
+        changes = {p: re.sub(prefix + r".*$", "", check.read(p)) for p in (self.original, self.matrix)}
+        keys = [f"{group}-{n:02}" for group in groups for n in range(1, 7)]
+        self.assert_rejected(changes, "原表 缺失 " + "、".join(sorted(keys)))
+        changed = re.sub(prefix + r" [^|]+\| ", r"\g<0>变更", check.read(self.original))
+        read = check.read
+        with patch.object(check, "read", lambda p: changed if p == self.original else read(p)):
+            _, errors = check.audit()
+        reasons = "\n".join(errors)
+        for key in keys:
+            self.assertIn(key + " 与原表场景或通过条件不一致", reasons)
 
     def test_active_docs_cannot_link_to_removed_paths(self):
         for source in (check.ROOT / "README.md", check.DOCS / "ui/README.md",
@@ -132,7 +151,7 @@ class MatrixTests(unittest.TestCase):
         matrix = check.read(self.matrix).replace("| 设计 |", "| 未知 |", 1)
         self.assert_rejected({self.matrix: matrix}, "未知状态")
         index = check.HERE / "README.md"
-        self.assert_rejected({index: check.read(index).replace("| 519 |", "| 516 |")},
+        self.assert_rejected({index: check.read(index).replace("| 555 |", "| 537 |")},
                              "合计应为")
 
     def test_missing_page_and_section(self):
