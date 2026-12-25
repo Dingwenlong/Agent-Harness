@@ -1,6 +1,8 @@
 //! End-to-end test through the native, paired pipe caller. The only UI driver
 //! runs on the test host's isolated Win32 desktop, never in the caller.
 use super::*;
+#[path = "ctsk9_tests.rs"]
+mod ctsk9_tests;
 #[path = "multiple.rs"]
 mod multiple;
 #[path = "p21_tests.rs"]

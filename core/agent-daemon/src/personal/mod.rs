@@ -2,6 +2,10 @@
 //! The workspace FIFO has no operation that can reach this module.
 mod catalog;
 pub(crate) mod channel;
+#[cfg(test)]
+mod ctsk9;
+#[cfg(test)]
+pub(crate) use ctsk9::{seed_ctsk9, verify_ctsk9};
 mod leases;
 mod ledger;
 mod loop_host;
