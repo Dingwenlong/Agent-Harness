@@ -4,6 +4,7 @@ import {Archive,ArchiveRestore,Check,ChevronDown,ChevronRight,CodeXml,Ellipsis,F
 import {TaskExecution} from "../tasks/execution"
 import type {Anchor} from "../../../shared/conversation"
 import {fresh,GoalBubble,type RequestDraft} from "../chat/conversation"
+import {ContextReceipt} from "../chat/messageContext"
 import type {Board} from "../../../shared/desktop"
 import {Mark,type Page,type Row} from "../../shell/centaurus"
 import {localLabels,taskStatus,type Project,type SessionKey,type SessionMessage,type SessionPage,type SessionRow,type SessionTurn,type TaskRow} from "../../../shared/projectTasks"
@@ -418,7 +419,7 @@ export function TaskResultCard({task,onOpen,hasProgress=false}:{task?:TaskRow;on
   </button>
 }
 
-export function History({session,turns,tasks,more,older,detail}:{session?:string;turns:SessionTurn[];tasks?:TaskRow[];more:boolean;older:()=>void;detail:(id:string)=>void}){
+export function History({space,session,turns,tasks,more,older,detail}:{space?:string;session?:string;turns:SessionTurn[];tasks?:TaskRow[];more:boolean;older:()=>void;detail:(id:string)=>void}){
   return <>
     {more&&<button className="ct-minor" onClick={older}>加载更早消息</button>}
     {turns.slice(0,-1).map(t=>{
@@ -431,6 +432,7 @@ export function History({session,turns,tasks,more,older,detail}:{session?:string
           <div className="chat-reply-body">
             {t.task?<TaskResultCard task={task} onOpen={()=>detail(t.task!)}/>:
               <p className="chat-reply-note">{t.response}</p>}
+            {space&&session&&!t.task&&!t.restricted&&<ContextReceipt space={space} session={session} turn={t}/>}
             {session&&task&&!t.restricted&&<TaskExecution task={task} session={session} turn={t} history/>}
           </div>
         </div>

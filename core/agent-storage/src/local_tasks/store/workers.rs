@@ -132,7 +132,21 @@ impl Pool {
             PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF;",
             )
             .map_err(db_error)?;
-        dispatch::writer(&worker)?;
+        // Never elevate a stale v8 host just because its file now says 9.
+        let v9:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_function_list WHERE name='ctsk9_writer' AND narg=0)",[],|r|r.get(0)).map_err(db_error)?;
+        let read = worker.unchecked_transaction().map_err(db_error)?;
+        let version: i64 = read
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(db_error)?;
+        match (version, v9) {
+            (8, false) => dispatch::writer(&read)?,
+            (9, true) => {
+                ctsk9::schema::verify_schema9(&read)?;
+                ctsk9::schema::register(&read)?;
+            }
+            _ => return Err(DENIED),
+        }
+        read.commit().map_err(db_error)?;
         #[cfg(test)]
         if let Some(setup) = self.setup.take() {
             setup(&worker)

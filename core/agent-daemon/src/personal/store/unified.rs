@@ -135,6 +135,64 @@ impl Store {
         let a = self.project.as_ref().ok_or(UNBOUND)?;
         Ok((&a.selected.0, &a.selected.1))
     }
+    pub(in crate::personal) fn snapshot<R>(
+        &self,
+        read: impl FnOnce(&Connection, &ledger::Scope) -> Result<R>,
+    ) -> Result<R> {
+        let a = self.project.as_ref().ok_or(UNBOUND)?;
+        if self.sealed
+            || self.index.clearing
+            || self.index.refreshing.is_some()
+            || self.index.authority.as_deref() != Some(a.file.as_str())
+            || vault::project_file(&a.path)?.1 != a.file
+        {
+            return Err(UNBOUND);
+        }
+        a.binding(&self.index)
+            .snapshot(&a.path, |db| read(db, &a.scope(&self.index)))
+    }
+    // The network worker gets just enough information to re-read its
+    // reservation. Never move the vault or a writable connection to it.
+    pub(in crate::personal) fn history_guard(
+        &self,
+        task: &str,
+        digest: &str,
+    ) -> Result<impl FnOnce() -> Result<bool> + Send + 'static> {
+        let a = self.project.as_ref().ok_or(UNBOUND)?;
+        let (owner, file, path, space) = (
+            a.owner.clone(),
+            a.file.clone(),
+            a.path.clone(),
+            a.selected.0.clone(),
+        );
+        let (profile, init, old) = (
+            self.index.owner.clone(),
+            self.index.init.clone(),
+            self.index.core.clone(),
+        );
+        let (key, request) = (task.to_owned(), digest.to_owned());
+        Ok(move || {
+            let (_pin, current) = vault::project_file(&path)?;
+            if current != file {
+                return Err(UNBOUND);
+            }
+            let binding = cloud::Binding {
+                owner: &owner,
+                profile: &profile,
+                init: &init,
+                file: &file,
+                old: old.as_deref(),
+            };
+            binding.snapshot(&path,|db|{
+                let running:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM history_attempts
+                    JOIN personal_inference USING(owner_id,space_id,task_id,request_digest)
+                    WHERE owner_id=? AND space_id=? AND task_id=? AND request_digest=? AND status='running')",
+                    params![owner,space,key,request],|r|r.get(0)).map_err(|_|UNBOUND)?;
+                if !running{return Ok(false)}
+                agent_storage::local_tasks::store::history::live(db,&owner,&space,&key)
+            })
+        })
+    }
     fn legacy(&self) -> Option<ledger::Scope> {
         let a = self.project.as_ref()?;
         if a.selected != a.default || self.index.core.is_none() {

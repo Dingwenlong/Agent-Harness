@@ -1,6 +1,8 @@
 import React,{useEffect,useRef,useState} from "react"
 import {Check,Square} from "lucide-react"
-import {chatError,chatKind,kindLabel,teamGoal,emptyTeam,type ChatDelivery,type ChatReply,type ChatResult} from "../../../shared/homeChat"
+import {chatError,chatKind,kindLabel,teamGoal,emptyTeam,type ChatDelivery,type ChatReply,type ChatResult,type CommittedTurn,type HistoryOptions} from "../../../shared/homeChat"
+import {text as tr} from "../../../shared/uiLocale"
+import {ContextLine} from "./messageContext"
 import {CriteriaFields,LocalChecks,emptyCriteria,invalidLength,type Criteria} from "../../components/localChecks"
 import type {PlanModels} from "../../../shared/desktop"
 import {projectGoal,projectInput} from "../../../shared/projectPlan"
@@ -14,9 +16,11 @@ type Pending={body:string;partial?:string;step?:number;stopping?:boolean}
 type Receipt={key:string;ticket:string;reply:ChatReply;saved?:boolean;criteria?:Criteria}
 type Prepared={key:string;delivery?:ChatDelivery;error?:string}
 
-export function useHomeChat(space:string,session:string,plan:PlanModels|undefined,enabled:boolean,body:string){
+export function useHomeChat(space:string,session:string,plan:PlanModels|undefined,enabled:boolean,body:string,generation=0){
   const [prepared,prepare]=useState<Prepared>()
   const [nonce,reload]=useState(0)
+  const [choices,choose]=useState<HistoryOptions>({})
+  const [historyKey,allow]=useState("")
   const [receipt,record]=useState<Receipt>()
   const [pending,show]=useState<Pending>()
   const [criteria,setCriteria]=useState(emptyCriteria)
@@ -31,15 +35,19 @@ export function useHomeChat(space:string,session:string,plan:PlanModels|undefine
   useEffect(clear,[space,session,kind])
   const cancel=useRef(false)
   const model=plan?.selected?.slug,config=plan?.config_revision
-  const key=enabled&&model&&config&&!pending?[space,session,model,config,nonce].join("/"):undefined
+  const identity=JSON.stringify([space,session,model,config])
+  useEffect(()=>{choose({})},[space,session,model,config])
+  const key=enabled&&model&&config&&!pending?JSON.stringify([space,session,model,config,nonce,generation,body,choices]):undefined
   useEffect(()=>{
     prepare(undefined)
     if(!key||!model||!config)return
     let active=true
+    let expires:ReturnType<typeof setTimeout>|undefined
     // A just-created local session can still be flushing its initial draft.
     async function open(){
+      if(body)await delay(130)
       for(let attempt=0;active;attempt++){
-        const response=await api.homeChat({action:"prepare",space,session,model:model!,config:config!})
+        const response:ChatResult=await api.homeChat({action:"prepare",space,session,model:model!,config:config!,body,options:choices})
           .catch(()=>({error:"ERR_SERVICE_CLOSED"}))
         if(!active)return
         if(attempt<5&&["ERR_PLAN_BUSY","ERR_SCOPE_INVALID"].includes(response.error??"")){
@@ -47,16 +55,27 @@ export function useHomeChat(space:string,session:string,plan:PlanModels|undefine
           continue
         }
         prepare({key:key!,...response})
+        if(response.delivery?.history)allow(identity)
+        if(response.delivery?.history)expires=setTimeout(()=>reload(n=>n+1),110_000)
         return
       }
     }
     void open()
-    return ()=>{active=false}
+    return ()=>{active=false;clearTimeout(expires)}
   },[key])
+  useEffect(()=>api.projects.console.onDisconnect(()=>{prepare(undefined);allow("");reload(n=>n+1)}),[])
   useEffect(()=>{record(undefined)},[space,session])
   const refresh=()=>reload(n=>n+1)
   const ready=prepared?.key===key?prepared:undefined
-  async function execute(ticket:string,body:string,submit:()=>Promise<ChatResult>,save:(response:string)=>Promise<string>){
+  useEffect(()=>{
+    if(!ready?.delivery?.history)return
+    // A foreground return may follow a change in another client. A native
+    // permission window performs its own status re-read on completion.
+    const focus=()=>{if(!document.querySelector(".ctx-reader"))refresh()}
+    window.addEventListener("focus",focus)
+    return ()=>window.removeEventListener("focus",focus)
+  },[ready?.delivery?.ticket])
+  async function execute(ticket:string,body:string,submit:()=>Promise<ChatResult>,save:(response:string,committed?:CommittedTurn)=>Promise<string>){
     cancel.current=false
     show({body})
     try{
@@ -75,8 +94,10 @@ export function useHomeChat(space:string,session:string,plan:PlanModels|undefine
         stopped||=stop
       }
       if(!state.result)throw Error(chatError("ERR_SERVICE_CLOSED"))
+      if(state.unbound)throw Error(tr("ctx.unbound"))
       const reply=state.result
-      const key=await save(reply.body)
+      const key=await save(reply.body,state.committed)
+      choose({})
       record({key,ticket,reply,criteria:kind==="team"?undefined:criteria})
       clear()
     }finally{
@@ -96,8 +117,11 @@ export function useHomeChat(space:string,session:string,plan:PlanModels|undefine
   function stop(){cancel.current=true;show(old=>old&&{...old,stopping:true})}
   // Preparing the next message and reviewing this reply share one host channel.
   // A failed preparation is settled too. Keep the previous receipt actionable.
-  return {ready,preparing:!!key&&!ready,refresh,execute,receipt,pending,decide,stop,fields,invalid,
-    options:{kind,extra,setExtra,criteria,setCriteria,invalid,expanded,expand}}
+  const history=ready?.delivery?.history
+  const context={space,session,blank:!generation,choices,choose,delivery:ready?.delivery,refresh,available:enabled&&historyKey===identity}
+  return {ready,preparing:!!key&&!ready,refresh,execute,receipt,pending,decide,stop,fields,context,
+    invalid:invalid||history?.error||history?.pending,
+    options:{kind,extra,setExtra,criteria,setCriteria,invalid,expanded,expand,context}}
 }
 
 function inputError(body:string){
@@ -114,6 +138,7 @@ export function ChatHint({body,ready,problem,rules,retry,options}:{body:string;r
   const delivery=ready?.delivery
   if(!body&&!error)return null
   return <div className="home-chat-hint">
+    <ContextLine context={options.context} issue={ready?.error}/>
     {error?<span role="alert">{error} {ready?.error==="ERR_PROJECT_RULE"?
       <button onClick={rules}>项目规则</button>:ready?.error&&<button onClick={retry}>重新核对</button>}</span>:
       !delivery?<span>正在核对项目与模型…</span>:
@@ -121,7 +146,7 @@ export function ChatHint({body,ready,problem,rules,retry,options}:{body:string;r
         <summary>自动 · {kindLabel[kind]}　{!delivery.granted?"发送即授权当前项目与会话。":""}
           {kind==="team"&&"双模型将连续生成和复核，可随时停止。"}
           {hasExtra&&"本次含附加内容。"}</summary>
-        <div>{delivery.name} · {delivery.session} · ChatGPT 套餐。用量由 ChatGPT 管理。历史、附件和画布留在本机。</div>
+        <div>{delivery.name} · {delivery.session} · ChatGPT 套餐。用量由 ChatGPT 管理。{delivery.history?.items.length?"附件和画布留在本机。":"历史、附件和画布留在本机。"}</div>
         {kind==="text"?<div>本次输入会和以下指令一起发送给 OpenAI。{"\n"}{delivery.instructions}</div>:kind==="plan"?
           <details><summary>核对规划指令 · 本机执行另需授权</summary><div>{projectInput(body)}</div></details>:
           <>

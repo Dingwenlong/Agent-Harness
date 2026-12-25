@@ -61,7 +61,7 @@ ipcRenderer.on("work-surface-visible",(_event,visible)=>{
 })
 // A send must start on the visible composer, before awaiting a pending draft
 // save. The returned closure can only consume that exact gesture once.
-let chatGesture:{ticket:string;body:string;fields?:TeamFields}|undefined
+let chatGesture:{ticket:string;body:string;original?:string;fields?:TeamFields}|undefined
 function captureChat(event:MouseEvent|KeyboardEvent){
   chatGesture=undefined
   if(!event.isTrusted||!document.hasFocus()||!(event.target instanceof Element))return
@@ -78,7 +78,8 @@ function captureChat(event:MouseEvent|KeyboardEvent){
     if(inputs.length!==3||!Array.from(inputs).every(el=>el.getClientRects().length&&!el.disabled))return
     fields={required:inputs[0].value,source:inputs[1].value,examples:inputs[2].value}
   }
-  const bound=chatGesture={ticket:button.dataset.chatTicket,body:field.value.trim(),...(fields&&{fields})}
+  const body=field.value.trim()
+  const bound=chatGesture={ticket:button.dataset.chatTicket,body,...body!==field.value?{original:field.value}:{},...(fields&&{fields})}
   setTimeout(()=>{if(chatGesture===bound)chatGesture=undefined},0)
 }
 window.addEventListener("click",captureChat,true)
@@ -114,7 +115,7 @@ const api: Desktop = {
     ipcRenderer.on("runtime-closed",clear)
     return ()=>ipcRenderer.removeListener("runtime-closed",clear)
   },
-  homeChat: request=>!request||!["prepare","poll","stop","review","save"].includes(request.action)
+  homeChat: request=>!request||!["prepare","poll","stop","review","save","context"].includes(request.action)
     ?Promise.resolve({error:"ERR_INVALID_REQUEST"}):ipcRenderer.invoke("personal-chat",request),
   claimChat:(ticket,body,fields)=>{
     const gesture=chatGesture

@@ -64,7 +64,7 @@ fn trusted_schema_stays_off_for_digest_and_utf16_boundaries() {
 #[test]
 fn transaction_owns_cutover_and_does_not_upgrade_an_existing_writer() {
     let fixture = Fixture::new();
-    let old = Store::open(&fixture.0, OWNER, true).unwrap();
+    let mut old = Store::open(&fixture.0, OWNER, true).unwrap();
     let mut probe = old
         .db
         .prepare("DELETE FROM task_operations WHERE 0")
@@ -107,15 +107,43 @@ fn transaction_owns_cutover_and_does_not_upgrade_an_existing_writer() {
     verify(&tx, OWNER, 9).unwrap();
     tx.commit().unwrap();
     verify(&db, OWNER, 9).unwrap();
-    assert!(cloud::connection(&fixture.0, OWNER).is_err());
+    assert!(cloud::connection_v8(&fixture.0, OWNER).is_err());
+    drop(cloud::connection(&fixture.0, OWNER).unwrap());
     assert!(probe
         .execute([])
         .unwrap_err()
         .to_string()
         .contains("ctsk9_writer"));
+    drop(probe);
+    assert!(old.workers.reserve(&old.db).is_err());
+    let exec = crate::local_tasks::test_executors;
+    assert!(Store::existing_v8(&fixture.0, OWNER, exec()).is_err());
+    let mut current = Store::existing(&fixture.0, OWNER, exec()).unwrap();
+    assert_eq!(current.schema_version(), Ok(9));
+    let worker = current.workers.reserve(&current.db).unwrap();
+    let writers = "SELECT ctsk8_writer()=1 AND ctsk9_writer()=1";
+    for db in [&current.db, &worker] {
+        assert!(db.query_row(writers, [], |r| r.get::<_, bool>(0)).unwrap());
+    }
+    let reader = events::Reader::open(&fixture.0).unwrap().into_connection();
+    assert!(reader.prepare(writers).is_err());
+    assert!(reader.prepare("SELECT ctsk8_writer()").is_err());
+    assert!(reader.prepare("SELECT ctsk9_writer()").is_err());
+    assert_eq!(
+        reader
+            .query_row("SELECT ctsk9_sha256(ctsk9_slice('abc',0,1))", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+        sha256(b"a")
+    );
     db.execute_batch("DROP TRIGGER writer9_api_rounds_UPDATE")
         .unwrap();
     assert!(verify(&db, OWNER, 9).is_err());
+    assert!(Store::existing(&fixture.0, OWNER, exec()).is_err());
+    assert!(cloud::connection(&fixture.0, OWNER).is_err());
+    assert!(current.workers.reserve(&current.db).is_err());
+    assert!(events::Reader::open(&fixture.0).is_err());
 }
 
 #[test]

@@ -11,3 +11,12 @@
 .history-selection p{max-height:26vh;overflow:auto;user-select:text}
 .session-status .history-open+div{display:inline-flex;vertical-align:middle}
 @media(max-width:1050px){.history-open span{display:none}}
+.ctx-line,.ctx-reader .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ctx-reader label{display:grid;gap:4px;font-size:var(--read-meta);color:var(--muted)}
+.ctx-reader select{min-width:114px}
+.ctx-reader .primary{align-self:end}
+.ctx-reader strong{font-weight:600;overflow-wrap:anywhere}
+.ctx-reader [role=alert],.ctx-open b{color:var(--primary)}
+.ctx-line{font-size:var(--read-meta);line-height:1.4;overflow-wrap:anywhere}
+.chat-reply-body .ctx-source-link{display:block;font-size:var(--read-meta);color:var(--muted);margin-top:6px}
+.chat-reply-body .ctx-source-link:hover{color:var(--primary)}

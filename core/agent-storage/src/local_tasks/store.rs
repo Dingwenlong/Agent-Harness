@@ -10,10 +10,10 @@ pub mod cloud;
 pub mod console;
 pub mod context;
 pub mod conversation;
-#[cfg(any(test, all(debug_assertions, feature = "ctsk9-rehearsal")))]
 pub mod ctsk9;
 pub mod dispatch;
 pub mod events;
+pub mod history;
 pub mod learn;
 mod lifecycle;
 pub mod memory;
@@ -181,6 +181,7 @@ enum OpenMode {
     Initialize,
     Upgrade,
     ExistingV8,
+    ExistingV9,
 }
 
 pub struct Store {
@@ -220,6 +221,20 @@ impl Store {
     }
 
     pub fn existing_v8(path: &Path, owner: &str, executors: Executors) -> Result<Self> {
+        Self::existing_version(path, owner, executors, false)
+    }
+
+    /// No CREATE or ALTER. The runtime already holds the physical owner lock.
+    pub fn existing(path: &Path, owner: &str, executors: Executors) -> Result<Self> {
+        Self::existing_version(path, owner, executors, true)
+    }
+
+    fn existing_version(
+        path: &Path,
+        owner: &str,
+        executors: Executors,
+        allow_v9: bool,
+    ) -> Result<Self> {
         // Reject incompatible headers on a read-only handle before an
         // immediate transaction can attempt recovery. Check again under lock.
         let reader = Connection::open_with_flags(
@@ -233,15 +248,42 @@ impl Store {
         let version: i64 = reader
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(db_error)?;
-        if version != 8 {
-            return Err("schema_incompatible");
-        }
+        let mode = match version {
+            8 => OpenMode::ExistingV8,
+            9 if allow_v9 => OpenMode::ExistingV9,
+            _ => return Err("schema_incompatible"),
+        };
         let valid:bool=reader.query_row("SELECT (SELECT application_id FROM pragma_application_id)=0x4354534b AND (SELECT journal_mode FROM pragma_journal_mode)='wal'",[],|r|r.get(0)).map_err(db_error)?;
         if !valid {
             return Err(DENIED);
         }
         drop(reader);
-        Self::open_mode(path, owner, OpenMode::ExistingV8, executors)
+        Self::open_mode(path, owner, mode, executors)
+    }
+
+    pub fn verify_model_file(&self, file: &str) -> Result<()> {
+        ctsk9::verify_model_file(&self.db, &self.owner, file)
+    }
+
+    pub fn schema_version(&self) -> Result<i64> {
+        self.db
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(db_error)
+    }
+
+    #[cfg(test)]
+    fn upgrade_test_v9(&mut self) -> Result<()> {
+        ctsk9::schema::register(&self.db)?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        ctsk9::schema::verify(&tx, &self.owner, 8)?;
+        ctsk9::schema::migrate(&tx, &mut |_| Ok(()))?;
+        tx.execute_batch("PRAGMA user_version=9")
+            .map_err(db_error)?;
+        ctsk9::schema::verify(&tx, &self.owner, 9)?;
+        tx.commit().map_err(db_error)
     }
 
     pub fn resume_verified_desktop(&mut self) -> Result<()> {
@@ -278,6 +320,18 @@ impl Store {
              PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF;",
         )
         .map_err(db_error)?;
+        // Never grant a legacy connection a v9 writer function. Even if a
+        // migration is committed while waiting for this transaction, the
+        // locked check must match the independently observed header.
+        if mode == OpenMode::ExistingV9 {
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(db_error)?;
+            ctsk9::schema::verify(&tx, owner, 9)?;
+            ctsk9::schema::register(&tx)?;
+            tx.commit().map_err(db_error)?;
+            return Ok(Self::from_verified(db, owner, executors));
+        }
         dispatch::writer(&db)?;
         let empty: bool = db.query_row(
             "SELECT (SELECT application_id FROM pragma_application_id)=0
@@ -446,7 +500,11 @@ impl Store {
         if mode != OpenMode::ExistingV8 {
             learn::recover(&mut db, owner)?;
         }
-        Ok(Self {
+        Ok(Self::from_verified(db, owner, executors))
+    }
+
+    fn from_verified(db: Connection, owner: &str, executors: Executors) -> Self {
+        Self {
             db,
             authority: None,
             owner: owner.to_owned(),
@@ -454,7 +512,7 @@ impl Store {
             active: None,
             workers: workers::Pool::default(),
             executors,
-        })
+        }
     }
 
     // A connection without the live one-shot grant can inspect a plan, never resume it.

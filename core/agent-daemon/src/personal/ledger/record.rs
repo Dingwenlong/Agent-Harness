@@ -7,6 +7,7 @@ pub(super) struct Record {
     pub evidence: Value,
     pub scope: Value,
     pub decision: bool,
+    pub history: bool,
 }
 
 pub(super) fn source(h: &Home<'_>, id: &str) -> Value {
@@ -14,9 +15,18 @@ pub(super) fn source(h: &Home<'_>, id: &str) -> Value {
         "revision":1,"policy_revision":1}])
 }
 
+pub(super) fn inference_scope(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Value> {
+    if version(tx)? == 9 {
+        if let Some(scope) = context::scope(tx, h.owner, &h.space, id)? {
+            return Ok(scope);
+        }
+    }
+    Ok(h.scope("local_only", source(h, id)))
+}
+
 pub(super) fn read(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Record> {
     let refs = source(h, id);
-    let scope = h.scope("local_only", refs.clone());
+    let scope = inference_scope(tx, h, id)?;
     let mut stmt = tx
         .prepare(
             "SELECT t.goal,i.model,i.answer,i.status,i.error_code,i.created_at_ms,t.outcome,
@@ -91,17 +101,33 @@ pub(super) fn read(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Record> {
     };
     let attempt = &budget["attempts"][id];
     let usage = &attempt["usage"];
+    let current = request_digest(
+        h,
+        config,
+        &request,
+        permit,
+        budget["context_digest"].as_str(),
+    );
+    let history = budget.get("history_v1").is_some();
+    if history {
+        let part = &budget["history_v1"];
+        if version(tx)?!=9 || permit.is_some() || decision_for.is_some() || request.team.is_some() ||
+            part["current"]!=current || !tx.query_row::<bool,_,_>(
+             "SELECT EXISTS(SELECT 1 FROM history_attempts a JOIN history_operations o USING(owner_id,space_id,op_ref)
+              WHERE a.owner_id=?1 AND a.space_id=?2 AND a.task_id=?3 AND a.session_id=?4 AND a.config_revision=?5
+              AND a.model=?6 AND a.request_digest=?7 AND a.wire_digest=?8 AND a.approval_digest=?9
+              AND a.preference_digest=?10 AND o.action='send' AND o.op_key=?3 AND o.request_digest=?7)",
+              params![h.owner,h.space,id,h.session,config,model,binding,part["wire"].as_str(),
+              part["approval"].as_str(),budget["context_digest"].as_str()], |r|r.get(0)).map_err(storage)? {
+            return Err(DENIED)
+        }
+    } else if current != binding || scope != h.scope("local_only", refs) {
+        return Err(DENIED);
+    }
     if !(1..(1_i64 << 53) - 120_000).contains(&created)
         || !model.bytes().all(|b| {
             b.is_ascii_alphanumeric() || b"._:-".contains(&b) || (permit.is_some() && b == b'/')
         })
-        || request_digest(
-            h,
-            config,
-            &request,
-            permit,
-            budget["context_digest"].as_str(),
-        ) != binding
         || (permit.is_some()
             && (attempt["channel"] != "api_project"
                 || attempt["provider"] != json!(provider)
@@ -140,5 +166,6 @@ pub(super) fn read(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Record> {
         evidence,
         scope,
         decision: decision_for.is_some(),
+        history,
     })
 }

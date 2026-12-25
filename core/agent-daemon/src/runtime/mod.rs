@@ -112,6 +112,13 @@ pub fn cli(args: &[OsString]) -> Result<()> {
     let cmd = match prefix {
         [c] if c == "connect" && project.is_none() => "connect",
         [c] if c == "checklist" => "checklist",
+        [c, mode]
+            if c == "migrate"
+                && project.is_none()
+                && matches!(mode.to_str(), Some("--to-9" | "--rehearse-9" | "--verify")) =>
+        {
+            mode.to_str().ok_or(INVALID)?
+        }
         [c, a] if c == "client" && a == "observe" && project.is_some() => "observe",
         [c, a] if c == "serve" && project.is_none() && (a == "--open" || a == "--init") => {
             a.to_str().ok_or(INVALID)?
@@ -136,6 +143,15 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         {
             return Err(DENIED);
         }
+    }
+    if matches!(cmd, "--to-9" | "--rehearse-9" | "--verify") {
+        drop(input);
+        let version = if cmd == "--verify" {
+            root::verify_9(&root, test)?
+        } else {
+            root::migrate_9_for(&root, test, cmd == "--rehearse-9")?
+        };
+        return emit(&json!({"type":"verified","schema":version}));
     }
     if !cmd.starts_with("--") {
         drop(input);

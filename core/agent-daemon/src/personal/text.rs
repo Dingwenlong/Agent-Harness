@@ -1,5 +1,6 @@
 //! User-confirmed Work messages, team turns and separately authorized project loops.
 //! No generic tools, credentials or URLs are accepted from the desktop.
+mod context;
 mod planning;
 use super::team;
 use super::{
@@ -9,6 +10,8 @@ use super::{
 };
 use agent_kernel::model::ModelPort;
 use agent_storage::local_tasks::store::{cloud, memory};
+#[cfg(test)]
+pub(super) use context::lookup;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::{
@@ -62,6 +65,7 @@ fn validate(request: &Submit, config: u64) -> Result<()> {
 type Response = std::result::Result<inference::Output, inference::Failure>;
 struct Active {
     id: String,
+    history_check: Option<Instant>,
     config: u64,
     permit: String,
     preferences: Option<(Vec<String>, String)>,
@@ -228,6 +232,7 @@ fn delivery(s: &Store) -> Result<Value> {
         Ok(json!({
             "name":name,"session":sid.get(..8).ok_or(STALE)?,"granted":granted,
             "permit":permit,"binding":binding,"config":s.index.config,
+            "history":context::supported(&tx)?,
             "account":account,"model":model.slug,"instructions":instructions_for("", &labels)?,
             "seconds":inference::TIMEOUT_SECS,"maxBytes":inference::MAX_OUTPUT,
             "fixed":inference::INSTRUCTIONS,"team":team::disclosure()
@@ -242,8 +247,25 @@ fn check_access(s: &Store, permit: &str) -> Result<()> {
             .ok_or(STALE)
     })
 }
+pub(super) struct HistoryRequest {
+    ticket: ledger::HistoryDispatch,
+    authorized: Box<dyn FnOnce() -> bool + Send>,
+}
+impl HistoryRequest {
+    pub(super) fn body(self) -> Result<Vec<u8>> {
+        if !(self.authorized)() {
+            return Err(STALE);
+        }
+        self.ticket.body()
+    }
+}
+enum Outbound {
+    Plain(agent_kernel::model::Dispatch),
+    History(HistoryRequest),
+}
 #[derive(Default)]
 pub(super) struct Runtime {
+    preview: Option<context::Preview>,
     pub(super) plan_run: Option<(String, String)>,
     foreground: Option<super::Foreground>,
     team: Option<Session>,
@@ -307,6 +329,15 @@ impl Runtime {
         }))
     }
     fn start(&mut self, s: &mut Store, ui: &mut Native, r: Option<&Request>) -> Result<()> {
+        self.start_bound(s, ui, r, None)
+    }
+    fn start_bound(
+        &mut self,
+        s: &mut Store,
+        ui: &mut Native,
+        r: Option<&Request>,
+        history: Option<context::Preview>,
+    ) -> Result<()> {
         let (until, permit) = if let Some(plan) = &self.plan {
             (plan.expires, plan.permit.clone())
         } else if let Some(t) = &self.team {
@@ -323,12 +354,22 @@ impl Runtime {
                     Some(frame),
                 )
             }
-            (None, None) => (self.team.as_ref().ok_or(STALE)?.submit()?, None, None),
+            (None, None) => (
+                match &history {
+                    Some(snapshot) => snapshot.submit(),
+                    None => self.team.as_ref().ok_or(STALE)?.submit()?,
+                },
+                None,
+                None,
+            ),
             (None, Some(r)) if r.method == "text.send" => (r.params()?, None, None),
             _ => return Err(BUSY),
         };
         validate(&p, s.index.config)?;
-        if decision_for.is_some() || self.team.as_ref().is_some_and(|t| t.step > 1) {
+        if history.is_some()
+            || decision_for.is_some()
+            || self.team.as_ref().is_some_and(|t| t.step > 1)
+        {
             // Never re-open a revoked project grant from an idle daemon tick.
             check_access(s, &permit)?;
         } else {
@@ -353,9 +394,12 @@ impl Runtime {
         // The challenge is generated privately. The renderer cannot alter any
         // parameter while the user is reviewing the exact disclosure.
         if decision_for.is_none() {
-            let review = json!({"account":account,"model":slug,"text":p.text,
+            let mut review = json!({"account":account,"model":slug,"text":p.text,
                 "instructions":instructions,"seconds":inference::TIMEOUT_SECS,
                 "maxBytes":inference::MAX_OUTPUT});
+            if let Some(snapshot) = &history {
+                snapshot.review(s, ui, &mut review)?;
+            }
             if let Some(t) = self.team.as_mut().filter(|t| t.step > 1) {
                 // Native choices: 0 cancels, 1 confirms this exact disclosure,
                 // 2 defers while hidden. Deferral consumes no turn or reservation.
@@ -433,8 +477,17 @@ impl Runtime {
         } else {
             ledger::Sender::Foreground(&ui.authority)
         };
-        let (request, key) = s
-            .with_core(|db, scope| {
+        let (request, key) = if let Some(snapshot) = history {
+            snapshot.dispatch(
+                s,
+                ui,
+                &claim,
+                &instructions,
+                &permit,
+                disclosed.as_ref().ok_or(STALE)?,
+            )?
+        } else {
+            s.with_core(|db, scope| {
                 ledger::dispatch_checked(
                     db,
                     scope,
@@ -445,7 +498,9 @@ impl Runtime {
                     sender,
                 )
             })?
-            .ok_or("ERR_IDEMPOTENCY_CONFLICT")?;
+            .map(|(r, k)| (Outbound::Plain(r), k))
+            .ok_or("ERR_IDEMPOTENCY_CONFLICT")?
+        };
         if decision_for.is_none() && self.foreground.is_none() {
             self.foreground = Some(ui.foreground(key));
         }
@@ -457,6 +512,7 @@ impl Runtime {
         let (tx, rx) = mpsc::sync_channel(1);
         self.run = Some(Active {
             id: p.id,
+            history_check: matches!(&request, Outbound::History(_)).then(Instant::now),
             config: s.index.config,
             permit,
             preferences: disclosed,
@@ -482,31 +538,37 @@ impl Runtime {
                 }));
                 return;
             }
-            let result = super::providers::Subscription {
-                instructions: &instructions,
-                grant: &grant,
-                cancel: &cancel,
-                delta: |piece: &str| {
-                    if cancel.load(Ordering::Acquire) {
-                        return false;
-                    }
-                    let Ok(mut out) = partial.lock() else {
-                        return false;
-                    };
-                    if out.len() + piece.len() > inference::MAX_OUTPUT {
-                        return false;
-                    }
-                    out.push_str(piece);
-                    true
-                },
-            }
-            .send(request);
+            let result = match request {
+                // History replies stay private until the settlement revalidates every source.
+                Outbound::History(claim) => inference::send_history(&grant, claim, &cancel, |_| {
+                    !cancel.load(Ordering::Acquire)
+                }),
+                Outbound::Plain(request) => super::providers::Subscription {
+                    instructions: &instructions,
+                    grant: &grant,
+                    cancel: &cancel,
+                    delta: |piece: &str| {
+                        if cancel.load(Ordering::Acquire) {
+                            return false;
+                        }
+                        let Ok(mut out) = partial.lock() else {
+                            return false;
+                        };
+                        if out.len() + piece.len() > inference::MAX_OUTPUT {
+                            return false;
+                        }
+                        out.push_str(piece);
+                        true
+                    },
+                }
+                .send(request),
+            };
             let _ = tx.send(result);
         });
         Ok(())
     }
     pub fn settle(&mut self, s: &mut Store) -> Result<()> {
-        let Some(run) = self.run.as_ref() else {
+        let Some(run) = self.run.as_mut() else {
             return Ok(());
         };
         let expired = Instant::now() >= run.expire;
@@ -514,7 +576,24 @@ impl Runtime {
         let (mut answer, mut err, usage, response_info) = match run.rx.try_recv() {
             Ok(Ok(v)) => (Some(v.text), None, v.usage, v.response_info),
             Ok(Err(e)) => (None, Some(e.code), e.usage, e.response_info),
-            Err(mpsc::TryRecvError::Empty) if !expired => return Ok(()),
+            Err(mpsc::TryRecvError::Empty) if !expired => {
+                if !stopped && run.history_check.is_some_and(|next| Instant::now() >= next) {
+                    let live = s.snapshot(|db, scope| {
+                        let (space, _) = scope.project.as_ref().ok_or(STALE)?;
+                        agent_storage::local_tasks::store::history::live(
+                            db,
+                            &scope.owner,
+                            space,
+                            &run.id,
+                        )
+                    });
+                    if !matches!(live, Ok(true)) {
+                        run.cancel.store(true, Ordering::Release);
+                    }
+                    run.history_check = Some(Instant::now() + Duration::from_secs(1));
+                }
+                return Ok(());
+            }
             Err(_) => (None, Some("ERR_STREAM_WORKER"), Usage::default(), None),
         };
         if expired {
@@ -610,6 +689,7 @@ impl Runtime {
         Ok(())
     }
     pub fn disconnect(&mut self, s: &mut Store) -> Result<()> {
+        self.preview = None;
         // The lease owns per-turn confirmations. Drop the pending continuation
         // and settle any dispatched turn before this Store serves another lease.
         self.team.take();
@@ -661,6 +741,8 @@ impl Runtime {
             return Err(BUSY);
         }
         match r.method.as_str() {
+            "text.context" => return self.context(s, ui, r),
+            "text.context_send" => return self.context_send(s, ui, r),
             "text.team_start" => {
                 if self.run.is_some() {
                     return Err(BUSY);

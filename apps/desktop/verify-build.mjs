@@ -11,7 +11,7 @@ const script = fileURLToPath(import.meta.url)
 const desktop = dirname(script)
 const root = resolve(desktop, "../..")
 const {version} = createRequire(import.meta.url)("./package.json")
-const expected = Object.freeze({version, protocol:"task_space_v1", schema:8})
+const expected = Object.freeze({version, protocol:"task_space_v1", schema:8, supported_schemas:[8,9]})
 const executable = process.platform==="win32" ? "agent-daemon.exe" : "agent-daemon"
 const launched = join(root, "target", "release", executable)
 const configured = resolve(root, process.env.CARGO_TARGET_DIR || "target", "release", executable)
@@ -24,15 +24,17 @@ function fail(reason) {
 }
 
 function contract(info, part) {
-  if (info?.version !== version || info.protocol !== expected.protocol || info.schema !== expected.schema)
-    fail(part+"不兼容，需要 "+version+" · "+expected.protocol+" · CTSK "+expected.schema+"。")
+  if (info?.version !== version || info.protocol !== expected.protocol || info.schema !== expected.schema ||
+      JSON.stringify(info.supported_schemas) !== JSON.stringify(expected.supported_schemas))
+    fail(part+"不兼容，需要 "+version+" · "+expected.protocol+" · CTSK "+expected.supported_schemas.join("/")+"。")
 }
 
 export function verifyPair(info, hash, probe) {
   contract(info, "桌面构建")
   if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash) || info.daemonSha256 !== hash)
     fail("桌面构建与 agent-daemon 的 SHA-256 不一致，或当前仅构建了前端。")
-  contract(probe(), "agent-daemon")
+  const daemon = probe()
+  contract(daemon, "agent-daemon")
 }
 
 async function checksum(binary, optional=false) {

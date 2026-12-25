@@ -13,7 +13,8 @@ fn main() {
         println!(
             "{}",
             serde_json::json!({
-                "version": env!("CARGO_PKG_VERSION"), "protocol": "task_space_v1", "schema": 8
+                "version": env!("CARGO_PKG_VERSION"), "protocol": "task_space_v1", "schema": 8,
+                "supported_schemas": [8, 9]
             })
         );
         return;

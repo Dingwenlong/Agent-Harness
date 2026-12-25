@@ -30,6 +30,20 @@ pub(super) struct Manifest {
     tables: BTreeMap<String, Content>,
 }
 impl Manifest {
+    pub(super) fn fingerprint(&self) -> String {
+        let mut h = Sha256::new();
+        h.update(b"ctsk-cutover-v1");
+        h.update(self.version.to_be_bytes());
+        h.update(self.schema.count.to_be_bytes());
+        h.update(self.schema.digest);
+        for (key, table) in &self.tables {
+            h.update((key.len() as u64).to_be_bytes());
+            h.update(key.as_bytes());
+            h.update(table.count.to_be_bytes());
+            h.update(table.digest);
+        }
+        format!("{:x}", h.finalize())
+    }
     // The two definitions are checked separately against the corresponding
     // compiled reference. Their digests must differ across the migration.
     pub(super) fn preserves(&self, old: &Self) -> bool {

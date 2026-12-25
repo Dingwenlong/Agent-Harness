@@ -1,0 +1,114 @@
+//! Subscription-only context. Every decision is computed against a single
+//! ledger snapshot; renderer selections are locators, never supplied text.
+use super::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+
+const MISSING: &str = "ERR_HISTORY_PREVIOUS_MISSING";
+const REVISED: &str = "ERR_HISTORY_VERSION_CHANGED";
+const UNVERIFIED: &str = "ERR_HISTORY_SOURCE_UNVERIFIED";
+const ABSENT: &str = "ERR_HISTORY_UNAVAILABLE";
+const CHOOSE: &str = "ERR_HISTORY_CHOOSE";
+const LIMIT: &str = "ERR_HISTORY_LIMIT";
+
+#[derive(Clone, Copy)]
+pub struct Target<'a> {
+    pub owner: &'a str,
+    pub space: &'a str,
+    pub session: &'a str,
+    pub account_ref: &'a str,
+    pub auth_epoch: i64,
+    pub registration: &'a str,
+}
+#[derive(Clone, Copy)]
+pub struct Plan<'a> {
+    pub target: Target<'a>,
+    pub config: u64,
+    pub model: &'a str,
+    pub goal: &'a str,
+    pub instructions: &'a str,
+    pub permit: &'a str,
+    pub preference_digest: &'a str,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Options {
+    pub mode: Option<String>,
+    pub manual: Vec<String>,
+    pub excluded: Vec<String>,
+}
+
+#[derive(Clone)]
+pub struct Frozen {
+    pub enabled: bool,
+    pub request_digest: String,
+    pub approval_digest: String,
+    pub wire: Vec<u8>,
+    pub preview: Value,
+    options: Options,
+    parts: Vec<Value>,
+    generation: i64,
+    pos: i64,
+    version: i64,
+    read: String,
+    future: String,
+}
+
+fn v9(db: &Connection) -> Result<bool> {
+    db.query_row(
+        "SELECT (SELECT application_id FROM pragma_application_id)=0x4354534b AND
+      (SELECT user_version FROM pragma_user_version)=9",
+        [],
+        |r| r.get(0),
+    )
+    .map_err(db_error)
+}
+fn hash(id: &str) -> bool {
+    agent_proto::local_tasks::hex(id, 64)
+}
+impl Target<'_> {
+    pub fn recipient(&self) -> String {
+        digest(&(
+            "chatgpt_plan",
+            "openai.responses",
+            self.account_ref,
+            self.auth_epoch,
+        ))
+    }
+    fn check(&self, db: &Connection) -> Result<()> {
+        if !valid_id(self.owner)
+            || !valid_id(self.space)
+            || !hash(self.account_ref)
+            || self.auth_epoch < 1
+            || !(1..=128).contains(&self.registration.len())
+            || !v9(db)?
+        {
+            return Err(ABSENT);
+        }
+        home(db, self.owner)?;
+        Ok(())
+    }
+}
+
+mod policy;
+pub use policy::{policy, policy_lookup, revoke_session, set_policy};
+fn op_ref(owner: &str, space: &str, registration: &str, action: &str, key: &str) -> String {
+    digest(&(
+        "ctsk9.operation.v1",
+        owner,
+        space,
+        registration,
+        action,
+        key,
+    ))[..32]
+        .into()
+}
+mod source;
+pub use source::{find, sources};
+mod assembly;
+pub use assembly::prepare;
+mod ledger;
+pub use ledger::{claim, live, lookup, scope, settle};
+#[cfg(test)]
+mod tests;

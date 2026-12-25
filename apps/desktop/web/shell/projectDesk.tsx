@@ -12,6 +12,7 @@ import {Composer,GoalBubble,fresh,inferGoal,type CustomSelection,type RequestDra
 import {SessionStatus} from "../features/chat/sessionStatus"
 import {HistoryPicker} from "../features/chat/historyPicker"
 import {ChatHint,ChatProgress,ChatReceipt,useHomeChat} from "../features/chat/homeChat"
+import {ContextPicker,ContextReceipt} from "../features/chat/messageContext"
 import {clean} from "../features/canvas/board"
 import {visibleKnowledge} from "../../shared/library"
 import {ProjectOutcomes,TaskOutcomes,type LibraryTarget} from "../features/library/ProjectOutcomes"
@@ -856,14 +857,14 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     "画布、附件和引用仅供本机使用。请移除它们，或在模型菜单选择「仅用本机处理」。":
     !models.plan?.selected?"请在模型菜单选择已授权的 ChatGPT 套餐模型。":undefined
   const chat=useHomeChat(id,thread.id,models.plan,usingPlan&&!chatBlock&&!!thread.generation&&thread.space===id&&
-    page==="home"&&!entry&&!settings&&!modal&&!draft.invalidated,draft.goal.trim())
+    page==="home"&&!entry&&!settings&&!modal&&!draft.invalidated,draft.goal,thread.generation)
   const pendingChat=chat.pending
   const inConversation=!!draft.sent||!!pendingChat
   const pageTitle=settings?labels.settings:page==="home"&&inConversation?tr("nav.chat"):page==="plan"?tr("nav.plan"):labels[page]
   // A saved draft can be empty again. Check its session preferences before allowing a fresh start elsewhere.
   const hasSessionContext=learningBound&&sessionContextLocked(preview.turn)
   const canSwitchProject=!inConversation&&!thread.turns.length&&!draft.goal.trim()&&!draft.ticket&&!draft.invalidated&&
-    !hasMaterials&&!hasSessionContext&&(!thread.space||thread.space===id)
+    !hasMaterials&&!hasSessionContext&&!chat.context.choices.manual?.length&&(!thread.space||thread.space===id)
   const switchBlankProject=(space:string)=>void run(async()=>{
     if(!canSwitchProject||sessions.latest()!==thread)return
     if(learningBound){
@@ -893,9 +894,15 @@ export function ProjectDesk({studio,runtimeReview}:Props){
       const current=sessions.latest()
       if(current.id!==thread.id||current.space!==id||current.draft!==draft||!current.generation)
         throw Error("会话已变化，请重新核对。")
-      await chat.execute(ticket,body,submit,async response=>{
+      await chat.execute(ticket,body,submit,async (response,committed)=>{
         if(sessions.latest()!==current)throw Error("会话已变化，请在模型任务记录核对原回复。")
-        await sessions.record(id,{...draft,sent:body,goal:"",ticket:undefined},response,false)
+        if(committed){
+          const saved=await sessions.open({space:id,id:thread.id})
+          sessions.refresh(id)
+          const tail=saved.turns.at(-1)
+          if(tail?.position!==committed.position||tail.version!==committed.version||tail.goal!==draft.goal||tail.response!==response)
+            throw Error(tr("ctx.unbound"))
+        }else await sessions.record(id,{...draft,sent:body,goal:"",ticket:undefined},response,false)
         const turn=sessions.latest().turns.at(-1)!
         return draftKey+":"+turn.position+":"+turn.version
       })
@@ -908,6 +915,8 @@ export function ProjectDesk({studio,runtimeReview}:Props){
   })
   const guidance=canvas==null&&action.intent?"目标已保存，继续执行前会再次确认。":action.note
   const preferences=project&&<>
+    {usingPlan&&!chatBlock&&!pendingChat&&<ContextPicker key={"context:"+draftKey} context={chat.context}
+      recovered={()=>void run(async()=>{await sessions.open({space:id,id:thread.id});sessions.refresh(id)})}/>}
     <HistoryPicker key={"history:"+draftKey} session={learningBound?thread.id:undefined}
       read={query=>api.history({space:id,query})}/>
     <LearningEntry key={draftKey} space={id} session={thread.id} bound={learningBound} preview={preview}
@@ -1103,7 +1112,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
                 {selection.toolbar}
               </header>
               <div className="turn-scroll" ref={scroll}>
-                <History session={thread.id} turns={thread.turns} tasks={tasks.filter(t=>t.space===id)} more={!!thread.before} older={()=>void run(sessions.older)}
+                <History space={chat.context.available?id:undefined} session={thread.id} turns={thread.turns} tasks={tasks.filter(t=>t.space===id)} more={!!thread.before} older={()=>void run(sessions.older)}
                   detail={key=>void run(async()=>delivered(await api.detail({space:id,id:key})))}/>
                 {draft.sent&&<div data-position={last?.position} className="chat-current-turn" inert={!!pendingChat}>
                   {lastTask?<TaskGoal key={draftKey+lastTask.id} task={lastTask}
@@ -1117,6 +1126,8 @@ export function ProjectDesk({studio,runtimeReview}:Props){
                       {last?.task?<TaskResultCard hasProgress={!!lastTask&&!last.restricted} task={lastTask} onOpen={()=>void run(async()=>delivered(await api.detail({space:id,id:last.task!})))}/>:
                         <p className="chat-reply-note">{last?.response}</p>}
                       {receipt&&<ChatReceipt entry={receipt} act={decide} busy={busy||chat.preparing}/>}
+                      {chat.context.available&&last&&!last.task&&!last.restricted&&
+                        <ContextReceipt key={lastKey} space={id} session={thread.id} turn={last}/>}
                       {last&&!last.task&&!last.restricted&&!busy&&!action.remote&&!receipt&&guidance!==last.response&&
                         <small className="chat-reply-guidance">{guidance}</small>}
                       <div className="row">

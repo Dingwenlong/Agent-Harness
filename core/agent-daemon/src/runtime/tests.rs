@@ -25,6 +25,24 @@ impl Drop for Temp {
     }
 }
 #[test]
+fn history_upgrade_atomic_send_and_lost_reply() {
+    let profile = Temp::new();
+    let scratch = Temp::new();
+    let root = profile.root();
+    let file = profile.0.join("project-tasks/tasks.sqlite3");
+    let owner = {
+        let _guard = root.lock().unwrap();
+        let owner = root::init(&root, None).unwrap().owner;
+        crate::personal::seed_ctsk9(&scratch.0, &file, &owner);
+        owner
+    };
+    assert_eq!(root::migrate_9(&root, false), Ok(9));
+    let _guard = root.lock().unwrap();
+    crate::personal::exercise_history(&scratch.0, &file, &owner);
+    assert_eq!(Ledger::open(&root).unwrap().owner, owner);
+}
+
+#[test]
 fn root_identity_and_binding() {
     use windows_sys::Win32::Storage::FileSystem::*;
     let tmp = Temp::new();

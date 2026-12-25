@@ -603,6 +603,9 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
         home(&db, &self.owner)?;
+        if archived {
+            history::revoke_session(&db, &self.owner, space, id)?;
+        }
         if db.execute("UPDATE session_heads SET archived=?4,generation=generation+1,last_write=NULL,
             touched=(SELECT max(touched)+1 FROM session_heads) WHERE owner_id=?1 AND space_id=?2 AND session_id=?3
             AND generation=?5 AND archived<>?4 AND EXISTS(SELECT 1 FROM visible_sessions

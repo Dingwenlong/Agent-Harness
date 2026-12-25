@@ -19,6 +19,8 @@ import { confirmText, textHost } from "../window/textHost"
 import { offerPlain } from "../approval/plainText"
 import { homeOffer, homeReply, type HomeRequest } from "../models/homeChat"
 import type { ChatResult } from "../../shared/homeChat"
+import {historyController,manualRequired,validOptions,type PreparedHistory,type ActiveHistory} from "../models/context"
+import {text as tr,uiLocale} from "../../shared/uiLocale"
 
 type Register = (channel: string, handler: (input: any)=>Promise<unknown>)=>void
 const actions:PersonalAction[] = ["status","connect","reauthorize","cancel","configure","select","toggle","set_models","activate","remove","disconnect","usage"]
@@ -496,9 +498,24 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     }catch(e){return {error:channel?.live()?safe(e):"ERR_SERVICE_CLOSED"}}
     finally{if(generation===doc)busy=false}
   }
-  let homeReady:{bound:ReturnType<typeof attach>;offer:ReturnType<typeof homeOffer>}|undefined
-  let homeTurn:{bound:ReturnType<typeof attach>;ticket:string;sent:HomeRequest;running:boolean;accepted?:boolean}|undefined
-  const reset=()=>{generation++;homeReady=homeTurn=undefined;offered=undefined;loopConsent=undefined;text.close();channel?.close();channel=undefined;busy=false}
+  const history=historyController(()=>projects.contextJournal?.(),async ({name,session,account,choice,recover,revision})=>{
+    if(!foreground())return false
+    const language=uiLocale()
+    const scope=choice??recover
+    const detail=scope?[
+      tr("ctx.read")+tr("ctx."+scope.read),tr("ctx.future")+tr("ctx."+scope.future),
+      recover?tr("ctx.uncertain")+"\n"+tr("ctx.revision")+" · "+revision?.slice(0,12):
+        choice?.read==="disable_project"?tr("ctx.allOff"):tr("ctx.disclosure")
+    ].join("\n"):tr("ctx.online")
+    const result=await dialog.showMessageBox(win,{type:"question",title:tr("ctx.title"),
+      buttons:[tr("ctx.cancel"),tr(recover?"ctx.clear":"ctx.confirm")],defaultId:0,cancelId:0,noLink:true,
+      message:[name,session,"OpenAI · "+account].join(" · "),detail})
+    return result.response===1&&language===uiLocale()&&foreground()
+  })
+  let homeReady:{bound:ReturnType<typeof attach>;offer:ReturnType<typeof homeOffer>;context:PreparedHistory;body?:string;only:boolean}|undefined
+  type Turn={bound:ReturnType<typeof attach>;ticket:string;sent:HomeRequest;running:boolean;accepted?:boolean;context?:ActiveHistory}
+  let homeTurn:Turn|undefined
+  const reset=()=>{generation++;history.reset();homeReady=homeTurn=undefined;offered=undefined;loopConsent=undefined;text.close();channel?.close();channel=undefined;busy=false}
   handle("work-plan-run",async ()=>{throw Error(retiredTaskMessage)})
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
@@ -525,8 +542,13 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     if(!input||typeof input!=="object"||Array.isArray(input))return {error:"ERR_INVALID_REQUEST"}
     const {action,ticket}=input
     const keys=Object.keys(input).sort().join(",")
-    if(action==="prepare"?keys!=="action,config,model,session,space"||!validTicket(input.session)||!validTicket(input.space):
-      !validTicket(ticket)||(action==="send"?keys!=="action,body,ticket"&&keys!=="action,body,fields,ticket":
+    if(action==="prepare"?!(keys==="action,config,model,session,space"||
+      keys==="action,body,config,model,options,session,space"&&typeof input.body==="string"&&validOptions(input.options))||
+      !validTicket(input.session)||!validTicket(input.space):
+      action==="context"&&["find","sources"].includes(input.op)?false:
+      !validTicket(ticket)||(action==="send"?!["action,body,ticket","action,body,fields,ticket","action,body,original,ticket","action,body,fields,original,ticket"].includes(keys)||
+        input.original!==undefined&&(typeof input.original!=="string"||input.original.trim()!==input.body):
+        action==="context"?!["policy","grant","recover"].includes(input.op):
         action==="review"?keys!=="accept,action,ticket"||typeof input.accept!=="boolean":
         !["poll","stop","save"].includes(action)||keys!=="action,ticket"))return {error:"ERR_INVALID_REQUEST"}
     if(busy||text.owner())return {error:"ERR_PLAN_BUSY"}
@@ -540,32 +562,61 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     }
     busy=true
     try{
+      if(action==="context"){
+        if(!foreground())throw "ERR_POLICY_CHANGED"
+        if(input.op==="find"||input.op==="sources"){
+          const scope=await projects.scope()
+          const bound=await connected(doc,scope)
+          const items=await history.find(bound,input,scope)
+          if(!foreground()||!sameScope(await projects.scope())||doc!==generation||!bound.live())throw "ERR_POLICY_CHANGED"
+          return {items}
+        }
+        const ready=homeReady
+        if(!ready?.context||ticket!==ready.offer.preview.ticket)throw "ERR_POLICY_CHANGED"
+        homeReady=undefined
+        const {bound,offer,context}=ready
+        if(!await current(bound)||!offer.match(await bound.rpc("text.delivery")))throw "ERR_POLICY_CHANGED"
+        const result=await context.control(input,async()=>await current(bound)&&foreground())
+        if(!await current(bound))throw "ERR_POLICY_CHANGED"
+        return result
+      }
       if(action==="prepare"){
+        homeReady=undefined
         const scope=await projects.scope()
         if(!scope||scope.space!==input.space||scope.session!==input.session)throw "ERR_SCOPE_INVALID"
         const bound=await connected(doc,scope)
         const state=await bound.rpc("text.status")
         if(state.model!==input.model||state.config!==input.config)throw "ERR_POLICY_CHANGED"
-        const offer=homeOffer(await bound.rpc("text.delivery"),state)
+        const delivery=await bound.rpc("text.delivery")
+        const offer=homeOffer(delivery,state)
+        const context=await history.prepare(bound,delivery,input)
         if(!await current(bound)||offer.preview.session!==scope.session.slice(0,8))throw "ERR_POLICY_CHANGED"
-        homeReady={bound,offer}
-        return {delivery:offer.preview}
+        homeReady={bound,offer,context,body:input.body,only:input.options?.mode==="none"}
+        return {delivery:{...offer.preview,history:context?.history,instructions:context?.instructions??offer.preview.instructions}}
       }
       if(action==="send"){
         const ready=homeReady
         if(!ready||ticket!==ready.offer.preview.ticket||!foreground())throw "ERR_POLICY_CHANGED"
         homeReady=undefined
-        const {bound,offer}=ready
+        const {bound,offer,context}=ready
         const sent=offer.bind(ticket,input.body,input.fields)
+        const original=input.original??input.body
+        if(ready.body!==undefined&&ready.body!==original)throw "ERR_POLICY_CHANGED"
+        if(!context&&!ready.only&&manualRequired(input.body,{}))throw "ERR_HISTORY_UNAVAILABLE"
+        const frozen=context?.bind(original)
+        if(frozen){sent.id=frozen.params.id;sent.text=frozen.params.text}
         if(!await current(bound)||!offer.match(await bound.rpc("text.delivery")))throw "ERR_POLICY_CHANGED"
-        const active=homeTurn={bound,ticket,sent,running:true}
+        const active:Turn={bound,ticket,sent,running:true}
+        homeTurn=active
         let started=false
         const permit=async()=>homeTurn===active&&active.running&&await current(bound)&&
           offer.permit===await projects.planningPermit().catch(()=>undefined)&&homeTurn===active&&active.running&&bound.live()
         try{
           if(!await permit()||!foreground())throw "ERR_POLICY_CHANGED"
-          const state=await bound.rpc(sent.method,sent.params,async()=>await permit()&&
-            (started&&sent.kind==="team"?win.isVisible():foreground()),sent.confirm)
+          active.context=frozen?.begin()
+          const state=await bound.rpc(frozen?"text.context_send":sent.method,frozen?.params??sent.params,async()=>await permit()&&
+            (started&&sent.kind==="team"?win.isVisible():foreground()),active.context?.confirm??sent.confirm)
+          active.context?.accepted(state)
           if(state.run&&state.run.id!==sent.id||!await current(bound))throw "ERR_POLICY_CHANGED"
           started=true
           return {running:true}
@@ -585,9 +636,10 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
           return {running:true,partial:sent.kind==="text"?state.run?.partial:undefined,step:state.next?.step}
         }
         const result=homeReply(sent,(await bound.rpc("text.history")).items,state.teamError)
+        const settled=await turn.context?.settled()
         if(!await current(bound))throw "ERR_POLICY_CHANGED"
         turn.running=false
-        return {result}
+        return {result,...settled}
       }
       const result=homeReply(sent,(await bound.rpc("text.history")).items)
       if(!await current(bound))throw "ERR_POLICY_CHANGED"

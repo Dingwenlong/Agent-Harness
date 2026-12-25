@@ -1,6 +1,8 @@
 //! An encrypted, single-writer index names exactly one usable grant. A staged
 //! slot is never recovered as an active binding by scanning the directory.
-use super::{id, now, oauth::Grant, vault::Vault, Result, CONSENT, INVALID, REAUTH, STALE, UNBOUND, VAULT};
+use super::{
+    id, now, oauth::Grant, vault::Vault, Result, CONSENT, INVALID, REAUTH, STALE, UNBOUND, VAULT,
+};
 mod keys;
 mod unified;
 pub(super) use unified::Project;
@@ -198,7 +200,10 @@ impl Store {
             })
             || {
                 let mut seen = std::collections::HashSet::with_capacity(index.selections.len());
-                index.selections.iter().any(|s| !seen.insert(s.slug.as_str()))
+                index
+                    .selections
+                    .iter()
+                    .any(|s| !seen.insert(s.slug.as_str()))
             }
             || (!index.selections.is_empty()
                 && !index
@@ -285,6 +290,24 @@ impl Store {
     pub(super) fn plan_generation(&self) -> Option<(usize, u64)> {
         let a = self.index.active.as_ref()?;
         (a.state() == "authorized").then_some((a.registration, a.generation))
+    }
+
+    // Token refresh preserves the binding. Reauthorizing the same account
+    // issues a new random binding and never revives the old recipient.
+    pub(super) fn history_identity(&self) -> Result<(String, i64)> {
+        let a = self.index.active.as_ref().ok_or(CONSENT)?;
+        let reg = self.registration().ok_or(CONSENT)?;
+        if a.state() != "authorized"
+            || reg.sub.is_empty()
+            || reg.client_id.is_empty()
+            || !agent_proto::local_tasks::hex(&a.binding, 32)
+        {
+            return Err(CONSENT);
+        }
+        let account =
+            agent_proto::digest(&("ctsk9.account.v1", &reg.client_id, &reg.sub, &a.binding));
+        let epoch = i64::from_str_radix(&a.binding[..12], 16).map_err(|_| CONSENT)? + 1;
+        Ok((account, epoch))
     }
 
     pub fn text_model(&self) -> Result<&Choice> {
@@ -590,24 +613,25 @@ impl Store {
         let binding = a.binding.clone();
         let home = next.init.clone();
         Self::migrate_selections(&mut next);
-        let choice = if let Some(existing) = next.selections.iter_mut().find(|c| c.slug == model.slug) {
-            existing.name = model.display_name.clone();
-            existing.clone()
-        } else {
-            if next.selections.len() >= 256 {
-                return Err(INVALID);
-            }
-            let created = Choice {
-                slug: model.slug.clone(),
-                name: model.display_name.clone(),
-                endpoint_id: id()?,
-                binding,
-                home,
-                purpose: "space_reasoning".into(),
+        let choice =
+            if let Some(existing) = next.selections.iter_mut().find(|c| c.slug == model.slug) {
+                existing.name = model.display_name.clone();
+                existing.clone()
+            } else {
+                if next.selections.len() >= 256 {
+                    return Err(INVALID);
+                }
+                let created = Choice {
+                    slug: model.slug.clone(),
+                    name: model.display_name.clone(),
+                    endpoint_id: id()?,
+                    binding,
+                    home,
+                    purpose: "space_reasoning".into(),
+                };
+                next.selections.push(created.clone());
+                created
             };
-            next.selections.push(created.clone());
-            created
-        };
         next.selection = Some(choice);
         self.commit(next, true)
     }
@@ -622,7 +646,11 @@ impl Store {
         Self::migrate_selections(&mut next);
         if let Some(pos) = next.selections.iter().position(|c| c.slug == model.slug) {
             next.selections.remove(pos);
-            if next.selection.as_ref().is_some_and(|s| s.slug == model.slug) {
+            if next
+                .selection
+                .as_ref()
+                .is_some_and(|s| s.slug == model.slug)
+            {
                 next.selection = next.selections.first().cloned();
             }
             self.commit(next, true)?;

@@ -2,7 +2,7 @@
 //! between acquiring the offline lock and restoring a verified backup.
 use super::*;
 use crate::personal::vault::secure;
-use agent_storage::local_tasks::store::ctsk9::Fixture;
+use agent_storage::local_tasks::store::ctsk9::Offline as Fixture;
 use rusqlite::Connection;
 
 const COPY: &str = "verified-v8.sqlite3";
@@ -72,13 +72,13 @@ fn legacy_and_upgrade() {
         let path = fixture.ledger;
         let owner = fixture.owner;
         crate::personal::seed_ctsk9(&model.0, path, owner);
-        let prepared = fixture.prepare().unwrap();
+        let prepared = fixture.prepare(|_| Ok(())).unwrap();
         drop(Ledger::open(&root).unwrap());
         let old = cloud::connection(path, owner).unwrap();
         const PROBE: &str = "DELETE FROM task_operations WHERE 0";
         assert_eq!(old.prepare_cached(PROBE).unwrap().execute([]).unwrap(), 0);
         let installed = prepared
-            .install(|phase| {
+            .inject(|phase| {
                 if phase == "after_version" {
                     let other = Connection::open(scratch.0.join(COPY)).unwrap();
                     other.busy_timeout(std::time::Duration::ZERO).unwrap();
@@ -93,8 +93,8 @@ fn legacy_and_upgrade() {
                 Ok(())
             })
             .unwrap();
-        assert_eq!(Ledger::open(&root).err(), Some("schema_incompatible"));
-        assert!(cloud::connection(path, owner).is_err());
+        assert_eq!(Ledger::open_v8(&root).err(), Some("schema_incompatible"));
+        assert!(cloud::connection_v8(path, owner).is_err());
         let err = old
             .prepare_cached(PROBE)
             .unwrap()
@@ -107,6 +107,28 @@ fn legacy_and_upgrade() {
         crate::personal::verify_ctsk9(&model.0, path, owner);
         drop(Ledger::open(&root).unwrap());
     });
+    cli.host(|_| {
+        let lookup = cli.check(json!({"action":"recover"}));
+        assert_eq!(lookup["receipts"][0]["status"], "accepted", "{lookup}");
+        assert_eq!(lookup["receipts"][0]["task_id"], queued);
+        assert_eq!(
+            cli.check(json!({"action":"recover"}))["receipts"],
+            json!([])
+        );
+    });
+}
+
+#[test]
+fn maintenance_keeps_scoped_registration_and_unknown_slot_queryable() {
+    let profile = Temp::new();
+    let app = Temp::new();
+    let cli = Caller {
+        profile: &profile.0,
+        app: &app.0,
+    };
+    let root = profile.root();
+    let queued = samples(&cli, &root);
+    assert_eq!(root::migrate_9_for(&root, Some(&app.0), false), Ok(9));
     cli.host(|_| {
         let lookup = cli.check(json!({"action":"recover"}));
         assert_eq!(lookup["receipts"][0]["status"], "accepted", "{lookup}");
@@ -131,16 +153,20 @@ fn drift_blocks_both_directions() {
     let root = initialized(&profile);
     offline(&root, &Temp::new().0, |fixture| {
         let backup = fixture.backup;
-        let prepared = fixture.prepare().unwrap();
+        let prepared = fixture.prepare(|_| Ok(())).unwrap();
         Connection::open(backup)
             .unwrap()
             .execute_batch("CREATE TABLE drift (x)")
             .unwrap();
-        assert!(prepared.install(|_| panic!("changed backup")).is_err());
+        assert!(prepared.inject(|_| panic!("changed backup")).is_err());
     });
     offline(&root, &Temp::new().0, |fixture| {
         let path = fixture.ledger;
-        let installed = fixture.prepare().unwrap().install(|_| Ok(())).unwrap();
+        let installed = fixture
+            .prepare(|_| Ok(()))
+            .unwrap()
+            .inject(|_| Ok(()))
+            .unwrap();
         let reader = Connection::open(path).unwrap();
         reader
             .execute_batch("BEGIN; SELECT count(*) FROM tasks;")
@@ -153,7 +179,7 @@ fn drift_blocks_both_directions() {
             9
         );
         reader.execute_batch("ROLLBACK").unwrap();
-        assert_eq!(Ledger::open(&root).err(), Some("schema_incompatible"));
+        assert_eq!(Ledger::open_v8(&root).err(), Some("schema_incompatible"));
     });
 }
 
@@ -191,9 +217,9 @@ fn crash_boundaries() {
         let root = Root::resolve(&profile).unwrap();
         offline(&root, &scratch, |fixture| {
             fixture
-                .prepare()
+                .prepare(|_| Ok(()))
                 .unwrap()
-                .install(|step| {
+                .inject(|step| {
                     if step == phase {
                         std::process::exit(70 + index as i32)
                     }
@@ -235,7 +261,7 @@ fn crash_boundaries() {
         pinned(&path, &scratch.0, &pins, &owner, |f| {
             if *phase == "after_commit" {
                 f.verify_cutover().unwrap();
-                assert_eq!(Ledger::open(&root).err(), Some("schema_incompatible"));
+                assert_eq!(Ledger::open_v8(&root).err(), Some("schema_incompatible"));
             } else {
                 f.verify_unchanged().unwrap();
                 drop(Ledger::open(&root).unwrap());

@@ -241,18 +241,25 @@ impl Reader {
             .map_err(db_error)?;
         db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")
             .map_err(db_error)?;
-        let ok: bool = db
+        let tx = db.unchecked_transaction().map_err(db_error)?;
+        let version: i64 = tx
             .query_row(
-                "SELECT (SELECT user_version FROM pragma_user_version)=8
-          AND (SELECT application_id FROM pragma_application_id)=0x4354534b
+                "SELECT user_version FROM pragma_user_version
+          WHERE (SELECT application_id FROM pragma_application_id)=0x4354534b
           AND (SELECT journal_mode FROM pragma_journal_mode)='wal'",
                 [],
                 |r| r.get(0),
             )
             .map_err(db_error)?;
-        if !ok {
-            return Err(DENIED);
+        match version {
+            8 => {}
+            9 => {
+                ctsk9::schema::verify_schema9(&tx)?;
+                ctsk9::schema::register_read(&tx)?;
+            }
+            _ => return Err(DENIED),
         }
+        tx.commit().map_err(db_error)?;
         Ok(Self(db))
     }
     pub fn poll(&self, watch: &Watch, after: i64) -> Result<Vec<Change>> {

@@ -150,8 +150,8 @@ fn rehearsal() {
                     native::pinned(&path, &scratch.0, &pins, &owner, |fixture| {
                         fixture.verify_cutover().unwrap();
                     });
-                    assert_eq!(Ledger::open(&root).err(), Some("schema_incompatible"));
-                    assert!(cloud::connection(&path, &owner).is_err());
+                    assert_eq!(Ledger::open_v8(&root).err(), Some("schema_incompatible"));
+                    assert!(cloud::connection_v8(&path, &owner).is_err());
                     let conn = old.take().unwrap();
                     let mut stmt = conn.prepare_cached(PROBE).unwrap();
                     let err = stmt.execute([]).unwrap_err().to_string();

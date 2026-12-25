@@ -199,3 +199,229 @@ pub(crate) fn verify_ctsk9(scratch: &Path, tasks_db: &Path, owner: &str) {
     assert_eq!(version(), before);
     assert!(std::fs::read(&index).unwrap() == saved);
 }
+
+/// Real CTSK 8 import -> upgraded bindings -> model reservation -> atomic
+/// round settlement. No HTTP transport or replay of user material.
+pub(crate) fn exercise_history(scratch: &Path, tasks_db: &Path, owner: &str) {
+    use agent_storage::local_tasks::store::history::{self, Plan, Target};
+    check_temp(scratch);
+    let unified = Store::unified(Vault::open_test(scratch).unwrap(), tasks_db, owner).unwrap();
+    let (space, session) = unified.selected().unwrap();
+    let (sp, si) = (space.to_owned(), session.to_owned());
+    let (space, session) = (sp.as_str(), si.as_str());
+    let authority = ExecutionAuthority::desktop("test", owner).unwrap();
+    let auth = digest(&"synthetic-account");
+    let target = Target {
+        owner,
+        space,
+        session,
+        account_ref: &auth,
+        auth_epoch: 1,
+        registration: authority.registration(),
+    };
+    let mut last = None;
+    for (i, goal) in ["总结这次顶栏决定", "把上一条缩短", "把上一条翻成英文"]
+        .iter()
+        .enumerate()
+    {
+        let task = id().unwrap();
+        unified.with_core(|db,scope|{
+            let permit=cloud::permit(db,owner,space,session)?;
+            assert!(cloud::allowed(db,owner,space,session,&permit)?);
+            let policy=history::policy(db,&target)?;
+            if i==0 {
+                assert_eq!(policy["read"],"none");
+                let tx=db.transaction().unwrap();
+                let key=id()?;
+                let v=history::set_policy(&tx,&target,&key,&policy["revision"],"project","project")?;
+                assert_eq!(v["read"],"project");
+                tx.commit().unwrap();
+            }
+            assert_eq!(db.execute("UPDATE session_heads SET draft=json_set(draft,'$.goal',?4),generation=generation+1
+                    WHERE owner_id=?1 AND space_id=?2 AND session_id=?3",rusqlite::params![owner,space,session,goal]).unwrap(),1);
+            let (prefs,stamp)=memory::remote_projection(db,owner,space,session)?;
+            let instructions=super::oauth::inference::INSTRUCTIONS;
+            let plan=Plan{target,config:scope.config,model:"test-model",goal,instructions,
+                permit:&permit,preference_digest:&stamp};
+            let frozen=history::prepare(db,&plan,&Default::default()).expect("preview");
+            assert!(frozen.enabled);
+            let request=frozen.request_digest.clone();
+            let op=digest(&("ctsk9.send.v1",&task,goal,&request));
+            let now=5000+1000*i as i64;
+            let claim=ledger::Claim{text:goal,instructions:&digest(&instructions),..claim(&task,now)};
+            let (ticket,key)=ledger::dispatch_history(db,scope,&claim,&plan,frozen,&prefs,&authority)
+                .expect("reserve").expect("new reservation");
+            assert!(unified.history_guard(&task,&request)?()?);
+            let paused=unified.history_guard(&task,&request)?;
+            let body=ticket.body().unwrap();
+            let input:Value=serde_json::from_slice(&body).unwrap();
+            let messages=input["input"].as_array().unwrap();
+            assert_eq!(messages.len(),1+2*i.min(1));
+            assert_eq!(messages.last().unwrap()["content"],*goal);
+            if i>0 {assert!(String::from_utf8(body).unwrap().contains("图标"))}
+            assert_eq!(history::lookup(db,&target,&task,&request)?,Some(task.clone()));
+            assert!(history::lookup(db,&target,&task,&digest(&"wrong")).is_err());
+            if i==2{
+                let tx=db.transaction().unwrap();
+                history::set_policy(&tx,&target,&id()?,&policy["revision"],"none","none")?;
+                tx.commit().unwrap();
+            }
+            assert_eq!(paused()?,i<2);
+            let published=ledger::finish_bound(db,scope,&task,"completed",Some("仅保留图标"),None,
+                Usage{input:Some(12),output:Some(4),total:Some(16)},None,now+10,Some(&permit)).expect("settle");
+            assert_eq!(published,i<2);
+            assert!(!unified.history_guard(&task,&request)?()?);
+            authority.release_key(&key);
+            let rows=ledger::history(db,scope).expect("read after settlement");
+            assert_eq!(rows[0]["total"],16);
+            assert_eq!(rows[0]["answer"].is_null(),i==2);
+            let count:i64=db.query_row("SELECT count(*) FROM history_turns",[],|r|r.get(0)).unwrap();
+            assert_eq!(count,(i+1).min(2) as i64);
+            if i<2{
+                ledger::review(db,scope,&task,true)?;
+                assert!(ledger::project_copy(db,scope,&task).is_err());
+                last=Some((task.clone(),op));
+            }
+            if i==1 {cross_session_once(db,scope,target,&authority)?;}
+            Ok(())
+        }).unwrap();
+    }
+    drop(unified);
+    let resumed = Store::unified(Vault::open_test(scratch).unwrap(), tasks_db, owner).unwrap();
+    let (key, op) = last.unwrap();
+    resumed
+        .snapshot(|db, _| {
+            assert!(db.is_readonly(rusqlite::DatabaseName::Main).unwrap());
+            let receipt = super::text::lookup(db, &target, "send", &key, &op)?;
+            assert_eq!(
+                receipt,
+                json!({"status":"completed","position":2,"version":1})
+            );
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM history_attempts", [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                4
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn cross_session_once(
+    db: &mut rusqlite::Connection,
+    scope: &ledger::Scope,
+    t: agent_storage::local_tasks::store::history::Target<'_>,
+    auth: &ExecutionAuthority,
+) -> super::Result<()> {
+    use agent_storage::local_tasks::store::history::{self, Options, Plan, Target};
+    let blank = Target { session: "", ..t };
+    let before = db.total_changes();
+    let hits = history::find(db, &blank, "图标")?;
+    assert_eq!(db.total_changes(), before);
+    let choices = hits["items"].as_array().unwrap();
+    assert_eq!(choices.len(), 2);
+    assert_ne!(choices[0]["id"], choices[1]["id"]);
+    let pick = Options {
+        mode: Some("none".into()),
+        manual: vec![choices[0]["id"].as_str().unwrap().into()],
+        excluded: vec![],
+    };
+    let new = id()?;
+    let dest = Target { session: &new, ..t };
+    let scope = ledger::Scope {
+        project: Some((t.space.into(), new.clone())),
+        owner: t.owner.into(),
+        config: scope.config,
+        init: scope.init.clone(),
+    };
+    let empty = json!({"owner_id":t.owner,"source_spaces":[t.space],"source_refs":[],"privacy_mode":"local_only","policy_revision":1});
+    db.execute(
+        "INSERT INTO sessions(owner_id,space_id,session_id,privacy_mode,scope_json)
+        VALUES(?,?,?,'local_only',?)",
+        rusqlite::params![t.owner, t.space, new, empty.to_string()],
+    )
+    .unwrap();
+    let permit = cloud::permit(db, t.owner, t.space, &new)?;
+    cloud::grant(db, t.owner, t.space, &new, &permit)?;
+    let tx = db.transaction().unwrap();
+    let expected = history::policy(&tx, &dest)?;
+    history::set_policy(&tx, &dest, &id()?, &expected["revision"], "project", "none")?;
+    tx.commit().unwrap();
+    let (prefs, stamp) = memory::remote_projection(db, t.owner, t.space, &new)?;
+    let goal = "引用这段，不允许以后续用";
+    db.execute("UPDATE session_heads SET draft=json_set(draft,'$.goal',?),generation=generation+1 WHERE session_id=?",
+        [goal,&new]).unwrap();
+    let instructions = super::oauth::inference::INSTRUCTIONS;
+    let task = id()?;
+    let claim = ledger::Claim {
+        text: goal,
+        instructions: &digest(&instructions),
+        ..claim(&task, 6500)
+    };
+    let plan = Plan {
+        target: dest,
+        config: scope.config,
+        model: claim.model,
+        goal,
+        instructions,
+        permit: &permit,
+        preference_digest: &stamp,
+    };
+    let stale = history::prepare(db, &plan, &pick)?;
+    db.execute(
+        "UPDATE session_heads SET generation=generation+1 WHERE session_id=?",
+        [&new],
+    )
+    .unwrap();
+    assert!(ledger::dispatch_history(db, &scope, &claim, &plan, stale, &prefs, auth).is_err());
+    let live = history::prepare(db, &plan, &pick)?;
+    let (request, key) =
+        ledger::dispatch_history(db, &scope, &claim, &plan, live.clone(), &prefs, auth)?.unwrap();
+    let wire: Value = serde_json::from_slice(&request.body()?).unwrap();
+    assert_eq!(wire["input"].as_array().unwrap().len(), 2);
+    assert!(wire["input"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("conversation_excerpt"));
+    assert!(ledger::dispatch_history(db, &scope, &claim, &plan, live, &prefs, auth)?.is_none());
+    assert!(ledger::finish_bound(
+        db,
+        &scope,
+        &task,
+        "completed",
+        Some("本次答复"),
+        None,
+        Usage::default(),
+        None,
+        6501,
+        Some(&permit)
+    )?);
+    auth.release_key(&key);
+    assert_eq!(ledger::history(db, &scope)?[0]["answer"], "本次答复");
+    let receipt = history::sources(db, &dest, 1, 1)?;
+    assert_eq!(receipt["items"].as_array().unwrap().len(), 1);
+    assert_eq!(receipt["items"][0]["id"], choices[0]["id"]);
+    assert_eq!(
+        history::sources(
+            db,
+            &Target {
+                registration: "other",
+                ..dest
+            },
+            1,
+            1
+        )?,
+        json!({"items":[]})
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM history_turns WHERE task_id=?",
+            [&task],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    Ok(())
+}

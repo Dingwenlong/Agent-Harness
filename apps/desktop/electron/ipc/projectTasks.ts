@@ -18,7 +18,7 @@ import {consoleReader,supportsConsole} from "../tasks/agentConsole"
 import {runtimeReviewSeal} from "../tasks/runtimeReview"
 import {historyPage,historyQuery} from "../tasks/history"
 import {quoteBlock,type AttachmentRequest,type Execution,type ExecutionTarget,type ImportedFiles,type Excerpt} from "../../shared/conversation"
-import {pendingJournal,type PendingJournal,type DPAPI,type Client} from "../security/pendingOperation"
+import {contextJournal,pendingJournal,type ContextJournal,type PendingJournal,type DPAPI,type Client} from "../security/pendingOperation"
 import {privateMarks} from "../security/privateMarks"
 import {directoryHost} from "../extensions/directoryHost"
 import {transaction as directoryTransaction} from "../extensions/directoryStore"
@@ -182,6 +182,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   execution?:{releaseRuns:()=>Promise<void>;storage:DPAPI},history?: Send){
   let init:Promise<BoundSend>|undefined
   let journal:PendingJournal|undefined
+  let contexts:ContextJournal|undefined
   let authority=false
   let canObserve=false,canWatch=false,canDispatch=false,disconnected=false
   let conversationTag="",directoryTag=""
@@ -202,6 +203,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     if(execution&&authority&&has("agent_dispatch_gate_v1")&&has("dispatch_challenge_v1")&&
       client_id&&registration_ref&&typeof pending_root==="string"&&isAbsolute(pending_root)){
       journal=pendingJournal(pending_root,{client_id,registration_ref},execution.storage)
+      contexts=contextJournal(pending_root,{client_id,registration_ref},execution.storage)
       canDispatch=true
     }
   })
@@ -1148,6 +1150,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       return true
     },
     bindLoop:channel=>{requireValid(!loopChannel);loopChannel=channel},
+    contextJournal:()=>disconnected?undefined:contexts,
     planningPermit:async()=>{
       try{
         requireValid(!busy,"ERR_APPROVAL_STALE")

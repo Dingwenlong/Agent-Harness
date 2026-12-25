@@ -14,6 +14,7 @@ use agent_proto::{
     AuthMethod, BillingSource, DataScope, ModelBackend, Provider, RouteBinding, WorkspaceMode,
 };
 use agent_storage::local_tasks::authority::{ExecutionAuthority, RunKey};
+use agent_storage::local_tasks::store::history as context;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 
@@ -112,7 +113,7 @@ fn original_digest(h: &Home<'_>, config: u64, c: &Claim<'_>, permit: Option<&str
 fn version(db: &Connection) -> Result<i64> {
     db.query_row("SELECT user_version FROM pragma_user_version
         WHERE (user_version IN (4,5) AND (SELECT application_id FROM pragma_application_id)=1129599041)
-            OR (user_version IN (6,7,8) AND (SELECT application_id FROM pragma_application_id)=0x4354534b)",
+            OR (user_version IN (6,7,8,9) AND (SELECT application_id FROM pragma_application_id)=0x4354534b)",
         [], |r| r.get(0)).map_err(storage)
 }
 
@@ -206,6 +207,96 @@ pub(super) fn dispatch_checked(
     expected_project: Option<&str>,
     preferences: Option<(&[String], &str)>,
     sender: Sender<'_>,
+) -> Result<Option<(Dispatch, RunKey)>> {
+    dispatch_inner(
+        db,
+        s,
+        c,
+        permit,
+        expected_project,
+        preferences,
+        sender,
+        None,
+    )
+}
+
+/// A single owned request issued only after the model reservation commits.
+pub(super) struct HistoryDispatch {
+    wire: Vec<u8>,
+    proof: Dispatch,
+}
+impl HistoryDispatch {
+    pub(super) fn body(self) -> Result<Vec<u8>> {
+        let route = self.proof.route();
+        if route.provider != Provider::OpenAi
+            || route.billing_source != BillingSource::ChatGptPlan
+            || route.endpoint_id != "openai.responses"
+            || self.wire.len() > 16 * 1024
+        {
+            return Err(DENIED);
+        }
+        Ok(self.wire)
+    }
+}
+
+pub(super) fn dispatch_history(
+    db: &mut Connection,
+    s: &Scope,
+    c: &Claim<'_>,
+    plan: &context::Plan<'_>,
+    frozen: context::Frozen,
+    labels: &[String],
+    authority: &ExecutionAuthority,
+) -> Result<Option<(HistoryDispatch, RunKey)>> {
+    if !frozen.enabled
+        || frozen.wire.len() > 16384
+        || c.team.is_some()
+        || c.decision_for.is_some()
+        || plan.target.registration != authority.registration()
+        || plan.target.owner != s.owner
+        || !s
+            .project
+            .as_ref()
+            .is_some_and(|(space, sid)| space == plan.target.space && sid == plan.target.session)
+        || c.model != plan.model
+        || c.text != plan.goal
+        || c.instructions != digest(&plan.instructions)
+        || plan.config != s.config
+    {
+        return Err(DENIED);
+    }
+    let Some((proof, key)) = dispatch_inner(
+        db,
+        s,
+        c,
+        None,
+        Some(plan.permit),
+        Some((labels, plan.preference_digest)),
+        Sender::Foreground(authority),
+        Some((plan, &frozen)),
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(Some((
+        HistoryDispatch {
+            wire: frozen.wire,
+            proof,
+        },
+        key,
+    )))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_inner(
+    db: &mut Connection,
+    s: &Scope,
+    c: &Claim<'_>,
+    permit: Option<&str>,
+    expected_project: Option<&str>,
+    preferences: Option<(&[String], &str)>,
+    sender: Sender<'_>,
+    reuse: Option<(&context::Plan<'_>, &context::Frozen)>,
 ) -> Result<Option<(Dispatch, RunKey)>> {
     if preferences.is_some()
         && (s.project.is_none() || c.team.is_some() || c.decision_for.is_some())
@@ -353,7 +444,18 @@ pub(super) fn dispatch_checked(
         // FULL-synchronous WAL commit as the root, reservation and receipt.
         tx.execute_batch(V5).map_err(storage)?;
     }
-    let binding = request_digest(&h, s.config, c, permit, preferences.map(|(_, stamp)| stamp));
+    let original = request_digest(&h, s.config, c, permit, preferences.map(|(_, stamp)| stamp));
+    let binding = if let Some((plan, frozen)) = reuse {
+        if version(&tx)? != 9 {
+            return Err(DENIED);
+        }
+        if context::lookup(&tx, &plan.target, c.id, &frozen.request_digest)?.is_some() {
+            return Ok(None);
+        }
+        frozen.request_digest.clone()
+    } else {
+        original.clone()
+    };
     let prior:Option<(String,i64)>=tx.query_row(
         "SELECT request_digest,p.grant_revision FROM personal_inference JOIN personal_text p USING(owner_id,space_id,task_id)
         WHERE owner_id=?1 AND space_id=?2 AND task_id=?3",
@@ -376,6 +478,10 @@ pub(super) fn dispatch_checked(
         "max_input_bytes":16384,"max_output_bytes":65536});
     if let Some((_, stamp)) = preferences {
         budget["context_digest"] = json!(stamp);
+    }
+    if let Some((_, frozen)) = reuse {
+        budget["history_v1"] = json!({"current":original,"approval":frozen.approval_digest,
+            "wire":agent_proto::sha256(&frozen.wire)});
     }
     if let Some(p) = permit {
         budget["project_permit"] = json!(p);
@@ -423,7 +529,12 @@ pub(super) fn dispatch_checked(
         budget.clone(),
         c.now_ms,
     )?;
-    let scope = h.scope("local_only", record::source(&h, c.id));
+    let scope = if let Some((plan, frozen)) = reuse {
+        context::claim(&tx, plan, frozen, c.id, c.id)?
+    } else {
+        None
+    }
+    .unwrap_or_else(|| h.scope("local_only", record::source(&h, c.id)));
     tx.execute("INSERT INTO personal_inference(owner_id,space_id,task_id,config_revision,request_digest,model,scope_json,created_at_ms)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![h.owner,h.space,c.id,s.config,binding,c.model,scope.to_string(),c.now_ms]).map_err(storage)?;
     let (auth_method, billing_source) = if permit.is_some() {
@@ -478,7 +589,15 @@ pub(super) fn dispatch_checked(
     .map_err(|_| DENIED)?;
     h.event(&tx,c.id,"personal.claimed",json!({"attempt_id":c.id,"config_revision":s.config,"purpose":"space_reasoning","usage_pending":true,
         "provider":provider,"billing_source":billing_source}))?;
-    let commit = || tx.commit().map_err(storage);
+    let commit = || {
+        tx.commit().map_err(|e| {
+            if reuse.is_some() {
+                "ERR_HISTORY_UNKNOWN"
+            } else {
+                storage(e)
+            }
+        })
+    };
     if fresh {
         authority.acquire(&key, s.config, 0, None, commit)?;
     } else {
@@ -670,7 +789,7 @@ fn settle(
     let scope: Value = serde_json::from_str(&scope).map_err(|_| UNAVAILABLE)?;
     if !(1..(1_i64 << 53) - 120_000).contains(&created)
         || budget["attempts"][id]["status"] != "running"
-        || scope != h.scope("local_only", record::source(h, id))
+        || scope != record::inference_scope(tx, h, id)?
     {
         return Err(DENIED);
     }
@@ -686,8 +805,27 @@ fn settle(
         end.error = Some("ERR_PLAN_EXPIRED");
         end.answer = None;
     }
+    // Commit the turn and receipt together, or discard the answer but keep metering.
+    if end.state == "completed" && budget.get("history_v1").is_some() {
+        tx.execute_batch("SAVEPOINT history_turn")
+            .map_err(storage)?;
+        let published = end.answer.is_some_and(|answer| {
+            matches!(
+                context::settle(tx, h.owner, &h.space, &h.session, id, answer),
+                Ok(Some(_))
+            )
+        });
+        if !published {
+            tx.execute_batch("ROLLBACK TO history_turn")
+                .map_err(storage)?;
+            end.state = "failed";
+            end.error = Some("ERR_POLICY_CHANGED");
+            end.answer = None;
+        }
+        tx.execute_batch("RELEASE history_turn").map_err(storage)?;
+    }
     let mut usage = end.usage;
-    if budget.get("project_permit").is_some() && matches!(version(tx)?, 6 | 7 | 8) {
+    if budget.get("project_permit").is_some() && matches!(version(tx)?, 6..=9) {
         if let Some(total) =
             agent_storage::local_tasks::store::calls::close(tx, h.owner, &h.space, id)?
         {
@@ -820,6 +958,7 @@ fn accepted(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Value> {
     let record = record::read(tx, h, id)?;
     let row = record.entry;
     if record.decision
+        || record.history
         || !valid_alias(row["account"].as_str().ok_or(DENIED)?)
         || row["team"].is_object()
         || row["status"] != "completed"
@@ -920,6 +1059,7 @@ pub(super) fn review(db: &mut Connection, s: &Scope, id: &str, accept: bool) -> 
         evidence,
         scope,
         decision,
+        history,
     } = record::read(&tx, &h, id)?;
     if decision || entry["status"] != "completed" {
         return Err(DENIED);
@@ -939,7 +1079,7 @@ pub(super) fn review(db: &mut Connection, s: &Scope, id: &str, accept: bool) -> 
         evaluation_revision=1,revision=revision+1
         WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND state='needs_review' AND outcome='pending'",
         params![h.owner,h.space,id,decision,evaluation.to_string()]).map_err(storage)?!=1{return Err(CONFLICT);}
-    if s.project.is_some() {
+    if s.project.is_some() && !history {
         agent_storage::local_tasks::store::memory::record_review(
             &tx, h.owner, &h.space, &h.session, id,
         )?;

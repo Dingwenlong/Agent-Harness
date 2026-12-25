@@ -5,7 +5,7 @@ pub(crate) mod channel;
 #[cfg(test)]
 mod ctsk9;
 #[cfg(test)]
-pub(crate) use ctsk9::{seed_ctsk9, verify_ctsk9};
+pub(crate) use ctsk9::{exercise_history, seed_ctsk9, verify_ctsk9};
 mod leases;
 mod ledger;
 mod loop_host;

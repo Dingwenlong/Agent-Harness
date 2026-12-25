@@ -1,7 +1,8 @@
-//! CTX-06 offline rehearsal. No protocol, CLI or regular Store open mode.
+//! CTX-06 offline maintenance. Normal Store and model connections only
+//! verify an already committed version, never migrate or restore implicitly.
 use super::*;
 mod backup;
-mod schema;
+pub(super) mod schema;
 use backup::Manifest;
 use std::time::Duration;
 
@@ -9,8 +10,8 @@ const CHANGED: &str = "ctsk_cutover_changed";
 const BUSY: &str = "ctsk_cutover_busy";
 const UNKNOWN: &str = "ctsk_cutover_unknown";
 
-/// The isolated host holds the root lock and pins both files.
-pub struct Fixture<'a> {
+/// The native host holds the root lock and pins both files.
+pub struct Offline<'a> {
     pub ledger: &'a Path,
     pub backup: &'a Path,
     pub owner: &'a str,
@@ -21,7 +22,7 @@ pub struct Fixture<'a> {
 /// Single-use tokens tied to the original lock. Neither can be reconstructed
 /// from paths or a caller-supplied "no new writes" flag after a restart.
 pub struct Prepared<'a> {
-    fixture: Fixture<'a>,
+    fixture: Offline<'a>,
     before: Manifest,
 }
 pub struct Installed<'a> {
@@ -29,6 +30,7 @@ pub struct Installed<'a> {
     after: Manifest,
 }
 
+#[cfg(all(debug_assertions, feature = "ctsk9-rehearsal"))]
 fn check_temp(path: &Path) -> Result<()> {
     let temp = std::env::temp_dir().canonicalize().map_err(|_| DENIED)?;
     let actual = path.canonicalize().map_err(|_| DENIED)?;
@@ -87,7 +89,21 @@ fn idle(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-impl<'a> Fixture<'a> {
+pub(super) fn verify_model_file(db: &Connection, owner: &str, file: &str) -> Result<()> {
+    let wrong: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM model_origin WHERE owner_id<>?1 OR target_file<>?2)",
+            params![owner, file],
+            |r| r.get(0),
+        )
+        .map_err(db_error)?;
+    if wrong || file.is_empty() {
+        return Err(DENIED);
+    }
+    Ok(())
+}
+
+impl<'a> Offline<'a> {
     fn pins(&self) -> Result<()> {
         if !self.ledger.ends_with("project-tasks/tasks.sqlite3")
             || self.backup.file_name().and_then(|s| s.to_str()) != Some("verified-v8.sqlite3")
@@ -98,10 +114,27 @@ impl<'a> Fixture<'a> {
         }
         let profile = self.ledger.parent().and_then(Path::parent).ok_or(DENIED)?;
         let scratch = self.backup.parent().ok_or(DENIED)?;
-        check_temp(profile)?;
-        check_temp(scratch)?;
-        if profile.canonicalize().map_err(|_| DENIED)?
-            == scratch.canonicalize().map_err(|_| DENIED)?
+        let managed = scratch.parent() == Some(profile.join("ctsk9-backups").as_path())
+            && scratch
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(valid_id);
+        if !managed {
+            #[cfg(all(debug_assertions, feature = "ctsk9-rehearsal"))]
+            {
+                check_temp(profile)?;
+                check_temp(scratch)?;
+            }
+            #[cfg(not(all(debug_assertions, feature = "ctsk9-rehearsal")))]
+            return Err(DENIED);
+        }
+        let root = profile.canonicalize().map_err(|_| DENIED)?;
+        let dest = scratch.canonicalize().map_err(|_| DENIED)?;
+        if root == dest
+            || (managed && dest != scratch)
+            || self.ledger.canonicalize().map_err(|_| DENIED)?
+                != root.join("project-tasks").join("tasks.sqlite3")
+            || self.backup.canonicalize().map_err(|_| DENIED)? != dest.join("verified-v8.sqlite3")
         {
             return Err(DENIED);
         }
@@ -111,17 +144,7 @@ impl<'a> Fixture<'a> {
     fn state(&self, db: &Connection, version: i64) -> Result<Manifest> {
         self.pins()?;
         schema::verify(db, self.owner, version)?;
-        let wrong: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM model_origin
-            WHERE owner_id<>?1 OR target_file<>?2)",
-                params![self.owner, self.file_id],
-                |r| r.get(0),
-            )
-            .map_err(db_error)?;
-        if wrong {
-            return Err(DENIED);
-        }
+        verify_model_file(db, self.owner, self.file_id)?;
         idle(db)?;
         backup::manifest(db)
     }
@@ -152,9 +175,24 @@ impl<'a> Fixture<'a> {
         Ok(())
     }
 
+    /// A restart cannot resurrect rollback authority. Verify one of the
+    /// two complete, closed states and leave all other outcomes fenced.
+    pub fn verify_recovery(&self, fingerprint: &str, version: i64) -> Result<()> {
+        let old = self.snapshot(self.backup, 8)?;
+        if old.fingerprint() != fingerprint {
+            return Err(CHANGED);
+        }
+        let current = self.snapshot(self.ledger, version)?;
+        match version {
+            8 if current == old => Ok(()),
+            9 if current.preserves(&old) => Ok(()),
+            _ => Err(CHANGED),
+        }
+    }
+
     /// Build a verified v8 replica and prove it can be restored in-place
     /// before ever enabling the migration transaction.
-    pub fn prepare(self) -> Result<Prepared<'a>> {
+    pub fn prepare(self, record: impl FnOnce(&str) -> Result<()>) -> Result<Prepared<'a>> {
         self.pins()?;
         if self.backup.metadata().map_err(|_| DENIED)?.len() != 0 {
             return Err(DENIED);
@@ -188,6 +226,9 @@ impl<'a> Fixture<'a> {
         if self.snapshot(self.backup, 8)? != before {
             return Err(CHANGED);
         }
+        // A durable recovery marker is required before the first in-place
+        // restore. Recovery revalidates the backup digest and original pins.
+        record(&before.fingerprint())?;
         let prepared = Prepared {
             fixture: self,
             before,
@@ -226,7 +267,20 @@ impl<'a> Prepared<'a> {
         Ok(())
     }
 
-    pub fn install(self, mut step: impl FnMut(&str) -> Result<()>) -> Result<Installed<'a>> {
+    pub fn install(self) -> Result<Installed<'a>> {
+        self.install_inner(true, |_| Ok(()))
+    }
+
+    #[cfg(all(debug_assertions, feature = "ctsk9-rehearsal"))]
+    pub fn inject(self, step: impl FnMut(&str) -> Result<()>) -> Result<Installed<'a>> {
+        self.install_inner(false, step)
+    }
+
+    fn install_inner(
+        self,
+        exclusive: bool,
+        mut step: impl FnMut(&str) -> Result<()>,
+    ) -> Result<Installed<'a>> {
         let f = &self.fixture;
         f.pins()?;
         let saved = connect(f.backup, false, true)?;
@@ -234,7 +288,7 @@ impl<'a> Prepared<'a> {
             return Err(CHANGED);
         }
         let after = {
-            let mut db = connect(f.ledger, false, false)?;
+            let mut db = connect(f.ledger, false, exclusive)?;
             schema::register(&db)?;
             let tx = db
                 .transaction_with_behavior(TransactionBehavior::Immediate)

@@ -9,7 +9,7 @@ const { version } = require("./package.json")
 if (require("./package-lock.json").version !== version || require("./package-lock.json").packages[""].version !== version)
   throw Error("Desktop manifest and lockfile versions disagree")
 const info = await createBuildInfo()
-const label = "Centaurus " + version + " · " + info.protocol + " · CTSK " + info.schema +
+const label = "Centaurus " + version + " · " + info.protocol + " · CTSK " + info.supported_schemas.join("/") +
   (info.daemonSha256 ? " · " + info.daemonSha256.slice(0, 12) : " · 开发构建")
 
 // ESM keeps PDF.js import.meta intact. The legacy Word reader and SAX parser

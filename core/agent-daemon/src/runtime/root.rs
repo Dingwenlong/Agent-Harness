@@ -19,6 +19,10 @@ const STAGING: &str = ".init-staging";
 const DB: &str = "tasks.sqlite3";
 const BIND: &str = "binding_mismatch";
 const LOCK: &str = "centaurus.lock";
+mod cutover;
+#[cfg(test)]
+pub(crate) use cutover::migrate_9;
+pub(super) use cutover::{migrate_9_for, verify_9};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RootKey(pub u64, pub [u8; 16]);
 pub fn key(f: &File) -> Result<RootKey> {
@@ -275,12 +279,22 @@ impl Pins {
 }
 impl Ledger {
     pub fn open(root: &Root) -> Result<Self> {
-        if exists(&root.path.join(STAGING))? {
+        if exists(&root.path.join(STAGING))? || exists(&root.path.join(cutover::MARKER))? {
             return Err(RECOVER);
         }
-        Self::existing(root, None)
+        Self::existing(root, None, true)
     }
-    fn existing(root: &Root, published: Option<(RootKey, RootKey, String)>) -> Result<Self> {
+    pub(super) fn open_v8(root: &Root) -> Result<Self> {
+        if exists(&root.path.join(STAGING))? || exists(&root.path.join(cutover::MARKER))? {
+            return Err(RECOVER);
+        }
+        Self::existing(root, None, false)
+    }
+    fn existing(
+        root: &Root,
+        published: Option<(RootKey, RootKey, String)>,
+        allow_v9: bool,
+    ) -> Result<Self> {
         root.verify()?;
         let p = root.path.join(LEDGER);
         let dir = directory(&p)?;
@@ -309,13 +323,23 @@ impl Ledger {
             binding: binding.clone(),
         };
         pins.verify()?;
-        let mut store = Store::existing_v8(&p.join(DB), &owner, executors()).map_err(|e| {
+        let open = if allow_v9 {
+            Store::existing
+        } else {
+            Store::existing_v8
+        };
+        let mut store = open(&p.join(DB), &owner, executors()).map_err(|e| {
             if e == "schema_incompatible" {
                 e
             } else {
                 RECOVER
             }
         })?;
+        let (model_pin, file_id) = secure::project_file(&p.join(DB)).map_err(|_| BIND)?;
+        if key(&model_pin)? != id {
+            return Err(BIND);
+        }
+        store.verify_model_file(&file_id).map_err(|_| BIND)?;
         pins.verify()?;
         root.verify()?;
         let workspace =
@@ -458,7 +482,7 @@ pub(super) fn init_checked(
 ) -> Result<Ledger> {
     #[cfg(not(test))]
     let approve = super::lite::first;
-    if exists(&root.path.join(STAGING))? {
+    if exists(&root.path.join(STAGING))? || exists(&root.path.join(cutover::MARKER))? {
         return Err(RECOVER);
     }
     if exists(&root.path.join(LEDGER))? {
@@ -508,7 +532,7 @@ pub(super) fn init_checked(
     }
     drop(d);
     secure::publish(&p, &root.path.join(LEDGER), false).map_err(|_| RECOVER)?;
-    let ledger = Ledger::existing(root, Some(ids)).map_err(|_| RECOVER)?;
+    let ledger = Ledger::existing(root, Some(ids), false).map_err(|_| RECOVER)?;
     if ledger.owner != owner {
         return Err(RECOVER);
     }

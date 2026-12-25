@@ -111,6 +111,9 @@ fn request(
         "store":false, "stream":true
     }))
     .map_err(|_| INVALID)?;
+    post(client, grant, bytes, cancel)
+}
+fn post(client: &Client, grant: &Grant, bytes: Vec<u8>, cancel: &AtomicBool) -> Checked<Request> {
     check_live(grant, cancel)?;
     client
         .post(ENDPOINT)
@@ -130,11 +133,13 @@ fn admission(status: u16, body: &[u8]) -> &'static str {
     provider_error(Some(status), error["error"]["code"].as_str())
 }
 
+enum Payload<'a> {
+    Plain(&'a str, &'a str, &'a str),
+    History(super::super::text::HistoryRequest),
+}
 async fn exchange(
     grant: &Grant,
-    model: &str,
-    input: &str,
-    instructions: &str,
+    payload: Payload<'_>,
     cancel: &AtomicBool,
     stream: &mut Stream,
     report: &mut Option<Box<ResponseInfo>>,
@@ -150,7 +155,12 @@ async fn exchange(
         .user_agent(concat!("Centaurus/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|_| TEMP)?;
-    let req = request(&client, grant, model, input, instructions, cancel)?;
+    let req = match payload {
+        Payload::Plain(model, input, instructions) => {
+            request(&client, grant, model, input, instructions, cancel)?
+        }
+        Payload::History(claim) => post(&client, grant, claim.body()?, cancel)?,
+    };
     check_live(grant, cancel)?;
     let mut res = client.execute(req).await.map_err(|_| TEMP)?;
     let status = res.status().as_u16();
@@ -211,6 +221,27 @@ pub fn send(
     cancel: &AtomicBool,
     delta: impl FnMut(&str) -> bool,
 ) -> Result<Output, Failure> {
+    execute(
+        grant,
+        Payload::Plain(model, input, instructions),
+        cancel,
+        delta,
+    )
+}
+pub(in crate::personal) fn send_history(
+    grant: &Grant,
+    claim: super::super::text::HistoryRequest,
+    cancel: &AtomicBool,
+    delta: impl FnMut(&str) -> bool,
+) -> Result<Output, Failure> {
+    execute(grant, Payload::History(claim), cancel, delta)
+}
+fn execute(
+    grant: &Grant,
+    payload: Payload<'_>,
+    cancel: &AtomicBool,
+    delta: impl FnMut(&str) -> bool,
+) -> Result<Output, Failure> {
     let mut state = Stream::default();
     let mut response_info = None;
     let run = || -> Checked<()> {
@@ -224,9 +255,7 @@ pub fn send(
             Duration::from_secs(TIMEOUT_SECS),
             exchange(
                 grant,
-                model,
-                input,
-                instructions,
+                payload,
                 cancel,
                 &mut state,
                 &mut response_info,

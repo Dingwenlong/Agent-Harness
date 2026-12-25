@@ -240,6 +240,69 @@ fn schema(profile: &Path) -> String {
 }
 
 #[test]
+fn explicit_offline_ctsk9_commands_rehearse_upgrade_and_resume() {
+    let f = Fixture::new();
+    let mut server = f.run(&["serve", "--init"]);
+    assert_eq!(server.1["type"], "ready", "{}", server.1);
+    assert_eq!(f.run(&["migrate", "--to-9"]).1["code"], "instance_busy");
+    assert!(!f.root.join("ctsk9-backups").exists());
+    server.stop();
+    let original = schema(&f.root);
+    let ledger = f.root.join("project-tasks");
+    let binding = fs::read(ledger.join("binding")).unwrap();
+    let mut rehearsal = f.run(&["migrate", "--rehearse-9"]);
+    assert_eq!(
+        rehearsal.1,
+        serde_json::json!({"type":"verified","schema":8})
+    );
+    rehearsal.stop();
+    assert_eq!(schema(&f.root), original);
+    let mut upgrade = f.run(&["migrate", "--to-9"]);
+    assert_eq!(upgrade.1, serde_json::json!({"type":"verified","schema":9}));
+    upgrade.stop();
+    assert_eq!(fs::read(ledger.join("binding")).unwrap(), binding);
+    assert!(!f.root.join("ctsk9.pending").exists());
+    assert_eq!(f.marker(), 1);
+    assert_eq!(
+        f.run(&["migrate", "--to-9"]).1["code"],
+        "schema_incompatible"
+    );
+    assert_eq!(
+        f.run(&["migrate", "--verify"]).1["code"],
+        "recovery_required"
+    );
+    let backups = fs::read_dir(f.root.join("ctsk9-backups"))
+        .unwrap()
+        .collect::<std::io::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(backups.len(), 2);
+    for dir in backups {
+        let copy = dir.path().join("verified-v8.sqlite3");
+        let db = Connection::open_with_flags(
+            copy,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .unwrap();
+        assert_eq!(
+            db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            8
+        );
+        assert!(dir.path().join("verified").is_file());
+        assert_eq!(
+            fs::read(dir.path().join("original-scopes.sha256"))
+                .unwrap()
+                .len(),
+            64
+        );
+    }
+    let mut resumed = f.run(&["serve", "--open"]);
+    assert_eq!(resumed.1["type"], "ready", "{}", resumed.1);
+    resumed.stop();
+    assert_eq!(f.marker(), 1);
+}
+
+#[test]
 fn physical_aliases_share_one_epoch_and_p21_schema() {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;

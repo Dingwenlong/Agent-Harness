@@ -113,6 +113,13 @@ pub fn grant(
     if allowed(&tx, owner, space, id, expected)? {
         return Ok(());
     }
+    // A regrant does not inherit either direction of a history permission.
+    // A first opt-in has no previous permit to revoke.
+    if version(&tx)? == 9 && tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM model_access WHERE owner_id=? AND space_id=? AND session_id=? AND permit<>?)",
+        [owner,space,id,expected],|r|r.get::<_,bool>(0)).map_err(db_error)? {
+        history::revoke_session(&tx,owner,space,id)?;
+    }
     // Regranting the same project does not re-authorize an old preference
     // or skill projection. The grant and the revocation are one transaction.
     memory::reset_grants(&tx, owner, space, id)?;
@@ -122,7 +129,7 @@ pub fn grant(
     )
     .map_err(db_error)?;
     tx.execute("UPDATE sessions SET privacy_mode='sync_to_platform', scope_json=json_set(scope_json,'$.privacy_mode','sync_to_platform') WHERE owner_id=? AND space_id=? AND session_id=?",[owner,space,id]).map_err(db_error)?;
-    tx.execute("INSERT INTO model_access VALUES(?,?,?,?) ON CONFLICT(owner_id,space_id,session_id) DO UPDATE SET permit=excluded.permit",
+    tx.execute("INSERT INTO model_access VALUES(?,?,?,?) ON CONFLICT(owner_id,space_id,session_id) DO UPDATE SET permit=excluded.permit WHERE permit<>excluded.permit",
         [owner,space,id,expected]).map_err(db_error)?;
     if !allowed(&tx, owner, space, id, expected)? {
         return Err(DENIED);
@@ -143,7 +150,15 @@ pub fn grant(
     tx.commit().map_err(db_error)
 }
 
+fn version(db: &Connection) -> Result<i64> {
+    db.query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(db_error)
+}
+
 fn check(db: &Connection, owner: &str) -> Result<()> {
+    if version(db)? == 9 {
+        return ctsk9::schema::verify(db, owner, 9);
+    }
     let reference = Connection::open_in_memory().map_err(db_error)?;
     for sql in [BASE, REVIEW, LOCAL, SESSIONS, LIFECYCLE, UNIFIED] {
         reference.execute_batch(sql).map_err(db_error)?;
@@ -179,6 +194,15 @@ fn check(db: &Connection, owner: &str) -> Result<()> {
 }
 
 pub fn connection(path: &Path, owner: &str) -> Result<Connection> {
+    connect(path, owner, true)
+}
+
+// Kept as a separate compatibility entry point for the original reader.
+pub fn connection_v8(path: &Path, owner: &str) -> Result<Connection> {
+    connect(path, owner, false)
+}
+
+fn connect(path: &Path, owner: &str, allow_v9: bool) -> Result<Connection> {
     let db = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -191,9 +215,17 @@ pub fn connection(path: &Path, owner: &str) -> Result<Connection> {
         PRAGMA recursive_triggers=ON; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY;",
     )
     .map_err(db_error)?;
-    dispatch::writer(&db)?;
     let tx = db.unchecked_transaction().map_err(db_error)?;
+    let current = version(&tx)?;
+    if current != 8 && !(current == 9 && allow_v9) {
+        return Err(DENIED);
+    }
     check(&tx, owner)?;
+    if current == 9 {
+        ctsk9::schema::register(&tx)?;
+    } else {
+        dispatch::writer(&tx)?;
+    }
     tx.commit().map_err(db_error)?;
     Ok(db)
 }
@@ -206,6 +238,25 @@ pub struct Binding<'a> {
     pub old: Option<&'a str>,
 }
 impl Binding<'_> {
+    /// Hold the exact model binding and all source reads in one read-only WAL
+    /// snapshot. The reader registers no writer functions, even on CTSK 9.
+    pub fn snapshot<R>(
+        &self,
+        path: &Path,
+        read: impl FnOnce(&Connection) -> Result<R>,
+    ) -> Result<R> {
+        let db = events::Reader::open(path)?.into_connection();
+        let tx = db.unchecked_transaction().map_err(db_error)?;
+        let v = version(&tx)?;
+        if v == 9 {
+            ctsk9::schema::verify_schema9(&tx)?;
+        }
+        check_owners(&tx, self.owner, v)?;
+        if !self.bound(&tx)? {
+            return Err(DENIED);
+        }
+        read(&tx)
+    }
     pub fn bound(&self, db: &Connection) -> Result<bool> {
         let existing:Option<bool>=db.query_row("SELECT owner_id=? AND profile_id=? AND init_id=? AND target_file=? AND old_file IS ? FROM model_origin WHERE singleton=1",
             params![self.owner,self.profile,self.init,self.file,self.old],|r|r.get(0)).optional().map_err(db_error)?;

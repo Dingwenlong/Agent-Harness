@@ -322,6 +322,8 @@ pub(super) fn one(db: &Connection, ctx: Context<'_>, id: &str) -> Result<Trace> 
              JOIN messages m USING(owner_id,space_id,session_id,message_id)
              WHERE t.owner_id=? AND t.space_id=? AND t.session_id=? AND t.task_id=?
              AND instr(t.goal,'Centaurus · 复盘建议 v1'||char(10))<>1
+             AND json_type(t.budget_json,'$.history_v1') IS NULL
+             AND json_extract(i.scope_json,'$.privacy_mode')='local_only'
              AND p.grant_revision=1 AND p.policy_revision=1 AND i.status='completed'
              AND m.deleted_at_ms IS NULL AND m.role='human' AND m.scope_json=t.scope_json
              AND t.privacy_mode='sync_to_platform' AND m.privacy_mode=t.privacy_mode

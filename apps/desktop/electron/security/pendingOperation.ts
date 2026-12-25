@@ -4,18 +4,20 @@ import {join} from "node:path"
 
 export type DPAPI=Pick<Electron.SafeStorage,"encryptString"|"decryptString"|"isEncryptionAvailable">
 export type Client={client_id:string;registration_ref:string}
-export type PendingOperation=Client & {
-  scope_id:string;op_key:string;scope_ref:string;action:"hold"|"release";request_digest:string;created_at:number
+type Operation<Action extends string>=Client & {
+  scope_id:string;op_key:string;scope_ref:string;action:Action;request_digest:string;created_at:number
 }
+export type PendingOperation=Operation<"hold"|"release">
+export type ContextOperation=Operation<"policy"|"send">
+export type ContextJournal=ReturnType<typeof contextJournal>
 export type PendingJournal=ReturnType<typeof pendingJournal>
-const purpose="centaurus.desktop.dispatch.pending.v1"
 const digest=(s:string)=>createHash("sha256").update(s).digest("hex")
 const hex=(s:unknown,n=64)=>typeof s==="string"&&s.length===n&&/^[a-f0-9]+$/.test(s)
 function check(ok:unknown):asserts ok{if(!ok)throw Error("ERR_DISPATCH_UNKNOWN")}
-function encode(p:PendingOperation){
+function encodeRecord<Action extends string>(p:Operation<Action>,purpose:string,actions:readonly Action[]){
   const {client_id,scope_id,op_key,registration_ref,scope_ref,action,request_digest,created_at}=p
   check(hex(client_id)&&hex(scope_id)&&hex(op_key,32)&&hex(registration_ref)&&/^[a-f0-9]{32}:[a-f0-9]{32}$/.test(scope_ref)&&
-    (action==="hold"||action==="release")&&hex(request_digest)&&Number.isSafeInteger(created_at)&&created_at>0)
+    actions.includes(action)&&hex(request_digest)&&Number.isSafeInteger(created_at)&&created_at>0)
   // Whitelist fields, canonical order and bind the purpose inside the DPAPI ciphertext.
   return JSON.stringify({purpose,client_id,scope_id,op_key,registration_ref,scope_ref,action,request_digest,created_at})
 }
@@ -32,9 +34,17 @@ function folder(path:string,create=false){
 // The parent directory is the daemon-verified private profile directory.
 // Do not use a global fallback, an OS temp directory or a plaintext backend.
 export function pendingJournal(parent:string,client:Client,storage:DPAPI){
+  return journal(parent,client,storage,"pending-v1","centaurus.desktop.dispatch.pending.v1",["hold","release"] as const)
+}
+export function contextJournal(parent:string,client:Client,storage:DPAPI){
+  return journal(parent,client,storage,"pending-context-v1","centaurus.desktop.context.pending.v1",["policy","send"] as const)
+}
+function journal<Action extends string>(parent:string,client:Client,storage:DPAPI,folderName:string,purpose:string,actions:readonly Action[]){
+  type PendingOperation=Operation<Action>
+  const encode=(op:PendingOperation)=>encodeRecord(op,purpose,actions)
   const {client_id,registration_ref}=client
   check(hex(client_id)&&hex(registration_ref))
-  const root=join(parent,"pending-v1"),base=join(root,client_id)
+  const root=join(parent,folderName),base=join(root,client_id)
   function ready(create=false){
     check(process.platform==="win32"&&storage.isEncryptionAvailable()&&folder(parent))
     return folder(root,create)&&folder(base,create)

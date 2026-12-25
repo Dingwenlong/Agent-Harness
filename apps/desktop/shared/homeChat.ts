@@ -30,11 +30,28 @@ export function teamGoal(text:string,fields:TeamFields=emptyTeam){
   }catch{return}
 }
 
+export type HistoryRange="none"|"session"|"project"
+export type HistoryOptions={mode?:HistoryRange;manual?:string[];excluded?:string[]}
+export type HistoryChoice={read:HistoryRange|"disable_project";future:HistoryRange}
+export type HistorySource={
+  ref:string;session:string;position:number;version:number;role:"user"|"assistant";text:string
+  selection?:"manual"|"previous"|"recent"|"project"
+}
+export type HistoryPreview={
+  read:HistoryRange;future:HistoryRange;project:boolean;account:string;model:string;pending?:boolean
+  items:HistorySource[];bytes?:number;automatic?:number;error?:string
+}
+export type CommittedTurn={position:number;version:number}
+export const refersToHistory=(body:string)=>/上(?:一)?(?:条|條|轮|輪|次|个答|個答)|上一段|刚才|剛才|之前(?:说|說|聊|提|的|决定|決定)|接着上|昨天|昨日|\b(?:(?:last|previous) (?:reply|response|message|answer|time)|previously decided|yesterday)\b/i.test(body)
 export type ChatRequest =
-  | {action:"prepare";space:string;session:string;config:number;model:string}
+  | {action:"prepare";space:string;session:string;config:number;model:string;body?:string;options?:HistoryOptions}
+  | {action:"context";op:"find";space:string;session:string;query:string;blank:boolean}
+  | {action:"context";op:"sources";space:string;session:string;position:number;version:number}
+  | {action:"context";op:"grant"|"recover";ticket:string}
+  | {action:"context";op:"policy";ticket:string;choice:HistoryChoice}
   | {action:"poll"|"stop"|"save";ticket:string}
   | {action:"review";ticket:string;accept:boolean}
-export type ChatDelivery = {ticket:string;name:string;session:string;granted:boolean;instructions:string}
+export type ChatDelivery = {ticket:string;name:string;session:string;granted:boolean;instructions:string;history?:HistoryPreview}
 export type ChatReply = {
   kind:ChatKind;body:string;status:"completed"|"stopped"|"failed";model:string
   total?:number;outcome:"pending"|"accepted"|"rejected";canSave:boolean
@@ -43,9 +60,17 @@ export type ChatReply = {
 export type ChatResult = {
   error?:string;delivery?:ChatDelivery;running?:boolean;partial?:string;step?:number
   result?:ChatReply;cancelled?:boolean;asset?:number;projectPlan?:string
+  items?:HistorySource[];committed?:CommittedTurn;unbound?:boolean
 }
 
 const errors:Record<string,string>={
+  ERR_HISTORY_UNKNOWN:"上次提交尚未核实，请先查账。不会自动重发。",
+  ERR_HISTORY_PREVIOUS_MISSING:"无法核实上一轮完整问答，请手选原文。",
+  ERR_HISTORY_VERSION_CHANGED:"原文版本已变化，请重新选择。",
+  ERR_HISTORY_SOURCE_UNVERIFIED:"来源未核实，仅可在本机查看。",
+  ERR_HISTORY_UNAVAILABLE:"历史续用不可用，请重新核对授权或选择本次不用历史。",
+  ERR_HISTORY_CHOOSE:"请先选择要参考的历史消息。",
+  ERR_HISTORY_LIMIT:"本次内容超出预算，请删减所选消息或精简输入。",
   ERR_PLAN_LIMIT:"ChatGPT 返回用量限制。请在 ChatGPT 查看额度，恢复后可直接重新发送。",
   ERR_PLAN_UNAVAILABLE:"当前账号暂时无法使用 ChatGPT 套餐。",
   ERR_PLAN_CONSENT_REQUIRED:"请在设置中重新授权 ChatGPT 套餐。",
