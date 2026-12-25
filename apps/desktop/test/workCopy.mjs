@@ -1,6 +1,7 @@
 // An isolated local workspace with an accepted synthetic answer. No personal
 // process is opened and the fixture never supplies a renderer with a grant.
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 import { spawnSync } from "node:child_process"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
@@ -20,6 +21,7 @@ const history=async()=>({items:[source]})
 let app
 try{
   await mkdir(profile)
+  await initializeDesktopProfile(scratch, profile)
   const file=join(scratch,"copy.mjs")
   await build({entryPoints:["electron/tasks/workCopy.ts"],platform:"node",format:"esm",bundle:true,outfile:file})
   const {copyWorkAnswer:copy}=await import(pathToFileURL(file).href)

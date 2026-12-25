@@ -1,6 +1,7 @@
 // Real project, content store and local extraction. Only the native file picker
 // and review choices use fixtures. No credentials or network are required.
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
@@ -13,6 +14,7 @@ const input=join(root,"差旅管理.txt")
 const rules=["出差报销必须在返回后七天内提交。","采购金额超过5000元时，须由主管审批。"]
 let app
 try {
+  await initializeDesktopProfile(root, profile)
   await writeFile(input,rules.join("\n"))
   app=await _electron.launch({
     executablePath:createRequire(import.meta.url)("electron"),

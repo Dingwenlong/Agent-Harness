@@ -1,6 +1,8 @@
 //! Two independent native processes, real DPAPI keys, Win32 confirmation
 //! and authenticated pipes. No process inherits the host's file handles.
 use super::*;
+#[path = "dual_entry.rs"]
+mod dual_entry;
 use std::{
     io::BufReader,
     process::{Child, ChildStdout},
@@ -28,14 +30,15 @@ fn child_client() {
     if action == "unread" {
         return unread(&root, &app, &space);
     }
+    if action == "load" || action == "slow" {
+        return dual_entry::read_peer(&root, &app, &space, action == "slow");
+    }
     let result = invoke(&root, Some(&app), &action, Some(&space), None)
         .unwrap_or_else(|code| json!({"type":"error","code":code}));
     println!("REPLY={result}");
 }
 
-// Bypass the well-behaved stdin bridge in this test peer only. Peek at
-// accumulated bytes for pacing, but never take a snapshot response off NPFS.
-fn unread(root: &Root, app: &Path, space: &str) {
+fn authenticated(root: &Root, app: &Path, space: &str, op: &str) -> (File, Peer, Value) {
     let (mut pipe, peer) = dial(root, false).unwrap();
     send(
         &mut pipe,
@@ -46,7 +49,6 @@ fn unread(root: &Root, app: &Path, space: &str) {
     let mut config = Config::open(Some(app)).unwrap();
     let signing = keypair(&mut config, root, Some(space), false, None).unwrap();
     let key = B64.encode(signing.public_key().as_ref());
-    let op = "client.observe.v1";
     let digest = proof(
         &hello.instance_epoch,
         &hello.nonce,
@@ -65,10 +67,20 @@ fn unread(root: &Root, app: &Path, space: &str) {
     )
     .unwrap();
     let session: Value = recv(&mut pipe, SHORT, || peer.alive()).unwrap();
-    assert_eq!(session["capabilities"], json!(observer::CAPABILITIES));
+    assert_eq!(session["type"], "session.describe", "{session}");
+    if op == "client.observe.v1" {
+        assert_eq!(session["capabilities"], json!(observer::CAPABILITIES));
+    }
     send(&mut pipe, &json!({"op":"project.open"})).unwrap();
     let page: Value = recv(&mut pipe, SHORT, || peer.alive()).unwrap();
     assert_eq!(page["space"], space);
+    (pipe, peer, page)
+}
+
+// Bypass the well-behaved stdin bridge in this test peer only. Peek at
+// accumulated bytes for pacing, but never take a snapshot response off NPFS.
+fn unread(root: &Root, app: &Path, space: &str) {
+    let (mut pipe, _peer, _) = authenticated(root, app, space, "client.observe.v1");
     let mut bytes = 0;
     let mut frames = 0;
     'fill: loop {

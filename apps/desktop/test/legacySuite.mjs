@@ -6,11 +6,13 @@ import { cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 
 const revision="7dae8f671c84567bccadd89416c3d5ca83a08fe9"
 const source=resolve(dirname(fileURLToPath(import.meta.url)),"../../..")
 const parent=resolve(tmpdir())
 const scratch=await mkdtemp(join(parent,"centaurus-legacy-"))
+const profile=join(scratch,"profile")
 const desktop=join(scratch,"apps","desktop")
 const binary=process.platform==="win32"?"agent-daemon.exe":"agent-daemon"
 const previous=join(scratch,"target","release",binary)
@@ -27,7 +29,7 @@ const run=(cmd,args,cwd=desktop)=>{
 // A fresh process for every operation also verifies durable, cross-version
 // reads. No pre-existing Studio or profile is ever passed to either binary.
 function workspace(exe,input){
-  const result=spawnSync(exe,["workspace",join(scratch,"studio.sqlite3")],
+  const result=spawnSync(exe,["workspace",join(profile,"studio.sqlite3")],
     {input:JSON.stringify(input)+"\n",encoding:"utf8",windowsHide:true,timeout:30000})
   assert.equal(result.status,0,result.error?.message??result.stderr)
   return JSON.parse(result.stdout)
@@ -72,6 +74,13 @@ function bridge(){
 
 try{
   assert(["all","cli","ui"].includes(subset),"Expected all, cli or ui")
+  // Windows now requires a bound task ledger even for standalone Studio reads.
+  // Initialize only that ledger. The archived binary must create Studio itself.
+  if(process.platform==="win32"){
+    const isolated=process.env.CENTAURUS_TEST_DAEMON||join(source,"target","debug",binary)
+    await initializeDesktopProfile(scratch,profile,isolated)
+    await assert.rejects(readFile(join(profile,"studio.sqlite3")),{code:"ENOENT"})
+  }else await mkdir(profile)
   const tar=join(scratch,"source.tar")
   run("git",["archive","--format=tar","--output="+tar,revision,
     "Cargo.toml","Cargo.lock","crates","docs/v2/phase-1/schema.sql","apps/desktop"],source)

@@ -1,6 +1,7 @@
 // Exercise the actual Electron worker, native project session and Studio store.
 // Only the OS dialogs use synthetic choices, under a fresh temporary profile.
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 import { createHash } from "node:crypto"
 import { copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
@@ -20,6 +21,7 @@ const desktop = process.argv[2] === "--daemon" ? join(scratch, "apps", "desktop"
 
 async function test(attachmentFirst) {
   const profile = join(scratch, attachmentFirst ? "file-first" : "goal-first")
+  await initializeDesktopProfile(scratch, profile)
   await writeFile(input, bytes)
   const app = await _electron.launch({
     executablePath: packaged ? resolve(packaged) : createRequire(import.meta.url)("electron"),

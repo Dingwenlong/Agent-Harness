@@ -2,6 +2,7 @@
 // disclosure are exercised offline. Only the paired personal daemon is replaced.
 // Native credential storage and the actual wire protocols have Rust tests.
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 import {copyFile,cp,mkdir,mkdtemp,readFile,readdir,rm,writeFile} from "node:fs/promises"
 import {createRequire} from "node:module"
 import {join,resolve} from "node:path"
@@ -67,6 +68,7 @@ const root=await mkdtemp(join(tmpdir(),"centaurus-api-"))
 const profile=join(root,"profile"),dir=join(root,"apps","desktop")
 let app
 try{
+  await initializeDesktopProfile(root, profile)
   const bin=process.platform==="win32"?"agent-daemon.exe":"agent-daemon"
   const release=join(root,"target","release")
   await mkdir(release,{recursive:true})

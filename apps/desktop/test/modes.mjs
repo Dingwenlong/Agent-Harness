@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 
 const require = createRequire(import.meta.url)
 const root = resolve(tmpdir())
@@ -51,6 +52,7 @@ async function session(test) {
 }
 
 try {
+  await initializeDesktopProfile(scratch, profile)
   await writeFile(base, before)
   await writeFile(candidate, after)
   await session(async (p, click) => {

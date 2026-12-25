@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "agent-daemon"
-version = "0.2.0-alpha.6"
+version = "0.2.1-preview.1"
 dependencies = [
  "agent-kernel",
  "agent-proto",

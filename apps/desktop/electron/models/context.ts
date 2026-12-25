@@ -13,7 +13,7 @@ const range=(s:unknown):s is HistoryRange=>s==="none"||s==="session"||s==="proje
 const exact=(o:any,keys:string)=>!!o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).sort().join(",")===keys
 function ensure(ok:unknown,error=unavailable):asserts ok{if(!ok)throw error}
 type Host={rpc:(method:string,params:object,permit?:()=>Promise<boolean>,check?:(kind:string,d:any)=>boolean)=>Promise<any>}
-type Search=Extract<ChatRequest,{op:"find"}>
+type Search=Extract<ChatRequest,{op:"find"|"locate"}>
 type Request=Extract<ChatRequest,{action:"prepare"}>
 type Approve=(args:{name:string;session:string;account:string;choice?:HistoryChoice;recover?:HistoryPreview;revision?:string})=>Promise<boolean>
 const optionKeys=["manual","excluded","mode"]
@@ -29,7 +29,7 @@ export function manualRequired(body:string,options:HistoryOptions){
 
 export function historyController(journal:()=>ContextJournal|undefined,approve:Approve){
   // Only short-lived locators cross IPC. Never cache original texts in the host.
-  const refs=new Map<string,{scope:string;source:string;until:number}>()
+  const refs=new Map<string,{scope:string;source:string;session:string;position:number;until:number}>()
   const reset=()=>refs.clear()
   function sources(items:any[],scope:string,preview:boolean):HistorySource[]{
     ensure(Array.isArray(items)&&items.length<=64)
@@ -43,7 +43,7 @@ export function historyController(journal:()=>ContextJournal|undefined,approve:A
         (!preview||["manual","previous","recent","project"].includes(selection)))
       const ref=[...refs].find(([,v])=>v.source===source)?.[0]??id()
       if(refs.size>=256&&!refs.has(ref))refs.delete(refs.keys().next().value!)
-      refs.set(ref,{scope,source,until:now+120_000})
+      refs.set(ref,{scope,source,session,position,until:now+120_000})
       return {ref,session:session.slice(0,8),position,version,role,text,...preview?{selection}:{}}
     })
   }
@@ -91,12 +91,27 @@ export function historyController(journal:()=>ContextJournal|undefined,approve:A
       const result=await host.rpc("text.context",{action:"sources",position,version})
       return sources(result.items,scopeRef(space,session),true)
     }
-    ensure(exact(input,"action,blank,op,query,session,space")&&hex(input.space,32)&&hex(input.session,32)&&
-      typeof input.query==="string"&&!input.query.includes("\0")&&Buffer.byteLength(input.query)<=512&&
+    ensure(hex(input.space,32)&&hex(input.session,32)&&
       (input.blank===true?!current:input.blank===false&&current?.space===input.space&&current?.session===input.session))
-    const {space,session,query,blank}=input
-    const result=await host.rpc("text.context",{action:"find",space,query,...blank?{blank:true}:{}})
-    return sources(result.items,scopeRef(space,session),false)
+    const {space,session,blank}=input
+    const scope=scopeRef(space,session)
+    if(input.op==="locate"){
+      ensure(exact(input,"action,blank,op,ref,session,space")&&hex(input.ref,32))
+      const row=refs.get(input.ref)
+      ensure(row&&row.scope===scope&&row.until>performance.now())
+      // The host owns the full coordinate. The daemon checks it against the
+      // scoped message identity, current grants and all upstream sources.
+      const result=await host.rpc("text.context",{action:"locate",space,...blank?{blank:true}:{},
+        source:row.source,source_session:row.session,position:row.position})
+      const items=result?.items
+      ensure(refs.get(input.ref)===row&&row.until>performance.now()&&Array.isArray(items)&&items.length===1&&
+        items[0]?.id===row.source&&items[0].session===row.session&&items[0].position===row.position)
+      return sources(items,scope,false)
+    }
+    ensure(exact(input,"action,blank,op,query,session,space")&&
+      typeof input.query==="string"&&!input.query.includes("\0")&&Buffer.byteLength(input.query)<=512)
+    const result=await host.rpc("text.context",{action:"find",space,query:input.query,...blank?{blank:true}:{}})
+    return sources(result.items,scope,false)
   }
   async function prepare(host:Host,d:any,input:Request){
     const {space,session,body="",options={}}=input

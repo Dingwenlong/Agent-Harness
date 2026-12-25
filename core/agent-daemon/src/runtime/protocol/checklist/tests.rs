@@ -123,6 +123,18 @@ fn repeated_submit_uses_the_durable_receipt_without_a_second_window() {
         refused,
         json!({"status":"rejected","request_digest":busy["request_digest"],"code":"busy"})
     );
+    let lookup = |action: &str, digest: &str| Frame::Operation {
+        space: space.clone(),
+        action: action.into(),
+        op_key: key.clone(),
+        request_digest: digest.into(),
+    };
+    for action in ["dispatch.hold", "release", "settings.locale.set"] {
+        assert_eq!(
+            first.handle(lookup(action, &random(32).unwrap())),
+            Err(INVALID)
+        );
+    }
     for (action, domain) in [
         ("task.submit", "r1-submit-v1"),
         ("task.takeover", "r1-takeover-key-v1"),
@@ -136,17 +148,23 @@ fn repeated_submit_uses_the_durable_receipt_without_a_second_window() {
             .lock()
             .unwrap()
             .insert(reservation.clone(), digest.clone());
-        assert_eq!(
-            first.recover(&space, action, &key, &digest).unwrap(),
-            json!({"status":"pending"})
-        );
-        assert!(first
-            .recover(&space, action, &key, &random(32).unwrap())
-            .is_err());
+        let check = |conn: &mut Session<'_>, expected: Value| {
+            assert_eq!(conn.handle(lookup(action, &digest)).unwrap(), expected);
+            if action == "dispatch.release" {
+                let legacy = Frame::DispatchReceipt {
+                    space: space.clone(),
+                    op_key: key.clone(),
+                    request_digest: digest.clone(),
+                };
+                assert_eq!(conn.handle(legacy).unwrap(), expected);
+            }
+        };
+        check(&mut first, json!({"status":"pending"}));
+        assert!(first.handle(lookup(action, &random(32).unwrap())).is_err());
         work.pending.lock().unwrap().remove(&reservation);
-        assert_eq!(
-            first.recover(&space, action, &key, &digest).unwrap(),
-            json!({"status":"unknown","request_digest":digest})
+        check(
+            &mut first,
+            json!({"status":"unknown","request_digest":digest}),
         );
     }
     let preview = first

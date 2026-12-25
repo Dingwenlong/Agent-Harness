@@ -380,6 +380,41 @@ pub(crate) fn resident(entry: &Path, first: bool) -> Result<()> {
     result
 }
 
+// Keep the benchmark on the actual desktop framing, queues and connection
+// teardown. The isolated test supplies the same ledger and pool as Runtime.
+#[cfg(all(test, windows))]
+pub(crate) fn benchmark_connection(
+    root: &Path,
+    ledger: crate::runtime::Ledger,
+    host: &crate::runtime::Host,
+    service: Arc<Mutex<local_tasks::Service>>,
+    limits: crate::runtime::limits::Limits,
+    input: io::PipeReader,
+    output: io::PipeWriter,
+) {
+    let mut tasks = Tasks::new(root, ledger.authority.clone());
+    tasks.inner = service;
+    tasks.limits = limits;
+    let mut slot = tasks
+        .limits
+        .admit(crate::runtime::limits::SESSION, false, true)
+        .unwrap();
+    slot.authenticated();
+    tasks.inner.lock().unwrap().attach(ledger);
+    let mut private = crate::personal::Leases::new(tasks.clone(), None);
+    let result = connection(
+        root,
+        &tasks,
+        input,
+        Output::new(output),
+        false,
+        &mut private,
+        Some(host),
+    );
+    tasks.control.disconnect();
+    result.unwrap();
+}
+
 fn connection(
     root: &Path,
     tasks: &Tasks,

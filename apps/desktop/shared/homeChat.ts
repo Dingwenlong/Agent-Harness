@@ -50,6 +50,7 @@ export const refersToHistory=(body:string)=>/上(?:一)?(?:条|條|轮|輪|次|�
 export type ChatRequest =
   | {action:"prepare";space:string;session:string;config:number;model:string;body?:string;options?:HistoryOptions}
   | {action:"context";op:"find";space:string;session:string;query:string;blank:boolean}
+  | {action:"context";op:"locate";space:string;session:string;ref:string;blank:boolean}
   | {action:"context";op:"sources";space:string;session:string;position:number;version:number}
   | {action:"context";op:"grant"|"recover";ticket:string}
   | {action:"context";op:"policy";ticket:string;choice:HistoryChoice}

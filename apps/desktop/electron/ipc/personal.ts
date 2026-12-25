@@ -545,7 +545,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     if(action==="prepare"?!(keys==="action,config,model,session,space"||
       keys==="action,body,config,model,options,session,space"&&typeof input.body==="string"&&validOptions(input.options))||
       !validTicket(input.session)||!validTicket(input.space):
-      action==="context"&&["find","sources"].includes(input.op)?false:
+      action==="context"&&["find","locate","sources"].includes(input.op)?false:
       !validTicket(ticket)||(action==="send"?!["action,body,ticket","action,body,fields,ticket","action,body,original,ticket","action,body,fields,original,ticket"].includes(keys)||
         input.original!==undefined&&(typeof input.original!=="string"||input.original.trim()!==input.body):
         action==="context"?!["policy","grant","recover"].includes(input.op):
@@ -564,7 +564,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     try{
       if(action==="context"){
         if(!foreground())throw "ERR_POLICY_CHANGED"
-        if(input.op==="find"||input.op==="sources"){
+        if(input.op==="find"||input.op==="locate"||input.op==="sources"){
           const scope=await projects.scope()
           const bound=await connected(doc,scope)
           const items=await history.find(bound,input,scope)

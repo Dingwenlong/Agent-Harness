@@ -19,9 +19,42 @@ struct Probe {
 }
 static PROBE: Mutex<Option<Probe>> = Mutex::new(None);
 
+// Scope the pause to a fresh, synthetic request in the dual-entry fixture.
+// Its isolated Lite driver will cancel once the measurement ends.
+struct Wait {
+    marker: String,
+    shown: SyncSender<()>,
+    resume: Receiver<()>,
+}
+static WAIT: Mutex<Option<Wait>> = Mutex::new(None);
+pub(in crate::runtime) fn wait_for_cancel(marker: String) -> (Receiver<()>, SyncSender<()>) {
+    let (shown, opened) = mpsc::sync_channel(1);
+    let (release, resume) = mpsc::sync_channel(1);
+    assert!(WAIT
+        .lock()
+        .unwrap()
+        .replace(Wait {
+            marker,
+            shown,
+            resume
+        })
+        .is_none());
+    (opened, release)
+}
+
 // Only the exact question armed by this test can stop the test driver.
 // Other Lite tests run on separate private desktops and never wait here.
 pub(super) unsafe fn during_read(q: &Question, parent: HWND, body: HWND, no: HWND, yes: HWND) {
+    let hold = WAIT.lock().unwrap().take_if(|p| q.text.contains(&p.marker));
+    if let Some(p) = hold {
+        assert!(automated::isolated() && !input_desktop());
+        assert_eq!(GetFocus(), no);
+        assert_eq!(IsWindowEnabled(yes), 0);
+        p.shown.send(()).unwrap();
+        let _ = p.resume.recv_timeout(Duration::from_secs(110));
+        assert!(unchanged(body, &q.text));
+        return;
+    }
     let probe = PROBE
         .lock()
         .unwrap()

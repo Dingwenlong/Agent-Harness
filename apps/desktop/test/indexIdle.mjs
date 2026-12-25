@@ -1,5 +1,6 @@
 // Accelerate only the host's five-minute idle timer inside this disposable test process.
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 import { _electron } from "playwright-core"
 import { openCurrentBoard } from "./boardNavigation.mjs"
 import { createRequire } from "node:module"
@@ -12,6 +13,7 @@ const profile = join(scratch, "profile")
 const sample = join(scratch, "sample")
 let app
 try {
+  await initializeDesktopProfile(scratch, profile)
   await mkdir(sample)
   await writeFile(join(sample, "total.ts"), "export function total(n:number){return n}")
   app = await _electron.launch({

@@ -7,9 +7,12 @@ import {join} from "node:path"
 import {tmpdir} from "node:os"
 
 async function load(file){
-  const result=await build({entryPoints:["electron/"+file+".ts"],bundle:true,write:false,platform:"node",format:"esm"})
+  const result=await build({entryPoints:["electron/"+file+".ts"],bundle:true,write:false,platform:"node",format:"esm",
+    define:{"performance.now":"globalThis.contextClock"}})
   return import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].contents).toString("base64"))
 }
+let clock=0
+globalThis.contextClock=()=>clock
 const {historyController,validOptions}=await load("models/context")
 const {contextJournal,pendingJournal}=await load("security/pendingOperation")
 const sha=args=>createHash("sha256").update(JSON.stringify(args)).digest("hex")
@@ -37,6 +40,7 @@ const host={async rpc(method,p,permit,check){
   switch(p.action){
     case "status":return state
     case "find":return {items:[source]}
+    case "locate":return {items:[source]}
     case "sources":return {items:[source]}
     case "preview":{
       const {manual,excluded,mode}=p.options
@@ -80,6 +84,28 @@ const [first]=await history.find(host,search)
 assert.deepEqual(trace.map(p=>p.action),["find"])
 assert(!JSON.stringify(first).includes(source.id)&&!Object.hasOwn(first,"hidden"))
 await denied(()=>history.find(host,{...search,blank:false},{space:key(),session}),"ERR_HISTORY_UNAVAILABLE")
+const locate={action:"context",op:"locate",space,session,blank:true,ref:first.ref}
+assert.deepEqual(await history.find(host,locate),[first])
+assert.deepEqual(trace.at(-1),{action:"locate",space,blank:true,source:row.id,source_session:row.session,position:1})
+const exactLookup={...locate,blank:false}
+assert.deepEqual(await history.find(host,exactLookup,{space,session}),[first])
+const beforeInvalid=trace.length
+for(const bad of [{query:row.text},{source:row.id},{position:1},{ref:key()},{ref:row.id},{space:key()},{session:key()}])
+  await denied(()=>history.find(host,{...locate,...bad}),"ERR_HISTORY_UNAVAILABLE")
+assert.equal(trace.length,beforeInvalid,"a forged or out-of-scope ref cannot reach the daemon")
+for(const mixup of [{id:sha(["other"])},{session:key()},{position:2},{availability:"revoked"}]){
+  source={...row,...mixup}
+  await denied(()=>history.find(host,locate),"ERR_HISTORY_UNAVAILABLE")
+}
+source=row
+const expiring=historyController(()=>journal,async()=>false)
+const [expiringRef]=await expiring.find(host,search)
+const request={...locate,ref:expiringRef.ref}
+await denied(()=>expiring.find({async rpc(){clock+=120_000;return {items:[row]}}},request),"ERR_HISTORY_UNAVAILABLE")
+const callsBeforeExpiry=trace.length
+await denied(()=>expiring.find(host,request),"ERR_HISTORY_UNAVAILABLE")
+assert.equal(trace.length,callsBeforeExpiry)
+clock=0
 source={...row,provenance:"unverified"}
 await denied(()=>history.find(host,search),"ERR_HISTORY_UNAVAILABLE")
 source=row

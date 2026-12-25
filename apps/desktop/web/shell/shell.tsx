@@ -113,7 +113,7 @@ export function DesktopFrame({title,inbox,openFolder,find,blocked,children}:Fram
           <button className="shell-find" aria-label={tr("nav.search")} title={tr("nav.searchTip")}
             aria-keyshortcuts="Control+K Meta+K" disabled={blocked} onClick={find}><Search/></button>
         </>}
-        <span className="shell-beta">Alpha <span className="shell-version">v{__APP_VERSION__}</span></span>
+        <span className="shell-beta">Preview <span className="shell-version">v{__APP_VERSION__}</span></span>
       </div>
       <h1 className="shell-page-title">{overlayTitle??title}</h1>
       <div className="shell-tools" inert={blocked}>

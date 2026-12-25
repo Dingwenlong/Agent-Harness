@@ -62,6 +62,10 @@ function mockLease(app,receive,daemon){
         }
         case "sources":return reply({items:state.hideSources?[]:[{...row,selection:"project"}]})
         case "find":return reply({items:[row]})
+        case "locate":
+          if(params.source!==row.id||params.source_session!==row.session||params.position!==row.position||
+             "query" in params||"text" in params)throw Error("unexpected locator")
+          return reply({items:[row]})
         case "preview":{
           const {id,text,options}=params
           if(text==="synthetic context stop"&&!state.staleOnce){
@@ -553,7 +557,10 @@ try{
       const picker=page.getByRole("dialog",{name:"历史参考"})
       await picker.getByRole("button",{name:"搜索本项目消息"}).click()
       await picker.getByText("39 px",{exact:true}).waitFor()
-      await picker.getByRole("button",{name:"加入本次"}).click()
+      await picker.getByRole("button",{name:"定位原文"}).click()
+      await picker.locator(".history-selection").getByText("39 px",{exact:true}).waitFor()
+      assert.equal((await trace()).calls.filter(c=>c.params?.action==="locate").at(-1).params.blank,true)
+      await picker.locator(".history-selection").getByRole("button",{name:"加入本次"}).click()
       await picker.getByText(/手选 1 条/).waitFor()
       await page.keyboard.press("Escape")
       assert.deepEqual(await bindings(),prior,"blank selection creates no session")
@@ -566,6 +573,9 @@ try{
       assert.equal((await trace()).calls.filter(c=>c.params?.action==="preview").at(-1).params.options.manual.length,1)
       await delivery.getByRole("button",{name:"核对原文"}).click()
       await picker.locator(".history-selection").getByText("39 px",{exact:true}).waitFor()
+      await picker.getByRole("button",{name:"定位原文"}).click()
+      await picker.locator(".history-selection").nth(1).getByText("39 px",{exact:true}).waitFor()
+      assert.equal((await trace()).calls.filter(c=>c.params?.action==="locate").at(-1).params.blank,undefined)
       assert.equal(await picker.count(),1)
       await page.keyboard.press("Escape")
       await button("本次不用历史").click()

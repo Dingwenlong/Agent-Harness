@@ -84,33 +84,82 @@ fn root_entry_retarget_stops_admission_without_unlocking_original() {
     for name in ["one", "two"] {
         secure::create_new_private(&tmp.0.join(name)).unwrap();
     }
-    // Only fixed, test-private relative names enter cmd. Junctions work
-    // without enabling Developer Mode or granting symlink privileges.
-    let junction = |target: &str| {
+    // In restricted build sessions the parent can prepare the same three
+    // junctions (tests/junction.ps1). Only this test chooses the private root.
+    let links = [("first", "one"), ("second", "two"), ("third", "one")];
+    if std::env::var_os("CENTAURUS_TEST_JUNCTION_PARENT").is_some() {
+        println!(
+            "\njunction-fixture {}",
+            tmp.0.file_name().unwrap().to_str().unwrap()
+        );
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !tmp.0.join("ready").is_file() {
+            assert!(Instant::now() < deadline, "parent fixture timed out");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    } else {
         let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
             .join("System32")
             .join("cmd.exe");
-        let result = std::process::Command::new(shell)
-            .current_dir(&tmp.0)
-            .args(["/d", "/c", "mklink", "/J", "entry", target])
-            .output()
-            .unwrap();
-        assert!(result.status.success());
-    };
-    junction("one");
+        for (name, target) in links {
+            let result = std::process::Command::new(&shell)
+                .current_dir(&tmp.0)
+                .args(["/d", "/c", "mklink", "/J", name, target])
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "mklink /J {name} {target}: {} (try tests/junction.ps1)",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+    }
     let entry = tmp.0.join("entry");
+    let junction = |(name, target): (&str, &str)| {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::*;
+        const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xa0000003;
+        let source = tmp.0.join(name);
+        let link = fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&source)
+            .unwrap();
+        let mut tag = FILE_ATTRIBUTE_TAG_INFO {
+            FileAttributes: 0,
+            ReparseTag: 0,
+        };
+        // SAFETY: the open reparse point and the output buffer are live.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                link.as_raw_handle(),
+                FileAttributeTagInfo,
+                (&mut tag as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+                std::mem::size_of_val(&tag) as u32,
+            )
+        };
+        assert_ne!(ok, 0);
+        assert_eq!(tag.ReparseTag, IO_REPARSE_TAG_MOUNT_POINT);
+        drop(link);
+        fs::rename(source, &entry).unwrap();
+        assert_eq!(
+            entry.canonicalize().unwrap(),
+            tmp.0.join(target).canonicalize().unwrap()
+        );
+    };
+    junction(links[0]);
     let root = Root::resolve(&entry).unwrap();
     let original = Root::resolve(&tmp.0.join("one")).unwrap();
     assert_eq!(original.id, root.id);
     let _guard = root.lock().unwrap();
     let ledger = root::init(&root, None).unwrap();
     fs::remove_dir(&entry).unwrap();
-    junction("two");
+    junction(links[1]);
     assert!(ledger.pins.verify().is_err());
     assert_eq!(original.lock().unwrap_err(), BUSY);
     assert!(!tmp.0.join("two/project-tasks").exists());
     fs::remove_dir(&entry).unwrap();
-    junction("one");
+    junction(links[2]);
     root.verify().unwrap();
     assert!(ledger.pins.verify().is_err());
     fs::remove_dir(entry).unwrap();

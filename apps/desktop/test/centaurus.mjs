@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 import { _electron } from "playwright-core"
 import { createRequire } from "node:module"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -84,7 +85,7 @@ async function checkBrand(page) {
   const badge = page.locator(".shell-location > .shell-beta")
   assert.equal(await badge.isVisible(),true)
   const [release] = version.split(/[+-]/)
-  assert.equal(await badge.textContent(),"Alpha v"+release)
+  assert.equal(await badge.textContent(),"Preview v"+release)
   assert.equal(await badge.locator(".shell-version").isVisible(),true)
   assert.equal(await badge.evaluate(el => {
     const style = getComputedStyle(el)
@@ -210,6 +211,7 @@ async function checkSearchBackdrop(finder) {
 }
 
 try {
+  await initializeDesktopProfile(scratch, profile)
   await session(async ({app,page,click,button,state,resize,shot,park})=>{
     await resize(1440,900)
     const rail=page.getByRole("navigation",{name:"主菜单"})

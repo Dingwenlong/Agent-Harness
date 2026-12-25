@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
@@ -51,6 +52,7 @@ async function session(check) {
 }
 
 try {
+  await initializeDesktopProfile(scratch, profile)
   await mkdir(first)
   await mkdir(second)
   await writeFile(overview, "Planning note not visible until approved")

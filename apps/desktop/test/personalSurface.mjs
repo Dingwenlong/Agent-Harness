@@ -1,6 +1,7 @@
 // Exercise both real settings hosts. Substitute only personal status and the
 // embedded view's exit. workSurface.mjs checks the isolated WebContentsView.
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
@@ -12,6 +13,7 @@ const scratch=await mkdtemp(join(tmpdir(),"centaurus-settings-"))
 const profile=join(scratch,"profile")
 let app
 try{
+  await initializeDesktopProfile(scratch, profile)
   app=await _electron.launch({
     executablePath:createRequire(import.meta.url)("electron"),
     args:[".","--user-data-dir="+profile,"--disable-gpu"],timeout:25000

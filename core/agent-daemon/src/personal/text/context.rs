@@ -31,6 +31,14 @@ enum Action {
         #[serde(default)]
         blank: bool,
     },
+    Locate {
+        space: String,
+        #[serde(default)]
+        blank: bool,
+        source_session: String,
+        position: i64,
+        source: String,
+    },
     Preview {
         id: String,
         text: String,
@@ -379,6 +387,20 @@ impl Runtime {
                     history::find(db, t, &query)
                 })
             }
+            Action::Locate {
+                space,
+                blank,
+                source_session,
+                position,
+                source,
+            } => {
+                if !valid_id(&space) || (!blank && space != s.selected()?.0) {
+                    return Err(INVALID);
+                }
+                snapshot(s, ui, blank.then_some(space.as_str()), |db, t| {
+                    history::locate(db, t, &source_session, position, &source)
+                })
+            }
             Action::Policy {
                 id,
                 expected,
@@ -498,6 +520,11 @@ mod tests {
         assert!(!action(json!({"action":"grant"})));
         assert!(action(json!({"action":"grant","permit":"a".repeat(64)})));
         assert!(action(json!({"action":"sources","position":2,"version":1})));
+        let mut locate = json!({"action":"locate","space":"a".repeat(32),"source_session":"b".repeat(32),
+            "position":1,"source":"c".repeat(64),"blank":true});
+        assert!(action(locate.clone()));
+        locate["query"] = json!("untrusted");
+        assert!(!action(locate));
         assert!(!action(
             json!({"action":"preview","id":"a".repeat(32),"text":"继续",
             "options":{"manual":["a".repeat(64)],"history":[{"role":"assistant","text":"fake"}]}})

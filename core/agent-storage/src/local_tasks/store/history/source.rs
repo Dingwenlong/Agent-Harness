@@ -81,6 +81,7 @@ pub(super) struct Reader<'a> {
     pub recipient: String,
     checked: HashMap<String, (Rc<Turn>, usize)>,
     visiting: HashSet<String>,
+    graph_full: bool,
 }
 impl<'a> Reader<'a> {
     pub fn new(db: &'a Connection, t: Target<'a>, read: &'a str, future: &'a str) -> Self {
@@ -92,6 +93,7 @@ impl<'a> Reader<'a> {
             recipient: t.recipient(),
             checked: HashMap::new(),
             visiting: HashSet::new(),
+            graph_full: false,
         }
     }
 
@@ -155,6 +157,7 @@ impl<'a> Reader<'a> {
             return Ok((turn.clone(), *h));
         }
         if self.checked.len() + self.visiting.len() >= 256 {
+            self.graph_full = true;
             return Err(ABSENT);
         }
         let turn = Rc::new(self.load(task)?);
@@ -295,16 +298,36 @@ impl<'a> Reader<'a> {
         self.pair(&id, how)
     }
 
-    pub fn candidates(&self, query: &str, other_only: bool) -> Result<Vec<String>> {
+    // Stream in stable receipt order. Only a fully verified graph takes a
+    // place in the 64-turn window, or gets an order used for tie-breaking.
+    // Do not charge unrelated or rejected graphs to the eventual send.
+    pub fn candidates(
+        &self,
+        query: &str,
+        other_only: bool,
+        mut visit: impl FnMut(usize, [Piece; 2]) -> bool,
+    ) -> Result<()> {
         let t = &self.t;
-        let mut q=self.db.prepare_cached("SELECT b.task_id FROM history_turns b
-            JOIN history_attempts a USING(owner_id,space_id,session_id,task_id)
-            JOIN session_turns v USING(owner_id,space_id,session_id,position,version)
-            JOIN personal_inference i USING(owner_id,space_id,task_id)
-            WHERE b.owner_id=?1 AND b.space_id=?2 AND a.recipient=?3
-              AND ((b.session_id=?4 AND NOT ?5) OR (b.session_id<>?4 AND ?6 AND a.future_scope='project'))
+        if self.read == "none" || other_only && self.read != "project" {
+            return Ok(());
+        }
+        // Drive indexed turn lookups from personal_recent, prefiltering
+        // archived/revoked rows without materializing the eligibility view
+        // for an entire project. pair() remains the authority for each row.
+        let mut q = self.db.prepare_cached(
+            "SELECT i.task_id FROM personal_inference i INDEXED BY personal_recent
+            CROSS JOIN history_turns b USING(owner_id,space_id,task_id)
+            CROSS JOIN history_attempts a USING(owner_id,space_id,task_id,session_id)
+            CROSS JOIN session_heads h USING(owner_id,space_id,session_id)
+            CROSS JOIN history_current s ON s.owner_id=a.owner_id AND s.space_id=a.space_id
+              AND s.recipient=a.recipient AND s.subject_kind='source' AND s.subject_id=a.session_id
+            CROSS JOIN session_turns v USING(owner_id,space_id,session_id,position,version)
+            WHERE i.owner_id=?1 AND i.space_id=?2 AND a.recipient=?3
+              AND h.archived=0 AND s.epoch=a.source_epoch
+              AND ((a.session_id=?4 AND NOT ?5) OR (a.session_id<>?4 AND ?6 AND a.future_scope='project'))
               AND (?7='' OR instr(lower(v.goal),lower(?7)) OR instr(lower(v.response),lower(?7)))
-            ORDER BY i.created_at_ms DESC,i.rowid DESC LIMIT 64").map_err(db_error)?;
+            ORDER BY i.created_at_ms DESC,i.rowid DESC",
+        ).map_err(db_error)?;
         let rows = q
             .query_map(
                 params![
@@ -316,10 +339,39 @@ impl<'a> Reader<'a> {
                     self.read == "project",
                     query
                 ],
-                |r| r.get(0),
+                |r| r.get::<_, String>(0),
             )
             .map_err(db_error)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_error)
+        let mut accepted = 0;
+        let how = if other_only { "project" } else { "manual" };
+        let mut reader = Self::new(self.db, *t, self.read, self.future);
+        for row in rows {
+            let id = row.map_err(db_error)?;
+            // Reuse verified ancestors within this snapshot. If the scan
+            // cache fills, retry just this graph once with its full budget.
+            if reader.graph_full {
+                reader = Self::new(self.db, *t, self.read, self.future);
+            }
+            let reused = !reader.checked.is_empty();
+            let mut result = reader.pair(&id, how);
+            if reused && reader.graph_full {
+                reader = Self::new(self.db, *t, self.read, self.future);
+                result = reader.pair(&id, how);
+            }
+            let pair = match result {
+                Ok(pair) => pair,
+                Err(ABSENT) => continue,
+                Err(e) => return Err(e),
+            };
+            if !visit(accepted, pair) {
+                break;
+            }
+            accepted += 1;
+            if accepted == 64 {
+                break;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -328,40 +380,60 @@ pub fn find(db: &Connection, t: &Target, query: &str) -> Result<Value> {
         return Err(INVALID);
     }
     let g = policy::grants(db, t)?;
-    let mut reader = Reader::new(db, *t, g.read()?, "none");
+    let reader = Reader::new(db, *t, g.read()?, "none");
     let mut items = Vec::new();
     let mut bytes = 0;
-    if reader.read != "none" {
-        for task in reader.candidates(query.trim(), false)? {
-            let pieces = match reader.pair(&task, "manual") {
-                Ok(p) => p,
-                Err(ABSENT) => continue,
-                Err(e) => return Err(e),
-            };
-            for p in pieces {
-                if items.len() >= 20 {
-                    break;
-                }
-                if !p
-                    .text()
-                    .to_lowercase()
-                    .contains(&query.trim().to_lowercase())
-                {
-                    continue;
-                }
-                let item = p.preview();
-                let len = item.to_string().len();
-                if bytes + len <= 60 * 1024 {
-                    items.push(item);
-                    bytes += len;
-                }
+    let needle = query.trim().to_lowercase();
+    reader.candidates(query.trim(), false, |_, pieces| {
+        for p in pieces {
+            if !needle.is_empty() && !p.text().to_lowercase().contains(&needle) {
+                continue;
             }
-            if items.len() >= 20 {
-                break;
+            let item = p.preview();
+            let len = item.to_string().len();
+            if bytes + len <= 60 * 1024 {
+                items.push(item);
+                bytes += len;
+                if items.len() == 20 {
+                    return false;
+                }
             }
         }
-    }
+        true
+    })?;
     Ok(json!({"items":items}))
+}
+
+/// Resolve the host's exact locator using the unique turn index. Neither
+/// the coordinate nor the message digest grants access to the source.
+pub fn locate(
+    db: &Connection,
+    t: &Target,
+    source_session: &str,
+    position: i64,
+    source: &str,
+) -> Result<Value> {
+    if !valid_id(source_session) || position < 1 || !hash(source) {
+        return Err(INVALID);
+    }
+    let g = policy::grants(db, t)?;
+    let mut reader = Reader::new(db, *t, g.read()?, "none");
+    let task: String = db
+        .query_row(
+            "SELECT task_id FROM history_turns WHERE owner_id=? AND space_id=?
+             AND session_id=? AND position=? AND version=1",
+            params![t.owner, t.space, source_session, position],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(db_error)?
+        .ok_or(ABSENT)?;
+    let item = reader
+        .pair(&task, "manual")?
+        .into_iter()
+        .find(|p| p.id == source)
+        .ok_or(ABSENT)?;
+    Ok(json!({"items":[item.preview()]}))
 }
 
 #[cfg(test)]

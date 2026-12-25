@@ -200,16 +200,11 @@ fn project(reader: &mut Reader, assembly: &mut Assembly, q: &str) -> Result<()> 
         return Ok(());
     }
     let mut matches = Vec::new();
-    for (order, id) in reader.candidates("", true)?.into_iter().enumerate() {
-        let pair = match reader.pair(&id, "project") {
-            Ok(p) => p,
-            Err(ABSENT) => continue,
-            Err(e) => return Err(e),
-        };
+    reader.candidates("", true, |order, pair| {
         if pair.iter().any(|p| {
             assembly.excluded.contains(&p.id) || assembly.accepted.iter().any(|a| a.id == p.id)
         }) {
-            continue;
+            return true;
         }
         let mut evidence = pair[0].text().to_lowercase();
         evidence.push(' ');
@@ -219,7 +214,7 @@ fn project(reader: &mut Reader, assembly: &mut Assembly, q: &str) -> Result<()> 
         let evidence_keys = terms(&evidence);
         let terms: HashSet<_> = keys.iter().filter(|k| evidence_keys.contains(*k)).collect();
         if terms.is_empty() {
-            continue;
+            return true;
         }
         let score = terms.len();
         if score == 1
@@ -231,7 +226,7 @@ fn project(reader: &mut Reader, assembly: &mut Assembly, q: &str) -> Result<()> 
                     )
             })
         {
-            continue;
+            return true;
         }
         let corrected = contains(
             &evidence,
@@ -247,7 +242,8 @@ fn project(reader: &mut Reader, assembly: &mut Assembly, q: &str) -> Result<()> 
             ],
         );
         matches.push((score, corrected, terms, pair[1].clone(), order));
-    }
+        true
+    })?;
     matches.sort_by_key(|(score, new, _, _, _)| std::cmp::Reverse((*new, *score)));
     let mut sessions = HashSet::new();
     let mut chosen: Vec<(bool, HashSet<&String>, Piece, usize)> = Vec::new();
@@ -269,6 +265,9 @@ fn project(reader: &mut Reader, assembly: &mut Assembly, q: &str) -> Result<()> 
         chosen.push((corrected, terms, answer, order));
     }
     for (_, _, answer, _) in chosen {
+        // Reuse the assembly reader for the selected sources so its graph
+        // budget covers the union of recent and project dependencies.
+        let [_, answer] = reader.pair(&answer.turn.task, "project")?;
         assembly.push(&[answer], false)?;
     }
     Ok(())

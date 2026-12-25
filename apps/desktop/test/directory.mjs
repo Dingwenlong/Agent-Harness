@@ -1,5 +1,6 @@
 // Isolated desktop fixtures only. No user packages, accounts or network.
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 import {createRequire} from "node:module"
 import {mkdir,mkdtemp,writeFile,readFile,rm,symlink,link,rename} from "node:fs/promises"
 import {tmpdir} from "node:os"
@@ -66,6 +67,7 @@ async function session(run){
 }
 
 try{
+  await initializeDesktopProfile(scratch, profile)
   const plugin=join(shared,"plugins","checks")
   await put(join(plugin,"plugin.json"),{id:"checks",name:"质量检查",version:"1.0",contributes:{
     skills:["skills/review"],tools:[{id:"sum",path:"tools/sum/tool.json"}]}})

@@ -496,7 +496,12 @@ impl Session<'_> {
                 request_digest,
             } => {
                 self.view.inside(&space)?;
-                if !matches!(action.as_str(), "task.submit" | "task.takeover") {
+                // The only C2 decision this registration can make is a
+                // restricted release. Reuse the R1 receipt and reservation.
+                if !matches!(
+                    action.as_str(),
+                    "task.submit" | "task.takeover" | "dispatch.release"
+                ) {
                     return Err(INVALID);
                 }
                 self.recover(&space, &action, &op_key, &request_digest)

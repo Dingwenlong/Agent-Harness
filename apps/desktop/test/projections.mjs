@@ -1,6 +1,7 @@
 // Exercise the main-process confirmation boundary and the real Studio / CTSK
 // ledgers. Only native confirmation clicks are simulated. No model is needed.
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
@@ -8,7 +9,8 @@ import { basename, dirname, join, resolve } from "node:path"
 import { _electron } from "playwright-core"
 
 const parent = resolve(tmpdir())
-const profile = await mkdtemp(join(parent,"centaurus-projections-"))
+const scratch = await mkdtemp(join(parent,"centaurus-projections-"))
+const profile = join(scratch, "profile")
 const goal = "生成资料报告，摘录本次发布主题"
 const boards = ["潮汐发布会 · 示例", "第二张画布", "第三张画布"]
 const binary = process.argv[2]
@@ -76,7 +78,8 @@ async function session(run, directory = profile) {
 }
 
 async function posters() {
-  const directory = join(profile, "poster-profile")
+  const directory = join(scratch, "poster-profile")
+  await initializeDesktopProfile(scratch, directory)
   await session(async ({page,projects,click,input,prompts}) => {
     assert.equal(await page.evaluate(()=>window.harness.hasStudio()), false)
     await click("项目设置 · 个人项目")
@@ -144,6 +147,7 @@ async function posters() {
 }
 
 try {
+  await initializeDesktopProfile(scratch, profile)
   let taskId, originalHash
   await session(async ({app,page,projects,studio,click,input,prompts,card,open,add}) => {
     assert.equal((await projects()).tasks.length,0)
@@ -331,6 +335,6 @@ try {
   await posters()
   console.log("Wasm poster with no Studio and with one selected asset, inert SVG source, explicit export only")
 } finally {
-  if (dirname(profile)===parent && basename(profile).startsWith("centaurus-projections-"))
-    await rm(profile,{recursive:true,maxRetries:5,retryDelay:250})
+  if (dirname(scratch)===parent && basename(scratch).startsWith("centaurus-projections-"))
+    await rm(scratch,{recursive:true,maxRetries:5,retryDelay:250})
 }

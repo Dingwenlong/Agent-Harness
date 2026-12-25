@@ -5,10 +5,14 @@ import {spawnSync} from "node:child_process"
 import {createHash} from "node:crypto"
 import {createReadStream} from "node:fs"
 import {createRequire} from "node:module"
-import {copyFile,cp,mkdir,readFile,writeFile} from "node:fs/promises"
-import {dirname,join,resolve} from "node:path"
+import {copyFile,cp,lstat,mkdir,mkdtemp,readFile,readdir,realpath,writeFile} from "node:fs/promises"
+import {tmpdir} from "node:os"
+import {basename,dirname,isAbsolute,join,relative,resolve} from "node:path"
 
-export const isolated=process.argv[2]==="--isolated"?resolve(process.argv[3]):undefined
+const testDaemon=process.env.CENTAURUS_TEST_DAEMON
+if(testDaemon)assert(isAbsolute(testDaemon))
+export const isolated=process.argv[2]==="--isolated"?resolve(process.argv[3]):
+  process.argv.length===2?testDaemon:undefined
 export async function fixtureExecutable(base,profile){
   if(!isolated)return process.argv[2]
   const desktop=await pairedDesktop(base,profile)
@@ -20,7 +24,29 @@ export async function initializeFixture(base,profile,config=join(base,"applicati
   if(!isolated)return
   await mkdir(config,{recursive:true})
   await mkdir(profile)
-  const result=spawnSync(isolated,["runtime","serve","--init","--profile-stdin","--test-app-root",config],{
+  initialize(isolated,profile,config)
+}
+
+// Existing Electron suites exercise the original desktop binary. Only seed
+// the empty task ledger, once per fresh profile, before any Studio data.
+export async function initializeDesktopProfile(base,profile,daemon=testDaemon){
+  if(!daemon)return
+  assert(isAbsolute(daemon))
+  assert.match(basename(base),/^(?:centaurus|harness|agent)-[a-z0-9-]+-[a-zA-Z0-9]{6}$/)
+  assert((await lstat(base)).isDirectory())
+  assert.equal(relative(await realpath(tmpdir()),dirname(await realpath(base))),"")
+  assert.equal(dirname(resolve(profile)),resolve(base))
+  assert(!/[\r\n]/.test(profile))
+  await mkdir(profile,{recursive:true})
+  assert((await lstat(profile)).isDirectory())
+  assert.deepEqual(await readdir(profile),[])
+  const config=await mkdtemp(join(base,"test-app-"))
+  initialize(daemon,profile,config)
+  assert((await lstat(join(profile,"project-tasks","tasks.sqlite3"))).isFile())
+}
+
+function initialize(daemon,profile,config){
+  const result=spawnSync(daemon,["runtime","serve","--init","--profile-stdin","--test-app-root",config],{
     input:profile+"\nshutdown\n",windowsHide:true,shell:false,encoding:"utf8",timeout:30000,
   })
   if(result.error)throw result.error

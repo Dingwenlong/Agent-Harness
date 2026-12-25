@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
@@ -49,6 +50,7 @@ async function session(work) {
 }
 
 try {
+  await initializeDesktopProfile(folder, profile)
   await writeFile(file,rules.join("\n"))
   await session(async({p,home,list,allow})=>{
     await click(p,"资料库")

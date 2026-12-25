@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, rm, writeFile, readFile, symlink, cp } from "node:fs/pr
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 
 const root = resolve(tmpdir())
 const scratch = await mkdtemp(join(root, "agent-portable-"))
@@ -62,6 +63,7 @@ const preview = (p) => p.evaluate(() => window.harness.previewBundle(1, "folder"
 const list = (p) => p.evaluate(() => window.harness.listBundles(1))
 const invoke = (p, token) => p.evaluate((token) => window.harness.saveBundle(token), token)
 try {
+  await initializeDesktopProfile(scratch, profile)
   await cp(example, sample, { recursive: true })
   await mkdir(inbox)
   const meta = join(sample, "plugin.json")

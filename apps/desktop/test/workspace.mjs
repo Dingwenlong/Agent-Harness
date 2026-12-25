@@ -5,6 +5,7 @@ import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve, dirname, basename } from "node:path"
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 
 const require = createRequire(import.meta.url)
 const executablePath = process.argv[2] ? resolve(process.argv[2]) : require("electron")
@@ -232,6 +233,7 @@ async function knowledge(p, app) {
 }
 
 try {
+  await initializeDesktopProfile(scratch, profile)
   await inside(exercise)
   await inside(async (p) => {
     await p.locator(".ct-board button.current").filter({ hasText: "本地素材" }).waitFor()

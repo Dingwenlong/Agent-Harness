@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 
 const root = resolve(tmpdir())
 const scratch = await mkdtemp(join(root, "agent-plugins-"))
@@ -60,6 +61,7 @@ async function session(run) {
   }
 }
 try {
+  await initializeDesktopProfile(scratch, profile)
   let binding
   await session(async (p) => {
     const base = await state(p)

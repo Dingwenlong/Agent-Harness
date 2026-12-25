@@ -125,11 +125,12 @@ function Picker({context,recovered,close}:{context:Context;recovered:()=>void;cl
     clear()
     const expected=stamp.current
     wait(true)
-    const query=item?Array.from(item.text).slice(0,64).join(""):term.trim()
     try{
-      const result=await lookup({action:"context",op:"find",space,session,blank,query})
+      const result=await lookup(item
+        ?{action:"context",op:"locate",space,session,blank,ref:item.ref}
+        :{action:"context",op:"find",space,session,blank,query:term.trim()})
       if(expected!==stamp.current)return
-      if(!result.items){say(result.error||"ERR_HISTORY_UNAVAILABLE");return}
+      if(!result.items){if(item)refresh();say(result.error||"ERR_HISTORY_UNAVAILABLE");return}
       if(!item){display(result.items);return}
       const found=result.items.find(x=>x.ref===item.ref)
       if(!found){refresh();say("ERR_HISTORY_UNAVAILABLE");return}

@@ -1,6 +1,7 @@
 // Both protocols are exercised against the same isolated profile. The legacy
 // pending job is a data fixture, never a privileged application test mode.
 import assert from "node:assert/strict"
+import { initializeDesktopProfile } from "./runtimeFixture.mjs"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { readFileSync, statSync } from "node:fs"
@@ -98,6 +99,7 @@ async function session(check){
 
 try{
   await mkdir(profile)
+  await initializeDesktopProfile(scratch, profile)
   const original=prepare()
   await session(async({page,act,workspace,allow,prompts})=>{
     for(const cmd of retired)await assert.rejects(workspace(cmd),/新建任务/)

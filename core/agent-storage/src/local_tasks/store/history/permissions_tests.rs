@@ -2,6 +2,77 @@ use super::*;
 
 const OTHER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
+#[test]
+fn candidate_window_counts_only_live_graphs_and_locates_by_identity() {
+    let (_path, mut store, a) = fixture();
+    let db = &mut store.db;
+    a.policy(db, "none", "project");
+    let prefix = "相同的原文开头".repeat(12);
+    let original = format!("{prefix}顶栏高度 39 px");
+    complete(db, &a, "第一份决定", &original);
+    let upstream = Case::new(db, Some(OTHER));
+    upstream.policy(db, "none", "project");
+    complete(db, &upstream, "依据", "即将失效的依据");
+    let b = Case::new(db, Some("cccccccccccccccccccccccccccccccc"));
+    b.policy(db, "project", "project");
+    let hit = find(db, &b.target(), "即将失效").unwrap();
+    let opts = Options {
+        mode: Some("none".into()),
+        manual: vec![hit["items"][0]["id"].as_str().unwrap().into()],
+        excluded: vec![],
+    };
+    for index in 0..64 {
+        let p = b.draft(db, "候选");
+        let frozen = prepare(db, &p, &opts).unwrap();
+        send(db, p, &frozen, &format!("{prefix}顶栏高度 {index} 号"));
+    }
+    let target = Case::new(db, Some("dddddddddddddddddddddddddddddddd"));
+    let blank = Target {
+        session: "",
+        ..target.target()
+    };
+    let full = find(db, &blank, "顶栏高度").unwrap();
+    let newer = full["items"].as_array().unwrap();
+    assert_eq!(newer.len(), 20);
+    assert!(newer.iter().all(|v| v["session"] == b.sid));
+    let selected = find(db, &blank, "39 px").unwrap();
+    let id = selected["items"][0]["id"].as_str().unwrap();
+    let before = db.total_changes();
+    assert_eq!(locate(db, &blank, &a.sid, 1, id).unwrap(), selected);
+    assert_eq!(
+        locate(db, &target.target(), &a.sid, 1, id).unwrap(),
+        selected
+    );
+    assert_eq!(locate(db, &blank, &b.sid, 1, id), Err(ABSENT));
+    let other = Target {
+        registration: "other",
+        ..blank
+    };
+    assert_eq!(locate(db, &other, &a.sid, 1, id), Err(ABSENT));
+    assert_eq!(before, db.total_changes());
+    // All 64 newer rows have valid direct permissions, but now depend on
+    // a revoked turn. Neither search nor automatic ranking may count them.
+    upstream.policy(db, "none", "none");
+    let recent = &newer[0];
+    assert_eq!(
+        locate(
+            db,
+            &blank,
+            &b.sid,
+            recent["position"].as_i64().unwrap(),
+            recent["id"].as_str().unwrap()
+        ),
+        Err(ABSENT)
+    );
+    assert_eq!(find(db, &blank, "顶栏高度").unwrap(), selected);
+    let p = target.draft(db, "上次顶栏高度是多少？");
+    let auto = prepare(db, &p, &Options::default()).unwrap();
+    assert_eq!(auto.preview["items"][0]["text"], original);
+    assert_eq!(auto.preview["items"][0]["selection"], "project");
+    a.policy(db, "none", "none");
+    assert_eq!(locate(db, &blank, &a.sid, 1, id), Err(ABSENT));
+}
+
 fn matches_query(db: &Connection, case: &Case, query: &str) -> bool {
     !find(db, &case.target(), query).unwrap()["items"]
         .as_array()

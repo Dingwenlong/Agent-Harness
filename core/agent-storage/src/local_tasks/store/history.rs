@@ -106,7 +106,7 @@ fn op_ref(owner: &str, space: &str, registration: &str, action: &str, key: &str)
         .into()
 }
 mod source;
-pub use source::{find, sources};
+pub use source::{find, locate, sources};
 mod assembly;
 pub use assembly::prepare;
 mod ledger;
