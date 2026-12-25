@@ -4,9 +4,9 @@
 
 [架构与决策](architecture-v0.2.1.md) · [Runtime 契约](runtime-contract.md) · [内部 SDK](runtime-contract.md#typescript-sdk) · [语言契约](language-contract.md) · [验收清单](acceptance.md) · [界面设计](../ui/v0.2.1/README.md) · [体验离线原型](../ui/v0.2.1/index.html)
 
-**版本状态**　以 `7e1a93b` 为 R1 收口点，进入 [R2 多客户端、事件流控与内部 SDK](r2-implementation.md)。[R1 当前主机取证与待验环境](r1-implementation.md#r15-复核入口)继续单列。版本范围沿用[三版冻结基线](../regression/design-freeze.md)。先完成 R1 与 R2，再开发 [V0.2.2 驾驶舱与 Bot](../v0.2.2/README.md)。[V0.2.3 多端接入](../v0.2.3/README.md)沿用前两版交付。
+**版本状态**　[R2 离线与隔离部分已收口](r2-implementation.md#签核与后续验证)。下一步按[三语验收清单](acceptance.md)补齐 LANG 专项和实机证据。[R1 当前主机取证与待验环境](r1-implementation.md#r15-复核入口)继续单列。版本范围沿用[三版冻结基线](../regression/design-freeze.md)，后续依次交付 [V0.2.2 驾驶舱与 Bot](../v0.2.2/README.md)和 [V0.2.3 多端接入](../v0.2.3/README.md)。
 
-**会话历史增补。** [CTSK 9 及隔离演练](ctsk9/README.md)已通过[专项存储评审](r2-history-storage-review.md)。[历史续用实施与复核入口](history-implementation.md)覆盖本人主窗口的 ChatGPT 套餐普通文本。CTSK 8 保留本机找回与来源复核。显式离线升级后，可分别选择读入范围和本轮问答未来的用途，默认均不开启。见[新对话示例](../ui/v0.2.1/index.html#chat/history)、[运行约束](runtime-contract.md#对话历史)与 [CTX-01–06](acceptance.md#会话历史)。
+**会话历史增补**　`40e6411` 的[修订版 CTSK 9](ctsk9/README.md)与[历史续用实施](history-implementation.md)已通过离线与隔离复核。真实 ChatGPT 套餐联网验收待补。正式用户库默认仍为 CTSK 8，保留本机找回与来源复核。显式离线升级后，可分别选择读入范围和本轮问答未来的用途，默认均不开启。见[新对话示例](../ui/v0.2.1/index.html#chat/history)、[专项存储评审](r2-history-storage-review.md)、[运行约束](runtime-contract.md#对话历史)与 [CTX-01–06](acceptance.md#会话历史)。
 
 ## 实施顺序
 

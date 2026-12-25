@@ -1,6 +1,6 @@
 # V0.2.1 R2 历史续用前专项存储评审
 
-**候选方案已签核，可进入 CTX-01–06 实施。** 以 R1 提交 `7e1a93b` 为对照。R2 的多客户端、事件流控和内部 SDK 保持 CTSK 8。[候选 DDL](ctsk9/candidate.sql) 已收紧首次认领和隐私降级约束，[隔离迁移与回滚记录](ctsk9/README.md)包含复验结果与冻结摘要。正式入口仍只开放本机找回。历史续用的写入、授权与派发均未接入，CTX-01–06 验收状态不变。
+**离线与隔离复核已签核**（`40e6411`）。本文保留以 R1 的 `7e1a93b` 为对照的实施前评审。修订后的 [CTSK 9 模式及迁移回滚](ctsk9/README.md)和 [CTX-01–06 历史续用](history-implementation.md)已完成离线与隔离验证。实际接口与验证范围以实施记录为准。正式用户库默认仍为 CTSK 8，真实 ChatGPT 套餐联网验收另列。
 
 依据为[跨版本设计](../v0.2/conversation-context.md)、[运行时契约](runtime-contract.md#对话历史)、[R1 评审](r1-tech-review.md)和 [CTX-01–06](acceptance.md#会话历史)。R1 的[本机取证](r1-implementation.md#r15-复核入口)不替代 R2 的实际请求验证。
 

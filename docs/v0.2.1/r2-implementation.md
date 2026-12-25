@@ -1,6 +1,6 @@
 # V0.2.1 R2 多客户端、事件流控与内部 SDK
 
-从 R1 的 `7e1a93b` 进入首轮实施。仍用 CTSK 8、`task_space_v1` 和 `centaurus.runtime` 协议 1。保留[原验收编号](acceptance.md#r2-多客户端与-sdk)与[冻结矩阵](../regression/v0.2.1.md)的状态。以下结论限于当前 Windows 主机、隔离资料和合成任务。
+**R2 离线与隔离部分已收口。** 从 R1 的 `7e1a93b` 进入首轮实施。多客户端与 SDK 沿用 CTSK 8、`task_space_v1` 和 `centaurus.runtime` 协议 1。历史续用另按[修订后的 CTSK 9](ctsk9/README.md)验证。保留[原验收编号](acceptance.md#r2-多客户端与-sdk)与[冻结矩阵](../regression/v0.2.1.md)的状态。以下结论限于当前 Windows 主机、隔离资料和合成任务。
 
 ## 项目配对与最小权限
 
@@ -71,4 +71,14 @@ Rust 定向执行 Runtime 70 项、存储 34 项，另跑 R2 专项 8 项（部�
 
 ## 签核与后续验证
 
-R2 多客户端、流控、内部 SDK（`c8d7b32`）与跨资料实例语言同步和审批冻结（`ab173ac`）已独立签核。继续保留[既有环境缺口](r1-implementation.md#r15-复核入口)。该签核基线使用 CTSK 8。[历史续用](history-implementation.md)按[专项存储评审](r2-history-storage-review.md)独立推进。停用 R2 时先关观察连接并核对待结算项。只有仍在 8 的资料可直接回接原 R1 入口。已有 9 的新回执时保留原账并前向修复，禁止自动替换登记或重发操作。
+| 已签核提交 | 范围 |
+| --- | --- |
+| `c8d7b32` | R2 多客户端、事件流控与内部 TypeScript SDK |
+| `ab173ac` | 跨资料实例语言同步、写入方切换和审批冻结 |
+| `40e6411` | [修订后的 CTSK 9 定义与隔离演练](ctsk9/README.md)、[CTX-01–06 离线与隔离实现](history-implementation.md) |
+
+收口时复跑桌面 `harnessClient`、`runtimeLocale`、`runtimeConfirm` 和 `context`，四组通过。三语检查覆盖 420 个语义键，审批检查使用模拟环境。正式用户库默认仍为 CTSK 8，未执行真实 ChatGPT 套餐历史续用联网验收。
+
+**下一步**　按 [LANG-01–06](acceptance.md#离线原型走查) 走查原型，按 [LANG-07–12](acceptance.md#桌面版实施后复验) 分开核对桌面与 Lite。保留 [R1 的环境缺口](r1-implementation.md#r15-复核入口)，包括未安装 Node.js 和 Electron 的干净 Windows、真实锁屏及同用户跨登录桌面切换。原型与隔离结果不能代替这些实测。
+
+**停用与回接**　先关观察连接并核对待结算项。只有仍在 8 的资料可直接回接原 R1 入口。已有 9 的新回执时保留原账并前向修复，禁止自动替换登记或重发操作。
