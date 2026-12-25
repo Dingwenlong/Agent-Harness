@@ -7,7 +7,7 @@ import {fresh,GoalBubble,type RequestDraft} from "../chat/conversation"
 import {ContextReceipt} from "../chat/messageContext"
 import type {Board} from "../../../shared/desktop"
 import {Mark,type Page,type Row} from "../../shell/centaurus"
-import {localLabels,taskStatus,type Project,type SessionKey,type SessionMessage,type SessionPage,type SessionRow,type SessionTurn,type TaskRow} from "../../../shared/projectTasks"
+import {taskStatus,type Project,type SessionKey,type SessionMessage,type SessionPage,type SessionRow,type SessionTurn,type TaskRow} from "../../../shared/projectTasks"
 import "./projectSessions.css"
 
 const api=window.harness.projects
@@ -187,8 +187,8 @@ function SessionList({scope,archived,revision,projects,menu,setMenu,children}:{
   },[menu,page,scope,setMenu])
   return <div className="session-list" aria-label={archived?tr("nav.archived"):scope?tr("nav.projectChats"):tr("nav.recents")} aria-busy={loading}>
     {page?.entries.map(children)}
-    {error?<button onClick={()=>void load()}>重试加载对话</button>:page?.before?
-      <button disabled={loading} onClick={()=>void load(page.before)}>加载更多</button>:
+    {error?<button onClick={()=>void load()}>{tr("workspace.retryChats")}</button>:page?.before?
+      <button disabled={loading} onClick={()=>void load(page.before)}>{tr("workspace.loadMore")}</button>:
       !page?.entries.length&&!loading&&<small>{archived?tr("nav.noArchive"):tr("nav.noChats")}</small>}
   </div>
 }
@@ -286,12 +286,12 @@ export function SessionRail({initial,projects,home,selected,session,revision,boa
     })
   }
   function renderRow(row:SessionRow){
-    const title=row.title||(row.first?"首个会话":"新会话")
+    const title=row.title||tr(row.first?"workspace.firstChat":"workspace.newChat")
     const project=projects.find(p=>p.id===row.space)?.name
     const active=session===row.id&&selected===row.space
     return <div className="session-line" key={row.space+row.id}>
       <button className={active?"current":""} aria-current={active?"page":undefined}
-        title={[project,title,row.summary,"右键查看操作"].filter(Boolean).join(" · ")} aria-label={(archived?tr("nav.restoreChat")+" · ":tr("nav.openChat")+" · ")+title}
+        title={[project,title,row.summary,tr("workspace.actions")].filter(Boolean).join(" · ")} aria-label={(archived?tr("nav.restoreChat")+" · ":tr("nav.openChat")+" · ")+title}
         aria-haspopup="menu" aria-keyshortcuts="Shift+F10" aria-expanded={menu?.row?.id===row.id&&menu.row.space===row.space}
         onContextMenu={e=>showMenu(e,row)} onKeyDown={e=>showMenu(e,row)}
         onClick={()=>{setMenu(undefined);archived?archive(row,false):open(row)}}>
@@ -325,7 +325,7 @@ export function SessionRail({initial,projects,home,selected,session,revision,boa
         onBlur={()=>{if(!newName.trim()&&!savingProject)setCreating(false)}}/>
       <button type="submit" className="session-icon" aria-label={tr("nav.create")} title={tr("nav.create")}
         disabled={!newName.trim()||busy||savingProject}><Check size={14}/></button>
-      <button type="button" className="session-icon" aria-label="取消创建" title="取消 (Esc)"
+      <button type="button" className="session-icon" aria-label={tr("workspace.cancelCreate")} title={tr("common.cancel")+" (Esc)"}
         disabled={savingProject} onMouseDown={e=>e.preventDefault()}
         onClick={()=>{setCreating(false);setNewName("")}}><X size={14}/></button>
     </form>}
@@ -371,7 +371,7 @@ export function SessionRail({initial,projects,home,selected,session,revision,boa
                 </div>
                 {!!lines.length&&<div className="ct-branch">
                   {lines.map(r=><button key={r.key} title={r.title}
-                    aria-label={"打开任务 · "+r.title}
+                    aria-label={tr("workspace.openTask")+" · "+r.title}
                     className={view==="detail"&&r.key===detail?"here":""}
                     onClick={()=>openRow(r.key)}>{r.mode==="coding"?<CodeXml/>:<FileText/>}<span>{r.title}</span></button>)}
                 </div>}
@@ -406,9 +406,9 @@ export function SessionRail({initial,projects,home,selected,session,revision,boa
 export function TaskResultCard({task,onOpen,hasProgress=false}:{task?:TaskRow;onOpen:()=>void;hasProgress?:boolean}){
   const status=task?uiStatus(taskStatus(task)):""
   const isCode=task?.mode==="coding"
-  const title=task?task.goal.replace(/\s+/g," "):"查看任务"
-  const meta=task?[localLabels[task.action],new Date(task.created).toLocaleString(uiLocale(),{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})].filter(Boolean).join(" · "):""
-  return <button className="ct-task-card" aria-label={"查看任务"+(status?" · "+status:"")} onClick={onOpen}>
+  const title=task?task.goal.replace(/\s+/g," "):tr("workspace.viewTask")
+  const meta=task?[tr("workspace.action."+task.action),new Date(task.created).toLocaleString(uiLocale(),{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})].filter(Boolean).join(" · "):""
+  return <button className="ct-task-card" aria-label={tr("workspace.viewTask")+(status?" · "+status:"")} onClick={onOpen}>
     <span className={isCode?"ct-glyph code":"ct-glyph"}>{isCode?<CodeXml size={16}/>:<FileText size={16}/>}</span>
     <span className="ct-task-card-body">
       <span className="ct-task-card-label ct-cut">{title}</span>
@@ -421,7 +421,7 @@ export function TaskResultCard({task,onOpen,hasProgress=false}:{task?:TaskRow;on
 
 export function History({space,session,turns,tasks,more,older,detail}:{space?:string;session?:string;turns:SessionTurn[];tasks?:TaskRow[];more:boolean;older:()=>void;detail:(id:string)=>void}){
   return <>
-    {more&&<button className="ct-minor" onClick={older}>加载更早消息</button>}
+    {more&&<button className="ct-minor" onClick={older}>{tr("workspace.older")}</button>}
     {turns.slice(0,-1).map(t=>{
       const task=t.task?tasks?.find(row=>row.id===t.task):undefined
       return <div key={[session,t.position,t.version,t.task].join("/")} className="chat-history-turn" data-position={t.position}>

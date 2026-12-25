@@ -176,6 +176,39 @@ fn count(t: &Temp, sql: &str) -> i64 {
 }
 
 #[test]
+fn legacy_language_is_read_only_on_first_initialization() {
+    let t = Temp::new();
+    let scope = Arc::new(Scope::new(&Config::open(Some(&t.0)).unwrap()).unwrap());
+    let open = |read: fn() -> Result<Option<&'static str>>| {
+        db::Database::open_with_legacy(scope.clone(), &random(16).unwrap(), read)
+    };
+    assert!(open(|| Err(FAILED)).is_err());
+    assert!(!t.0.join("preferences.bound").exists());
+    assert!(!t.0.join("preferences-v1.sqlite3").exists());
+    open(|| Ok(Some("zh-TW"))).unwrap().finish().unwrap();
+    open(|| panic!("must not read legacy data again"))
+        .unwrap()
+        .finish()
+        .unwrap();
+
+    // Both live workspaces must use the imported revision without creating a receipt.
+    let mut owner = Peer::start(&t);
+    let mut follower = Peer::start(&t);
+    assert_ne!(owner.workspace, follower.workspace);
+    let imported = json!({"uiLocale":"zh-TW","revision":1});
+    assert_eq!(owner.call(command("pair")), imported);
+    assert_eq!(follower.call(command("get")), imported);
+    assert_eq!(
+        count(
+            &t,
+            "SELECT count(*) FROM locale_settings WHERE legacy_state='imported'"
+        ),
+        1
+    );
+    assert_eq!(count(&t, "SELECT count(*) FROM locale_receipts"), 0);
+}
+
+#[test]
 fn application_pair() {
     let t = Temp::new();
     let mut owner = Peer::start(&t);

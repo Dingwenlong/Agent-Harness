@@ -4,11 +4,14 @@ import {bundle} from "./daemonFixture.mjs"
 
 const {outputFiles}=await build({stdin:{contents:[
   'export * from "./shared/uiLocale"','export * from "./shared/desktopCopy"','export * from "./shared/historyLocale"',
+  'export * from "./shared/workspaceLocale"','export * from "./shared/textSurfaceLocale"',
   'export * from "./electron/runtime/applicationLocale"'].join("\n"),resolveDir:process.cwd(),loader:"ts"},
   platform:"node",bundle:true,write:false,format:"esm"})
-const {applicationLocale,desktopCopy,historyLocale,text,applyLocale,uiLocale,uiStatus,loadCopy,listenLocale,uiNumber}=
+const {applicationLocale,desktopCopy,historyLocale,workspaceLocale,textSurfaceLocale,text,applyLocale,uiLocale,uiStatus,loadCopy,listenLocale,uiNumber}=
   await import("data:text/javascript;base64,"+Buffer.from(outputFiles[0].contents).toString("base64"))
-const lines={...desktopCopy,...historyLocale}
+const lines={...desktopCopy,...historyLocale,...workspaceLocale,...textSurfaceLocale}
+assert.equal(Object.keys(lines).length,[desktopCopy,historyLocale,workspaceLocale,textSurfaceLocale]
+  .reduce((count,part)=>count+Object.keys(part).length,0),"duplicate language keys")
 const flush=()=>new Promise(resolve=>setImmediate(resolve))
 const exchanges=[]
 let mode,rev=1,locale="zh-CN",listener,delay,pending=0,closed
@@ -62,13 +65,18 @@ for(const [key,values] of Object.entries(lines)){
   assert.match(key,/^[A-Za-z0-9._]+$/)
   assert.equal(values.length,3)
   const tokens=line=>(line.match(/\{[A-Za-z][a-zA-Z0-9]*\}/g)??[]).sort()
-  for(const line of values){
+  for(const [index,line] of values.entries()){
     assert(line.trim(),key)
     assert.deepEqual(tokens(line),tokens(values[0]),key)
+    const args=Object.fromEntries(tokens(line).map(name=>[name.slice(1,-1),name]))
+    assert.equal(text(key,args,["zh-CN","en","zh-TW"][index]),line,key)
   }
 }
 const fallback=loadCopy(1,{"nav.settings":["设置","","設定"],"chat.turns":["{count} 轮对话","broken {other}","{count} 輪對話"]})
 assert.equal(fallback("nav.settings",{},"en"),"设置")
+for(const broken of ["Settings {bad_name}","Settings }","Settings\0hidden","   "]){
+  assert.equal(loadCopy(1,{"nav.settings":["设置",broken,"設定"]})("nav.settings",{},"en"),"设置")
+}
 assert.equal(fallback("chat.turns",{count:3},"en"),"3 轮对话")
 assert.equal(fallback("nav.tasks",{},"en"),"任务记录")
 assert.equal(fallback("future.key",{},"en"),"Unavailable")

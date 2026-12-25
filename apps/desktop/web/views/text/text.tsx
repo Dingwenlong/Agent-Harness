@@ -1,11 +1,11 @@
-import {text as tr,uiLocale} from "../../../shared/uiLocale"
-import {applyLocale,isLocale,listenLocale,uiStatus} from "../../../shared/uiLocale"
+import {text as tr,uiLocale,applyLocale,isLocale,listenLocale} from "../../../shared/uiLocale"
+import {textSurfaceLocale} from "../../../shared/textSurfaceLocale"
 import React,{useEffect,useRef,useState} from "react"
 import {createRoot} from "react-dom/client"
 import {parseWorkPlan,planningGoal,planningInput,type WorkPlan} from "../../../shared/workPlan"
 import {isProjectInput,parseProjectPlan,projectGoal,projectInput,type ProjectPlan} from "../../../shared/projectPlan"
 import type {WorkSurface} from "../../../shared/desktop"
-import {isReflection,reflectionTitle,reflectionInput,parseReflection,checkLabels} from "../../../shared/reflection"
+import {isReflection,reflectionTitle,reflectionInput,parseReflection} from "../../../shared/reflection"
 import {CustomModels} from "../../features/models/customModels"
 import {CriteriaFields,LocalChecks,emptyCriteria,invalidLength,type Criteria} from "../../components/localChecks"
 import {BotRail} from "../../features/bots/botRail"
@@ -38,108 +38,69 @@ declare global{
 const surface=window.personalText.surface
 const project=surface==="project"
 const reflecting=surface==="reflect"
-const notes:Record<string,string>={
-  ERR_TEAM_MODEL:"当前 ChatGPT 账号暂不支持双模型协作所需的型号组合，已停止。不会切换计费方式。",
-  ERR_REVIEW_INVALID:"没有获得完整的验收标准或逐项意见，已停止交付。",
-  ERR_REVIEW_EXHAUSTED:"复核未通过，已达到本次返工上限。可查看各轮意见。",
-  ERR_VERIFIER_UNAVAILABLE:"无法核对原始用例或隔离验证器不可用，已停止交付。",
-  ERR_PLAN_DISABLED:"此安装包已暂停发送，可以继续查看本机记录。",
-  ERR_MODEL_CONFIG:"当前模型或服务地址不可用，请检查ChatGPT 设置。",
-  get ERR_PLAN_CANCELLED(){return tr("work.cancelled")},
-  get ERR_PLAN_EXPIRED(){return tr("work.expired")},
-  get ERR_INVALID_REQUEST(){return tr("work.invalid")},
-  ERR_PLAN_TEMPORARY:"暂时无法完成请求。请检查网络及 ChatGPT 服务状态。",
-  ERR_PLAN_UNAVAILABLE:"当前账号或工作区不符合套餐共享条件。",
-  ERR_PLAN_LIMIT:"ChatGPT 返回用量限制。请在 ChatGPT 管理用量，恢复后可直接重新发送。",
-  ERR_PLAN_BUSY:"正在处理另一项操作。",
-  ERR_PLAN_REAUTH_REQUIRED:"授权已过期。请返回工作台，在「管理 ChatGPT」中重新授权。",
-  ERR_PLAN_CONSENT_REQUIRED:"缺少套餐用量许可。请在「管理 ChatGPT」中重新授权。",
-  ERR_PLAN_VAULT:"无法核对本机个人库，已停止操作。",
-  ERR_MODEL_CAPABILITY:"当前模型返回了不支持的内容，请在「管理 ChatGPT」中检查选择。",
-  ERR_MODEL_STREAM:"旧版没有收到完整、可核对的回答，未记录具体失败环节。",
-  ERR_STREAM_MIME:"旧版未通过响应头检查，未记录实际格式。",
-  ERR_STREAM_MEDIA:"响应头中的内容类型不受支持或相互冲突，已停止接收。",
-  ERR_STREAM_ENCODING:"响应使用了不支持的内容编码，无法读取回答。",
-  ERR_STREAM_BODY:"响应正文不符合预期的事件流格式，无法核对回答。",
-  ERR_STREAM_READ:"读取回答时连接中断。",
-  ERR_STREAM_FRAME:"收到的事件格式不正确。",
-  ERR_STREAM_JSON:"收到的事件数据无法安全解析。",
-  ERR_STREAM_SEQUENCE:"响应事件编号缺失、重复或不连续。",
-  ERR_STREAM_ID:"收到的事件与本次回答标识不一致。",
-  ERR_STREAM_METADATA:"收到的附加信息与当前回答冲突。",
-  ERR_STREAM_START:"无法确认回答的开始状态。",
-  ERR_STREAM_ITEM:"模型输出项与本次回答不一致。",
-  ERR_STREAM_PART:"回答中的内容片段缺失或不匹配。",
-  ERR_STREAM_TEXT:"收到的增量文字与完整正文不一致。",
-  ERR_STREAM_FINAL:"回答结束时未能通过完整性核对。",
-  ERR_STREAM_FAILURE:"服务返回了无法核对的失败事件。",
-  ERR_STREAM_EVENT:"收到暂不支持的响应事件。",
-  ERR_STREAM_INCOMPLETE:"服务返回了未完成的回答。",
-  ERR_STREAM_USAGE:"回答附带的用量数据不一致。",
-  ERR_STREAM_TRUNCATED:"接收结束时最后一个事件不完整。",
-  ERR_STREAM_EOF:"连接已结束，但未收到完成事件。",
-  ERR_STREAM_WORKER:"本机接收过程意外退出。",
-  ERR_MODEL_LIMIT:"回复超出本机接收限制。",
-  ERR_IDEMPOTENCY_CONFLICT:"本次请求已登记。请查看本机记录。",
-  ERR_PROJECT_RULE:"当前项目规则禁止调用模型。请检查模型限制和必需的验收条件。",
-  ERR_POLICY_CHANGED:"配置或窗口已变化，请重新核对。",
-  ERR_PLAN_INTERRUPTED:"上次任务中断，无法确认远端是否完成。",
-  ERR_SERVICE_CLOSED:"与本机服务的连接已断开。请返回工作台后重新打开，查看本机记录。"
+// Keep transient messages as keys so an open task changes language without
+// sending another request. Never display an arbitrary service error string.
+function errorKey(error:unknown){
+  if(error==="ERR_PLAN_CANCELLED")return "work.cancelled"
+  if(error==="ERR_PLAN_EXPIRED")return "work.expired"
+  if(error==="ERR_INVALID_REQUEST")return "work.invalid"
+  if(typeof error!=="string"||!error.startsWith("ERR_"))return "surface.failed"
+  const key="surface."+error
+  return Object.hasOwn(textSurfaceLocale,key)?key:"surface.failed"
 }
-const describe=(e:unknown)=>Object.hasOwn(notes,String(e))?notes[String(e)]:"未能完成操作，请返回工作台后检查管理 ChatGPT和本机记录。"
-const title=(i:Item)=>uiStatus(i.status==="completed"?({accepted:"已采纳",rejected:"未采纳"}[i.outcome]??"待确认"):
-  ({running:"生成中",stopped:"已停止",failed:"未完成",interrupted:"已中断"}[i.status]))
+const describe=(error:unknown)=>tr(errorKey(error))
+const title=(i:Item)=>tr(i.status==="completed"?(i.outcome==="accepted"?"task.saved":i.outcome==="rejected"?"task.notSaved":"task.pending"):
+  ({running:"task.generating",stopped:"task.stopped",failed:"task.failed",interrupted:"task.interrupted"}[i.status]))
+// These examples are literal task input. Only their controls are localized.
 const sample="将周五例会改为线上，写一条简短通知。"
 const planSample="把我选的资料整理成项目进展报告，再根据报告写一段例会发言稿。"
 const projectSamples=[
-  ["拆解目标","下周要办一场 20 人的产品体验会，帮我把筹备工作拆成待办清单。"],
-  ["整理资料","整理我稍后选择的会议纪要，生成逐份摘录的资料覆盖报告。"],
-  ["检查源码","检查我选的源码，找出未解决的 TODO 和合并冲突。"],
-  ["对比版本","把两份代码快照的改动整理成补丁，保留原文件。"],
+  ["surface.exampleGoal","下周要办一场 20 人的产品体验会，帮我把筹备工作拆成待办清单。"],
+  ["surface.exampleSources","整理我稍后选择的会议纪要，生成逐份摘录的资料覆盖报告。"],
+  ["surface.exampleCode","检查我选的源码，找出未解决的 TODO 和合并冲突。"],
+  ["surface.exampleVersions","把两份代码快照的改动整理成补丁，保留原文件。"],
 ]
 function historyLabel(item:Item){
-  if(isReflection(item.text))return "复盘 · "+reflectionTitle(item.text)
-  if(item.team)return "协作 · "+item.text
-  if(isProjectInput(item.text))return "当前项目 · "+(projectGoal(item.text)??"目标不可用")
+  if(isReflection(item.text))return tr("surface.reflected")+" · "+reflectionTitle(item.text)
+  if(item.team)return tr("surface.collab")+" · "+item.text
+  if(isProjectInput(item.text))return tr("surface.project")+" · "+(projectGoal(item.text)??tr("surface.noGoal"))
   const goal=planningGoal(item.text)
-  return goal?"规划 · "+goal:item.text
+  return goal?tr("surface.plan")+" · "+goal:item.text
 }
 function ProjectPreview({plan,answer}:{plan:ProjectPlan;answer:string}){
-  const tool={
-    checklist:"整理清单",report:"资料覆盖报告",review:"源码检查",patch:"生成补丁",
-  }[plan.action]
-  return <section className="plan-preview" aria-label="模型建议的步骤">
-    <small>建议的本机工具 · {tool}</small>
+  const tool=tr("surface.tools."+plan.action)
+  return <section className="plan-preview" aria-label={tr("surface.steps")}>
+    <small>{tr("surface.tool")} · {tool}</small>
     <h3><bdi>{plan.title}</bdi></h3>
     {plan.action==="checklist"?<>
       <ol>{plan.items.map(item=><li key={item}><bdi>{item}</bdi></li>)}</ol>
-      <p>本机工具会生成 Markdown 清单。清单中的事项由你安排，不会自动执行。</p>
+      <p>{tr("surface.checklist")}</p>
     </>:<ol>
-      <li>{plan.action==="patch"?"在本机依次选择原版和候选版":
-        plan.action==="review"?"在本机选择 1 至 8 份源码":"在本机选择 1 至 8 份文本资料"}</li>
-      <li>{plan.action==="patch"?"生成差异补丁，保留原件":
-        plan.action==="review"?"检查合并冲突、TODO、FIXME 和行尾格式":"核对资料覆盖情况，每份最多摘录前 320 个字符"}</li>
+      <li>{plan.action==="patch"?tr("surface.pickPatch"):
+        plan.action==="review"?tr("surface.pickCode"):tr("surface.pickText")}</li>
+      <li>{plan.action==="patch"?tr("surface.patch"):
+        plan.action==="review"?tr("surface.code"):tr("surface.text")}</li>
     </ol>}
-    <small>采纳并保存后，在当前项目中单独确认执行。默认仅在本机执行。另行授权多步执行时，会再次发送目标和步骤统计，文件与成果正文留在本机。</small>
-    <details className="plan-raw"><summary>查看模型原文</summary><pre>{answer}</pre></details>
+    <small>{tr("surface.consent")}</small>
+    <details className="plan-raw"><summary>{tr("surface.original")}</summary><pre>{answer}</pre></details>
   </section>
 }
 function PlanPreview({plan,answer}:{plan:WorkPlan;answer:string}){
   const {materials,knowledge,action}=plan
-  return <section className="plan-preview" aria-label="模型建议的步骤">
-    <small>建议计划</small>
+  return <section className="plan-preview" aria-label={tr("surface.steps")}>
+    <small>{tr("surface.suggested")}</small>
     <h3><bdi>{plan.title}</bdi></h3>
     <ol>
-      <li>{materials==="*"?"手动选择本机资料":<>按名称查找资料「<bdi>{materials}</bdi>」</>}</li>
-      {knowledge!==null&&<li>{knowledge==="*"?"手动选择已确认的知识":<>查找已确认的知识「<bdi>{knowledge}</bdi>」</>}</li>}
-      <li>{action==="report"?"生成资料报告":"调用本机资料检查插件"}</li>
-      {plan.draft&&<li>建议在本机写稿<bdi className="draft-goal">{plan.draft}</bdi></li>}
+      <li>{materials==="*"?tr("surface.manual"):<>{tr("surface.source")}{tr("surface.quoteOpen")}<bdi>{materials}</bdi>{tr("surface.quoteClose")}</>}</li>
+      {knowledge!==null&&<li>{knowledge==="*"?tr("surface.manualKnowledge"):<>{tr("surface.knowledge")}{tr("surface.quoteOpen")}<bdi>{knowledge}</bdi>{tr("surface.quoteClose")}</>}</li>}
+      <li>{action==="report"?tr("surface.report"):tr("surface.inspect")}</li>
+      {plan.draft&&<li>{tr("surface.draft")}<bdi className="draft-goal">{plan.draft}</bdi></li>}
     </ol>
     {plan.draft&&<p className="draft-consent">
-      工具结果验收后，需另行确认本机写稿。模型会自检、审查，最多返工 2 次。工具结果和文稿不会发回 ChatGPT。
+      {tr("surface.draftConsent")}
     </p>}
-    <small>采纳和保存不会启动工具。返回工作台后选择资料并确认执行。</small>
-    <details className="plan-raw"><summary>查看模型原文</summary><pre>{answer}</pre></details>
+    <small>{tr("surface.saveConsent")}</small>
+    <details className="plan-raw"><summary>{tr("surface.original")}</summary><pre>{answer}</pre></details>
   </section>
 }
 async function request<T>(method:string,p?:object):Promise<T>{
@@ -148,46 +109,48 @@ async function request<T>(method:string,p?:object):Promise<T>{
   return result
 }
 
-const bodyLabels:Record<string,string>={
-  unchecked:"未检查",sse:"SSE 事件流",validated_sse:"SSE 事件流（已核验）",
-  json:"JSON",html:"HTML",other:"其他格式",empty:"空"
+const bodyLabel=(format:string)=>{
+  if(format==="json"||format==="html")return format.toUpperCase()
+  const key="surface.body."+format
+  return tr(Object.hasOwn(textSurfaceLocale,key)?key:"surface.unknown")
 }
-const fieldLabel=(value:string)=>value==="absent"?"未提供":value
+const fieldLabel=(value:string)=>value==="absent"?tr("surface.unavailable"):value
 function ResponseDetails({info}:{info:ResponseInfo}){
   const types=info.content_types
   const same=types.length>1&&types.every(v=>v===types[0])
-  const media=same?types[0]+" × "+types.length:types.join(" / ")||"未提供"
+  const media=same?types[0]+" × "+types.length:types.join(" / ")||tr("surface.unavailable")
   return <details className="response-info">
-    <summary>网络详情</summary>
+    <summary>{tr("surface.network")}</summary>
     <dl>
-      <dt>HTTP 状态</dt><dd>{info.status}</dd>
-      <dt>响应格式</dt><dd><bdi>{media}</bdi> · {bodyLabels[info.body]??"未知"}</dd>
-      <dt>协议</dt><dd>{info.protocol}</dd>
-      <dt>Content-Type 字段数</dt><dd>{info.fields}</dd>
+      <dt>{tr("surface.http")}</dt><dd>{info.status}</dd>
+      <dt>{tr("surface.format")}</dt><dd><bdi>{media}</bdi> · {bodyLabel(info.body)}</dd>
+      <dt>{tr("surface.protocol")}</dt><dd>{info.protocol}</dd>
+      <dt>{tr("surface.fields")}</dt><dd>{info.fields}</dd>
       <dt>Content-Encoding</dt><dd>{fieldLabel(info.encoding)}</dd>
       <dt>Transfer-Encoding</dt><dd>{fieldLabel(info.transfer)}</dd>
-      <dt>Content-Length</dt><dd>{info.length==null?"未提供":info.length+" 字节"}</dd>
+      <dt>Content-Length</dt><dd>{info.length==null?tr("surface.unavailable"):tr("surface.bytes",{count:info.length})}</dd>
     </dl>
   </details>
 }
 
 function TeamTrace({team}:{team:NonNullable<Item["team"]>}){
-  return <section className="plan-preview" aria-label="协作记录">
-    <h3>协作记录 · {team.steps.length} / {team.limit??9} 次</h3>
+  return <section className="plan-preview" aria-label={tr("surface.trace")}>
+    <h3>{tr("surface.trace")} · {tr("surface.stepsCount",{count:team.steps.length,limit:team.limit??9})}</h3>
     {team.steps.map(s=><details key={s.step} open={s.step===team.steps.length}>
-      <summary>{s.step===1?"规划":`第 ${Math.floor(s.step/2)} 轮 · ${s.step%2?"独立复核":s.step===2?"执行":"修正"}`} · {s.model}
-        {s.passed==null?"":s.passed?" · 复核通过":" · 未通过"}</summary>
+      <summary>{s.step===1?tr("surface.plan"):tr("surface.round",{count:Math.floor(s.step/2)})+" · "+tr(s.step%2?"surface.review":s.step===2?"surface.execute":"surface.revise")} · {s.model}
+        {s.passed!=null&&<> · {tr(s.passed?"surface.approved":"surface.fail")}</>}</summary>
       {s.step===1&&<ol>{team.criteria.map(c=><li key={c}>{c}</li>)}</ol>}
-      {s.candidate&&<p>候选 v{Math.floor(s.step/2)} · <code title={s.candidate}>{s.candidate.slice(0,12)}</code></p>}
-      {s.verification&&<p>本机核验 · {s.verification.detail}</p>}
-      {s.checks?.map(c=><p key={c.id}>{c.id}. {team.criteria[c.id-1]} · {c.pass?"通过":"未通过"}<br/>
-        {c.reason}{c.fix&&<><br/>修改建议 · {c.fix}</>}</p>)}
-      <small>{s.total??"未知"} Token</small>
+      {s.candidate&&<p>{tr("surface.candidate")} v{Math.floor(s.step/2)} · <code title={s.candidate}>{s.candidate.slice(0,12)}</code></p>}
+      {s.verification&&<p>{tr("surface.verification")} · {s.verification.detail}</p>}
+      {s.checks?.map(c=><p key={c.id}>{c.id}. {team.criteria[c.id-1]} · {c.pass?tr("surface.pass"):tr("surface.fail")}<br/>
+        {c.reason}{c.fix&&<><br/>{tr("surface.fix")} · {c.fix}</>}</p>)}
+      <small>{s.total==null?tr("surface.unknown"):s.total.toLocaleString(uiLocale())} Token</small>
     </details>)}
   </section>
 }
 
 function TextWork(){
+  const locale=uiLocale()
   const [state,setState]=useState<State>()
   const [items,setItems]=useState<Item[]>([])
   const [id,select]=useState<string>()
@@ -260,7 +223,7 @@ function TextWork(){
         if(result.saved===true){
           setSaved(prev=>new Set(prev).add(entry.id))
         }
-        else if(result.cancelled===true)setSaveNote("已取消保存。")
+        else if(result.cancelled===true)setSaveNote("surface.cancelSave")
         else throw "ERR_SERVICE_CLOSED"
         return
       }
@@ -297,7 +260,7 @@ function TextWork(){
         firstLoad.current=false
         setItems(visible)
       }
-      if(next.teamError)note(describe(next.teamError))
+      if(next.teamError)note(errorKey(next.teamError))
       setState(next)
     }catch(e){
       if(action==="team_start"||action==="status"){
@@ -326,9 +289,8 @@ function TextWork(){
         setState(undefined);setItems([]);select(undefined);edit("");setPlanning(false)
         setCriteria(emptyCriteria);setChecks(new Map());setSaved(new Set());setSaveNote("")
       }
-      if(!invalid&&action==="save")setSaveNote(reflecting?"未能带回复盘建议，请核对当前会话。":projectRequest?
-        "未能确认保存结果，请返回当前项目查看计划。":"未能确认保存结果，请返回工作台检查资料库。")
-      else note(describe(e))
+      if(!invalid&&action==="save")setSaveNote(reflecting?"surface.reflectError":projectRequest?"surface.projectError":"surface.saveError")
+      else note(errorKey(e))
     }finally{
       gate.current=false
       lock("")
@@ -351,9 +313,9 @@ function TextWork(){
       try{
         if(examples.trim())cases=JSON.parse(examples)
         if(!Array.isArray(cases)||cases.length>4||!!source.trim()!==!!cases.length)throw Error()
-      }catch{note("如需接口核验，请同时填写源码和 1 至 4 组 JSON 用例。");return}
+      }catch{note("surface.casesInvalid");return}
       const encode=(v:string)=>new TextEncoder().encode(v).length
-      if(encode(text)>4000||encode(source)>4000||encode(required)>400){note("目标和源码各限 4,000 字节，必含文字限 400 字节。");return}
+      if(encode(text)>4000||encode(source)>4000||encode(required)>400){note("surface.sizeInvalid");return}
       void sync("team_start",{id:crypto.randomUUID().replaceAll("-",""),goal:{text,required,source,cases,max_repairs:repairs},expected_config_revision:state.config})
       return
     }
@@ -363,12 +325,12 @@ function TextWork(){
     const item=run?items.find(i=>i.id===run.id):entry
     const plan=project||!!item&&!item.team&&(isProjectInput(item.text)||!!planningGoal(item.text))
     const slot=item?.team?0:plan?1:2
-    const name=item?.team?"双模型协作":plan?"任务规划":reflecting?"任务复盘":tr("work.text")
-    if(run)return [{slot,id:run.id,title:name,status:"running",note:run.stopping?"正在停止":item?.team?
-      "协作中 · 已记录 "+item.team.steps.length+" 次请求":"正在生成回答"}]
-    if(state?.next)return [{slot:0,id:state.next.id,title:"双模型协作",status:"review",note:"等待确认第 "+state.next.step+" 次请求"}]
+    const name=tr(item?.team?"surface.team":plan?"surface.planning":reflecting?"surface.reflection":"work.text")
+    if(run)return [{slot,id:run.id,title:name,status:"running",note:run.stopping?tr("surface.stopping"):item?.team?
+      tr("surface.progress",{count:item.team.steps.length}):tr("surface.generating")}]
+    if(state?.next)return [{slot:0,id:state.next.id,title:tr("surface.team"),status:"review",note:tr("surface.pending",{step:state.next.step})}]
     return item?[modelWork(item,slot,name,title(item))]:[]
-  },[run,entry,items,state?.next])
+  },[run,entry,items,state?.next,locale])
   function open(id?:string){
     if(run||busy||state?.next)return
     activeTeam.current=undefined
@@ -384,7 +346,7 @@ function TextWork(){
       <section>
         {items.length===0&&<p>{tr("work.empty")}</p>}
         {items.map(i=><button key={i.id} aria-current={i.id===id} disabled={!!run||!!busy} onClick={()=>open(i.id)}>
-          <span>{historyLabel(i)}</span><small>{title(i)} · {new Date(i.created_at_ms).toLocaleDateString(uiLocale())}</small>
+          <span>{historyLabel(i)}</span><small>{title(i)} · {new Date(i.created_at_ms).toLocaleDateString(locale)}</small>
         </button>)}
       </section>
       <small>{reflecting?tr("work.latestReviews"):project?tr("work.latestPlans"):tr("work.latest")}<br/>{tr("work.fresh")}</small>
@@ -402,7 +364,7 @@ function TextWork(){
         <button disabled={!!busy||!!run||!state} onClick={()=>sync("usage")}>{tr("work.manage")}</button>
       </header>
       <article ref={article}>
-        {notice&&<p role="alert">{notice}</p>}
+        {notice&&<p role="alert">{tr(notice)}</p>}
         {restricted&&<p role="alert">{describe(restricted)}</p>}
         {surface==="history"&&!entry&&!run?<p>{busy?tr("work.read"):tr("work.noHistory")}</p>:!entry&&!run?<section className="compose">
           {reflecting?<small>{tr("work.reflect")}</small>:project?<small>{tr("work.project")}</small>:<div className="task-kind" role="group" aria-label={tr("work.type")}>
@@ -411,12 +373,10 @@ function TextWork(){
             {surface==="work"&&<button disabled={!!busy} aria-pressed={teamMode} onClick={()=>{switchTeam(true);setPlanning(false)}}>{tr("work.collaborating")}</button>}
           </div>}
           <h1>{reflecting?tr("work.reflectGoal"):teamMode?tr("work.teamGoal"):project||planning?tr("work.planGoal"):tr("work.write")}</h1>
-          <p>{reflecting?"用不含敏感信息的例子描述做法、问题和纠正结果。只发送此处新写的内容、复盘指令和已授权的会话提示。不会自动读取任务、纠正记录或技能。":teamMode?"规划模型列出条件，执行模型交付候选。本机核验后，规划模型在独立请求中逐项复核，最终由你验收。仅使用本页输入，每次发送前单独确认。":
-            project?"ChatGPT 会根据目标建议一种本机工具。本次只发送规划说明、下方目标和固定指令。保存计划后，可选择单步执行或授权 AI 根据每步结果继续。":
-            planning?"只发送规划说明、下方目标和固定指令。工具结果、资料、知识和验收条件留在本机。":
-            tr("work.plain")} {tr("work.noPaste")}</p>
+          <p>{tr(reflecting?"surface.reflectHelp":teamMode?"surface.teamHelp":project?"surface.projectHelp":
+            planning?"surface.planHelp":"work.plain")} {tr("work.noPaste")}</p>
           {delivery&&<div className="delivery">
-            <div><strong><bdi>{delivery.name}</bdi></strong> · 会话 {delivery.session} · {delivery.granted?"已授权":"首次发送将开启此项目和当前会话的云端模型权限，可在项目规则中撤销。"}</div>
+            <div><strong><bdi>{delivery.name}</bdi></strong> · {tr("surface.session",{id:delivery.session})} · {tr(delivery.granted?"surface.granted":"surface.firstSend")}</div>
             <details open={delivery.instructions.includes("\n")}>
               <summary>{tr("work.instructions")}</summary>
               <div>{delivery.instructions}</div>
@@ -424,102 +384,103 @@ function TextWork(){
           </div>}
           {delivery===null&&ready&&<p role="alert">{describe(state?.deliveryError)}</p>}
           {teamMode&&<div className="team-limit">
-            <label>最多返工 <select aria-label="协作最多返工" value={repairs} disabled={!!busy} onChange={e=>setRepairs(Number(e.target.value))}>
-              {[0,1,2].map(n=><option key={n} value={n}>{n} 次</option>)}
+            <label>{tr("surface.repairs")} <select aria-label={tr("surface.repairLabel")} value={repairs} disabled={!!busy} onChange={e=>setRepairs(Number(e.target.value))}>
+              {[0,1,2].map(n=><option key={n} value={n}>{tr("surface.repairCount",{count:n})}</option>)}
             </select></label>
-            <small>含首轮共至多 {repairs+1} 轮 · 合计最多 {3+repairs*2} 次套餐请求</small>
+            <small>{tr("surface.repairBudget",{rounds:repairs+1,requests:3+repairs*2})}</small>
           </div>}
-          {state&&!ready&&!restricted&&<p role="alert">{tr("work.exit")}，在「管理 ChatGPT」中完成套餐授权并选择模型。</p>}
+          {state&&!ready&&!restricted&&<p role="alert">{tr("surface.signIn")}</p>}
           <div className="box">
             <textarea aria-label={tr("work.input")} data-plain-input={delivery?"":undefined} ref={input} autoFocus rows={5} spellCheck={false} disabled={!!busy||!ready}
-              placeholder={reflecting?"例如，两次月报都把退款算进销售额。下次应先统一净额口径，再核对总额。":project?"例如，下周要办一场产品体验会，帮我列出筹备步骤":
-                planning?"例如先整理资料，再根据报告起草一份通知":delivery?"输入文字，按 Ctrl + Enter "+(delivery.granted?"发送":"授权并发送"):"输入文字，按 Ctrl + Enter 核对发送内容"} value={text}
+              placeholder={tr(reflecting?"surface.reflectPlaceholder":project?"surface.projectHint":planning?"surface.planHint":
+                delivery?(delivery.granted?"surface.sendHint":"surface.grantHint"):"surface.reviewHint")} value={text}
               aria-invalid={invalidGoal}
               onChange={e=>edit(e.target.value)}
               onKeyDown={e=>{
                 if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.nativeEvent.isComposing){e.preventDefault();if(!e.repeat)send()}
               }}/>
             <footer><small className={invalidGoal||bytes>(teamMode?4000:16384)?"warn":""}>
-              {project?Array.from(goal).length+" / 500 字":bytes.toLocaleString(uiLocale())+(teamMode?" / 4,000 字节":" / 16,384 字节")}
+              {project?tr("surface.chars",{used:Array.from(goal).length,limit:500}):tr("surface.size",{used:bytes,limit:teamMode?4000:16384})}
             </small>
               <button className="primary" data-plain-ticket={delivery?.ticket} disabled={!canSend} onClick={send}>
-                {delivery!==undefined?busy==="send"?"发送中…":delivery&&!delivery.granted?"授权并发送":"发送":
-                  busy==="send"||busy==="team_start"?tr("work.wait"):teamMode?tr("work.startTeam"):tr("work.send")}
+                {tr(delivery!==undefined?busy==="send"?"surface.sending":delivery&&!delivery.granted?"surface.grantSend":"chat.send":
+                  busy==="send"||busy==="team_start"?"work.wait":teamMode?"work.startTeam":"work.send")}
               </button></footer>
           </div>
-          {invalidGoal&&<p role="alert">目标最多 500 字，可分行，请去掉隐藏的控制字符。</p>}
-          {project&&<div className="project-examples" role="group" aria-label="试用示例">
-            <small>填入示例</small>
+          {invalidGoal&&<p role="alert">{tr("surface.invalidGoal")}</p>}
+          {project&&<div className="project-examples" role="group" aria-label={tr("surface.examples")}>
+            <small>{tr("surface.fill")}</small>
             {projectSamples.map(([label,goal])=><button key={label} disabled={!ready||!!busy||!!text}
-              onClick={()=>{edit(goal);input.current?.focus()}}>{label}</button>)}
+              onClick={()=>{edit(goal);input.current?.focus()}}>{tr(label)}</button>)}
           </div>}
           {(planning||project||reflecting)&&<details className="plan-raw">
-            <summary>{reflecting?"核对复盘请求":"核对规划说明和目标"}</summary>
+            <summary>{tr(reflecting?"surface.reviewRequest":"surface.reviewPlan")}</summary>
             <pre>{outgoing}</pre>
-            <small>{reflecting?"采纳回答后可将建议带回当前会话，确认后才会保存。":project?"模型仅提供建议。保存计划后需单独确认本机工具执行。":"模型仅提供建议。工具执行和本机写稿需要分别确认。"}</small>
+            <small>{tr(reflecting?"surface.reflectConsent":project?"surface.projectConsent":"surface.planConsent")}</small>
           </details>}
-          {teamMode&&<details className="criteria"><summary>附加要求与 TypeScript 用例（可选，随任务发送）</summary>
-            <p>只填写允许发送的示例。填写源码后，将在本机 QuickJS 隔离运行原版和候选，不修改文件。keep 为 true 的用例同时核对原版。</p>
+          {teamMode&&<details className="criteria"><summary>{tr("surface.teamCases")}</summary>
+            <p>{tr("surface.testHelp")}</p>
             <fieldset disabled={!!busy||!ready}>
-              <label>必含文字<input value={required} onChange={e=>requireText(e.target.value)}/></label>
-              <label>原始源码<textarea rows={3} value={source} spellCheck={false} onChange={e=>setSource(e.target.value)} placeholder="export function price(x?: number) { return x ?? 0 }"/></label>
-              <label>函数用例（JSON）<textarea rows={4} value={examples} spellCheck={false} onChange={e=>setExamples(e.target.value)}
+              <label>{tr("surface.required")}<input value={required} onChange={e=>requireText(e.target.value)}/></label>
+              <label>{tr("surface.sourceCode")}<textarea rows={3} value={source} spellCheck={false} onChange={e=>setSource(e.target.value)} placeholder="export function price(x?: number) { return x ?? 0 }"/></label>
+              <label>{tr("surface.cases")}<textarea rows={4} value={examples} spellCheck={false} onChange={e=>setExamples(e.target.value)}
                 placeholder={'[{"symbol":"price","args":[],"expected":0,"keep":true},{"symbol":"price","args":[3],"expected":6,"keep":false}]'}/></label>
             </fieldset></details>}
           {!project&&!teamMode&&!reflecting&&<>
             <CriteriaFields criteria={criteria} setCriteria={setCriteria} disabled={!!busy||!ready} planning={planning}/>
           </>}
-          {!project&&!reflecting&&<button className="example" disabled={!ready||!!busy||!!text} onClick={()=>{edit(example);input.current?.focus()}}>试一句　{example}</button>}
+          {!project&&!reflecting&&<button className="example" disabled={!ready||!!busy||!!text} onClick={()=>{edit(example);input.current?.focus()}}>{tr("surface.try")}　{example}</button>}
         </section>:<section className="result" key={id}>
           {reflecting&&entry?.status==="completed"&&(suggestion?<section className="plan-preview">
-            <h3>复盘建议</h3><p>{suggestion.cause}</p><p>建议偏好 · {suggestion.preference}</p>
-            <ol>{suggestion.checks.map(k=><li key={k}>{checkLabels[k]}</li>)}</ol>
-          </section>:<p role="alert">复盘格式不完整。保留原文供核对，不能带回建议。</p>)}
-          {requestedPlan&&entry?<><small>本次目标</small><pre className="question">{requestedPlan}</pre>
-            <details className="plan-raw"><summary>本次规划说明和目标</summary><pre>{entry.text}</pre></details></>:
+            <h3>{tr("surface.suggestion")}</h3><p>{suggestion.cause}</p><p>{tr("surface.preference")} · {suggestion.preference}</p>
+            <ol>{suggestion.checks.map(k=><li key={k}>{tr("surface.check."+k)}</li>)}</ol>
+          </section>:<p role="alert">{tr("surface.invalidReflection")}</p>)}
+          {requestedPlan&&entry?<><small>{tr("surface.goal")}</small><pre className="question">{requestedPlan}</pre>
+            <details className="plan-raw"><summary>{tr("surface.planInput")}</summary><pre>{entry.text}</pre></details></>:
             <><small>{tr("work.input")}</small><pre className="question">{entry?.text}</pre></>}
           {entry?.team&&<TeamTrace team={entry.team}/>}
           <h2>{entry?.model??state?.model} · {entry?.account??state?.account}</h2>
-          {run?<><small role="status">{run.stopping?"正在停止…":"正在生成，内容尚未核验"}</small>
+          {run?<><small role="status">{run.stopping?tr("surface.stopping")+"…":tr("surface.waiting")}</small>
             <pre>{run.partial}</pre></>:entry&&<>
-            {state?.next?<p role="status">下一步将单独核对发送内容。</p>:entry.status==="completed"?(
+            {state?.next?<p role="status">{tr("surface.next")}</p>:entry.status==="completed"?(
               proposal&&entry.answer?<ProjectPreview plan={proposal} answer={entry.answer}/>:
               plan&&entry.answer?<PlanPreview plan={plan} answer={entry.answer}/>:<>
-                {projectRequest?<p role="alert">这份回答没有可执行的项目计划。可新建任务，尝试拆解目标、整理资料、检查源码或对比版本。</p>:
-                  requestedPlan&&<p role="alert">模型没有提供可执行的计划。这份回答只能作为普通文本查看和保存。</p>}
+                {projectRequest?<p role="alert">{tr("surface.noProjectPlan")}</p>:
+                  requestedPlan&&<p role="alert">{tr("surface.noPlan")}</p>}
                 <pre>{entry.answer}</pre>
               </>
-            ):<p>{entry.status==="stopped"?"已停止。":describe(entry.error)} 未自动重发。请求可能已产生用量。</p>}
+            ):<p>{entry.status==="stopped"?tr("surface.stopped"):describe(entry.error)} {tr("surface.noRetry")}</p>}
             {rules&&entry.status==="completed"&&entry.answer&&<LocalChecks criteria={rules} answer={entry.answer}/>}
-            {entry.status==="failed"&&entry.error&&Object.hasOwn(notes,entry.error)&&<small>诊断代码　{entry.error}</small>}
-            <div className="usage">{entry.team?.steps.length??1} 次本机尝试 · 输入 {entry.input??"未知"} / 输出 {entry.output??"未知"} / 合计 {entry.total??"未知"} Token<br/>
-              金额未提供，实际用量请在 ChatGPT 设置中核对。</div>
+            {entry.status==="failed"&&entry.error&&errorKey(entry.error)!=="surface.failed"&&<small>{tr("surface.diagnostic")}　{entry.error}</small>}
+            <div className="usage">{tr("surface.usage",{attempts:entry.team?.steps.length??1,
+              input:entry.input??tr("surface.unknown"),output:entry.output??tr("surface.unknown"),total:entry.total??tr("surface.unknown")})}<br/>
+              {tr("surface.cost")}</div>
             {entry.response_info&&<ResponseDetails key={entry.id} info={entry.response_info}/>}
           </>}
         </section>}
       </article>
-      {run?<footer><small>停止后仍可能产生用量。</small><button disabled={!!busy||run.stopping} onClick={()=>sync("stop",{id:run.id})}>{tr("chat.stop")}</button></footer>:
-        state?.next?<footer><small>等待确认第 {state.next.step} 次请求</small><button disabled={!!busy} onClick={()=>sync("stop",{id:state.next!.id})}>{tr("work.stop")}</button></footer>:
+      {run?<footer><small>{tr("surface.stopCost")}</small><button disabled={!!busy||run.stopping} onClick={()=>sync("stop",{id:run.id})}>{tr("chat.stop")}</button></footer>:
+        state?.next?<footer><small>{tr("surface.pending",{step:state.next.step})}</small><button disabled={!!busy} onClick={()=>sync("stop",{id:state.next!.id})}>{tr("work.stop")}</button></footer>:
         entry?<footer><div className="decision">
           <b>{title(entry)}</b>
-          {canSave&&(reflecting?<small role="status">{saveNote||"带回后需在记忆与技能中逐项确认。"}</small>:projectRequest?<small role="status">{saveNote||(alreadySaved?"计划已保存，请返回当前项目。":"保存后转到当前项目。执行工具仍需单独确认。")}</small>:
-            alreadySaved?<small role="status">{plan?"返回工作台后，选择资料并逐次确认工具调用。":"返回工作台后，可从资料库提炼知识、制作简报。"}</small>:
-            <small role="status">{saveNote||(plan?"先保存计划，再返回工作台确认执行。":"可将回答另存为本机文本资料，不含问题和验收条件。")}</small>)}
+          {canSave&&(reflecting?<small role="status">{saveNote?tr(saveNote):tr("surface.returnHelp")}</small>:projectRequest?<small role="status">{saveNote?tr(saveNote):(alreadySaved?tr("surface.projectSaved"):tr("surface.projectSave"))}</small>:
+            alreadySaved?<small role="status">{plan?tr("surface.planSaved"):tr("surface.saved")}</small>:
+            <small role="status">{saveNote?tr(saveNote):(plan?tr("surface.planSave"):tr("surface.save"))}</small>)}
         </div>
           {entry.status==="completed"&&entry.outcome==="pending"?<div>
-            <button disabled={!!busy} onClick={()=>sync("review",{id:entry.id,accept:false})}>不采纳</button>
+            <button disabled={!!busy} onClick={()=>sync("review",{id:entry.id,accept:false})}>{tr("surface.reject")}</button>
             {projectRequest&&!proposal?surface!=="history"&&<button className="primary" disabled={!!busy} onClick={()=>open()}>{tr("work.start")}</button>:
-              <button className="primary" disabled={!!busy} onClick={()=>sync("review",{id:entry.id,accept:true})}>采纳回答</button>}
+              <button className="primary" disabled={!!busy} onClick={()=>sync("review",{id:entry.id,accept:true})}>{tr("surface.accept")}</button>}
           </div>:<div>
             {surface!=="history"&&<button disabled={!!busy} onClick={()=>open()}>{tr("work.start")}</button>}
             {canSave&&<button className="primary" disabled={!!busy||alreadySaved} onClick={()=>sync("save")}>
-              {busy==="save"?"正在核对…":reflecting?"带回建议":projectRequest?(alreadySaved?"已保存到当前项目":"保存到当前项目"):
-                alreadySaved?"已保存到资料库":"保存到资料库"}
+              {busy==="save"?tr("surface.saving"):reflecting?tr("surface.return"):projectRequest?(alreadySaved?tr("surface.savedProject"):tr("surface.saveProject")):
+                alreadySaved?tr("surface.savedLibrary"):tr("surface.saveLibrary")}
             </button>}
           </div>}</footer>:
         <div className="privacy">{tr("work.privacy")}</div>}
     </main>
-    <BotRail names={["协作助手","规划助手","文本助手"]} scope="当前文本任务" rows={activity} unavailable={!state}/>
+    <BotRail names={[tr("bot.collab"),tr("bot.planner"),tr("bot.text")]} scope={tr("bot.scope")} rows={activity} unavailable={!state}/>
   </>
 }
 function language(){
@@ -529,7 +490,8 @@ function language(){
 new MutationObserver(language).observe(document.documentElement,{attributes:true,attributeFilter:["lang"]})
 language()
 function TextApp(){
-  React.useSyncExternalStore(listenLocale,uiLocale)
+  const locale=React.useSyncExternalStore(listenLocale,uiLocale)
+  useEffect(()=>{if(surface!=="custom")document.title="Centaurus · "+tr("work.title")},[locale])
   return surface==="custom"?<CustomModels/>:<TextWork/>
 }
 createRoot(document.getElementById("root")!).render(<TextApp/>)

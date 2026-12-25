@@ -467,7 +467,7 @@ impl Disclosure {
                 if row.risk.id != id || row.risk.kind != kind {
                     return Err(DENIED);
                 }
-                complete &= !row.value.0[i].is_empty() && !label(id, i)?.is_empty();
+                complete &= !row.value.0[i].trim().is_empty() && !label(id, i)?.is_empty();
             }
             Ok(complete)
         };
@@ -960,7 +960,12 @@ mod tests {
         assert!(
             body.contains("费用上限　0") && body.contains("应用语言") && !body.contains("Caller")
         );
-        intent.rows[2].value.0[0].clear();
+        intent.language = 2;
+        intent.rows[2].value.0[2] = "　 ".into();
+        let m = intent.manifest().unwrap();
+        assert!(m.fallback && m.requested_locale == "zh-TW" && m.effective_locale == "zh-CN");
+        assert_eq!(intent.render(&m).unwrap(), body);
+        intent.rows[2].value.0[0] = "　 ".into();
         assert!(intent.manifest().is_err());
         let mut unknown = pair().freeze().unwrap();
         unknown.rows[8].risk.id = "hidden_fee";

@@ -45,6 +45,8 @@ for(const locale of ["en","zh-CN","zh-TW"])for(const details of [base,api,tools,
 }
 const request=issue("en")
 const fallback=structuredClone(packs)
+fallback.en.strings.meter=" \t "
+assert.deepEqual(renderReview(request,fallback),renderReview(issue("zh-CN")))
 delete fallback.en.strings.meter
 assert.deepEqual(renderReview(request,fallback),renderReview(issue("zh-CN")))
 delete fallback["zh-CN"].strings.meter
@@ -55,7 +57,8 @@ for(const incompatible of [{explanation:0},{resource:0},{required:[...request.re
   {details:{...tools,toolPolicy:"silent"}},{details:{...step,step:6}},{details:{...step,instructions:"unrecognized"}}]){
   assert.throws(()=>renderReview({...request,...incompatible}))
 }
-for(const bad of [p=>p.en.version++,p=>p.en.explanation--,p=>p.en.strings.heading="Send to {other}"]){
+for(const bad of [p=>p.en.version++,p=>p.en.explanation--,p=>p.en.strings.heading="Send to {other}",
+  p=>p.en.strings.meter+=" {cost_v2}",p=>p.en.strings.heading+="}",p=>p.en.strings.yes+="\0hidden"]){
   const replacement=structuredClone(packs)
   bad(replacement)
   assert.throws(()=>renderReview(request,replacement))

@@ -1,4 +1,5 @@
 import React,{useEffect,useMemo,useState} from "react"
+import {text as tr,uiLocale} from "../../../shared/uiLocale"
 import type {ProjectState} from "../../../shared/projectTasks"
 import type {ProjectHit} from "../search/workspaceEntries"
 import {BotActivity,BotRail} from "./botRail"
@@ -12,7 +13,8 @@ export function ProjectBots({data,space,preview,blocked,open,children}:{
   useEffect(()=>window.harness.projects.console?.onDisconnect(()=>disconnect(true)),[])
   const project=data?.spaces.find(p=>p.id===space)
   const live=observation?.space===space?observation:undefined
-  const base=useMemo(()=>data&&project?projectWork(data,space,preview):[],[data,project,space,preview])
+  const locale=uiLocale()
+  const base=useMemo(()=>data&&project?projectWork(data,space,preview):[],[data,project,space,preview,locale])
   const rows=useMemo(()=>{
     if(!project||offline||live?.unavailable)return []
     // A console page is a separate, filtered projection with opaque references.
@@ -23,7 +25,7 @@ export function ProjectBots({data,space,preview,blocked,open,children}:{
   },[project,offline,live,base])
   return <BotActivity.Provider value={publish}>
     {children}
-    <BotRail key={"rail/"+space} scope={live?.scope??project?.name??"当前项目"} rows={rows}
+    <BotRail key={"rail/"+space} scope={live?.scope??project?.name??tr("bot.project")} rows={rows}
       disabled={blocked} unavailable={!project||offline||live?.unavailable}
       view={!live?.scope&&open?row=>open(row.slot===1?{kind:"plan",id:row.id,space}:{kind:"task",ref:{space,id:row.id}}):undefined}/>
   </BotActivity.Provider>

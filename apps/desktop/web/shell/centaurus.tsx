@@ -115,7 +115,7 @@ export function Rail({ rows, boards, view, board, pending, detail, busy, candida
             </button>
             {!!lines.length && <div className="ct-branch">
               {lines.map(r => <button key={r.key} title={r.title}
-                aria-label={"打开任务 · " + r.title}
+                aria-label={tr("workspace.openTask")+" · " + r.title}
                 className={view === "detail" && r.key === detail ? "here" : ""}
                 onClick={() => open(r.key)}>{r.mode === "coding" ? <CodeXml/> : <FileText/>}<span>{r.title}</span></button>)}
             </div>}

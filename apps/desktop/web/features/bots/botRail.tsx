@@ -1,5 +1,6 @@
 import React,{useContext,useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from "react"
-import {groupWork,statusLabels,type BotState,type Observation,type Work} from "./botStatus"
+import {text as tr} from "../../../shared/uiLocale"
+import {groupWork,type BotState,type Observation,type Work} from "./botStatus"
 
 const faces=[
     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 7V3H9M7 7h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3ZM2 12v3m20-3v3M9 12v2m6-2v2"/></svg>,
@@ -45,7 +46,7 @@ function Signal({state}:{state:BotState}){
   return <i className="bot-signal" aria-hidden="true" data-state={state}/>
 }
 
-export function BotRail({rows,scope,names=["代码助手","规划助手","文档助手"],disabled=false,unavailable=false,view}:{
+export function BotRail({rows,scope,names=[tr("bot.code"),tr("bot.planner"),tr("bot.docs")],disabled=false,unavailable=false,view}:{
   rows:Work[];scope:string;names?:string[];disabled?:boolean;unavailable?:boolean;view?:(row:Work)=>void
 }){
   const slots=useCompletion(rows)
@@ -80,16 +81,17 @@ export function BotRail({rows,scope,names=["代码助手","规划助手","文档
       narrow.removeEventListener("change",close)
     }
   },[selected,opened])
-  return <div ref={rail} className="bot-rail" role="group" aria-label="助手工作状态" inert={disabled}>
+  return <div ref={rail} className="bot-rail" role="group" aria-label={tr("bot.status")} inert={disabled}>
     {faces.map((face,i)=>{
       const work=unavailable?[]:slots[i]
       const state=unavailable?"unknown":work[0]?.status??"idle"
       const name=names[i]
+      const label=tr("bot."+state)
       const pinned=opened===i
       const visible=!disabled&&i===selected
       return <div className="bot-slot" key={i} onPointerLeave={()=>preview(undefined)}>
         <button type="button" className="bot-face" ref={el=>{buttons.current[i]=el}}
-          data-state={state} aria-label={name+" · "+statusLabels[state]}
+          data-state={state} aria-label={name+" · "+label}
           aria-expanded={pinned} aria-controls={visible?panel:undefined} aria-haspopup="dialog"
           aria-describedby={visible&&!pinned?panel:undefined}
           onPointerEnter={e=>{if(opened===undefined&&e.pointerType!=="touch")preview(i)}}
@@ -99,16 +101,16 @@ export function BotRail({rows,scope,names=["代码助手","规划助手","文档
           {face}<Signal state={state}/>
         </button>
         {visible&&<div className="bot-pop" id={panel} role={pinned?"dialog":"tooltip"}
-          aria-label={pinned?name+"工作详情":undefined}>
-          <div className="bot-head"><b>{name}</b><span><Signal state={state}/>{statusLabels[state]}</span></div>
-          {pinned&&<div className="bot-scope">{scope} · 工作详情</div>}
-          {!work.length&&<div className="bot-item">{unavailable?"暂时无法确认进度":"当前范围暂无进行中的任务"}</div>}
+          aria-label={pinned?tr("bot.label",{name}):undefined}>
+          <div className="bot-head"><b>{name}</b><span><Signal state={state}/>{label}</span></div>
+          {pinned&&<div className="bot-scope">{scope} · {tr("bot.details")}</div>}
+          {!work.length&&<div className="bot-item">{tr(unavailable?"bot.unknownProgress":"bot.empty")}</div>}
           {work.slice(0,pinned?work.length:1).map(item=><div key={item.id} className="bot-item">
             <div>{item.title}</div><div className="bot-note">{item.note}</div>
-            {pinned&&(item.view||view)&&<button className="bot-view" onClick={()=>{close();if(item.view)item.view();else view?.(item)}}>查看任务详情</button>}
+            {pinned&&(item.view||view)&&<button className="bot-view" onClick={()=>{close();if(item.view)item.view();else view?.(item)}}>{tr("bot.view")}</button>}
           </div>)}
-          {!pinned&&work.length>1&&<div className="bot-note">另有 {work.length-1} 项</div>}
-          {pinned&&<button className="bot-close" onClick={()=>{buttons.current[i]?.focus({preventScroll:true});close()}}>关闭</button>}
+          {!pinned&&work.length>1&&<div className="bot-note">{tr("bot.more",{count:work.length-1})}</div>}
+          {pinned&&<button className="bot-close" onClick={()=>{buttons.current[i]?.focus({preventScroll:true});close()}}>{tr("bot.close")}</button>}
         </div>}
       </div>
     })}

@@ -1,7 +1,7 @@
-import {uiLocale} from "../../../shared/uiLocale"
+import {text as tr,uiLocale,uiStatus} from "../../../shared/uiLocale"
 import {stages,type ConsoleRow} from "../../../shared/agentConsole"
 import type {Execution,ExecutionPreview} from "../../../shared/conversation"
-import {localLabels,type LocalAction,type ProjectState,type TaskRow} from "../../../shared/projectTasks"
+import type {LocalAction,ProjectState,TaskRow} from "../../../shared/projectTasks"
 
 // These slots group visible work. They confer neither a Bot identity nor a grant.
 export type Slot=0|1|2
@@ -45,8 +45,8 @@ function stageOf(t:TaskRow):Stage{
 const slotOf=(mode:TaskRow["mode"]):Slot=>mode==="coding"?0:2
 const created=()=>new Intl.DateTimeFormat(uiLocale(),{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"})
 function progress(stage:Stage,done:number,total:number|null,step?:string){
-  const count=total?"已完成 "+done+" / "+total+" 步":done?"已完成 "+done+" 步":""
-  return [stages[stage],step,count].filter(Boolean).join(" · ")
+  const count=total?tr("bot.steps",{done,total}):done?tr("bot.completed",{done}):""
+  return [uiStatus(stages[stage]),step,count].filter(Boolean).join(" · ")
 }
 export function consoleWork(row:ConsoleRow,view?:()=>void):Work{
   return {id:row.ref,slot:slotOf(row.mode),status:signal(row.stage,false),title:row.title,view,
@@ -58,8 +58,8 @@ export function taskWork(task:TaskRow,view?:Execution,failed=false):Work{
   const steps=view?.steps??[]
   const current=steps.find(s=>s.state==="running"||s.state==="dispatched")
   return {id:task.id,slot:slotOf(task.mode),status:failed?"unknown":signal(stage,accepted),
-    title:localLabels[task.action]+(task.created?" · "+created().format(task.created):""),
-    note:failed?"未能核对任务进度":stage==="ended"&&accepted?"验收已通过":
+    title:tr("workspace.action."+task.action)+(task.created?" · "+created().format(task.created):""),
+    note:failed?tr("bot.progressFailed"):stage==="ended"&&accepted?tr("bot.accepted"):
       progress(stage,steps.filter(s=>s.state==="completed").length,view?.dynamic?null:steps.length,current?.name)}
 }
 export function projectWork(data:ProjectState,space:string,preview?:Preview){
@@ -69,9 +69,9 @@ export function projectWork(data:ProjectState,space:string,preview?:Preview){
     if(p.space!==space||p.delivered)continue
     plans.add(p.id)
     if(p.interruption==="cancelled"||p.interruption==="declined")continue
-    rows.push({id:p.id,slot:1,title:localLabels[p.action]+"计划",
+    rows.push({id:p.id,slot:1,title:tr("bot.plan",{action:tr("workspace.action."+p.action)}),
       status:p.background?"unknown":p.blocked?"blocked":"review",
-      note:p.background?"后台计划 · 进度待核对":p.blocked?"计划暂不可执行":"已保存 · 等待确认执行"})
+      note:tr(p.background?"bot.background":p.blocked?"bot.blockedPlan":"bot.saved")})
   }
   for(const task of data.tasks){
     if(task.space!==space||plans.has(task.id)||task.parent)continue
@@ -79,8 +79,8 @@ export function projectWork(data:ProjectState,space:string,preview?:Preview){
     rows.push(taskWork(task))
   }
   if(preview?.space===space&&!rows.some(row=>row.id===preview.id))rows.unshift({
-    id:preview.id,slot:preview.action==="review"||preview.action==="patch"?0:2,title:localLabels[preview.action],
-    status:preview.submitted?"queued":"review",note:preview.submitted?"已提交 · 等待执行回执":"等待确认执行",
+    id:preview.id,slot:preview.action==="review"||preview.action==="patch"?0:2,title:tr("workspace.action."+preview.action),
+    status:preview.submitted?"queued":"review",note:tr(preview.submitted?"bot.submitted":"bot.confirm"),
   })
   return rows
 }

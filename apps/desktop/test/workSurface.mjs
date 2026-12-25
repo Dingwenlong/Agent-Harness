@@ -11,7 +11,7 @@ const goal="离线摘要 <b>ok</b>"
 const answer="<em>验收样例</em>🌱"
 const planGoal="请把我选的资料整理成会议简报，引用已确认的会议规则，再根据简报起草一段发言稿。"
 const planAnswer='[["materials","*"],["knowledge","会议"],["report","会议简报"],["draft","根据会议简报起草一段发言稿"]]'
-function backend(app,parent,textHost,confirmText,planningInput,{goal,answer,planGoal,planAnswer}){
+function backend(app,parent,textHost,confirmText,planningInput,{goal,answer,planGoal,planAnswer},applyLocale){
   const planned=planningInput(planGoal)
   const state={config:7,account:"ChatGPT 0001",model:"example",auth:"authorized",quota:"unknown",run:null,
     delivery:{name:"测试项目",session:"12345678",ticket:"a".repeat(32),granted:true,instructions:"只输出文本"}}
@@ -62,7 +62,7 @@ function backend(app,parent,textHost,confirmText,planningInput,{goal,answer,plan
     return {error:"ERR_INVALID_REQUEST"}
   })
   app.fixture={
-    parent,host,trace,planned,
+    parent,host,trace,planned,applyLocale,
     // Step advancement originates outside the renderer. Status is read-only.
     advanceTeam(){
       const {id,step}=state.next
@@ -86,6 +86,12 @@ function backend(app,parent,textHost,confirmText,planningInput,{goal,answer,plan
     pending(){
       items.unshift(record("b".repeat(32),"另一个待验任务","待验的合成回答",2000))
       items.unshift({...record("c".repeat(32),"最新失败任务",null,3000),status:"failed",error:"ERR_STREAM_EOF"})
+      items[1].status="running"
+      state.run={id:items[1].id,partial:"原始串流片段",stopping:false}
+    },
+    finish(){
+      items[1].status="completed"
+      state.run=null
     }
   }
 }
@@ -112,6 +118,12 @@ try{
     app.fixture.parent.contentView.children[0].webContents.executeJavaScript(js),
     "("+fn.toString()+")(..."+JSON.stringify(args)+")")
   const trace=()=>app.evaluate(({app})=>app.fixture.trace)
+  // The host's regular listener forwards the locale to the isolated view.
+  async function language(locale,back){
+    await app.evaluate(({app},value)=>app.fixture.applyLocale(value),locale)
+    await until(()=>view((value,label)=>document.documentElement.lang===value&&
+      document.querySelector("nav .back")?.textContent===label,locale,back),"text view language "+locale)
+  }
   const focus=async()=>{
     await app.evaluate(({app})=>{
       const {parent}=app.fixture
@@ -216,6 +228,12 @@ try{
   assert.deepEqual(await trace(),{attempts:[],sent:[],reviews:[],saves:[],closed:[],unexpected:[]})
 
   await fill("本次输入",goal)
+  await language("en","Back to workspace")
+  assert(await view(text=>document.querySelector("textarea[data-plain-input]").value===text&&
+    document.querySelector(".delivery").textContent.includes("测试项目 · Conversation 12345678 · Authorized")&&
+    document.querySelector(".delivery details div").textContent==="只输出文本"&&
+    document.querySelector("[data-plain-ticket]").textContent==="Send",goal))
+  await language("zh-CN","返回工作台")
   await view(()=>[...document.querySelectorAll("summary")].find(e=>e.textContent.includes("本机验收条件")).click())
   await fill("必含文字","验收样例")
   await fill("指定结尾","🌱")
@@ -274,7 +292,22 @@ try{
   await app.evaluate(({app})=>app.fixture.pending())
   const history=await open("history")
   assert.notEqual(history,first)
+  await language("en","Back to workspace")
+  assert(await view(()=>document.querySelector('.result [role="status"]')?.textContent==="Generating an unverified response"&&
+    document.querySelector(".result pre:last-child")?.textContent==="原始串流片段"&&
+    document.querySelector(".bot-slot:last-child .bot-face")?.getAttribute("aria-label")==="Text assistant · Running"))
+  await language("zh-TW","返回工作區")
+  assert(await view(()=>document.querySelector("main>footer button")?.textContent==="停止產生"&&
+    document.querySelector("nav [aria-current=true] small")?.textContent==="產生中 · "+new Date(2000).toLocaleDateString("zh-TW")))
+  await app.evaluate(({app})=>app.fixture.finish())
   await until(()=>view(()=>document.body.innerText.includes("待验的合成回答")),"first pending history entry")
+  assert(await view(()=>document.querySelector("main>footer .primary")?.textContent==="採用回覆"))
+  await view(()=>document.querySelector("nav section button").click())
+  await until(()=>view(()=>document.body.innerText.includes("連線已結束，但未收到完成事件。")),"localized stream error")
+  await language("en","Back to workspace")
+  assert(await view(()=>document.body.innerText.includes("The connection closed without a completion event.")&&
+    document.body.innerText.includes("ERR_STREAM_EOF")&&document.querySelector(".question")?.textContent==="最新失败任务"))
+  await language("zh-CN","返回工作台")
   assert(!await view(()=>document.querySelector('[aria-label="本机验收结果"]')))
   await app.evaluate(({app})=>app.fixture.host.close())
   await closed(2,history)
@@ -297,6 +330,12 @@ try{
   assert(!/local-only-draft|本机专用标记|离线摘要/.test(planned))
   await view(()=>document.querySelector(".compose .plan-raw summary").click())
   assert.equal(await view(()=>document.querySelector(".compose .plan-raw pre").textContent),planned)
+  await language("en","Back to workspace")
+  assert(await view(raw=>document.querySelector(".compose .plan-raw[open] summary")?.textContent==="Review planning instructions and goal"&&
+    document.querySelector(".compose .plan-raw pre").textContent===raw&&
+    document.querySelector(".criteria[open] summary")?.textContent==="Local checks"&&
+    document.querySelector(".criteria[open] input")?.value==="本机专用标记",planned))
+  await language("zh-CN","返回工作台")
   const cancel=await preview(planned)
   await cancel.getByRole("button",{name:"取消",exact:true}).click()
   await until(()=>view(()=>document.body.innerText.includes("已取消，未发送")),"cancelled plan")
@@ -363,6 +402,12 @@ try{
     assert.equal(denied.error,"ERR_INVALID_REQUEST")
   }
   await fill("本次输入","核对接口兼容")
+  await language("zh-TW","返回工作區")
+  assert(await view(()=>document.querySelector('select[aria-label="協作最多修改次數"]')?.value==="0"&&
+    document.querySelector(".team-limit small").textContent.includes("最多 3 次方案要求")&&
+    document.querySelector(".criteria summary").textContent.includes("TypeScript 測試案例")&&
+    document.querySelector(".box textarea").value==="核对接口兼容"))
+  await language("zh-CN","返回工作台")
   await click("核对并开始")
   for(const step of [2,3]){
     await until(()=>view(n=>document.body.innerText.includes("等待确认第 "+n+" 次请求"),step),"team prompt "+step)
@@ -375,6 +420,33 @@ try{
   assert(await view(()=>document.body.innerText.includes("协作记录 · 3 / 3 次")&&document.body.innerText.includes("独立复核")))
   await click("返回工作台")
   await closed(5,collab)
+  const reflection=await open("reflect")
+  const example="請核對原始用語 · sample 🌱"
+  await fill("本次输入",example)
+  await until(()=>view(text=>document.querySelector(".plan-raw pre").textContent.endsWith(text),example),"reflection draft")
+  const original=await view(()=>document.querySelector(".plan-raw pre").textContent)
+  await language("en","Back to workspace")
+  assert(await view((draft,request)=>document.querySelector('textarea[aria-label="Your input"]')?.value===draft&&
+    document.querySelector(".plan-raw pre").textContent===request&&
+    document.querySelector(".box footer small").textContent===new TextEncoder().encode(request).length.toLocaleString("en")+" / 16,384 bytes",example,original))
+  await language("zh-TW","返回工作區")
+  assert(await view((draft,request)=>document.querySelector('textarea[aria-label="本次輸入"]')?.value===draft&&
+    document.querySelector(".plan-raw pre").textContent===request&&document.querySelector(".box footer small").textContent.endsWith("位元組"),example,original))
+  await language("zh-CN","返回工作台")
+  await click("返回工作台")
+  await closed(6,reflection)
+  const project=await open("project")
+  await language("en","Back to workspace")
+  await click("Check code")
+  const literal="检查我选的源码，找出未解决的 TODO 和合并冲突。"
+  await until(()=>view(text=>document.querySelector(".box textarea").value===text,literal),"literal project example")
+  const request=await view(()=>document.querySelector(".plan-raw pre").textContent)
+  await language("zh-TW","返回工作區")
+  assert(await view((draft,raw)=>document.querySelector('.project-examples[aria-label="試用範例"]')?.textContent.includes("檢查原始碼")&&
+    document.querySelector(".box textarea").value===draft&&document.querySelector(".plan-raw pre").textContent===raw,literal,request))
+  await language("zh-CN","返回工作台")
+  await click("返回工作台")
+  await closed(7,project)
   const final=await trace()
   assert.deepEqual(final.team[0],{text:"核对接口兼容",required:"",source:"",cases:[],max_repairs:0})
   assert.equal(final.team.length,3)

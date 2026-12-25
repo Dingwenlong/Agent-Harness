@@ -218,7 +218,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send("project-console-update",snapshot,reset)
   }
   const gates=dispatchController(send,()=>canDispatch&&!disconnected,
-    (title,message,body,action)=>confirm(epoch,title,message,body,action),()=>journal)
+    (title,message,body,action,cancel)=>confirm(epoch,title,message,body,action,cancel),()=>journal)
   const observer=consoleReader(send,detail,()=>canWatch&&!disconnected,notify,gates.issue)
   // Inline runs and the console share the native reader. A session event only
   // invalidates its own projection. Re-read the exact message and task binding.
@@ -330,11 +330,11 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       }finally{if(exclusive)busy=false;if(controlKey)controlling.delete(controlKey)}
     })
   }
-  async function confirm(version:number,title:string,message:string,detail:string,action:string){
+  async function confirm(version:number,title:string,message:string,detail:string,action:string,cancel="取消"){
     const until=performance.now()+120000
     requireValid(live(version),"ERR_APPROVAL_STALE")
     const answer=await dialog.showMessageBox(win,{title,message,detail,type:"question",
-      buttons:["取消",action],defaultId:0,cancelId:0,noLink:true})
+      buttons:[cancel,action],defaultId:0,cancelId:0,noLink:true})
     requireValid(live(version)&&performance.now()<until,"ERR_APPROVAL_STALE")
     return answer.response===1
   }

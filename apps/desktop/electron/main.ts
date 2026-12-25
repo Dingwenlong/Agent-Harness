@@ -1,5 +1,6 @@
 import {applicationLocale} from "./runtime/applicationLocale"
-import {languages,listenLocale,text} from "../shared/uiLocale"
+import {languages,text} from "../shared/uiLocale"
+import {exitQuestion,localizeTray} from "./window/backgroundUi"
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, powerMonitor, safeStorage, session, Tray } from "electron"
 import { release } from "node:os"
 import { basename, extname, join } from "node:path"
@@ -211,11 +212,7 @@ async function open() {
     // ordinary document lease is revoked on both exits, including background.
     const beforeClose=projectExitGuard(projects,{
       closed:()=>win.isDestroyed(),
-      choose:async()=>(await dialog.showMessageBox(win,{
-        title:text("exit.title"),message:text("exit.question"),
-        detail:text("exit.detail"),
-        type:"question",buttons:[text("common.cancel"),text("exit.continue"),text("exit.stop")],defaultId:0,cancelId:0,noLink:true,
-      })).response,
+      choose:async()=>(await dialog.showMessageBox(win,exitQuestion())).response,
       quit:()=>app.quit(),
       pending:()=>dialog.showErrorBox("Centaurus",text("exit.pending")),
     })
@@ -228,22 +225,20 @@ async function open() {
     let quitting=false,tray:Tray|undefined
     app.once("before-quit",()=>{quitting=true})
     const restore=()=>{if(!win.isDestroyed()){win.show();win.focus()}}
-    const syncTray=()=>{
-      tray?.setToolTip(text("tray.title"))
-      tray?.setContextMenu(Menu.buildFromTemplate([
-        {label:text("tray.show"),click:restore},
-        {label:text("tray.quit"),click:()=>app.quit()},
-      ]))
+    let stopTrayLocale:(()=>void)|undefined
+    const clearTray=()=>{
+      stopTrayLocale?.()
+      stopTrayLocale=undefined
+      tray?.destroy()
+      tray=undefined
     }
-    win.once("closed",listenLocale(syncTray))
-    const clearTray=()=>{tray?.destroy();tray=undefined}
     win.on("close",event=>{
       if(quitting||!projects.background())return
       event.preventDefault()
       if(!tray){
         try{
           tray=new Tray(join(__dirname,"centaurus.ico"))
-          syncTray()
+          stopTrayLocale=localizeTray(tray,restore,()=>app.quit())
           tray.on("click",restore)
         }catch{
           clearTray()

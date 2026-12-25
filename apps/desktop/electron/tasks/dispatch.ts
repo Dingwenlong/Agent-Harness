@@ -1,6 +1,7 @@
 import type {PendingJournal,PendingOperation} from "../security/pendingOperation"
 import {createHash,randomBytes} from "node:crypto"
 import {stages,type DispatchAction} from "../../shared/agentConsole"
+import {text,uiLocale,uiStatus} from "../../shared/uiLocale"
 import type {Send} from "./consoleWatch"
 
 export type NativeGate={
@@ -43,7 +44,7 @@ export class DispatchNotSent extends Error{
 // Only this window can resolve an issued action. No native identities, run
 // keys, revisions, permission epochs or operation keys come from the renderer.
 export function dispatchController(send:Send,enabled:()=>boolean,
-  confirm:(title:string,message:string,detail:string,action:string)=>Promise<boolean>,journal:()=>PendingJournal|undefined){
+  confirm:(title:string,message:string,detail:string,action:string,cancel?:string)=>Promise<boolean>,journal:()=>PendingJournal|undefined){
   const pending=new Map<string,Intent>()
   // Avoid decrypting the journal on every progress event. This map is a UI
   // hint only. Every user action still checks the actual protected record.
@@ -128,11 +129,12 @@ export function dispatchController(send:Send,enabled:()=>boolean,
     try{
       if(await lookup(store,record))return false
       const before=await inspect()
-      const label=record.action==="hold"?"暂停执行":"继续执行"
-      const details=[new Date(record.created_at).toLocaleString("zh-CN")+" · "+label,
-        "当前状态："+stages[before.stage]+" · 任务修订 "+gate.expected_revision+" · 派发修订 "+gate.expected_gate_revision,
-        "未查到上次操作的回执，结果仍不确定。请先核对任务。仅移除此条本机待核对记录，不会撤销或重发操作。"].join("\n\n")
-      if(!await confirm("核对上次操作",before.title,details,"仅解除待核对"))return false
+      // This local reminder is separate from the signed C2 v1 disclosure.
+      const label=text(record.action==="hold"?"console.pause":"chat.resume")
+      const details=[new Date(record.created_at).toLocaleString(uiLocale())+" · "+label,
+        text("dispatch.revisions",{status:uiStatus(stages[before.stage]),task:String(gate.expected_revision),
+          gate:String(gate.expected_gate_revision)}),text("dispatch.unknown")].join("\n\n")
+      if(!await confirm(text("dispatch.review"),before.title,details,text("dispatch.dismiss"),text("common.cancel")))return false
       if(!live())throw stale()
       if(await lookup(store,record))return false
       const after=await inspect()

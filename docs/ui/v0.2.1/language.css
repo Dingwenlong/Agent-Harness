@@ -21,7 +21,7 @@
 .preference label,.preference>b{color:var(--ink);font-size:15px;font-weight:600}
 .preference small{display:block;margin-top:5px;max-width:31em}
 #language{width:218px;padding:9px 12px;font-size:15px}
-#feedback{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);width:max-content;max-width:94vw;
+#feedback{grid-column:1/-1;justify-self:center;margin:6px 0 10px;width:max-content;max-width:94vw;
   border:1px solid var(--edge);border-radius:10px;background:var(--paper);color:var(--positive);padding:9px 15px;box-shadow:var(--shadow);z-index:3}
 #feedback.error{color:var(--amber);font-size:13px}
 #feedback.error button{font-size:inherit}

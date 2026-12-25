@@ -1,5 +1,7 @@
 import {historyLocale} from "./historyLocale"
 import {desktopCopy} from "./desktopCopy"
+import {workspaceLocale} from "./workspaceLocale"
+import {textSurfaceLocale} from "./textSurfaceLocale"
 
 export const languages={"zh-CN":"简体中文",en:"English","zh-TW":"繁體中文（台灣）"} as const
 export type Locale=keyof typeof languages
@@ -20,10 +22,11 @@ export function applyLocale(locale:Locale){
 }
 export function uiNumber(value:number){return value.toLocaleString(current)}
 export type Copy=Readonly<Record<string,readonly [string,string,string]>>
-const source:Copy={...desktopCopy,...historyLocale}
+const source:Copy={...desktopCopy,...historyLocale,...workspaceLocale,...textSurfaceLocale}
 const baseline=new Map(Object.entries(source).map(([key,line])=>[key,line[0]]))
 export const catalogVersion=1
-const params=(value:string)=>value.match(/\{[A-Za-z][A-Za-z0-9]*\}/g)?.sort().join(",")??""
+const token=/\{[A-Za-z][A-Za-z0-9]*\}/g
+const params=(value:string)=>value.match(token)?.sort().join(",")??""
 // This resolver is for ordinary UI only. Consent windows require a complete
 // matching group and never substitute these fallback strings for risk fields.
 export function loadCopy(version:number,lines:Copy){
@@ -32,7 +35,8 @@ export function loadCopy(version:number,lines:Copy){
   if(version===catalogVersion)for(const [key,entry] of Object.entries(lines)){
     const original=baseline.get(key)
     if(!original||!Array.isArray(entry)||entry.length!==3)continue
-    map.set(key,entry.map(value=>typeof value==="string"&&value.trim()&&params(value)===params(original)?value:""))
+    map.set(key,entry.map(value=>typeof value==="string"&&value.trim()&&
+      !/[{}\0]/.test(value.replace(token,""))&&params(value)===params(original)?value:""))
   }
   return (key:string,args:Record<string,string|number>={},locale:Locale=current)=>{
     const line=map.get(key)
@@ -47,7 +51,7 @@ export function loadCopy(version:number,lines:Copy){
 }
 export const text=loadCopy(catalogVersion,source)
 
-const statusKeys=new Map(Object.entries(desktopCopy)
+const statusKeys=new Map(Object.entries(source)
   .filter(([key])=>key.startsWith("task.")||key==="common.all")
   .map(([key,line])=>[String(line[0]),key]))
 // Legacy task filters store these original status labels. Translate at the

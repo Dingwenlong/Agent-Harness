@@ -21,8 +21,9 @@ function complete(pack:LocalePack){
   let missing=false
   for(const id of Object.keys(reviewCopy) as Id[]){
     const line=pack.strings[id]
-    if(line===undefined||line===""){missing=true;continue}
-    if(typeof line!=="string"||!line.trim()||slots(line)!==slots(reviewCopy[id][0]))bad()
+    if(line===undefined||typeof line==="string"&&!line.trim()){missing=true;continue}
+    if(typeof line!=="string"||/[{}\0]/.test(line.replace(/\{[a-z]+\}/g,""))||
+      slots(line)!==slots(reviewCopy[id][0]))bad()
   }
   return !missing
 }

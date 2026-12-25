@@ -13,7 +13,9 @@ const scratch=await mkdtemp(join(tmpdir(),"centaurus-review-window-"))
 const userData=join(scratch,"profile")
 const script=join(scratch,"main.cjs")
 const source=[
-  'import {app,BrowserWindow} from "electron"',
+  'import {app,BrowserWindow,Tray} from "electron"',
+  'import {join} from "node:path"',
+  'import {localizeTray,exitQuestion} from "./electron/window/backgroundUi"',
   'import {applyLocale} from "./shared/uiLocale"',
   'import {confirmText} from "./electron/window/textHost"',
   'app.whenReady().then(async()=>{',
@@ -23,7 +25,14 @@ const source=[
   '    owner.focus()',
   '    void confirmText(owner,details,()=>true).then(value=>decisions.push(value))',
   '  }',
-  '  app.reviewFixture={owner,begin,applyLocale,decisions}',
+  '  const tray=new Tray(join(__dirname,"centaurus.ico"))',
+  '  const state={}',
+  '  const stop=localizeTray({',
+  '    setToolTip(value){state.tip=value;tray.setToolTip(value)},',
+  '    setContextMenu(menu){state.labels=menu.items.map(item=>item.label);tray.setContextMenu(menu)}',
+  '  },()=>owner.show(),()=>app.quit())',
+  '  app.once("before-quit",()=>{stop();tray.destroy()})',
+  '  app.reviewFixture={owner,begin,applyLocale,decisions,state,exitQuestion}',
   '  await owner.loadURL("data:text/html,<title>Local review test</title>")',
   '})'
 ].join("\n")
@@ -37,7 +46,7 @@ const details={text,model:"test-model",account:"synthetic account",instructions:
 let desktop
 try{
   await mkdir(userData)
-  for(const file of ["review.css","review.html","reviewPreload.cjs"])await copyFile(join("dist",file),join(scratch,file))
+  for(const file of ["centaurus.ico","review.css","review.html","reviewPreload.cjs"])await copyFile(join("dist",file),join(scratch,file))
   await build({stdin:{contents:source,resolveDir:process.cwd(),loader:"js"},outfile:script,format:"cjs",platform:"node",bundle:true,external:["electron"]})
   desktop=await _electron.launch({executablePath:createRequire(import.meta.url)("electron"),
     args:[script,"--user-data-dir="+userData,"--disable-gpu"],timeout:30000})
@@ -76,6 +85,17 @@ try{
   }
   await choose("zh-CN")
   for(const [locale,next] of [["zh-CN","en"],["en","zh-TW"],["zh-TW","zh-CN"]]){
+    const [tip,show,quit,stop]={
+      "zh-CN":["打开查看任务","打开 Centaurus","退出并中断后台任务","停止任务并退出"],
+      en:["View tasks","Open Centaurus","Quit and interrupt background tasks","Stop task and quit"],
+      "zh-TW":["開啟以檢視任務","開啟 Centaurus","結束並中斷背景任務","停止任務並結束"]
+    }[locale]
+    const {state,question}=await desktop.evaluate(({app})=>({
+      state:app.reviewFixture.state,question:app.reviewFixture.exitQuestion()
+    }))
+    assert.deepEqual(state,{tip:"Centaurus · "+tip,labels:[show,quit]})
+    assert.equal(question.buttons[question.defaultId],labels[locale][1])
+    assert.equal(question.buttons[2],stop)
     const modal=await open(details)
     await modal.waitForFunction(()=>document.getElementById("text")?.textContent)
     const controls=()=>modal.evaluate(()=>["yes","no","billing"].map(id=>document.getElementById(id).textContent))
@@ -92,6 +112,13 @@ try{
     assert.deepEqual(await controls(),labels[locale])
     assert.equal(await panel.evaluate(el=>el.scrollTop),position)
     await bottom(modal)
+    await desktop.evaluate(({app})=>app.reviewFixture.owner.getChildWindows()[0].setSize(520,540))
+    await modal.waitForFunction(()=>innerWidth<=520&&innerHeight<=540)
+    await bottom(modal)
+    assert(await modal.evaluate(()=>["yes","no","meter","retention","badge"].every(id=>{
+      const rect=document.getElementById(id).getBoundingClientRect()
+      return rect.height>0&&rect.top>=0&&rect.bottom<=innerHeight&&rect.left>=0&&rect.right<=innerWidth
+    })),"required fields clipped in the minimum-size approval window")
     await modal.locator("#yes").evaluate(el=>el.click())
     assert(!modal.isClosed())
     await finish(modal,()=>modal.locator("#yes").click(),1)
@@ -107,7 +134,7 @@ try{
   await bottom(locked)
   // Deliver the application event only. Never change the actual Windows session.
   await finish(locked,()=>desktop.evaluate(({powerMonitor})=>{powerMonitor.emit("lock-screen")}),0)
-  console.log("Desktop review window: zh-CN/en/zh-TW, frozen originals, scroll, trusted input, cancel, unsupported risk and simulated lock invalidation passed")
+  console.log("Desktop review window: native tray labels, exit options, zh-CN/en/zh-TW, frozen originals, minimum size, scroll, trusted input, cancel, unsupported risk and simulated lock invalidation passed")
 }finally{
   if(desktop)await desktop.close()
   assert.equal(dirname(resolve(scratch)),resolve(tmpdir()))

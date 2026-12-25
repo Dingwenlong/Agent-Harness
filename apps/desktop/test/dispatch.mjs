@@ -15,10 +15,11 @@ import {_electron} from "playwright-core"
 import {build} from "esbuild"
 
 async function load(entry){
-  const result=await build({entryPoints:["electron/"+entry+".ts"],bundle:true,write:false,format:"esm",platform:"node"})
+  const result=await build({stdin:{contents:'export * from "./electron/'+entry+'"; export {applyLocale} from "./shared/uiLocale"',
+    resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"esm",platform:"node"})
   return import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].contents).toString("base64"))
 }
-const {dispatchController,DispatchNotSent}=await load("tasks/dispatch")
+const {dispatchController,DispatchNotSent,applyLocale}=await load("tasks/dispatch")
 const gate={action:"hold",run_id:"1".repeat(64),expected_revision:1,expected_gate_revision:1,guard:"2".repeat(64)}
 const store={client_id:"1".repeat(64),registration_ref:"2".repeat(64),data:[],
   record(p){this.data.push(p);return true},
@@ -123,8 +124,19 @@ async function reconciliation(action){
     return {status:"rejected",challenge_id:cmd.challenge_id,
       request_digest:mode==="wrong"?"0".repeat(64):cmd.request_digest}
   }
-  const open=()=>dispatchController(send,()=>true,async(title,message,detail,button)=>{
+  const open=()=>dispatchController(send,()=>true,async(title,message,detail,button,cancel)=>{
     dialogs.push(button)
+    if(button==="Clear reminder only"||button==="僅解除待核對"){
+      const en=button==="Clear reminder only"
+      applyLocale("zh-CN")
+      assert.equal(message,"核对清单")
+      assert.equal(title,en?"Review previous action":"核對上次操作")
+      assert.equal(cancel,en?"Cancel":"取消")
+      assert(detail.startsWith(new Date(original.created_at).toLocaleString(en?"en":"zh-TW")+" · "))
+      assert(detail.includes(action==="hold"?(en?"Queued":"排隊中"):(en?"Paused":"已暫停")))
+      assert.match(detail,en?/neither undo nor resend/:/不會復原或重新傳送/)
+      return false
+    }
     if(button!=="仅解除待核对")return mode!=="cancel"
     assert.equal(message,"核对清单")
     assert.match(detail,/任务修订 1 · 派发修订 1/)
@@ -159,6 +171,11 @@ async function reconciliation(action){
   receipt=null
   assert.equal(await act(),false) // user cancels reconciliation
   assert.deepEqual(dialogs,["仅解除待核对"])
+  for(const lang of ["en","zh-TW"]){
+    applyLocale(lang)
+    assert.equal(await act(),false)
+  }
+  assert.deepEqual(dialogs,["仅解除待核对","Clear reminder only","僅解除待核對"])
   assert.deepEqual(store.list(),[original])
   approve=()=>{inspect={...current,expected_gate_revision:2};return true}
   await assert.rejects(act(),/ERR_APPROVAL_STALE/)

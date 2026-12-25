@@ -43,6 +43,7 @@ export async function launchMain(scratch,backend,data={},probe=false){
             export {confirmText}
             import {app} from "electron"
             import {planningInput} from "../shared/workPlan"
+            import {applyLocale} from "../shared/uiLocale"
             export function textHost(){
               if(app.isPackaged!==${!!pair}||!app.commandLine.hasSwitch("user-data-dir")||
                 app.getPath("userData")!==${JSON.stringify(profile)})throw Error("isolated profile required")
@@ -52,7 +53,7 @@ export async function launchMain(scratch,backend,data={},probe=false){
                 if(receive)throw Error("duplicate backend")
                 const attach=handler=>{receive=handler;return host}
                 const configure=${backend.toString()}
-                configure(app,parent,attach,confirmText,planningInput,data)
+                configure(app,parent,attach,confirmText,planningInput,data,applyLocale)
                 if(app.fixture.host!==host||app.fixture.parent!==parent)throw Error("fixture must use the main window")
               }
               return host

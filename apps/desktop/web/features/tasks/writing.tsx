@@ -1,4 +1,5 @@
 import { budgetFor, feedbackSeparator, roundTitle } from "../../../shared/rounds"
+import { text as tr, uiStatus } from "../../../shared/uiLocale"
 import React, { useState } from "react"
 import {
   ArrowUpRight,
@@ -314,7 +315,7 @@ export function RunDetails({ run: r, files = [] }: { run: ChiefRun; files?: Asse
   return (
     <div className="ai-details">
       <div className="ai-line">
-        <span>{stage(r)}</span>第 {p.round || 1} 轮 · 已调用 {p.calls || 0} 次
+        <span>{uiStatus(stage(r))}</span>{tr("workspace.run",{round:p.round||1,calls:p.calls||0})}
         {r.state === "running" && <span>{high ? p.high : p.low}</span>}
       </div>
       {r.state === "running" && (
@@ -330,7 +331,7 @@ export function RunDetails({ run: r, files = [] }: { run: ChiefRun; files?: Asse
                   : ""
               }
             >
-              {phases[k as keyof typeof phases]}
+              {uiStatus(phases[k as keyof typeof phases])}
             </div>
           ))}
         </div>

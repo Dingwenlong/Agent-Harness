@@ -90,12 +90,20 @@ impl Database {
         self.conn.execute_batch(sql).unwrap()
     }
     pub(super) fn open(scope: Arc<Scope>, epoch: &str) -> Result<Self> {
+        // p21 has no certified application-level language preference.
+        Self::open_with_legacy(scope, epoch, || Ok(None))
+    }
+    pub(super) fn open_with_legacy<'a>(
+        scope: Arc<Scope>,
+        epoch: &str,
+        read_legacy: impl FnOnce() -> Result<Option<&'a str>>,
+    ) -> Result<Self> {
         let base = &scope.config.path;
         let path = base.join(DB);
         let marker = base.join("preferences.bound");
         let first = !root::exists(&marker)?;
         let initial = if first {
-            Some(initial(Ok(None))?)
+            Some(initial(read_legacy())?)
         } else {
             None
         };

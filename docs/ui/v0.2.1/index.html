@@ -105,14 +105,14 @@
         <section id="sample-review" hidden aria-labelledby="sample-title">
           <h3 id="sample-title"></h3>
           <small id="sample-warning"></small>
-          <div id="sample-copy" tabindex="0" role="region" aria-labelledby="sample-title">
+          <div id="sample-copy" tabindex="0" role="region" aria-labelledby="sample-title" aria-describedby="sample-warning">
             <p id="sample-scope"></p>
             <p id="sample-fee"></p>
             <p id="sample-effect"></p>
             <blockquote lang="zh-CN">整理一份社区图书交换会清单，包含场地、图书登记和分类摆放。</blockquote>
           </div>
           <div class="sample-controls">
-            <button id="sample-cancel"></button>
+            <button id="sample-cancel" aria-describedby="sample-warning"></button>
             <button id="sample-confirm" class="primary" disabled></button>
           </div>
         </section>

@@ -97,8 +97,8 @@ function historyPreview(t) {
         if (scene==="thread") chosen.push(rows[3],rows[4])
         else if (!included.size) status.textContent = t("noPrevious")
       } else if (project && /旧版/.test(input)) suggestions.push(rows[5])
-      else if (project && /顶栏/.test(input)) chosen.push(rows[0],rows[1])
-      else if (project && /侧栏/.test(input)) chosen.push(rows[2])
+      else if (project && !included.size && /顶栏/.test(input)) chosen.push(rows[0],rows[1])
+      else if (project && !included.size && /侧栏/.test(input)) chosen.push(rows[2])
       else if (project && /方案/.test(input) && !included.size) {
         status.textContent = t("historyPick")
         suggestions.push(rows[1],rows[2])

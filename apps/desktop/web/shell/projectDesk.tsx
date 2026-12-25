@@ -94,17 +94,17 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
   return <section className="ct-thread project-detail">
     <article>
       <div className="row spread detail-navigation">
-        <button className="ct-minor" onClick={back}><ArrowLeft size={16}/>返回任务记录</button>
-        <button type="button" className="ct-minor" aria-expanded={proofOpen} onClick={()=>setProofOpen(v=>!v)}><PanelRight size={15}/>{proofOpen?"收起核对依据":"核对依据"}</button>
+        <button className="ct-minor" onClick={back}><ArrowLeft size={16}/>{tr("workspace.back")}</button>
+        <button type="button" className="ct-minor" aria-expanded={proofOpen} onClick={()=>setProofOpen(v=>!v)}><PanelRight size={15}/>{tr(proofOpen?"workspace.hideProof":"workspace.proof")}</button>
       </div>
       <TaskGoal heading key={task.id} task={task} fallback={revise} changed={changed}
         disabled={!!task.parent||!!task.planTask&&task.state!=="completed"||dispatchPaused(task,stage)}/>
       <div className="row project-detail-meta">
         <span className="ct-cut" title={project}><Folder size={14}/>{project}</span>
-        <span>{localLabels[task.action]}{task.related?" · 关联任务":""}</span>
-        <span>{task.mode==="coding"?"代码检查":"文档与整理"}</span>
-        {!!task.sources.length&&<span>{task.sources.length} 份参考文件</span>}
-        {!!task.routing?.knowledge?.length&&<span>{task.routing.knowledge.length} 条知识</span>}
+        <span>{tr("workspace.action."+task.action)}{task.related?" · "+tr("workspace.related"):""}</span>
+        <span>{tr(task.mode==="coding"?"task.coding":"task.work")}</span>
+        {!!task.sources.length&&<span>{tr("workspace.sources",{count:task.sources.length})}</span>}
+        {!!task.routing?.knowledge?.length&&<span>{tr("workspace.knowledge",{count:task.routing.knowledge.length})}</span>}
         <time>{time(task.created)}</time>
       </div>
       <div className="project-state">
@@ -130,7 +130,7 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
           task.withdrawn&&<p className="ct-ref-warning">本次验收已撤回，全部交付项停止复用。</p>}
         {task.state==="completed"&&<div className="ct-decisions row">
           <strong className={"project-outcome "+(task.invalidated?"invalidated":task.outcome)}>
-            {task.outcome==="pending"&&!task.invalidated&&<Clock3 size={15}/>}{taskStatus(task)}
+            {task.outcome==="pending"&&!task.invalidated&&<Clock3 size={15}/>}{uiStatus(taskStatus(task))}
           </strong>
           {task.outcome==="pending"&&(task.artifacts?.length??0)>1&&<small>{task.artifacts!.length} 项成果将一并确认</small>}
           <span className="grow"/>
@@ -980,7 +980,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     }
   }
   const linked=(t:TaskRow)=>(t.boards??[]).flatMap(id=>boards.filter(b=>b.id===id).map(b=>b.name))
-  const locationOf=(t:TaskRow)=>[projectName(t.space),...linked(t),...(t.detached?["原画布不可用"]:[])].join(" · ")
+  const locationOf=(t:TaskRow)=>[projectName(t.space),...linked(t),...(t.detached?[tr("workspace.detached")]:[])].join(" · ")
   // Only the visible history page needs JSX and localized timestamps.
   // Constructing every task row here also stalls unrelated console updates.
   const items=[
@@ -992,7 +992,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
     ...saved.map(p=>({boards:[] as number[],detached:false,scope:"p/"+p.space,status:p.background?"后台任务":"待执行",mode:p.action==="patch"||p.action==="review"?"coding":"work",created:Infinity,element:()=>
       <button key={"plan/"+p.id} className="ct-line project-row project-plan-row" onClick={()=>run(()=>resume(p.id))}>
         <span className="ct-glyph"><Sparkles/></span><span className="ct-cut">{p.title}</span>
-        <small>{projectName(p.space)} · {localLabels[p.action]}</small><span className="grow"/>{p.background?tr("task.background"):tr("task.ready")}<ChevronRight size={15}/></button>})),
+        <small>{projectName(p.space)} · {tr("workspace.action."+p.action)}</small><span className="grow"/>{p.background?tr("task.background"):tr("task.ready")}<ChevronRight size={15}/></button>})),
     ...rows.map(r=>({boards:[r.board],detached:false,scope:"p/"+data?.home,status:r.status,mode:r.mode,created:r.created,element:()=><Line key={"b/"+r.key} row={r} boards={boards} open={openRow}/>}))
   ]
   const statusChoices=[...new Set(["全部","待确认","已完成",...items.map(i=>i.status)])]
@@ -1105,7 +1105,7 @@ export function ProjectDesk({studio,runtimeReview}:Props){
               </div>
             </section>:<section className="turn-page" data-session={thread.id}>
               <header className="turn-header">
-                <span className="turn-header-project" title={"归属项目 · "+project.name}><Folder size={13}/><span className="ct-cut">{project.name}</span></span>
+                <span className="turn-header-project" title={tr("workspace.belongs",{name:project.name})}><Folder size={13}/><span className="ct-cut">{project.name}</span></span>
                 <span className="turn-header-title ct-cut">{(thread.turns[0]?.goal??draft.sent??pendingChat?.body??"").replace(/\s+/g," ")}</span>
                 <span className="grow"/>
                 {thread.turns.length>1&&<span className="turn-header-count">{tr("chat.turns",{count:thread.turns.length})}</span>}
@@ -1182,21 +1182,21 @@ export function ProjectDesk({studio,runtimeReview}:Props){
             {page==="tasks"&&<section className="ct-start"><div className="project-tasks unified-center">
               <div className="filters">
                 <div className="filter-pills" role="group" aria-label={tr("task.filters")}>
-                  {statusChoices.map(f=><button className={filter===f?"active":""} key={f} onClick={()=>filterBy(f)}>{uiStatus(f)}</button>)}
+                  {statusChoices.map(f=><button className={filter===f?"active":""} aria-pressed={filter===f} key={f} onClick={()=>filterBy(f)}>{uiStatus(f)}</button>)}
                 </div>
                 <span className="grow"/>
                 <button type="button" className={"ct-minor"+(scope!=="all"||modeFilter!=="all"?" active-filter":"")}
                   aria-expanded={moreFilters||scope!=="all"||modeFilter!=="all"}
                   onClick={()=>setMoreFilters(v=>!v)}>
-                  {tr("task.more")}{(scope!=="all"||modeFilter!=="all")?" · 已选":""}<ChevronDown size={13}/>
+                  {tr("task.more")}{(scope!=="all"||modeFilter!=="all")?" · "+tr("workspace.selected"):""}<ChevronDown size={13}/>
                 </button>
               </div>
               {(moreFilters||scope!=="all"||modeFilter!=="all")&&<div className="filters secondary-filters">
                 <select aria-label={tr("task.scope")} value={scope} onChange={e=>byScope(e.target.value)}>
                   <option value="all">{tr("task.sources")}</option><option value="projects">{tr("task.chats")}</option>
                   {(items.some(t=>t.detached)||scope==="detached")&&<option value="detached">{tr("task.removed")}</option>}
-                  {data?.spaces.map(s=><option key={s.id} value={"p/"+s.id}>项目 · {s.name}</option>)}
-                  {boards.map(b=><option key={b.id} value={"b/"+b.id}>画布 · {b.name}</option>)}
+                  {data?.spaces.map(s=><option key={s.id} value={"p/"+s.id}>{tr("workspace.project")} · {s.name}</option>)}
+                  {boards.map(b=><option key={b.id} value={"b/"+b.id}>{tr("workspace.board")} · {b.name}</option>)}
                 </select>
                 <select aria-label={tr("task.mode")} value={modeFilter} onChange={e=>filterMode(e.target.value as "all"|"work"|"coding")}>
                   <option value="all">{tr("task.types")}</option><option value="work">{tr("task.work")}</option><option value="coding">{tr("task.coding")}</option>

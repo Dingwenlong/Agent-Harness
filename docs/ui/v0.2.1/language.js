@@ -31,12 +31,14 @@ document.addEventListener("DOMContentLoaded", () => {
   const cancelSample = find("#sample-cancel")
   const openSample = find("#sample-open")
   const valid = value => typeof value === "string" && value.trim() ? value : undefined
-  const translate = id => {
+  const localized = id => {
     const simulated = checks.open && id === "chat" ? fault.value : "none"
     const row = simulated === "missing" ? undefined : messages[id]
     const text = simulated === "partial" ? undefined : row?.[chooser.selectedIndex]
-    return valid(text) ?? valid(row?.[0]) ?? valid(baseText[id]) ?? "文字暂不可用"
+    return {text:valid(text) ?? valid(row?.[0]) ?? valid(baseText[id]) ?? "文字暂不可用",
+      lang:valid(text) ? chooser.value : "zh-CN"}
   }
+  const translate = id => localized(id).text
   const tasks = [
     ["audit", "检查发布分支的接口变更", "zh-CN", "attention", "2026-12-22T09:45:00+08:00"],
     ["brief", "社区图书交换会清单", "zh-CN", "review", "2026-12-21T15:49:00+08:00"],
@@ -67,7 +69,12 @@ document.addEventListener("DOMContentLoaded", () => {
     root.lang = chooser.value
     document.title = translate(page())+" · Centaurus"
     quick.value = chooser.value
-    for (const el of all("[data-text]")) el.textContent = translate(el.dataset.text)
+    for (const el of all("[data-text]")) {
+      const {text,lang} = localized(el.dataset.text)
+      el.textContent = text
+      if (lang !== root.lang) el.lang = lang
+      else el.removeAttribute("lang")
+    }
     for (const el of all("[data-label]")) el.setAttribute("aria-label",translate(el.dataset.label))
     for (const el of all("[data-hint]")) {
       el.title = translate(el.dataset.hint)
@@ -114,6 +121,11 @@ document.addEventListener("DOMContentLoaded", () => {
       copy.scrollTop + copy.clientHeight < copy.scrollHeight - 1
   }
   copy.onscroll = updateGate
+  // A size change can reflow the text without scrolling or changing the
+  // height of its capped viewport.
+  const layout = new ResizeObserver(updateGate)
+  layout.observe(copy)
+  for (const paragraph of copy.children) layout.observe(paragraph)
   openSample.onclick = () => {
     const group = reviewGroup()
     // 内联预览固定整组文字和原文。后续切语只刷新外层页面。

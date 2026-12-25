@@ -9,6 +9,7 @@ thread_local! {
     static ACCEPT: Cell<bool> = const {Cell::new(false)};
     static PRIVATE: Cell<HDESK> = const {Cell::new(null_mut())};
     static EVENT: Cell<Option<(HWND,u32)>> = const {Cell::new(None)};
+    static SESSION_CHANGE: Cell<Option<u32>> = const {Cell::new(None)};
 }
 
 pub(super) struct Desktop {
@@ -129,9 +130,35 @@ pub(super) unsafe fn drive(parent: HWND, body: HWND, no: HWND, yes: HWND, state:
     assert!((*state).decision.is_none());
     local(yes, WM_LBUTTONDOWN, 1, point);
     assert!((*state).decision.is_none());
+    if let Some(reason) = SESSION_CHANGE.take() {
+        // Deliver only to this private window. Never change the OS session.
+        assert_eq!((*state).pressed, WM_LBUTTONDOWN);
+        local(parent, WM_WTSSESSION_CHANGE, reason as WPARAM, 0);
+        assert!((*state).cancelled);
+        local(yes, WM_LBUTTONUP, 0, point);
+        assert!((*state).decision.is_none());
+        return;
+    }
     local(yes, WM_LBUTTONUP, 0, point);
     assert!(matches!((*state).decision, Some(Input::Mouse)));
     assert_eq!(IsWindowEnabled(yes), 0);
+}
+
+#[test]
+fn session_change_invalidates_a_pending_native_click() {
+    let _desktop = Desktop::enter(true);
+    let question = || Question {
+        chrome: disclosure::chrome("zh-TW").unwrap(),
+        text: "本機授權範圍\r\n".repeat(80) + "末行",
+        until: Instant::now() + Duration::from_secs(15),
+        live: Arc::new(AtomicBool::new(true)),
+    };
+    for reason in [WTS_SESSION_LOCK, WTS_SESSION_UNLOCK, WTS_REMOTE_DISCONNECT] {
+        SESSION_CHANGE.set(Some(reason));
+        assert!(show(&question()).is_none());
+        assert!(SESSION_CHANGE.take().is_none());
+    }
+    assert!(show(&question()).is_some());
 }
 
 #[test]

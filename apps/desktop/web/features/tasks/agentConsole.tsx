@@ -185,10 +185,11 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
       }else inspect({row:page.rows[index],detail:result.ok})
     }catch{if(request===seq.current)clear("unavailable")}
   }
+  const locale=uiLocale()
   useBotActivity(React.useMemo(()=>({
-    space:project.id,scope:project.name+" · 控制台当前页",unavailable:!page||offline||!!error,
+    space:project.id,scope:project.name+" · "+tr("bot.page"),unavailable:!page||offline||!!error,
     rows:page?.rows.map((row,i)=>consoleWork(row,loading?undefined:()=>void read(i)))??[],
-  }),[project.id,project.name,page,offline,error,loading,position]))
+  }),[project.id,project.name,page,offline,error,loading,position,locale]))
   const received=React.useEffectEvent((snapshot:string,resetPage:boolean)=>{
     if(disconnected.current||page?.snapshot!==snapshot||pending==="switch")return
     if(resetPage){

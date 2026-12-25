@@ -79,6 +79,6 @@ Rust 定向执行 Runtime 70 项、存储 34 项，另跑 R2 专项 8 项（部�
 
 收口时复跑桌面 `harnessClient`、`runtimeLocale`、`runtimeConfirm` 和 `context`，四组通过。三语检查覆盖 420 个语义键，审批检查使用模拟环境。正式用户库默认仍为 CTSK 8，未执行真实 ChatGPT 套餐历史续用联网验收。
 
-**下一步**　按 [LANG-01–06](acceptance.md#离线原型走查) 走查原型，按 [LANG-07–12](acceptance.md#桌面版实施后复验) 分开核对桌面与 Lite。保留 [R1 的环境缺口](r1-implementation.md#r15-复核入口)，包括未安装 Node.js 和 Electron 的干净 Windows、真实锁屏及同用户跨登录桌面切换。原型与隔离结果不能代替这些实测。
+**三语专项**　[LANG-01–12 复验记录](lang-verification.md)按原型、桌面和 Lite 分列。保留 [R1 的环境缺口](r1-implementation.md#r15-复核入口)，包括未安装 Node.js 和 Electron 的干净 Windows、真实锁屏及同用户跨登录桌面切换。原型与隔离结果不能代替这些实测。
 
 **停用与回接**　先关观察连接并核对待结算项。只有仍在 8 的资料可直接回接原 R1 入口。已有 9 的新回执时保留原账并前向修复，禁止自动替换登记或重发操作。

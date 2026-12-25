@@ -1,7 +1,7 @@
 import {useEffect,useImperativeHandle,useRef,useState} from "react"
 import {createPortal} from "react-dom"
 import {MessagesSquare,Search} from "lucide-react"
-import {text as tr} from "../../../shared/uiLocale"
+import {text as tr,uiNumber} from "../../../shared/uiLocale"
 import {chatError,type ChatRequest,type HistoryRange,type HistorySource,type HistoryPreview} from "../../../shared/homeChat"
 import {Sheet} from "../../shell/centaurus"
 import type {useHomeChat} from "./homeChat"
@@ -184,7 +184,7 @@ function Picker({context,recovered,close}:{context:Context;recovered:()=>void;cl
       {!h?.pending&&<>
         <div className="row">
           <strong>{h&&!h.error?tr("ctx.count",{n:h.items.length}):tr("ctx.chosen",{n:manual.length})}</strong>
-          {h?.bytes!==undefined&&<small>{h.bytes.toLocaleString()} / 16 KiB</small>}
+          {h?.bytes!==undefined&&<small>{uiNumber(h.bytes)} / 16 KiB</small>}
           <span className="grow"/>
           {h?.read==="project"&&<button className="outline" disabled={busy} onClick={()=>{clear();choose({mode:"session"})}}>{tr("ctx.sessionOnly")}</button>}
           <button className="outline" disabled={busy} onClick={()=>{clear();choose({mode:"none"})}}>{tr("ctx.only")}</button>
