@@ -18,6 +18,13 @@ CREATE TRIGGER assignment_origin_fixed BEFORE UPDATE ON assignment_origin
 BEGIN SELECT RAISE(ABORT,'fixed root reservation'); END;
 CREATE TRIGGER assignment_origin_keep BEFORE DELETE ON assignment_origin
 BEGIN SELECT RAISE(ABORT,'keep root reservation'); END;
+-- B2 meters only the single root run. Match the original root even when
+-- a child is submitted from another project.
+CREATE TRIGGER assignment_no_child BEFORE INSERT ON tasks
+WHEN NEW.parent_task_id IS NOT NULL AND EXISTS(
+    SELECT 1 FROM assignment_origin WHERE owner_id=NEW.owner_id
+      AND space_id=NEW.root_space_id AND task_id=NEW.root_task_id)
+BEGIN SELECT RAISE(ABORT,'assignment cannot have children'); END;
 CREATE TRIGGER assignment_local_marker BEFORE INSERT ON task_operations
 WHEN NEW.kind='b2.assignment.v1' AND NOT EXISTS(
     SELECT 1 FROM assignment_origin WHERE owner_id=NEW.owner_id AND space_id=NEW.space_id AND task_id=NEW.task_id)
@@ -109,17 +116,32 @@ WHEN NEW.dependency_digest IS NOT ctsk9_sha256(NEW.dependencies)
     JOIN model_access m USING(owner_id,space_id,session_id)
     WHERE t.owner_id=NEW.owner_id AND t.space_id=NEW.space_id AND t.task_id=NEW.task_id
       AND t.state='blocked' AND t.privacy_mode='sync_to_platform' AND i.status='running' AND p.grant_revision=1
-      AND m.permit=json_extract(t.budget_json,'$.project_permit')
+      -- Both channels require the current network grant. Only API-key
+      -- reservations store it in the original ledger's budget.
       AND m.permit=ctsk9_sha256(json_array(t.owner_id,t.space_id,t.session_id,
           (SELECT policy_revision FROM bot_trial_project WHERE owner_id=t.owner_id AND space_id=t.space_id),
           NEW.project_epoch))
       AND m.permit=json_extract(NEW.route,'$.permit') AND i.model=json_extract(NEW.route,'$.model')
-      AND json_type(NEW.route,'$.provider')='text' AND json_type(NEW.route,'$.billing')='text'
-      AND json_type(NEW.route,'$.auth_method')='text' AND length(json_extract(NEW.route,'$.account'))=64
+      AND json_type(NEW.route,'$.account')='text' AND length(json_extract(NEW.route,'$.account'))=64
       AND i.config_revision=json_extract(NEW.route,'$.config_revision')
-      AND json_extract(NEW.route,'$.meter')=CASE json_extract(t.budget_json,'$.max_model_attempts')
-          WHEN 1 THEN 'single' WHEN 6 THEN 'rounds' END
+      AND json_type(t.budget_json,'$.max_model_attempts')='integer'
+      AND ((json_extract(NEW.route,'$.meter')='single'
+            AND json_extract(t.budget_json,'$.max_model_attempts')=1
+            AND json_type(t.budget_json,'$.project_permit') IS NULL
+            AND json_extract(NEW.route,'$.billing')='chatgpt_plan'
+            AND json_extract(NEW.route,'$.auth_method')='chatgpt_oauth'
+            AND json_extract(NEW.route,'$.provider')='openai'
+            AND json_extract(t.budget_json,'$.account_label') GLOB 'ChatGPT [0-9][0-9][0-9][0-9]')
+        OR (json_extract(NEW.route,'$.meter')='rounds'
+            AND json_extract(t.budget_json,'$.max_model_attempts')=6
+            AND json_extract(t.budget_json,'$.project_permit')=m.permit
+            AND json_extract(NEW.route,'$.billing')='api_project'
+            AND json_extract(NEW.route,'$.auth_method')='api_key'
+            AND json_extract(NEW.route,'$.provider')=CASE json_extract(t.budget_json,'$.account_label')
+                WHEN 'OpenAI' THEN 'openai' WHEN 'Claude' THEN 'anthropic'
+                WHEN 'Gemini' THEN 'google' WHEN 'DeepSeek' THEN 'deepseek' END))
       AND json_type(t.budget_json,'$.history_v1') IS NULL AND json_type(t.budget_json,'$.team') IS NULL
+      AND json_type(t.budget_json,'$.decision_for') IS NULL
       AND json_extract(i.scope_json,'$.privacy_mode')='local_only'
       AND NOT EXISTS(SELECT 1 FROM history_attempts x WHERE x.owner_id=t.owner_id AND x.task_id=t.task_id)))
 BEGIN SELECT RAISE(ABORT,'invalid assignment admission'); END;
@@ -175,8 +197,8 @@ WHEN NEW.kind='bot_model' AND NOT EXISTS(
       AND NEW.gate_revision=1 AND NEW.held=0)
 BEGIN SELECT RAISE(ABORT,'invalid bot model gate'); END;
 
--- Storage eligibility only. The caller must still verify live read authority.
--- A paused or removed member does not erase a readable historical assignment.
+-- Visibility follows the original content grant, independent of the
+-- current network permit. The caller must still verify read authority.
 CREATE VIEW bot_model_status AS
 SELECT a.owner_id,a.space_id,a.task_id,a.session_id,a.run_id,a.assignment_id,
        t.state,t.outcome,t.revision,i.status,g.gate_revision,g.held
@@ -185,14 +207,12 @@ JOIN visible_sessions h USING(owner_id,space_id,session_id)
 JOIN personal_text p USING(owner_id,space_id,task_id,session_id)
 JOIN messages m USING(owner_id,space_id,session_id,message_id)
 JOIN personal_inference i USING(owner_id,space_id,task_id)
-JOIN model_access access USING(owner_id,space_id,session_id)
 JOIN dispatch_gates g USING(owner_id,space_id,task_id,run_id,kind)
 JOIN task_writers w USING(owner_id,space_id,task_id)
 WHERE a.kind='bot_model' AND a.owner_id=(SELECT owner_id FROM personal_home)
   AND t.parent_task_id IS NULL AND t.root_task_id=t.task_id AND t.root_space_id=t.space_id
   AND t.privacy_mode='sync_to_platform' AND m.privacy_mode=t.privacy_mode AND m.scope_json=t.scope_json
   AND m.deleted_at_ms IS NULL AND p.grant_revision=1 AND h.archived=0
-  AND access.permit=json_extract(a.route,'$.permit')
   AND w.writer='core' AND w.generation=g.writer_generation;
 
 -- Input to dispatch_open, never the other way round. The original C2 view
@@ -209,8 +229,10 @@ JOIN bot_trial_project cp ON cp.owner_id=tr.owner_id AND cp.space_id=tr.space_id
 JOIN submission_gates s USING(owner_id,space_id)
 JOIN visible_sessions h USING(owner_id,space_id,session_id)
 WHERE b.status='verified' AND f.status='active' AND s.generation=a.project_epoch AND h.archived=0
- AND (a.kind='local' OR EXISTS(SELECT 1 FROM bot_model_status m WHERE m.owner_id=a.owner_id
-     AND m.space_id=a.space_id AND m.task_id=a.task_id AND m.status='running'))
+ AND (a.kind='local' OR EXISTS(
+     SELECT 1 FROM bot_model_status m JOIN model_access access USING(owner_id,space_id,session_id)
+     WHERE m.owner_id=a.owner_id AND m.space_id=a.space_id AND m.task_id=a.task_id
+       AND m.status='running' AND access.permit=json_extract(a.route,'$.permit')))
  AND NOT EXISTS(SELECT 1 FROM assignment_dependency d
     WHERE d.owner_id=a.owner_id AND d.space_id=a.space_id AND d.assignment_id=a.assignment_id
       AND d.kind='skill' AND json_extract(d.spec,'$.required')=1
@@ -298,6 +320,17 @@ WHEN NOT EXISTS(
              AND j.request_hash=NEW.request_hash)
       END)
 BEGIN SELECT RAISE(ABORT,'attempt has no live claim or execution'); END;
+
+-- The ledger fills attempts only when entering running. Neither that write
+-- nor settlement may silently switch the frozen channel or credential kind.
+CREATE TRIGGER bot_model_meter BEFORE UPDATE OF budget_json,state ON tasks
+WHEN EXISTS(SELECT 1 FROM assignment a WHERE a.owner_id=NEW.owner_id AND a.space_id=NEW.space_id
+    AND a.task_id=NEW.task_id AND a.kind='bot_model'
+    AND (json_extract(NEW.budget_json,'$.attempts.'||NEW.task_id||'.channel') IS NOT json_extract(a.route,'$.billing')
+      OR json_extract(NEW.budget_json,'$.attempts.'||NEW.task_id||'.provider') IS NOT json_extract(a.route,'$.provider')
+      OR json_extract(NEW.budget_json,'$.attempts.'||NEW.task_id||'.auth_method') IS NOT json_extract(a.route,'$.auth_method')
+      OR json_extract(NEW.budget_json,'$.attempts.'||NEW.task_id||'.config_revision') IS NOT json_extract(a.route,'$.config_revision')))
+BEGIN SELECT RAISE(ABORT,'changed model billing route'); END;
 
 -- Install the reverse association at the point the existing writer reserves
 -- a real call. Invalid claims abort its transaction, including the reservation.

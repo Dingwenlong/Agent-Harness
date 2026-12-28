@@ -107,15 +107,18 @@ def _enable(db, owner, space, bot, trial, *, expected=0, version=1, binding=1, a
                (owner, space, bot, binding, version, trial, digest, op))
 
 
-def _read(db, owner, space, bot, stage, *, phase=None, read_id=None, digest=None):
-    phase = phase or ("applied_unverified" if stage == 1 else "verified")
-    db.execute("""INSERT INTO bot_activation
+def _read(db, owner, space, bot, stage, *, phase=None, read_id=None, digest=None, at=None, change=None):
+    phase = phase or ("applied_unverified" if stage in (1, 3) else "verified")
+    result = db.execute("""INSERT INTO bot_activation
                 SELECT a.owner_id,a.space_id,a.bot_id,a.change_rev,?,a.previous_rev,?,?,coalesce(?,v.config_digest),?
-                FROM bot_activation a JOIN bot_binding b USING(owner_id,space_id,bot_id,change_rev)
+                FROM bot_activation a JOIN bot_binding b USING(owner_id,space_id,bot_id)
                 JOIN bot_binding_revision v ON v.owner_id=a.owner_id AND v.space_id=a.space_id
-                  AND v.bot_id=a.bot_id AND v.binding_rev=a.change_rev
-                WHERE a.owner_id=? AND a.space_id=? AND a.bot_id=? AND a.stage=0""",
-               (stage, 30+stage, read_id or _id(db), digest, phase, owner, space, bot))
+                  AND v.bot_id=a.bot_id AND v.binding_rev=CASE WHEN ?>=3 THEN coalesce(a.previous_rev,a.change_rev)
+                                                            ELSE a.change_rev END
+                WHERE a.owner_id=? AND a.space_id=? AND a.bot_id=? AND a.stage=0
+                  AND a.change_rev=coalesce(?,b.change_rev)""",
+               (stage, at or 30+stage, read_id or _id(db), digest, phase, stage, owner, space, bot, change))
+    _require(result.rowcount == 1, "readback missing")
 
 
 def _activated(db, owner, space, bot, trial):
@@ -221,6 +224,14 @@ def _check_controls(db, owner, a, b, rejects):
         _publish(db, owner, a, bot, t, draft, 2, version=2)
     with rejects("fixed revision"):
         db.execute("UPDATE bot_revision SET parent_version=1 WHERE bot_id=?", (bot,))
+    with rejects("stale draft"):
+        _draft(db, owner, bot, draft, revision=3, base=1)
+    # A new draft and a new publication must leave v1 usable in both projects.
+    fresh = _id(db)
+    _draft(db, owner, bot, fresh, base=1)
+    updated = _trial(db, owner, a, bot, fresh)
+    _finish(db, owner, a, updated)
+    _publish(db, owner, a, bot, updated, fresh, version=2)
     with rejects("binding not verified"):
         _enable(db, owner, b, bot, t)
     with rejects("binding not verified"):
@@ -259,7 +270,7 @@ def _check_controls(db, owner, a, b, rejects):
     rebound = _trial(db, owner, a, bot, draft, 2, expected=4)
     _finish(db, owner, a, rebound)
     _enable(db, owner, a, bot, rebound, expected=4, binding=2)
-    _require(_binding(db, owner, a, bot) == (1, "pending", 5, 3), "lost revocation generation")
+    _require(_binding(db, owner, a, bot) == (None, "pending", 5, 3), "revoked pointer revived")
     _read(db, owner, a, bot, 1)
     control(db, owner, a, bot, "pause")
     with rejects("stale readback"):
@@ -272,7 +283,7 @@ def _check_controls(db, owner, a, b, rejects):
     _finish(db, owner, b, changing)
     _enable(db, owner, b, bot, changing, expected=1, binding=2)
     _read(db, owner, b, bot, 1, phase="failed", digest=_sha("different"))
-    _require(_binding(db, owner, b, bot) == (1, "failed", 2, 2), "failed read still live")
+    _require(_binding(db, owner, b, bot) == (None, "failed", 2, 2), "failed read still live")
     with rejects("stale readback"):
         _read(db, owner, b, bot, 2)
     profile_control(db, owner, bot, "archive")
@@ -281,6 +292,123 @@ def _check_controls(db, owner, a, b, rejects):
         _require(_binding(db, owner, space, bot)[1] == "revoked", "restored historical grant")
     with rejects("keep binding"):
         db.execute("DELETE FROM bot_binding WHERE bot_id=?", (bot,))
+
+
+def _replacement(db, owner, space, bot, *, expected=1, change=2):
+    draft = _id(db)
+    _draft(db, owner, bot, draft, base=change-1)
+    config = dict(dependencies=[], instructions="new instructions", actions=["read"],
+                  budget=dict(max_calls=2), route=dict(channel="local"))
+    trial = _trial(db, owner, space, bot, draft, expected=expected, config=config)
+    _finish(db, owner, space, trial)
+    _publish(db, owner, space, bot, trial, draft, version=change)
+    _enable(db, owner, space, bot, trial, expected=expected, binding=change, version=change, at=40)
+    return _sha(_json(config))
+
+
+def _check_recovery(db, owner, space, rejects):
+    bot, draft = _id(db), _id(db)
+    _create(db, owner, bot)
+    _draft(db, owner, bot, draft)
+    initial = _trial(db, owner, space, bot, draft)
+    _finish(db, owner, space, initial)
+    _publish(db, owner, space, bot, initial, draft)
+    _enable(db, owner, space, bot, initial)
+
+    def read(stage, **kwargs):
+        _read(db, owner, space, bot, stage, **kwargs)
+
+    def state(rev, status, epoch=2):
+        _require(_binding(db, owner, space, bot) == (rev, status, epoch, epoch),
+                 f"expected revision {rev}, {status}, epoch {epoch}")
+
+    read(1)
+    with _undo(db, "first_failure"):
+        read(2, phase="failed", digest=_sha("mismatch"))
+        state(None, "failed", 1)
+        with rejects("stale readback"):
+            read(3)
+        with rejects("invalid binding transition"):
+            db.execute("UPDATE bot_binding SET status='verified',binding_rev=1 WHERE bot_id=?", (bot,))
+    read(2)
+    wrong = _replacement(db, owner, space, bot)
+    state(1, "pending")
+    with _undo(db, "failed_first_read"):
+        read(1, phase="failed", at=41)
+        state(None, "failed")
+        read(3, at=43)
+        state(1, "applied_unverified")
+        read(4, at=44)
+        state(1, "verified")
+        # Future changes record the recovered pointer, never the failed change.
+        _replacement(db, owner, space, bot, expected=2, change=3)
+        read(1, phase="failed", at=51)
+        read(3, at=52)
+        read(4, at=53)
+        state(1, "verified", 3)
+    read(1, at=41)
+    state(2, "applied_unverified")
+    with rejects("stale readback"):
+        read(3, at=43)
+    read(2, phase="failed", digest=_sha("interrupted"), at=42)
+    state(None, "failed")
+    with rejects("stale readback"):
+        read(4, at=44)
+    with rejects("stale readback"):
+        read(3, at=43, digest=wrong)
+    with rejects("stale readback"):
+        read(3, at=100)
+    with _undo(db, "superseded"):
+        _replacement(db, owner, space, bot, expected=2, change=3)
+        with rejects("stale readback"):
+            read(3, at=43, change=2)
+        state(None, "pending", 3)
+    with _undo(db, "give_up"):
+        read(3, at=43, phase="failed")
+        state(None, "failed")
+        with rejects("stale readback"):
+            read(4, at=44)
+
+    restore_id = _id(db)
+    read(3, read_id=restore_id, at=43)
+    state(1, "applied_unverified")
+    with rejects("UNIQUE constraint"):
+        read(4, read_id=restore_id, at=44)
+    with rejects("stale readback"):
+        read(4, digest=wrong, at=44)
+    with rejects("invalid binding transition"):
+        db.execute("UPDATE bot_binding SET status='verified',binding_rev=1 WHERE bot_id=?", (bot,))
+    with _undo(db, "restore_failure"):
+        read(4, at=44, phase="failed", digest=wrong)
+        state(None, "failed")
+        with rejects("stale readback"):
+            read(3, at=45)
+    for action in ("pause", "revoke"):
+        with _undo(db, "tightening"):
+            control(db, owner, space, bot, action)
+            with rejects("stale readback"):
+                read(4, at=44)
+            with rejects("stale control"):
+                control(db, owner, space, bot, "resume")
+            _require(_binding(db, owner, space, bot)[0] is None, "unverified pointer survived")
+    for action, undo in (("pause", "resume"), ("archive", "restore")):
+        with _undo(db, "member_changed"):
+            profile_control(db, owner, bot, action)
+            profile_control(db, owner, bot, undo)
+            with rejects("stale readback"):
+                read(4, at=44)
+    with _undo(db, "project_changed"):
+        db.execute("UPDATE submission_gates SET generation=generation+1 WHERE owner_id=? AND space_id=?",
+                   (owner, space))
+        with rejects("stale readback"):
+            read(4, at=44)
+        read(4, at=45, phase="failed")
+        state(None, "failed")
+    read(4, at=44)
+    state(1, "verified")
+    control(db, owner, space, bot, "pause")
+    control(db, owner, space, bot, "resume")
+    _require(_binding(db, owner, space, bot) == (1, "verified", 4, 2), "wrong resumed binding")
 
 
 def _check_ledger(db, base, owner, a, b, session, rejects):
@@ -351,28 +479,42 @@ def _committed_reads(db, owner, space):
     # This exercises committed snapshots, not the Runtime's execution adapter.
     uri = f"file:binding-{_id(db)}?mode=memory&cache=shared"
 
-    def observe(status):
+    bot, draft = _id(db), _id(db)
+
+    def observe(status, pointer, change, target):
         with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as reader:
             reader.executescript("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; BEGIN")
-            row = reader.execute("""SELECT b.status,b.binding_rev,b.change_rev,t.config_json
-                       FROM bot_binding b JOIN bot_binding_revision v
+            row = reader.execute("""SELECT b.status,b.binding_rev,b.change_rev,v.binding_rev,t.config_json
+                       FROM bot_binding b JOIN bot_activation a USING(owner_id,space_id,bot_id,change_rev)
+                       JOIN bot_binding_revision v
                          ON v.owner_id=b.owner_id AND v.space_id=b.space_id AND v.bot_id=b.bot_id
-                          AND v.binding_rev=b.change_rev
+                          AND v.binding_rev=CASE b.status WHEN 'pending' THEN b.change_rev
+                                             WHEN 'failed' THEN a.previous_rev ELSE b.binding_rev END
                        JOIN bot_trial t USING(owner_id,space_id,bot_id,trial_id)
-                       WHERE b.owner_id=? AND b.space_id=? AND b.bot_id=?""",
+                       WHERE b.owner_id=? AND b.space_id=? AND b.bot_id=? AND a.stage=0""",
                                  (owner, space, bot)).fetchone()
-            _require(row and row[:3] == (status, None if status == "pending" else 1, 1),
-                     "read back wrong binding state")
-            return _sha(row[3])
+            _require(row and row[:4] == (status, pointer, change, target), "read back wrong binding state")
+            return _sha(row[4])
 
-    with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as writer:
-        db.backup(writer)
-        writer.executescript("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA trusted_schema=ON")
-        _isolated(writer)
-        writer.create_function("ctsk9_sha256", 1, _sha, deterministic=True)
-        for version in (8, 9, 10):
-            writer.create_function(f"ctsk{version}_writer", 0, lambda: 1)
-        bot, draft = _id(writer), _id(writer)
+    @contextmanager
+    def connection():
+        with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as writer:
+            writer.executescript("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA trusted_schema=ON")
+            _isolated(writer)
+            writer.create_function("ctsk9_sha256", 1, _sha, deterministic=True)
+            for version in (8, 9, 10):
+                writer.create_function(f"ctsk{version}_writer", 0, lambda: 1)
+            yield writer
+
+    # Keep only the in-memory database alive across the writer disconnect.
+    with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as keeper:
+        db.backup(keeper)
+        keeper.execute("PRAGMA query_only=ON")
+        _committed_switch(connection, observe, owner, space, bot, draft)
+
+
+def _committed_switch(connection, observe, owner, space, bot, draft):
+    with connection() as writer:
         writer.execute("BEGIN IMMEDIATE")
         _create(writer, owner, bot)
         _draft(writer, owner, bot, draft)
@@ -382,11 +524,39 @@ def _committed_reads(db, owner, space):
         _enable(writer, owner, space, bot, trial)
         writer.execute("COMMIT")
         for stage, status in enumerate(("pending", "applied_unverified"), 1):
-            actual = observe(status)
+            actual = observe(status, None if stage == 1 else 1, 1, 1)
             writer.execute("BEGIN IMMEDIATE")
             _read(writer, owner, space, bot, stage, digest=actual)
             writer.execute("COMMIT")
-        _require(observe("verified") == actual, "different effective config")
+        _require(observe("verified", 1, 1, 1) == actual, "different effective config")
+        writer.execute("BEGIN IMMEDIATE")
+        new_digest = _replacement(writer, owner, space, bot)
+        writer.execute("COMMIT")
+        applied = observe("pending", 1, 2, 2)
+        _require(applied == new_digest and applied != actual, "indistinguishable versions")
+        writer.execute("BEGIN IMMEDIATE")
+        _read(writer, owner, space, bot, 1, at=41, digest=applied)
+        writer.execute("COMMIT")
+
+    # The first writer closed immediately after publishing the unverified
+    # pointer. Only the original change can record failure and recover v1.
+    with connection() as writer:
+        _require(observe("applied_unverified", 2, 2, 2) == new_digest, "lost interrupted change")
+        writer.execute("BEGIN IMMEDIATE")
+        _read(writer, owner, space, bot, 2, at=42, phase="failed", digest=_sha("interrupted"))
+        writer.execute("COMMIT")
+        for stage, status in ((3, "failed"), (4, "applied_unverified")):
+            restored = observe(status, None if stage == 3 else 1, 2, 1)
+            _require(restored == actual, "wrong predecessor")
+            writer.execute("BEGIN IMMEDIATE")
+            _read(writer, owner, space, bot, stage, at=40+stage, digest=restored)
+            writer.execute("COMMIT")
+        _require(observe("verified", 1, 2, 1) == actual, "wrong recovered configuration")
+        _require(_binding(writer, owner, space, bot) == (1, "verified", 2, 2), "epoch rewound")
+        _require(writer.execute("""SELECT stage,phase,pointer FROM bot_activation
+                    WHERE bot_id=? AND change_rev=2 ORDER BY stage""", (bot,)).fetchall() == [
+                        (0, "pending", 1), (1, "applied_unverified", 2), (2, "failed", None),
+                        (3, "applied_unverified", 1), (4, "verified", 1)], "missing recovery evidence")
         _require(not writer.execute("PRAGMA foreign_key_check").fetchall(), "orphan activation")
 
 
@@ -431,6 +601,7 @@ def verify(db):
         base._seed(db, project=(owner, a), sessions=(_id(db),))
         base._seed(db, project=(owner, b), sessions=(sid,))
         _check_controls(db, owner, a, b, rejects)
+        _check_recovery(db, owner, a, rejects)
         _check_ledger(db, base, owner, a, b, sid, rejects)
         _require(not db.execute("PRAGMA foreign_key_check").fetchall(), "orphan effect")
     return refused

@@ -76,6 +76,8 @@ CREATE TABLE bot_draft(
 ) STRICT;
 CREATE TRIGGER bot_draft_cas BEFORE INSERT ON bot_draft
 WHEN NEW.digest IS NOT ctsk9_sha256(json_array(NEW.instruction_revision,NEW.role_json))
+ OR EXISTS(SELECT 1 FROM bot_revision r WHERE r.owner_id=NEW.owner_id AND r.bot_id=NEW.bot_id
+      AND r.draft_id=NEW.draft_id)
  OR NOT EXISTS(SELECT 1 FROM bot_profile b JOIN bot_operation o USING(owner_id,bot_id)
     WHERE b.owner_id=NEW.owner_id AND b.bot_id=NEW.bot_id AND b.head_version=NEW.base_version
       AND b.status<>'archived' AND o.saved=NEW.op_ref AND o.target_id=NEW.draft_id
@@ -284,7 +286,8 @@ CREATE TABLE bot_binding(
     status TEXT NOT NULL CHECK(status IN ('pending','applied_unverified','verified','paused','revoked','failed')),
     control_epoch INTEGER NOT NULL CHECK(control_epoch>0),
     grant_epoch INTEGER NOT NULL CHECK(grant_epoch>0),
-    CHECK(status NOT IN ('applied_unverified','verified') OR binding_rev IS change_rev),
+    CHECK(status NOT IN ('applied_unverified','verified') OR binding_rev IS NOT NULL),
+    CHECK(status NOT IN ('failed','revoked') OR binding_rev IS NULL),
     PRIMARY KEY(owner_id,space_id,bot_id),
     FOREIGN KEY(owner_id,space_id,bot_id,binding_rev)
         REFERENCES bot_binding_revision(owner_id,space_id,bot_id,binding_rev),
@@ -296,15 +299,22 @@ CREATE TRIGGER bot_binding_keep BEFORE DELETE ON bot_binding BEGIN SELECT RAISE(
 
 -- Stage changes are append-only, keyed by the immutable enable operation's
 -- binding revision. The writer must take a fresh post-commit snapshot for each
--- read. The schema constrains order, content and ownership, not OS connections.
+-- read. Failed stages 1/2 clear the pointer. A verified predecessor can be
+-- re-applied at 3 and re-verified at 4 without rewinding change or grant epochs.
+-- The schema constrains order, content and ownership, not OS connections.
 CREATE TABLE bot_activation(
     owner_id TEXT NOT NULL, space_id TEXT NOT NULL, bot_id TEXT NOT NULL, change_rev INTEGER NOT NULL,
-    stage INTEGER NOT NULL CHECK(stage BETWEEN 0 AND 2), previous_rev INTEGER,
+    stage INTEGER NOT NULL CHECK(stage BETWEEN 0 AND 4), previous_rev INTEGER,
     checked_ms INTEGER NOT NULL, read_id TEXT, actual_digest TEXT,
     phase TEXT NOT NULL CHECK(
        (stage=0 AND phase='pending' AND read_id IS NULL AND actual_digest IS NULL)
-       OR (stage>0 AND (phase='failed' OR (stage=1 AND phase='applied_unverified') OR (stage=2 AND phase='verified'))
+       OR (stage>0 AND (phase='failed' OR (stage IN (1,3) AND phase='applied_unverified')
+                                      OR (stage IN (2,4) AND phase='verified'))
            AND read_id IS NOT NULL AND length(read_id)=32 AND actual_digest IS NOT NULL AND length(actual_digest)=64)),
+    pointer INTEGER GENERATED ALWAYS AS (CASE WHEN phase='failed' THEN NULL
+        WHEN stage IN (1,2) THEN change_rev ELSE previous_rev END) STORED,
+    CHECK(previous_rev IS NULL OR previous_rev<change_rev),
+    CHECK(stage<3 OR previous_rev IS NOT NULL),
     PRIMARY KEY(owner_id,space_id,bot_id,change_rev,stage),
     UNIQUE(read_id),
     FOREIGN KEY(owner_id,space_id,bot_id,change_rev)
@@ -327,31 +337,47 @@ WHEN NEW.stage>0 AND NOT EXISTS(
     JOIN bot_activation a USING(owner_id,space_id,bot_id,change_rev)
     JOIN bot_binding_revision v ON v.owner_id=b.owner_id AND v.space_id=b.space_id AND v.bot_id=b.bot_id
       AND v.binding_rev=b.change_rev
-    JOIN bot_trial_current t ON t.owner_id=v.owner_id AND t.space_id=v.space_id AND t.trial_id=v.trial_id
+    JOIN bot_trial t ON t.owner_id=v.owner_id AND t.space_id=v.space_id AND t.trial_id=v.trial_id
     WHERE b.owner_id=NEW.owner_id AND b.space_id=NEW.space_id AND b.bot_id=NEW.bot_id
-      AND b.change_rev=NEW.change_rev AND p.status='active' AND p.control_epoch=t.profile_epoch
-      AND b.status=a.phase AND a.phase IN ('pending','applied_unverified') AND a.stage=NEW.stage-1
+      AND b.change_rev=NEW.change_rev AND b.control_epoch=t.binding_epoch+1
+      AND b.status=a.phase AND b.binding_rev IS a.pointer
+      AND a.stage=(SELECT max(last.stage) FROM bot_activation last WHERE last.owner_id=b.owner_id
+          AND last.space_id=b.space_id AND last.bot_id=b.bot_id AND last.change_rev=b.change_rev)
+      AND CASE NEW.stage
+        WHEN 1 THEN a.stage=0 AND a.phase='pending'
+        WHEN 2 THEN a.stage=1 AND a.phase='applied_unverified'
+        WHEN 3 THEN a.stage IN (1,2) AND a.phase='failed'
+        WHEN 4 THEN a.stage=3 AND a.phase='applied_unverified'
+      END
       AND a.previous_rev IS NEW.previous_rev AND NEW.checked_ms>=a.checked_ms
-      AND (NEW.phase='failed' OR (NEW.actual_digest=v.config_digest AND NEW.checked_ms<t.expires_ms)))
+      -- Recording failure may only disable. It must still work after expiry
+      -- or a policy change that removes the trial from bot_trial_current.
+      AND (NEW.phase='failed' OR (p.status='active' AND p.control_epoch=t.profile_epoch AND EXISTS(
+          SELECT 1 FROM bot_binding_revision target
+          JOIN bot_trial_current live USING(owner_id,space_id,bot_id,trial_id)
+          JOIN bot_trial_result r USING(owner_id,space_id,trial_id)
+          WHERE target.owner_id=b.owner_id AND target.space_id=b.space_id AND target.bot_id=b.bot_id
+            AND target.binding_rev=NEW.pointer AND live.profile_epoch=p.control_epoch
+            AND NEW.checked_ms<live.expires_ms AND r.verdict='verified'
+            AND NEW.actual_digest=target.config_digest AND r.actual_digest=target.config_digest))))
 BEGIN SELECT RAISE(ABORT,'stale readback'); END;
 CREATE TRIGGER bot_activation_apply AFTER INSERT ON bot_activation BEGIN
     INSERT INTO bot_binding
       SELECT NEW.owner_id,NEW.space_id,NEW.bot_id,NULL,NEW.change_rev,'pending',1,1
       WHERE NEW.stage=0 AND NOT EXISTS(SELECT 1 FROM bot_binding WHERE owner_id=NEW.owner_id
          AND space_id=NEW.space_id AND bot_id=NEW.bot_id);
-    UPDATE bot_binding SET status='pending',change_rev=NEW.change_rev,
+    UPDATE bot_binding SET status='pending',change_rev=NEW.change_rev,binding_rev=NEW.pointer,
            control_epoch=control_epoch+1,grant_epoch=grant_epoch+1
       WHERE NEW.stage=0 AND owner_id=NEW.owner_id AND space_id=NEW.space_id AND bot_id=NEW.bot_id
          AND change_rev<>NEW.change_rev;
-    UPDATE bot_binding SET status=NEW.phase,
-        binding_rev=CASE WHEN NEW.phase='applied_unverified' THEN NEW.change_rev ELSE binding_rev END
+    UPDATE bot_binding SET status=NEW.phase,binding_rev=NEW.pointer
       WHERE NEW.stage>0 AND owner_id=NEW.owner_id AND space_id=NEW.space_id AND bot_id=NEW.bot_id
         AND change_rev=NEW.change_rev;
 END;
 
 -- Controls compare-and-advance exactly one layer. Archival also permanently
--- invalidates bound grants. An interrupted activation cannot be resumed as a
--- verified binding; it must be explicitly revoked before a new enable.
+-- invalidates bound grants. Pausing an unverified activation discards its
+-- pointer. Resume requires a completed verification of that exact pointer.
 CREATE TABLE bot_control(
     owner_id TEXT NOT NULL, space_id TEXT NOT NULL, bot_id TEXT NOT NULL, control_epoch INTEGER NOT NULL,
     status TEXT NOT NULL CHECK(status IN ('active','paused','archived','verified','revoked')),
@@ -372,20 +398,22 @@ WHEN NOT EXISTS(
         WHEN 'bot.resume' THEN p.status='paused' AND NEW.status='active'
         WHEN 'bot.archive' THEN p.status<>'archived' AND NEW.status='archived'
         WHEN 'bot.restore' THEN p.status='archived' AND NEW.status='active'
-        WHEN 'bot.binding.pause' THEN b.status IN ('verified','pending','applied_unverified') AND NEW.status='paused'
+        WHEN 'bot.binding.pause' THEN b.status IN ('verified','pending','applied_unverified','failed') AND NEW.status='paused'
         WHEN 'bot.binding.revoke' THEN b.status<>'revoked' AND NEW.status='revoked'
         WHEN 'bot.binding.resume' THEN b.status='paused' AND NEW.status='verified' AND p.status<>'archived'
             AND EXISTS(SELECT 1 FROM bot_activation a WHERE a.owner_id=b.owner_id AND a.space_id=b.space_id
-                AND a.bot_id=b.bot_id AND a.change_rev=b.change_rev AND a.phase='verified')
+                AND a.bot_id=b.bot_id AND a.change_rev=b.change_rev AND a.phase='verified' AND a.pointer=b.binding_rev)
       END)
 BEGIN SELECT RAISE(ABORT,'stale control'); END;
 CREATE TRIGGER bot_control_apply AFTER INSERT ON bot_control BEGIN
     UPDATE bot_profile SET status=NEW.status,control_epoch=NEW.control_epoch
       WHERE NEW.space_id='' AND owner_id=NEW.owner_id AND bot_id=NEW.bot_id;
     UPDATE bot_binding SET status=NEW.status,control_epoch=NEW.control_epoch,
+        binding_rev=CASE WHEN NEW.status='revoked' OR (NEW.status='paused' AND status<>'verified')
+                         THEN NULL ELSE binding_rev END,
         grant_epoch=grant_epoch+(NEW.status='revoked')
       WHERE owner_id=NEW.owner_id AND space_id=NEW.space_id AND bot_id=NEW.bot_id;
-    UPDATE bot_binding SET status='revoked',control_epoch=control_epoch+1,grant_epoch=grant_epoch+1
+    UPDATE bot_binding SET status='revoked',binding_rev=NULL,control_epoch=control_epoch+1,grant_epoch=grant_epoch+1
       WHERE NEW.status='archived' AND owner_id=NEW.owner_id AND bot_id=NEW.bot_id AND status<>'revoked';
 END;
 
@@ -412,18 +440,23 @@ BEGIN SELECT RAISE(ABORT,'invalid initial binding'); END;
 CREATE TRIGGER bot_binding_cas BEFORE UPDATE ON bot_binding
 WHEN NEW.owner_id<>OLD.owner_id OR NEW.space_id<>OLD.space_id OR NEW.bot_id<>OLD.bot_id
  OR NOT (
-    (NEW.change_rev=OLD.change_rev+1 AND NEW.status='pending' AND NEW.binding_rev IS OLD.binding_rev
+    (NEW.change_rev=OLD.change_rev+1 AND NEW.status='pending'
+      AND NEW.binding_rev IS (CASE WHEN OLD.status='verified' THEN OLD.binding_rev END)
       AND NEW.control_epoch=OLD.control_epoch+1 AND NEW.grant_epoch=OLD.grant_epoch+1
       AND EXISTS(SELECT 1 FROM bot_activation WHERE owner_id=OLD.owner_id AND space_id=OLD.space_id
           AND bot_id=OLD.bot_id AND change_rev=NEW.change_rev AND stage=0))
  OR (NEW.change_rev=OLD.change_rev AND NEW.control_epoch=OLD.control_epoch AND NEW.grant_epoch=OLD.grant_epoch
-      AND OLD.status IN ('pending','applied_unverified')
-      AND (NEW.binding_rev IS OLD.binding_rev OR NEW.status='applied_unverified')
+      AND OLD.status IN ('pending','applied_unverified','failed')
       AND EXISTS(SELECT 1 FROM bot_activation WHERE owner_id=OLD.owner_id AND space_id=OLD.space_id
-          AND bot_id=OLD.bot_id AND change_rev=OLD.change_rev AND phase=NEW.status
-          AND stage=CASE OLD.status WHEN 'pending' THEN 1 ELSE 2 END))
+          AND bot_id=OLD.bot_id AND change_rev=OLD.change_rev AND phase=NEW.status AND pointer IS NEW.binding_rev
+          AND stage=(SELECT max(a.stage) FROM bot_activation a WHERE a.owner_id=OLD.owner_id
+              AND a.space_id=OLD.space_id AND a.bot_id=OLD.bot_id AND a.change_rev=OLD.change_rev)
+          AND CASE OLD.status WHEN 'pending' THEN stage=1 WHEN 'failed' THEN stage=3
+                   WHEN 'applied_unverified' THEN stage IN (2,4) END))
  OR (NEW.change_rev=OLD.change_rev AND NEW.control_epoch=OLD.control_epoch+1
-      AND NEW.grant_epoch=OLD.grant_epoch+(NEW.status='revoked') AND NEW.binding_rev IS OLD.binding_rev
+      AND NEW.grant_epoch=OLD.grant_epoch+(NEW.status='revoked')
+      AND NEW.binding_rev IS (CASE WHEN NEW.status='revoked' OR (NEW.status='paused' AND OLD.status<>'verified')
+                                   THEN NULL ELSE OLD.binding_rev END)
       AND (EXISTS(SELECT 1 FROM bot_control WHERE owner_id=OLD.owner_id AND space_id=OLD.space_id
            AND bot_id=OLD.bot_id AND control_epoch=NEW.control_epoch AND status=NEW.status)
        OR (NEW.status='revoked' AND OLD.status<>'revoked' AND EXISTS(SELECT 1 FROM bot_profile

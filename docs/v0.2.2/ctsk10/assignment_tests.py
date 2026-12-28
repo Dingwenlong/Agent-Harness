@@ -47,17 +47,16 @@ def _heads(db):
         "SELECT space_id, head, auth_epoch FROM console_heads")}
 
 
-def _root(db, project, sid, task, permit=None, meter=None):
+def _root(db, project, sid, task, budget=None):
     owner, space = project
-    privacy = "sync_to_platform" if permit else "local_only"
-    msg = _id(db)
+    model = budget is not None
+    privacy = "sync_to_platform" if model else "local_only"
+    msg = _sha(_json([owner, task, "input"])) if model else _id(db)
     scope = _json(dict(privacy_mode=privacy, owner_id=owner, source_spaces=[space],
-                       source_refs=[dict(resource_ref=msg, revision=1)], policy_revision=1))
+                       source_refs=[dict(resource_ref=msg, revision=1, space_id=space, policy_revision=1)],
+                       policy_revision=1))
     grant = dict(writer_protocol=4)
-    if permit:
-        budget = dict(version="personal_text_v1", max_model_attempts=6 if meter == "rounds" else 1,
-                      attempts={}, deadline_ms=120001, request_digest=_sha(task), project_permit=permit)
-    else:
+    if not model:
         grant.update(action="checklist", space_revision=1, policy_revision=1, task_mode="work")
         budget = dict(limit=1, spent=0, network=False, attempts={}, max_model_attempts=0, model_spent=0)
     db.execute("""INSERT INTO messages(owner_id,space_id,session_id,message_id,turn_id,ordinal,role,
@@ -68,14 +67,33 @@ def _root(db, project, sid, task, permit=None, meter=None):
                   submit_hash,goal,grant_json,state,acceptance_json,privacy_mode,scope_json,budget_json)
                   VALUES(?,?,?,?,?,?,?,'Test',?,?,'{"revision":1,"scope":{},"criteria":["review"]}',?,?,?)""",
                (*project, sid, task, space, task, _sha(task), _json(grant),
-                "blocked" if permit else "queued", privacy, scope, _json(budget)))
-    if permit:
+                "blocked" if model else "queued", privacy, scope, _json(budget)))
+    if model:
         db.execute("""INSERT INTO personal_text(owner_id,space_id,session_id,task_id,message_id,
                       operation_key,intent_id,projection_ref,projection_version,task_mode,purpose,
                       space_revision,profile_revision,profile_digest,policy_revision)
                       VALUES(?,?,?,?,?,?,?,?,1,'work','space_reasoning',1,1,?,1)""",
                    (*project, sid, task, msg, task, task, task, _sha("profile")))
     return msg
+
+
+def _reserve_model(db, project, sid, task, assignment, budget):
+    db.execute("INSERT INTO assignment_origin VALUES(?,?,?,?,?)", (*project, task, sid, assignment))
+    msg = _root(db, project, sid, task, budget)
+    scope = dict(owner_id=project[0], privacy_mode="local_only", source_spaces=[project[1]],
+                 policy_revision=1, source_refs=[dict(resource_ref=msg, revision=1,
+                                                     space_id=project[1], policy_revision=1)])
+    db.execute("""INSERT INTO personal_inference(owner_id,space_id,task_id,config_revision,
+                  request_digest,model,scope_json,created_at_ms) VALUES (?,?,?,1,?,'fixture',?,1)""",
+               (*project, task, budget["request_digest"], _json(scope)))
+
+
+def _child(db, project, task):
+    db.execute("""INSERT INTO tasks(owner_id,space_id,session_id,task_id,root_space_id,root_task_id,
+                  parent_space_id,parent_task_id,goal,acceptance_json,privacy_mode,scope_json)
+                  SELECT owner_id,space_id,session_id,?,space_id,task_id,space_id,task_id,
+                         goal,acceptance_json,privacy_mode,scope_json
+                  FROM tasks WHERE owner_id=? AND space_id=? AND task_id=?""", (_id(db), *project, task))
 
 
 def _resets(db, before, affected):
@@ -88,14 +106,89 @@ def _resets(db, before, affected):
                  WHERE space_id=? AND seq=?""", (space, head)).fetchone() == (None, "reset"), "stale member row")
 
 
-def _model(db, base, project, other, sid, meter, rejects):
+def _visible(db, task, state):
+    rows = db.execute("SELECT status FROM bot_model_status WHERE task_id=?", (task,)).fetchall()
+    _require(rows == ([(state,)] if state else []), "model read grant and network permit conflated")
+
+
+def _network_probes(db, base, project, sid, task, assignment, api, rejects):
+    # Exercise a real next API round. Establish its normal admission first,
+    # so rejection cannot be credited to a missing tool result or budget.
+    if api:
+        db.execute("""UPDATE api_rounds SET state='tool',usage='{"total":10}'
+                      WHERE task_id=? AND round=1""", (task,))
+        key = _sha(task + "tool")
+        _approve(db, project, sid, task, key, "calculate", {})
+        _dispatch(db, key)
+        db.execute("UPDATE tool_journal SET state='completed',result_json='{}',result_hash=? WHERE execution_id=?",
+                   (_sha("result"), key))
+        second = "INSERT INTO api_rounds VALUES(?,?,?,2,?,'claimed','{}')"
+        args = (*project, task, _sha("round2"))
+        with _undo(db, "allowed"):
+            db.execute(second, args)
+            _require(db.execute("SELECT count(*) FROM assignment_attempt WHERE assignment_id=?",
+                                (assignment,)).fetchone() == (3,), "round, tool and round not linked")
+    for kind in ("source", "target"):
+        base._policy(db, kind, sid, revision=2, epoch=2, scope="none", project=project)
+    _require(db.execute("SELECT 1 FROM bot_live_claim WHERE task_id=?", (task,)).fetchone(),
+             "inactive claim before permit change")
+    for change in ("rotate", "delete", "no_model"):
+        with _undo(db, "permit_" + change):
+            before = _heads(db)
+            if change == "rotate":
+                db.execute("UPDATE model_access SET permit=? WHERE session_id=?", (_sha("other"), sid))
+            elif change == "delete":
+                db.execute("DELETE FROM model_access WHERE session_id=?", (sid,))
+            else:
+                db.execute("""INSERT INTO task_profiles VALUES(?,?,2,'{"no_model":true,"required":""}')""", project)
+            if change != "no_model":
+                _resets(db, before, [project[1]])
+            _visible(db, task, "running")
+            for view in ("bot_dispatch_eligible", "dispatch_open", "bot_live_claim"):
+                _require(not db.execute(f"SELECT 1 FROM {view} WHERE task_id=?", (task,)).fetchone(),
+                         "permit change left dispatch open")
+            with rejects("stale assignment claim"):
+                _claim(db, project, assignment, generation=2)
+            if api:
+                with rejects("dispatch closed"):
+                    db.execute(second, args)
+
+
+def _admit_model(db, project, other, sid, meter, rejects):
     owner, space = project
     task, assignment = _id(db), _id(db)
     run = _sha(task + "run")
     permit, = db.execute("SELECT permit FROM model_access WHERE owner_id=? AND space_id=? AND session_id=?",
                          (*project, sid)).fetchone()
+    # Both use the same provider and model. The project's network grant is
+    # independent from the credential and billing pair in dispatch_inner.
+    api = meter == "rounds"
+    account = "OpenAI" if api else "ChatGPT 0001"
+    instructions = "https://api.openai.com/v1/chat/completions" if api else "Text only."
     route = dict(channel="model", meter=meter, permit=permit, model="fixture", config_revision=1,
-                 provider="fixture", billing="test", auth_method="isolated", account=_sha("synthetic"))
+                 provider="openai", billing="api_project" if api else "chatgpt_plan",
+                 auth_method="api_key" if api else "chatgpt_oauth", account=_sha(account))
+    request = (["api_project_v1", *project, 1, task, account, "fixture", instructions, permit, "Test"]
+               if api else ["personal_text_v1", "chatgpt_plan", *project, 1, task, account,
+                            "fixture", instructions, "Test"])
+    budget = dict(version="personal_text_v1", max_model_attempts=6 if api else 1, attempts={},
+                  deadline_ms=120001, request_digest=_sha(_json(["session_v1", sid, _sha(_json(request))])),
+                  account_label=account, instructions=instructions, enforcement="local_guard",
+                  max_input_bytes=16384, max_output_bytes=65536)
+    if api:
+        budget["project_permit"] = permit
+    # Freeze each bad route in its own verified binding, so comparing against
+    # the trial alone would let these mismatched reservations through.
+    bad = [dict(billing="chatgpt_plan" if api else "api_project"),
+           dict(auth_method="chatgpt_oauth" if api else "api_key"),
+           dict(provider="anthropic"), dict(meter="single" if api else "rounds"),
+           dict(permit=_sha("other project"))]
+    for change in bad:
+        with rejects("invalid assignment admission"):
+            changed = route | change
+            invalid = seed(db, owner, space, _config(changed))
+            _reserve_model(db, project, sid, task, assignment, budget)
+            _assignment(db, project, sid, task, assignment, run, invalid, changed)
     bot = seed(db, owner, space, _config(route))
     bind(db, owner, other, bot)
     before = _heads(db)
@@ -106,11 +199,11 @@ def _model(db, base, project, other, sid, meter, rejects):
     control(db, owner, other, bot, "pause")
     _resets(db, before, [other])
 
-    db.execute("INSERT INTO assignment_origin VALUES(?,?,?,?,?)", (*project, task, sid, assignment))
-    _root(db, project, sid, task, permit, meter)
-    db.execute("""INSERT INTO personal_inference(owner_id,space_id,task_id,config_revision,
-                  request_digest,model,scope_json,created_at_ms) VALUES (?,?,?,1,?,'fixture',?,1)""",
-               (*project, task, _sha(task), _json(dict(owner_id=owner, privacy_mode="local_only"))))
+    for forbidden in ([_sha("wrong permit")] if api else [permit, None]):
+        with rejects("invalid assignment admission"):
+            _reserve_model(db, project, sid, task, assignment, dict(budget, project_permit=forbidden))
+            _assignment(db, project, sid, task, assignment, run, bot, route)
+    _reserve_model(db, project, sid, task, assignment, budget)
     gate = "INSERT INTO dispatch_gates VALUES(?,?,?,?,'bot_model',1,0,1)"
     with rejects("invalid bot model gate"):
         db.execute(gate, (*project, task, run))
@@ -126,26 +219,63 @@ def _model(db, base, project, other, sid, meter, rejects):
     db.execute(gate, (*project, task, run))
     with rejects("fixed assignment"):
         db.execute("UPDATE assignment SET run_id=? WHERE assignment_id=?", (_sha("other"), assignment))
+    return task, assignment, run, bot, route
 
+
+def _completed_history(db, project, sid, task):
+    result = _sha(_json([task, "Done"]))
+    db.execute("""UPDATE personal_inference SET status='completed',answer='Done',finished_at_ms=2
+                  WHERE owner_id=? AND space_id=? AND task_id=?""", (*project, task))
+    db.execute("""UPDATE tasks SET state='needs_review',revision=3,result_ref=?,
+                  budget_json=json_set(budget_json,'$.attempts.'||task_id||'.status','completed'),
+                  evidence_json=json_array(json_object('kind','text','result_ref',?,
+                    'scope',json((SELECT scope_json FROM personal_inference WHERE task_id=?))))
+                  WHERE owner_id=? AND space_id=? AND task_id=?""", (result, result, task, *project, task))
+    _visible(db, task, "completed")
+    db.execute("UPDATE model_access SET permit=? WHERE session_id=?", (_sha("renewed"), sid))
+    _visible(db, task, "completed")
+    db.execute("DELETE FROM model_access WHERE session_id=?", (sid,))
+    _visible(db, task, "completed")
+    with _undo(db, "content_revoked"):
+        db.execute("UPDATE personal_text SET grant_revision=2 WHERE task_id=?", (task,))
+        _visible(db, task, None)
+    with _undo(db, "archived"):
+        db.execute("UPDATE session_heads SET archived=1 WHERE session_id=?", (sid,))
+        _visible(db, task, None)
+
+
+def _model(db, base, project, other, sid, meter, rejects):
+    owner, space = project
+    task, assignment, run, bot, route = _admit_model(db, project, other, sid, meter, rejects)
+    api = meter == "rounds"
     live = "SELECT count(*) FROM bot_live_claim WHERE assignment_id=?"
+    attempt = dict(status="running", dispatch="may_have_sent", purpose="space_reasoning",
+                   channel=route["billing"], provider=route["provider"], auth_method=route["auth_method"],
+                   config_revision=1, usage_pending=True,
+                   usage=dict.fromkeys(["input", "output", "total", "cost_micros"]))
     start = """UPDATE tasks SET state='running',revision=2,budget_json=json_set(budget_json,
-               '$.attempts.'||task_id,json_object('status','running','dispatch','may_have_sent'))
+               '$.attempts.'||task_id,json(?))
                WHERE owner_id=? AND space_id=? AND task_id=?"""
     with rejects("model dispatch requires current claim"):
-        db.execute(start, (*project, task))
+        db.execute(start, (_json(attempt), *project, task))
     with rejects("stale assignment claim"):
         _claim(db, project, assignment, expiry=-1)
     _claim(db, project, assignment)
     with rejects("stale assignment claim"):
         _claim(db, project, assignment)
-    db.execute(start, (*project, task))
+    with rejects("changed model billing route"):
+        swapped = dict(attempt, channel="chatgpt_plan" if api else "api_project")
+        db.execute(start, (_json(swapped), *project, task))
+    db.execute(start, (_json(attempt), *project, task))
     _require(db.execute("SELECT task_id FROM bot_model_status").fetchall() == [(task,)], "wrong model roots")
     _require(not db.execute("SELECT task_id FROM project_status WHERE task_id=?", (task,)).fetchone(),
              "model leaked into local root view")
     _require(db.execute("SELECT run_id FROM dispatch_open WHERE run_id=?", (run,)).fetchone() == (run,),
              "model missing open gate")
+    with rejects("assignment cannot have children"):
+        _child(db, project, task)
     count = "SELECT count(*) FROM assignment_attempt WHERE assignment_id=?"
-    if meter == "rounds":
+    if api:
         _require(db.execute(count, (assignment,)).fetchone() == (0,), "charged API parent")
         db.execute("INSERT INTO api_rounds VALUES(?,?,?,1,?,'claimed','{}')", (*project, task, _sha("round1")))
     _require(db.execute(count, (assignment,)).fetchone() == (1,), "wrong request count")
@@ -154,9 +284,11 @@ def _model(db, base, project, other, sid, meter, rejects):
     with rejects("attempt has no live claim"):
         db.execute("INSERT INTO assignment_attempt VALUES(?,?,?,1,'tool',?,0,?)",
                    (*project, assignment, _sha("wrong tool"), _sha("wrong hash")))
+    with _undo(db, "network_probes"):
+        _network_probes(db, base, project, sid, task, assignment, api, rejects)
 
     db.execute("UPDATE dispatch_gates SET held=1,gate_revision=2 WHERE run_id=?", (run,))
-    if meter == "rounds":
+    if api:
         db.execute("""UPDATE api_rounds SET state='answer',usage='{"total":10}'
                       WHERE owner_id=? AND space_id=? AND task_id=? AND round=1""", (*project, task))
         with rejects("dispatch closed"):
@@ -183,10 +315,12 @@ def _model(db, base, project, other, sid, meter, rejects):
     _require(db.execute(count, (assignment,)).fetchone() == (1,), "recovery counted another attempt")
     for kind in ("source", "target"):
         base._policy(db, kind, sid, revision=2, epoch=2, scope="none", project=project)
+    with _undo(db, "completed"):
+        _completed_history(db, project, sid, task)
     before = _heads(db)
     db.execute("UPDATE model_access SET permit=? WHERE session_id=?", (_sha("changed"), sid))
     _resets(db, before, [space])
-    _require(not db.execute("SELECT * FROM bot_model_status").fetchall(), "revoked receipt still visible")
+    _visible(db, task, "running")
     db.execute("""UPDATE personal_inference SET status='stopped',error_code='STOPPED',finished_at_ms=2
                   WHERE owner_id=? AND space_id=? AND task_id=?""", (*project, task))
     db.execute("""UPDATE tasks SET state='cancelled',outcome='cancelled',revision=3,
@@ -194,16 +328,20 @@ def _model(db, base, project, other, sid, meter, rejects):
                   WHERE owner_id=? AND space_id=? AND task_id=?""", (*project, task))
     with rejects("invalid inference settlement"):
         db.execute("UPDATE personal_inference SET status='stopped' WHERE owner_id=? AND task_id=?", (owner, task))
+    _visible(db, task, "stopped")
     _require(not db.execute("PRAGMA foreign_key_check").fetchall(), "orphaned assignment")
 
 
 def _approve(db, project, sid, task, run, name, request):
-    version = "1" if name == "skill.publish" else "project_local_v3"
+    version = "project_local_v3" if name == "checklist" else "1"
+    turn = task if name == "calculate" else run
     db.execute("""INSERT INTO tool_journal(execution_id,owner_id,space_id,task_id,session_id,
                   turn_id,step,tool_call_id,tool_name,tool_version,request_json,request_hash,
                   policy_revision,idempotency_key,state,privacy_mode,scope_json)
-                  VALUES(?,?,?,?,?,?,1,?,?,?,?,?,1,?,'pending_approval','local_only','{}')""",
-               (run, *project, task, sid, run, run, name, version, _json(request), _sha(task), run))
+                  SELECT ?,owner_id,space_id,task_id,session_id,?,1,?,?,?,?,?,1,?,'pending_approval',
+                         privacy_mode,CASE privacy_mode WHEN 'local_only' THEN '{}' ELSE scope_json END
+                  FROM tasks WHERE owner_id=? AND space_id=? AND task_id=? AND session_id=?""",
+               (run, turn, run, name, version, _json(request), _sha(task), run, *project, task, sid))
     db.execute("""INSERT INTO approvals(owner_id,space_id,approval_id,execution_id,actor_id,request_hash,
                   policy_revision,challenge_hash,created_at_ms,expires_at_ms) VALUES(?,?,?,?,?,?,1,?,1,120001)""",
                (*project, run, run, project[0], _sha(task), _sha(run)))
@@ -266,6 +404,8 @@ def _local(db, project, sid, rejects):
     with rejects("tool requires current claim"):
         _dispatch(db, run)
     _claim(db, project, assignment)
+    with rejects("assignment cannot have children"):
+        _child(db, project, task)
     with _undo(db, "withdraw"):
         db.execute("UPDATE skills SET state='archived' WHERE slug=?", (deps[1]["id"],))
         _require(not db.execute("SELECT run_id FROM dispatch_open WHERE run_id=?", (run,)).fetchone(),
@@ -304,6 +444,9 @@ def verify(db):
         with _undo(db, "ordinary"):
             task = _id(db)
             base._claim(db, task, sid, legacy=True, project=(owner, a))
+            _child(db, (owner, a), task)
+            _require(db.execute("SELECT 1 FROM tasks WHERE parent_task_id=?", (task,)).fetchone(),
+                     "ordinary root lost child support")
             _require(not db.execute("SELECT * FROM bot_model_status").fetchall(), "ordinary request included")
             with rejects("assignment requires a new local owner root"):
                 db.execute("INSERT INTO assignment_origin VALUES(?,?,?,?,?)", (owner, a, task, sid, _id(db)))

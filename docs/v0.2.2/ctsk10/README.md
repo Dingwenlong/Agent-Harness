@@ -19,9 +19,34 @@
 |---|---|
 | [已签核 CTSK 9](../../v0.2.1/ctsk9/README.md) 原 Python `repr` 口径 | `d1e7f1635f7bceed4cea42656709a117f0e739b054b668de42cb0ed6027e671e` |
 | 同一 CTSK 9，按本次跨语言口径 | `e13fc02ad04aea5245afd51eee28d562be66bcaaa0d2a4eac1cc6230656624c1` |
-| 候选 CTSK 10，按本次跨语言口径 | `dbcd68240e93962597690dccf9e5c3983e270a2f5ae636eb319776726fcae0fd` |
+| 修订后候选 CTSK 10，按本次跨语言口径 | `52d9a1d644acb9efe63624aa337ac2f4adcff7d5fe024d07b28cec616d192608` |
 
 读取 `main.sqlite_schema` 的 `(type,name,tbl_name,sql)`，含自动索引的 NULL，按 `type,name` 排序，仅统一 SQL 的 CRLF 为 LF。对行数组的紧凑 UTF-8 JSON 求 SHA-256，不转义非 ASCII。Rust 用 `agent_proto::digest`，Python 用 `ensure_ascii=False` 和无空格分隔符。两者独立对照固定摘要。变更候选须重新核查结构差异及演练结果，不在复跑时自动更新摘要。
+
+### 对 `540372c` 的复核修订
+
+原候选指纹已作废。此次仅调整 10 的候选约束与用例，未修改 9 的模式和 9→10 的开关重建顺序。
+
+| 复核项 | 修订后约束与回归对照 |
+|---|---|
+| P1-1 模型计费 | 两条路径均核验项目联网许可和冻结的路由。按[原账本](../../../core/agent-daemon/src/personal/ledger.rs)分开验证预算、凭据和计费来源。套餐用 `single / 1 / chatgpt_plan / chatgpt_oauth`，预算中必须省略 `project_permit`，显式 JSON null 也拒绝。项目 API 用 `rounds / 6 / api_project / api_key`，预算许可须匹配当前项目。用同一提供商和模型验证两路准入，交换凭据、计费路径或在写入尝试时偷换渠道均拒绝 |
+| P1-2 条件恢复 | 见下方阶段表。首次启用失败清空指针。更新失败只能恢复本次变更记录的前版，禁止回退控制或授权代次。两次读回分别注入失败，另测中断、恢复读回失败、过期、换版、项目策略变更、暂停、撤权和归档 |
+| P1-3 历史读取 | 按[原单回执](../../../core/agent-daemon/src/personal/ledger/record.rs)核对内容权、会话、消息和原始关联。`model_access` 轮换或删除触发项目重读，`bot_dispatch_eligible`、`dispatch_open`、`bot_live_claim` 均失效。历史与未结记录仍按内容权可见，撤内容权或归档会话则隐藏 |
+| P1-4 已发布草稿 | `bot_draft_cas` 拒绝给已发布的草稿标识追加修订。项目甲用新标识发布 v2 后，项目乙仍能独立试跑 v1、启用并完成两次读回 |
+| P2-1 根任务计量 | `assignment_no_child` 按原根的属主、项目和任务键拒绝给已预留的委托挂子任务，开关处于打开状态时也生效。普通任务的子任务插入作为正向对照 |
+
+### 项目绑定恢复（BOT-06）
+
+绑定恢复发生在同一库内，与下文的全库备份还原分开。每次变更的 `bot_activation` 只追加。阶段 0 保存当时已核实的 `previous_rev`。变更号 `change_rev` 记录最新一次受理，`binding_rev` 表示当前指针，两者在成功复原前版后可以不同。
+
+| 阶段 | 当前变更可追加的记录 | 指针与执行资格 |
+|---|---|---|
+| 0 | 受理，写 `pending` | 保留已核实的前版指针或空，禁止认领 |
+| 1、2 | 先核候选，再核生效指针 | 第一次通过指向新版，仍禁止认领。第二次通过才置 `verified`。任一次失败写 `failed` 并清空指针 |
+| 3 | 阶段 1 或 2 失败且存在前版，由原变更独立核对前版 | 通过后指向前版，置 `applied_unverified`。首次启用没有前版，不能进入此阶段 |
+| 4 | 另开只读快照，从实际指针再核前版 | 一致才置 `verified`。阶段 3 或 4 失败均清空指针并结束恢复，不能重放 |
+
+写入时比较最新阶段、当前指针、变更号、原试跑绑定代次加一、成员代次、实际项目策略、试跑有效期和目标配置摘要。两次核验的 `read_id` 必须不同。已收紧的权限不能被旧恢复者覆盖。恢复后的新启用取实际指针作为前版，不会把失败的版本当作可用版本。真实执行端仍需在独立读回时重解析依赖和权限。
 
 ## 迁移与恢复边界
 
@@ -40,7 +65,7 @@
 | 隔离试跑 | `bot_trial`、`bot_trial_result` 固定项目、候选、依赖、预算、路由和正反证据。`bot_trial_call` 无正式根，与 `personal_inference` 按属主跨项目互查。相同请求键报 `bot_request_conflict`，其他在途请求报 `bot_owner_busy`。只能给原预占结算一次 |
 | 启用与控制 | `bot_binding_revision` 绑定本项目已验证试跑。`bot_activation` 保存前版、阶段和独立读回标识。`bot_binding` 依次为 `pending → applied_unverified → verified`。失败停用，不自动扩大许可。`bot_control` 分别推进成员和项目控制代次。归档撤销旧绑定，恢复身份不恢复项目许可 |
 | 本机分派 | `assignment_origin` 必须早于原根，延迟反向外键防止孤立预留。先插入原任务与本机开关，再建立待审批工具、路由、运行和 `b2.assignment.v1` 标识，最后写 `assignment`。原 `turn.skill` 保持单值。`assignment_dependency` 从冻结数组依序生成，技能子序列只匹配本项目已发布的 `skills` |
-| 模型分派 | 预留后建同步根和消息、`personal_text`、`personal_inference`，再写分派、`bot_model` 开关和首代认领，最后进入运行态。`bot_model_status` 只接受完整关联、许可和可见会话。保留 `project_status` 的本机范围，普通模型对话、导入主体和试跑均不加入 |
+| 模型分派 | 预留后建同步根和消息、`personal_text`、`personal_inference`，再写分派、`bot_model` 开关和首代认领，最后进入运行态。`bot_model_status` 只接受完整关联、原单内容权和可见会话。保留 `project_status` 的本机范围，普通模型对话、导入主体和试跑均不加入 |
 | 认领、结算和通知 | `assignment_claim` 记录递增代次、持有人、租期和控制前提。`assignment_attempt` 唯一回指单请求、API 轮次或工具键，无第二份收费结果。暂停或撤权后原请求可结算，后续认领拒绝。`bot_reset` 在原事务推进关联项目的 `head`、`auth_epoch`，旧 C2 仍发 `attention` |
 
 ## 版本分派与回接
@@ -62,8 +87,9 @@
 
 ```powershell
 cargo test --offline --locked -p agent-daemon --bin agent-daemon --features runtime-isolation -- runtime::protocol::flow_tests::ctsk9_tests::ctsk10:: --ignored --nocapture --test-threads=1
-cargo test --offline --locked -p agent-storage --lib --features ctsk9-rehearsal -- ctsk9:: history:: --skip candidate_window_counts_only_live_graphs_and_locates_by_identity --test-threads=5
+cargo test --offline --locked -p agent-storage --lib --features ctsk9-rehearsal -- ctsk9:: history:: --test-threads=5
 cargo test --offline --locked -p agent-daemon --bin agent-daemon --features runtime-isolation -- runtime::root::cutover::tests:: runtime::tests::strict_open_v8 runtime::protocol::flow_tests::ctsk9_tests::native::maintenance_keeps --test-threads=3
+cargo test --offline --locked -p agent-daemon --bin agent-daemon --features runtime-isolation -- runtime::tests::history_upgrade_atomic_send_and_lost_reply --test-threads=1
 .\core\agent-daemon\tests\junction.ps1
 cargo test --offline --locked -p agent-daemon --bin agent-daemon -- personal::store::tests::cutover:: --test-threads=3
 cargo check --offline --locked -p agent-daemon --bin agent-daemon
@@ -73,17 +99,17 @@ node apps/desktop/test/verify-build.mjs
 
 ## 本机取证
 
-使用 Rust 1.88.0、Python 3.12.10 和 Python SQLite 3.49.1。定位关系、旧连接、历史权限与恢复均由实际 SQLite 读写验证。样本不含真实账号或用户资料。
+使用 Rust 1.88.0、Python 3.12.10 和 Python SQLite 3.49.1。修订后复跑 44 项 Rust 定向测试全部通过。其中隔离宿主调用 Python 完成 11 个中断点、131 项拒绝断言和原位恢复。Rust 和 Python 独立算出的候选指纹一致。样本不含真实账号或用户资料。
 
 | 检查 | 实测结果 |
 |---|---|
 | 结构与数据 | 62 → 78 张表，含 FTS 及影子表。旧 62 张的行数、SQLite 值类型、内容和适用的 `rowid` 全部一致，新增 16 张全空。旧模式仅 `dispatch_gates`、`dispatch_open`、`dispatch_blocked` 定义变化。保留 3 个开关、1 笔暂停回执、4 笔审批、8 笔推理、2 笔 API 轮次、13 笔历史操作和 5 条来源。空任务库另在 Rust 验证 |
 | 进程中断 | 建临时表、复制父表途中与完成、复制子表途中与完成、重建依赖后、身份表后、分派表后、完整核验后、置版本后提交前，10 次强制退出均重开完整 9。提交后未回报即退出，重开完整 10。由同一持锁父进程逐次复核 |
 | 隔离与恢复 | 实际只读目标、限制页数、并发写锁、旧预编译语句、无登记时残留 Bot 槽及异常槽名均被拒绝。篡改原模式、仍有可执行批准、试跑预占、备份被改、目标有 WAL 读者、维护窗口失效及已写入新绑定的副本均不能获得放行或回退。最终恢复原 9，旧端重开、文件身份、登记与审批保持一致 |
-| [身份测试](identity_tests.py) | 46 项拒绝断言，含延迟外键在 COMMIT 时拒绝孤立操作。另以共享内存库、三个写事务及独立只读连接验证两次读回。正式与试跑两种先后次序下，同键冲突、跨项目单活、撤权和重复结算分别断言 |
-| [分派测试](assignment_tests.py) | 38 项拒绝断言。覆盖两份有序技能、改序、撤回第二份、模型单请求和真实 API 轮次表、重复尝试、双层暂停、C2、项目失效范围及原账结算 |
-| Rust 存储定向 | 28 项通过。9 和候选 10 在两个项目、多会话、多接收方下，分别测试更换 permit、归档、`no_model`、非空 `required`，注入撤权写失败、重开、验证旧预览失效。原工作线程已缓存的增删改均因缺 10 写函数被拒。只读端核对指纹与 9 的两个受限函数，不能写入。上列命令跳过的历史长用例另次运行通过 |
-| Rust 宿主定向 | 新专项 1 项、旧切换与开库 4 项、CTPA 导入与恢复 8 项通过。当前环境直接 `mklink /J` 被拒，使用[仓库夹具](../../../core/agent-daemon/tests/junction.ps1)由父进程生成链接，原 Junction 重定向和唯一锁用例通过 |
+| [身份测试](identity_tests.py) | 66 项拒绝断言，含延迟外键在 COMMIT 时拒绝孤立操作。共享内存库中，切到 v2 未核实指针后关闭写连接，以新写连接记录失败，独立只读连接分别核对 v1 配置和恢复后的指针。最终处于 `verified`，指针为 1，变更号及两个代次都为 2。另测正式与试跑的请求键互斥、跨项目单活与重复结算 |
+| [分派测试](assignment_tests.py) | 65 项拒绝断言。套餐单次计量，API 父请求不重复计量，首轮、工具与第二轮分别入账。联网许可失效后拒绝下一轮，原单按内容权展示在途、已停止和已完成记录。另测技能顺序与撤回、重复尝试、双层暂停、C2、项目失效范围及普通根与委托根的子任务边界 |
+| Rust 存储定向 | 29 项通过，含 64 条历史依赖撤权后的候选筛选与原文定位。9 和候选 10 在两个项目、多会话、多接收方下，分别测试更换 permit、归档、`no_model`、非空 `required`，注入撤权写失败、重开、验证旧预览失效。原工作线程已缓存的增删改均因缺 10 写函数被拒。只读端核对指纹与 9 的两个受限函数，不能写入 |
+| Rust 宿主定向 | 修订后专项 1 项、旧切换与开库 4 项、历史升级与丢失回执 1 项、CTPA 导入与恢复 8 项通过。使用[仓库夹具](../../../core/agent-daemon/tests/junction.ps1)由父进程生成链接，原 Junction 重定向和唯一锁用例通过 |
 
 ## 待签核与下一道门槛
 
