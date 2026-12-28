@@ -243,7 +243,7 @@ def exercise(new_db, new, saved, before, scratch):
             require(not idle(clone), "trial reservation passed the maintenance gate")
         identities = roles.verify(clone)
         assignments = work.verify(clone)
-        require(identities >= 66 and assignments >= 65, "incomplete constraint suite")
+        require(identities >= 66 and assignments >= 87, "incomplete constraint suite")
         require(facts(clone) == new, "constraint probes leaked data")
         owner, space = clone.execute("SELECT owner_id,space_id FROM personal_home").fetchone()
         clone.execute("BEGIN IMMEDIATE")

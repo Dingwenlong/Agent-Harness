@@ -123,6 +123,17 @@ WHERE (t.channel='local' OR p.model_enabled=1)
 CREATE TRIGGER bot_trial_admit BEFORE INSERT ON bot_trial
 WHEN NEW.config_digest IS NOT ctsk9_sha256(NEW.config_json)
  OR json_extract(NEW.config_json,'$.route.channel') IS NOT NEW.channel
+ -- The trial freezes one project route, never a session's network grant.
+ -- Require exactly one of each field, not a null permit or duplicate key.
+ OR (NEW.channel='model' AND (
+    (SELECT count(*) FROM json_each(NEW.config_json) WHERE key='route')<>1
+    OR NOT EXISTS(SELECT count(*) FROM json_each(NEW.config_json,'$.route')
+        HAVING count(*)=8 AND count(DISTINCT key)=8
+        AND min(CASE WHEN key='config_revision' THEN type='integer' AND value>0
+                     WHEN key='account' THEN type='text' AND length(value)=64 AND value NOT GLOB '*[^0-9a-f]*'
+                     WHEN key IN ('channel','meter','provider','billing','auth_method','model')
+                         THEN type='text' AND length(value)>0
+                     ELSE 0 END)=1)))
  OR NOT EXISTS(SELECT 1 FROM bot_operation o JOIN bot_profile p USING(owner_id,bot_id)
     WHERE o.owner_id=NEW.owner_id AND o.space_id=NEW.space_id AND o.bot_id=NEW.bot_id
       AND o.tested=NEW.op_ref AND o.target_id=NEW.trial_id AND o.accepted_ms<NEW.expires_ms

@@ -60,8 +60,9 @@ def validate(db, before):
             "incomplete writer fence")
     require(db.execute("PRAGMA foreign_key_check").fetchone() is None, "broken reference")
     require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "corrupt database")
-    require(fingerprint(rows) == (HERE / "schema.sha256").read_text(encoding="ascii").strip(),
-            "unexpected candidate schema")
+    actual = fingerprint(rows)
+    require(actual == (HERE / "schema.sha256").read_text(encoding="ascii").strip(),
+            f"unexpected candidate schema: {actual}")
 
 
 def install(db, stage=lambda name: None):

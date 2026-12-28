@@ -203,7 +203,9 @@ fn reserve_trial(store: &mut Store, db: &mut Connection, scope: &Scope, request:
     let (space, _) = scope.project.as_ref().unwrap();
     let trial = id().unwrap();
     let config = json!({"instructions":"sample","dependencies":[],"actions":["plain"],
-        "budget":{"max_calls":1},"route":{"channel":"model","meter":"single"}})
+        "budget":{"max_calls":1},"route":{"channel":"model","meter":"single",
+            "provider":"openai","auth_method":"chatgpt_oauth","billing":"chatgpt_plan",
+            "account":digest(&"trial account"),"config_revision":1,"model":"fixture"}})
     .to_string();
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)

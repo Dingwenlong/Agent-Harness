@@ -89,7 +89,11 @@ WHEN NEW.dependency_digest IS NOT ctsk9_sha256(NEW.dependencies)
       AND o.action='assignment.request' AND o.target_id=NEW.intent_id AND o.request_digest=NEW.request_digest
       AND b.bot_id=NEW.bot_id AND b.binding_rev=NEW.binding_rev AND b.status='verified'
       AND tr.channel=CASE NEW.kind WHEN 'local' THEN 'local' ELSE 'model' END
-      AND json_extract(tr.config_json,'$.route')=NEW.route
+      -- Only the assignment carries a session permit. Check its live value
+      -- and the session/policy/epoch digest below, independently of the trial.
+      AND json_extract(tr.config_json,'$.route')=CASE NEW.kind
+          WHEN 'local' THEN NEW.route
+          WHEN 'bot_model' THEN json_remove(NEW.route,'$.permit') END
       AND json_extract(tr.config_json,'$.dependencies')=NEW.dependencies
       AND json_type(tr.config_json,'$.budget.max_calls')='integer'
       AND json_extract(tr.config_json,'$.budget.max_calls')>=NEW.max_attempts
@@ -121,6 +125,7 @@ WHEN NEW.dependency_digest IS NOT ctsk9_sha256(NEW.dependencies)
       AND m.permit=ctsk9_sha256(json_array(t.owner_id,t.space_id,t.session_id,
           (SELECT policy_revision FROM bot_trial_project WHERE owner_id=t.owner_id AND space_id=t.space_id),
           NEW.project_epoch))
+      AND json_type(NEW.route,'$.permit')='text'
       AND m.permit=json_extract(NEW.route,'$.permit') AND i.model=json_extract(NEW.route,'$.model')
       AND json_type(NEW.route,'$.account')='text' AND length(json_extract(NEW.route,'$.account'))=64
       AND i.config_revision=json_extract(NEW.route,'$.config_revision')

@@ -52,8 +52,13 @@ def _trial(db, owner, space, bot, draft, rev=1, *, channel="local", expected=0, 
     epoch, = db.execute("SELECT control_epoch FROM bot_profile WHERE owner_id=? AND bot_id=?",
                         (owner, bot)).fetchone()
     op = operation(db, owner, space, bot, "bot.trial", target_id=trial, expected=expected)
+    route = dict(channel=channel)
+    if channel == "model":
+        route.update(meter="single", provider="openai", billing="chatgpt_plan",
+                     auth_method="chatgpt_oauth", account=_sha("trial account"),
+                     config_revision=1, model="fixture")
     config = config or dict(dependencies=[], instructions="inspect", actions=["read"],
-                            budget=dict(max_calls=1), route=dict(channel=channel))
+                            budget=dict(max_calls=1), route=route)
     channel = config["route"]["channel"]
     config = _json(config)
     project = db.execute("SELECT project_epoch,policy_revision FROM bot_trial_project WHERE owner_id=? AND space_id=?",

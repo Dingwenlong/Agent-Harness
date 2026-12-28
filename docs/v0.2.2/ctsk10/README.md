@@ -1,6 +1,6 @@
 # CTSK 10 候选模式与隔离迁库、恢复演练
 
-**专项已签核。** [B2 技术评审第二节](../b2-tech-review.md#二现有实现与持久化选择)修订版 `3aa58d8` 对应 `540372c`、`afecdfe`。下文的构建限制、版本分派、演练命令与数据记录均指 `afecdfe` 签核时点。复现当时的候选专用断言请使用该提交。当前打开与恢复边界见 [B2 内核验证](../b2-kernel.md)，业务验收另见 [B2 实施记录](../b2-implementation.md)。
+**`afecdfe` 已签核，B2 模型路由修订待复核。** [技术评审](../b2-tech-review.md)及 `540372c`、`afecdfe` 的原始演练证据保留在下文。当前模式以本页的“项目路由与会话许可”及 [schema.sha256](schema.sha256) 为准。打开与恢复边界见 [内核验证](../b2-kernel.md)，业务验收见 [实施记录](../b2-implementation.md)。
 
 ## 复核入口
 
@@ -19,9 +19,17 @@
 |---|---|
 | [已签核 CTSK 9](../../v0.2.1/ctsk9/README.md) 原 Python `repr` 口径 | `d1e7f1635f7bceed4cea42656709a117f0e739b054b668de42cb0ed6027e671e` |
 | 同一 CTSK 9，按本次跨语言口径 | `e13fc02ad04aea5245afd51eee28d562be66bcaaa0d2a4eac1cc6230656624c1` |
-| 修订后候选 CTSK 10，按本次跨语言口径 | `52d9a1d644acb9efe63624aa337ac2f4adcff7d5fe024d07b28cec616d192608` |
+| `afecdfe` 的 CTSK 10 旧候选，限历史对照 | `52d9a1d644acb9efe63624aa337ac2f4adcff7d5fe024d07b28cec616d192608` |
+| 本轮 CTSK 10 候选，项目路由与会话许可分离 | `c5ab3bb200241590b8fa78c05d4f768cc211bba140cd7192782fac63bf80722d` |
 
 读取 `main.sqlite_schema` 的 `(type,name,tbl_name,sql)`，含自动索引的 NULL，按 `type,name` 排序，仅统一 SQL 的 CRLF 为 LF。对行数组的紧凑 UTF-8 JSON 求 SHA-256，不转义非 ASCII。Rust 用 `agent_proto::digest`，Python 用 `ensure_ascii=False` 和无空格分隔符。两者独立对照固定摘要。变更候选须重新核查结构差异及演练结果，不在复跑时自动更新摘要。
+
+### 项目路由与会话许可
+
+1. [试跑准入](identity.sql)按项目冻结 `channel / meter / provider / billing / auth_method / account / config_revision / model` 八项，字段不得重复、缺失或扩展。模型试跑不得在路由中持久化 `permit`，包括显式 null。实际试跑外发仍须即时审核当次样例、账户与目的地。
+2. [委托准入](assignment.sql)保留当前会话的许可。只从模型委托路由移除 `permit` 后逐字比对已核验的项目配置。再核对 `model_access` 当前行，并按[宿主算法](../../../core/agent-storage/src/local_tasks/store/cloud.rs)用属主、项目、会话、规则修订和项目代次重算许可摘要。套餐的原任务预算继续省略 `project_permit`，API 预算必须含对应值。本机清单仍完整比对路由。
+3. 两个不同会话可分别使用同一份合格的项目绑定。许可不能跨会话重放，账户、模型、计费或配置修订也不能随分派替换。许可撤回后阻止新认领与后续轮次，已发出的原单仍按内容权核对。
+4. 只修订 `bot_trial_admit` 与 `assignment_admit` 两个触发器，表、旧库、切换顺序不变。尚未部署到正式库。旧指纹的临时 10 库不能由本版直接打开，禁止手改库头或覆写数据。隔离演练从已核验的 9 重新开始，未增加同版本原位改写入口。
 
 ### 对 `540372c` 的复核修订
 
@@ -99,7 +107,9 @@ node apps/desktop/test/verify-build.mjs
 
 ## 本机取证
 
-使用 Rust 1.88.0、Python 3.12.10 和 Python SQLite 3.49.1。修订后复跑 44 项 Rust 定向测试全部通过。其中隔离宿主调用 Python 完成 11 个中断点、131 项拒绝断言和原位恢复。Rust 和 Python 独立算出的候选指纹一致。样本不含真实账号或用户资料。
+`afecdfe` 专项记录为 44 项 Rust 定向测试、11 个中断点和 131 项拒绝断言。下表是该次已签核的历史结果。
+
+**项目路由与会话许可修订复跑。** 使用 Rust 1.88.0、Python 3.12.10 和 SQLite 3.49.1，隔离宿主与 Python 分别核对本页新指纹。62 → 78 张表，原库数据等价，10 个提交前中断点重开为 9，提交后中断重开为 10。完成原位恢复，旧端可重开 9。身份 66 项、分派 87 项，共 153 项拒绝断言通过。新增对照覆盖套餐与 API 的同项目第二会话，目标会话自有许可可用，复制第一会话许可、空许可、偷换路由及删除授权均不能认领。没有迁移真实用户资料。
 
 | 检查 | 实测结果 |
 |---|---|

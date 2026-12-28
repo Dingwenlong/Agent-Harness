@@ -154,10 +154,7 @@ def _network_probes(db, base, project, sid, task, assignment, api, rejects):
                     db.execute(second, args)
 
 
-def _admit_model(db, project, other, sid, meter, rejects):
-    owner, space = project
-    task, assignment = _id(db), _id(db)
-    run = _sha(task + "run")
+def _model_request(db, project, sid, task, meter):
     permit, = db.execute("SELECT permit FROM model_access WHERE owner_id=? AND space_id=? AND session_id=?",
                          (*project, sid)).fetchone()
     # Both use the same provider and model. The project's network grant is
@@ -165,7 +162,7 @@ def _admit_model(db, project, other, sid, meter, rejects):
     api = meter == "rounds"
     account = "OpenAI" if api else "ChatGPT 0001"
     instructions = "https://api.openai.com/v1/chat/completions" if api else "Text only."
-    route = dict(channel="model", meter=meter, permit=permit, model="fixture", config_revision=1,
+    route = dict(channel="model", meter=meter, model="fixture", config_revision=1,
                  provider="openai", billing="api_project" if api else "chatgpt_plan",
                  auth_method="api_key" if api else "chatgpt_oauth", account=_sha(account))
     request = (["api_project_v1", *project, 1, task, account, "fixture", instructions, permit, "Test"]
@@ -177,19 +174,70 @@ def _admit_model(db, project, other, sid, meter, rejects):
                   max_input_bytes=16384, max_output_bytes=65536)
     if api:
         budget["project_permit"] = permit
+    return route, permit, budget
+
+
+def _sibling(db, base, project, sid, bot, binding_route, first_permit, rejects):
+    """One verified binding, a different session and an independently derived grant."""
+    task, assignment = _id(db), _id(db)
+    run = _sha(task + "run")
+    route, permit, budget = _model_request(db, project, sid, task, binding_route["meter"])
+    _require(route == binding_route and permit != first_permit, "missing sibling session")
+    current = dict(route, permit=permit)
+    with _undo(db, "second_session"):
+        _reserve_model(db, project, sid, task, assignment, budget)
+        for bad in (route, dict(route, permit=None), dict(route, permit=first_permit),
+                    dict(current, model="changed"), dict(current, account=_sha("changed")),
+                    dict(current, config_revision=2), dict(current, extra="unknown")):
+            with rejects("invalid assignment admission"):
+                _assignment(db, project, sid, task, assignment, run, bot, bad)
+        # CTSK 9 requires both history directions to be revoked before
+        # rotating model_access. Keep that guard enabled throughout the drill.
+        for kind in ("source", "target"):
+            base._policy(db, kind, sid, revision=2, epoch=2, scope="none", project=project)
+        with rejects("invalid assignment admission"):
+            db.execute("DELETE FROM model_access WHERE owner_id=? AND space_id=? AND session_id=?",
+                       (*project, sid))
+            _assignment(db, project, sid, task, assignment, run, bot, current)
+        with rejects("invalid assignment admission"):
+            # Even when the access row and submitted route agree, a permit
+            # issued to a different session cannot pass the live digest check.
+            db.execute("UPDATE model_access SET permit=? WHERE owner_id=? AND space_id=? AND session_id=?",
+                       (first_permit, *project, sid))
+            _assignment(db, project, sid, task, assignment, run, bot, dict(route, permit=first_permit))
+        _assignment(db, project, sid, task, assignment, run, bot, current)
+        db.execute("INSERT INTO dispatch_gates VALUES(?,?,?,?,'bot_model',1,0,1)", (*project, task, run))
+        _claim(db, project, assignment)
+        _require(db.execute("SELECT count(*) FROM bot_live_claim WHERE assignment_id=?",
+                            (assignment,)).fetchone() == (1,), "second session cannot claim")
+        _require(not db.execute("PRAGMA foreign_key_check").fetchall(), "invalid sibling claim")
+
+
+def _admit_model(db, base, project, other, sid, meter, rejects):
+    owner, space = project
+    task, assignment = _id(db), _id(db)
+    run = _sha(task + "run")
+    api = meter == "rounds"
+    frozen, permit, budget = _model_request(db, project, sid, task, meter)
+    route = dict(frozen, permit=permit)
+    for bad in (route, dict(frozen, permit=None), dict(frozen, extra=1)):
+        with rejects("invalid trial"):
+            seed(db, owner, space, _config(bad))
     # Freeze each bad route in its own verified binding, so comparing against
     # the trial alone would let these mismatched reservations through.
     bad = [dict(billing="chatgpt_plan" if api else "api_project"),
            dict(auth_method="chatgpt_oauth" if api else "api_key"),
-           dict(provider="anthropic"), dict(meter="single" if api else "rounds"),
-           dict(permit=_sha("other project"))]
+           dict(provider="anthropic"), dict(meter="single" if api else "rounds")]
     for change in bad:
         with rejects("invalid assignment admission"):
-            changed = route | change
+            changed = frozen | change
             invalid = seed(db, owner, space, _config(changed))
             _reserve_model(db, project, sid, task, assignment, budget)
-            _assignment(db, project, sid, task, assignment, run, invalid, changed)
-    bot = seed(db, owner, space, _config(route))
+            _assignment(db, project, sid, task, assignment, run, invalid, dict(changed, permit=permit))
+    bot = seed(db, owner, space, _config(frozen))
+    sibling, = db.execute("SELECT session_id FROM model_access WHERE owner_id=? AND space_id=? AND session_id<>?",
+                          (*project, sid)).fetchone()
+    _sibling(db, base, project, sibling, bot, frozen, permit, rejects)
     bind(db, owner, other, bot)
     before = _heads(db)
     db.execute("UPDATE bot_profile SET label='Renamed',display_rev=display_rev+1 WHERE owner_id=? AND bot_id=?",
@@ -246,7 +294,7 @@ def _completed_history(db, project, sid, task):
 
 def _model(db, base, project, other, sid, meter, rejects):
     owner, space = project
-    task, assignment, run, bot, route = _admit_model(db, project, other, sid, meter, rejects)
+    task, assignment, run, bot, route = _admit_model(db, base, project, other, sid, meter, rejects)
     api = meter == "rounds"
     live = "SELECT count(*) FROM bot_live_claim WHERE assignment_id=?"
     attempt = dict(status="running", dispatch="may_have_sent", purpose="space_reasoning",
@@ -440,7 +488,7 @@ def verify(db):
     with _undo(db, "assignment_cases"):
         a, b, c, sid = (_id(db) for _ in range(4))
         for project in a, b, c:
-            base._seed(db, (owner, project), sessions=(sid if project == a else _id(db),))
+            base._seed(db, (owner, project), sessions=(sid, _id(db)) if project == a else (_id(db),))
         with _undo(db, "ordinary"):
             task = _id(db)
             base._claim(db, task, sid, legacy=True, project=(owner, a))
