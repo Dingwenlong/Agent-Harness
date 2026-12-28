@@ -256,7 +256,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   const gates=dispatchController(send,()=>canDispatch&&!disconnected,
     (title,message,body,action,cancel)=>confirm(epoch,title,message,body,action,cancel),()=>journal)
   const observer=consoleReader(send,detail,()=>canWatch&&!disconnected,notify,gates.issue)
-  const center=centerReader(send,()=>canWatch&&!disconnected,notify,()=>canCenterBots&&!disconnected)
+  const center=centerReader(send,()=>canWatch&&!disconnected,notify,()=>canCenterBots&&!disconnected,gates.issue)
   // Inline runs and the console share the native reader. A session event only
   // invalidates its own projection. Re-read the exact message and task binding.
   const executions=new Map<string,{watch:ReturnType<typeof watchPage>;timer:ReturnType<typeof setTimeout>}>()

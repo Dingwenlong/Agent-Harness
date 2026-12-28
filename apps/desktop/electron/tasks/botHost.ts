@@ -25,6 +25,7 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
   const has=(cap:string)=>features.includes(cap)
   check(hex(workspace,64)&&has("bot_receipt_v1")&&has("bot_read_v1")&&actions.includes("operation.get"))
   const ready=enabled&&has("assignment_request_v1")
+  const models=ready&&has("task_center_bot_v1")&&has("assignment_read_v1")
   const readOnly=!ready&&!has("bot_maintenance_v1")
   const refs=new Map<string,{space:string|null,name:string,id:string,until:number}>()
   let generation=0
@@ -64,6 +65,10 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
           const prior=lookup(null,k,v)
           if(prior)out[k==="bot_id"?"profile_ref":"draft_ref"]=prior
         }
+      }else if(k==="model_member"&&space&&v===true&&hex((row as Fields).bot_id)){
+        out.model_member=true
+      }else if(k==="kind"&&models&&v==="bot_model"&&space&&hex((row as Fields).assignment_id)){
+        out.kind=v
       }else if(visible.has(k))out[k]=clean(space,v,depth+1)
     }
     return out
@@ -126,7 +131,7 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
         ].join(" · "):"Σ "+rows.items.length
         let work:unknown
         if(space&&p.action==="assignment.request"&&row){
-          work=await send({op:"bot.read",space,request:{action:"assignment.list",bot_id:row.bot_id}})
+          work=await send({op:"bot.read",space,request:{action:"assignment.list",bot_id:row.bot_id,...models&&{models:true}}})
           check(current())
         }
         return {summary,stamp:JSON.stringify([row??rows.items,work])}
@@ -174,6 +179,8 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
     }
     if(!write){
       check((space===null?reads:scoped).includes(action)&&(!action.startsWith("assignment.")||has("assignment_read_v1")))
+      check(!Object.hasOwn(request,"models"))
+      if(models&&action.startsWith("assignment."))request.models=true
       const row=await send({op:"bot.read",...scope,request}).catch(error=>{
         if(current())clear()
         throw error

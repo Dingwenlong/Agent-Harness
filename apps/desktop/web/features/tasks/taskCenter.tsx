@@ -8,6 +8,7 @@ import {useOverlayTitle} from "../../shell/shell"
 import {useBotActivity} from "../bots/botRail"
 import {centerWork,memberWork} from "../bots/botStatus"
 import "./taskCenter.css"
+import {DispatchButton} from "./dispatch"
 
 export type CenterPosition={query:CenterQuery;scroll:number}
 type Props={
@@ -98,6 +99,8 @@ export function TaskCenter({project,back,open,badge,restore}:Props){
   const [text,setText]=useState("")
   const [composing,setComposing]=useState(false)
   const [page,setPage]=useState<CenterPage>()
+  const [model,setModel]=useState<{ref:string;target:CenterTarget}>()
+  const confirming=useRef(false)
   const [live,stream]=useState<string>()
   const [error,fail]=useState<ConsoleError|"offline">()
   const [changed,note]=useState(false)
@@ -116,6 +119,7 @@ export function TaskCenter({project,back,open,badge,restore}:Props){
     const prior=current.current
     if(prior)void api.close(prior.snapshot).catch(()=>{})
     current.current=undefined
+    setModel(undefined)
     setPage(undefined)
     stream(undefined)
   }
@@ -138,6 +142,7 @@ export function TaskCenter({project,back,open,badge,restore}:Props){
       return
     }
     const seq=++request.current
+    if(!soft)setModel(undefined)
     reading.current=true
     queued.current=false
     wait(true);fail(undefined);note(restart);setQuery(input)
@@ -166,17 +171,25 @@ export function TaskCenter({project,back,open,badge,restore}:Props){
       }
       const next=result.ok
       current.current=next
+      setModel(undefined)
       setQuery({...input,cursor:next.current})
       setPage(next);wait(false)
+      // Only an authoritative bookmark can carry an open receipt across a
+      // refresh. Never reuse a row offset, previous receipt or previous gate.
+      if(soft&&model&&next.focus){
+        const row=next.rows.find(r=>r.ref===next.focus&&r.kind==="bot_model")
+        if(row)void visit(row,next)
+      }
       if(!soft&&!position.current&&content.current)content.current.scrollTop=0
     }catch{if(seq===request.current)clear("unavailable")}
   }
-  async function visit(row:CenterRow){
-    if(!open||!page||reading.current||page!==current.current)return
+  async function visit(row:CenterRow,source=page){
+    if(!open||!source||reading.current||source!==current.current)return
+    if(source===page&&model?.ref===row.ref){setModel(undefined);return}
     const seq=++request.current
     reading.current=true;wait(true)
     try{
-      const result=await api.resolve(page.snapshot,row.ref)
+      const result=await api.resolve(source.snapshot,row.ref)
       if(seq!==request.current)return
       if("error" in result){
         if(result.error==="changed"){
@@ -185,8 +198,13 @@ export function TaskCenter({project,back,open,badge,restore}:Props){
         }else clear(result.error)
         return
       }
-      restore.current={query,scroll:content.current?.scrollTop??0}
-      await open(result.ok)
+      if(row.kind==="bot_model"){
+        if(result.ok.kind!=="bot_model"||!result.ok.receipt){clear("denied");return}
+        setModel({ref:row.ref,target:result.ok})
+      }else{
+        restore.current={query,scroll:content.current?.scrollTop??0}
+        await open(result.ok)
+      }
       if(seq===request.current){
         reading.current=false;wait(false)
         if(queued.current)void load(query,true)
@@ -208,7 +226,7 @@ export function TaskCenter({project,back,open,badge,restore}:Props){
     void load({...query,cursor:null},false,true)
   })
   const focus=React.useEffectEvent(()=>{
-    if(!reading.current&&page)void load(query,true)
+    if(!reading.current&&page&&!confirming.current)void load(query,true)
   })
   useLayoutEffect(()=>{
     mounted.current=true
@@ -370,10 +388,20 @@ export function TaskCenter({project,back,open,badge,restore}:Props){
         </div>}
         {page?.rows.map((row,i)=>{
           const group=segment(row)
+          const target=model?.ref===row.ref?model.target:undefined
+          const receipt=target?.receipt
           return <React.Fragment key={row.ref}>
             {query.group==="all"&&(!i||segment(page.rows[i-1])!==group)&&
               <h2>{tr(group==="handle"?"center.handle":groups[group])}</h2>}
             <Row row={row} busy={busy} open={open?()=>void visit(row):undefined}/>
+            {receipt&&<section className="tc-model" aria-label={tr("bm.modelRecord")}>
+              <b>{receipt.model}</b>
+              <span>{receipt.provider} · {tr(receipt.billing==="chatgpt_plan"?"bm.planBilling":"bm.apiBilling")}</span>
+              <span>{tr("bm.modelCalls",{version:receipt.version,count:receipt.attempts})}</span>
+              {target?.dispatch&&<DispatchButton key={target.dispatch.action} action={target.dispatch} disabled={busy}
+                confirming={confirming} recheck={()=>void load(query,true)}/>}
+              <button aria-label={tr("common.close")} onClick={()=>setModel(undefined)}><X size={15}/></button>
+            </section>}
           </React.Fragment>
         })}
         {page&&(page.previous||page.next)&&<div className="tc-pages">

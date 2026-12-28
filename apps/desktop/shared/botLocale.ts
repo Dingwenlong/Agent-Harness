@@ -1,5 +1,10 @@
 // Ordinary member UI. Decisions use the independently versioned Win32 manifest.
 export const botLocale={
+  "bm.modelRecord":["模型委托","Model assignment","模型委派"],
+  "bm.modelPending":["模型渠道尚未核验。可查看原单，暂不能发送新委托。","Model channels are not verified. Existing records are available, but new assignments are disabled.","模型管道尚未驗證。可查看原紀錄，暫時無法傳送新委派。"],
+  "bm.modelCalls":["成员 v{version} · 已请求 {count} 次","Member v{version} · Requests: {count}","成員 v{version} · 已要求 {count} 次"],
+  "bm.planBilling":["ChatGPT 套餐","ChatGPT plan","ChatGPT 方案"],
+  "bm.apiBilling":["项目 API","Project API","專案 API"],
   "bm.submitted":["保存结果需核对。请对照下方最新版本，关闭窗口前可复制本次修改。","Check the save against the latest version below. Copy your edits before closing.","請核對儲存結果與下方最新版本。關閉視窗前可複製這次的修改。"],
   "bm.dismiss":["收起并清除这份副本","Discard this copy","收合並清除這份副本"],
   "bm.clearQuestion":["原单结果仍不确定，解除本机待核对标记？","Outcome unknown. Clear this local reminder?","原紀錄結果仍不確定，要解除本機待確認標記嗎？"],

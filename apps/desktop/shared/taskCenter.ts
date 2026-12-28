@@ -8,7 +8,11 @@ export const legacyStates=[
 export type CenterQuery=ConsoleFilter & {
   scope:string;legacyStatus:typeof legacyStates[number]|null;cursor:string|null
 }
-export type CenterKind="task"|"plan"|"job"|"mode"|"run"
+export type CenterKind="task"|"plan"|"job"|"mode"|"run"|"bot_model"
+export type ModelReceipt={
+  provider:"openai"|"anthropic"|"google"|"deepseek";model:string;version:number;attempts:number
+  billing:"chatgpt_plan"|"api_project"
+}
 export type CenterRow={
   ref:string;kind:CenterKind;title:string;projectLabel:string;sourceLabel:string|null;removed:boolean
   mode:"work"|"coding";group:ConsoleGroup;stage:string;outcome:string
@@ -22,7 +26,8 @@ export type CenterPage={
   memberGroups?:string[][]
   live:boolean;focus?:string
 }
-export type CenterTarget={kind:CenterKind;space:string;id:string;board:number|null;session:string|null;background?:true}
+export type CenterTarget={kind:CenterKind;space:string;id:string;board:number|null;session:string|null;background?:true
+  receipt?:ModelReceipt;dispatch?:import("./agentConsole").DispatchAction}
 export type CenterAPI={
   initial:()=>Promise<{home:string;spaces:import("./projectTasks").Project[];enabled:boolean}|null>
   available:()=>Promise<boolean>

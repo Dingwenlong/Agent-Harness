@@ -57,6 +57,43 @@ const assigned={...row,bot}
 answer=()=>({...data,rows:[assigned]})
 await denied(shape)
 await denied({...shape,bots:true})
+// A model assignment is negotiated separately from the original B1 rows.
+// Only a fresh resolve reveals a receipt. Neither gate nor account is IPC data.
+{
+  const receipt={model:"test-mini",provider:"openai",version:2,billing:"api_project",attempts:2}
+  const entry={...row,kind:"bot_model",bot,receipt,account:secret}
+  let active=true,report=receipt,gate=null,valid
+  const models=centerReader(async q=>{
+    if(q.op==="dispatch.inspect")return {dispatch:gate}
+    return q.input.resolve?{kind:entry.kind,space:home,id,session:home,board:null,receipt:report,
+      dispatch:{token:secret},account:secret}:{...data,rows:[entry]}
+  },()=>false,()=>{},()=>active,(_,space,task,current)=>{
+    assert.deepEqual([space,task],[home,id])
+    valid=current
+    return {action:"hold",token:proof.slice(0,32)}
+  })
+  async function read(){
+    const {ok}=await models.list(shape)
+    assert(!JSON.stringify(ok).includes("test-mini"))
+    return models.resolve({view:"center",snapshot:ok.snapshot,ref:ok.rows[0].ref})
+  }
+  const first=await read()
+  assert.deepEqual(first.ok.receipt,receipt)
+  assert(!first.ok.dispatch&&!JSON.stringify(first).includes(secret))
+  gate={action:"hold"}
+  const next=await read()
+  assert.equal(next.ok.dispatch.action,"hold")
+  assert(valid())
+  models.reset()
+  assert(!valid())
+  gate=null
+  for(const bad of [{provider:"other"},{model:"Z:/private"},{account:secret},{attempts:7},{billing:"chatgpt_plan"}]){
+    report={...receipt,...bad}
+    assert.equal((await read()).error,"denied")
+  }
+  active=false
+  assert.equal((await models.list(shape)).error,"denied")
+}
 let negotiated=true,projection=assigned,observed
 const enhanced=centerReader(async({input})=>{
   observed=input

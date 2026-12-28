@@ -1,5 +1,8 @@
 .task-center{display:flex;flex:1;min-width:0;min-height:0;container-type:inline-size;color:var(--ink);font-size:var(--read-label)}
 .tc-scroll{flex:1;min-width:0;min-height:0;overflow:auto}
+.tc-model{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin:0 0 12px;padding:12px 16px;border-radius:8px;color:var(--secondary);background:var(--sheet)}
+.tc-model b{overflow-wrap:anywhere;min-width:0;color:var(--ink)}
+.tc-model button:last-child{margin-inline-start:auto}
 .tc-content{width:min(calc(100% - clamp(36px,10cqi,104px)),946px);margin:clamp(22px,4cqi,42px) auto 32px}
 .tc-title,.tc-filter,.tc-tabs,.tc-back,.tc-search,.tc-pages,.tc-reading{display:flex;align-items:center;flex-wrap:wrap}
 .tc-title{gap:10px 12px}

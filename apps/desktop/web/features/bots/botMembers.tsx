@@ -11,13 +11,13 @@ type Binding={
 }
 type Member={
   bot_id:string;label:string;head_version:number;control_epoch:number;status:"active"|"paused"|"archived"
-  profile_ref?:string;binding?:Binding;available?:boolean
+  profile_ref?:string;binding?:Binding;available?:boolean;model_member?:boolean
 }
 type Role={role:string;instructions:string;deliverable:string;requirements:string[]}
 type Draft={draft_id:string;draft_rev:number;base_version:number;role:Role}
 type Trial={trial_id:string;draft_ref?:string;draft_rev:number;expires_ms:number;verdict:string;current:boolean}
 type Skill={name:string;slug:string;version:number;digest:string;checks:("order"|"coverage"|"duplicates")[]}
-type Work={task_id:string;state:string;version:number;outcome:string}
+type Work={task_id:string;state:string;version:number;outcome:string;kind?:"bot_model"}
 const phases:Record<string,string>={queued:"scheduled",running:"running",waiting_approval:"auth",blocked:"stuck",
   failed:"error",cancelled:"cancelled",needs_review:"needsReview"}
 const outcomes:Record<string,string>={pending:"pending",accepted:"finished",rejected:"rejected",
@@ -249,20 +249,22 @@ function MemberView({details,tab,show,mode,write,space,onPick,onOpen}:{
       {!mode.enabled&&<p>{tr(mode.maintenance?"bm.restricted":"bm.readOnly")}</p>}
       {tab==="chat"&&<>
         <p>{details.bound?.role.role??details.published?.role.role??details.draft?.role.role}</p>
-        <p>{tr("bm.boundary")}</p>
-        {row.available&&mode.enabled&&b?.version&&b.binding_rev?
+        <p>{tr(row.model_member?"bm.modelPending":"bm.boundary")}</p>
+        {row.model_member?null:row.available&&mode.enabled&&b?.version&&b.binding_rev?
           <><button className="bm-primary" onClick={()=>onPick({bot_id:row.bot_id,label:row.label,version:b.version!,expected:b.binding_rev!})}>
             {tr("bm.invite")}</button><p>{tr("bm.note")}</p></>:
           <button onClick={()=>show("role")}>{tr("bm.setup")}<ChevronRight/></button>}
       </>}
       {tab==="role"&&<RolePanel details={details} mode={mode} write={write} space={space}/>}
       {tab==="memory"&&<p>{tr("bm.noMemory")}</p>}
-      {tab==="skills"&&<><p>{tr("bm.boundary")}</p>
+      {tab==="skills"&&<><p>{tr(row.model_member?"bm.modelPending":"bm.boundary")}</p>
         {details.skills.length?<ol>{details.skills.map(s=><li key={s.slug}>{skillLabel(s)}</li>)}</ol>:
           <p>{tr(row.available?"bm.noSkills":"bm.missing")}</p>}
       </>}
       {tab==="routines"&&<p>{tr("bm.noRoutines")}</p>}
-      {tab==="work"&&(details.work.length?details.work.map(w=><button className="bm-record" key={w.task_id} onClick={()=>onOpen(w.task_id)}>
+      {tab==="work"&&(details.work.length?details.work.map(w=>w.kind==="bot_model"?
+        <div className="bm-record" key={w.task_id}><FileText/><span>{tr("bm.modelRecord")} · v{w.version}</span>{workStatus(w)}</div>:
+        <button className="bm-record" key={w.task_id} onClick={()=>onOpen(w.task_id)}>
         <FileText/><span>{tr("bm.open")} · v{w.version}</span>{workStatus(w)}<ChevronRight/>
       </button>):<p>{tr("bm.noWork")}</p>)}
     </div>

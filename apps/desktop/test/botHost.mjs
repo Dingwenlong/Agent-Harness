@@ -32,6 +32,22 @@ async function scopedRefs(){
   const other="8".repeat(32)
   const calls=[]
   const journal={...client,list:()=>[],record:()=>true,clear:()=>{}}
+  const assignmentRow={assignment_id:"9".repeat(32),task_id:"1".repeat(32),kind:"bot_model",account:"hidden"}
+  const enhanced=botHost(async m=>{
+    if(m.request.action==="bot.binding.list")return {bot_id:member,model_member:true,available:false,route:{model:"hidden"}}
+    assert.equal(m.request.models,true)
+    return {items:[assignmentRow]}
+  },workspace,[...caps,"assignment_read_v1","task_center_bot_v1"],[...actions,"bot.binding.list","assignment.list"],journal,true)
+  const scoped=await enhanced.invoke(false,space,{action:"bot.binding.list"},current)
+  assert.equal(scoped.available,false)
+  assert.equal(scoped.model_member,true)
+  assert(!Object.hasOwn(scoped,"route"))
+  const listRequest={action:"assignment.list",bot_id:scoped.bot_id}
+  await assert.rejects(enhanced.invoke(false,space,{...listRequest,models:true},current))
+  const read=await enhanced.invoke(false,space,listRequest,current)
+  assert.equal(read.items[0].kind,"bot_model")
+  assert(!Object.hasOwn(read.items[0],"account"))
+  assert.notEqual(read.items[0].assignment_id,assignmentRow.assignment_id)
   const readActions=["bot.list","bot.get","bot.binding.list","bot.binding.get","assignment.get","operation.get"]
   const all=[...readActions,"bot.trial","bot.revision.publish","bot.binding.enable","bot.binding.revoke","assignment.request"]
   const raw={bot_id:member,draft_id:"0".repeat(32),assignment_id:"9".repeat(32),trial_id:"a".repeat(32),slug:"e".repeat(32)}

@@ -42,14 +42,15 @@ async function fixture(){
         if(scope!==((r.action.startsWith("bot.binding.")||r.action==="assignment.list")?space:null))throw Error("scope")
         if(r.bot_id&&r.bot_id!==(scope?projectId:id))throw Error("wrong reference")
         const project={...member,bot_id:projectId,profile_ref:id,binding,
-          available:binding?.status==="verified"&&member?.status==="active",trials:trial?[trial]:[]}
+          model_member:!!window.modelMember,available:!window.modelMember&&binding?.status==="verified"&&member?.status==="active",trials:trial?[trial]:[]}
         switch(r.action){
           case "bot.list":return {items:member?[member]:[]}
           case "bot.binding.list":return {items:binding?[project]:[],skills}
           case "bot.get":return {...member,drafts:draft&&!member.head_version?[draft]:[]}
           case "bot.binding.get":return project
           case "bot.revision.get":return {...draft,version:r.version}
-          case "assignment.list":return {items:binding?.version?[{task_id:"root-task",version:1,state:"completed",outcome:"accepted"}]:[]}
+          case "assignment.list":return {items:binding?.version?[{task_id:"root-task",version:1,state:"completed",outcome:"accepted",
+            ...(window.modelMember&&{kind:"bot_model"})}]:[]}
           default:throw Error("unexpected read")
         }
       },
@@ -132,6 +133,33 @@ async function fixture(){
         </div></div>))
       }
       window.rail(false)
+    }
+    window.modelCenter=async()=>{
+      applyLocale("zh-CN")
+      let held=false,seq=0
+      window.controls=[]
+      window.harness.projects.dispatch=async token=>{
+        window.controls.push(token)
+        held=!held
+      }
+      window.harness.projects.center={
+        close:async()=>{},release:async()=>{},
+        page:async()=>{
+          const ref="model-"+(++seq)
+          return {ok:{snapshot:"s"+seq,at:Date.now(),coverage:"full",current:null,focus:seq>1?ref:null,
+            scopes:[],live:false,counts:{all:1,attention:0,active:1,ended:0,acceptance:0},
+            rows:[{ref,kind:"bot_model",mode:"work",group:"active",stage:held?"paused":"running",
+              title:"Member assignment",projectLabel:"Alpha",created:null}]}}
+        },
+        resolve:async(snapshot,ref)=>{
+          if(window.modelDenied||snapshot!=="s"+seq||ref!=="model-"+seq)return {error:"denied"}
+          return {ok:{kind:"bot_model",dispatch:{action:held?"release":"hold",token:ref},
+            receipt:{provider:"openai",model:"example-mini",billing:"api_project",version:1,attempts:2}}}
+        }
+      }
+      const {TaskCenter}=await import("./web/features/tasks/taskCenter")
+      flushSync(()=>app.render(<TaskCenter project={{id:space,name:"Alpha"}} restore={{current:undefined}}
+        open={async()=>{window.openedLocal=true}}/>))
     }
     render()
   `},loader:{".svg":"dataurl"},define:{"process.env.NODE_ENV":'"production"'},
@@ -222,7 +250,19 @@ async function check(page){
   await page.keyboard.press("Enter")
   await primary.click()
   assert.deepEqual(await page.evaluate(()=>window.picked),{bot_id:"c".repeat(32),label:"清单助理",version:1,expected:1})
-  await page.evaluate(()=>{window.enabled=false;window.readOnly=true})
+  // A verified model member may keep its receipts, but must never take the
+  // local send path or try to open an unrelated ordinary task.
+  await page.evaluate(()=>{window.modelMember=true;window.record=null;window.picked=null})
+  await entry.click()
+  await dialog.getByText(/模型渠道尚未核验/).waitFor()
+  assert.equal(await dialog.locator('[role=tabpanel] .bm-primary').count(),0)
+  await tab(5).click()
+  await dialog.locator(".bm-record").filter({hasText:"模型委托"}).waitFor()
+  assert.equal(await dialog.locator("button.bm-record").count(),0)
+  await page.keyboard.press("Escape")
+  await dialog.waitFor({state:"detached"})
+  assert.deepEqual(await page.evaluate(()=>[window.picked,window.record]),[null,null])
+  await page.evaluate(()=>{window.modelMember=false;window.enabled=false;window.readOnly=true})
   await entry.click()
   await tab(1).click()
   await dialog.locator(".bm-version").waitFor()
@@ -296,6 +336,22 @@ try{
   await check(page)
   await railCheck(page)
   await checkBotRoutes(page)
+  await page.evaluate(()=>window.modelCenter())
+  await page.locator('.tc-line[data-kind="bot_model"]').click()
+  const detail=page.locator(".tc-model")
+  await detail.getByText("example-mini").waitFor()
+  const control=detail.locator(".dispatch-action")
+  await control.click()
+  await page.locator('.tc-line[data-stage="paused"]').waitFor()
+  await control.click()
+  await page.locator('.tc-line[data-stage="running"]').waitFor()
+  await control.waitFor()
+  assert.deepEqual(await page.evaluate(()=>window.controls),["model-1","model-2"])
+  assert.equal(await page.evaluate(()=>!!window.openedLocal),false)
+  await page.evaluate(()=>{window.modelDenied=true})
+  await page.locator(".tc-refresh").click()
+  await page.locator('.tc-empty[role="alert"]').waitFor()
+  assert.equal(await detail.count(),0)
   assert.deepEqual(errors,[])
   console.log("BOT-06 renderer fixture passed · 3 languages, 4 widths, 6 tabs, selection, maintenance, project rail, scoped cockpit, disconnect")
 }finally{

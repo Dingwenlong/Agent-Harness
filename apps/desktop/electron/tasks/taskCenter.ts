@@ -2,6 +2,8 @@ import {randomBytes} from "node:crypto"
 import {legacyStates,type CenterPage,type CenterQuery,type CenterTarget,type CenterRow} from "../../shared/taskCenter"
 import {stages,outcomes,type ConsoleResult} from "../../shared/agentConsole"
 import {watchPage,type Send,type Watermark,stale} from "./consoleWatch"
+import type {dispatchController,NativeGate} from "./dispatch"
+type Issue=ReturnType<typeof dispatchController>["issue"]
 
 const token=()=>randomBytes(16).toString("hex")
 const valid=(s:unknown):s is string=>typeof s==="string"&&/^[0-9a-f]{32}$/.test(s)
@@ -31,8 +33,8 @@ type Binding={
 }
 const equal=(a:Key,b:Key)=>a.space===b.space&&a.kind===b.kind&&a.id===b.id
 const command=(input:unknown)=>({op:"space.page",view:"center",input})
-export function centerReader(send:Send,events:()=>boolean,notify:(snapshot:string,reset:boolean)=>void,bots:()=>boolean=()=>false){
-  const page=pageReader(send,events,notify,bots,false)
+export function centerReader(send:Send,events:()=>boolean,notify:(snapshot:string,reset:boolean)=>void,bots:()=>boolean=()=>false,issue?:Issue){
+  const page=pageReader(send,events,notify,bots,false,issue)
   // The rail can only request a summary of a host-issued project scope.
   // Its watch has its own generation and cannot replace page or return grants.
   const rail=pageReader(send,events,notify,bots,true)
@@ -49,8 +51,9 @@ export function centerReader(send:Send,events:()=>boolean,notify:(snapshot:strin
   }
   return {list,resolve:page.resolve,project:page.project,observation,reset(){page.reset();rail.reset()}}
 }
-function pageReader(send:Send,events:()=>boolean,notify:(snapshot:string,reset:boolean)=>void,bots:()=>boolean,rail:boolean){
+function pageReader(send:Send,events:()=>boolean,notify:(snapshot:string,reset:boolean)=>void,bots:()=>boolean,rail:boolean,issue?:Issue){
   let binding:Binding|undefined,generation=0
+  let selected:Key|undefined
   // Aliases only select a filter. Every read reauthorizes that scope in Rust.
   let aliases=new Map<string,Scope>()
   let bookmark:{row:Key;cursor:Cursor;filter:Filter;expires:number;page:string|null}|undefined
@@ -62,6 +65,7 @@ function pageReader(send:Send,events:()=>boolean,notify:(snapshot:string,reset:b
   }
   function clear(){
     generation++
+    selected=undefined
     binding?.watch?.close()
     binding=undefined
   }
@@ -128,8 +132,10 @@ function pageReader(send:Send,events:()=>boolean,notify:(snapshot:string,reset:b
     const grouped=new Map<string,{label:string;refs:string[]}>(), assigned=new Set<string>()
     const rows=v.rows.map((r):CenterRow=>{
       const projectLabel=labels.get(r.space)
-      check(projectLabel&&(!filter.space||filter.space===r.space)&&kinds.includes(r.kind)&&
-        (["task","plan"].includes(r.kind)?valid(r.id):label(r.id,256))&&label(r.title,48)&&
+      const model=r.kind==="bot_model"
+      check(projectLabel&&(!filter.space||filter.space===r.space)&&
+        (model?filter.bots&&r.mode==="work"&&Array.isArray(r.boards)&&!r.boards.length:kinds.includes(r.kind))&&
+        (model||["task","plan"].includes(r.kind)?valid(r.id):label(r.id,256))&&label(r.title,48)&&
         modes.includes(r.mode)&&(filter.mode==="all"||r.mode===filter.mode)&&groups.includes(r.group)&&
         (filter.group==="all"||r.group===filter.group)&&typeof r.stage==="string"&&typeof r.outcome==="string"&&
         (Object.hasOwn(stages,r.stage)||legacyStates.some(x=>x===r.stage))&&
@@ -144,7 +150,7 @@ function pageReader(send:Send,events:()=>boolean,notify:(snapshot:string,reset:b
       let member:Pick<CenterRow,"botRef"|"botLabel">={}
       if(Object.hasOwn(r,"bot")){
         const b=r.bot
-        check(filter.bots&&r.kind==="task"&&b&&exact(b,["space","id","label"])&&
+        check(filter.bots&&(r.kind==="task"||model)&&b&&exact(b,["space","id","label"])&&
           b.space===r.space&&valid(b.id)&&label(b.label,64))
         const botRef=token()
         const key=r.space+"/"+b.id,task=r.space+"/"+r.id
@@ -183,6 +189,7 @@ function pageReader(send:Send,events:()=>boolean,notify:(snapshot:string,reset:b
     }
     aliases=fresh
     binding?.watch?.close()
+    if(selected&&![...next.rows.values()].some(row=>equal(row,selected!)))selected=undefined
     binding=next
     bookmark=undefined
     return {snapshot,at:v.at,offset:v.offset,coverage:v.coverage,counts,scopes,rows,previous,next:following,current,
@@ -233,14 +240,36 @@ function pageReader(send:Send,events:()=>boolean,notify:(snapshot:string,reset:b
       if(!b||b.snapshot!==input.snapshot||performance.now()>=b.expires||!!b.filter.bots!==bots())throw stale()
       const row=b.rows.get(input.ref)
       check(row)
+      // Get the C2 hint first. The subsequent resolve must still authorize
+      // this exact row in the same snapshot before a token is issued.
+      let gate:NativeGate|undefined
+      if(row.kind==="bot_model"&&issue){
+        const inspection=await send<{dispatch?:NativeGate}>({op:"dispatch.inspect",space:row.space,id:row.id})
+        current()
+        gate=inspection.dispatch
+      }
       const dest=await send<CenterTarget>(command({...b.filter,cursor:b.cursor,resolve:{...row,snapshot:b.cursor.snapshot}}))
       current()
       if(binding!==b||performance.now()>=b.expires||!!b.filter.bots!==bots())throw stale()
       check(equal(row,dest)&&(dest.session===null||valid(dest.session))&&
         (dest.board===null||count(dest.board)&&dest.board>0))
+      const extra:Pick<CenterTarget,"receipt"|"dispatch">={}
+      if(row.kind==="bot_model"){
+        const r=dest.receipt
+        check(b.filter.bots&&dest.board===null&&valid(dest.session)&&r&&
+          exact(r,["model","provider","billing","version","attempts"])&&
+          label(r.model,128)&&/^[A-Za-z0-9][A-Za-z0-9_.:/-]*$/.test(r.model)&&!/(?:\/\/|\.\.|:\/)/.test(r.model)&&
+          count(r.version)&&r.version>0&&count(r.attempts)&&
+          (r.billing==="chatgpt_plan"?r.provider==="openai"&&r.attempts===1&&!gate:
+            r.billing==="api_project"&&["openai","anthropic","google","deepseek"].includes(r.provider)&&r.attempts<=6))
+        extra.receipt=r
+        if(!selected||!equal(selected,row))selected=row
+        const scope=selected
+        if(gate)extra.dispatch=issue?.(gate,row.space,row.id,()=>selected===scope&&bots())
+      }else selected=undefined
       bookmark={row,filter:b.filter,cursor:b.cursor,expires:b.expires,page:
         Array.from(b.pages).find(([,c])=>c.offset===b.cursor.offset)?.[0]??null}
-      return {kind:row.kind,space:row.space,id:row.id,board:dest.board,session:dest.session}
+      return {kind:row.kind,space:row.space,id:row.id,board:dest.board,session:dest.session,...extra}
     })
   }
   return {list,resolve,reset,observation,project,owns:(snapshot:string)=>binding?.snapshot===snapshot,
