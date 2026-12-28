@@ -67,28 +67,46 @@ fn fields(data: &Value, names: &[&str]) -> Result<Text> {
     }
 }
 
-fn details(a: &ExecutionAuthority, space: Option<&str>, p: &Intent) -> Result<Disclosure> {
-    a.check()?;
-    let (action, kind, effect) = target(&p.action).ok_or(DENIED)?;
-    let data = &p.disclosure;
-    let request = &data["request"];
+// Missing routing evidence is not a local route. The maintenance actions can
+// still tighten a binding without resolving an obsolete execution config.
+fn check_route(action: &str, data: &Value) -> Result<()> {
     let assignment = action == "assignment.request";
     let config = if assignment {
         &data["member"]["config"]
     } else {
         &data["config"]
     };
-    if assignment || !config.is_null() {
-        // Fail closed as soon as a new route is introduced. It must supply
-        // a separate disclosure of its recipient, provider and billing.
-        if config["route"] != json!({"channel":"local","meter":"local"})
-            || config["actions"] != json!(["checklist"])
-            || config["budget"] != json!({"max_calls":1,"fee":0})
-            || config["boundary"]["network"] != false
-        {
-            return Err(DENIED);
-        }
+    let required = assignment
+        || matches!(
+            action,
+            "bot.trial" | "bot.revision.publish" | "bot.binding.enable" | "bot.binding.resume"
+        );
+    if !required && config.is_null() {
+        return Ok(());
     }
+    let boundary = &config["boundary"];
+    if config["route"] != json!({"channel":"local","meter":"local"})
+        || config["actions"] != json!(["checklist"])
+        || config["budget"] != json!({"max_calls":1,"fee":0})
+        || boundary["network"] != false
+        || boundary["writes"] != false
+        || boundary["location"] != "local"
+        || boundary["action"] != "checklist"
+        || boundary["calls"] != 1
+        || boundary["fee"] != 0
+    {
+        return Err(DENIED);
+    }
+    Ok(())
+}
+
+fn details(a: &ExecutionAuthority, space: Option<&str>, p: &Intent) -> Result<Disclosure> {
+    a.check()?;
+    let (action, kind, effect) = target(&p.action).ok_or(DENIED)?;
+    let data = &p.disclosure;
+    let request = &data["request"];
+    let assignment = action == "assignment.request";
+    check_route(action, data)?;
     let (id, label) = if assignment {
         if data["action"] != action
             || data["max_attempts"] != 1
@@ -307,5 +325,54 @@ impl Receipt {
             return Err("cancelled");
         }
         Ok(self.presentation.presentation_digest)
+    }
+}
+
+#[test]
+fn local_disclosure_cannot_authorize_missing_or_metered_routes() {
+    let local = json!({
+        "route":{"channel":"local","meter":"local"},
+        "actions":["checklist"],"budget":{"max_calls":1,"fee":0},
+        "boundary":{"network":false,"writes":false,"location":"local","action":"checklist","calls":1,"fee":0}
+    });
+    for action in [
+        "bot.trial",
+        "bot.revision.publish",
+        "bot.binding.enable",
+        "bot.binding.resume",
+        "assignment.request",
+    ] {
+        let payload = |config: &Value| {
+            if action == "assignment.request" {
+                json!({"member":{"config":config},"config":local})
+            } else {
+                json!({"config":config,"member":{"config":local}})
+            }
+        };
+        check_route(action, &payload(&local)).unwrap();
+        assert_eq!(check_route(action, &payload(&Value::Null)), Err(DENIED));
+        for (pointer, replacement) in [
+            (
+                "/route",
+                json!({"channel":"model","meter":"single","billing":"chatgpt_plan"}),
+            ),
+            (
+                "/route",
+                json!({"channel":"model","meter":"rounds","billing":"api_project"}),
+            ),
+            ("/boundary/network", json!(true)),
+            ("/boundary/writes", json!(true)),
+            ("/boundary/fee", json!(1)),
+            ("/boundary/calls", json!(6)),
+            ("/budget/fee", json!(1)),
+            ("/budget/max_calls", json!(6)),
+        ] {
+            let mut changed = local.clone();
+            *changed.pointer_mut(pointer).unwrap() = replacement;
+            assert_eq!(check_route(action, &payload(&changed)), Err(DENIED));
+        }
+    }
+    for action in ["bot.pause", "bot.binding.pause", "bot.binding.revoke"] {
+        check_route(action, &json!({})).unwrap();
     }
 }
