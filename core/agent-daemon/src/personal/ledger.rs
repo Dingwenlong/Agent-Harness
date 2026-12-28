@@ -14,6 +14,9 @@ use agent_proto::{
     AuthMethod, BillingSource, DataScope, ModelBackend, Provider, RouteBinding, WorkspaceMode,
 };
 use agent_storage::local_tasks::authority::{ExecutionAuthority, RunKey};
+use agent_storage::local_tasks::store::bots::model_assignment::{
+    CurrentRoute, Member, MemberApproval,
+};
 use agent_storage::local_tasks::store::history as context;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
@@ -215,7 +218,49 @@ pub(super) fn dispatch_checked(
         preferences,
         sender,
         None,
+        None,
     )
+    .map(|row| row.map(|(proof, key, _)| (proof, key)))
+}
+
+/// A host-confirmed member can reserve only the exact channel, input, model
+/// and instruction set shown by Lite. The account reference itself comes
+/// from the trusted vault at prepare and again inside the credential lease.
+pub(super) fn dispatch_member(
+    db: &mut Connection,
+    s: &Scope,
+    c: &Claim<'_>,
+    permit: &str,
+    authority: &ExecutionAuthority,
+    approval: &MemberApproval,
+    leased: CurrentRoute<'_>,
+) -> Result<Option<(Dispatch, RunKey, Member)>> {
+    if s.project.is_none()
+        || c.id != approval.task()
+        || c.text != approval.goal()
+        || c.account != approval.account_label()
+        || c.model != approval.route()["model"]
+        || approval.route()["config_revision"] != s.config
+        || permit != approval.permit()
+        || c.team.is_some()
+        || c.decision_for.is_some()
+        || !approval.api() && c.instructions != digest(&approval.instructions())
+    {
+        return Err(DENIED);
+    }
+    dispatch_inner(
+        db,
+        s,
+        c,
+        approval.api().then_some(permit),
+        Some(permit),
+        None,
+        Sender::Foreground(authority),
+        None,
+        Some((approval, leased)),
+    )?
+    .map(|(proof, key, member)| Ok((proof, key, member.ok_or(DENIED)?)))
+    .transpose()
 }
 
 /// A single owned request issued only after the model reservation commits.
@@ -263,7 +308,7 @@ pub(super) fn dispatch_history(
     {
         return Err(DENIED);
     }
-    let Some((proof, key)) = dispatch_inner(
+    let Some((proof, key, _)) = dispatch_inner(
         db,
         s,
         c,
@@ -272,6 +317,7 @@ pub(super) fn dispatch_history(
         Some((labels, plan.preference_digest)),
         Sender::Foreground(authority),
         Some((plan, &frozen)),
+        None,
     )?
     else {
         return Ok(None);
@@ -295,7 +341,8 @@ fn dispatch_inner(
     preferences: Option<(&[String], &str)>,
     sender: Sender<'_>,
     reuse: Option<(&context::Plan<'_>, &context::Frozen)>,
-) -> Result<Option<(Dispatch, RunKey)>> {
+    approval: Option<(&MemberApproval, CurrentRoute<'_>)>,
+) -> Result<Option<(Dispatch, RunKey, Option<Member>)>> {
     if preferences.is_some()
         && (s.project.is_none() || c.team.is_some() || c.decision_for.is_some())
     {
@@ -336,6 +383,19 @@ fn dispatch_inner(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;
     let h = Home::for_scope(&tx, s)?;
+    let member = if let Some((approval, leased)) = approval {
+        let Sender::Foreground(a) = sender else {
+            return Err(DENIED);
+        };
+        let Some(member) =
+            approval.reserve(&tx, h.owner, &h.space, &h.session, a, leased, c.now_ms)?
+        else {
+            return Ok(None);
+        };
+        Some(member)
+    } else {
+        None
+    };
     let (authority, key, fresh) = match sender {
         Sender::Foreground(a) => {
             // A personal v4 fixture has no project task. A unified project
@@ -346,8 +406,10 @@ fn dispatch_inner(
             let root = c.team.and_then(|v| v["root"].as_str()).unwrap_or(c.id);
             (
                 a,
-                a.key(h.owner, &h.space, root, root, root)
-                    .session(&h.session),
+                member.as_ref().map(Member::key).unwrap_or_else(|| {
+                    a.key(h.owner, &h.space, root, root, root)
+                        .session(&h.session)
+                }),
                 root == c.id,
             )
         }
@@ -459,6 +521,9 @@ fn dispatch_inner(
         WHERE owner_id=?1 AND space_id=?2 AND task_id=?3",
         params![s.owner,h.space,c.id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(storage)?;
     if let Some((hash, grant)) = prior {
+        if member.is_some() || delegated(&tx, &h, c.id)? {
+            return Err(CONFLICT);
+        }
         return if grant != 1 {
             Err(DENIED)
         } else if hash != binding {
@@ -533,6 +598,9 @@ fn dispatch_inner(
     .unwrap_or_else(|| h.scope("local_only", record::source(&h, c.id)));
     tx.execute("INSERT INTO personal_inference(owner_id,space_id,task_id,config_revision,request_digest,model,scope_json,created_at_ms)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![h.owner,h.space,c.id,s.config,binding,c.model,scope.to_string(),c.now_ms]).map_err(lane::constraint)?;
+    if let (Some(member), Some((approval, _))) = (&member, approval) {
+        member.attach(&tx, approval)?;
+    }
     let (auth_method, billing_source) = if permit.is_some() {
         (AuthMethod::ApiKey, BillingSource::ApiProject)
     } else {
@@ -586,21 +654,36 @@ fn dispatch_inner(
     h.event(&tx,c.id,"personal.claimed",json!({"attempt_id":c.id,"config_revision":s.config,"purpose":"space_reasoning","usage_pending":true,
         "provider":provider,"billing_source":billing_source}))?;
     let commit = || {
+        if let Some((approval, _)) = approval {
+            approval.valid()?;
+        }
         tx.commit().map_err(|e| {
-            if reuse.is_some() {
+            if approval.is_some() {
+                "ERR_BOT_UNKNOWN"
+            } else if reuse.is_some() {
                 "ERR_HISTORY_UNKNOWN"
             } else {
                 storage(e)
             }
         })
     };
-    if fresh {
+    if let Some(member) = &member {
+        authority.acquire(&key, member.project_epoch()?, 1, None, commit)?;
+    } else if fresh {
         authority.acquire(&key, s.config, 0, None, commit)?;
     } else {
         authority.authorize(&key, commit)?;
     }
     agent_storage::local_tasks::store::events::notify();
-    Ok(Some((ticket, key)))
+    Ok(Some((ticket, key, member)))
+}
+
+fn delegated(db: &Connection, h: &Home<'_>, id: &str) -> Result<bool> {
+    if version(db)? != 10 {
+        return Ok(false);
+    }
+    db.query_row("SELECT EXISTS(SELECT 1 FROM assignment_origin WHERE owner_id=? AND space_id=? AND task_id=?)",
+        [h.owner,&h.space,id],|r|r.get(0)).map_err(storage)
 }
 
 struct Settlement<'a> {
@@ -652,6 +735,63 @@ pub(super) fn finish_bound(
     response_info: Option<&ResponseInfo>,
     now_ms: i64,
     expected_project: Option<&str>,
+) -> Result<bool> {
+    finish_guarded(
+        db,
+        s,
+        id,
+        state,
+        answer,
+        error,
+        usage,
+        response_info,
+        now_ms,
+        expected_project,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_member(
+    db: &mut Connection,
+    s: &Scope,
+    id: &str,
+    state: &str,
+    answer: Option<&str>,
+    error: Option<&str>,
+    usage: Usage,
+    response_info: Option<&ResponseInfo>,
+    now_ms: i64,
+    member: &Member,
+) -> Result<bool> {
+    finish_guarded(
+        db,
+        s,
+        id,
+        state,
+        answer,
+        error,
+        usage,
+        response_info,
+        now_ms,
+        Some(member.permit()),
+        Some(member),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_guarded(
+    db: &mut Connection,
+    s: &Scope,
+    id: &str,
+    state: &str,
+    answer: Option<&str>,
+    error: Option<&str>,
+    usage: Usage,
+    response_info: Option<&ResponseInfo>,
+    now_ms: i64,
+    expected_project: Option<&str>,
+    member: Option<&Member>,
 ) -> Result<bool> {
     match (state, answer, error) {
         ("completed", Some(text), None)
@@ -705,16 +845,52 @@ pub(super) fn finish_bound(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;
     let h = Home::for_scope(&tx, s)?;
+    if let Some(member) = member {
+        if !member.same_root(h.owner, &h.space, &h.session, id) {
+            return Err(DENIED);
+        }
+        member.settlement(&tx, None)?;
+        // Live attempts own their final receipts, even after stop. Only crash
+        // recovery may mark a still-outstanding attempt as interrupted.
+        if member.api()
+            && tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM api_rounds
+                        WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND state='claimed')
+                     OR EXISTS(SELECT 1 FROM tool_journal
+                        WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND state='dispatched')",
+                    params![h.owner, h.space, id],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(storage)?
+        {
+            return Err(CONFLICT);
+        }
+    } else if delegated(&tx, &h, id)? {
+        return Err(DENIED);
+    }
     // A project may have been archived or revoked during network I/O. Keep
     // the charged attempt and usage while discarding its untrusted answer.
     let denied = state == "completed"
-        && s.project.as_ref().is_some_and(|(space, sid)| {
-            !expected_project.is_some_and(|p| {
-                agent_storage::local_tasks::store::cloud::allowed(&tx, &s.owner, space, sid, p)
-                    .unwrap_or(false)
-            })
-        });
-    let completed = settle(
+        && (member.is_some_and(|m| !m.deliverable(&tx, now_ms).unwrap_or(false))
+            || s.project.as_ref().is_some_and(|(space, sid)| {
+                !expected_project.is_some_and(|p| {
+                    agent_storage::local_tasks::store::cloud::allowed(&tx, &s.owner, space, sid, p)
+                        .unwrap_or(false)
+                })
+            }));
+    // Only a claimed API round owns API usage. A failure before the first
+    // round has no billable proof, even if an outer caller supplied counters.
+    let usage = if member.is_some_and(Member::api) {
+        Usage::default()
+    } else {
+        usage
+    };
+    if member.is_some() && state == "completed" && !denied {
+        tx.execute_batch("SAVEPOINT member_answer")
+            .map_err(storage)?;
+    }
+    let mut completed = settle(
         &tx,
         &h,
         s.config,
@@ -732,7 +908,37 @@ pub(super) fn finish_bound(
             now_ms,
         },
     )?;
-    tx.commit().map_err(storage)?;
+    if let Some(proof) = member.filter(|_| completed) {
+        // Disconnect and publication linearize under the same frontend lease.
+        // On a lost lease only, roll back the tentative answer and settle
+        // usage once. Never retry an uncertain COMMIT.
+        let mut pending = Some(tx);
+        let result = proof.authorized(|| pending.take().ok_or(DENIED)?.commit().map_err(storage));
+        if let Some(original) = pending {
+            original
+                .execute_batch("ROLLBACK TO member_answer")
+                .map_err(storage)?;
+            completed = settle(
+                &original,
+                &h,
+                s.config,
+                id,
+                Settlement {
+                    state: "failed",
+                    answer: None,
+                    error: Some("ERR_POLICY_CHANGED"),
+                    usage,
+                    response_info,
+                    now_ms,
+                },
+            )?;
+            original.commit().map_err(storage)?;
+        } else {
+            result?;
+        }
+    } else {
+        tx.commit().map_err(storage)?;
+    }
     agent_storage::local_tasks::store::events::notify();
     Ok(completed)
 }
@@ -821,7 +1027,10 @@ fn settle(
         tx.execute_batch("RELEASE history_turn").map_err(storage)?;
     }
     let mut usage = end.usage;
+    let mut cost_micros: Option<u64> = None;
+    let mut member_api = false;
     if budget.get("project_permit").is_some() && matches!(version(tx)?, 6..=10) {
+        member_api = delegated(tx, h, id)?;
         if let Some(total) =
             agent_storage::local_tasks::store::calls::close(tx, h.owner, &h.space, id)?
         {
@@ -829,20 +1038,29 @@ fn settle(
             usage.output = total["output"].as_u64();
             usage.total = total["total"].as_u64();
             budget["attempts"][id]["rounds"] = total["rounds"].clone();
+            if member_api {
+                // Keep the provider's actual amount even when it exceeds the
+                // disclosed ceiling; a missing or mismatched denomination
+                // remains unknown. The original round is the only cost source.
+                cost_micros =
+                    agent_storage::local_tasks::store::bots::model_assignment::metered_cost(
+                        tx, h.owner, &h.space, id,
+                    )?;
+            }
         }
     }
     let attempt = &mut budget["attempts"][id];
     attempt["status"] = json!(end.state);
     if attempt["channel"] == "api_project" {
-        attempt["usage_pending"] = json!(usage.total.is_none());
+        attempt["usage_pending"] =
+            json!(usage.total.is_none() || member_api && cost_micros.is_none());
     }
     if let Some(info) = end.response_info {
         attempt["response_info"] = json!(info);
     }
     // Null denotes an unknown dimension. Never invent zero cost or infer
     // provider charge from token counts or the local cancellation time.
-    attempt["usage"] =
-        json!({"input":usage.input,"output":usage.output,"total":usage.total,"cost_micros":null});
+    attempt["usage"] = json!({"input":usage.input,"output":usage.output,"total":usage.total,"cost_micros":cost_micros});
     let (state, outcome) = match end.state {
         "completed" => ("needs_review", "pending"),
         "stopped" => ("cancelled", "cancelled"),
@@ -955,6 +1173,7 @@ fn accepted(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Value> {
     let row = record.entry;
     if record.decision
         || record.history
+        || delegated(tx, h, id)?
         || !valid_alias(row["account"].as_str().ok_or(DENIED)?)
         || row["team"].is_object()
         || row["status"] != "completed"
@@ -1060,6 +1279,14 @@ pub(super) fn review(db: &mut Connection, s: &Scope, id: &str, accept: bool) -> 
     if decision || entry["status"] != "completed" {
         return Err(DENIED);
     }
+    let member = delegated(&tx, &h, id)?;
+    if member {
+        // Human review remains available after a model or bot change, but
+        // this scope never authorizes another plan or a learning sample.
+        agent_storage::local_tasks::store::bots::model_assignment::verify_delivery(
+            &tx, h.owner, &h.space, &h.session, id,
+        )?;
+    }
     let outcome = entry["outcome"].as_str().ok_or(DENIED)?;
     let decision = if accept { "accepted" } else { "rejected" };
     if outcome == decision {
@@ -1075,7 +1302,7 @@ pub(super) fn review(db: &mut Connection, s: &Scope, id: &str, accept: bool) -> 
         evaluation_revision=1,revision=revision+1
         WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND state='needs_review' AND outcome='pending'",
         params![h.owner,h.space,id,decision,evaluation.to_string()]).map_err(storage)?!=1{return Err(CONFLICT);}
-    if s.project.is_some() && !history {
+    if s.project.is_some() && !history && !member {
         agent_storage::local_tasks::store::memory::record_review(
             &tx, h.owner, &h.space, &h.session, id,
         )?;

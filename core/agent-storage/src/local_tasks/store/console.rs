@@ -44,6 +44,13 @@ pub(super) fn first(page: &Value) -> Cursor {
 
 pub(super) fn phase(row: &Value) -> (&'static str, &'static str) {
     let state = row["state"].as_str().unwrap_or("");
+    if row["kind"] == "bot_model" && state == "needs_review" && row["outcome"] == "pending" {
+        // Unlike interrupted local work this is a settled model answer.
+        return ("acceptance", "acceptance");
+    }
+    if row["kind"] == "bot_model" && row["dispatchStage"] == "reconcile" {
+        return ("attention", "reconcile");
+    }
     if state == "needs_review" {
         if row["dispatchStage"] == "awaiting_takeover" {
             return ("attention", "awaiting_takeover");
@@ -93,6 +100,7 @@ fn title(action: &str) -> &'static str {
         "patch" => "生成补丁",
         "review" => "源码检查",
         "checklist" => "整理清单",
+        "model" => "模型任务",
         _ => "项目任务",
     }
 }

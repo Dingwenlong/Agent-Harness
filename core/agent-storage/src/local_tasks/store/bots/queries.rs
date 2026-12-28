@@ -67,6 +67,20 @@ pub(super) fn revision(db: &Connection, owner: &str, bot: &str, version: i64) ->
     )
 }
 
+// The current desktop recipient picker can dispatch only local checklists.
+// Keep a verified model binding visible for maintenance and receipt lookup.
+fn recipient(row: &mut Value, live: Result<Value>) -> Option<Value> {
+    row["available"] = json!(false);
+    let config = live.ok()?;
+    let local = config["config"]["route"] == json!({"channel":"local","meter":"local"})
+        && config["config"]["actions"] == json!(["checklist"]);
+    row["available"] = json!(local);
+    if config["config"]["route"]["channel"] == "model" {
+        row["model_member"] = json!(true);
+    }
+    local.then_some(config)
+}
+
 fn detail(db: &Connection, owner: &str, space: &str, bot: &str) -> Result<Value> {
     let mut row = profile(db, owner, bot)?;
     if space.is_empty() {
@@ -116,8 +130,7 @@ fn detail(db: &Connection, owner: &str, space: &str, bot: &str) -> Result<Value>
         row["binding"] = state;
         row["trials"] = Value::Array(trials);
         let live = live_config(db, owner, space, bot);
-        row["available"] = json!(live.is_ok());
-        if let Ok(live) = live {
+        if let Some(live) = recipient(&mut row, live) {
             row["skills"] = methods(db, owner, space, &live["config"]["dependencies"])?;
         }
     }
@@ -172,7 +185,7 @@ fn list(db: &Connection, owner: &str, space: &str) -> Result<Value> {
         let mut row = profile(db, owner, &bot)?;
         if !space.is_empty() {
             row["binding"] = binding(db, owner, space, &bot)?;
-            row["available"] = json!(live_config(db, owner, space, &bot).is_ok());
+            recipient(&mut row, live_config(db, owner, space, &bot));
         }
         items.push(row);
     }

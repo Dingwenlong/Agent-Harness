@@ -1,6 +1,7 @@
 use super::*;
 
 mod ctsk10;
+mod member;
 
 const ID: &str = "00112233445566778899aabbccddeeff";
 const SECOND: &str = "fe112233445566778899aabbccddeeff";

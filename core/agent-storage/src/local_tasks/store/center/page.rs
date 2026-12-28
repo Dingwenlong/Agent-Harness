@@ -39,7 +39,8 @@ impl Request {
             || self.resolve.as_ref().is_some_and(|l| {
                 !valid_id(&l.space)
                     || !crate::local_tasks::hex(&l.snapshot, 64)
-                    || !matches!(l.kind.as_str(), "task" | "plan" | "job" | "mode" | "run")
+                    || !(matches!(l.kind.as_str(), "task" | "plan" | "job" | "mode" | "run")
+                        || self.bots && l.kind == "bot_model")
                     || l.id.is_empty()
                     || l.id.len() > 256
             })
@@ -234,6 +235,7 @@ impl Page {
         meter::mark("studio");
         roots::collect(self, reader, db, input, old)?;
         if input.bots() {
+            model::collect(self, reader, db, input.space.as_deref())?;
             members::attach(self, &reader.owner, db, input.space.as_deref())?;
         }
         #[cfg(test)]
@@ -327,10 +329,12 @@ impl Page {
                 .iter()
                 .find(|r| r["space"] == key.space && r["id"] == key.id && r["kind"] == key.kind)
                 .ok_or(DENIED)?;
-            return Ok((
-                json!({"space":key.space,"kind":key.kind,"id":key.id,"board":r["board"],"session":r["session"]}),
-                None,
-            ));
+            let mut target = json!({"space":key.space,"kind":key.kind,"id":key.id,
+                "board":r["board"],"session":r["session"]});
+            if key.kind == "bot_model" {
+                target["receipt"] = model::receipt(db, &reader.owner, &key.space, &key.id)?;
+            }
+            return Ok((target, None));
         }
         for row in &mut rows {
             let obj = row.as_object_mut().ok_or(DENIED)?;
@@ -359,7 +363,7 @@ impl Page {
                     );
                     let ids = rows
                         .iter()
-                        .filter(|r| r["kind"] == "task")
+                        .filter(|r| r["kind"] == "task" || r["kind"] == "bot_model")
                         .filter_map(|r| r["id"].as_str().map(str::to_owned))
                         .collect();
                     let mut w = events::Watch::from_snapshot(

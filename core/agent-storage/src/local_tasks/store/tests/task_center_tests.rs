@@ -1,4 +1,5 @@
 use super::*;
+mod model;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -18,6 +19,7 @@ fn read(store: &Store, input: Value) -> Result<(Value, Option<events::Watch>)> {
     reader.verify(store)?;
     Ok(page)
 }
+#[track_caller]
 fn page(store: &Store, input: Value) -> Value {
     read(store, input).unwrap().0
 }
@@ -156,6 +158,14 @@ fn task_center_bot_keeps_original_versions_until_revocation() {
             )
             .unwrap();
         assert_eq!(&detail, item);
+        let expanded = db
+            .bot_read(
+                &ctx,
+                &json!({"action":"assignment.get","bot_id":bot,
+            "assignment_id":item["assignment_id"],"models":true}),
+            )
+            .unwrap();
+        assert_eq!(expanded, detail);
     }
 
     // Re-enabling the very same identity cannot repopulate a revoked rail.

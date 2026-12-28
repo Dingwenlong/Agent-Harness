@@ -12,6 +12,9 @@ struct Create {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Save {
+    #[serde(default)]
+    model: bool,
+    tools: Option<Vec<String>>,
     base_version: i64,
     draft_id: Option<String>,
     role: String,
@@ -222,8 +225,15 @@ pub(super) fn plan(
             if expected != rev || published {
                 return Err(STALE);
             }
+            let boundary = match (s.model, s.tools) {
+                (true, Some(names)) => model_trial::with_tools(&names)?,
+                (true, None) => model_trial::boundary(),
+                (false, None) => trial::boundary(),
+                _ => return Err(INVALID),
+            };
+            disclosure["boundary"] = boundary.clone();
             let role = json!({"role":s.role,"deliverable":s.deliverable,"instructions":s.instructions,
-              "requirements":s.requirements,"boundary":trial::boundary()});
+              "requirements":s.requirements,"boundary":boundary});
             disclosure["draft_id"] = json!(target);
             Effect::Save {
                 base: s.base_version,
@@ -274,6 +284,7 @@ pub(super) fn plan(
             }
             deadline = t.expires;
             disclosure["config"] = t.config.clone();
+            disclosure["boundary"] = t.config["boundary"].clone();
             disclosure["expires_ms"] = json!(t.expires);
             disclosure["draft"] = json!({"draft_id":t.draft,"draft_rev":t.rev});
             if action == "bot.revision.publish" {

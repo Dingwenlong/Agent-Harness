@@ -1,6 +1,6 @@
 //! Only a prepared Store intent may request a presentation. This is not a
-//! command on the Lite client protocol. No external model route is described
-//! (or approved) by the local member manifest.
+//! command on the Lite client protocol. Changes may describe a future model
+//! configuration, but cannot approve an outbound model request.
 use super::*;
 use agent_storage::local_tasks::{authority::ExecutionAuthority, store::bots::Intent};
 
@@ -44,7 +44,7 @@ pub(super) fn target(action: &str) -> Option<(&'static str, &'static str, &'stat
     ACTIONS.iter().find(|item| item.0 == action).copied()
 }
 
-fn original(value: &Value) -> Result<String> {
+pub(super) fn original(value: &Value) -> Result<String> {
     // JSON quotes control characters; never let original text fake a heading.
     let raw = serde_json::to_string(value).map_err(|_| DENIED)?;
     if raw.chars().any(|c| matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}')) {
@@ -106,7 +106,10 @@ fn details(a: &ExecutionAuthority, space: Option<&str>, p: &Intent) -> Result<Di
     let data = &p.disclosure;
     let request = &data["request"];
     let assignment = action == "assignment.request";
-    check_route(action, data)?;
+    let settings = bot_model::settings(action, data)?;
+    if settings.is_none() {
+        check_route(action, data)?;
+    }
     let (id, label) = if assignment {
         if data["action"] != action
             || data["max_attempts"] != 1
@@ -122,12 +125,13 @@ fn details(a: &ExecutionAuthority, space: Option<&str>, p: &Intent) -> Result<Di
     } else {
         let boundary = &data["boundary"];
         if request["action"] != action
-            || boundary["network"] != false
-            || boundary["writes"] != false
-            || boundary["location"] != "local"
-            || boundary["action"] != "checklist"
-            || boundary["fee"] != 0
-            || boundary["calls"] != 1
+            || (settings.is_none()
+                && (boundary["network"] != false
+                    || boundary["writes"] != false
+                    || boundary["location"] != "local"
+                    || boundary["action"] != "checklist"
+                    || boundary["fee"] != 0
+                    || boundary["calls"] != 1))
         {
             return Err(DENIED);
         }
@@ -183,6 +187,26 @@ fn details(a: &ExecutionAuthority, space: Option<&str>, p: &Intent) -> Result<Di
     if expires_at <= now || expires_at - now > MAX_AGE {
         return Err(DENIED);
     }
+    let (rules, limits, billing, cost, calls) = if let Some(s) = settings {
+        (s.rules, s.limits, s.billing, s.cost, s.calls)
+    } else {
+        (
+            fields(
+                data,
+                &[
+                    "config", "role", "revision", "member", "methods", "sources", "route", "policy",
+                ],
+            )?,
+            word("bot.local")?,
+            word("free")?,
+            "0".into(),
+            word(if assignment || action == "bot.trial" {
+                "bot.budget"
+            } else {
+                "calls"
+            })?,
+        )
+    };
     let values = [
         words("bot.caller", &[a.registration()])?,
         word("bot.personal")?,
@@ -209,22 +233,13 @@ fn details(a: &ExecutionAuthority, space: Option<&str>, p: &Intent) -> Result<Di
             data,
             &["request", "trial_id", "session", "input", "criterion"],
         )?,
-        fields(
-            data,
-            &[
-                "config", "role", "revision", "member", "methods", "sources", "route", "policy",
-            ],
-        )?,
-        word("bot.local")?,
+        rules,
+        limits,
         words("bot.destination", &[a.workspace()])?,
         word("none")?,
-        word("free")?,
-        "0".into(),
-        word(if assignment || action == "bot.trial" {
-            "bot.budget"
-        } else {
-            "calls"
-        })?,
+        billing,
+        cost,
+        calls,
         word(effect)?,
         utc(expires_at)?.into(),
     ];

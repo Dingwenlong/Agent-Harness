@@ -47,7 +47,7 @@ pub(super) fn attach(
 ) -> Result<()> {
     let mut visible = HashMap::new();
     for row in &mut page.rows {
-        if row["kind"] == "task" {
+        if row["kind"] == "task" || row["kind"] == "bot_model" {
             let key = (
                 row["space"].as_str().ok_or(DENIED)?.to_owned(),
                 row["id"].as_str().ok_or(DENIED)?.to_owned(),
@@ -70,7 +70,9 @@ pub(super) fn attach(
         let sid: String = r.get(2).map_err(db_error)?;
         let id: String = r.get(3).map_err(db_error)?;
         let label: String = r.get(4).map_err(db_error)?;
+        let kind: String = r.get(6).map_err(db_error)?;
         if row["session"] != sid
+            || row["kind"] != (if kind == "local" { "task" } else { "bot_model" })
             || row.get("bot").is_some()
             || !valid_id(&id)
             || label.trim().is_empty()

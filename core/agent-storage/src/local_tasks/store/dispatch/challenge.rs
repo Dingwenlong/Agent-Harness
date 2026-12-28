@@ -113,10 +113,14 @@ fn run_key(
     row: &Value,
     gate: &Gate,
 ) -> Result<RunKey> {
-    let run = if gate.plan {
-        gate.run.clone()
-    } else {
-        task_run_key(row["attempt"].as_i64().ok_or(STALE)?, &gate.run)
+    let run = match gate.kind {
+        Kind::Local => task_run_key(row["attempt"].as_i64().ok_or(STALE)?, &gate.run),
+        Kind::Loop => gate.run.clone(),
+        Kind::BotModel => {
+            return Ok(a
+                .key(owner, &c.space_id, &c.task_id, &c.task_id, &gate.run)
+                .session(row["session"].as_str().ok_or(DENIED)?))
+        }
     };
     Ok(a.key(owner, &c.space_id, &c.task_id, &c.task_id, &run))
 }
@@ -153,6 +157,8 @@ impl Store {
               OR EXISTS(SELECT 1 FROM audit_logs l WHERE (l.owner_id,l.space_id,l.task_id)
                      =(d.owner_id,d.space_id,d.task_id) AND l.event_type='loop.started'
                      AND json_extract(l.payload_json,'$.run')=d.run_id)
+              OR EXISTS(SELECT 1 FROM dispatch_gates g WHERE g.kind='bot_model'
+                     AND (g.owner_id,g.space_id,g.task_id,g.run_id)=(d.owner_id,d.space_id,d.task_id,d.run_id))
              FROM dispatch_receipts d WHERE owner_id=? AND space_id=? AND operation=? AND operation_id=?",
             [owner, space, operation, op], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,
              r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,bool>(5)?))
@@ -311,7 +317,7 @@ impl Store {
             c.matches(&row, &gate, hold)?;
             self.eligible(db, space, id, &row, &gate)?;
             restricted = row["state"] == "needs_review";
-            if row["state"] == "queued" && !gate.plan {
+            if row["state"] == "queued" && gate.kind == Kind::Local {
                 let approval: i64 = db
                     .query_row(
                         "SELECT expires_at_ms FROM approvals

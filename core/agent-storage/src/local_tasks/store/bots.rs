@@ -9,9 +9,12 @@ use std::time::{Duration, Instant};
 pub mod assignment;
 mod binding;
 mod identity;
+pub mod model_assignment;
+pub mod model_trial;
 mod queries;
 pub(super) mod review;
 mod trial;
+pub(super) use assignment::holder;
 pub(super) use binding::live_config;
 pub(super) use trial::methods;
 #[cfg(test)]

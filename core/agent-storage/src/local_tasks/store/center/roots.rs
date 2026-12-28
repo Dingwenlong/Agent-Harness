@@ -1,6 +1,6 @@
 use super::*;
 
-fn legacy(row: &Value) -> Result<&str> {
+pub(super) fn legacy(row: &Value) -> Result<&str> {
     let state = row["state"].as_str().ok_or(DENIED)?;
     let outcome = row["outcome"].as_str().ok_or(DENIED)?;
     Ok(if row["withdrawn"] == true {

@@ -1,5 +1,6 @@
 //! One inference reservation may contain up to six metered HTTP exchanges.
 //! The transcript and protocol-private fields never enter SQLite.
+pub use super::bots::model_assignment::Member;
 use super::*;
 use crate::local_tasks::authority::ExecutionAuthority;
 pub(super) const DDL: &str = r#"
@@ -43,6 +44,91 @@ pub struct Run<'a> {
     pub preferences: &'a [String],
     pub preference_digest: &'a str,
 }
+/// An explicit draft can name pure tools. Every use needs its own native
+/// approval. There is no projected read or batch capability on this interface.
+pub struct MemberRun<'a, 'b> {
+    run: &'a Run<'b>,
+    proof: &'a Member,
+}
+impl MemberRun<'_, '_> {
+    pub fn check(&self, db: &Connection, now: i64) -> Result<()> {
+        self.run.check_bound(db, now, Some(self.proof))
+    }
+    /// The host must supply a verified upper bound for this request,
+    /// never the renderer's estimate or the project's remaining budget.
+    pub fn claim(
+        &self,
+        db: &mut Connection,
+        round: u32,
+        hash: &str,
+        current_route: &Value,
+        quote: (&str, u64),
+        now: i64,
+    ) -> Result<()> {
+        if !self.proof.matches_credential(current_route) {
+            return Err(DENIED);
+        }
+        self.run
+            .claim_bound(db, round, hash, now, Some((self.proof, quote)))
+    }
+    pub fn ask(
+        &self,
+        db: &mut Connection,
+        round: u32,
+        call: &Value,
+        nonce: &str,
+        now: i64,
+    ) -> Result<Challenge> {
+        self.run.authorize_bound(
+            db,
+            round,
+            call,
+            nonce,
+            now,
+            Approval::Ask {
+                projection: &digest(&"arguments_only"),
+                result: None,
+            },
+            Some(self.proof),
+        )
+    }
+    pub fn decide(
+        &self,
+        db: &mut Connection,
+        ch: &Challenge,
+        accept: bool,
+        now: i64,
+    ) -> Result<()> {
+        self.run.decide_bound(db, ch, accept, now, Some(self.proof))
+    }
+    pub fn complete(
+        &self,
+        db: &mut Connection,
+        ch: Challenge,
+        result: &Value,
+        now: i64,
+    ) -> Result<()> {
+        self.run
+            .complete_bound(db, ch, result, now, Some(self.proof))
+    }
+    pub fn returned(
+        &self,
+        db: &mut Connection,
+        round: u32,
+        state: &str,
+        usage: &Value,
+    ) -> Result<()> {
+        // Only the provider's numeric meter enters the audit and round
+        // receipt. Missing fields remain unknown, including on failure.
+        let usage = json!({
+            "input":usage["input"].as_u64(),"output":usage["output"].as_u64(),
+            "total":usage["total"].as_u64(),"cost_micros":usage["cost_micros"].as_u64(),
+            "currency":usage["currency"].as_str().filter(|s|s.len()==3&&s.bytes().all(|b|b.is_ascii_uppercase()))
+        });
+        self.run
+            .returned_bound(db, round, state, &usage, Some(self.proof))
+    }
+}
 /// Set by the kernel after intersecting the user's one-root selection with
 /// the live grant. A batch decision cannot authorize a projected read.
 pub enum Approval<'a> {
@@ -55,6 +141,7 @@ pub enum Approval<'a> {
     },
 }
 pub struct Challenge {
+    delegation: Option<String>,
     execution: String,
     hash: String,
     proof: String,
@@ -63,6 +150,15 @@ pub struct Challenge {
     result: Option<String>,
     batch: bool,
 }
+fn allowed_tool(member: &Member, name: &str) -> bool {
+    matches!(
+        name,
+        "calculate" | "text_stats" | "group_items" | "tool_search"
+    ) && member
+        .tools()
+        .as_array()
+        .is_some_and(|v| v.iter().any(|n| n == name))
+}
 fn one(update: rusqlite::Result<usize>) -> Result<()> {
     if update.map_err(db_error)? == 1 {
         Ok(())
@@ -70,7 +166,22 @@ fn one(update: rusqlite::Result<usize>) -> Result<()> {
         Err(STALE)
     }
 }
-impl Run<'_> {
+impl<'b> Run<'b> {
+    pub fn member<'a>(&'a self, proof: &'a Member) -> MemberRun<'a, 'b> {
+        MemberRun { run: self, proof }
+    }
+    fn matches(&self, proof: &Member) -> Result<()> {
+        if !proof.same_root(self.owner, self.space, self.session, self.task)
+            || !proof.same_connection(self.authority)
+            || !proof.api()
+            || proof.permit() != self.permit
+            || !self.preferences.is_empty()
+            || !self.preference_digest.is_empty()
+        {
+            return Err(DENIED);
+        }
+        Ok(())
+    }
     fn commit_claim(&self, tx: rusqlite::Transaction<'_>) -> Result<()> {
         let key = self
             .authority
@@ -80,18 +191,26 @@ impl Run<'_> {
             .authorize(&key, || tx.commit().map_err(db_error))
     }
     pub fn check(&self, db: &Connection, now: i64) -> Result<()> {
+        self.check_bound(db, now, None)
+    }
+    fn check_bound(&self, db: &Connection, now: i64, proof: Option<&Member>) -> Result<()> {
         // Ordinary API calls do not carry a member claim. A live dispatch
         // gate alone cannot authorize a new round or tool on a delegated root.
-        if bots::assignment::reserved(db, self.owner, self.space, self.task)? {
-            return Err(DENIED);
-        }
-        let (selected, binding) =
-            memory::remote_projection(db, self.owner, self.space, self.session)?;
-        if !cloud::allowed(db, self.owner, self.space, self.session, self.permit)?
-            || selected != self.preferences
-            || binding != self.preference_digest
-        {
-            return Err(DENIED);
+        if let Some(member) = proof {
+            self.matches(member)?;
+            member.current(db, now)?;
+        } else {
+            if bots::assignment::reserved(db, self.owner, self.space, self.task)? {
+                return Err(DENIED);
+            }
+            let (selected, binding) =
+                memory::remote_projection(db, self.owner, self.space, self.session)?;
+            if !cloud::allowed(db, self.owner, self.space, self.session, self.permit)?
+                || selected != self.preferences
+                || binding != self.preference_digest
+            {
+                return Err(DENIED);
+            }
         }
         let ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM tasks t
           JOIN personal_text p USING(owner_id,space_id,session_id,task_id)
@@ -109,10 +228,37 @@ impl Run<'_> {
         }
     }
     pub fn claim(&self, db: &mut Connection, round: u32, hash: &str, now: i64) -> Result<()> {
+        self.claim_bound(db, round, hash, now, None)
+    }
+    fn claim_bound(
+        &self,
+        db: &mut Connection,
+        round: u32,
+        hash: &str,
+        now: i64,
+        offer: Option<(&Member, (&str, u64))>,
+    ) -> Result<()> {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
-        self.check(&tx, now)?;
+        self.check_bound(&tx, now, offer.map(|v| v.0))?;
+        let mut data = json!({"round":round,"hash":hash});
+        if let Some((member, (currency, max))) = offer {
+            member.can_spend(&tx)?;
+            if !(1..=6).contains(&round)
+                || !agent_proto::local_tasks::hex(hash, 64)
+                || member.budget()["currency"] != currency
+                || max == 0
+                || max > member.remaining_micros(&tx)?
+            {
+                return Err(DENIED);
+            }
+            if round > 1 {
+                self.completed_tool(&tx, member, round - 1)?;
+            }
+            data["currency"] = json!(currency);
+            data["max_cost_micros"] = json!(max);
+        }
         one(tx.execute(
             "INSERT INTO api_rounds VALUES(?,?,?,?,?,'claimed','{}')",
             params![self.owner, self.space, self.task, round, hash],
@@ -123,9 +269,13 @@ impl Run<'_> {
             self.space,
             Some(self.task),
             &format!("api.request.{round}"),
-            json!({"round":round,"hash":hash}),
+            data,
         )?;
-        self.commit_claim(tx)
+        if let Some((member, _)) = offer {
+            member.authorized(|| tx.commit().map_err(db_error))
+        } else {
+            self.commit_claim(tx)
+        }
     }
     pub fn returned(
         &self,
@@ -134,12 +284,28 @@ impl Run<'_> {
         state: &str,
         usage: &Value,
     ) -> Result<()> {
+        self.returned_bound(db, round, state, usage, None)
+    }
+    fn returned_bound(
+        &self,
+        db: &mut Connection,
+        round: u32,
+        state: &str,
+        usage: &Value,
+        proof: Option<&Member>,
+    ) -> Result<()> {
         if !matches!(state, "failed" | "tool" | "answer") {
             return Err(INVALID);
         }
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
+        if let Some(member) = proof {
+            self.matches(member)?;
+            member.settlement(&tx, Some(round))?;
+        } else if bots::assignment::reserved(&tx, self.owner, self.space, self.task)? {
+            return Err(DENIED);
+        }
         one(tx.execute("UPDATE api_rounds SET state=?,usage=? WHERE owner_id=? AND space_id=? AND task_id=? AND round=? AND state='claimed'",
             params![state,usage.to_string(),self.owner,self.space,self.task,round]))?;
         event(
@@ -151,6 +317,61 @@ impl Run<'_> {
             json!({"round":round,"status":state,"usage":usage}),
         )?;
         tx.commit().map_err(db_error)
+    }
+    // Claiming a tool is useful only when another model action can consume
+    // its result. Verify the preceding model reservation again on approval.
+    fn tool_turn(&self, db: &Connection, member: &Member, step: u32) -> Result<()> {
+        member.can_spend(db)?;
+        let eligible:bool=db.query_row("SELECT EXISTS(
+            SELECT 1 FROM assignment a
+            JOIN api_rounds r USING(owner_id,space_id,task_id)
+            JOIN assignment_attempt x USING(owner_id,space_id,assignment_id)
+            WHERE a.owner_id=?1 AND a.space_id=?2 AND a.task_id=?3 AND a.session_id=?4
+              AND a.kind='bot_model' AND r.round=?5 AND r.state='tool'
+              AND x.generation=1 AND x.call_kind='round' AND x.round=r.round
+              AND x.execution_key=r.task_id AND x.request_hash=r.request_hash
+              AND a.max_attempts>1+(SELECT count(*) FROM assignment_attempt t
+                  WHERE t.owner_id=a.owner_id AND t.space_id=a.space_id AND t.assignment_id=a.assignment_id))",
+            params![self.owner,self.space,self.task,self.session,step],|r|r.get(0)).map_err(db_error)?;
+        if !eligible {
+            return Err(DENIED);
+        }
+        Ok(())
+    }
+    // Validate both reverse links. A completed journal row alone cannot
+    // authorize a follow-up HTTP request on a delegated root.
+    fn completed_tool(&self, db: &Connection, member: &Member, step: u32) -> Result<()> {
+        let (name,receipt,hash):(String,String,String)=db.query_row(
+            "SELECT j.tool_name,j.result_json,j.result_hash FROM assignment a
+             JOIN api_rounds r USING(owner_id,space_id,task_id)
+             JOIN tool_journal j USING(owner_id,space_id,task_id,session_id)
+             JOIN assignment_attempt x USING(owner_id,space_id,assignment_id)
+             JOIN assignment_attempt y USING(owner_id,space_id,assignment_id)
+             JOIN approvals p ON p.owner_id=j.owner_id AND p.space_id=j.space_id
+                 AND p.execution_id=j.execution_id AND p.request_hash=j.request_hash
+             WHERE a.owner_id=?1 AND a.space_id=?2 AND a.session_id=?3 AND a.task_id=?4
+               AND a.kind='bot_model' AND r.round=?5 AND r.state='tool'
+               AND j.step=r.round AND j.turn_id=r.task_id AND j.state='completed' AND j.tool_version='1'
+               AND p.actor_id=a.owner_id AND p.state='consumed'
+               AND json_extract(j.request_json,'$.approval_source')='native_ask'
+               AND json_extract(j.request_json,'$.projection')=?6
+               AND json_extract(j.request_json,'$.binding')=?7
+               AND x.call_kind='round' AND x.generation=1 AND x.round=r.round
+               AND x.execution_key=r.task_id AND x.request_hash=r.request_hash
+               AND y.call_kind='tool' AND y.generation=1 AND y.round=0
+               AND y.execution_key=j.execution_id AND y.request_hash=j.request_hash",
+            params![self.owner,self.space,self.session,self.task,step,digest(&"arguments_only"),self.binding(db,step)?],
+            |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(db_error)?.ok_or(DENIED)?;
+        let value: Value = serde_json::from_str(&receipt).map_err(|_| DENIED)?;
+        if !allowed_tool(member, &name)
+            || digest(&value) != hash
+            || !value["disclosure_digest"]
+                .as_str()
+                .is_some_and(|v| agent_proto::local_tasks::hex(v, 64))
+        {
+            return Err(DENIED);
+        }
+        Ok(())
     }
     fn binding(&self, db: &Connection, round: u32) -> Result<String> {
         let context:(String,String,i64,String,i64)=db.query_row(
@@ -199,10 +420,22 @@ impl Run<'_> {
         now: i64,
         approval: Approval<'_>,
     ) -> Result<Challenge> {
+        self.authorize_bound(db, round, call, nonce, now, approval, None)
+    }
+    fn authorize_bound(
+        &self,
+        db: &mut Connection,
+        round: u32,
+        call: &Value,
+        nonce: &str,
+        now: i64,
+        approval: Approval<'_>,
+        member: Option<&Member>,
+    ) -> Result<Challenge> {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
-        self.check(&tx, now)?;
+        self.check_bound(&tx, now, member)?;
         let id = call["id"].as_str().ok_or(INVALID)?;
         let name = call["name"].as_str().ok_or(INVALID)?;
         let args = call["arguments"].as_object().ok_or(INVALID)?;
@@ -211,6 +444,16 @@ impl Run<'_> {
             Approval::Batch { projection } => (projection, None, true),
         };
         let projected = matches!(name, "file_excerpt" | "list_directory" | "knowledge_search");
+        if let Some(m) = member {
+            self.tool_turn(&tx, m, round)?;
+            if batch
+                || projected
+                || !allowed_tool(m, name)
+                || projection != digest(&"arguments_only")
+            {
+                return Err(DENIED);
+            }
+        }
         if !(1..=5).contains(&round)
             || id.is_empty()
             || id.len() > 256
@@ -265,8 +508,13 @@ impl Run<'_> {
             &format!("tool.{}.{round}", if batch { "allow" } else { "ask" }),
             json!({"tool":name,"hash":hash,"approval_source":source}),
         )?;
-        self.commit_claim(tx)?;
+        if let Some(m) = member {
+            m.authorized(|| tx.commit().map_err(db_error))?;
+        } else {
+            self.commit_claim(tx)?;
+        }
         Ok(Challenge {
+            delegation: member.map(|m| m.key().run_ref),
             execution,
             hash,
             proof,
@@ -283,11 +531,30 @@ impl Run<'_> {
         accept: bool,
         now: i64,
     ) -> Result<()> {
+        self.decide_bound(db, ch, accept, now, None)
+    }
+    fn decide_bound(
+        &self,
+        db: &mut Connection,
+        ch: &Challenge,
+        accept: bool,
+        now: i64,
+        member: Option<&Member>,
+    ) -> Result<()> {
+        if member.map(|m| m.key().run_ref) != ch.delegation {
+            return Err(DENIED);
+        }
+        if let Some(m) = member {
+            self.matches(m)?;
+        }
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
         if accept {
-            self.check(&tx, now)?;
+            self.check_bound(&tx, now, member)?;
+            if let Some(m) = member {
+                self.tool_turn(&tx, m, ch.round)?;
+            }
             if self.binding(&tx, ch.round)? != ch.binding {
                 return Err(STALE);
             }
@@ -312,7 +579,9 @@ impl Run<'_> {
             &format!("tool.{state}.{}", ch.execution),
             json!({"request_hash":ch.hash,"approval_source":if ch.batch{"batch_allow"}else{"native_ask"}}),
         )?;
-        if accept {
+        if let (true, Some(m)) = (accept, member) {
+            m.authorized(|| tx.commit().map_err(db_error))
+        } else if accept {
             self.commit_claim(tx)
         } else {
             tx.commit().map_err(db_error)
@@ -325,15 +594,38 @@ impl Run<'_> {
         result: &Value,
         now: i64,
     ) -> Result<()> {
+        self.complete_bound(db, ch, result, now, None)
+    }
+    fn complete_bound(
+        &self,
+        db: &mut Connection,
+        ch: Challenge,
+        result: &Value,
+        now: i64,
+        member: Option<&Member>,
+    ) -> Result<()> {
+        if member.map(|m| m.key().run_ref) != ch.delegation {
+            return Err(DENIED);
+        }
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
-        self.check(&tx, now)?;
+        if let Some(m) = member {
+            self.matches(m)?;
+            m.settlement(&tx, None)?;
+        } else {
+            self.check(&tx, now)?;
+        }
         if self.binding(&tx, ch.round)? != ch.binding {
             return Err(STALE);
         }
         let receipt;
-        let result = if let Some(expected) = ch.result {
+        let result = if member.is_some() {
+            // A late completion can settle the original key after hold or
+            // revocation. It cannot disclose the tool result or start a call.
+            receipt = json!({"disclosure_digest":digest(result)});
+            &receipt
+        } else if let Some(expected) = ch.result {
             if digest(result) != expected {
                 return Err(STALE);
             }
@@ -345,6 +637,9 @@ impl Run<'_> {
         one(tx.execute("UPDATE tool_journal SET state='completed',result_json=?,result_hash=? WHERE owner_id=? AND space_id=? AND task_id=?
             AND session_id=? AND execution_id=? AND request_hash=? AND state='dispatched'",
             params![result.to_string(),digest(result),self.owner,self.space,self.task,self.session,ch.execution,ch.hash]))?;
+        if let Some(m) = member {
+            self.completed_tool(&tx, m, ch.round)?;
+        }
         event(
             &tx,
             self.owner,

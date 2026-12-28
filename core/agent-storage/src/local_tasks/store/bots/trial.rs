@@ -121,12 +121,20 @@ pub(super) fn verified(
     let (draft,rev,profile_epoch,binding_epoch,raw,seal,expires):(String,i64,i64,i64,String,String,i64)=
         db.query_row("SELECT t.draft_id,t.draft_rev,t.profile_epoch,t.binding_epoch,t.config_json,t.config_digest,t.expires_ms
             FROM bot_trial_current t JOIN bot_trial_result r USING(owner_id,space_id,trial_id)
-            WHERE t.owner_id=? AND t.space_id=? AND t.bot_id=? AND t.trial_id=? AND t.channel='local'
+            WHERE t.owner_id=? AND t.space_id=? AND t.bot_id=? AND t.trial_id=?
+              AND (t.channel='local' OR (t.channel='model' AND EXISTS(
+                  SELECT 1 FROM bot_trial_call c WHERE c.owner_id=t.owner_id AND c.space_id=t.space_id
+                  AND c.trial_id=t.trial_id AND c.status='completed' AND c.finished_ms<=r.checked_ms
+                  AND c.route_digest=ctsk9_sha256(json_extract(t.config_json,'$.route')))))
               AND r.verdict='verified' AND r.actual_digest=t.config_digest",
             [owner,space,bot,trial],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)))
             .optional().map_err(db_error)?.ok_or(STALE)?;
     let frozen: Value = serde_json::from_str(&raw).map_err(|_| DENIED)?;
-    let config = resolve(db, owner, space, bot, &draft, rev, &frozen["dependencies"])?;
+    let config = if frozen["route"]["channel"] == "model" {
+        model_trial::resolve(db, owner, space, bot, &draft, rev, &frozen)?
+    } else {
+        resolve(db, owner, space, bot, &draft, rev, &frozen["dependencies"])?
+    };
     if frozen != config || seal != digest(&config) {
         return Err(STALE);
     }

@@ -5,6 +5,7 @@ use agent_proto::local_tasks::hex;
 use rusqlite::functions::FunctionFlags;
 
 mod challenge;
+pub(super) mod model;
 mod recovery;
 pub use challenge::{project_scope, DispatchFailure, Prepared};
 
@@ -122,6 +123,9 @@ pub(super) fn check_start(
     guard: Option<&str>,
 ) -> Result<()> {
     let gate = read(db, owner, space, id)?.ok_or(STALE)?;
+    if gate.kind == Kind::BotModel {
+        return Err(DENIED);
+    }
     if gate.held {
         return Err(HELD);
     }
@@ -162,11 +166,18 @@ pub struct Command {
     pub guard: String,
 }
 
+#[derive(PartialEq, Eq)]
+enum Kind {
+    Local,
+    Loop,
+    BotModel,
+}
+
 struct Gate {
     run: String,
     revision: i64,
     held: bool,
-    plan: bool,
+    kind: Kind,
     enabled: bool,
     guard: String,
 }
@@ -229,7 +240,12 @@ fn read(db: &Connection, owner: &str, space: &str, id: &str) -> Result<Option<Ga
                 run,
                 revision,
                 held: r.get(2)?,
-                plan: r.get::<_, String>(3)? == "loop",
+                kind: match r.get::<_, String>(3)?.as_str() {
+                    "local" => Kind::Local,
+                    "loop" => Kind::Loop,
+                    "bot_model" => Kind::BotModel,
+                    _ => return Err(rusqlite::Error::InvalidQuery),
+                },
                 enabled: r.get(4)?,
                 guard,
             })
@@ -246,6 +262,11 @@ pub(super) fn annotate(
     id: &str,
     row: &mut Value,
 ) -> Result<()> {
+    if row["kind"] == "bot_model" {
+        // The model projection checks its own gate and original HTTP/tool
+        // reservations, independent of task_units and local attempts.
+        return Ok(());
+    }
     if matches!(row["state"].as_str(), Some("running" | "queued")) {
         let state: Option<bool> = db
             .query_row(
@@ -271,6 +292,19 @@ pub(super) fn annotate(
 impl Store {
     fn dispatch_row(&self, db: &Connection, space: &str, id: &str) -> Result<Value> {
         transition::authorize(db, &self.owner, space)?;
+        if let Some(g) = read(db, &self.owner, space, id)?.filter(|g| g.kind == Kind::BotModel) {
+            let mut row = model::status(db, &self.owner, space, id)?;
+            let session = row["session"].as_str().ok_or(DENIED)?;
+            if row["state"] == "running"
+                && !self.authority.as_ref().is_some_and(|a| {
+                    let key = a.key(&self.owner, space, id, id, &g.run).session(session);
+                    a.inspect(&key).is_ok_and(|(_, owned)| owned)
+                })
+            {
+                row["dispatchStage"] = json!("reconcile");
+            }
+            return Ok(row);
+        }
         let mut row = lifecycle::status(db, &self.owner, space, id)?;
         if row["root"] != id || !row["parent"].is_null() {
             return Err(DENIED);
@@ -306,24 +340,28 @@ impl Store {
         gate: &Gate,
     ) -> Result<()> {
         let owner = &self.owner;
+        if gate.kind == Kind::BotModel {
+            return self.model_eligible(db, space, id, row, gate);
+        }
         if row["outcome"] != "pending"
             || row["invalidated"] == true
             || row["withdrawn"] == true
             || row["paused"] == 1
-            || gate.plan != (row["planTask"] == 1)
+            || row["kind"] == "bot_model"
+            || (gate.kind == Kind::Loop) != (row["planTask"] == 1)
         {
             return Err(STALE);
         }
         if gate.held && !gate.enabled {
             return Err(STALE);
         }
-        if row["state"] == "needs_review" && gate.held && !gate.plan {
+        if row["state"] == "needs_review" && gate.held && gate.kind == Kind::Local {
             return self.r1_unclaimed(db, space, id, &gate.run);
         }
         if !matches!(row["state"].as_str(), Some("queued" | "running")) {
             return Err(STALE);
         }
-        if gate.plan {
+        if gate.kind == Kind::Loop {
             let run = self
                 .active
                 .as_ref()
@@ -416,6 +454,9 @@ impl Store {
         .map_err(db_error)?;
         let row = self.dispatch_row(&tx, space, id)?;
         let gate = read(&tx, owner, space, id)?.ok_or(DENIED)?;
+        if !lookup && gate.kind == Kind::BotModel {
+            return Err(DENIED);
+        }
         let prior = tx
             .query_row(
                 "SELECT fingerprint,gate_revision FROM dispatch_receipts

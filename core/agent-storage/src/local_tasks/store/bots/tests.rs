@@ -1,6 +1,7 @@
 use super::super::checklist::tests::Managed;
 use super::*;
 
+mod models;
 mod ordinary;
 
 const OWNER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

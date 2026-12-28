@@ -81,7 +81,7 @@ impl Store {
         let owner = &self.owner;
         let gate = read(db, owner, space, id)?.ok_or(STALE)?;
         if !gate.enabled
-            || gate.plan
+            || gate.kind != Kind::Local
             || gate.run != run
             || self.workers.occupied(run)
             || digest(&(owner, space, id, "local", 1i64)) != run

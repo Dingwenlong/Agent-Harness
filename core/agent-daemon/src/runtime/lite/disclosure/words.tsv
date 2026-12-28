@@ -111,3 +111,33 @@ bot.resumeEffect	重新允许符合原授权的工作。已撤销的授权仍无
 bot.enabled	核验生效后允许本项目委托。失败时仅可恢复已核实的前版，否则停用。	Allows delegation in this project after verification. On failure only a verified previous revision may be restored, otherwise the member stays disabled.	核驗生效後允許此專案委派。失敗時僅可還原已核實的前版，否則停用。
 bot.tried	仅保存试跑记录，不创建正式任务或交付。	Saves only a trial record. No task or deliverable is created.	僅儲存試跑記錄，不建立正式工作或交付。
 bot.delegated	创建一项本机任务，由你核对并验收。	Creates one local task for your review and acceptance.	建立一項本機工作，由你核對並驗收。
+bot.model.trial	向模型发送一次合成样本进行隔离试跑	Send one synthetic sample for an isolated model trial	傳送一份合成樣本給模型進行隔離試跑
+bot.model.assignment	向模型发送正式委托	Send an assignment to the model	傳送正式委派給模型
+bot.model.session	授权会话	Authorized conversation	授權對話
+bot.model.recipient	接收方、模型与账号	Recipient, model and account	接收方、模型與帳號
+bot.model.wait	等待上限	Timeout	等待上限
+bot.model.tools	工具范围	Tool scope	工具範圍
+bot.model.actionLimit	本次调用上限	Call limit for this request	本次呼叫上限
+bot.model.one	模型 1 次，工具 0 次。	One model request. No tool calls.	模型 1 次，工具 0 次。
+bot.model.shared	模型与工具合计最多 6 次。每次调用各占 1 次。	Up to 6 calls in total. Each model request and each tool call counts once.	模型與工具合計最多 6 次。每次呼叫各計 1 次。
+bot.model.scope	拟用工具 ·	Proposed tools ·	擬用工具 ·
+bot.model.plannedTools	试跑不调用工具。正式委托拟用 {}。每次计算都须另行确认。	No tools run in this trial. Proposed for future assignments — {}. Each computation requires separate approval.	試跑不呼叫工具。正式委派擬用 {}。每次計算都須另行確認。
+bot.model.perUse	仅限纯计算工具 {}。每次调用都须另行确认工具和参数。工具说明及计算结果可能发送给同一模型。	Computation tools only — {}. Review and approve the tool and arguments separately for each call. Tool descriptions and results may be sent to the same model.	僅限純計算工具 {}。每次呼叫都須另行確認工具和參數。工具說明及計算結果可能傳送給同一模型。
+bot.model.instructions	外发系统指令	System instructions sent externally	對外傳送的系統指令
+bot.model.criterion	核验条件	Review criteria	驗證條件
+bot.model.revisions	职责版本 {} · 项目规则版本 {} · 绑定代次 {}	Role revision {} · Project policy revision {} · Binding epoch {}	職責版本 {} · 專案規則版本 {} · 綁定代次 {}
+bot.model.route	{} · {} · {} · 账号标识 {} · 配置版本 {}	{} · {} · {} · Account ID {} · Configuration revision {}	{} · {} · {} · 帳號識別碼 {} · 設定版本 {}
+bot.model.api	使用项目 API 密钥，按供应商用量计费。	The provider bills usage to the project API key.	使用專案 API 金鑰，依供應商用量計費。
+bot.model.plan	使用 ChatGPT 套餐，可能消耗额外点数。	Uses the ChatGPT plan and may consume extra credits.	使用 ChatGPT 方案，可能消耗額外點數。
+bot.model.quota	以账号的套餐限额为准，本机无法核实金额。	The account's plan limits apply. A monetary amount is unavailable.	依帳號方案額度為準，本機無法核實金額。
+bot.model.seconds	每次最多 120 秒	Up to 120 seconds per request	每次最多 120 秒
+bot.model.draft	草稿版本 {} · 项目规则版本 {} · 绑定代次 {}	Draft revision {} · Project policy revision {} · Binding epoch {}	草稿版本 {} · 專案規則版本 {} · 綁定代次 {}
+bot.model.exact	去掉首尾空白后，回复须与 {} 完全一致。	After trimming leading and trailing whitespace the reply must match {} exactly.	移除頭尾空白後，回覆須與 {} 完全相同。
+bot.model.limits	仅限本次。不得追加会话历史、文件或画布，不得修改原件、转交其他模型或自动验收。	This request only. No additional conversation history, files, canvas content, source edits, model handoff or automatic acceptance.	僅限本次。不得加入對話記錄、檔案或畫布，不得修改原件、轉交其他模型或自動驗收。
+bot.model.tried	仅保存试跑与用量记录，不建立正式任务，也不授权后续发送。	Save trial and usage records only. No task is created or future send approved.	僅儲存試跑與用量記錄，不建立正式工作，也不授權後續傳送。
+bot.model.delegated	创建一项任务，记录委托、回复与用量，由你验收。	Create one task and record the request, response and usage for your review.	建立一項工作，記錄委派、回覆與用量，由你驗收。
+bot.model.draftOnly	仅保存模型职责草稿。模型、账号与预算将在试跑前另行核对。	Save the model role draft only. Verify the model, account and budget before a trial.	僅儲存模型職責草稿。試跑前另行核對模型、帳號與預算。
+bot.model.control	仅变更成员状态。原有任务继续受原授权约束，已发出的请求仍可能计费。	Change member status only. Existing tasks remain subject to their grants. Requests already sent may still incur charges.	僅變更成員狀態。既有工作仍受原授權限制，已送出的要求仍可能計費。
+bot.model.separate	本次不外发内容。模型试跑和新委托均需单独确认。	No content is sent now. Each model trial and new assignment requires separate confirmation.	本次不對外傳送內容。模型試跑與新委派皆須個別確認。
+bot.model.noRequest	本次不调用模型	No model request now	本次不呼叫模型
+bot.model.future	后续委托 ·	Future assignments ·	後續委派 ·

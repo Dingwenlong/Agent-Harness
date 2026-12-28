@@ -160,7 +160,7 @@ fn stage(
     })
 }
 
-fn holder(a: &ExecutionAuthority) -> String {
+pub(in crate::local_tasks::store) fn holder(a: &ExecutionAuthority) -> String {
     digest(&(
         "b2.holder.v1",
         a.workspace(),
@@ -416,9 +416,14 @@ pub(super) fn read(db: &Connection, owner: &str, ctx: &Caller, request: &Value) 
         action: String,
         bot_id: String,
         assignment_id: Option<String>,
+        #[serde(default)]
+        models: bool,
     }
     let q: Query = serde_json::from_value(request.clone()).map_err(|_| INVALID)?;
     let space = ctx.space.as_deref().ok_or(DENIED)?;
+    if q.models && !ctx.enabled {
+        return Err(DENIED);
+    }
     if !valid_id(&q.bot_id)
         || !matches!(
             (q.action.as_str(), &q.assignment_id),
@@ -428,21 +433,37 @@ pub(super) fn read(db: &Connection, owner: &str, ctx: &Caller, request: &Value) 
     {
         return Err(INVALID);
     }
-    let mut stmt=db.prepare("SELECT a.assignment_id,a.task_id,a.version,a.binding_rev,json_extract(r.summary,'$.state'),
-        r.outcome,r.revision FROM assignment a JOIN project_status r USING(owner_id,space_id,task_id,session_id)
+    // The model reader has the same content checks as a freshly resolved
+    // cockpit row. Merge before the shared limit and keep legacy rows exact.
+    let mut sql=String::from("SELECT a.assignment_id,a.task_id,a.version,a.binding_rev,json_extract(r.summary,'$.state'),
+        r.outcome,r.revision,r.created_at_ms,0 FROM assignment a JOIN project_status r USING(owner_id,space_id,task_id,session_id)
         JOIN visible_sessions s USING(owner_id,space_id,session_id)
-        WHERE a.owner_id=?1 AND a.space_id=?2 AND a.bot_id=?3 AND a.kind='local' AND s.archived=0
-        AND (?4 IS NULL OR a.assignment_id=?4) ORDER BY r.created_at_ms DESC,a.task_id LIMIT 50").map_err(db_error)?;
-    let rows=stmt.query_map(params![owner,space,q.bot_id,q.assignment_id],|r| Ok(json!({
+        WHERE a.owner_id=?1 AND a.space_id=?2 AND a.bot_id=?4 AND a.kind='local' AND s.archived=0
+        AND (?5 IS NULL OR a.assignment_id=?5)");
+    if q.models {
+        sql.push_str(" UNION ALL SELECT assignment_id,task_id,version,binding_rev,state,outcome,revision,created_at_ms,1 FROM (");
+        sql.push_str(dispatch::model::SELECT);
+        sql.push_str(") WHERE bot_id=?4 AND (?5 IS NULL OR assignment_id=?5)");
+    }
+    sql.push_str(" ORDER BY 8 DESC,2 LIMIT 50");
+    let mut stmt = db.prepare(&sql).map_err(db_error)?;
+    let rows=stmt.query_map(params![owner,space,Option::<&str>::None,q.bot_id,q.assignment_id],|r| Ok((r.get::<_,bool>(8)?,json!({
         "assignment_id":r.get::<_,String>(0)?,"task_id":r.get::<_,String>(1)?,
         "version":r.get::<_,i64>(2)?,"binding_rev":r.get::<_,i64>(3)?,"state":r.get::<_,String>(4)?,
         "outcome":r.get::<_,String>(5)?,"revision":r.get::<_,i64>(6)?
-    }))).map_err(db_error)?;
+    })))).map_err(db_error)?;
     let mut items = vec![];
     for row in rows {
-        let item = row.map_err(db_error)?;
+        let (model, mut item) = row.map_err(db_error)?;
         let id = item["task_id"].as_str().ok_or(DENIED)?;
-        if projections::readable(db, owner, space, id).is_ok()
+        if model {
+            if q.assignment_id.is_some() {
+                let receipt = center::model_receipt(db, owner, space, id)?;
+                item["receipt"] = receipt;
+            }
+            item["kind"] = json!("bot_model");
+            items.push(item);
+        } else if projections::readable(db, owner, space, id).is_ok()
             && outcomes::readable(db, owner, space, id).is_ok()
         {
             items.push(item);

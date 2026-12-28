@@ -26,6 +26,9 @@ pub(crate) fn capabilities(checklist: bool, history: bool, scoped: bool) -> &'st
     }
 }
 mod bot;
+mod bot_model;
+#[cfg(test)]
+pub(crate) use bot_model::BotModel;
 mod task;
 pub use task::LocalDecision;
 const ROLE: &str = "runtime.native.v1";
@@ -442,6 +445,8 @@ impl Disclosure {
             SCHEMA
         } else if bot::target(self.request.action).is_some() {
             bot::FIELDS
+        } else if bot_model::owns(self.request.action) {
+            bot_model::FIELDS
         } else {
             task::layout()
         }

@@ -5,6 +5,8 @@ mod client;
 mod desktop_init_tests;
 pub(crate) mod limits;
 mod lite;
+#[cfg(test)]
+pub(crate) use lite::BotModel;
 pub(crate) use lite::Lite;
 mod protocol;
 mod registry;

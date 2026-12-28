@@ -14,8 +14,10 @@ use std::{
 
 mod links;
 mod members;
+mod model;
 #[cfg(test)]
 pub(super) use members::assert_local_member;
+pub(super) use model::receipt as model_receipt;
 #[cfg(test)]
 pub(super) mod meter;
 mod page;
