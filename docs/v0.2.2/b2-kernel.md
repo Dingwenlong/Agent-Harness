@@ -1,14 +1,14 @@
 # V0.2.2 B2 第一批内核验证记录
 
-**范围仅含隔离库与本机清单。** [模式专项](ctsk10/README.md)的签核适用于 `540372c`、`afecdfe`。本页记录[实施前评审](b2-tech-review.md)第二、六、七节在存储层和驾驶舱协议的定向取证，不改变 B2 验收状态。
+**范围仅含隔离库与本机清单。** [模式专项](ctsk10/README.md)的签核适用于 `540372c`、`afecdfe`。后续 `20e9d7c` 变更了项目试跑路由与会话许可的比较规则，已重跑隔离演练，修订指纹待复核。本页记录[实施前评审](b2-tech-review.md)第二、六、七节在存储层和驾驶舱协议的定向取证，模型链路另见 [B2 实施记录](b2-implementation.md)。
 
 ## 库入口与恢复边界
 
 | 入口 | 行为与核验 |
 | --- | --- |
 | [桌面开库](../../core/agent-storage/src/local_tasks/store.rs)与[模型账本连接](../../core/agent-storage/src/local_tasks/store/cloud.rs) | 新建库仍为 CTSK 8。普通打开只接受核验过的 8、9、10，旧版限定入口拒绝 10。工作线程重新核对库版本，9 的存量写连接不能写 10。历史续用在 8 不启用，在 9 和 10 保留原授权及撤回规则。 |
-| [CTSK 10 校验](../../core/agent-storage/src/local_tasks/store/ctsk10.rs) | 写连接登记三代写函数，另核对原物理文件。66 张业务表均有 10 代写保护。事件与驾驶舱走只读快照，不登记写函数。目标模式按签核[指纹](ctsk10/schema.sha256)比对，拒绝未知对象或不兼容库头。 |
-| [离线切换](../../core/agent-storage/src/local_tasks/store/ctsk9.rs) | 仅从已核验的 9 进入 10。先验证独立的 `ctsk10-backups/<随机目录>/verified-v9.sqlite3`，在原文件原位回读，再执行[已签核 SQL](ctsk10/upgrade.sql)。核对原 50 张表的内容、类型和行标识，新增 16 张表必须为空。普通打开、启用 Bot 均不触发迁移。 |
+| [CTSK 10 校验](../../core/agent-storage/src/local_tasks/store/ctsk10.rs) | 写连接登记三代写函数，另核对原物理文件。66 张业务表均有 10 代写保护。事件与驾驶舱走只读快照，不登记写函数。目标模式按当前候选[指纹](ctsk10/schema.sha256)比对，拒绝未知对象或不兼容库头。 |
+| [离线切换](../../core/agent-storage/src/local_tasks/store/ctsk9.rs) | 仅从已核验的 9 进入 10。先验证独立的 `ctsk10-backups/<随机目录>/verified-v9.sqlite3`，在原文件原位回读，再执行[迁移 SQL](ctsk10/upgrade.sql)。核对原 50 张表的内容、类型和行标识，新增 16 张表必须为空。普通打开、启用 Bot 均不触发迁移。 |
 | [宿主入口](../../core/agent-daemon/src/runtime/root/cutover.rs) | `runtime migrate` 下 `--to-10` 显式升级，`--rehearse-10` 在连续持锁的演练窗口内原位回退至 9。重启后 `--verify-10` 仅核对待恢复标记、备份及当前库，不授予回滚权。关闭 `--bots` 不降库。宿主锁与命令行另行验收。 |
 
 ## 本机定向取证
