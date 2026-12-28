@@ -562,9 +562,15 @@ impl Store {
             .map_err(db_error)?;
         let mut facts = parse(&raw)?;
         let attempt = entry["attempt"].as_i64().unwrap_or(1);
-        if entry["managed"] == 1 && accept {
-            let (draft, _, _) = lifecycle::current(&tx, owner, space, id)?;
-            outcomes::validate(&tx, owner, &draft)?;
+        if accept {
+            let delegated = bots::assignment::reserved(&tx, owner, space, id)?;
+            if delegated || entry["managed"] == 1 {
+                let (draft, run, _) = lifecycle::current(&tx, owner, space, id)?;
+                outcomes::validate(&tx, owner, &draft)?;
+                if delegated {
+                    bots::review::check(&tx, owner, &draft, &run, &entry)?;
+                }
+            }
         }
         let (proof, mut evidence_ids) =
             outcomes::evidence_digest(owner, space, id, attempt, &facts, &entry)?;

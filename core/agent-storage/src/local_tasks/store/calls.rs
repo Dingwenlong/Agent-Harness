@@ -80,6 +80,11 @@ impl Run<'_> {
             .authorize(&key, || tx.commit().map_err(db_error))
     }
     pub fn check(&self, db: &Connection, now: i64) -> Result<()> {
+        // Ordinary API calls do not carry a member claim. A live dispatch
+        // gate alone cannot authorize a new round or tool on a delegated root.
+        if bots::assignment::reserved(db, self.owner, self.space, self.task)? {
+            return Err(DENIED);
+        }
         let (selected, binding) =
             memory::remote_projection(db, self.owner, self.space, self.session)?;
         if !cloud::allowed(db, self.owner, self.space, self.session, self.permit)?

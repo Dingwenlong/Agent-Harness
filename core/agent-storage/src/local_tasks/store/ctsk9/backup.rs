@@ -47,15 +47,18 @@ impl Manifest {
     // The two definitions are checked separately against the corresponding
     // compiled reference. Their digests must differ across the migration.
     pub(super) fn preserves(&self, old: &Self) -> bool {
-        old.version == 8
-            && self.version == 9
-            && self.schema != old.schema
-            && self.tables.len() == old.tables.len() + ADDED.len()
+        let added: &[&str] = match (old.version, self.version) {
+            (8, 9) => &ADDED,
+            (9, 10) => &ctsk10::ADDED,
+            _ => return false,
+        };
+        self.schema != old.schema
+            && self.tables.len() == old.tables.len() + added.len()
             && old
                 .tables
                 .iter()
                 .all(|(k, v)| self.tables.get(k) == Some(v))
-            && ADDED.iter().all(|name| {
+            && added.iter().all(|name| {
                 !old.tables.contains_key(*name)
                     && self.tables.get(*name).is_some_and(|v| v.count == 0)
             })
@@ -153,7 +156,7 @@ pub(super) fn manifest(db: &Connection) -> Result<Manifest> {
     let version: i64 = db
         .query_row("PRAGMA main.user_version", [], |r| r.get(0))
         .map_err(db_error)?;
-    if !valid || !matches!(version, 8 | 9) {
+    if !valid || !matches!(version, 8 | 9 | 10) {
         return Err(DENIED);
     }
     let schema = content(

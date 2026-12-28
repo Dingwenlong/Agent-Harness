@@ -1,39 +1,69 @@
 //! Explicit, offline upgrade only. The launcher never calls this on open.
 //! A restart can prove that the file is intact, but cannot roll it back.
 use super::*;
-use agent_storage::local_tasks::store::{cloud, ctsk9::Offline};
+use agent_storage::local_tasks::store::{cloud, ctsk9::Migration};
+use std::cell::OnceCell;
 mod audit;
 
-pub(super) const MARKER: &str = "ctsk9.pending";
+pub(super) const MARKER_9: &str = "ctsk9.pending";
+pub(super) const MARKER_10: &str = "ctsk10.pending";
 #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
 pub(in crate::runtime) fn audit_fixture(ledger: &Ledger, app: &Path) -> Result<String> {
-    audit::collect(ledger, app)
+    audit::for_target::<10>(ledger, app)
 }
-const COPIES: &str = "ctsk9-backups";
-const COPY: &str = "verified-v8.sqlite3";
 const SCOPES: &str = "original-scopes.sha256";
 const MARK_SIZE: usize = 32 + 64 + 64;
 
-struct Backup {
+struct Layout {
+    marker: &'static str,
+    incompatible: &'static str,
+    domain: &'static str,
+    copies: &'static str,
+    copy: &'static str,
+}
+
+struct Backup<const V: i64> {
     name: String,
+    fence: OnceCell<String>,
     parent: File,
     dir: File,
     copy: File,
     path: PathBuf,
 }
 
-impl Backup {
-    fn open(root: &Root, prior: Option<&str>) -> Result<Self> {
-        let base = root.path.join(COPIES);
+impl<const V: i64> Backup<V> {
+    // Never reinterpret a pending 8→9 seal or backup as a 9→10 release.
+    const FILES: Layout = match V {
+        9 => Layout {
+            marker: MARKER_9,
+            incompatible: MARKER_10,
+            domain: "ctsk9-pending-v1",
+            copies: "ctsk9-backups",
+            copy: "verified-v8.sqlite3",
+        },
+        10 => Layout {
+            marker: MARKER_10,
+            incompatible: MARKER_9,
+            domain: "ctsk10-pending-v1",
+            copies: "ctsk10-backups",
+            copy: "verified-v9.sqlite3",
+        },
+        _ => panic!("unsupported cutover"),
+    };
+
+    fn open(root: &Root, prior: Option<(&str, &str)>) -> Result<Self> {
+        let base = root.path.join(Self::FILES.copies);
         let parent = if prior.is_none() {
             private(&base)?
         } else {
             directory(&base)?
         };
-        let name = match prior {
-            Some(s) if agent_proto::local_tasks::hex(s, 32) => s.to_owned(),
+        let (name, fence) = match prior {
+            Some((s, data)) if agent_proto::local_tasks::hex(s, 32) => {
+                (s.to_owned(), OnceCell::from(data.to_owned()))
+            }
             Some(_) => return Err(RECOVER),
-            None => random(16)?,
+            None => (random(16)?, OnceCell::new()),
         };
         let path = base.join(&name);
         if prior.is_none() {
@@ -44,11 +74,12 @@ impl Backup {
             if fs::read_dir(&path).map_err(|_| RECOVER)?.next().is_some() {
                 return Err(RECOVER);
             }
-            fresh(&path.join(COPY), &[])?;
+            fresh(&path.join(Self::FILES.copy), &[])?;
         }
-        let copy = checked(&path.join(COPY))?;
+        let copy = checked(&path.join(Self::FILES.copy))?;
         let backup = Self {
             name,
+            fence,
             parent,
             dir,
             copy,
@@ -60,11 +91,26 @@ impl Backup {
 
     fn verify(&self, root: &Root) -> Result<()> {
         root.verify()?;
-        check_db(&self.path, COPY)?;
+        // Storage calls this before restore and immediately before COMMIT.
+        // A second cutover or a removed/replaced fence invalidates the proof.
+        let marker = root.path.join(Self::FILES.marker);
+        if exists(&root.path.join(STAGING))?
+            || exists(&root.path.join(Self::FILES.incompatible))?
+            || match self.fence.get() {
+                Some(expected) => read(&marker, MARK_SIZE)? != expected.as_bytes(),
+                None => exists(&marker)?,
+            }
+        {
+            return Err(RECOVER);
+        }
+        check_db(&self.path, Self::FILES.copy)?;
         for (held, current) in [
-            (&self.parent, directory(&root.path.join(COPIES))?),
+            (
+                &self.parent,
+                directory(&root.path.join(Self::FILES.copies))?,
+            ),
             (&self.dir, directory(&self.path)?),
-            (&self.copy, checked(&self.path.join(COPY))?),
+            (&self.copy, checked(&self.path.join(Self::FILES.copy))?),
         ] {
             if key(held)?.0 != root.id.0 || key(held)? != key(&current)? {
                 return Err(BIND);
@@ -76,7 +122,7 @@ impl Backup {
     fn seal(&self, workspace: &str, digest: &str) -> Result<String> {
         let id = key(&self.copy)?;
         Ok(agent_proto::digest(&(
-            "ctsk9-pending-v1",
+            Self::FILES.domain,
             workspace,
             &self.name,
             id.0,
@@ -91,21 +137,20 @@ impl Backup {
         let data = format!("{}{digest}{}", self.name, self.seal(workspace, digest)?);
         let source = self.path.join("preparing");
         fresh(&source, data.as_bytes())?;
-        secure::publish(&source, &root.path.join(MARKER), false).map_err(|_| RECOVER)?;
-        if read(&root.path.join(MARKER), MARK_SIZE)? != data.as_bytes() {
-            return Err(RECOVER);
-        }
-        Ok(())
+        let marker = root.path.join(Self::FILES.marker);
+        secure::publish(&source, &marker, false).map_err(|_| RECOVER)?;
+        self.fence.set(data).map_err(|_| RECOVER)?;
+        self.verify(root)
     }
 }
 
-fn with_pins<T>(
+fn with_pins<T, const V: i64>(
     pins: &Pins,
-    backup: &Backup,
-    test: impl FnOnce(Offline<'_>) -> Result<T>,
+    backup: &Backup<V>,
+    test: impl FnOnce(Migration<'_, V>) -> Result<T>,
 ) -> Result<T> {
     let path = pins.path.join(DB);
-    let copy = backup.path.join(COPY);
+    let copy = backup.path.join(Backup::<V>::FILES.copy);
     let (f, file_id) = secure::project_file(&path).map_err(|_| BIND)?;
     if key(&f)? != key(&pins.db)? || key(&f)? == key(&backup.copy)? {
         return Err(BIND);
@@ -115,7 +160,7 @@ fn with_pins<T>(
         backup.verify(&pins.root)
     };
     verify()?;
-    test(Offline {
+    test(Migration {
         ledger: &path,
         backup: &copy,
         owner: &pins.owner,
@@ -126,38 +171,49 @@ fn with_pins<T>(
 
 // The file and schema are rechecked under the same root lock on both
 // paths. This cannot create a backup, invent a binding, or install a table.
-fn release(root: &Root, app: &Path, expected: Option<i64>) -> Result<i64> {
-    if exists(&root.path.join(STAGING))? || exists(&root.path.join(NEXT_MARKER))? {
+fn release<const V: i64>(root: &Root, app: &Path, expected: Option<i64>) -> Result<i64> {
+    let files = Backup::<V>::FILES;
+    if exists(&root.path.join(STAGING))? || exists(&root.path.join(files.incompatible))? {
         return Err(RECOVER);
     }
-    let marker = root.path.join(MARKER);
+    let marker = root.path.join(files.marker);
     let data = String::from_utf8(read(&marker, MARK_SIZE)?).map_err(|_| RECOVER)?;
     if !agent_proto::local_tasks::hex(&data, MARK_SIZE) {
         return Err(RECOVER);
     }
     let (name, rest) = data.split_at(32);
     let (digest, seal) = rest.split_at(64);
-    let backup = Backup::open(root, Some(name))?;
-    let ledger = Ledger::existing(root, None, true)?;
-    if backup.seal(&ledger.workspace, digest)? != seal
-        || read(&backup.path.join(SCOPES), 64)? != audit::collect(&ledger, app)?.as_bytes()
-    {
-        return Err(BIND);
-    }
-    let version = ledger.store.as_ref().ok_or(RECOVER)?.schema_version()?;
-    if expected.is_some_and(|v| v != version) {
+    let backup = Backup::<V>::open(root, Some((name, &data)))?;
+    let mut ledger = Ledger::existing(
+        root,
+        None,
+        match V {
+            9 => Store::existing_pre_bots,
+            10 => Store::existing,
+            _ => return Err(RECOVER),
+        },
+    )?;
+    let version = ledger.store.take().ok_or(RECOVER)?.schema_version()?;
+    if (version != V - 1 && version != V) || expected.is_some_and(|v| v != version) {
         return Err(RECOVER);
     }
-    let pins = ledger.pins.clone();
-    drop(ledger);
-    with_pins(&pins, &backup, |f| {
+    let verify_scope = || {
+        backup.verify(root)?;
+        if backup.seal(&ledger.workspace, digest)? != seal
+            || read(&backup.path.join(SCOPES), 64)?
+                != audit::for_target::<V>(&ledger, app)?.as_bytes()
+        {
+            return Err(BIND);
+        }
+        ledger.pins.verify()
+    };
+    verify_scope()?;
+    with_pins(&ledger.pins, &backup, |f| {
         f.verify_recovery(digest, version)?;
         drop(cloud::connection(f.ledger, f.owner)?);
         (f.verify_pins)()
     })?;
-    if read(&marker, MARK_SIZE)? != data.as_bytes() {
-        return Err(RECOVER);
-    }
+    verify_scope()?;
     let verified = backup.path.join("verified");
     secure::publish(&marker, &verified, false).map_err(|_| RECOVER)?;
     if exists(&marker)? || read(&verified, MARK_SIZE)? != data.as_bytes() {
@@ -169,7 +225,13 @@ fn release(root: &Root, app: &Path, expected: Option<i64>) -> Result<i64> {
 pub(crate) fn verify_9(root: &Root, test: Option<&Path>) -> Result<i64> {
     let _lock = root.lock()?;
     let app = audit::configuration(test)?;
-    release(root, &app.path, None)
+    release::<9>(root, &app.path, None)
+}
+
+pub(crate) fn verify_10(root: &Root, test: Option<&Path>) -> Result<i64> {
+    let _lock = root.lock()?;
+    let app = audit::configuration(test)?;
+    release::<10>(root, &app.path, None)
 }
 
 #[cfg(test)]
@@ -179,33 +241,210 @@ pub(crate) fn migrate_9(root: &Root, rehearsal: bool) -> Result<i64> {
 }
 
 pub(crate) fn migrate_9_for(root: &Root, test: Option<&Path>, rehearsal: bool) -> Result<i64> {
+    migrate::<9>(root, test, rehearsal)
+}
+
+pub(crate) fn migrate_10_for(root: &Root, test: Option<&Path>, rehearsal: bool) -> Result<i64> {
+    migrate::<10>(root, test, rehearsal)
+}
+
+fn migrate<const V: i64>(root: &Root, test: Option<&Path>, rehearsal: bool) -> Result<i64> {
     let _lock = root.lock()?;
-    let ledger = Ledger::open_v8(root)?;
+    if maintenance(root)? {
+        return Err(RECOVER);
+    }
+    let mut ledger = match V {
+        9 => Ledger::open_v8(root)?,
+        10 => Ledger::existing(root, None, Store::existing_pre_bots)?,
+        _ => return Err(RECOVER),
+    };
+    if ledger.store.take().ok_or(RECOVER)?.schema_version()? != V - 1 {
+        return Err("schema_incompatible");
+    }
     let app = audit::configuration(test)?;
-    let audit = audit::collect(&ledger, &app.path)?;
-    let pins = ledger.pins.clone();
-    let workspace = ledger.workspace.clone();
-    drop(ledger);
-    let backup = Backup::open(root, None)?;
+    let audit = audit::for_target::<V>(&ledger, &app.path)?;
+    let backup = Backup::<V>::open(root, None)?;
     fresh(&backup.path.join(SCOPES), audit.as_bytes())?;
-    with_pins(&pins, &backup, |f| {
-        let prepared = f.prepare(|digest| backup.fence(root, &workspace, digest))?;
-        // The restore proof must reopen through the unmodified v8 checks.
-        drop(Ledger::existing(root, None, false)?);
+    let verify_scope = || {
+        backup.verify(root)?;
+        if audit::for_target::<V>(&ledger, &app.path)? != audit
+            || read(&backup.path.join(SCOPES), 64)? != audit.as_bytes()
+        {
+            return Err(BIND);
+        }
+        ledger.pins.verify()
+    };
+    with_pins(&ledger.pins, &backup, |f| {
+        let prepared = f.prepare(|digest| {
+            verify_scope()?;
+            backup.fence(root, &ledger.workspace, digest)
+        })?;
+        // Reopen the restore proof through the original version's checks.
+        let source = if V == 9 {
+            Store::existing_v8
+        } else {
+            Store::existing_pre_bots
+        };
+        let proof = Ledger::existing(root, None, source)?;
+        if proof.workspace != ledger.workspace
+            || proof.store.ok_or(RECOVER)?.schema_version()? != V - 1
+        {
+            return Err(BIND);
+        }
+        verify_scope()?;
         let installed = prepared.install()?;
+        verify_scope()?;
         if rehearsal {
             installed.rollback()?;
+            verify_scope()?;
         }
         Ok(())
     })?;
-    pins.verify()?;
-    release(root, &app.path, Some(if rehearsal { 8 } else { 9 }))
+    ledger.pins.verify()?;
+    release::<V>(root, &app.path, Some(if rehearsal { V - 1 } else { V }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::runtime::tests::Temp;
+
+    fn existing_9(root: &Root, app: &Temp) -> String {
+        let workspace = {
+            let _guard = root.lock().unwrap();
+            init(root, None).unwrap().workspace
+        };
+        assert_eq!(migrate_9_for(root, Some(&app.0), false), Ok(9));
+        workspace
+    }
+
+    #[test]
+    fn ctsk10_requires_a_reconciled_v9_then_preserves_its_file_and_authority() {
+        let tmp = Temp::new();
+        let app = Temp::new();
+        let test = Some(app.0.as_path());
+        let root = tmp.root();
+        let workspace = {
+            let _guard = root.lock().unwrap();
+            let ledger = init(&root, None).unwrap();
+            assert_eq!(migrate_10_for(&root, test, false), Err(BUSY));
+            ledger.workspace
+        };
+        assert_eq!(
+            migrate_10_for(&root, test, false),
+            Err("schema_incompatible")
+        );
+        assert!(!root.path.join(Backup::<10>::FILES.copies).exists());
+        assert_eq!(migrate_9_for(&root, test, false), Ok(9));
+        assert_eq!(migrate_10_for(&root, test, true), Ok(9));
+        let reopened = Ledger::open(&root).unwrap();
+        assert_eq!(reopened.workspace, workspace);
+        assert_eq!(reopened.store.unwrap().schema_version(), Ok(9));
+        let client = reopened.authority.client_id();
+        assert_eq!(migrate_10_for(&root, test, false), Ok(10));
+        let current = Ledger::open(&root).unwrap();
+        assert_eq!(current.workspace, workspace);
+        assert_eq!(current.authority.client_id(), client);
+        assert_eq!(current.store.unwrap().schema_version(), Ok(10));
+        assert_eq!(
+            migrate_10_for(&root, test, false),
+            Err("schema_incompatible")
+        );
+        assert_eq!(
+            migrate_9_for(&root, test, false),
+            Err("schema_incompatible")
+        );
+        assert!(verify_10(&root, test).is_err());
+        assert!(Ledger::open_v8(&root).is_err());
+        assert!(Ledger::existing(&root, None, Store::existing_pre_bots).is_err());
+    }
+
+    fn orphan_slot(app: &Path, client: &str, kind: &str) {
+        let mut path = app.to_owned();
+        for part in [kind, client, &"a".repeat(64)] {
+            path.push(part);
+            private(&path).unwrap();
+        }
+        fresh(&path.join("b".repeat(64)), b"unresolved").unwrap();
+    }
+
+    #[test]
+    fn ctsk10_refuses_unknown_desktop_slots_before_creating_a_backup() {
+        let tmp = Temp::new();
+        let root = tmp.root();
+        existing_9(&root, &Temp::new());
+        let client = Ledger::open(&root).unwrap().authority.client_id();
+        for kind in ["pending-v1", "pending-context-v1", "pending-bot-v1"] {
+            let app = Temp::new();
+            orphan_slot(&app.0, &client, kind);
+            assert_eq!(migrate_10_for(&root, Some(&app.0), false), Err(RECOVER));
+            assert!(!root.path.join(Backup::<10>::FILES.copies).exists());
+            assert!(!root.path.join(MARKER_10).exists());
+        }
+    }
+
+    #[test]
+    fn ctsk10_restart_can_verify_only_intact_source_or_target() {
+        for (install, damage) in [
+            (false, ""),
+            (true, ""),
+            (true, "backup"),
+            (true, "pending"),
+            (true, "conflict"),
+        ] {
+            let tmp = Temp::new();
+            let app = Temp::new();
+            let test = Some(app.0.as_path());
+            let root = tmp.root();
+            let workspace = existing_9(&root, &app);
+            {
+                let _guard = root.lock().unwrap();
+                let mut ledger = Ledger::open(&root).unwrap();
+                drop(ledger.store.take());
+                let audit = audit::for_target::<10>(&ledger, &app.0).unwrap();
+                let backup = Backup::<10>::open(&root, None).unwrap();
+                fresh(&backup.path.join(SCOPES), audit.as_bytes()).unwrap();
+                with_pins(&ledger.pins, &backup, |f| {
+                    let prepared = f.prepare(|digest| backup.fence(&root, &workspace, digest))?;
+                    if install {
+                        prepared.install()?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+                match damage {
+                    "backup" => {
+                        rusqlite::Connection::open(backup.path.join(Backup::<10>::FILES.copy))
+                            .unwrap()
+                            .execute_batch("CREATE TABLE drift(value)")
+                            .unwrap()
+                    }
+                    "pending" => {
+                        orphan_slot(&app.0, &ledger.authority.client_id(), "pending-bot-v1")
+                    }
+                    "conflict" => fresh(&root.path.join(MARKER_9), b"other cutover").unwrap(),
+                    "" => (),
+                    _ => unreachable!(),
+                }
+            }
+            let reopened = tmp.root();
+            assert_eq!(Ledger::open(&reopened).err(), Some(RECOVER));
+            assert_eq!(verify_9(&reopened, test), Err(RECOVER));
+            assert_eq!(migrate_10_for(&reopened, test, false), Err(RECOVER));
+            if damage.is_empty() {
+                let version = if install { 10 } else { 9 };
+                assert_eq!(verify_10(&reopened, test), Ok(version));
+                let current = Ledger::open(&reopened).unwrap();
+                assert_eq!(current.workspace, workspace);
+                assert_eq!(current.store.unwrap().schema_version(), Ok(version));
+                assert!(!reopened.path.join(MARKER_10).exists());
+            } else {
+                assert!(verify_10(&reopened, test).is_err());
+                assert!(reopened.path.join(MARKER_10).exists());
+                assert_eq!(Ledger::open(&reopened).err(), Some(RECOVER));
+            }
+        }
+    }
 
     #[test]
     fn exclusive_upgrade_rehearsal_preserves_the_v8_identity_then_reopens_v9() {
@@ -236,11 +475,11 @@ mod tests {
             {
                 let _guard = root.lock().unwrap();
                 let ledger = init(&root, None).unwrap();
-                let audit = audit::collect(&ledger, &app.0).unwrap();
+                let audit = audit::for_target::<9>(&ledger, &app.0).unwrap();
                 let pins = ledger.pins.clone();
                 let workspace = ledger.workspace.clone();
                 drop(ledger);
-                let backup = Backup::open(&root, None).unwrap();
+                let backup = Backup::<9>::open(&root, None).unwrap();
                 fresh(&backup.path.join(SCOPES), audit.as_bytes()).unwrap();
                 with_pins(&pins, &backup, |f| {
                     let prepared = f.prepare(|digest| backup.fence(&root, &workspace, digest))?;
@@ -251,7 +490,7 @@ mod tests {
                 })
                 .unwrap();
                 if tamper {
-                    rusqlite::Connection::open(backup.path.join(COPY))
+                    rusqlite::Connection::open(backup.path.join(Backup::<9>::FILES.copy))
                         .unwrap()
                         .execute_batch("CREATE TABLE unexpected_v8_backup_change(value);")
                         .unwrap();

@@ -68,8 +68,7 @@ pub(super) fn enabled(db: &Connection) -> Result<bool> {
     match header {
         (0x4354534b, 8) => Ok(false),
         (0x4354534b, 9) => Ok(true),
-        #[cfg(all(test, debug_assertions))]
-        (0x4354534b, 10) => tests::ctsk10_tests::verified_fixture(db),
+        (0x4354534b, 10) => ctsk10::history_enabled(db),
         _ => Err(DENIED),
     }
 }

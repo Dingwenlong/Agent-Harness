@@ -1,0 +1,474 @@
+//! B2 on the authenticated desktop peer only. Reservations belong to this
+//! connection, not to the workspace service shared with checklist clients.
+use super::*;
+#[cfg(test)]
+mod tests;
+use crate::runtime::{self, Lite};
+use agent_proto::local_tasks::{
+    bots::{Command, Ticket},
+    hex,
+};
+use agent_storage::local_tasks::{
+    authority::nonce,
+    store::{
+        bots::{Caller, Intent},
+        events, Store,
+    },
+};
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+
+const INVALID: &str = "ERR_INVALID_REQUEST";
+const DENIED: &str = "ERR_POLICY_DENIED";
+const STALE: &str = "ERR_APPROVAL_STALE";
+const BUSY: &str = "ERR_SERVICE_BUSY";
+const READ: &[&str] = &[
+    "bot.list",
+    "bot.get",
+    "bot.revision.get",
+    "bot.revision.diff",
+    "bot.binding.list",
+    "bot.binding.get",
+    "bot.binding.preview",
+    "assignment.list",
+    "assignment.get",
+];
+const MAINTENANCE: &[&str] = &["bot.pause", "bot.binding.pause", "bot.binding.revoke"];
+const CREATE: &[&str] = &[
+    "bot.create",
+    "bot.revision.save",
+    "bot.revision.publish",
+    "bot.resume",
+    "bot.archive",
+    "bot.restore",
+    "bot.trial",
+    "bot.binding.enable",
+    "bot.binding.resume",
+    "assignment.request",
+];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Hello {
+    pub op: String,
+    owner: String,
+    create: bool,
+    #[serde(default)]
+    pub bots: bool,
+}
+impl Hello {
+    pub fn base(&self) -> String {
+        json!({"op":self.op,"owner":self.owner,"create":self.create}).to_string()
+    }
+}
+
+struct Reservation {
+    caller: Caller,
+    connection: String,
+    intent: Intent,
+    until: Instant,
+    _charge: runtime::limits::Ticket,
+}
+struct Flight {
+    scope: Option<String>,
+    action: String,
+    op_key: String,
+    hash: String,
+    live: Arc<AtomicBool>,
+    worker: thread::JoinHandle<()>,
+}
+pub(super) struct Channel {
+    ui: Option<Arc<Lite>>,
+    enabled: Option<bool>,
+    waiting: HashMap<String, Reservation>,
+    active: Vec<Flight>,
+}
+
+fn store<T>(
+    tasks: &Tasks,
+    space: Option<&str>,
+    enabled: bool,
+    run: impl FnOnce(&mut Store, Caller) -> Result<T>,
+) -> Result<T> {
+    tasks.authority.check()?;
+    let mut service = tasks.inner.lock().map_err(|_| CLOSED)?;
+    let db = service.store_mut()?;
+    db.bind_authority(tasks.authority.clone());
+    let caller = db.bot_caller(space.map(str::to_owned), enabled)?;
+    run(db, caller)
+}
+
+impl Channel {
+    pub(super) fn new(ui: Option<Arc<Lite>>) -> Self {
+        Self {
+            ui,
+            enabled: None,
+            waiting: HashMap::new(),
+            active: vec![],
+        }
+    }
+
+    pub(super) fn negotiate(&mut self, tasks: &mut Tasks, enabled: bool, hello: &mut Value) {
+        if self.enabled.is_some() || self.ui.is_none() {
+            return;
+        }
+        let Ok(workspace) = store(tasks, None, enabled, |db, caller| {
+            db.bot_recover_bindings(enabled, runtime::now()?)?;
+            Ok(agent_proto::digest(&(
+                "bot-workspace-v1",
+                &caller.workspace,
+                db.owner(),
+            )))
+        }) else {
+            return;
+        };
+        let Some(caps) = hello["capabilities"].as_array_mut() else {
+            return;
+        };
+        for cap in [
+            "bot_read_v1",
+            "assignment_read_v1",
+            "bot_receipt_v1",
+            "bot_maintenance_v1",
+        ] {
+            caps.push(json!(cap));
+        }
+        let mut actions = READ.to_vec();
+        actions.push("operation.get");
+        actions.extend_from_slice(MAINTENANCE);
+        if enabled {
+            actions.extend_from_slice(CREATE);
+            for cap in [
+                "task_center_bot_v1",
+                "bot_draft_v1",
+                "bot_manage_v1",
+                "bot_trial_v1",
+                "bot_binding_v1",
+                "assignment_request_v1",
+            ] {
+                caps.push(json!(cap))
+            }
+        }
+        hello["bot_workspace"] = json!(workspace);
+        hello["bot_actions"] = json!(actions);
+        self.enabled = Some(enabled);
+        tasks.center_bots = enabled;
+    }
+
+    fn clean(&mut self, tasks: &Tasks) {
+        self.active.retain(|flight| !flight.worker.is_finished());
+        self.waiting
+            .retain(|_, p| p.connection == tasks.authority.connection_id());
+    }
+
+    fn flight(&self, space: Option<&str>, action: &str, key: &str) -> Option<&str> {
+        self.active
+            .iter()
+            .find(|f| f.scope.as_deref() == space && f.action == action && f.op_key == key)
+            .map(|f| f.hash.as_str())
+    }
+
+    pub(super) fn handle(
+        &mut self,
+        tasks: &Tasks,
+        raw: &str,
+        out: &Output,
+        id: &str,
+    ) -> Result<Option<Value>> {
+        let enabled = self.enabled.ok_or(DENIED)?;
+        if raw.len() > 17 * 1024 {
+            return Err(INVALID);
+        }
+        tasks.authority.check()?;
+        self.clean(tasks);
+        let action = |v: &Value| v["action"].as_str().map(str::to_owned).ok_or(INVALID);
+        let response = match serde_json::from_str(raw).map_err(|_| INVALID)? {
+            Command::Read { space, request } => {
+                if !READ.contains(&action(&request)?.as_str()) {
+                    return Err(DENIED);
+                }
+                store(tasks, space.as_deref(), enabled, |db, c| {
+                    db.bot_read(&c, &request)
+                })?
+            }
+            Command::Receipt {
+                space,
+                action,
+                op_key,
+                request_digest,
+            } => {
+                let row = lookup(
+                    tasks,
+                    enabled,
+                    space.as_deref(),
+                    &action,
+                    &op_key,
+                    &request_digest,
+                )?;
+                if row.is_null() {
+                    // The journal can be persisted between prepare and commit.
+                    // Never allow explicit dismissal while this operation still
+                    // owns a reservation, a live window or a writer.
+                    let current = self.flight(space.as_deref(), &action, &op_key).or_else(|| {
+                        self.waiting
+                            .values()
+                            .find(|p| {
+                                p.caller.space == space
+                                    && p.intent.action == action
+                                    && p.intent.key == op_key
+                                    && p.until > Instant::now()
+                            })
+                            .map(|p| p.intent.request_digest.as_str())
+                    });
+                    if current.is_some_and(|hash| hash != request_digest) {
+                        return Err("ERR_BOT_CONFLICT");
+                    }
+                    let status = if current.is_some() {
+                        "pending"
+                    } else {
+                        "unknown"
+                    };
+                    json!({"status":status,"request_digest":request_digest})
+                } else {
+                    row
+                }
+            }
+            Command::Prepare {
+                space,
+                op_key,
+                request,
+            } => {
+                let action = action(&request)?;
+                // A late commit for the same ticket may still receive an
+                // authoritative refusal. Reclaim expired slots on new work.
+                self.waiting.retain(|_, p| p.until > Instant::now());
+                if !(MAINTENANCE.contains(&action.as_str())
+                    || enabled && CREATE.contains(&action.as_str()))
+                {
+                    return Err(DENIED);
+                }
+                if self.waiting.len() + self.active.len() >= 8
+                    || self.waiting.values().any(|p| {
+                        p.caller.space == space
+                            && p.intent.action == action
+                            && p.intent.key == op_key
+                    })
+                    || self
+                        .active
+                        .iter()
+                        .any(|p| p.scope == space && p.action == action && p.op_key == op_key)
+                {
+                    return Err(BUSY);
+                }
+                let (intent, caller) = store(tasks, space.as_deref(), enabled, |db, c| {
+                    let intent = db.bot_prepare(&c, &op_key, &request, runtime::now()?)?;
+                    // New previews cannot replace a committed operation, even
+                    // when a target is still at the expected revision.
+                    if !db
+                        .bot_receipt(&c, &action, &op_key, &intent.request_digest)?
+                        .is_null()
+                    {
+                        return Err(STALE);
+                    }
+                    Ok((intent, c))
+                })?;
+                let token = nonce()?[..32].to_owned();
+                let payload = json!({"intent_ref":token,"request_digest":intent.request_digest,"expires_ms":intent.expires_ms});
+                let charge = tasks
+                    .limits
+                    .queued(raw.len() + intent.disclosure.to_string().len() + 1024)?;
+                let until = Instant::now() + Duration::from_secs(120);
+                self.waiting.insert(
+                    token,
+                    Reservation {
+                        caller,
+                        intent,
+                        connection: tasks.authority.connection_id().into(),
+                        until,
+                        _charge: charge,
+                    },
+                );
+                payload
+            }
+            Command::Cancel(t) => {
+                self.take(tasks, &t)?;
+                json!({"status":"cancelled","request_digest":t.request_digest})
+            }
+            Command::Commit(t) => {
+                let row = lookup(
+                    tasks,
+                    enabled,
+                    t.space.as_deref(),
+                    &t.action,
+                    &t.op_key,
+                    &t.request_digest,
+                )?;
+                if !row.is_null() {
+                    return Ok(Some(row));
+                }
+                if let Some(hash) = self.flight(t.space.as_deref(), &t.action, &t.op_key) {
+                    if hash != t.request_digest {
+                        return Err("ERR_BOT_CONFLICT");
+                    }
+                    return Ok(Some(json!({"status":"pending","request_digest":hash})));
+                }
+                let pending = self.take(tasks, &t)?;
+                let live = Arc::new(AtomicBool::new(true));
+                let worker = launch(
+                    self.ui.clone().ok_or(DENIED)?,
+                    tasks.clone(),
+                    pending,
+                    live.clone(),
+                    out.clone(),
+                    id.to_owned(),
+                )?;
+                self.active.push(Flight {
+                    scope: t.space,
+                    action: t.action,
+                    op_key: t.op_key,
+                    hash: t.request_digest,
+                    live,
+                    worker,
+                });
+                return Ok(None);
+            }
+        };
+        Ok(Some(response))
+    }
+
+    fn take(&mut self, tasks: &Tasks, t: &Ticket) -> Result<Reservation> {
+        let p = self.waiting.get(&t.intent_ref).ok_or(STALE)?;
+        if !hex(&t.intent_ref, 32)
+            || p.intent.key != t.op_key
+            || p.intent.request_digest != t.request_digest
+            || p.intent.action != t.action
+            || p.caller.space != t.space
+            || p.connection != tasks.authority.connection_id()
+        {
+            return Err(STALE);
+        }
+        self.waiting.remove(&t.intent_ref).ok_or(STALE)
+    }
+}
+
+impl Drop for Channel {
+    fn drop(&mut self) {
+        for f in &self.active {
+            f.live.store(false, Ordering::Release)
+        }
+        for f in self.active.drain(..) {
+            let _ = f.worker.join();
+        }
+    }
+}
+
+fn lookup(
+    tasks: &Tasks,
+    enabled: bool,
+    space: Option<&str>,
+    action: &str,
+    op_key: &str,
+    hash: &str,
+) -> Result<Value> {
+    if !(MAINTENANCE.contains(&action) || CREATE.contains(&action)) {
+        return Err(DENIED);
+    }
+    store(tasks, space, enabled, |db, c| {
+        db.bot_receipt(&c, action, op_key, hash)
+    })
+}
+
+fn launch(
+    ui: Arc<Lite>,
+    tasks: Tasks,
+    pending: Reservation,
+    live: Arc<AtomicBool>,
+    out: Output,
+    id: String,
+) -> Result<thread::JoinHandle<()>> {
+    thread::Builder::new()
+        .name("member-confirmation".into())
+        .spawn(move || {
+            let result = decide(&ui, &tasks, pending, &live);
+            live.store(false, Ordering::Release);
+            let reply = match result {
+                Ok(v) => json!({"ok":v}),
+                Err(code) => json!({"error":code}),
+            };
+            let _ = out.reply("tasks", &id, reply);
+        })
+        .map_err(|_| BUSY)
+}
+
+fn decide(ui: &Lite, tasks: &Tasks, p: Reservation, live: &Arc<AtomicBool>) -> Result<Value> {
+    let advance = || {
+        let actor = &tasks.authority;
+        if p.until <= Instant::now() || p.intent.expires_ms <= runtime::now()? {
+            return Err("cancelled");
+        }
+        let answer = ui.bot(
+            actor,
+            p.caller.space.as_deref(),
+            &p.intent,
+            live.clone(),
+            p.until,
+        )?;
+        loop {
+            actor.check()?;
+            if !live.load(Ordering::Acquire) || Instant::now() >= p.until {
+                return Err("cancelled");
+            }
+            match answer.recv_timeout(Duration::from_millis(60)) {
+                Ok(receipt) => return Ok(receipt),
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err("cancelled"),
+            }
+        }
+    };
+    // The UI wait above and the pipe response in launch never hold Tasks.inner.
+    let answer = advance();
+    let hash = p.intent.request_digest.clone();
+    let key = p.intent.key.clone();
+    let action = p.intent.action.clone();
+    let outcome = store(
+        tasks,
+        p.caller.space.as_deref(),
+        p.caller.enabled,
+        |db, caller| {
+            if caller != p.caller {
+                return Err(STALE);
+            }
+            let proof =
+                answer?.consume_bot(&tasks.authority, caller.space.as_deref(), &p.intent)?;
+            db.bot_commit(&caller, p.intent, &proof, runtime::now()?)
+        },
+    );
+    // Only this reservation could submit this key. Unknown commit results
+    // retain their journal slot unless a durable receipt proves acceptance.
+    match outcome {
+        Ok(row) => {
+            events::notify();
+            Ok(row)
+        }
+        Err(code) => {
+            let row = lookup(
+                tasks,
+                p.caller.enabled,
+                p.caller.space.as_deref(),
+                &action,
+                &key,
+                &hash,
+            )?;
+            if !row.is_null() {
+                return Ok(row);
+            }
+            if code == "ERR_BOT_UNKNOWN" {
+                return Err(code);
+            }
+            Ok(json!({"status":"rejected","request_digest":hash,"code":code}))
+        }
+    }
+}

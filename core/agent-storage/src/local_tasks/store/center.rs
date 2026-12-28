@@ -13,6 +13,9 @@ use std::{
 };
 
 mod links;
+mod members;
+#[cfg(test)]
+pub(super) use members::assert_local_member;
 #[cfg(test)]
 pub(super) mod meter;
 mod page;
@@ -26,6 +29,10 @@ type Flag = Arc<AtomicBool>;
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Request {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    bots: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    rail: bool,
     space: Option<String>,
     source: String,
     board: Option<i64>,
@@ -37,6 +44,12 @@ pub struct Request {
     cursor: Option<Cursor>,
     #[serde(skip_serializing)]
     resolve: Option<Locate>,
+}
+
+impl Request {
+    pub fn bots(&self) -> bool {
+        self.bots
+    }
 }
 
 #[derive(Deserialize)]
@@ -173,6 +186,9 @@ impl Reader {
         for attempt in 0..attempts {
             let before = version(&db)?;
             let tx = db.unchecked_transaction().map_err(db_error)?;
+            if input.bots() {
+                ctsk10::verify_schema10(&tx)?;
+            }
             let home = home(&tx, &self.owner)?;
             let at = now(&tx)?;
             let mut ctx = page::Page::start(&tx, &self.owner, &input, at)?;

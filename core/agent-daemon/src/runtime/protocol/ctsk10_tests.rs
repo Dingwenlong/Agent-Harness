@@ -1,4 +1,5 @@
-//! Candidate only. The Rust fixture owns all roots, the lock and the original file.
+//! Independent Python interoperability drill. The Rust fixture owns all roots,
+//! the lock and the original file.
 use super::*;
 use rusqlite::Connection;
 
@@ -22,7 +23,13 @@ fn rehearsal() {
         crate::personal::seed_ctsk9(&model.0, &path, &owner);
     }
     assert_eq!(root::migrate_9_for(&root, Some(&app.0), false), Ok(9));
-    // Resolve the known lost reply through the original registration first.
+    // 8→9 preserves the original recovery route. Do not start 9→10 until
+    // the known lost reply is reconciled under its original registration.
+    assert_eq!(
+        root::migrate_10_for(&root, Some(&app.0), false),
+        Err(RECOVER)
+    );
+    assert!(!profile.0.join("ctsk10-backups").exists());
     cli.host(|_| {
         let lookup = cli.check(json!({"action":"recover"}));
         assert_eq!(lookup["receipts"][0]["task_id"], queued);
@@ -123,13 +130,14 @@ fn rehearsal() {
                 assert_eq!(held, 1);
             }
             "prepare" => {
-                let db = cloud::connection(&path, &owner).unwrap();
+                let db = cloud::connection_pre_bots(&path, &owner).unwrap();
                 assert_eq!(db.prepare_cached(PROBE).unwrap().execute([]).unwrap(), 0);
                 old = Some(db);
             }
             "v10" => {
                 assert_eq!(root::probe_fixture(&root), Err("schema_incompatible"));
-                assert!(cloud::connection(&path, &owner).is_err());
+                assert!(cloud::connection_pre_bots(&path, &owner).is_err());
+                drop(cloud::connection(&path, &owner).unwrap());
                 let db = old.take().unwrap();
                 let err = db
                     .prepare_cached(PROBE)
@@ -150,4 +158,32 @@ fn rehearsal() {
         ["v9", "fence", "prepare", "v10", "restored", "v9"]
     );
     pins.verify().unwrap();
+    drop((ledger, pins, _lock));
+
+    // Exercise both paths of the actual offline host on the restored fixture.
+    // No Python process or synthetic connection participates in cutover.
+    for (rehearsal, version) in [(true, 9), (false, 10)] {
+        assert_eq!(
+            root::migrate_10_for(&root, Some(&app.0), rehearsal),
+            Ok(version)
+        );
+        let _lock = root.lock().unwrap();
+        let reopened = Ledger::open(&root).unwrap();
+        assert_eq!(reopened.owner, owner);
+        assert_eq!(reopened.authority.client_id(), client);
+        assert_eq!(
+            reopened.store.as_ref().unwrap().schema_version(),
+            Ok(version)
+        );
+        assert_eq!(root::audit_fixture(&reopened, &app.0).unwrap(), audit);
+        let db = cloud::connection(&path, &owner).unwrap();
+        let held: i64 = db
+            .query_row(
+                "SELECT held FROM dispatch_gates WHERE task_id=?",
+                [queued.as_str().unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(held, 1);
+    }
 }

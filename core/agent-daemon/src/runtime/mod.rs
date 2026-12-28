@@ -5,6 +5,7 @@ mod client;
 mod desktop_init_tests;
 pub(crate) mod limits;
 mod lite;
+pub(crate) use lite::Lite;
 mod protocol;
 mod registry;
 pub(crate) mod root;
@@ -13,6 +14,7 @@ mod tests;
 mod transport;
 pub(crate) use protocol::attach;
 pub use protocol::Host;
+pub(crate) use registry::now;
 pub use registry::Config;
 pub use root::{Ledger, Root};
 use serde_json::{json, Value};
@@ -115,7 +117,17 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         [c, mode]
             if c == "migrate"
                 && project.is_none()
-                && matches!(mode.to_str(), Some("--to-9" | "--rehearse-9" | "--verify")) =>
+                && matches!(
+                    mode.to_str(),
+                    Some(
+                        "--to-9"
+                            | "--rehearse-9"
+                            | "--verify"
+                            | "--to-10"
+                            | "--rehearse-10"
+                            | "--verify-10"
+                    )
+                ) =>
         {
             mode.to_str().ok_or(INVALID)?
         }
@@ -144,13 +156,16 @@ pub fn cli(args: &[OsString]) -> Result<()> {
             return Err(DENIED);
         }
     }
-    if matches!(cmd, "--to-9" | "--rehearse-9" | "--verify") {
+    if let Some(version) = match cmd {
+        "--verify" => Some(root::verify_9(&root, test)?),
+        "--to-9" | "--rehearse-9" => Some(root::migrate_9_for(&root, test, cmd == "--rehearse-9")?),
+        "--verify-10" => Some(root::verify_10(&root, test)?),
+        "--to-10" | "--rehearse-10" => {
+            Some(root::migrate_10_for(&root, test, cmd == "--rehearse-10")?)
+        }
+        _ => None,
+    } {
         drop(input);
-        let version = if cmd == "--verify" {
-            root::verify_9(&root, test)?
-        } else {
-            root::migrate_9_for(&root, test, cmd == "--rehearse-9")?
-        };
         return emit(&json!({"type":"verified","schema":version}));
     }
     if !cmd.starts_with("--") {

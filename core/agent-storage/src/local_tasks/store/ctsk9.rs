@@ -10,8 +10,11 @@ const CHANGED: &str = "ctsk_cutover_changed";
 const BUSY: &str = "ctsk_cutover_busy";
 const UNKNOWN: &str = "ctsk_cutover_unknown";
 
-/// The native host holds the root lock and pins both files.
-pub struct Offline<'a> {
+pub type Offline<'a> = Migration<'a, 9>;
+
+/// The native host holds the root lock and pins both files. Each target
+/// version has its own source, backup namespace and verification contract.
+pub struct Migration<'a, const V: i64> {
     pub ledger: &'a Path,
     pub backup: &'a Path,
     pub owner: &'a str,
@@ -21,12 +24,12 @@ pub struct Offline<'a> {
 
 /// Single-use tokens tied to the original lock. Neither can be reconstructed
 /// from paths or a caller-supplied "no new writes" flag after a restart.
-pub struct Prepared<'a> {
-    fixture: Offline<'a>,
+pub struct Prepared<'a, const V: i64 = 9> {
+    fixture: Migration<'a, V>,
     before: Manifest,
 }
-pub struct Installed<'a> {
-    source: Prepared<'a>,
+pub struct Installed<'a, const V: i64 = 9> {
+    source: Prepared<'a, V>,
     after: Manifest,
 }
 
@@ -72,7 +75,7 @@ fn connect(path: &Path, readonly: bool, exclusive: bool) -> Result<Connection> {
     Ok(db)
 }
 
-fn idle(db: &Connection) -> Result<()> {
+fn idle(db: &Connection, source_version: i64, target_version: i64) -> Result<()> {
     let busy: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM tasks WHERE state='running')
@@ -83,7 +86,7 @@ fn idle(db: &Connection) -> Result<()> {
             |row| row.get(0),
         )
         .map_err(db_error)?;
-    if busy {
+    if busy || (target_version == 10 && !ctsk10::idle(db, source_version)?) {
         return Err(BUSY);
     }
     Ok(())
@@ -103,10 +106,22 @@ pub(super) fn verify_model_file(db: &Connection, owner: &str, file: &str) -> Res
     Ok(())
 }
 
-impl<'a> Offline<'a> {
+impl<'a, const V: i64> Migration<'a, V> {
+    fn previous() -> Result<i64> {
+        match V {
+            9 => Ok(8),
+            10 => Ok(9),
+            _ => Err(DENIED),
+        }
+    }
     fn pins(&self) -> Result<()> {
+        let (base, name) = match V {
+            9 => ("ctsk9-backups", "verified-v8.sqlite3"),
+            10 => ("ctsk10-backups", "verified-v9.sqlite3"),
+            _ => return Err(DENIED),
+        };
         if !self.ledger.ends_with("project-tasks/tasks.sqlite3")
-            || self.backup.file_name().and_then(|s| s.to_str()) != Some("verified-v8.sqlite3")
+            || self.backup.file_name().and_then(|s| s.to_str()) != Some(name)
             || !valid_id(self.owner)
             || self.file_id.is_empty()
         {
@@ -114,7 +129,7 @@ impl<'a> Offline<'a> {
         }
         let profile = self.ledger.parent().and_then(Path::parent).ok_or(DENIED)?;
         let scratch = self.backup.parent().ok_or(DENIED)?;
-        let managed = scratch.parent() == Some(profile.join("ctsk9-backups").as_path())
+        let managed = scratch.parent() == Some(profile.join(base).as_path())
             && scratch
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -134,7 +149,7 @@ impl<'a> Offline<'a> {
             || (managed && dest != scratch)
             || self.ledger.canonicalize().map_err(|_| DENIED)?
                 != root.join("project-tasks").join("tasks.sqlite3")
-            || self.backup.canonicalize().map_err(|_| DENIED)? != dest.join("verified-v8.sqlite3")
+            || self.backup.canonicalize().map_err(|_| DENIED)? != dest.join(name)
         {
             return Err(DENIED);
         }
@@ -143,10 +158,19 @@ impl<'a> Offline<'a> {
 
     fn state(&self, db: &Connection, version: i64) -> Result<Manifest> {
         self.pins()?;
+        let read = db
+            .is_autocommit()
+            .then(|| db.unchecked_transaction())
+            .transpose()
+            .map_err(db_error)?;
         schema::verify(db, self.owner, version)?;
         verify_model_file(db, self.owner, self.file_id)?;
-        idle(db)?;
-        backup::manifest(db)
+        idle(db, version, V)?;
+        let content = backup::manifest(db)?;
+        if let Some(read) = read {
+            read.commit().map_err(db_error)?;
+        }
+        Ok(content)
     }
 
     fn snapshot(&self, path: &Path, version: i64) -> Result<Manifest> {
@@ -161,15 +185,16 @@ impl<'a> Offline<'a> {
 
     /// Read-only recovery check. No repair or rollback authority.
     pub fn verify_cutover(&self) -> Result<()> {
-        let before = self.snapshot(self.backup, 8)?;
-        if !self.snapshot(self.ledger, 9)?.preserves(&before) {
+        let before = self.snapshot(self.backup, Self::previous()?)?;
+        if !self.snapshot(self.ledger, V)?.preserves(&before) {
             return Err(CHANGED);
         }
         Ok(())
     }
 
     pub fn verify_unchanged(&self) -> Result<()> {
-        if self.snapshot(self.ledger, 8)? != self.snapshot(self.backup, 8)? {
+        let source = Self::previous()?;
+        if self.snapshot(self.ledger, source)? != self.snapshot(self.backup, source)? {
             return Err(CHANGED);
         }
         Ok(())
@@ -178,31 +203,31 @@ impl<'a> Offline<'a> {
     /// A restart cannot resurrect rollback authority. Verify one of the
     /// two complete, closed states and leave all other outcomes fenced.
     pub fn verify_recovery(&self, fingerprint: &str, version: i64) -> Result<()> {
-        let old = self.snapshot(self.backup, 8)?;
+        let old = self.snapshot(self.backup, Self::previous()?)?;
         if old.fingerprint() != fingerprint {
             return Err(CHANGED);
         }
         let current = self.snapshot(self.ledger, version)?;
         match version {
-            8 if current == old => Ok(()),
-            9 if current.preserves(&old) => Ok(()),
+            prev if prev == V - 1 && current == old => Ok(()),
+            new if new == V && current.preserves(&old) => Ok(()),
             _ => Err(CHANGED),
         }
     }
 
-    /// Build a verified v8 replica and prove it can be restored in-place
+    /// Build a verified source replica and prove it can be restored in-place
     /// before ever enabling the migration transaction.
-    pub fn prepare(self, record: impl FnOnce(&str) -> Result<()>) -> Result<Prepared<'a>> {
+    pub fn prepare(self, record: impl FnOnce(&str) -> Result<()>) -> Result<Prepared<'a, V>> {
         self.pins()?;
         if self.backup.metadata().map_err(|_| DENIED)?.len() != 0 {
             return Err(DENIED);
         }
-        let before = self.snapshot(self.ledger, 8)?;
+        let before = self.snapshot(self.ledger, V - 1)?;
         {
             let source = connect(self.ledger, false, true)?;
             backup::checkpoint(&source)?;
             let tx = source.unchecked_transaction().map_err(db_error)?;
-            if self.state(&tx, 8)? != before {
+            if self.state(&tx, V - 1)? != before {
                 return Err(CHANGED);
             }
             let mut target = connect(self.backup, false, true)?;
@@ -223,7 +248,7 @@ impl<'a> Offline<'a> {
             backup::checkpoint(&target)?;
             tx.commit().map_err(db_error)?;
         }
-        if self.snapshot(self.backup, 8)? != before {
+        if self.snapshot(self.backup, V - 1)? != before {
             return Err(CHANGED);
         }
         // A durable recovery marker is required before the first in-place
@@ -233,18 +258,18 @@ impl<'a> Offline<'a> {
             fixture: self,
             before,
         };
-        prepared.restore(8, &prepared.before)?;
+        prepared.restore(V - 1, &prepared.before)?;
         Ok(prepared)
     }
 }
 
-impl<'a> Prepared<'a> {
+impl<'a, const V: i64> Prepared<'a, V> {
     fn restore(&self, version: i64, expected: &Manifest) -> Result<()> {
         let f = &self.fixture;
         f.pins()?;
         let mut source = connect(f.backup, true, false)?;
         let saved = source.transaction().map_err(db_error)?;
-        if f.state(&saved, 8)? != self.before {
+        if f.state(&saved, V - 1)? != self.before {
             return Err(CHANGED);
         }
         {
@@ -256,23 +281,23 @@ impl<'a> Prepared<'a> {
             f.pins()?;
             backup::copy(&saved, &mut target).map_err(|_| UNKNOWN)?;
             backup::checkpoint(&target).map_err(|_| UNKNOWN)?;
-            if f.state(&target, 8).map_err(|_| UNKNOWN)? != self.before {
+            if f.state(&target, V - 1).map_err(|_| UNKNOWN)? != self.before {
                 return Err(UNKNOWN);
             }
         }
         saved.commit().map_err(|_| UNKNOWN)?;
-        if f.snapshot(f.ledger, 8).map_err(|_| UNKNOWN)? != self.before {
+        if f.snapshot(f.ledger, V - 1).map_err(|_| UNKNOWN)? != self.before {
             return Err(UNKNOWN);
         }
         Ok(())
     }
 
-    pub fn install(self) -> Result<Installed<'a>> {
+    pub fn install(self) -> Result<Installed<'a, V>> {
         self.install_inner(true, |_| Ok(()))
     }
 
     #[cfg(all(debug_assertions, feature = "ctsk9-rehearsal"))]
-    pub fn inject(self, step: impl FnMut(&str) -> Result<()>) -> Result<Installed<'a>> {
+    pub fn inject(self, step: impl FnMut(&str) -> Result<()>) -> Result<Installed<'a, V>> {
         self.install_inner(false, step)
     }
 
@@ -280,26 +305,34 @@ impl<'a> Prepared<'a> {
         self,
         exclusive: bool,
         mut step: impl FnMut(&str) -> Result<()>,
-    ) -> Result<Installed<'a>> {
+    ) -> Result<Installed<'a, V>> {
         let f = &self.fixture;
         f.pins()?;
         let saved = connect(f.backup, false, true)?;
-        if f.state(&saved, 8)? != self.before {
+        if f.state(&saved, V - 1)? != self.before {
             return Err(CHANGED);
         }
         let after = {
             let mut db = connect(f.ledger, false, exclusive)?;
-            schema::register(&db)?;
+            match V {
+                9 => schema::register(&db)?,
+                10 => ctsk10::register(&db)?,
+                _ => return Err(DENIED),
+            }
             let tx = db
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(db_error)?;
-            if f.state(&tx, 8)? != self.before {
+            if f.state(&tx, V - 1)? != self.before {
                 return Err(CHANGED);
             }
-            schema::migrate(&tx, &mut step)?;
-            tx.execute_batch("PRAGMA user_version=9;")
+            match V {
+                9 => schema::migrate(&tx, &mut step)?,
+                10 => ctsk10::migrate(&tx, &mut step)?,
+                _ => return Err(DENIED),
+            }
+            tx.pragma_update(None, "user_version", V)
                 .map_err(db_error)?;
-            let after = f.state(&tx, 9)?;
+            let after = f.state(&tx, V)?;
             if !after.preserves(&self.before) {
                 return Err(CHANGED);
             }
@@ -309,7 +342,7 @@ impl<'a> Prepared<'a> {
             step("after_commit").map_err(|_| UNKNOWN)?;
             after
         };
-        if f.snapshot(f.ledger, 9).map_err(|_| UNKNOWN)? != after {
+        if f.snapshot(f.ledger, V).map_err(|_| UNKNOWN)? != after {
             return Err(UNKNOWN);
         }
         drop(saved);
@@ -319,8 +352,8 @@ impl<'a> Prepared<'a> {
         })
     }
 }
-impl Installed<'_> {
+impl<const V: i64> Installed<'_, V> {
     pub fn rollback(self) -> Result<()> {
-        self.source.restore(9, &self.after)
+        self.source.restore(V, &self.after)
     }
 }

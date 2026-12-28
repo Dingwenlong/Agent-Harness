@@ -338,6 +338,13 @@ impl ExecutionAuthority {
         let s = self.lock()?;
         self.current(&s)
     }
+    /// Serialize the final COMMIT with connection expiry, disconnect and
+    /// revocation. The caller already holds the writer transaction.
+    pub fn commit_if_current(&self, commit: impl FnOnce() -> Result<()>) -> Result<()> {
+        let s = self.lock()?;
+        self.current(&s)?;
+        commit()
+    }
     fn scope(&self, k: &RunKey) -> Result<()> {
         // The portable compatibility pipe opens its single owner-bound Store
         // at the first hello. On Windows the ledger owner is pinned at startup.

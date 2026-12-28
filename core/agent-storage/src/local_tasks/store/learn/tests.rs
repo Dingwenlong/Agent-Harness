@@ -196,6 +196,47 @@ fn exact_version_feedback_is_reversible_and_two_link_withdrawal_blocks_reuse() {
 }
 
 #[test]
+fn bot_methods_are_ordered_and_check_the_actual_result() {
+    let profile = Profile::new();
+    let mut db = profile.open();
+    db.upgrade_test_v9().unwrap();
+    db.upgrade_test_v10().unwrap();
+    let space = project_id(OWNER);
+    let mut specs = vec![];
+    for (i, (name, check)) in [("逐项核对", "coverage"), ("顺序核对", "order")]
+        .into_iter()
+        .enumerate()
+    {
+        let task = local(&mut db, 700 + i, true);
+        let draft = call(
+            &mut db,
+            json!({"op":"draft","task":task,"name":name,"checks":[check]}),
+        )
+        .unwrap();
+        call(&mut db, cmd("approve", &draft)).unwrap();
+        specs.push(json!({"kind":"skill","id":draft["slug"],"version":draft["version"],"digest":draft["digest"],
+            "purpose":"review","required":true}));
+    }
+    let verified = |v: &[Value]| bots::methods(&db.db, OWNER, &space, &json!(v));
+    let methods = verified(&specs).unwrap();
+    specs.reverse();
+    assert_ne!(digest(&methods), digest(&verified(&specs).unwrap()));
+    let mut out = crate::local_tasks::Output {
+        filename: "checklist.md".into(),
+        output: "- [ ] 甲\n- [ ] 乙".into(),
+        evidence: String::new(),
+    };
+    bots::assignment::verify_methods(&methods, "甲；乙", &mut out).unwrap();
+    assert!(out.evidence.contains("覆盖 2/2") && out.evidence.contains("顺序一致"));
+    out.output = "- [ ] 乙\n- [ ] 甲".into();
+    assert!(bots::assignment::verify_methods(&methods, "甲；乙", &mut out).is_err());
+    out.output = "- [ ] 甲".into();
+    assert!(bots::assignment::verify_methods(&methods, "甲；乙", &mut out).is_err());
+    specs[1]["digest"] = json!(digest(&"substituted"));
+    assert!(verified(&specs).is_err());
+}
+
+#[test]
 fn reflection_checks_are_bounded_reviewed_and_frozen_with_the_skill() {
     let profile = Profile::new();
     let mut db = profile.open();

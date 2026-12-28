@@ -261,6 +261,35 @@ fn get(
 
 // Verify the exact workflow versions used upstream. An archived version is
 // evidence of past use only, never a fallback for a new load or export.
+// Only explicit, deterministic checks may run on a local checklist. Never
+// interpret the prose, substitute another version, or silently omit a check.
+pub(super) fn bot_checks(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    sid: &str,
+    pinned: &Value,
+) -> Result<Value> {
+    let skill = get(
+        db,
+        Context { owner, space, sid },
+        pinned["slug"].as_str().ok_or(DENIED)?,
+        pinned["version"].as_i64().ok_or(DENIED)?,
+        pinned["digest"].as_str().ok_or(DENIED)?,
+        "active",
+    )?;
+    if skill.name != pinned["name"]
+        || skill.checks.is_empty()
+        || !skill
+            .checks
+            .iter()
+            .all(|c| matches!(c, Check::Order | Check::Coverage | Check::Duplicates))
+    {
+        return Err(DENIED);
+    }
+    Ok(json!(skill.checks))
+}
+
 pub(super) fn verified_source(
     db: &Connection,
     owner: &str,

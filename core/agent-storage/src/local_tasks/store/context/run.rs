@@ -15,8 +15,9 @@ fn claim(
     n: usize,
     input: &str,
     permit: Option<&workers::Permit>,
-) -> Result<()> {
+) -> Result<Option<Value>> {
     let tx = workers::claim(db, key, stop, permit)?;
+    let methods = bots::assignment::validate_step(&tx, owner, d, key, permit)?;
     transition::enabled(&tx, owner, &d.space)?;
     record::authorize(&tx, owner, d, None)?;
     outcomes::validate(&tx, owner, d)?;
@@ -54,7 +55,7 @@ fn claim(
         tx.commit().map_err(db_error)?;
     }
     events::notify();
-    Ok(())
+    Ok(methods)
 }
 fn complete(
     db: &Connection,
@@ -112,7 +113,7 @@ pub(in crate::local_tasks::store) fn execute(
 ) -> Result<Output> {
     let route = pinned(executors, db, owner, d, key)?;
     let initial = digest(d);
-    claim(executors, db, stop, owner, d, key, 1, &initial, permit)?;
+    let methods = claim(executors, db, stop, owner, d, key, 1, &initial, permit)?;
     let mut out = match d.executor.as_deref().unwrap_or("tool") {
         "tool" | "inspect" | "poster" | "skill" => (executors.produce)(d, None)?,
         "checked_patch" => {
@@ -168,6 +169,9 @@ pub(in crate::local_tasks::store) fn execute(
                 sha256(out.output.as_bytes())
             ));
         }
+    }
+    if let Some(methods) = methods {
+        bots::assignment::verify_methods(&methods, &d.goal, &mut out)?;
     }
     complete(db, stop, key, 1, &out.output, &out.evidence)?;
     Ok(out)

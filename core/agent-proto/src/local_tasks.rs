@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::HashSet, sync::atomic::AtomicBool};
 
+pub mod bots;
+
 pub type Result<T> = std::result::Result<T, &'static str>;
 const INVALID: &str = "ERR_INVALID_REQUEST";
 pub const INSPECT: &str = "harness.asset-inspector.inspect@1.0.0";

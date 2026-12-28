@@ -3,6 +3,19 @@ use std::cmp::Ordering as Cmp;
 
 impl Request {
     pub(super) fn validate(&self) -> Result<()> {
+        if self.rail
+            && (!self.bots
+                || self.space.is_none()
+                || self.source != "all"
+                || self.mode != "all"
+                || self.group != "all"
+                || !self.query.is_empty()
+                || self.legacy_status.is_some()
+                || self.cursor.is_some()
+                || self.resolve.is_some())
+        {
+            return Err(INVALID);
+        }
         if self.space.as_deref().is_some_and(|s| !valid_id(s))
             || !matches!(self.mode.as_str(), "all" | "work" | "coding")
             || !matches!(
@@ -220,6 +233,9 @@ impl Page {
         #[cfg(test)]
         meter::mark("studio");
         roots::collect(self, reader, db, input, old)?;
+        if input.bots() {
+            members::attach(self, &reader.owner, db, input.space.as_deref())?;
+        }
         #[cfg(test)]
         meter::mark("roots");
         if let Some(id) = input.board {
@@ -250,11 +266,17 @@ impl Page {
                 .push(json!({"id":id,"name":name}));
         }
         for (space, name) in &self.projects {
+            if input.rail && !self.in_scope(space) {
+                continue;
+            }
             scopes.push(json!({"space":space,"name":name,"boards":by_space.remove(space.as_str()).unwrap_or_default()}));
         }
         let query = input.query.trim().to_lowercase();
         self.rows.retain(|r| input.matches(r, &query));
         self.rows.sort_by(order);
+        if input.rail {
+            members::summarize(self)?;
+        }
         let mut counts =
             json!({"all":self.rows.len(),"attention":0,"acceptance":0,"active":0,"ended":0});
         let mut keys = HashSet::new();
@@ -395,4 +417,46 @@ fn task_center_tests_same_local_id_is_not_a_cross_project_identity() {
     assert_eq!(both["counts"]["ended"], 1);
     p.rows.push(p.rows[0].clone());
     assert_eq!(p.finish(&reader, &tx, &request, false).err(), Some(DENIED));
+}
+
+#[test]
+fn task_center_tests_rail_selects_one_priority_root_per_member_before_paging() {
+    let root = checklist::tests::Managed::new();
+    let owner = "a".repeat(32);
+    let space = project_id(&owner);
+    let store = Store::open(&root.0, &owner, true).unwrap();
+    let reader = store.center_reader().unwrap();
+    let req: Request = serde_json::from_value(json!({
+        "space":space,"source":"all","mode":"all","group":"all","query":"","rail":true,"bots":true
+    }))
+    .unwrap();
+    let tx = store.db.unchecked_transaction().unwrap();
+    let sample = |bot: usize, id: usize, group: &str| {
+        json!({
+            "space":space,"kind":"task","id":format!("{id:032x}"),"created":id,"group":group,
+            "bot":{"space":space,"id":format!("{bot:032x}"),"label":"Assistant"}
+        })
+    };
+    let create = || Page::start(&tx, &owner, &req, now(&tx).unwrap()).unwrap();
+    let mut page = create();
+    let stamps = page.stamps.clone();
+    for id in 3..=PAGE + 10 {
+        page.rows.push(sample(0, id, "active"));
+    }
+    page.rows.push(sample(0, 1, "acceptance"));
+    page.rows.push(sample(1, 2, "ended"));
+    let (first, _) = page.finish(&reader, &tx, &req, false).unwrap();
+    assert_eq!(page.stamps, stamps);
+    assert_eq!(first["coverage"], "full");
+    assert_eq!(
+        first["rows"],
+        json!([sample(0, 1, "acceptance"), sample(1, 2, "ended")])
+    );
+    assert!(first["next"].is_null());
+    let mut overflow = create();
+    overflow.rows = (0..=PAGE).map(|id| sample(id, id, "active")).collect();
+    let (partial, _) = overflow.finish(&reader, &tx, &req, false).unwrap();
+    assert_eq!(partial["coverage"], "partial");
+    assert!(partial["counts"].is_null());
+    assert_eq!(partial["rows"], json!([]));
 }

@@ -80,3 +80,34 @@ local.outbound	无外发	Nothing sent externally	不對外傳送
 local.resume	只解除开关，不启动、不续权、不追加费用。	Remove only the hold. Does not start execution, renew access or incur costs.	僅解除暫停，不啟動、不續權、不追加費用。
 local.save	保存本机任务和结果，不自动验收。	Save tasks and results locally. No automatic acceptance.	儲存本機任務和結果，不自動驗收。
 local.background	无，不允许离线继续。	None. Offline continuation is not allowed.	無，不允許離線繼續。
+bot.caller	Centaurus 桌面端 · 登记 {}	Centaurus desktop · Registration {}	Centaurus 桌面版 · 登記 {}
+bot.target	成员与目标	Member and target	成員與目標
+bot.impact	受影响的项目	Affected projects	受影響的專案
+bot.versions	原状态与预期修订	Current state and expected revision	原狀態與預期修訂
+bot.destination	本机工作区 {}	Local workspace {}	本機工作區 {}
+bot.changes	本次变更与原文	Requested changes and original text	本次變更與原文
+bot.rules	职责、依赖与来源	Responsibilities, dependencies and sources	職責、相依項目與來源
+bot.limits	限制与风险	Limits and risks	限制與風險
+bot.personal	当前工作区本人	Current workspace owner	目前工作區本人
+bot.local	只处理本机清单。不允许联网、修改原件、后台续跑或自动验收。仅对本次操作有效。	Local checklist only. No network, source edits, background work or automatic acceptance. Applies to this operation only.	僅處理本機清單。不允許連網、修改原件、背景續跑或自動驗收。僅適用於本次操作。
+bot.budget	本机清单工具最多 1 次，失败即停。模型调用 0 次。	At most one local checklist call. Stop on failure. No model calls.	本機清單工具最多 1 次，失敗即停止。模型呼叫 0 次。
+bot.create	新建成员	Create member	新增成員
+bot.revision.save	保存职责草稿	Save role draft	儲存職責草稿
+bot.revision.publish	发布职责版本	Publish role revision	發佈職責版本
+bot.pause	暂停所有项目中的此成员	Pause member across all projects	暫停所有專案中的此成員
+bot.resume	恢复成员	Resume member	恢復成員
+bot.archive	归档成员	Archive member	封存成員
+bot.restore	恢复已归档成员	Restore archived member	還原已封存成員
+bot.trial	隔离试跑	Trial in isolation	隔離試跑
+bot.binding.enable	在本项目启用版本	Enable revision in this project	在此專案啟用版本
+bot.binding.pause	在本项目暂停	Pause in this project	在此專案暫停
+bot.binding.resume	在本项目恢复	Resume in this project	在此專案恢復
+bot.binding.revoke	撤销本项目授权	Revoke this project's grant	撤銷此專案授權
+assignment.request	委托本机任务	Delegate a local task	委派本機工作
+bot.noGrant	只建立本机记录，不授予项目权限。	Creates a local record without granting project access.	僅建立本機記錄，不授予專案權限。
+bot.published	冻结本版。其他项目继续使用原版本。	Freezes this revision. Other projects keep their current revisions.	凍結此版本。其他專案繼續使用原版本。
+bot.stop	阻止范围内的新步骤。在途动作仍按原单结算。	Blocks new steps in scope. In-flight actions still settle against the original request.	阻止範圍內的新步驟。進行中的動作仍依原單結算。
+bot.resumeEffect	重新允许符合原授权的工作。已撤销的授权仍无效。	Allows eligible work under existing grants again. Revoked grants stay invalid.	重新允許符合原授權的工作。已撤銷的授權仍無效。
+bot.enabled	核验生效后允许本项目委托。失败时仅可恢复已核实的前版，否则停用。	Allows delegation in this project after verification. On failure only a verified previous revision may be restored, otherwise the member stays disabled.	核驗生效後允許此專案委派。失敗時僅可還原已核實的前版，否則停用。
+bot.tried	仅保存试跑记录，不创建正式任务或交付。	Saves only a trial record. No task or deliverable is created.	僅儲存試跑記錄，不建立正式工作或交付。
+bot.delegated	创建一项本机任务，由你核对并验收。	Creates one local task for your review and acceptance.	建立一項本機工作，由你核對並驗收。

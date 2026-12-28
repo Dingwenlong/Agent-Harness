@@ -23,6 +23,55 @@ fn page(store: &Store, input: Value) -> Value {
 }
 
 #[test]
+fn task_center_bot_negotiation_preserves_unassigned_roots_and_separates_snapshots() {
+    let (root, mut db) = open();
+    let space = project_id(OWNER);
+    let mut input = request(Some(&space));
+    input["bots"] = json!(true);
+    assert_eq!(read(&db, input.clone()).err(), Some(DENIED));
+    db.upgrade_test_v9().unwrap();
+    assert_eq!(read(&db, input.clone()).err(), Some(DENIED));
+    db.upgrade_test_v10().unwrap();
+    db.create_space(OTHER, "Second").unwrap();
+    history(&mut db, &space, 5, "未分派的任务");
+    let before = db.db.total_changes();
+    let plain = page(&db, request(Some(&space)));
+    let (expanded, watch) = read(&db, input.clone()).unwrap();
+    assert!(watch.is_some());
+    assert_eq!(plain["counts"], expanded["counts"]);
+    assert_eq!(plain["rows"], expanded["rows"]);
+    assert_eq!(expanded["rows"].as_array().unwrap().len(), 1);
+    assert!(expanded["rows"][0].get("bot").is_none());
+    assert_ne!(plain["snapshot"], expanded["snapshot"]);
+    input["cursor"] = json!({"snapshot":plain["snapshot"],"offset":0});
+    assert_eq!(read(&db, input.clone()).err(), Some("ERR_CONSOLE_STALE"));
+    let mut old = request(Some(&space));
+    old["resolve"] = json!({"snapshot":expanded["snapshot"],"space":space,
+        "kind":"task","id":expanded["rows"][0]["id"]});
+    assert_eq!(read(&db, old).err(), Some("ERR_CONSOLE_STALE"));
+    assert_eq!(db.db.total_changes(), before);
+
+    // Enabling a member changes the project watermark, but neither adds
+    // a task nor assigns any old task, even with the member extension.
+    let mut second = request(Some(OTHER));
+    second["bots"] = json!(true);
+    let unaffected = read(&db, second).unwrap().1.unwrap();
+    let watch = watch.unwrap();
+    let feed = events::Reader::open(&root.0).unwrap();
+    assert!(feed.poll(&watch, watch.mark.head).unwrap().is_empty());
+    bots::seed(&mut db, &space);
+    assert!(feed.poll(&watch, watch.mark.head).is_err());
+    assert!(feed
+        .poll(&unaffected, unaffected.mark.head)
+        .unwrap()
+        .is_empty());
+    input["cursor"] = Value::Null;
+    let fresh = page(&db, input);
+    assert_ne!(fresh["snapshot"], expanded["snapshot"]);
+    assert_eq!(fresh["rows"], plain["rows"]);
+}
+
+#[test]
 fn center_authorization_snapshot_and_c1b() {
     let (root, mut db) = open();
     let d = draft();

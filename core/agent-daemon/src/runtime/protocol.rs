@@ -496,6 +496,9 @@ impl Host {
     pub(crate) fn application(&self) -> Result<application::Application> {
         self.application.clone()
     }
+    pub(crate) fn desktop_lite(&self) -> Option<Arc<lite::Lite>> {
+        (self.shared.mode == "desktop" && self.open()).then(|| self.shared.lite.clone())
+    }
     pub(crate) fn read_pool(&self) -> Arc<limits::Readers> {
         self.shared.reads.clone()
     }

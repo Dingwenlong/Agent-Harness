@@ -1,0 +1,311 @@
+//! Only a prepared Store intent may request a presentation. This is not a
+//! command on the Lite client protocol. No external model route is described
+//! (or approved) by the local member manifest.
+use super::*;
+use agent_storage::local_tasks::{authority::ExecutionAuthority, store::bots::Intent};
+
+pub(super) const FIELDS: &[(&str, &str)] = &[
+    ("caller", "registration"),
+    ("beneficiary", "subject"),
+    ("action", "member_action"),
+    ("bot.target", "member"),
+    ("project", "scope"),
+    ("bot.impact", "project_set"),
+    ("bot.versions", "revision_delta"),
+    ("bot.changes", "originals"),
+    ("bot.rules", "dependencies"),
+    ("bot.limits", "constraints"),
+    ("destination", "workspace"),
+    ("outbound", "route"),
+    ("billing", "meter"),
+    ("cost_limit", "budget"),
+    ("call_limit", "calls"),
+    ("consequence", "effect"),
+    ("confirmation_until", "utc_ms"),
+];
+
+const ACTIONS: &[(&str, &str, &str)] = &[
+    ("bot.create", "BotProfile", "bot.noGrant"),
+    ("bot.revision.save", "BotRevision", "bot.noGrant"),
+    ("bot.revision.publish", "BotRevision", "bot.published"),
+    ("bot.pause", "BotProfile", "bot.stop"),
+    ("bot.resume", "BotProfile", "bot.resumeEffect"),
+    ("bot.archive", "BotProfile", "bot.stop"),
+    ("bot.restore", "BotProfile", "bot.resumeEffect"),
+    ("bot.trial", "BotBinding", "bot.tried"),
+    ("bot.binding.enable", "BotBinding", "bot.enabled"),
+    ("bot.binding.pause", "BotBinding", "bot.stop"),
+    ("bot.binding.resume", "BotBinding", "bot.resumeEffect"),
+    ("bot.binding.revoke", "BotBinding", "bot.stop"),
+    ("assignment.request", "TaskIntent", "bot.delegated"),
+];
+
+pub(super) fn target(action: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    ACTIONS.iter().find(|item| item.0 == action).copied()
+}
+
+fn original(value: &Value) -> Result<String> {
+    // JSON quotes control characters; never let original text fake a heading.
+    let raw = serde_json::to_string(value).map_err(|_| DENIED)?;
+    if raw.chars().any(|c| matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}')) {
+        return Err(DENIED)
+    }
+    Ok(raw)
+}
+
+fn fields(data: &Value, names: &[&str]) -> Result<Text> {
+    let mut parts = vec![];
+    for &key in names {
+        if let Some(value) = data.get(key).filter(|v| !v.is_null()) {
+            parts.push(format!("{key} = {}", original(value)?));
+        }
+    }
+    if parts.is_empty() {
+        word("none")
+    } else {
+        Ok(parts.join(" · ").into())
+    }
+}
+
+fn details(a: &ExecutionAuthority, space: Option<&str>, p: &Intent) -> Result<Disclosure> {
+    a.check()?;
+    let (action, kind, effect) = target(&p.action).ok_or(DENIED)?;
+    let data = &p.disclosure;
+    let request = &data["request"];
+    let assignment = action == "assignment.request";
+    let config = if assignment {
+        &data["member"]["config"]
+    } else {
+        &data["config"]
+    };
+    if assignment || !config.is_null() {
+        // Fail closed as soon as a new route is introduced. It must supply
+        // a separate disclosure of its recipient, provider and billing.
+        if config["route"] != json!({"channel":"local","meter":"local"})
+            || config["actions"] != json!(["checklist"])
+            || config["budget"] != json!({"max_calls":1,"fee":0})
+            || config["boundary"]["network"] != false
+        {
+            return Err(DENIED);
+        }
+    }
+    let (id, label) = if assignment {
+        if data["action"] != action
+            || data["max_attempts"] != 1
+            || data["fee"] != 0
+            || data["network"] != false
+            || data["acceptance"] != "human"
+            || data["space"].as_str() != space
+            || !data["input"].is_string()
+        {
+            return Err(DENIED);
+        }
+        (&data["bot_id"], &data["label"])
+    } else {
+        let boundary = &data["boundary"];
+        if request["action"] != action
+            || boundary["network"] != false
+            || boundary["writes"] != false
+            || boundary["location"] != "local"
+            || boundary["action"] != "checklist"
+            || boundary["fee"] != 0
+            || boundary["calls"] != 1
+        {
+            return Err(DENIED);
+        }
+        if action == "bot.create" {
+            (&data["new_bot"], &request["label"])
+        } else {
+            (&data["profile"]["bot_id"], &data["profile"]["label"])
+        }
+    };
+    let id = id.as_str().ok_or(DENIED)?;
+    if !agent_proto::local_tasks::hex(id, 32) || !label.is_string() {
+        return Err(DENIED);
+    }
+    let project = &data["project"];
+    let scope = match space {
+        Some(s) if project["space"] == s && project["name"].is_string() => {
+            format!("{} · {s}", original(&project["name"])?).into()
+        }
+        None if !assignment && !action.starts_with("bot.binding.") && action != "bot.trial" => {
+            words("bot.destination", &[a.workspace()])?
+        }
+        _ => return Err(DENIED),
+    };
+    let impact = if let Some(all) = data["affected"].as_array() {
+        let mut projects = Vec::new();
+        for row in all {
+            let project = &row["project"];
+            if !project["name"].is_string() || !project["space"].is_string() {
+                return Err(DENIED);
+            }
+            projects.push(format!(
+                "{} · {} · {}",
+                original(&project["name"])?,
+                project["space"].as_str().ok_or(DENIED)?,
+                row["binding"]["control_epoch"].as_u64().ok_or(DENIED)?
+            ));
+        }
+        if projects.is_empty() {
+            word("none")?
+        } else {
+            Text::from(projects.join(" / "))
+        }
+    } else {
+        if kind == "BotProfile" && action != "bot.create" {
+            return Err(DENIED);
+        }
+        fields(data, &["project"])?
+    };
+    let expires_at = u64::try_from(p.expires_ms)
+        .map_err(|_| DENIED)?
+        .min(a.expires_at());
+    let now = now()?;
+    if expires_at <= now || expires_at - now > MAX_AGE {
+        return Err(DENIED);
+    }
+    let values = [
+        words("bot.caller", &[a.registration()])?,
+        word("bot.personal")?,
+        word(action)?,
+        format!("{} · {id} · {kind}", original(label)?).into(),
+        scope,
+        impact,
+        fields(
+            data,
+            &[
+                "profile",
+                "expected",
+                "version",
+                "draft",
+                "draft_id",
+                "binding",
+                "change_rev",
+                "next_status",
+                "project_revision",
+                "generation",
+            ],
+        )?,
+        fields(
+            data,
+            &["request", "trial_id", "session", "input", "criterion"],
+        )?,
+        fields(
+            data,
+            &[
+                "config", "role", "revision", "member", "methods", "sources", "route", "policy",
+            ],
+        )?,
+        word("bot.local")?,
+        words("bot.destination", &[a.workspace()])?,
+        word("none")?,
+        word("free")?,
+        "0".into(),
+        word(if assignment || action == "bot.trial" {
+            "bot.budget"
+        } else {
+            "calls"
+        })?,
+        word(effect)?,
+        utc(expires_at)?.into(),
+    ];
+    // Include the origin project of the verified trial for workspace publication.
+    if action == "bot.revision.publish" && !project["name"].is_string() {
+        return Err(DENIED);
+    }
+    let rows = FIELDS
+        .iter()
+        .zip(values)
+        .map(|(&(id, kind), value)| {
+            let mut h = Hash::new("bot.value.v1");
+            h.text(id).text(&value.0[0]);
+            Row {
+                risk: Risk {
+                    id,
+                    kind,
+                    value_digest: h.finish(),
+                },
+                value,
+            }
+        })
+        .collect();
+    let request = Request {
+        action,
+        target: kind,
+        project: space.map(str::to_owned),
+        policy: data["config"]["policy_revision"]
+            .as_u64()
+            .or_else(|| data["project_revision"].as_u64())
+            .unwrap_or(0),
+        control: data["member"]["binding_epoch"].as_u64().or_else(|| {
+            data["binding"]["control_epoch"]
+                .as_u64()
+                .or_else(|| data["profile"]["control_epoch"].as_u64())
+        }),
+        instance_epoch: a.instance_epoch().into(),
+        connection_id: a.connection_id().into(),
+        registration_or_application: a.registration().into(),
+        subject_ref: a.client_id(),
+        workspace_ref: a.workspace().into(),
+        operation_digest: p.request_digest.clone(),
+        auth_epoch: 1, // Only the fixed built-in desktop registration. Never a paired client grant.
+        target_digest: agent_proto::digest(&(kind, id, &p.key, data)),
+        input_digest: agent_proto::digest(data),
+    };
+    let disclosure = Disclosure {
+        language: 0,
+        request,
+        rows,
+        expires_at,
+    };
+    // The Win32 edit control must be able to present the entire disclosure.
+    if disclosure
+        .render(&disclosure.manifest()?)?
+        .encode_utf16()
+        .count()
+        > 30_000
+    {
+        return Err(DENIED);
+    }
+    Ok(disclosure)
+}
+
+impl Lite {
+    pub(crate) fn bot(
+        &self,
+        a: &ExecutionAuthority,
+        space: Option<&str>,
+        p: &Intent,
+        live: Arc<AtomicBool>,
+        until: Instant,
+    ) -> Result<Receiver<Receipt>> {
+        self.request(details(a, space, p)?, live, until)
+    }
+}
+impl Receipt {
+    pub(crate) fn consume_bot(
+        self,
+        a: &ExecutionAuthority,
+        space: Option<&str>,
+        p: &Intent,
+    ) -> Result<String> {
+        a.check()?;
+        let r = &self.intent.request;
+        if target(&p.action).is_none()
+            || r.action != p.action
+            || r.operation_digest != p.request_digest
+            || r.project.as_deref() != space
+            || r.connection_id != a.connection_id()
+            || r.instance_epoch != a.instance_epoch()
+            || r.registration_or_application != a.registration()
+            || r.workspace_ref != a.workspace()
+            || r.subject_ref != a.client_id()
+            || r.input_digest != agent_proto::digest(&p.disclosure)
+            || !self.valid()
+        {
+            return Err("cancelled");
+        }
+        Ok(self.presentation.presentation_digest)
+    }
+}

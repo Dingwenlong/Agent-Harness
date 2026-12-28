@@ -79,9 +79,11 @@ fn reference8() -> Result<Connection> {
     Ok(db)
 }
 
-type SchemaRow = (String, String, String, Option<String>);
+pub(in crate::local_tasks::store) type SchemaRow = (String, String, String, Option<String>);
 
-fn schema_rows(db: &Connection) -> rusqlite::Result<Vec<SchemaRow>> {
+pub(in crate::local_tasks::store) fn schema_rows(
+    db: &Connection,
+) -> rusqlite::Result<Vec<SchemaRow>> {
     // Check type and owning table even for autoindexes with NULL sql.
     // As in Store::definition, only CRLF vs LF is insignificant.
     let mut stmt =
@@ -105,7 +107,7 @@ fn schema_matches(db: &Connection, reference: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn valid_header(db: &Connection, version: i64) -> Result<()> {
+pub(in crate::local_tasks::store) fn valid_header(db: &Connection, version: i64) -> Result<()> {
     let valid: bool = db
         .query_row(
             "SELECT (SELECT application_id FROM pragma_application_id)=0x4354534b
@@ -132,14 +134,15 @@ pub(in crate::local_tasks::store) fn verify(
     owner: &str,
     version: i64,
 ) -> Result<()> {
-    if !valid_id(owner) || !matches!(version, 8 | 9) {
+    if !valid_id(owner) || !matches!(version, 8 | 9 | 10) {
         return Err(DENIED);
     }
     valid_header(db, version)?;
-    if version == 9 {
-        verify_schema9(db)?;
-    } else {
-        schema_matches(db, &reference8()?)?;
+    match version {
+        8 => schema_matches(db, &reference8()?)?,
+        9 => verify_schema9(db)?,
+        10 => ctsk10::verify_schema10(db)?,
+        _ => return Err(DENIED),
     }
     let ok: bool = db
         .query_row(
@@ -158,7 +161,7 @@ pub(in crate::local_tasks::store) fn verify(
     sessions::check_bindings(db, owner)?;
     dispatch::check(db, owner)?;
     events::check(db, owner)?;
-    if version == 9 {
+    if matches!(version, 9 | 10) {
         // The imported CTPA owner is read-only and can never hold new rights.
         let foreign: bool = db
             .query_row(
@@ -170,6 +173,9 @@ pub(in crate::local_tasks::store) fn verify(
         if foreign {
             return Err(DENIED);
         }
+    }
+    if version == 10 {
+        ctsk10::check(db, owner)?;
     }
     Ok(())
 }

@@ -4,6 +4,7 @@ use super::{criterion, digest, json, sha256, Draft, Executors, Result, Value};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::path::Path;
 
+pub mod bots;
 pub mod calls;
 pub mod center;
 pub mod checklist;
@@ -11,6 +12,7 @@ pub mod cloud;
 pub mod console;
 pub mod context;
 pub mod conversation;
+pub mod ctsk10;
 pub mod ctsk9;
 pub mod dispatch;
 pub mod events;
@@ -183,6 +185,7 @@ enum OpenMode {
     Upgrade,
     ExistingV8,
     ExistingV9,
+    ExistingV10,
 }
 
 pub struct Store {
@@ -222,19 +225,24 @@ impl Store {
     }
 
     pub fn existing_v8(path: &Path, owner: &str, executors: Executors) -> Result<Self> {
-        Self::existing_version(path, owner, executors, false)
+        Self::existing_version(path, owner, executors, &[8])
+    }
+
+    /// Original 8/9 maintenance cannot take ownership of a newer ledger.
+    pub fn existing_pre_bots(path: &Path, owner: &str, executors: Executors) -> Result<Self> {
+        Self::existing_version(path, owner, executors, &[8, 9])
     }
 
     /// No CREATE or ALTER. The runtime already holds the physical owner lock.
     pub fn existing(path: &Path, owner: &str, executors: Executors) -> Result<Self> {
-        Self::existing_version(path, owner, executors, true)
+        Self::existing_version(path, owner, executors, &[8, 9, 10])
     }
 
     fn existing_version(
         path: &Path,
         owner: &str,
         executors: Executors,
-        allow_v9: bool,
+        supported: &[i64],
     ) -> Result<Self> {
         // Reject incompatible headers on a read-only handle before an
         // immediate transaction can attempt recovery. Check again under lock.
@@ -249,9 +257,13 @@ impl Store {
         let version: i64 = reader
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(db_error)?;
+        if !supported.contains(&version) {
+            return Err("schema_incompatible");
+        }
         let mode = match version {
             8 => OpenMode::ExistingV8,
-            9 if allow_v9 => OpenMode::ExistingV9,
+            9 => OpenMode::ExistingV9,
+            10 => OpenMode::ExistingV10,
             _ => return Err("schema_incompatible"),
         };
         let valid:bool=reader.query_row("SELECT (SELECT application_id FROM pragma_application_id)=0x4354534b AND (SELECT journal_mode FROM pragma_journal_mode)='wal'",[],|r|r.get(0)).map_err(db_error)?;
@@ -284,6 +296,21 @@ impl Store {
         tx.execute_batch("PRAGMA user_version=9")
             .map_err(db_error)?;
         ctsk9::schema::verify(&tx, &self.owner, 9)?;
+        tx.commit().map_err(db_error)
+    }
+
+    #[cfg(test)]
+    fn upgrade_test_v10(&mut self) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        ctsk9::schema::verify(&tx, &self.owner, 9)?;
+        ctsk10::register(&tx)?;
+        ctsk10::migrate(&tx, &mut |_| Ok(()))?;
+        tx.execute_batch("PRAGMA user_version=10")
+            .map_err(db_error)?;
+        ctsk9::schema::verify(&tx, &self.owner, 10)?;
         tx.commit().map_err(db_error)
     }
 
@@ -321,15 +348,20 @@ impl Store {
              PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF;",
         )
         .map_err(db_error)?;
-        // Never grant a legacy connection a v9 writer function. Even if a
+        // Never upgrade a legacy writer's capabilities. Even if a
         // migration is committed while waiting for this transaction, the
         // locked check must match the independently observed header.
-        if mode == OpenMode::ExistingV9 {
+        if matches!(mode, OpenMode::ExistingV9 | OpenMode::ExistingV10) {
             let tx = db
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(db_error)?;
-            ctsk9::schema::verify(&tx, owner, 9)?;
-            ctsk9::schema::register(&tx)?;
+            if mode == OpenMode::ExistingV10 {
+                ctsk9::schema::verify(&tx, owner, 10)?;
+                ctsk10::register(&tx)?;
+            } else {
+                ctsk9::schema::verify(&tx, owner, 9)?;
+                ctsk9::schema::register(&tx)?;
+            }
             tx.commit().map_err(db_error)?;
             return Ok(Self::from_verified(db, owner, executors));
         }

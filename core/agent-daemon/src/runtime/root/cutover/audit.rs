@@ -101,7 +101,7 @@ fn slots(base: &Path, parts: &[&str], depth: usize, audit: &mut Audit) -> Result
     Ok(())
 }
 
-pub(super) fn collect(ledger: &Ledger, app: &Path) -> Result<String> {
+pub(super) fn for_target<const V: i64>(ledger: &Ledger, app: &Path) -> Result<String> {
     if !exists(app)? {
         return Ok(agent_proto::digest(&(&ledger.workspace, Audit::new())));
     }
@@ -113,9 +113,9 @@ pub(super) fn collect(ledger: &Ledger, app: &Path) -> Result<String> {
     for kind in ["pending-v1", "pending-context-v1", "pending-bot-v1"] {
         let before = audit.len();
         slots(app, &[kind, &client], 1, &mut audit)?;
-        // No released writer can prove a Bot operation settled. Never
-        // mistake a stable ciphertext fingerprint for a receipt.
-        if kind == "pending-bot-v1" && audit.len() != before {
+        // 8→9 keeps the original receipt recovery path. 9→10 requires a
+        // fully reconciled source, even when no registry exists yet.
+        if (V == 10 || kind == "pending-bot-v1") && audit.len() != before {
             return Err(RECOVER);
         }
     }
@@ -197,7 +197,11 @@ pub(super) fn collect(ledger: &Ledger, app: &Path) -> Result<String> {
             }
             let scope = project_scope(workspace, owner, space, &id);
             let directory = agent_proto::digest(&("r1-pending-scope-v1", &client, scope));
+            let before = audit.len();
             slots(app, &["pending-native-v1", &directory], 0, &mut audit)?;
+            if V == 10 && audit.len() != before {
+                return Err(RECOVER);
+            }
         }
     }
     ledger.pins.verify()?;

@@ -1,116 +1,14 @@
-//! Candidate-only checks on a fresh Managed root. Store, worker and cloud
-//! openers continue to reject version 10 even in this test binary.
+//! Signed migration, native writer, event and model connections.
 use super::*;
 use revoke_tests::{active, rules};
-use rusqlite::functions::FunctionFlags;
-
-macro_rules! candidate {
-    ($file:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../docs/v0.2.2/ctsk10/",
-            $file
-        ))
-    };
-}
-const EXPECTED: &str = candidate!("schema.sha256");
-
-// Match the independently pinned Python manifest, including autoindexes
-// and owning tables. Normalize only CRLF, just like the version 9 verifier.
-fn schema_digest(db: &Connection) -> rusqlite::Result<String> {
-    let mut q =
-        db.prepare("SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name")?;
-    let rows = q
-        .query_map([], |r| {
-            let sql: Option<String> = r.get(3)?;
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                sql.map(|s| s.replace("\r\n", "\n")),
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(digest(&rows))
-}
-
-pub(in crate::local_tasks::store::history) fn verified_fixture(db: &Connection) -> Result<bool> {
-    let valid: bool = db
-        .query_row(
-            "SELECT (SELECT owner_id FROM personal_home)=?1
-         AND (SELECT journal_mode FROM pragma_journal_mode)='wal'
-         AND (SELECT trusted_schema FROM pragma_trusted_schema)=0
-         AND ((SELECT query_only FROM pragma_query_only)=1 OR
-             EXISTS(SELECT 1 FROM pragma_function_list WHERE name='ctsk10_writer'))",
-            [OWNER],
-            |r| r.get(0),
-        )
-        .map_err(db_error)?;
-    if !valid || schema_digest(db).map_err(db_error)? != EXPECTED.trim() {
-        return Err(DENIED);
-    }
-    Ok(true)
-}
 
 fn upgrade(store: &mut Store) {
-    let tx = store
-        .db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .unwrap();
-    ctsk9::schema::verify(&tx, OWNER, 9).unwrap();
-    let safe = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_INNOCUOUS;
-    tx.create_scalar_function("ctsk10_writer", 0, safe, |_| Ok(1i64))
-        .unwrap();
-    for ddl in [
-        candidate!("upgrade.sql"),
-        candidate!("identity.sql"),
-        candidate!("assignment.sql"),
-    ] {
-        tx.execute_batch(ddl).unwrap();
-        assert!(!tx.is_autocommit());
-    }
-    let tables = tx
-        .prepare(
-            "SELECT name FROM pragma_table_list WHERE schema='main'
-        AND type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name",
-        )
-        .unwrap()
-        .query_map([], |r| r.get::<_, String>(0))
-        .unwrap()
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .unwrap();
-    for table in tables {
-        assert!(table
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_'));
-        for op in ["INSERT", "UPDATE", "DELETE"] {
-            tx.execute_batch(&format!(
-                "CREATE TRIGGER writer10_{table}_{op} BEFORE {op} ON {table} WHEN ctsk10_writer() IS NOT 1 BEGIN SELECT RAISE(ABORT,'obsolete writer'); END;"
-            )).unwrap();
-        }
-    }
-    assert_eq!(schema_digest(&tx).unwrap(), EXPECTED.trim());
-    assert!(!tx
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
-            [],
-            |r| r.get::<_, bool>(0)
-        )
-        .unwrap());
-    tx.execute_batch("PRAGMA user_version=10").unwrap();
-    assert_eq!(enabled(&tx), Ok(true));
-    tx.commit().unwrap();
+    store.upgrade_test_v10().unwrap();
 }
 
 fn reader(dir: &Managed, version: i64) -> Connection {
-    let db = Connection::open_with_flags(
-        &dir.0,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )
-    .unwrap();
-    db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; BEGIN")
-        .unwrap();
-    ctsk9::schema::register_read(&db).unwrap();
+    let db = events::Reader::open(&dir.0).unwrap().into_connection();
+    db.execute_batch("BEGIN").unwrap();
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
@@ -119,6 +17,8 @@ fn reader(dir: &Managed, version: i64) -> Connection {
     assert_eq!(enabled(&db), Ok(true));
     if version == 9 {
         ctsk9::schema::verify_schema9(&db).unwrap();
+    } else {
+        ctsk10::verify_schema10(&db).unwrap();
     }
     let valid: bool = db
         .query_row(
@@ -357,6 +257,92 @@ fn empty_project_never_infers_a_bot_or_legacy_assignment() {
 }
 
 #[test]
+fn every_ddl_interruption_keeps_the_previous_writer_and_permissions() {
+    let (dir, store, case) = fixture();
+    case.policy(&store.db, "project", "project");
+    let baseline = policy(&store.db, &case.target()).unwrap();
+    for phase in [
+        "after_copy",
+        "after_dispatch",
+        "after_identity",
+        "after_schema",
+    ] {
+        let mut db = cloud::connection(&dir.0, OWNER).unwrap();
+        ctsk10::register(&db).unwrap();
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        assert_eq!(
+            ctsk10::migrate(&tx, &mut |step| {
+                if step == phase {
+                    Err("interrupted")
+                } else {
+                    Ok(())
+                }
+            }),
+            Err("interrupted")
+        );
+        tx.rollback().unwrap();
+        drop(db);
+        ctsk9::schema::verify(&store.db, OWNER, 9).unwrap();
+        assert_eq!(policy(&store.db, &case.target()).unwrap(), baseline);
+        for probe in PROBES {
+            assert_eq!(store.db.execute(probe, []).unwrap(), 0);
+        }
+    }
+}
+
+#[test]
+fn offline_cutover_and_in_place_recovery_preserve_the_same_file_and_history() {
+    let (dir, store, case) = fixture();
+    case.policy(&store.db, "project", "project");
+    let baseline = policy(&store.db, &case.target()).unwrap();
+    let id = ctsk10::physical(&store.db).unwrap();
+    drop(store);
+    let path = dir.0.canonicalize().unwrap();
+    let scratch = path
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("ctsk10-backups")
+        .join(OTHER);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let backup = scratch.join("verified-v9.sqlite3");
+    std::fs::File::create_new(&backup).unwrap();
+    let offline = || ctsk10::Offline {
+        ledger: &path,
+        backup: &backup,
+        owner: OWNER,
+        file_id: &id,
+        verify_pins: &|| Ok(()),
+    };
+    let mut saved = String::new();
+    let prepared = offline()
+        .prepare(|marker| {
+            saved = marker.to_owned();
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(saved.len(), 64);
+    offline().verify_recovery(&saved, 9).unwrap();
+    let installed = prepared.install().unwrap();
+    offline().verify_cutover().unwrap();
+    offline().verify_recovery(&saved, 10).unwrap();
+    assert!(offline().verify_recovery(&"0".repeat(64), 10).is_err());
+    {
+        let db = reader(&dir, 10);
+        assert_eq!(ctsk10::physical(&db).unwrap(), id);
+        assert_eq!(policy(&db, &case.target()).unwrap(), baseline);
+    }
+    installed.rollback().unwrap();
+    offline().verify_recovery(&saved, 9).unwrap();
+    let db = reader(&dir, 9);
+    assert_eq!(ctsk10::physical(&db).unwrap(), id);
+    assert_eq!(policy(&db, &case.target()).unwrap(), baseline);
+}
+
+#[test]
 fn stale_writer_and_legacy_readers_cannot_open_candidate() {
     let (dir, mut store, case) = fixture();
     let old = store.workers.reserve(&store.db).unwrap();
@@ -371,15 +357,42 @@ fn stale_writer_and_legacy_readers_cannot_open_candidate() {
     assert_eq!(enabled(&old), Err(DENIED));
     assert_eq!(store.workers.reserve(&old).err(), Some(DENIED));
     assert_eq!(
-        Store::existing(&dir.0, OWNER, crate::local_tasks::test_executors()).err(),
+        Store::existing_pre_bots(&dir.0, OWNER, crate::local_tasks::test_executors()).err(),
         Some("schema_incompatible")
     );
-    assert!(cloud::connection(&dir.0, OWNER).is_err());
-    assert!(events::Reader::open(&dir.0).is_err());
+    assert!(cloud::connection_pre_bots(&dir.0, OWNER).is_err());
+    let cloud = cloud::connection(&dir.0, OWNER).unwrap();
+    let mut opened = Store::existing(&dir.0, OWNER, crate::local_tasks::test_executors()).unwrap();
+    let worker = opened.workers.reserve(&opened.db).unwrap();
+    let file = ctsk10::physical(&store.db).unwrap();
+    for writer in [&store.db, &opened.db, &worker, &cloud] {
+        assert_eq!(ctsk10::writer(writer).unwrap(), file);
+        for sql in PROBES {
+            assert_eq!(writer.execute(sql, []).unwrap(), 0);
+        }
+    }
+    for name in ["ctsk8_writer", "ctsk9_writer", "ctsk10_writer"] {
+        let bad = cloud::connection(&dir.0, OWNER).unwrap();
+        bad.remove_function(name, 0).unwrap();
+        assert_eq!(opened.workers.reserve(&bad).err(), Some(DENIED));
+    }
+    cloud
+        .create_scalar_function(
+            "ctsk10_source",
+            0,
+            rusqlite::functions::FunctionFlags::SQLITE_UTF8,
+            |_| Ok("other".to_owned()),
+        )
+        .unwrap();
+    assert_eq!(opened.workers.reserve(&cloud).err(), Some(DENIED));
     drop(reader(&dir, 10));
     store
         .db
         .execute_batch("DROP TRIGGER writer10_tasks_DELETE")
         .unwrap();
     assert_eq!(rules(&mut store, &case.space, 1, true, ""), Err(DENIED));
+    assert!(events::Reader::open(&dir.0).is_err());
+    assert!(opened.workers.reserve(&opened.db).is_err());
+    assert!(cloud::connection(&dir.0, OWNER).is_err());
+    assert!(Store::existing(&dir.0, OWNER, crate::local_tasks::test_executors()).is_err());
 }

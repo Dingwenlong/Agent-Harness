@@ -249,14 +249,7 @@ impl Store {
         })
     }
     pub(in crate::personal) fn unsettled(&self) -> Result<bool> {
-        self.with_core(|db, _| {
-            db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM personal_inference WHERE status='running')",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(|_| UNBOUND)
-        })
+        self.with_core(|db, c| ledger::unsettled(db, &c.owner))
     }
     pub(in crate::personal) fn recover(&self) -> Result<()> {
         // Only the exclusive writer calls this, never a reader connection.
@@ -264,6 +257,9 @@ impl Store {
             if let Some(old) = self.legacy() {
                 ledger::recover(db, &old)?;
             }
+            // A trial has no personal_text row or recoverable session. Resolve
+            // the owner's original reservation before selecting a conversation.
+            ledger::recover_trial(db, &c.owner)?;
             let running = db
                 .query_row(
                     "SELECT p.space_id,p.session_id FROM personal_text p JOIN personal_inference i

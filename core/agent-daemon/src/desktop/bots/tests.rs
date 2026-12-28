@@ -1,0 +1,280 @@
+//! A real Store, authority, queue and receipts in a private synthetic profile.
+//! The blocked display is controlled for the concurrency case. The remaining
+//! actions exercise the native controls on a private, inactive Win32 desktop.
+use super::*;
+use std::sync::atomic::AtomicUsize;
+
+fn rpc(ch: &mut Channel, t: &Tasks, body: Value) -> Result<Value> {
+    let (mut rx, tx) = io::pipe().unwrap();
+    let sink = Output::new(tx);
+    let result = ch.handle(t, &body.to_string(), &sink, "test")?;
+    if let Some(answer) = result {
+        return Ok(answer);
+    }
+    drop(sink);
+    let mut line = String::new();
+    rx.read_to_string(&mut line).unwrap();
+    let v: Value = serde_json::from_str(&line).unwrap();
+    assert!(v["payload"].get("ok").is_some(), "{v}");
+    Ok(v["payload"]["ok"].clone())
+}
+
+fn prepare(ch: &mut Channel, t: &Tasks, request: Value, space: Option<&str>) -> Result<Value> {
+    let key = nonce().unwrap()[..32].to_owned();
+    let mut input = json!({"op":"bot.prepare","op_key":key,"request":request});
+    if let Some(space) = space {
+        input["space"] = json!(space)
+    }
+    let plan = rpc(ch, t, input)?;
+    let mut ticket = json!({"op":"bot.commit","action":request["action"],"op_key":key,
+        "request_digest":plan["request_digest"],"intent_ref":plan["intent_ref"]});
+    if let Some(space) = space {
+        ticket["space"] = json!(space)
+    }
+    Ok(ticket)
+}
+fn submit(ch: &mut Channel, t: &Tasks, request: Value, space: Option<&str>) -> Value {
+    let ticket = prepare(ch, t, request, space).unwrap();
+    let saved = rpc(ch, t, ticket).unwrap();
+    assert_eq!(saved["status"], "accepted", "{saved}");
+    saved
+}
+
+#[test]
+fn exact_frames_and_handshake_reject_client_approval() {
+    let body = json!({"op":"task_space_v1","create":false,"owner":"x","bots":true});
+    let hello: Hello = serde_json::from_value(body.clone()).unwrap();
+    assert!(hello.bots);
+    assert_eq!(
+        serde_json::from_str::<Value>(&hello.base()).unwrap(),
+        json!({"op":"task_space_v1","owner":"x","create":false})
+    );
+    let mut claim = body;
+    claim["paired"] = json!(true);
+    assert!(serde_json::from_value::<Hello>(claim).is_err());
+    for frame in [
+        json!({"op":"bot.read","request":{"action":"bot.list"},"space":null}),
+        json!({"op":"bot.prepare","request":{},"approved":true,"op_key":"x"}),
+        json!({"op":"bot.commit","action":"bot.pause","op_key":"x","request_digest":"x","intent_ref":"x","decision_digest":"x"}),
+        json!({"op":"bot.binding.enable","bot_id":"x"}),
+    ] {
+        assert!(serde_json::from_value::<Command>(frame).is_err());
+    }
+}
+
+#[test]
+fn desktop_member_approval_replay_maintenance_and_connection_fences() {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    static WAIT: AtomicBool = AtomicBool::new(false);
+    static SEEN: AtomicBool = AtomicBool::new(false);
+    let ui = Arc::new(
+        Lite::spawn(|q| {
+            COUNT.fetch_add(1, Ordering::SeqCst);
+            if WAIT.load(Ordering::Acquire) {
+                SEEN.store(true, Ordering::Release);
+                let start = Instant::now();
+                while WAIT.load(Ordering::Acquire)
+                    && q.live.load(Ordering::Acquire)
+                    && start.elapsed() < Duration::from_secs(6)
+                {
+                    thread::sleep(Duration::from_millis(5))
+                }
+            }
+            !q.text.contains("cancel-me")
+        })
+        .unwrap(),
+    );
+    runtime::root::with_bot_profile(|root, ledger, version| {
+        let mut t = Tasks::new(root, ledger.authority.clone());
+        let owner = ledger.owner.clone();
+        let home = &agent_proto::digest(&("task_space_v1", &owner, "home"))[..32];
+        t.inner.lock().unwrap().attach(ledger);
+        let mut hello = t
+            .call(json!({"op":"task_space_v1","create":false,"owner":owner}))
+            .unwrap();
+        let mut no_ui = Channel::new(None);
+        no_ui.negotiate(&mut t, true, &mut hello);
+        assert!(hello.get("bot_actions").is_none());
+        let mut ch = Channel::new(Some(ui.clone()));
+        ch.negotiate(&mut t, true, &mut hello);
+        assert_eq!(t.center_bots, version == 10);
+        let list = json!({"op":"bot.read","request":{"action":"bot.list"}});
+        if version != 10 {
+            assert!(hello.get("bot_actions").is_none());
+            assert_eq!(rpc(&mut ch, &t, list), Err(DENIED));
+            return;
+        }
+        assert!(hex(hello["bot_workspace"].as_str().unwrap(), 64));
+        assert!(hello["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("task_center_bot_v1")));
+        let create = json!({"action":"bot.create","label":"清单助理"});
+        let cancelled = prepare(
+            &mut ch,
+            &t,
+            json!({"action":"bot.create","label":"cancel-me"}),
+            None,
+        )
+        .unwrap();
+        let declined = rpc(&mut ch, &t, cancelled.clone()).unwrap();
+        assert_eq!(declined["status"], "rejected");
+        assert_eq!(declined["request_digest"], cancelled["request_digest"]);
+        assert_eq!(rpc(&mut ch, &t, cancelled), Err(STALE));
+        assert_eq!(rpc(&mut ch, &t, list.clone()).unwrap()["items"], json!([]));
+
+        // While Lite is waiting, reads still complete and retried commits share
+        // this reservation. Disconnect and revocation never reuse a click.
+        let ticket = prepare(&mut ch, &t, create.clone(), None).unwrap();
+        let mut query = ticket.clone();
+        query.as_object_mut().unwrap().remove("intent_ref");
+        query["op"] = json!("operation.get");
+        assert_eq!(
+            rpc(&mut ch, &t, query.clone()).unwrap()["status"],
+            "pending"
+        );
+        let mut forged = ticket.clone();
+        forged["approved"] = json!(true);
+        assert_eq!(rpc(&mut ch, &t, forged), Err(INVALID));
+        WAIT.store(true, Ordering::Release);
+        let (rx, tx) = io::pipe().unwrap();
+        let out = Output::new(tx);
+        assert!(ch
+            .handle(&t, &ticket.to_string(), &out, "test")
+            .unwrap()
+            .is_none());
+        drop(out);
+        let start = Instant::now();
+        while !SEEN.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(2) {
+            thread::sleep(Duration::from_millis(5))
+        }
+        assert!(SEEN.load(Ordering::Acquire));
+        let pending = rpc(&mut ch, &t, query.clone()).unwrap();
+        assert_eq!(pending["status"], "pending");
+        assert_eq!(pending["request_digest"], ticket["request_digest"]);
+        query["request_digest"] = json!(nonce().unwrap());
+        assert_eq!(rpc(&mut ch, &t, query), Err("ERR_BOT_CONFLICT"));
+        assert_eq!(
+            rpc(&mut ch, &t, ticket.clone()).unwrap()["status"],
+            "pending"
+        );
+        assert_eq!(rpc(&mut ch, &t, list).unwrap()["items"], json!([]));
+        WAIT.store(false, Ordering::Release);
+        let row: Value = serde_json::from_reader(rx).unwrap();
+        let initial = &row["payload"]["ok"];
+        assert_eq!(initial["status"], "accepted", "{row}");
+        let bot = &initial["bot_id"];
+        assert_eq!(rpc(&mut ch, &t, ticket.clone()).unwrap(), *initial);
+        assert_eq!(COUNT.load(Ordering::SeqCst), 2);
+        let ui = Arc::new(Lite::automated().unwrap());
+        ch.ui = Some(ui.clone());
+        ui.set_locale("en");
+        let draft = submit(
+            &mut ch,
+            &t,
+            json!({"action":"bot.revision.save","bot_id":bot,"base_version":0,"expected":0,
+            "role":"清单","instructions":"保留顺序。","deliverable":"清单","requirements":["核实条目"]}),
+            None,
+        );
+        ui.set_locale("zh-TW");
+        let trial = submit(
+            &mut ch,
+            &t,
+            json!({"action":"bot.trial","bot_id":bot,"draft_id":draft["target_id"],
+            "draft_rev":1,"expected":0,"sample":"打开清单；核实条目"}),
+            Some(home),
+        );
+        let published = submit(
+            &mut ch,
+            &t,
+            json!({"action":"bot.revision.publish","space":home,"bot_id":bot,"trial_id":trial["target_id"],"expected":0}),
+            None,
+        );
+        assert_eq!(published["bot_id"], *bot);
+        ui.set_locale("zh-CN");
+        let active = submit(
+            &mut ch,
+            &t,
+            json!({"action":"bot.binding.enable","version":1,"bot_id":bot,"trial_id":trial["target_id"],"expected":0}),
+            Some(home),
+        );
+        assert_eq!(active["binding"]["status"], "verified");
+
+        let sid = &nonce().unwrap()[..32];
+        let goal = "核对库存；检查送货单";
+        let draft = json!({"space":home,"id":sid,"generation":0,"goal":goal,
+            "model":"auto","kind":"","sources":[],"message":null});
+        let generation = store(&t, Some(home), true, |db, _| {
+            db.write_session(serde_json::from_value(draft).unwrap())
+        })
+        .unwrap();
+        let assignment = json!({"action":"assignment.request","bot_id":bot,"version":1,"expected":1,
+            "session":sid,"generation":generation,"goal":goal});
+        let delegated = prepare(&mut ch, &t, assignment.clone(), Some(home)).unwrap();
+        let original = rpc(&mut ch, &t, delegated.clone()).unwrap();
+        assert_eq!(original["status"], "accepted", "{original}");
+        assert_eq!(rpc(&mut ch, &t, delegated.clone()).unwrap(), original);
+        let read = json!({"op":"bot.read","space":home,"request":{"action":"assignment.list","bot_id":bot}});
+        let start = Instant::now();
+        let items = loop {
+            let data = rpc(&mut ch, &t, read.clone()).unwrap();
+            if data["items"][0]["state"] == "completed" {
+                break data;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "{data}");
+            thread::sleep(Duration::from_millis(100));
+        };
+        assert_eq!(items["items"].as_array().unwrap().len(), 1);
+        assert_eq!(items["items"][0]["outcome"], "pending");
+        let stale = prepare(&mut ch, &t, create.clone(), None).unwrap();
+        t.disconnect();
+        t.authority = t.authority.reconnect().unwrap();
+        assert_eq!(rpc(&mut ch, &t, stale), Err(STALE));
+        drop(ch);
+        let mut ch = Channel::new(Some(ui.clone()));
+        let mut maintenance = local_tasks::capabilities();
+        ch.negotiate(&mut t, false, &mut maintenance);
+        assert!(!t.center_bots);
+        assert_eq!(maintenance["bot_workspace"], hello["bot_workspace"]);
+        assert!(maintenance["bot_actions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("bot.pause")));
+        assert!(!maintenance["bot_actions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("bot.resume")));
+        assert_eq!(prepare(&mut ch, &t, create, None), Err(DENIED));
+        assert_eq!(prepare(&mut ch, &t, assignment, Some(home)), Err(DENIED));
+        assert_eq!(rpc(&mut ch, &t, read).unwrap(), items);
+        let mut recovery = delegated;
+        recovery.as_object_mut().unwrap().remove("intent_ref");
+        recovery["op"] = json!("operation.get");
+        assert_eq!(rpc(&mut ch, &t, recovery).unwrap(), original);
+        let mut receipt = ticket;
+        receipt.as_object_mut().unwrap().remove("intent_ref");
+        receipt["op"] = json!("operation.get");
+        assert_eq!(rpc(&mut ch, &t, receipt).unwrap(), *initial);
+        let info = rpc(
+            &mut ch,
+            &t,
+            json!({"op":"bot.read","request":{"action":"bot.get","bot_id":bot}}),
+        )
+        .unwrap();
+        submit(
+            &mut ch,
+            &t,
+            json!({"action":"bot.pause","bot_id":bot,"expected":info["control_epoch"]}),
+            None,
+        );
+        assert_eq!(
+            prepare(
+                &mut ch,
+                &t,
+                json!({"action":"bot.resume","bot_id":bot,"expected":1}),
+                None
+            ),
+            Err(DENIED)
+        );
+    });
+}

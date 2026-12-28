@@ -62,9 +62,12 @@ struct Send {
 }
 
 pub(super) fn supported(db: &Connection) -> Result<bool> {
-    db.query_row("SELECT user_version=9 FROM pragma_user_version", [], |r| {
-        r.get(0)
-    })
+    db.query_row(
+        "SELECT application_id=0x4354534b AND user_version IN (9,10)
+        FROM pragma_application_id,pragma_user_version",
+        [],
+        |r| r.get(0),
+    )
     .map_err(|_| VAULT)
 }
 fn connected(ui: &Native) -> Result<()> {

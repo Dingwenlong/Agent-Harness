@@ -265,8 +265,21 @@ fn same_login_authenticated_rpc_and_crash_while_npfs_handle_survives() {
             Ok(value)
         })?;
         assert!(pinned.alive());
-        thread::sleep(Duration::from_millis(100));
-        let old = transport::connect(&before.name())?;
+        // The listener may still be retiring the Set connection. Wait for
+        // this same endpoint to accept the idle handle, without replaying Set.
+        let until = Instant::now() + transport::SHORT;
+        let old = loop {
+            match transport::connect(&before.name()) {
+                Err(BUSY)
+                    if Instant::now() < until
+                        && pinned.alive()
+                        && endpoint::Endpoint::read(&follower.0.scope)? == before =>
+                {
+                    thread::sleep(transport::TICK)
+                }
+                result => break result?,
+            }
+        };
         trusted.verify(&old, false)?;
         child.stdin.as_mut().unwrap().write_all(b"crash\n").unwrap();
         assert!(child.wait().unwrap().success());

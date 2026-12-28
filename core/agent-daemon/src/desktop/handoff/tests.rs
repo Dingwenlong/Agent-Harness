@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     desktop::{connection, exclusive, Output, Tasks},
-    personal::Leases,
+    personal::{vault::secure, Leases},
 };
 use agent_kernel::orchestration::{self, Host};
 use agent_storage::local_tasks::authority::{Background, ExecutionAuthority};
@@ -24,9 +24,12 @@ struct Profile(PathBuf);
 impl Profile {
     fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("项目 交接 {}", unique().unwrap()));
-        fs::create_dir(&dir).unwrap();
-        fs::create_dir(dir.join("project-tasks")).unwrap();
-        Self(dir)
+        // The system temp directory may grant other principals access. Use
+        // the same private ACL as runtime fixtures, never weaken root checks.
+        secure::create_new_private(&dir).unwrap();
+        let profile = Self(dir);
+        secure::create_new_private(&profile.0.join("project-tasks")).unwrap();
+        profile
     }
 }
 impl Drop for Profile {

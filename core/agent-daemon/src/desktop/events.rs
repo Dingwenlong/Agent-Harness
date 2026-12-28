@@ -227,6 +227,9 @@ impl Bridge {
             .retain(|_, p| p.valid.load(Ordering::Acquire) && !p.watch.expired());
         match cmd {
             Command::Center { view, input } => {
+                if input.bots() && !tasks.center_bots {
+                    return Err("ERR_POLICY_DENIED");
+                }
                 if view != "center" {
                     return Err(INVALID);
                 }

@@ -3,6 +3,8 @@
 //! prevent the main process from re-reading the project authorization.
 use crate::{local_tasks, workspace};
 use agent_storage::local_tasks::authority::ExecutionAuthority;
+#[cfg(windows)]
+mod bots;
 mod execution;
 #[cfg(windows)]
 mod plan;
@@ -88,6 +90,7 @@ impl Output {
 #[derive(Clone)]
 pub(crate) struct Tasks {
     pending_root: Option<PathBuf>,
+    center_bots: bool,
     #[cfg(all(windows, debug_assertions, feature = "runtime-isolation"))]
     local_loop_only: bool,
     pub path: PathBuf,
@@ -103,6 +106,7 @@ impl Tasks {
         let path = root.join("project-tasks/tasks.sqlite3");
         Self {
             pending_root: None,
+            center_bots: false,
             #[cfg(all(windows, debug_assertions, feature = "runtime-isolation"))]
             local_loop_only: false,
             #[cfg(windows)]
@@ -505,6 +509,11 @@ fn connection(
             }
         }
     });
+    #[cfg(windows)]
+    let mut members = bots::Channel::new(
+        host.filter(|_| paired && core.pending_root.is_some())
+            .and_then(crate::runtime::Host::desktop_lite),
+    );
     let ordinary = thread::spawn(move || {
         let mut bridge = events::Bridge::default();
         #[derive(Deserialize)]
@@ -517,6 +526,34 @@ fn connection(
                 core.authority = caller;
             }
             let body = f.payload.get();
+            let head = serde_json::from_str::<Head>(body).ok();
+            #[cfg(windows)]
+            let hello = head
+                .as_ref()
+                .filter(|h| h.op == "task_space_v1")
+                .and_then(|_| serde_json::from_str::<bots::Hello>(body).ok());
+            #[cfg(windows)]
+            let normalized = hello.as_ref().map(bots::Hello::base);
+            #[cfg(windows)]
+            let body = normalized.as_deref().unwrap_or(body);
+            #[cfg(windows)]
+            if !rebind
+                && head
+                    .as_ref()
+                    .is_some_and(|h| h.op.starts_with("bot.") || h.op == "operation.get")
+            {
+                // A pending Win32 decision never stalls ordinary reads or the
+                // control lane. Only the worker that consumed the intent replies.
+                let reply = match members.handle(&core, body, &sink, &f.id) {
+                    Ok(None) => continue,
+                    Ok(Some(value)) => json!({"ok":value}),
+                    Err(code) => json!({"error":code}),
+                };
+                if sink.reply(&f.lane, &f.id, reply).is_err() {
+                    break;
+                }
+                continue;
+            }
             let mut response = if rebind {
                 core.rebind(body).inspect(|hello| {
                     if hello["capability"] == "task_space_v1" {
@@ -524,7 +561,7 @@ fn connection(
                         bound.store(true, std::sync::atomic::Ordering::Release);
                     }
                 })
-            } else if serde_json::from_str::<Head>(body).is_ok_and(|head| {
+            } else if head.is_some_and(|head| {
                 head.op.starts_with("console.")
                     || head.op == "session.execution"
                     || (head.op == "space.page" && head.view.is_some())
@@ -535,6 +572,10 @@ fn connection(
             };
             if let Ok(v) = &mut response {
                 if v["capability"] == "task_space_v1" {
+                    #[cfg(windows)]
+                    if let Some(hello) = hello {
+                        members.negotiate(&mut core, hello.bots, v);
+                    }
                     if let Some(caps) = v["capabilities"].as_array_mut() {
                         caps.push(json!("agent_console_events_v1"));
                         caps.push(json!("task_center_read_v1"));

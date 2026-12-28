@@ -119,7 +119,7 @@ impl Lite {
         })
     }
     #[cfg(test)]
-    pub(super) fn spawn(display: fn(&Question) -> bool) -> Result<Self> {
+    pub(crate) fn spawn(display: fn(&Question) -> bool) -> Result<Self> {
         Self::start_with(Display {
             stub: Some(display),
             automated: None,

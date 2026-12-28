@@ -16,8 +16,6 @@ use windows_sys::Win32::{Foundation::ERROR_SHARING_VIOLATION, Storage::FileSyste
 
 const LEDGER: &str = "project-tasks";
 const STAGING: &str = ".init-staging";
-// Recognition is fail-closed only. No production installer or release for 10.
-const NEXT_MARKER: &str = "ctsk10.pending";
 const DB: &str = "tasks.sqlite3";
 const BIND: &str = "binding_mismatch";
 const LOCK: &str = "centaurus.lock";
@@ -26,10 +24,32 @@ mod cutover;
 pub(super) use cutover::audit_fixture;
 #[cfg(test)]
 pub(crate) use cutover::migrate_9;
-pub(super) use cutover::{migrate_9_for, verify_9};
+pub(super) use cutover::{migrate_10_for, migrate_9_for, verify_10, verify_9};
+#[cfg(test)]
+pub(crate) fn with_bot_profile(mut exercise: impl FnMut(&Path, Ledger, i64)) {
+    use super::tests::Temp;
+    let profile = Temp::new();
+    let app = Temp::new();
+    let root = profile.root();
+    {
+        let _lock = root.lock().unwrap();
+        exercise(&root.path, init(&root, None).unwrap(), 8);
+    }
+    for (version, migrate) in [
+        (
+            9,
+            migrate_9_for as fn(&Root, Option<&Path>, bool) -> Result<i64>,
+        ),
+        (10, migrate_10_for),
+    ] {
+        assert_eq!(migrate(&root, Some(&app.0), false), Ok(version));
+        let _lock = root.lock().unwrap();
+        exercise(&root.path, Ledger::open(&root).unwrap(), version);
+    }
+}
 #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
 pub(super) fn probe_fixture(root: &Root) -> Result<i64> {
-    Ledger::existing(root, None, true)?
+    Ledger::existing(root, None, Store::existing_pre_bots)?
         .store
         .ok_or(RECOVER)?
         .schema_version()
@@ -290,26 +310,26 @@ impl Pins {
 }
 fn maintenance(root: &Root) -> Result<bool> {
     Ok(exists(&root.path.join(STAGING))?
-        || exists(&root.path.join(cutover::MARKER))?
-        || exists(&root.path.join(NEXT_MARKER))?)
+        || exists(&root.path.join(cutover::MARKER_9))?
+        || exists(&root.path.join(cutover::MARKER_10))?)
 }
 impl Ledger {
     pub fn open(root: &Root) -> Result<Self> {
         if maintenance(root)? {
             return Err(RECOVER);
         }
-        Self::existing(root, None, true)
+        Self::existing(root, None, Store::existing)
     }
     pub(super) fn open_v8(root: &Root) -> Result<Self> {
         if maintenance(root)? {
             return Err(RECOVER);
         }
-        Self::existing(root, None, false)
+        Self::existing(root, None, Store::existing_v8)
     }
     fn existing(
         root: &Root,
         published: Option<(RootKey, RootKey, String)>,
-        allow_v9: bool,
+        open: fn(&Path, &str, agent_proto::local_tasks::Executors) -> Result<Store>,
     ) -> Result<Self> {
         root.verify()?;
         let p = root.path.join(LEDGER);
@@ -339,11 +359,6 @@ impl Ledger {
             binding: binding.clone(),
         };
         pins.verify()?;
-        let open = if allow_v9 {
-            Store::existing
-        } else {
-            Store::existing_v8
-        };
         let mut store = open(&p.join(DB), &owner, executors()).map_err(|e| {
             if e == "schema_incompatible" {
                 e
@@ -548,7 +563,7 @@ pub(super) fn init_checked(
     }
     drop(d);
     secure::publish(&p, &root.path.join(LEDGER), false).map_err(|_| RECOVER)?;
-    let ledger = Ledger::existing(root, Some(ids), false).map_err(|_| RECOVER)?;
+    let ledger = Ledger::existing(root, Some(ids), Store::existing_v8).map_err(|_| RECOVER)?;
     if ledger.owner != owner {
         return Err(RECOVER);
     }

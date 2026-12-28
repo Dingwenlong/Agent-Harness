@@ -18,7 +18,10 @@ use agent_storage::local_tasks::store::history as context;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 
+mod lane;
 mod record;
+
+pub(super) use lane::{recover_trial, unsettled};
 
 pub(super) const V5: &str = include_str!("ledger/005.sql");
 const DENIED: &str = "ERR_SCOPE_INVALID";
@@ -113,13 +116,8 @@ fn original_digest(h: &Home<'_>, config: u64, c: &Claim<'_>, permit: Option<&str
 fn version(db: &Connection) -> Result<i64> {
     db.query_row("SELECT user_version FROM pragma_user_version
         WHERE (user_version IN (4,5) AND (SELECT application_id FROM pragma_application_id)=1129599041)
-            OR (user_version IN (6,7,8,9) AND (SELECT application_id FROM pragma_application_id)=0x4354534b)",
+            OR (user_version IN (6,7,8,9,10) AND (SELECT application_id FROM pragma_application_id)=0x4354534b)",
         [], |r| r.get(0)).map_err(storage)
-}
-
-fn active(db: &Connection, h: &Home<'_>) -> Result<Option<String>> {
-    db.query_row("SELECT task_id FROM personal_inference WHERE owner_id=?1 AND space_id=?2 AND status='running'",
-        params![h.owner,h.space], |r| r.get(0)).optional().map_err(storage)
 }
 
 #[cfg(test)]
@@ -446,7 +444,7 @@ fn dispatch_inner(
     }
     let original = request_digest(&h, s.config, c, permit, preferences.map(|(_, stamp)| stamp));
     let binding = if let Some((plan, frozen)) = reuse {
-        if version(&tx)? != 9 {
+        if !matches!(version(&tx)?, 9 | 10) {
             return Err(DENIED);
         }
         if context::lookup(&tx, &plan.target, c.id, &frozen.request_digest)?.is_some() {
@@ -469,9 +467,7 @@ fn dispatch_inner(
             Ok(None)
         };
     }
-    if active(&tx, &h)?.is_some() {
-        return Err("ERR_PLAN_BUSY");
-    }
+    lane::admit(&tx, h.owner, c.id)?;
     let deadline = c.now_ms + 120_000;
     let mut budget = json!({"version":"personal_text_v1","max_model_attempts":1,"attempts":{},
         "request_digest":binding,"account_label":c.account,"instructions":c.instructions,"enforcement":"local_guard","deadline_ms":deadline,
@@ -536,7 +532,7 @@ fn dispatch_inner(
     }
     .unwrap_or_else(|| h.scope("local_only", record::source(&h, c.id)));
     tx.execute("INSERT INTO personal_inference(owner_id,space_id,task_id,config_revision,request_digest,model,scope_json,created_at_ms)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![h.owner,h.space,c.id,s.config,binding,c.model,scope.to_string(),c.now_ms]).map_err(storage)?;
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![h.owner,h.space,c.id,s.config,binding,c.model,scope.to_string(),c.now_ms]).map_err(lane::constraint)?;
     let (auth_method, billing_source) = if permit.is_some() {
         (AuthMethod::ApiKey, BillingSource::ApiProject)
     } else {
@@ -749,7 +745,7 @@ pub(super) fn recover(db: &mut Connection, s: &Scope) -> Result<()> {
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;
     let h = Home::for_scope(&tx, s)?;
-    if let Some(id) = active(&tx, &h)? {
+    if let Some(id) = lane::recover(&tx, h.owner, &h.space)? {
         settle(
             &tx,
             &h,
@@ -825,7 +821,7 @@ fn settle(
         tx.execute_batch("RELEASE history_turn").map_err(storage)?;
     }
     let mut usage = end.usage;
-    if budget.get("project_permit").is_some() && matches!(version(tx)?, 6..=9) {
+    if budget.get("project_permit").is_some() && matches!(version(tx)?, 6..=10) {
         if let Some(total) =
             agent_storage::local_tasks::store::calls::close(tx, h.owner, &h.space, id)?
         {

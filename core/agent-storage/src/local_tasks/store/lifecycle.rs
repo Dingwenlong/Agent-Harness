@@ -349,7 +349,7 @@ pub(super) fn queue_r1(
     )
 }
 
-fn queue_bound(
+pub(super) fn queue_bound(
     executors: Executors,
     db: &Connection,
     owner: &str,
@@ -453,6 +453,12 @@ fn queue_bound(
         ))?;
     }
     let execution = digest(&(owner, &d.space, &d.id, "local", attempt));
+    // A reserved root is intentionally closed before registration. Only a
+    // pending journal may be created until its assignment and claim exist.
+    let delegated = submission.0 == "b2.assignment.v1";
+    if delegated {
+        dispatch::register(db, owner, d, &execution, "local")?;
+    }
     let turn = digest(&(owner, &d.space, &d.session, position, version));
     let request = json!({"input":input,"attempt":attempt,"action":d.action,"preview":hash});
     one(db.execute("INSERT INTO tool_journal(execution_id,owner_id,space_id,task_id,session_id,turn_id,step,tool_call_id,
@@ -467,7 +473,9 @@ fn queue_bound(
     one(db.execute("INSERT INTO task_runs(owner_id,space_id,task_id,session_id,position,version,attempt,execution_id,
         input_ref,request_hash,criterion,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
         params![owner,d.space,d.id,d.session,position,version,attempt,execution,input,hash,prompt,reason]))?;
-    dispatch::register(db, owner, d, &execution, "local")?;
+    if !delegated {
+        dispatch::register(db, owner, d, &execution, "local")?;
+    }
     context::freeze(executors, db, owner, d, &execution)
 }
 
@@ -737,6 +745,11 @@ impl Store {
             return Err(STALE);
         }
         let (mut d, execution, _) = current(&tx, owner, &c.space, &c.id)?;
+        if !matches!(c.action.as_str(), "stop" | "recover")
+            && bots::assignment::reserved(&tx, owner, &c.space, &c.id)?
+        {
+            return Err(DENIED);
+        }
         let attempt = number(&row, "attempt")?;
         let (hold, dispatch_held): (Option<String>, bool) = tx
             .query_row(

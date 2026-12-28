@@ -283,6 +283,10 @@ impl Reader {
                 ctsk9::schema::verify_schema9(&tx)?;
                 ctsk9::schema::register_read(&tx)?;
             }
+            10 => {
+                ctsk10::verify_schema10(&tx)?;
+                ctsk9::schema::register_read(&tx)?;
+            }
             _ => return Err(DENIED),
         }
         tx.commit().map_err(db_error)?;

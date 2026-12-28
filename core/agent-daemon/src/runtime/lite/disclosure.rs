@@ -25,6 +25,7 @@ pub(crate) fn capabilities(checklist: bool, history: bool, scoped: bool) -> &'st
         "session.describe,client.revoke"
     }
 }
+mod bot;
 mod task;
 pub use task::LocalDecision;
 const ROLE: &str = "runtime.native.v1";
@@ -439,6 +440,8 @@ impl Disclosure {
     fn layout(&self) -> &'static [(&'static str, &'static str)] {
         if self.request.action == ACTION {
             SCHEMA
+        } else if bot::target(self.request.action).is_some() {
+            bot::FIELDS
         } else {
             task::layout()
         }

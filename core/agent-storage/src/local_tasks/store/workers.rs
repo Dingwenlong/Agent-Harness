@@ -65,6 +65,9 @@ pub(super) struct Permit {
     epoch: u64,
 }
 impl Permit {
+    pub(super) fn authority(&self) -> &ExecutionAuthority {
+        &self.caller
+    }
     pub(super) fn new(caller: ExecutionAuthority, key: RunKey) -> Result<Self> {
         let epoch = caller.lease(&key).ok_or(RELEASED)?.control_epoch;
         Ok(Self { caller, key, epoch })
@@ -132,17 +135,34 @@ impl Pool {
             PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF;",
             )
             .map_err(db_error)?;
-        // Never elevate a stale v8 host just because its file now says 9.
-        let v9:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_function_list WHERE name='ctsk9_writer' AND narg=0)",[],|r|r.get(0)).map_err(db_error)?;
+        // A stale worker cannot inherit an upgrade by reopening its filename.
+        // All writer generations on the parent must agree with the new file.
+        let (parent, writers):(i64,i64)=db.query_row("SELECT user_version,
+            (SELECT coalesce(sum(CASE name WHEN 'ctsk8_writer' THEN 1 WHEN 'ctsk9_writer' THEN 2
+                        WHEN 'ctsk10_writer' THEN 4 ELSE 0 END),0)
+             FROM pragma_function_list WHERE narg=0)
+            FROM pragma_user_version WHERE (SELECT application_id FROM pragma_application_id)=0x4354534b",
+            [],|r|Ok((r.get(0)?,r.get(1)?))).map_err(db_error)?;
         let read = worker.unchecked_transaction().map_err(db_error)?;
         let version: i64 = read
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(db_error)?;
-        match (version, v9) {
-            (8, false) => dispatch::writer(&read)?,
-            (9, true) => {
+        match (parent, version, writers) {
+            (8, 8, 1) => dispatch::writer(&read)?,
+            (9, 9, 3) => {
                 ctsk9::schema::verify_schema9(&read)?;
                 ctsk9::schema::register(&read)?;
+            }
+            (10, 10, 7) => {
+                let file = ctsk10::writer(db)?;
+                if file != ctsk10::physical(&read)? {
+                    return Err(DENIED);
+                }
+                ctsk10::verify_schema10(&read)?;
+                ctsk10::register(&read)?;
+                if ctsk10::writer(&read)? != file {
+                    return Err(DENIED);
+                }
             }
             _ => return Err(DENIED),
         }

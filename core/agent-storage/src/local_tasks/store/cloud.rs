@@ -157,8 +157,10 @@ fn version(db: &Connection) -> Result<i64> {
 }
 
 fn check(db: &Connection, owner: &str) -> Result<()> {
-    if version(db)? == 9 {
-        return ctsk9::schema::verify(db, owner, 9);
+    match version(db)? {
+        v @ (9 | 10) => return ctsk9::schema::verify(db, owner, v),
+        8 => {}
+        _ => return Err(DENIED),
     }
     let reference = Connection::open_in_memory().map_err(db_error)?;
     for sql in [BASE, REVIEW, LOCAL, SESSIONS, LIFECYCLE, UNIFIED] {
@@ -195,15 +197,19 @@ fn check(db: &Connection, owner: &str) -> Result<()> {
 }
 
 pub fn connection(path: &Path, owner: &str) -> Result<Connection> {
-    connect(path, owner, true)
+    connect(path, owner, &[8, 9, 10])
+}
+
+pub fn connection_pre_bots(path: &Path, owner: &str) -> Result<Connection> {
+    connect(path, owner, &[8, 9])
 }
 
 // Kept as a separate compatibility entry point for the original reader.
 pub fn connection_v8(path: &Path, owner: &str) -> Result<Connection> {
-    connect(path, owner, false)
+    connect(path, owner, &[8])
 }
 
-fn connect(path: &Path, owner: &str, allow_v9: bool) -> Result<Connection> {
+fn connect(path: &Path, owner: &str, supported: &[i64]) -> Result<Connection> {
     let db = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -218,14 +224,15 @@ fn connect(path: &Path, owner: &str, allow_v9: bool) -> Result<Connection> {
     .map_err(db_error)?;
     let tx = db.unchecked_transaction().map_err(db_error)?;
     let current = version(&tx)?;
-    if current != 8 && !(current == 9 && allow_v9) {
+    if !supported.contains(&current) {
         return Err(DENIED);
     }
     check(&tx, owner)?;
-    if current == 9 {
-        ctsk9::schema::register(&tx)?;
-    } else {
-        dispatch::writer(&tx)?;
+    match current {
+        8 => dispatch::writer(&tx)?,
+        9 => ctsk9::schema::register(&tx)?,
+        10 => ctsk10::register(&tx)?,
+        _ => return Err(DENIED),
     }
     tx.commit().map_err(db_error)?;
     Ok(db)
@@ -240,7 +247,7 @@ pub struct Binding<'a> {
 }
 impl Binding<'_> {
     /// Hold the exact model binding and all source reads in one read-only WAL
-    /// snapshot. The reader registers no writer functions, even on CTSK 9.
+    /// snapshot. The reader registers no writer functions.
     pub fn snapshot<R>(
         &self,
         path: &Path,
@@ -249,8 +256,11 @@ impl Binding<'_> {
         let db = events::Reader::open(path)?.into_connection();
         let tx = db.unchecked_transaction().map_err(db_error)?;
         let v = version(&tx)?;
-        if v == 9 {
-            ctsk9::schema::verify_schema9(&tx)?;
+        match v {
+            8 => {}
+            9 => ctsk9::schema::verify_schema9(&tx)?,
+            10 => ctsk10::verify_schema10(&tx)?,
+            _ => return Err(DENIED),
         }
         check_owners(&tx, self.owner, v)?;
         if !self.bound(&tx)? {

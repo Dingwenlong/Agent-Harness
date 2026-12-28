@@ -117,7 +117,7 @@ mod tests {
         for (k, v) in table().unwrap() {
             assert!(v.iter().all(|s| !s.is_empty()), "{k}");
         }
-        for &(key, _) in SCHEMA.iter().chain(task::layout().iter()) {
+        for &(key, _) in SCHEMA.iter().chain(task::layout()).chain(bot::FIELDS) {
             for i in 0..3 {
                 assert!(!label(key, i).unwrap().is_empty());
             }
