@@ -134,7 +134,13 @@ try{
     if(manual)await click("刷新")
     else await page.evaluate(()=>window.dispatchEvent(new Event("focus")))
     await page.waitForFunction(s=>s.done,state)
-    assert(await state.evaluate(s=>s.list.isConnected&&s.detail.isConnected))
+    const retained=()=>state.evaluate(s=>s.list.isConnected&&s.detail.isConnected)
+    assert(await retained(),manual?"manual refresh discarded selection":"focus discarded selection")
+    // The snapshot's busy cycle can finish before re-subscription and the
+    // associated detail read. Check the same nodes after both have settled.
+    await consolePage.getByText(/实时更新/).waitFor({state:"attached"})
+    await page.waitForFunction(()=>document.querySelector(".agent-console")?.getAttribute("aria-busy")==="false")
+    assert(await retained(),"lost evidence after subscription")
     await state.dispose()
   }
   const open=async()=>{await click("Agent 控制台");await consolePage.getByText(/上次核对/).waitFor()}

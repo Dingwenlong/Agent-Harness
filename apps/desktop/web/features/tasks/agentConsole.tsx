@@ -106,11 +106,15 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
   const [offline,disconnect]=useState(false)
   const blocked=offline||pending==="switch"
   const seq=useRef(0)
+  // A refresh retires the previous subscription before React swaps its rows.
+  // Its delayed subscribe ACK is not a reset of the replacement snapshot.
+  const watchGeneration=useRef(0)
   const disconnected=useRef(false)
   const confirming=useRef(false)
   const origin=useRef<HTMLButtonElement|null>(null)
   const reset=()=>{
     seq.current++
+    watchGeneration.current++
     select(undefined);inspect(undefined);setPage(undefined)
     origin.current=null
   }
@@ -121,6 +125,7 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
   }
   async function load(next:ConsoleFilter,cursor:string|null=null,restart=false,until=performance.now()+8000){
     if(disconnected.current)return
+    watchGeneration.current++
     // Only the host-issued cursor for this page can preserve its rows and
     // detail. A stale snapshot must be cleared before requesting page one.
     if(!page||cursor!==page.current)reset()
@@ -212,11 +217,12 @@ export function AgentConsole({project,projects,switchProject,busy,open,close}:{
   useLayoutEffect(()=>{
     if(!page?.live){if(page)recheck();return}
     let active=true
+    const generation=watchGeneration.current
     void api.watch(page.snapshot).then(ok=>{
-      if(!active)return
+      if(!active||watchGeneration.current!==generation)return
       if(ok){subscribed(page.snapshot);recheck()}
       else received(page.snapshot,true)
-    }).catch(()=>{if(active)clear("unavailable")})
+    }).catch(()=>{if(active&&watchGeneration.current===generation)clear("unavailable")})
     return ()=>{active=false}
   },[page])
   const focus=React.useEffectEvent(()=>{if(!loading&&!confirming.current)void refresh()})
