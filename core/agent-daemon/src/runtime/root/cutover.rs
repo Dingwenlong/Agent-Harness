@@ -5,6 +5,10 @@ use agent_storage::local_tasks::store::{cloud, ctsk9::Offline};
 mod audit;
 
 pub(super) const MARKER: &str = "ctsk9.pending";
+#[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+pub(in crate::runtime) fn audit_fixture(ledger: &Ledger, app: &Path) -> Result<String> {
+    audit::collect(ledger, app)
+}
 const COPIES: &str = "ctsk9-backups";
 const COPY: &str = "verified-v8.sqlite3";
 const SCOPES: &str = "original-scopes.sha256";
@@ -123,7 +127,7 @@ fn with_pins<T>(
 // The file and schema are rechecked under the same root lock on both
 // paths. This cannot create a backup, invent a binding, or install a table.
 fn release(root: &Root, app: &Path, expected: Option<i64>) -> Result<i64> {
-    if exists(&root.path.join(STAGING))? {
+    if exists(&root.path.join(STAGING))? || exists(&root.path.join(NEXT_MARKER))? {
         return Err(RECOVER);
     }
     let marker = root.path.join(MARKER);

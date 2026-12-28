@@ -1,7 +1,7 @@
 use super::*;
 
 pub fn scope(db: &Connection, owner: &str, space: &str, task: &str) -> Result<Option<Value>> {
-    if !v9(db)? {
+    if !enabled(db)? {
         return Ok(None);
     }
     db.query_row(
@@ -146,7 +146,7 @@ pub fn claim(
 }
 
 fn tracked(db: &Connection, owner: &str, space: &str, task: &str) -> Result<bool> {
-    if !v9(db)? {
+    if !enabled(db)? {
         return Ok(false);
     }
     db.query_row("SELECT EXISTS(SELECT 1 FROM history_attempts WHERE owner_id=? AND space_id=? AND task_id=?)",
@@ -156,7 +156,7 @@ fn tracked(db: &Connection, owner: &str, space: &str, task: &str) -> Result<bool
 pub fn live(db: &Connection, owner: &str, space: &str, task: &str) -> Result<bool> {
     // Only the history transport polls this guard. A changed project or
     // missing claim cannot authorize an in-flight history transmission.
-    if !v9(db)? {
+    if !enabled(db)? {
         return Ok(false);
     }
     let mut q=db.prepare_cached("SELECT a.session_id,a.account_ref,a.auth_epoch,o.registration_id,

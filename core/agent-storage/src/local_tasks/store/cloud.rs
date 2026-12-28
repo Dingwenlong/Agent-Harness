@@ -107,6 +107,7 @@ pub fn grant(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error)?;
+    let history_enabled = history::enabled(&tx)?;
     if permit(&tx, owner, space, id)? != expected {
         return Err(STALE);
     }
@@ -115,7 +116,7 @@ pub fn grant(
     }
     // A regrant does not inherit either direction of a history permission.
     // A first opt-in has no previous permit to revoke.
-    if version(&tx)? == 9 && tx.query_row(
+    if history_enabled && tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM model_access WHERE owner_id=? AND space_id=? AND session_id=? AND permit<>?)",
         [owner,space,id,expected],|r|r.get::<_,bool>(0)).map_err(db_error)? {
         history::revoke_session(&tx,owner,space,id)?;

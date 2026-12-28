@@ -110,8 +110,14 @@ pub(super) fn collect(ledger: &Ledger, app: &Path) -> Result<String> {
     let workspace = &ledger.workspace;
     let owner = &ledger.owner;
     let client = ledger.authority.client_id();
-    for kind in ["pending-v1", "pending-context-v1"] {
+    for kind in ["pending-v1", "pending-context-v1", "pending-bot-v1"] {
+        let before = audit.len();
         slots(app, &[kind, &client], 1, &mut audit)?;
+        // No released writer can prove a Bot operation settled. Never
+        // mistake a stable ciphertext fingerprint for a receipt.
+        if kind == "pending-bot-v1" && audit.len() != before {
+            return Err(RECOVER);
+        }
     }
     let reg = open(app, &["runtime", workspace])?;
     let witnesses = open(app, &["registries"])?;

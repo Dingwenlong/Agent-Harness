@@ -1,6 +1,6 @@
 use super::*;
 
-fn rules(
+pub(super) fn rules(
     store: &mut Store,
     space: &str,
     revision: i64,
@@ -12,7 +12,7 @@ fn rules(
             "no_model":no_model,"required":required}}))
 }
 
-fn active(db: &Connection, space: &str) -> i64 {
+pub(super) fn active(db: &Connection, space: &str) -> i64 {
     db.query_row(
         "SELECT count(*) FROM history_current WHERE owner_id=? AND space_id=?
          AND (read_scope<>'none' OR future_scope<>'none')",
@@ -114,6 +114,6 @@ fn ctsk8_project_rules_work_without_history_tables() {
     rules(&mut store, &case.space, 1, true, "").unwrap();
     rules(&mut store, &case.space, 2, false, "核对").unwrap();
     rules(&mut store, &case.space, 3, false, "").unwrap();
-    assert!(!v9(&store.db).unwrap());
+    assert!(!enabled(&store.db).unwrap());
     assert_eq!(policy(&store.db, &case.target()), Err(ABSENT));
 }

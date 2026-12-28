@@ -419,7 +419,7 @@ pub(in crate::local_tasks::store) fn revoke_project(
 }
 
 fn revoke(db: &Connection, owner: &str, space: &str, sid: Option<&str>) -> Result<()> {
-    if !v9(db)? {
+    if !enabled(db)? {
         return Ok(());
     }
     if db.is_autocommit() {

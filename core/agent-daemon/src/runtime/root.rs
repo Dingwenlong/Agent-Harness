@@ -16,13 +16,24 @@ use windows_sys::Win32::{Foundation::ERROR_SHARING_VIOLATION, Storage::FileSyste
 
 const LEDGER: &str = "project-tasks";
 const STAGING: &str = ".init-staging";
+// Recognition is fail-closed only. No production installer or release for 10.
+const NEXT_MARKER: &str = "ctsk10.pending";
 const DB: &str = "tasks.sqlite3";
 const BIND: &str = "binding_mismatch";
 const LOCK: &str = "centaurus.lock";
 mod cutover;
+#[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+pub(super) use cutover::audit_fixture;
 #[cfg(test)]
 pub(crate) use cutover::migrate_9;
 pub(super) use cutover::{migrate_9_for, verify_9};
+#[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+pub(super) fn probe_fixture(root: &Root) -> Result<i64> {
+    Ledger::existing(root, None, true)?
+        .store
+        .ok_or(RECOVER)?
+        .schema_version()
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RootKey(pub u64, pub [u8; 16]);
 pub fn key(f: &File) -> Result<RootKey> {
@@ -277,15 +288,20 @@ impl Pins {
         Ok(())
     }
 }
+fn maintenance(root: &Root) -> Result<bool> {
+    Ok(exists(&root.path.join(STAGING))?
+        || exists(&root.path.join(cutover::MARKER))?
+        || exists(&root.path.join(NEXT_MARKER))?)
+}
 impl Ledger {
     pub fn open(root: &Root) -> Result<Self> {
-        if exists(&root.path.join(STAGING))? || exists(&root.path.join(cutover::MARKER))? {
+        if maintenance(root)? {
             return Err(RECOVER);
         }
         Self::existing(root, None, true)
     }
     pub(super) fn open_v8(root: &Root) -> Result<Self> {
-        if exists(&root.path.join(STAGING))? || exists(&root.path.join(cutover::MARKER))? {
+        if maintenance(root)? {
             return Err(RECOVER);
         }
         Self::existing(root, None, false)
@@ -482,7 +498,7 @@ pub(super) fn init_checked(
 ) -> Result<Ledger> {
     #[cfg(not(test))]
     let approve = super::lite::first;
-    if exists(&root.path.join(STAGING))? || exists(&root.path.join(cutover::MARKER))? {
+    if maintenance(root)? {
         return Err(RECOVER);
     }
     if exists(&root.path.join(LEDGER))? {

@@ -55,14 +55,23 @@ pub struct Frozen {
     future: String,
 }
 
-fn v9(db: &Connection) -> Result<bool> {
-    db.query_row(
-        "SELECT (SELECT application_id FROM pragma_application_id)=0x4354534b AND
-      (SELECT user_version FROM pragma_user_version)=9",
-        [],
-        |r| r.get(0),
-    )
-    .map_err(db_error)
+// Only the validated 8 path may skip revocation. An unknown schema cannot
+// be treated as a store without history permissions.
+pub(super) fn enabled(db: &Connection) -> Result<bool> {
+    let header: (i64, i64) = db
+        .query_row(
+            "SELECT application_id,user_version FROM pragma_application_id,pragma_user_version",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(db_error)?;
+    match header {
+        (0x4354534b, 8) => Ok(false),
+        (0x4354534b, 9) => Ok(true),
+        #[cfg(all(test, debug_assertions))]
+        (0x4354534b, 10) => tests::ctsk10_tests::verified_fixture(db),
+        _ => Err(DENIED),
+    }
 }
 fn hash(id: &str) -> bool {
     agent_proto::local_tasks::hex(id, 64)
@@ -82,7 +91,7 @@ impl Target<'_> {
             || !hash(self.account_ref)
             || self.auth_epoch < 1
             || !(1..=128).contains(&self.registration.len())
-            || !v9(db)?
+            || !enabled(db)?
         {
             return Err(ABSENT);
         }

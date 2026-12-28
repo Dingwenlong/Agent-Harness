@@ -7,6 +7,10 @@ use std::io::{BufRead, BufReader};
 #[path = "ctsk9_native.rs"]
 mod native;
 
+#[cfg(all(debug_assertions, feature = "runtime-isolation"))]
+#[path = "ctsk10_tests.rs"]
+mod ctsk10;
+
 fn samples(cli: &Caller, root: &Root) -> Value {
     let (first, second, space, queued) = cli.host(|host| {
         assert_eq!(cli.call("pair", Value::Null)["type"], "paired");

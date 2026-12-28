@@ -486,6 +486,9 @@ fn legacy_and_upgrade() {
     assert_eq!(find(db, &a.target(), "").unwrap(), json!({"items":[]}));
 }
 
+#[cfg(debug_assertions)]
+#[path = "ctsk10_tests.rs"]
+pub(super) mod ctsk10_tests;
 #[path = "permissions_tests.rs"]
 mod permissions_tests;
 #[path = "revoke_tests.rs"]
