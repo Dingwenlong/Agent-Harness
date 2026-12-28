@@ -16,6 +16,11 @@ import type {PersonalMemory,Routing} from "../../shared/projectTasks"
 import {dispatchController,DispatchNotSent,type NativeGate} from "../tasks/dispatch"
 import {consoleReader,supportsConsole} from "../tasks/agentConsole"
 import {centerReader} from "../tasks/taskCenter"
+import {botHost} from "../tasks/botHost"
+import {text as botText,uiLocale as botLanguage} from "../../shared/uiLocale"
+import {botJournal} from "../security/pendingOperation"
+declare const __BOTS__:boolean
+const builtBots=typeof __BOTS__!=="undefined"&&__BOTS__&&typeof __TASK_CENTER__!=="undefined"&&__TASK_CENTER__
 declare const __TASK_CENTER__:boolean
 declare const __LAUNCH__:boolean
 import {runtimeReviewSeal} from "../tasks/runtimeReview"
@@ -123,7 +128,7 @@ async function identity(path:string){
 // A new app-local owner is bound once, separately from the personal model vault.
 // Neither an unbound database nor a lost active file may be adopted on a retry.
 type Attached = {space:string;session:string;id:string}
-type Hello={capability:string;capabilities?:string[];active?:Attached|null;pending_root?:string}&Partial<Client>
+type Hello={capability:string;capabilities?:string[];active?:Attached|null;pending_root?:string;bot_workspace?:string;bot_actions?:string[]}&Partial<Client>
 type BoundSend=<T>(cmd:unknown,subscription?:Subscription,current?:()=>boolean)=>Promise<T>
 async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(hello:Hello,tag:string)=>void):Promise<BoundSend> {
   const dir=join(app.getPath("userData"),"project-tasks")
@@ -146,7 +151,7 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(hell
   const owner=await readFile(intent,"utf8")
   requireValid(valid(owner),"ERR_SCOPE_INVALID")
   if(ready)requireValid(file && (await readFile(active,"utf8"))===sha(owner+":"+file),"ERR_SCOPE_INVALID")
-  const hello=await send<Hello>({op:"task_space_v1",owner,create:!ready})
+  const hello=await send<Hello>({op:"task_space_v1",owner,create:!ready,...(builtBots&&{bots:true})})
   requireValid(hello.capability==="task_space_v1","ERR_SCOPE_INVALID")
   const bound=await identity(db)
   requireValid(bound && (!file||file===bound),"ERR_SCOPE_INVALID")
@@ -179,7 +184,7 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(hell
       throw error
     }
     const response=await send<T>(cmd,subscription)
-    if(/^(console\.|session\.|dispatch\.|directory\.)/.test(operation.op)||
+    if(/^(console\.|session\.|dispatch\.|directory\.|bot\.|operation\.get$)/.test(operation.op)||
       operation.op==="space.page"||operation.op==="space.create"){
       try{await verifyBinding()}catch(error){
         if(subscription)void send({op:"console.unsubscribe",subscription:(response as {subscription:string}).subscription}).catch(()=>{})
@@ -202,6 +207,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let journal:PendingJournal|undefined
   let contexts:ContextJournal|undefined
   let authority=false
+  let bots:ReturnType<typeof botHost>|undefined
+  let canCenterBots=false,recipient=false,recipientEpoch=0
   let canObserve=false,canWatch=false,canDispatch=false,canCenter=false,disconnected=false
   let conversationTag="",directoryTag=""
   let canFind=false
@@ -209,7 +216,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let attached:{job:ProjectLoop;session:string}|undefined
   const ready=()=>init??=initialize(tasks,run=>{
     attached={session:run.session,job:ProjectLoop.attached(run.id,run.space,send)}
-  },({capabilities,client_id,registration_ref,pending_root},tag)=>{
+  },({capabilities,client_id,registration_ref,pending_root,bot_workspace,bot_actions},tag)=>{
     const has=(feature:string)=>capabilities?.includes(feature)===true
     canObserve=supportsConsole(capabilities)
     canCenter=typeof __TASK_CENTER__!=="undefined"&&__TASK_CENTER__&&has("task_center_read_v1")
@@ -223,15 +230,22 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       client_id&&registration_ref&&typeof pending_root==="string"&&isAbsolute(pending_root)){
       journal=pendingJournal(pending_root,{client_id,registration_ref},execution.storage)
       contexts=contextJournal(pending_root,{client_id,registration_ref},execution.storage)
+      if(bot_workspace&&capabilities&&Array.isArray(bot_actions)&&has("bot_read_v1")&&has("bot_receipt_v1")){
+        const slots=botJournal(pending_root,{client_id,registration_ref},execution.storage,bot_workspace)
+        bots=botHost(send,bot_workspace,capabilities,bot_actions,slots,builtBots)
+        canCenterBots=builtBots&&canCenter&&has("task_center_bot_v1")&&has("assignment_read_v1")
+      }
       canDispatch=true
     }
   }).catch(error=>{init=undefined;throw error})
   const send:Send=async<T>(cmd:unknown,subscription?:Subscription)=>{
     const document=epoch,session=sessionEpoch
     const op=(cmd as {op:string}).op
-    const guarded=["task.control","task.mode.submit","plan.submit","dispatch.hold","dispatch.release"].includes(op)
+    const guarded=["task.control","task.mode.submit","plan.submit","dispatch.hold","dispatch.release","bot.prepare","bot.commit"].includes(op)
+    const receiver=recipientEpoch
     return (await ready())<T>(cmd,subscription,guarded?
-      ()=>authority&&document===epoch&&session===sessionEpoch&&!disconnected&&!releasing:undefined)
+      ()=>authority&&document===epoch&&session===sessionEpoch&&!disconnected&&!releasing&&
+        (!op.startsWith("bot.")||receiver===recipientEpoch):undefined)
   }
   const notify=(snapshot:string,reset:boolean)=>{
     if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send("project-console-update",snapshot,reset)
@@ -239,7 +253,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   const gates=dispatchController(send,()=>canDispatch&&!disconnected,
     (title,message,body,action,cancel)=>confirm(epoch,title,message,body,action,cancel),()=>journal)
   const observer=consoleReader(send,detail,()=>canWatch&&!disconnected,notify,gates.issue)
-  const center=centerReader(send,()=>canWatch&&!disconnected,notify)
+  const center=centerReader(send,()=>canWatch&&!disconnected,notify,()=>canCenterBots&&!disconnected)
   // Inline runs and the console share the native reader. A session event only
   // invalidates its own projection. Re-read the exact message and task binding.
   const executions=new Map<string,{watch:ReturnType<typeof watchPage>;timer:ReturnType<typeof setTimeout>}>()
@@ -332,6 +346,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   const currentScope=()=>active?{space:active.space,session:active.id}:undefined
   function invalidate(){
     sessionEpoch++
+    bots?.clear()
     gates.clear()
     stopObservations()
     active=undefined
@@ -348,7 +363,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let leaving=false
   const currentLoop=()=>loop??attached?.job
   const stopPending=()=>{if(!leaving&&!currentLoop()?.authorized())void currentLoop()?.stop().catch(()=>{})}
-  const reset=()=>{epoch++;opening=undefined;observer.close();center.reset();stopPending();void release().catch(()=>{});selected.clear();holds.clear()}
+  const reset=()=>{epoch++;bots?.clear();recipient=false;recipientEpoch++;opening=undefined;observer.close();center.reset();stopPending();void release().catch(()=>{});selected.clear();holds.clear()}
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
   win.once("closed",reset)
@@ -368,6 +383,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       }catch(e){
         if(channel==="attach"&&e instanceof FileImportError)throw Error(e.message)
         const code=e instanceof Error?e.message:""
+        if(channel.startsWith("bot-"))throw Error(["ERR_BOT_CANCELLED","ERR_BOT_UNKNOWN"].includes(code)?code:"ERR_BOT_CHANGED")
         throw Error(Object.hasOwn(errors,code)?errors[code]:"未能核实操作结果，请重开应用查看任务中心。")
       }finally{if(exclusive)busy=false;if(controlKey)controlling.delete(controlKey)}
     })
@@ -406,6 +422,32 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     }
     return result
   })
+  bind("bot-available",false,async input=>{
+    requireValid(input===undefined)
+    await ready()
+    return !disconnected&&bots?bots.available:{enabled:false,maintenance:false}
+  })
+  bind("bot-recover",true,async(space,v)=>{
+    const session=sessionEpoch,language=botLanguage()
+    const current=()=>live(v)&&!disconnected&&session===sessionEpoch&&language===botLanguage()
+    await ready()
+    requireValid(valid(space)&&bots&&current()&&(!active||active.space===space))
+    return bots.recover(space,current,(action,scope,state,hash)=>confirm(v,botText("bm.title"),botText("bm.clearQuestion"),
+      [action,scope,state,"SHA-256 "+hash,"",botText("bm.clearWarning")].join("\n"),botText("bm.clearLocal"),botText("bm.keepSlot")))
+  })
+  for(const mode of ["read","apply"] as const){
+    bind("bot-"+mode,mode==="apply",async(input,v)=>{
+      const session=sessionEpoch,receiver=recipientEpoch
+      const current=()=>live(v)&&session===sessionEpoch&&receiver===recipientEpoch&&!releasing&&!disconnected
+      await ready()
+      requireValid(exact(input,["space","request"])&&bots&&current())
+      const {space,request}=input
+      const target=space??(request?.action==="bot.revision.publish"?request.space:null)
+      if(target!==null)requireValid(valid(target)&&(!active||active.space===target))
+      if(request?.action==="assignment.request")requireValid(recipient&&same(space,request.session))
+      return bots.invoke(mode==="apply",space,request,current)
+    })
+  }
   bind("dispatch",false,token=>gates.act(token))
   bind("console-available",false,async input=>{
     if(exact(input,["view","initial"])&&input.view==="center"&&input.initial===true){
@@ -1193,6 +1235,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   // window can initiate a copy. It cannot supply a project or task key.
   return {
     list,
+    recipient:(enabled:boolean)=>{recipient=enabled;recipientEpoch++},
     deleteBoard:async(board:number,revision:number)=>{
       requireValid(studio&&!deletingBoard)
       deletingBoard=true

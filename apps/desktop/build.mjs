@@ -45,6 +45,7 @@ for (const [name, entry] of Object.entries(entries)) {
     external: ["electron"],
     define: {
       __TASK_CENTER__: JSON.stringify(process.argv.includes("--task-center")),
+      __BOTS__: JSON.stringify(process.argv.includes("--task-center") && process.argv.includes("--bots")),
       __LAUNCH__: JSON.stringify(process.argv.includes("--launch")),
     },
     outfile: "dist/" + name + ".cjs",

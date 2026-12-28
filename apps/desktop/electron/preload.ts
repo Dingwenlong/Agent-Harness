@@ -62,8 +62,10 @@ ipcRenderer.on("work-surface-visible",(_event,visible)=>{
 // A send must start on the visible composer, before awaiting a pending draft
 // save. The returned closure can only consume that exact gesture once.
 let chatGesture:{ticket:string;body:string;original?:string;fields?:TeamFields}|undefined
+let recipient=false,receiver=0
 function captureChat(event:MouseEvent|KeyboardEvent){
   chatGesture=undefined
+  if(recipient)return
   if(!event.isTrusted||!document.hasFocus()||!(event.target instanceof Element))return
   const box=event.target.closest(".ct-composer")
   const button=box?.querySelector<HTMLButtonElement>("button.ct-send[data-chat-ticket]:enabled")
@@ -96,6 +98,24 @@ window.addEventListener("click",event=>{
   setTimeout(()=>{if(transfer===key)transfer=undefined},0)
 },true)
 const api: Desktop = {
+  bots:{
+    available:()=>ipcRenderer.invoke("project-bot-available"),
+    recover:space=>ipcRenderer.invoke("project-bot-recover",space),
+    read:(space,request)=>ipcRenderer.invoke("project-bot-read",{space,request}),
+    apply:(space,request)=>request?.action==="assignment.request"&&!recipient?
+      Promise.reject(Error("ERR_BOT_CHANGED")):ipcRenderer.invoke("project-bot-apply",{space,request}),
+  },
+  recipient:async enabled=>{
+    if(typeof enabled!=="boolean")return false
+    const generation=++receiver
+    recipient=true
+    chatGesture=undefined
+    document.querySelectorAll("button[data-chat-ticket]").forEach(el=>el.removeAttribute("data-chat-ticket"))
+    const ok=await ipcRenderer.invoke("personal-recipient",enabled)
+    if(ok!==true||generation!==receiver)return false
+    recipient=enabled
+    return true
+  },
   locale:command=>ipcRenderer.invoke("locale",command),
   onLocale:listener=>{
     const receive=(_:unknown,snapshot:import("../shared/uiLocale").LocaleState)=>listener(snapshot)
@@ -118,6 +138,8 @@ const api: Desktop = {
   homeChat: request=>!request||!["prepare","poll","stop","review","save","context"].includes(request.action)
     ?Promise.resolve({error:"ERR_INVALID_REQUEST"}):ipcRenderer.invoke("personal-chat",request),
   claimChat:(ticket,body,fields)=>{
+    if(recipient)return
+    const generation=receiver
     const gesture=chatGesture
     chatGesture=undefined
     if(!gesture||gesture.ticket!==ticket||gesture.body!==body||gesture.fields?.required!==fields?.required||
@@ -125,7 +147,7 @@ const api: Desktop = {
     const expires=performance.now()+10_000
     let consumed=false
     return ()=>{
-      if(consumed||!document.hasFocus()||performance.now()>=expires)return Promise.resolve({error:"ERR_POLICY_CHANGED"})
+      if(consumed||recipient||generation!==receiver||!document.hasFocus()||performance.now()>=expires)return Promise.resolve({error:"ERR_POLICY_CHANGED"})
       consumed=true
       return ipcRenderer.invoke("personal-chat",{action:"send",...gesture})
     }

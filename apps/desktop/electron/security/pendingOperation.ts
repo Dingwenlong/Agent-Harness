@@ -9,6 +9,18 @@ type Operation<Action extends string>=Client & {
 }
 export type PendingOperation=Operation<"hold"|"release">
 export type ContextOperation=Operation<"policy"|"send">
+export const workspaceActions=["bot.create","bot.revision.save","bot.revision.publish","bot.pause","bot.resume","bot.archive","bot.restore"] as const
+export const projectActions=["bot.trial","bot.binding.enable","bot.binding.pause","bot.binding.resume","bot.binding.revoke","assignment.request"] as const
+const botActions=[...workspaceActions,...projectActions] as const
+export type BotAction=typeof botActions[number]
+export type BotOperation=Operation<BotAction>&{subject?:string}
+export type BotJournal=ReturnType<typeof botJournal>
+export function botScope(client:Client,workspace:string,space:string|null){
+  check(hex(workspace)&&hex(client.registration_ref)&&hex(client.client_id)&&(space===null||hex(space,32)))
+  const scope_ref=space===null?"w:"+workspace:"p:"+workspace+":"+space
+  const scope_id=digest(JSON.stringify(["centaurus.desktop.bot.scope.v1",workspace,client.client_id,space,client.registration_ref]))
+  return {scope_id,scope_ref}
+}
 export type ContextJournal=ReturnType<typeof contextJournal>
 export type PendingJournal=ReturnType<typeof pendingJournal>
 const digest=(s:string)=>createHash("sha256").update(s).digest("hex")
@@ -39,9 +51,25 @@ export function pendingJournal(parent:string,client:Client,storage:DPAPI){
 export function contextJournal(parent:string,client:Client,storage:DPAPI){
   return journal(parent,client,storage,"pending-context-v1","centaurus.desktop.context.pending.v1",["policy","send"] as const)
 }
-function journal<Action extends string>(parent:string,client:Client,storage:DPAPI,folderName:string,purpose:string,actions:readonly Action[]){
+export function botJournal(parent:string,client:Client,storage:DPAPI,workspace:string){
+  const purpose="centaurus.desktop.bot.pending.v1"
+  check(hex(workspace))
+  return journal(parent,client,storage,"pending-bot-v1",purpose,botActions,p=>{
+    const {client_id,scope_id,op_key,registration_ref,scope_ref,action,request_digest,created_at}=p
+    const project=projectActions.some(a=>a===action)
+    check(typeof scope_ref==="string" && scope_ref.length===(project?99:66)&&botActions.includes(action))
+    const expected=botScope(p,workspace,project?scope_ref.slice(67):null)
+    check(expected.scope_id===scope_id&&expected.scope_ref===scope_ref&&hex(op_key,32)&&hex(request_digest)&&
+      Number.isSafeInteger(created_at)&&created_at>0)
+    const subject=(p as BotOperation).subject
+    check(subject===undefined||hex(subject,32))
+    return JSON.stringify({purpose,client_id,scope_id,op_key,registration_ref,scope_ref,action,request_digest,created_at,subject})
+  })
+}
+function journal<Action extends string>(parent:string,client:Client,storage:DPAPI,folderName:string,purpose:string,actions:readonly Action[],
+  codec?:(op:Operation<Action>)=>string){
   type PendingOperation=Operation<Action>
-  const encode=(op:PendingOperation)=>encodeRecord(op,purpose,actions)
+  const encode=codec??((op:PendingOperation)=>encodeRecord(op,purpose,actions))
   const {client_id,registration_ref}=client
   check(hex(client_id)&&hex(registration_ref))
   const root=join(parent,folderName),base=join(root,client_id)

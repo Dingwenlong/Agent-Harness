@@ -87,6 +87,9 @@
 .ct-action,.ct-minor,.ct-tools button{font-size:13px;gap:6px}
 .ct-minor,.ct-action{color:var(--muted)}
 .ct-tools.row {gap:4px;flex-wrap:wrap}
+.ct-bot-choice{flex:1;min-width:0;gap:8px;flex-wrap:wrap}
+.ct-bot-choice .ct-chat{max-width:55%;padding:5px 9px;border-radius:7px}
+.ct-bot-choice small{color:var(--muted)}
 .ct-tools .ct-chat{background:var(--tint);color:var(--primary);font-weight:600;gap:3px}
 .tasks .ct-task-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 .ct-work-wait{display:grid;place-items:center;position:absolute;inset:0;background:var(--paper);font-size:14px;color:var(--muted)}

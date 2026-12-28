@@ -515,7 +515,16 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
   let homeReady:{bound:ReturnType<typeof attach>;offer:ReturnType<typeof homeOffer>;context:PreparedHistory;body?:string;only:boolean}|undefined
   type Turn={bound:ReturnType<typeof attach>;ticket:string;sent:HomeRequest;running:boolean;accepted?:boolean;context?:ActiveHistory}
   let homeTurn:Turn|undefined
-  const reset=()=>{generation++;history.reset();homeReady=homeTurn=undefined;offered=undefined;loopConsent=undefined;text.close();channel?.close();channel=undefined;busy=false}
+  let recipient=false,recipientGeneration=0
+  handle("personal-recipient",async enabled=>{
+    if(typeof enabled!=="boolean")return false
+    recipientGeneration++
+    recipient=enabled
+    homeReady=undefined
+    projects.recipient?.(enabled)
+    return true
+  })
+  const reset=()=>{recipientGeneration++;recipient=false;generation++;history.reset();homeReady=homeTurn=undefined;offered=undefined;loopConsent=undefined;text.close();channel?.close();channel=undefined;busy=false}
   handle("work-plan-run",async ()=>{throw Error(retiredTaskMessage)})
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
@@ -541,6 +550,9 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
   handle("personal-chat",async (input):Promise<ChatResult>=>{
     if(!input||typeof input!=="object"||Array.isArray(input))return {error:"ERR_INVALID_REQUEST"}
     const {action,ticket}=input
+    const receiver=recipientGeneration
+    const ordinary=()=>!recipient&&receiver===recipientGeneration
+    if((action==="prepare"||action==="send")&&!ordinary())return {error:"ERR_POLICY_CHANGED"}
     const keys=Object.keys(input).sort().join(",")
     if(action==="prepare"?!(keys==="action,config,model,session,space"||
       keys==="action,body,config,model,options,session,space"&&typeof input.body==="string"&&validOptions(input.options))||
@@ -593,7 +605,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
         })
         const offer=homeOffer(delivery,state)
         const context=await history.prepare(bound,delivery,input)
-        if(!await current(bound)||offer.preview.session!==scope.session.slice(0,8))throw "ERR_POLICY_CHANGED"
+        if(!await current(bound)||!ordinary()||offer.preview.session!==scope.session.slice(0,8))throw "ERR_POLICY_CHANGED"
         homeReady={bound,offer,context,body:input.body,only:input.options?.mode==="none"}
         return {delivery:{...offer.preview,history:context?.history,instructions:context?.instructions??offer.preview.instructions}}
       }
@@ -608,12 +620,12 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
         if(!context&&!ready.only&&manualRequired(input.body,{}))throw "ERR_HISTORY_UNAVAILABLE"
         const frozen=context?.bind(original)
         if(frozen){sent.id=frozen.params.id;sent.text=frozen.params.text}
-        if(!await current(bound)||!offer.match(await bound.rpc("text.delivery")))throw "ERR_POLICY_CHANGED"
+        if(!await current(bound)||!offer.match(await bound.rpc("text.delivery"))||!ordinary())throw "ERR_POLICY_CHANGED"
         const active:Turn={bound,ticket,sent,running:true}
         homeTurn=active
         let started=false
         const permit=async()=>homeTurn===active&&active.running&&await current(bound)&&
-          offer.permit===await projects.planningPermit().catch(()=>undefined)&&homeTurn===active&&active.running&&bound.live()
+          offer.permit===await projects.planningPermit().catch(()=>undefined)&&homeTurn===active&&active.running&&bound.live()&&ordinary()
         try{
           if(!await permit()||!foreground())throw "ERR_POLICY_CHANGED"
           active.context=frozen?.begin()

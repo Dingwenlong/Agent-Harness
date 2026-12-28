@@ -7,6 +7,7 @@ type PersonalCopy = {origin:string; text:string; answer:string}
 export type ProjectScope = {space:string;session:string}
 export type PlanCopy = {origin:string; goal:string; answer:string}
 export type ProjectBridge = {
+  recipient?:(enabled:boolean)=>void
   contextJournal?:()=>import("../security/pendingOperation").ContextJournal|undefined
   bindLoop:(channel:LoopChannel)=>void
   scope:()=>Promise<ProjectScope|undefined>

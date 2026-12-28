@@ -2,6 +2,7 @@ import {text as tr,uiLocale,uiStatus} from "../../../shared/uiLocale"
 import {stages,type ConsoleRow} from "../../../shared/agentConsole"
 import type {Execution,ExecutionPreview} from "../../../shared/conversation"
 import type {LocalAction,ProjectState,TaskRow} from "../../../shared/projectTasks"
+import type {CenterPage,CenterRow} from "../../../shared/taskCenter"
 
 // These slots group visible work. They confer neither a Bot identity nor a grant.
 export type Slot=0|1|2
@@ -12,9 +13,41 @@ export type BotState=keyof typeof statusLabels
 export type Work={
   id:string;slot:Slot;status:BotState;title:string;note:string;view?:()=>void
 }
-export type Observation={space:string;rows:Work[];scope?:string;unavailable?:boolean;center?:boolean}
+export type MemberWork={label:string;work:Work[]}
+export type Observation={space:string;rows:Work[];scope?:string;unavailable?:boolean;center?:boolean;members?:MemberWork[]}
 export type Preview=ExecutionPreview & {action:LocalAction}
 const rank:Record<BotState,number>={review:0,blocked:1,unknown:2,running:3,queued:4,paused:5,done:6,idle:7}
+export function centerWork(row:CenterRow,note:string,view?:()=>void):Work{
+  return {id:row.ref,slot:row.kind==="plan"?1:row.mode==="coding"?0:2,title:row.title,view,note,
+    status:row.group==="ended"?"idle":row.group==="acceptance"?"review":
+      row.group==="active"?(row.stage==="queued"?"queued":"running"):
+      ["editing","pausing","paused"].includes(row.stage)?"paused":
+      ["plan","approval","awaiting_takeover"].includes(row.stage)?"review":
+      ["stale","invalidated","blocked","failed","run_failed"].includes(row.stage)?"blocked":"unknown"}
+}
+// Group only the row aliases the host approved together. Names are not identities.
+export function memberWork(page:CenterPage,note:(row:CenterRow)=>string,view?:(row:CenterRow)=>void):MemberWork[]|undefined{
+  if(page.coverage!=="full"||!page.memberGroups)return
+  const byRef=new Map(page.rows.map(row=>[row.ref,row]))
+  const members:MemberWork[]=[],seen=new Set<string>()
+  const priority=(w:Work)=>w.status==="paused"?2:rank[w.status]
+  for(const group of page.memberGroups){
+    const work:Work[]=[]
+    let label=""
+    for(const ref of group){
+      const row=byRef.get(ref)
+      if(!row?.botLabel||!row.botRef||row.kind!=="task"||seen.has(ref)||label&&label!==row.botLabel)return
+      seen.add(ref)
+      label=row.botLabel
+      work.push(centerWork(row,note(row),view?()=>view(row):undefined))
+    }
+    if(!work.length)return
+    work.sort((a,b)=>priority(a)-priority(b))
+    members.push({label,work})
+  }
+  if(seen.size!==page.rows.filter(r=>r.botRef||r.botLabel).length)return
+  return members.sort((a,b)=>priority(a.work[0])-priority(b.work[0]))
+}
 export function groupWork(rows:Work[]){
   const slots:Work[][]=[[],[],[]]
   for(const row of rows)if(row.status!=="idle")slots[row.slot].push(row)

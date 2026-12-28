@@ -10,6 +10,7 @@ export const centerLocale={
   "center.return":["返回驾驶舱","Back to cockpit","返回駕駛艙"],
   "center.origin":["返回上一页","Back to previous page","返回上一頁"],
   "center.assignee":["执行成员 · 未提供","Assigned member · Not provided","執行成員 · 未提供"],
+  "center.assigned":["执行成员 · {name}","Assigned member · {name}","執行成員 · {name}"],
   "center.project":["项目范围","Project scope","專案範圍"],
   "center.sources":["全部来源","All sources","所有來源"],
   "center.all":["全部项目","All projects","所有專案"],

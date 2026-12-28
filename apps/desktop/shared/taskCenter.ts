@@ -13,18 +13,20 @@ export type CenterRow={
   ref:string;kind:CenterKind;title:string;projectLabel:string;sourceLabel:string|null;removed:boolean
   mode:"work"|"coding";group:ConsoleGroup;stage:string;outcome:string
   invalidated:boolean;withdrawn:boolean;created:number|null;done?:number;total?:number
+  botRef?:string;botLabel?:string
 }
 export type CenterPage={
   snapshot:string;at:number;coverage:"full"|"partial";counts:Record<ConsoleGroup|"all",number>|null
   scopes:{ref:string;kind:"project"|"board";label:string;projectRef:string}[]
   rows:CenterRow[];offset:number;previous:string|null;next:string|null;current:string|null
+  memberGroups?:string[][]
   live:boolean;focus?:string
 }
 export type CenterTarget={kind:CenterKind;space:string;id:string;board:number|null;session:string|null;background?:true}
 export type CenterAPI={
   initial:()=>Promise<{home:string;spaces:import("./projectTasks").Project[];enabled:boolean}|null>
   available:()=>Promise<boolean>
-  page:(input:CenterQuery)=>Promise<ConsoleResult<CenterPage>>
+  page:(input:CenterQuery&{members?:true})=>Promise<ConsoleResult<CenterPage>>
   resolve:(snapshot:string,ref:string)=>Promise<ConsoleResult<CenterTarget>>
   watch:(snapshot:string)=>Promise<boolean>
   release:(snapshot:string)=>Promise<void>

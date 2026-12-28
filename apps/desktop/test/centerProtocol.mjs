@@ -50,6 +50,74 @@ answer=()=>({...data,rows:[{...row,space:other}]})
 await denied(shape)
 answer=()=>({...data,rows:[{...row,stage:secret}]})
 await denied(shape)
+// The trusted host alone asks for the richer shape. The renderer only gets
+// a fresh display alias for this window, page and particular row.
+const bot={id:"c".repeat(32),space:home,label:"设计审校"}
+const assigned={...row,bot}
+answer=()=>({...data,rows:[assigned]})
+await denied(shape)
+await denied({...shape,bots:true})
+let negotiated=true,projection=assigned,observed
+const enhanced=centerReader(async({input})=>{
+  observed=input
+  return input.resolve?{kind:"task",space:home,id,session:home,board:null}:{...data,rows:[projection]}
+},()=>false,()=>{},()=>negotiated)
+const {ok:expanded}=await enhanced.list(shape)
+assert.equal(observed.bots,true)
+const assignedRow=expanded.rows[0]
+assert.equal(assignedRow.botLabel,bot.label)
+assert.match(assignedRow.botRef,/^[a-f0-9]{32}$/)
+assert.deepEqual(expanded.memberGroups,[[assignedRow.ref]])
+for(const raw of [bot.id,proof,id,home,secret])assert(!JSON.stringify(expanded).includes(raw))
+const select={view:"center",snapshot:expanded.snapshot,ref:assignedRow.ref}
+const rail={...shape,members:true,scope:expanded.scopes[0].ref}
+for(const forbidden of [{scope:"all"},{scope:home},{query:"x"},{group:"active"},{cursor:"1".repeat(32)}]){
+  assert.equal((await enhanced.list({...rail,...forbidden})).error,"denied")
+}
+const summary=(await enhanced.list(rail)).ok
+assert.equal(observed.rail,true)
+assert.equal(observed.space,home)
+assert.deepEqual(summary.memberGroups,[[summary.rows[0].ref]])
+assert.notEqual(summary.rows[0].botRef,assignedRow.botRef)
+assert(enhanced.observation("close",{view:"center",snapshot:summary.snapshot}))
+// A project summary cannot replace the foreground cockpit's row references.
+assert.equal((await enhanced.resolve(select)).ok.id,id)
+assert.equal(observed.bots,true)
+assert.equal((await enhanced.resolve({...select,ref:assignedRow.botRef})).error,"denied")
+const fresh=(await enhanced.list(shape)).ok
+assert.notEqual(fresh.rows[0].botRef,assignedRow.botRef)
+negotiated=false
+assert.equal((await enhanced.list(rail)).error,"denied")
+assert.equal((await enhanced.resolve({...select,snapshot:fresh.snapshot,ref:fresh.rows[0].ref})).error,"changed")
+assert.equal((await enhanced.list(shape)).error,"denied")
+assert(!Object.hasOwn(observed,"bots"))
+negotiated=true
+for(const bad of [undefined,null,{}, {...bot,id:"x"}, {...bot,space:other}, {...bot,label:" "},
+  {...bot,label:"x\ny"},{...bot,label:"😀".repeat(65)},{...bot,leak:secret}]){
+  projection={...row,bot:bad}
+  assert.equal((await enhanced.list(shape)).error,"denied")
+}
+for(const bad of [{kind:"plan",bot},{botLabel:bot.label},{botRef:assignedRow.botRef}]){
+  projection={...row,...bad}
+  assert.equal((await enhanced.list(shape)).error,"denied")
+}
+projection={...row,bot:{...bot,label:"😀".repeat(64)}}
+assert.equal((await enhanced.list(shape)).ok.rows[0].botLabel,projection.bot.label)
+projection=row
+const plain=(await enhanced.list(shape)).ok.rows[0]
+assert(!Object.hasOwn(plain,"botRef")&&!Object.hasOwn(plain,"botLabel"))
+enhanced.reset()
+const assignedTwice={...assigned,id:"5".repeat(32)}
+let batch=[assigned,assignedTwice]
+const grouped=centerReader(async()=>({...data,rows:batch,counts:{...data.counts,all:2,attention:2}}),
+  ()=>false,()=>{},()=>true)
+const combined=(await grouped.list(shape)).ok
+assert.deepEqual(combined.memberGroups,[combined.rows.map(r=>r.ref)])
+assert.notEqual(combined.rows[0].botRef,combined.rows[1].botRef)
+batch=[assigned,{...assignedTwice,bot:{...bot,id:"3".repeat(32)}}]
+assert.equal((await grouped.list(shape)).ok.memberGroups.length,2,"equal labels are not equal identities")
+batch=[assigned,assigned]
+assert.equal((await grouped.list(shape)).error,"denied")
 mock.timers.enable({apis:["setTimeout"]})
 try{
   let resume

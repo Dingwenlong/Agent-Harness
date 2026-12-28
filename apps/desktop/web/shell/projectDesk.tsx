@@ -5,6 +5,8 @@ import {localLabels,matchesRuntimeReview,sessionContextLocked,taskStatus,type Pr
 import type {Board,ConfiguredModels,CustomProviderId,InboxState,Snapshot,WorkSurface} from "../../shared/desktop"
 import {DesktopFrame,RailSplitter,useOpenWork} from "./shell"
 import {ProjectBots} from "../features/bots/projectBots"
+import {BotMembers} from "../features/bots/botMembers"
+import {useBotChoice} from "../features/bots/useBotChoice"
 import type {Preview} from "../features/bots/botStatus"
 import {WorkspaceSearch,type ProjectNavigation,type ProjectHit,type SearchHit} from "../features/search/workspaceEntries"
 import {labels,Mark,Sheet,Rail,Line,taskRows,type Page,type Row} from "./centaurus"
@@ -260,6 +262,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
   const canvasAllowed=!!id
   const board=projectBoards.find(b=>b.id===canvas)
   const draftKey=id+":"+thread.id
+  const member=useBotChoice(draftKey,!!project,fail)
   const draft=thread.space&&thread.space!==id?fresh():thread.draft
   const last=thread.space===id?thread.turns.at(-1):undefined
   const lastTask=last?.task?tasks.find(t=>t.space===id&&t.id===last.task):undefined
@@ -294,7 +297,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
   const [learningPage,setLearningPage]=useState<LearningScope>()
   const learningBound=thread.space===id&&!!thread.generation
   const preview=useLearningPreview(id,thread.id,learningBound&&page==="home"&&!entry&&!settings&&!learning)
-  const modal=!!sheet||!!learning||!!rulesProjectId
+  const modal=!!sheet||!!learning||!!rulesProjectId||member.dialog
   function enter(next:StudioEntry|undefined){
     setStudioShell(undefined)
     setEntry(next)
@@ -863,6 +866,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
     if(!selection.locating&&scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight
   },[draftKey,draft.sent,last?.position,page])
   const send=(text:string,replace=false,separate=false)=>run(async()=>{
+    if(member.locked)throw Error(tr("bm.repick"))
     // Local slash commands never enter the goal, model routing or task history.
     if(!replace&&/^\/learn(?:\s|$)/i.test(text.trim()))return openLearning("learn",undefined,text.trim().slice(6).trim())
     if(canvas!=null&&!board)throw Error("原画布暂不可用，请重新选择。")
@@ -989,7 +993,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
   const spaces=data?.spaces??[]
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
   const action=route(draft,canvas)
-  const usingPlan=draft.model==="chatgpt"&&!customChoice&&!/^\/learn(?:\s|$)/i.test(draft.goal.trim())
+  const usingPlan=!member.locked&&draft.model==="chatgpt"&&!customChoice&&!/^\/learn(?:\s|$)/i.test(draft.goal.trim())
   const hasMaterials=canvas!=null||draft.ids.length>0||draft.sources.length>0||selection.refs.length>0
   const chatBlock=hasMaterials?
     tr("home.materials"):
@@ -997,11 +1001,14 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
   const chat=useHomeChat(id,thread.id,models.plan,usingPlan&&!chatBlock&&!!thread.generation&&thread.space===id&&
     page==="home"&&!entry&&!settings&&!modal&&!draft.invalidated,draft.goal,thread.generation)
   const pendingChat=chat.pending
+  // Changing recipients invalidates the previous destination's selection.
+  // The stored draft itself stays with its original project and session.
+  useEffect(()=>{if(member.pick)chat.context.choose({})},[member.pick])
   const inConversation=!!draft.sent||!!pendingChat
   const pageTitle=settings?labels.settings:viewingCenter?tr("center.title"):page==="home"&&inConversation?tr("nav.chat"):page==="plan"?tr("nav.plan"):labels[page]
   // A saved draft can be empty again. Check its session preferences before allowing a fresh start elsewhere.
   const hasSessionContext=learningBound&&sessionContextLocked(preview.turn)
-  const canSwitchProject=!inConversation&&!thread.turns.length&&!draft.goal.trim()&&!draft.ticket&&!draft.invalidated&&
+  const canSwitchProject=!member.locked&&!inConversation&&!thread.turns.length&&!draft.goal.trim()&&!draft.ticket&&!draft.invalidated&&
     !hasMaterials&&!hasSessionContext&&!chat.context.choices.manual?.length&&(!thread.space||thread.space===id)
   const switchBlankProject=(space:string)=>void run(async()=>{
     if(!canSwitchProject||sessions.latest()!==thread)return
@@ -1017,13 +1024,40 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
     }
     await switchTo(space)
   })
-  const ticket=usingPlan?(chatBlock||chat.invalid?"":chat.ready?.delivery?.ticket??""):undefined
+  const memberBlocked=hasMaterials||[...draft.goal].length>500
+  const ticket=member.locked?(memberBlocked||!member.pick||member.changing?"":undefined):
+    usingPlan?(chatBlock||chat.invalid?"":chat.ready?.delivery?.ticket??""):undefined
   const receipt=last&&chat.receipt?.key===draftKey+":"+last.position+":"+last.version?chat.receipt:undefined
   useEffect(()=>{
     const el=scroll.current
     if(el&&pendingChat&&(!pendingChat.partial||el.scrollHeight-el.clientHeight-el.scrollTop<200))el.scrollTop=el.scrollHeight
   },[pendingChat?.body,pendingChat?.partial])
   function submit(body:string){
+    if(member.locked){
+      const selected=member.pick
+      if(!selected||memberBlocked||member.changing||busy||pendingChat||body!==draft.goal.trim())return
+      return run(async()=>{
+        const current=sessions.latest()
+        if(!desktop.bots||current.id!==thread.id||current.space!==id||current.draft.goal!==draft.goal||
+          current.draft.sources.length||current.draft.ids.length||!current.generation)throw Error(tr("bm.error"))
+        let accepted=false
+        try{
+          const order=await desktop.bots.apply(id,{action:"assignment.request",bot_id:selected.bot_id,
+            version:selected.version,expected:selected.expected,session:current.id,generation:current.generation,goal:draft.goal})
+          if((order as {status?:string})?.status!=="accepted")throw Error("ERR_BOT_UNKNOWN")
+          accepted=true
+          const saved=await sessions.open({space:id,id:current.id})
+          const turn=saved.turns.at(-1)
+          if(!turn?.task||turn.goal!==draft.goal)throw Error("ERR_BOT_UNKNOWN")
+          await refresh()
+          member.clear()
+        }catch(e){
+          if(!accepted&&String(e).includes("ERR_BOT_CANCELLED"))return
+          member.invalidate()
+          throw Error(tr(accepted||String(e).includes("ERR_BOT_UNKNOWN")?"bm.unknown":"bm.error"))
+        }
+      })
+    }
     if(!usingPlan)return send(body)
     if(!ticket||lock.current||body!==draft.goal.trim())return
     const submit=desktop.claimChat(ticket,body,chat.fields)
@@ -1067,6 +1101,12 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
   </div>:<>
     <DiscoveryBanner key={"disc:"+draftKey} space={id} session={thread.id} preview={preview}/>
     <Composer key={draftKey} draft={draft} change={change} send={submit} chatTicket={ticket}
+      recipient={member.locked?<div className="row ct-bot-choice">
+        <button className="ct-chat ct-cut" disabled={!member.available||member.changing} onClick={member.open}>
+          {member.pick?"@"+member.pick.label+" · v"+member.pick.version:tr("bm.repick")}</button>
+        <small>{tr("bm.localOnly")}</small><span className="grow"/>
+        <button className="ct-minor" disabled={member.changing} onClick={member.clear}>{tr("bm.removePick")}</button>
+      </div>:undefined}
       project={project} projects={spaces} switchProject={canSwitchProject?switchBlankProject:undefined}
       board={board} boards={projectBoards}
       choose={chooseCanvas} initialize={()=>void run(async()=>{
@@ -1088,6 +1128,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
       busy={busy} add={add} files={files} models={models} customChoice={customChoice}
       selectCustom={setCustomChoice} manageModels={()=>configure("models")} refreshModels={refreshModels} choosePlan={choosePlan}
       trailing={preferences}/>
+    {member.locked&&memberBlocked&&<p className="ct-minor" role="status">{tr("bm.textOnly")}</p>}
     {usingPlan&&<ChatHint body={draft.goal.trim()} ready={chat.ready} problem={chatBlock} options={chat.options}
       rules={()=>setRulesProjectId(id)} retry={chat.refresh}/>}
     {usingPlan&&!models.plan?.selected&&<button className="ct-minor" onClick={()=>configure("personal")}>连接或配置模型</button>}
@@ -1224,6 +1265,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
       </nav>
       <RailSplitter/>
       <ProjectBots space={id} data={data} preview={proposal} center={viewingCenter} blocked={modal||!!entry&&!!studioShell?.modalOpen}
+        onMembers={member.available&&!busy&&!pendingChat&&!member.changing&&!entry&&project?member.open:undefined}
         open={frameBlocked?undefined:openProject}>
       {entry?<React.Fragment key={id}>
         {studio({space:id,...entry},leave,appearance,{state:data,open:openProject},setStudioShell,studioBridge,ensureSessionBound,canvasAllowed,busy)}
@@ -1371,6 +1413,15 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
           <div inert={busy||!!pendingChat||!!draft.invalidated}>{preferences}</div>
         </SessionStatus>}
       </ProjectBots>
+      {member.dialog&&project&&<BotMembers key={draftKey} space={id} name={project.name}
+        onClose={member.close} onPick={pick=>void run(async()=>{
+          if(indexOnly.current)await refresh()
+          const active=sessions.latest()
+          if(active.id!==thread.id||active.space&&active.space!==id)throw Error(tr("bm.repick"))
+          member.select(pick)
+          go("home")
+        })}
+        onOpen={task=>{member.close();openProject({kind:"task",ref:{space:id,id:task}})}}/>}
     </div>
     {notice&&<div className="toast" role="status">{notice}</div>}
     {entry&&!sheet&&problem&&<div className="toast" role="alert">{problem}</div>}

@@ -165,13 +165,13 @@ export function GoalBubble({text,busy,pause,apply,separate,heading}:EditProps){
   </div>
 }
 export type CustomSelection={id:CustomProviderId;model:string}
-export function Composer({draft,change,send,project,projects,switchProject,board,boards,choose,load,initialize,add,files,busy,models,customChoice,selectCustom,manageModels,refreshModels,choosePlan,trailing,chatTicket}:{
+export function Composer({draft,change,send,project,projects,switchProject,board,boards,choose,load,initialize,add,files,busy,models,customChoice,selectCustom,manageModels,refreshModels,choosePlan,trailing,chatTicket,recipient}:{
   draft:RequestDraft; change:(d:RequestDraft)=>void;send:(goal:string)=>void
   project?:Project;projects:Project[];switchProject?:(space:string)=>void
   board?:Board;boards:Board[];choose:(id?:number)=>void;load:()=>Promise<void>;initialize:()=>void;add:(offer?:FileOffer)=>Promise<void>
   files:string[];busy:boolean;models:ConfiguredModels;customChoice?:CustomSelection
   selectCustom:(choice?:CustomSelection)=>void;manageModels:()=>void;refreshModels:()=>Promise<void>;choosePlan:(target?:{ticket?:string;slug?:string})=>Promise<void>
-  trailing?:ReactNode;chatTicket?:string
+  trailing?:ReactNode;chatTicket?:string;recipient?:ReactNode
 }){
   const [menu,toggle]=useState<"projects"|"boards"|"models">()
   const [efforts,setEfforts]=useState<Record<string,Effort>>(loadEfforts)
@@ -317,6 +317,7 @@ export function Composer({draft,change,send,project,projects,switchProject,board
         onFocus={()=>toggle(undefined)} onChange={e=>update({goal:e.target.value})}
         onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();if(!e.repeat)submit()}}}/>
       <div className="row ct-tools">
+        {recipient??<>
         <button className="add-source" title={tr("chat.attach")} aria-label={tr("chat.attach")} onClick={()=>{close();add()}}><Plus size={18}/></button>
         <span className="grow"/>
         <div className="choice">
@@ -379,6 +380,7 @@ export function Composer({draft,change,send,project,projects,switchProject,board
             </div>}
           </div>}
         </div>
+        </>}
         <button className="ct-send" aria-label={tr("chat.send")} data-chat-ticket={chatTicket||undefined}
           disabled={!draft.goal.trim()||busy||chatTicket===""} onClick={submit}><ArrowUp size={20}/></button>
       </div>

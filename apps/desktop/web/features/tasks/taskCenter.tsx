@@ -6,7 +6,7 @@ import type {Project} from "../../../shared/projectTasks"
 import type {CenterPage,CenterQuery,CenterRow,CenterTarget} from "../../../shared/taskCenter"
 import {useOverlayTitle} from "../../shell/shell"
 import {useBotActivity} from "../bots/botRail"
-import type {Work} from "../bots/botStatus"
+import {centerWork,memberWork} from "../bots/botStatus"
 import "./taskCenter.css"
 
 export type CenterPosition={query:CenterQuery;scroll:number}
@@ -53,15 +53,10 @@ function subtitle(row:CenterRow){
   const steps=row.group==="active"&&row.done!=null?
     row.total?tr("bot.steps",{done:row.done,total:row.total}):row.done?tr("bot.completed",{done:row.done}):"":null
   const source=row.removed?tr("task.removed"):row.sourceLabel
-  return [row.projectLabel,source,steps,row.invalidated&&row.stage!=="invalidated"?tr("task.stale"):null,tr("center.assignee")].filter(Boolean).join(" · ")
-}
-function botWork(row:CenterRow,view?:()=>void):Work{
-  return {id:row.ref,slot:row.kind==="plan"?1:row.mode==="coding"?0:2,title:row.title,view,note:status(row),
-    status:row.group==="ended"?"idle":row.group==="acceptance"?"review":
-      row.group==="active"?(row.stage==="queued"?"queued":"running"):
-      ["editing","pausing","paused"].includes(row.stage)?"paused":
-      ["plan","approval","awaiting_takeover"].includes(row.stage)?"review":
-      ["stale","invalidated","blocked","failed","run_failed"].includes(row.stage)?"blocked":"unknown"}
+  const member=row.botRef&&/^[0-9a-f]{32}$/.test(row.botRef)&&row.botLabel?.trim()&&
+    [...row.botLabel].length<=64&&!/[\p{Cc}\p{Cs}]/u.test(row.botLabel)?
+    tr("center.assigned",{name:row.botLabel}):tr("center.assignee")
+  return [row.projectLabel,source,steps,row.invalidated&&row.stage!=="invalidated"?tr("task.stale"):null,member].filter(Boolean).join(" · ")
 }
 const segment=(row:CenterRow)=>row.group==="active"||row.group==="ended"?row.group:"handle"
 function Row({row,open,busy}:{row:CenterRow;open?:()=>void;busy:boolean}){
@@ -286,7 +281,8 @@ export function TaskCenter({project,back,open,badge,restore}:Props){
     ["all","conversation","removed"].includes(parts.source)
   useBotActivity(useMemo(()=>({
     center:true,space:project.id,scope:project.name+" · "+tr("center.page"),unavailable:!allowed,
-    rows:allowed&&page?page.rows.map(row=>botWork(row,busy||!open?undefined:()=>void visit(row))):[],
+    rows:allowed&&page&&!page.memberGroups?page.rows.map(row=>centerWork(row,status(row),busy||!open?undefined:()=>void visit(row))):[],
+    members:allowed&&page?memberWork(page,status,busy||!open?undefined:row=>void visit(row)):undefined,
   }),[page,allowed,project.id,project.name,busy,locale,!!open]))
 
   const scopes=page?.scopes??[]

@@ -1,6 +1,8 @@
 import React,{useContext,useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from "react"
+import {createPortal} from "react-dom"
+import {UsersRound} from "lucide-react"
 import {text as tr} from "../../../shared/uiLocale"
-import {groupWork,type BotState,type Observation,type Work} from "./botStatus"
+import {groupWork,type BotState,type MemberWork,type Observation,type Work} from "./botStatus"
 
 const faces=[
     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 7V3H9M7 7h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3ZM2 12v3m20-3v3M9 12v2m6-2v2"/></svg>,
@@ -47,10 +49,28 @@ function Signal({state}:{state:BotState}){
   return <i className="bot-signal" aria-hidden="true" data-state={state}/>
 }
 
-export function BotRail({rows,scope,names=[tr("bot.code"),tr("bot.planner"),tr("bot.docs")],disabled=false,unavailable=false,view}:{
+function MemberEntry({show,disabled}:{show:()=>void;disabled:boolean}){
+  const [caption,mount]=useState<HTMLElement|null>(null)
+  useLayoutEffect(()=>{
+    const narrow=matchMedia("(max-width:720px)")
+    const update=()=>mount(narrow.matches?document.querySelector<HTMLElement>(".desktop .shell-tools"):null)
+    update()
+    narrow.addEventListener("change",update)
+    return ()=>narrow.removeEventListener("change",update)
+  },[])
+  const entry=<button type="button" className="bot-members-entry" onClick={show} disabled={disabled}
+    aria-label={tr("bm.title")} title={tr("bm.title")} aria-haspopup="dialog"><UsersRound aria-hidden="true"/></button>
+  return caption?createPortal(entry,caption):entry
+}
+
+export function BotRail({rows,scope,names=[tr("bot.code"),tr("bot.planner"),tr("bot.docs")],disabled=false,unavailable=false,view,onMembers,members}:{
+  onMembers?:()=>void
+  members?:MemberWork[]
   rows:Work[];scope:string;names?:string[];disabled?:boolean;unavailable?:boolean;view?:(row:Work)=>void
 }){
   const slots=useCompletion(rows)
+  const roster=members&&(unavailable?[]:members)
+  const icons=roster?faces.slice(0,Math.max(1,roster.length)):faces
   const [hover,preview]=useState<number>()
   const [opened,open]=useState<number>()
   const rail=useRef<HTMLDivElement>(null)
@@ -58,7 +78,7 @@ export function BotRail({rows,scope,names=[tr("bot.code"),tr("bot.planner"),tr("
   const panel=useId()
   const selected=opened??hover
   const close=()=>{open(undefined);preview(undefined)}
-  useLayoutEffect(()=>{close()},[disabled,unavailable,scope])
+  useLayoutEffect(()=>{close()},[disabled,unavailable,scope,members])
   useEffect(()=>{
     if(selected===undefined)return
     const outside=(e:Event)=>{if(!rail.current?.contains(e.target as Node))close()}
@@ -83,11 +103,14 @@ export function BotRail({rows,scope,names=[tr("bot.code"),tr("bot.planner"),tr("
     }
   },[selected,opened])
   return <div ref={rail} className="bot-rail" role="group" aria-label={tr("bot.status")} inert={disabled}>
-    {faces.map((face,i)=>{
-      const work=unavailable?[]:slots[i]
-      const state=unavailable?"unknown":work[0]?.status??"idle"
-      const name=names[i]
-      const label=tr("bot."+state)
+    {icons.map((face,i)=>{
+      const more=roster&&i===2&&roster.length>3
+      const work=unavailable?[]:more?roster.slice(2).flatMap(m=>m.work.map(w=>({...w,title:m.label+" · "+w.title}))):
+        roster?roster[i]?.work??[]:slots[i]
+      const absent=roster?.length===0&&!unavailable
+      const state=unavailable||absent?"unknown":work[0]?.status??"idle"
+      const name=roster?more||!roster[i]?tr("bm.title"):roster[i].label:names[i]
+      const label=tr(absent?"center.assignee":"bot."+state)
       const pinned=opened===i
       const visible=!disabled&&i===selected
       return <div className="bot-slot" key={i} onPointerLeave={()=>preview(undefined)}>
@@ -105,7 +128,7 @@ export function BotRail({rows,scope,names=[tr("bot.code"),tr("bot.planner"),tr("
           aria-label={pinned?tr("bot.label",{name}):undefined}>
           <div className="bot-head"><b>{name}</b><span><Signal state={state}/>{label}</span></div>
           {pinned&&<div className="bot-scope">{scope} · {tr("bot.details")}</div>}
-          {!work.length&&<div className="bot-item">{tr(unavailable?"bot.unknownProgress":"bot.empty")}</div>}
+          {!work.length&&!absent&&<div className="bot-item">{tr(unavailable?"bot.unknownProgress":"bot.empty")}</div>}
           {work.slice(0,pinned?work.length:1).map(item=><div key={item.id} className="bot-item">
             <div>{item.title}</div><div className="bot-note">{item.note}</div>
             {pinned&&(item.view||view)&&<button className="bot-view" onClick={()=>{close();if(item.view)item.view();else view?.(item)}}>{tr("bot.view")}</button>}
@@ -115,5 +138,6 @@ export function BotRail({rows,scope,names=[tr("bot.code"),tr("bot.planner"),tr("
         </div>}
       </div>
     })}
+    {onMembers&&<MemberEntry show={()=>{close();onMembers()}} disabled={disabled}/>}
   </div>
 }

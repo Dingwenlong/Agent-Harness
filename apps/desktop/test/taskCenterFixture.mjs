@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import {spawn,spawnSync} from "node:child_process"
 import {randomUUID} from "node:crypto"
 import {once} from "node:events"
-import {copyFile,cp,mkdir,mkdtemp,readdir,readFile,rm,stat} from "node:fs/promises"
+import {copyFile,cp,mkdir,mkdtemp,readdir,readFile,rm,stat,unlink} from "node:fs/promises"
 import {createRequire} from "node:module"
 import {tmpdir} from "node:os"
 import {dirname,join,resolve} from "node:path"
@@ -13,7 +13,7 @@ import {DatabaseSync} from "node:sqlite"
 import {setTimeout as delay} from "node:timers/promises"
 import {build} from "esbuild"
 import {_electron} from "playwright-core"
-import {initializeDesktopProfile,isolated} from "./runtimeFixture.mjs"
+import {initializeDesktopProfile,isolated,pairedDesktop} from "./runtimeFixture.mjs"
 
 const executablePath=createRequire(import.meta.url)("electron")
 const binary=process.platform==="win32"?"agent-daemon.exe":"agent-daemon"
@@ -22,7 +22,7 @@ const key=()=>randomUUID().replaceAll("-","")
 
 // Prepare evidence using public desktop operations; terminate this writer
 // before starting Electron. Never copy, attach to or open an existing profile.
-async function seed(profile,size,across,studio){
+async function seed(profile,size,across,studio,settledOnly){
   const owner=await readFile(join(profile,"project-tasks","owner"),"utf8")
   const child=spawn(daemon,["desktop",profile],{windowsHide:true,stdio:["pipe","pipe","ignore"],
     env:{SystemRoot:process.env.SystemRoot},timeout:240000})
@@ -73,6 +73,8 @@ async function seed(profile,size,across,studio){
     }
     const goal=n=>"核对清单；库存 "+String(n).padStart(3,"0")
     for(let n=0;n<size;n++)await enqueue(across&&n%2?other:home,goal(n),true)
+    // CTSK 10 refuses to cross a live approval or a queued plan.
+    if(settledOnly)return {homeName,otherName,ready}
     for(let n=0;n<2;n++)await enqueue(home,"核对清单；发货准备 "+n,false)
     if(sample){
       await enqueue(other,goal(0),true)
@@ -105,13 +107,17 @@ export function ledger(profile){
   }finally{db.close()}
 }
 
-export async function fixture({size=52,across=false,studio=false},run){
+export async function fixture({size=52,across=false,studio=false,bots=false},run){
   const parent=resolve(tmpdir()),root=await mkdtemp(join(parent,"centaurus-center-"))
-  const profile=join(root,"profile"),dir=join(root,"apps","desktop")
+  const profile=join(root,"profile")
   try{
-    await initializeDesktopProfile(root,profile,isolated??resolve("../../target/debug",binary))
-    const samples=await seed(profile,size,across,studio)
-    const migrate=process.argv.includes("--ctsk9")
+    // Bot maintenance also requires the desktop/daemon pairing. An unpackaged
+    // dev renderer must receive neither a registration nor write capabilities.
+    const paired=bots?await pairedDesktop(root,profile):undefined
+    const dir=paired?.app??join(root,"apps","desktop")
+    if(!paired)await initializeDesktopProfile(root,profile,isolated??resolve("../../target/debug",binary))
+    const samples=await seed(profile,size,across,studio,bots)
+    const migrate=bots||process.argv.includes("--ctsk9")
     const file=join(profile,"project-tasks","tasks.sqlite3")
     const identity=await stat(file,{bigint:true})
     const initial=migrate?ledger(profile):null
@@ -119,20 +125,25 @@ export async function fixture({size=52,across=false,studio=false},run){
       // Both UI paths must use this exact disposable profile and registration
       // namespace, never a restored v8 copy or the normal application root.
       const apps=(await readdir(root)).filter(name=>/^test-app-[a-zA-Z0-9]{6}$/.test(name))
-      assert.equal(apps.length,1)
-      const result=spawnSync(isolated??resolve("../../target/debug",binary),
-        ["runtime","migrate","--to-9","--profile-stdin","--test-app-root",join(root,apps[0])],
-        {input:profile+"\n",windowsHide:true,encoding:"utf8",timeout:120000})
-      if(result.error)throw result.error
-      assert.equal(result.status,0,result.stdout)
-      assert.deepEqual(JSON.parse(result.stdout),{type:"verified",schema:9})
+      if(!paired)assert.equal(apps.length,1)
+      const config=paired?.config??join(root,apps[0])
+      for(const schema of bots?[9,10]:[9]){
+        const result=spawnSync(isolated??resolve("../../target/debug",binary),
+          ["runtime","migrate","--to-"+schema,"--profile-stdin","--test-app-root",config],
+          {input:profile+"\n",windowsHide:true,encoding:"utf8",timeout:180000})
+        if(result.error)throw result.error
+        assert.equal(result.status,0,"upgrade to "+schema+": "+result.stdout)
+        assert.deepEqual(JSON.parse(result.stdout),{type:"verified",schema})
+      }
     }
-    const release=join(root,"target","release")
-    await mkdir(release,{recursive:true})
-    await copyFile(daemon,join(release,binary))
-    await mkdir(dir,{recursive:true})
-    await cp("dist",join(dir,"dist"),{recursive:true})
-    await copyFile("package.json",join(dir,"package.json"))
+    if(!paired){
+      const release=join(root,"target","release")
+      await mkdir(release,{recursive:true})
+      await copyFile(daemon,join(release,binary))
+      await mkdir(dir,{recursive:true})
+      await cp("dist",join(dir,"dist"),{recursive:true})
+      await copyFile("package.json",join(dir,"package.json"))
+    }
     const fresh=process.argv.includes("--idle-only")||process.argv.includes("--local-build")
     if(fresh){
       // Keep the long observation independent of concurrent default builds.
@@ -141,13 +152,19 @@ export async function fixture({size=52,across=false,studio=false},run){
         target:"chrome136",outfile:join(dir,"dist","app.js"),define:{"process.env.NODE_ENV":'"production"',
           __APP_VERSION__:JSON.stringify(version.split(/[+-]/,1)[0]),__BUILD_LABEL__:JSON.stringify(version)}})
     }
-    async function session(enabled,verify){
-      if(!enabled||fresh){
+    let sealed=false
+    async function session(enabled,verify,members=false){
+      if(!enabled||fresh||bots){
         await build({entryPoints:["electron/main.ts"],bundle:true,platform:"node",target:"node22",
           external:["electron"],outfile:join(dir,"dist","main.cjs"),
-          define:{__TASK_CENTER__:JSON.stringify(enabled),__LAUNCH__:"false"}})
+          define:{__TASK_CENTER__:JSON.stringify(enabled),__LAUNCH__:"false",__BOTS__:JSON.stringify(bots&&enabled&&members)}})
       }
-      const app=await _electron.launch({executablePath,args:[dir,"--user-data-dir="+profile,
+      if(paired){
+        if(sealed)await unlink(join(dirname(paired.app),"personal-preview.json"))
+        await paired.seal()
+        sealed=true
+      }
+      const app=await _electron.launch({executablePath:paired?.exe??executablePath,args:[...(paired?[]:[dir]),"--user-data-dir="+profile,
         "--disable-gpu","--disable-background-networking","--host-resolver-rules=MAP * ~NOTFOUND",
         "--window-position=-2600,0"],timeout:30000})
       try{
@@ -195,10 +212,14 @@ export async function fixture({size=52,across=false,studio=false},run){
       assert.deepEqual([after.dev,after.ino],[identity.dev,identity.ino])
       const db=new DatabaseSync(file,{readOnly:true})
       try{
-        assert.equal(db.prepare("PRAGMA user_version").get().user_version,9)
+        assert.equal(db.prepare("PRAGMA user_version").get().user_version,bots?10:9)
+        if(bots)for(const name of ["bot_operation","assignment","assignment_claim","assignment_attempt","bot_trial_call"]){
+          assert.equal(db.prepare("SELECT count(*) n FROM "+name).get().n,0,name)
+        }
         assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check,"ok")
       }finally{db.close()}
-      assert.equal(ledger(profile).feedback_events,initial.feedback_events+3)
+      if(bots)assert.deepEqual(ledger(profile),initial)
+      else assert.equal(ledger(profile).feedback_events,initial.feedback_events+3)
     }
   }finally{
     assert.equal(dirname(root),parent)
