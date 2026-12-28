@@ -208,6 +208,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let contexts:ContextJournal|undefined
   let authority=false
   let bots:ReturnType<typeof botHost>|undefined
+  let botProject:string|undefined
   let canCenterBots=false,recipient=false,recipientEpoch=0
   let canObserve=false,canWatch=false,canDispatch=false,canCenter=false,disconnected=false
   let conversationTag="",directoryTag=""
@@ -226,16 +227,18 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     directoryTag=has("extension_directory_v1")?tag:""
     canDistribute=!!directoryTag&&has("extension_distribution_v1")
     authority=!!execution&&has("execution_authority_v1")
-    if(execution&&authority&&has("agent_dispatch_gate_v1")&&has("dispatch_challenge_v1")&&
-      client_id&&registration_ref&&typeof pending_root==="string"&&isAbsolute(pending_root)){
-      journal=pendingJournal(pending_root,{client_id,registration_ref},execution.storage)
-      contexts=contextJournal(pending_root,{client_id,registration_ref},execution.storage)
+    if(execution&&authority&&client_id&&registration_ref&&typeof pending_root==="string"&&isAbsolute(pending_root)){
+      if(has("agent_dispatch_gate_v1")&&has("dispatch_challenge_v1")){
+        journal=pendingJournal(pending_root,{client_id,registration_ref},execution.storage)
+        contexts=contextJournal(pending_root,{client_id,registration_ref},execution.storage)
+        canDispatch=true
+      }
+      // Receipt lookup and authorized reads survive loss of the confirmation host.
       if(bot_workspace&&capabilities&&Array.isArray(bot_actions)&&has("bot_read_v1")&&has("bot_receipt_v1")){
         const slots=botJournal(pending_root,{client_id,registration_ref},execution.storage,bot_workspace)
         bots=botHost(send,bot_workspace,capabilities,bot_actions,slots,builtBots)
         canCenterBots=builtBots&&canCenter&&has("task_center_bot_v1")&&has("assignment_read_v1")
       }
-      canDispatch=true
     }
   }).catch(error=>{init=undefined;throw error})
   const send:Send=async<T>(cmd:unknown,subscription?:Subscription)=>{
@@ -344,8 +347,16 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let active:SessionKey|undefined
   let sessionEpoch=0
   const currentScope=()=>active?{space:active.space,session:active.id}:undefined
+  // A blank draft may have a project before the first session.save.
+  function enterBotProject(space:string){
+    requireValid(valid(space)&&(!active||active.space===space))
+    if(botProject&&botProject!==space)bots?.clear()
+    botProject=space
+  }
   function invalidate(){
     sessionEpoch++
+    // Shared by disconnect, session release/open, archive and navigation.
+    botProject=undefined
     bots?.clear()
     gates.clear()
     stopObservations()
@@ -363,7 +374,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let leaving=false
   const currentLoop=()=>loop??attached?.job
   const stopPending=()=>{if(!leaving&&!currentLoop()?.authorized())void currentLoop()?.stop().catch(()=>{})}
-  const reset=()=>{epoch++;bots?.clear();recipient=false;recipientEpoch++;opening=undefined;observer.close();center.reset();stopPending();void release().catch(()=>{});selected.clear();holds.clear()}
+  const reset=()=>{epoch++;recipient=false;recipientEpoch++;opening=undefined;observer.close();center.reset();stopPending();void release().catch(()=>{});selected.clear();holds.clear()}
   win.webContents.on("did-start-navigation",(_e,_url,_same,main)=>{if(main)reset()})
   win.webContents.on("render-process-gone",reset)
   win.once("closed",reset)
@@ -431,7 +442,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     const session=sessionEpoch,language=botLanguage()
     const current=()=>live(v)&&!disconnected&&session===sessionEpoch&&language===botLanguage()
     await ready()
-    requireValid(valid(space)&&bots&&current()&&(!active||active.space===space))
+    requireValid(bots&&current())
+    enterBotProject(space)
     return bots.recover(space,current,(action,scope,state,hash)=>confirm(v,botText("bm.title"),botText("bm.clearQuestion"),
       [action,scope,state,"SHA-256 "+hash,"",botText("bm.clearWarning")].join("\n"),botText("bm.clearLocal"),botText("bm.keepSlot")))
   })
@@ -443,7 +455,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       requireValid(exact(input,["space","request"])&&bots&&current())
       const {space,request}=input
       const target=space??(request?.action==="bot.revision.publish"?request.space:null)
-      if(target!==null)requireValid(valid(target)&&(!active||active.space===target))
+      if(target!==null)enterBotProject(target)
       if(request?.action==="assignment.request")requireValid(recipient&&same(space,request.session))
       return bots.invoke(mode==="apply",space,request,current)
     })
@@ -807,7 +819,10 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     const sources=resolveSources(input.sources,input.space,input.kind,sessionScope(input.id))
     const version=await send<number>({op:"session.save",input:{...input,sources,bindings:authorizedBindings(input.sources)}})
     requireValid(live(v)&&version===input.generation+1,"ERR_APPROVAL_STALE")
-    if(!same(input.space,input.id))active={space:input.space,id:input.id}
+    if(!same(input.space,input.id)){
+      enterBotProject(input.space)
+      active={space:input.space,id:input.id}
+    }
     if(conversationTag&&input.message){
       // Record the local commit time only when the acknowledged revision is
       // still current. A missing optional timestamp must never replay a turn.

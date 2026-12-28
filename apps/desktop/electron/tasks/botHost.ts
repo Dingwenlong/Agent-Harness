@@ -25,34 +25,46 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
   const has=(cap:string)=>features.includes(cap)
   check(hex(workspace,64)&&has("bot_receipt_v1")&&has("bot_read_v1")&&actions.includes("operation.get"))
   const ready=enabled&&has("assignment_request_v1")
-  const refs=new Map<string,{name:string,id:string,until:number}>()
-  function issue(name:string,id:unknown){
+  const readOnly=!ready&&!has("bot_maintenance_v1")
+  const refs=new Map<string,{space:string|null,name:string,id:string,until:number}>()
+  let generation=0
+  function clear(){
+    generation++
+    refs.clear()
+  }
+  function lookup(space:string|null,name:string,id:unknown){
     check(hex(id))
     const now=performance.now()
     for(const [token,entry] of refs){
       if(now>=entry.until)refs.delete(token)
-      else if(entry.id===id&&entry.name===name)return token
+      else if(entry.space===space&&entry.id===id&&entry.name===name)return token
     }
+  }
+  function issue(space:string|null,name:string,id:unknown){
+    check(hex(id))
+    const prior=lookup(space,name,id)
+    if(prior)return prior
     check(refs.size<4096)
     const key=fresh()
-    refs.set(key,{name,id,until:now+120_000})
+    refs.set(key,{space,name,id,until:performance.now()+120_000})
     return key
   }
-  function take(name:string,value:unknown){
-    check(hex(value))
-    const entry=refs.get(value)
-    check(entry&&entry.name===name&&entry.until>performance.now())
-    return entry.id
-  }
-  function clean(row:unknown,depth=0):unknown{
+  function clean(space:string|null,row:unknown,depth=0):unknown{
     check(depth<10)
     if(row===null||typeof row==="boolean"||typeof row==="string"||Number.isSafeInteger(row))return row
-    if(Array.isArray(row))return row.map(v=>clean(v,depth+1))
+    if(Array.isArray(row))return row.map(v=>clean(space,v,depth+1))
     check(row&&typeof row==="object")
     const out:Fields={}
     for(const [k,v] of Object.entries(row)){
-      if(refFields.includes(k))out[k]=issue(k,v)
-      else if(visible.has(k))out[k]=clean(v,depth+1)
+      if(refFields.includes(k)){
+        out[k]=issue(space,k,v)
+        // Link only identities already disclosed by a separate Workspace read.
+        // Reading a project must never mint a Workspace reference.
+        if(space&&(k==="bot_id"||k==="draft_id")){
+          const prior=lookup(null,k,v)
+          if(prior)out[k==="bot_id"?"profile_ref":"draft_ref"]=prior
+        }
+      }else if(visible.has(k))out[k]=clean(space,v,depth+1)
     }
     return out
   }
@@ -62,11 +74,12 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
       op.client_id===journal.client_id)
     return {action:op.action,op_key:op.op_key,request_digest:op.request_digest,...(space&&{space})}
   }
-  function accepted(op:BotOperation,result:Fields){
+  function accepted(space:string|null,op:BotOperation,result:Fields){
     check(result.status==="accepted"&&result.action===op.action&&result.request_digest===op.request_digest&&hex(result.op_ref,64))
+    if(maintenance.includes(op.action)||op.action==="bot.archive"||op.action==="bot.binding.enable")clear()
     const field=op.action==="bot.revision.save"?"draft_id":op.action==="bot.trial"?"trial_id":undefined
-    const receipt={status:"accepted",bot_id:issue("bot_id",result.bot_id),
-      ...(field&&{target_id:issue(field,result.target_id)}),...(result.binding&&typeof result.binding==="object"?{binding:clean(result.binding)}:{})}
+    const receipt={status:"accepted",bot_id:issue(space,"bot_id",result.bot_id),
+      ...(field&&{target_id:issue(space,field,result.target_id)}),...(result.binding&&typeof result.binding==="object"?{binding:clean(space,result.binding)}:{})}
     journal.clear(op)
     return receipt
   }
@@ -77,7 +90,7 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
       const result=await send<Fields>({op:"operation.get",...original(space,p)})
       check(current())
       if(result.status==="accepted"){
-        accepted(p,result)
+        accepted(space,p,result)
         // Seeing a late receipt is a read. Require a fresh read and gesture
         // before another effect, even if the original call finally resolved.
         if(p.action===action)throw Error("ERR_BOT_CHANGED")
@@ -85,8 +98,10 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
     }
   }
   // Local clearance is never a Runtime approval, retry or reservation release.
-  async function recover(project:string,current:()=>boolean,
+  async function recover(project:string,live:()=>boolean,
     confirm:(action:string,scope:string,summary:string,digest:string)=>Promise<boolean>){
+    const epoch=generation
+    const current=()=>epoch===generation&&live()
     check(current()&&hex(project))
     for(const p of journal.list() as BotOperation[]){
       const space=p.scope_ref.startsWith("p:")?project:null
@@ -94,7 +109,7 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
       const query=async()=>{
         const result=await send<Fields>({op:"operation.get",...original(space,p)})
         check(current()&&result.request_digest===p.request_digest)
-        if(result.status==="accepted"){accepted(p,result);return "accepted"}
+        if(result.status==="accepted"){accepted(space,p,result);return "accepted"}
         return result.status==="unknown"?"unknown":"pending"
       }
       const first=await query()
@@ -126,12 +141,29 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
     }
     return "none"
   }
-  async function invoke(write:boolean,space:string|null,input:Fields,current:()=>boolean){
+  async function invoke(write:boolean,space:string|null,input:Fields,live:()=>boolean){
+    const epoch=generation
+    let until=Infinity
+    const current=()=>epoch===generation&&performance.now()<until&&live()
     check((space===null||hex(space))&&current()&&input&&typeof input==="object"&&!Array.isArray(input))
     const action=input.action as BotAction
     check(typeof action==="string"&&actions.includes(action)&&JSON.stringify(input).length<16384)
     const scope=space?{space}:{}
     const request={...input}
+    // A first trial consumes a Workspace profile and draft in one project.
+    // Publishing goes in the other direction: the evidence must be from the
+    // project named in the publish request even though the operation is global.
+    function take(name:string,value:unknown){
+      check(hex(value))
+      const entry=refs.get(value)
+      const trial=action==="bot.trial"&&(name==="bot_id"||name==="draft_id")
+      const source=action==="bot.revision.publish"&&name==="trial_id"?request.space:space
+      check(entry&&entry.name===name&&(entry.space===source||trial&&entry.space===null))
+      until=Math.min(until,entry.until)
+      check(current())
+      return entry.id
+    }
+    if(action==="bot.revision.publish")check(space===null&&hex(request.space))
     for(const k of refFields)if(k in request)request[k]=take(k,request[k])
     if("skills" in request){
       check(action==="bot.trial"&&Array.isArray(request.skills)&&request.skills.length<=8)
@@ -142,9 +174,12 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
     }
     if(!write){
       check((space===null?reads:scoped).includes(action)&&(!action.startsWith("assignment.")||has("assignment_read_v1")))
-      const row=await send({op:"bot.read",...scope,request})
+      const row=await send({op:"bot.read",...scope,request}).catch(error=>{
+        if(current())clear()
+        throw error
+      })
       check(current())
-      return clean(row)
+      return clean(space,row)
     }
     check((space===null?workspaceActions:projectActions).some(v=>v===action)&&
       (ready||maintenance.includes(action))&&has(capabilities[action]))
@@ -171,7 +206,7 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
       throw Error(result.code==="cancelled"?"ERR_BOT_CANCELLED":"ERR_BOT_CHANGED")
     }
     if(result.status!=="accepted")throw Error("ERR_BOT_UNKNOWN")
-    return accepted(pending,result)
+    return accepted(space,pending,result)
   }
-  return {invoke,recover,clear:()=>refs.clear(),available:{enabled:ready,maintenance:has("bot_maintenance_v1")}}
+  return {invoke,recover,clear,available:{enabled:ready,maintenance:has("bot_maintenance_v1"),...(readOnly&&{readOnly:true})}}
 }

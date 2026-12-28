@@ -510,10 +510,11 @@ fn connection(
         }
     });
     #[cfg(windows)]
-    let mut members = bots::Channel::new(
-        host.filter(|_| paired && core.pending_root.is_some())
-            .and_then(crate::runtime::Host::desktop_lite),
-    );
+    // Pairing and an authenticated desktop host gate the whole protocol.
+    // Missing Lite only takes away writes on an otherwise eligible peer.
+    let mut members = host
+        .filter(|_| paired && core.pending_root.is_some())
+        .map(|host| bots::Channel::new(host.desktop_lite()));
     let ordinary = thread::spawn(move || {
         let mut bridge = events::Bridge::default();
         #[derive(Deserialize)]
@@ -544,7 +545,11 @@ fn connection(
             {
                 // A pending Win32 decision never stalls ordinary reads or the
                 // control lane. Only the worker that consumed the intent replies.
-                let reply = match members.handle(&core, body, &sink, &f.id) {
+                let reply = match members
+                    .as_mut()
+                    .ok_or("ERR_POLICY_DENIED")
+                    .and_then(|channel| channel.handle(&core, body, &sink, &f.id))
+                {
                     Ok(None) => continue,
                     Ok(Some(value)) => json!({"ok":value}),
                     Err(code) => json!({"error":code}),
@@ -573,7 +578,7 @@ fn connection(
             if let Ok(v) = &mut response {
                 if v["capability"] == "task_space_v1" {
                     #[cfg(windows)]
-                    if let Some(hello) = hello {
+                    if let (Some(hello), Some(members)) = (hello, members.as_mut()) {
                         members.negotiate(&mut core, hello.bots, v);
                     }
                     if let Some(caps) = v["capabilities"].as_array_mut() {

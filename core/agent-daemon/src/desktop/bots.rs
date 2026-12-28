@@ -112,33 +112,43 @@ impl Channel {
     }
 
     pub(super) fn negotiate(&mut self, tasks: &mut Tasks, enabled: bool, hello: &mut Value) {
-        if self.enabled.is_some() || self.ui.is_none() {
+        if self.enabled.is_some() {
             return;
         }
-        let Ok(workspace) = store(tasks, None, enabled, |db, caller| {
-            db.bot_recover_bindings(enabled, runtime::now()?)?;
-            Ok(agent_proto::digest(&(
-                "bot-workspace-v1",
-                &caller.workspace,
-                db.owner(),
-            )))
+        self.ui = self.ui.take().filter(|ui| ui.bot_available());
+        let Ok((workspace, recovery_failed)) = store(tasks, None, enabled, |db, caller| {
+            // A read-only connection must not reconcile pending pointers.
+            // A failed storage/commit check disables writes for this connection.
+            let recovery_failed = self.ui.is_some()
+                && runtime::now()
+                    .and_then(|now| db.bot_recover_bindings(enabled, now))
+                    .is_err();
+            if db.bot_caller(None, enabled)? != caller {
+                return Err(DENIED);
+            }
+            let workspace =
+                agent_proto::digest(&("bot-workspace-v1", &caller.workspace, db.owner()));
+            Ok((workspace, recovery_failed))
         }) else {
             return;
         };
+        if recovery_failed {
+            self.ui = None;
+            hello["bot_recovery"] = json!("unavailable");
+        }
+        let enabled = enabled && self.ui.is_some();
         let Some(caps) = hello["capabilities"].as_array_mut() else {
             return;
         };
-        for cap in [
-            "bot_read_v1",
-            "assignment_read_v1",
-            "bot_receipt_v1",
-            "bot_maintenance_v1",
-        ] {
+        for cap in ["bot_read_v1", "assignment_read_v1", "bot_receipt_v1"] {
             caps.push(json!(cap));
         }
         let mut actions = READ.to_vec();
         actions.push("operation.get");
-        actions.extend_from_slice(MAINTENANCE);
+        if self.ui.is_some() {
+            caps.push(json!("bot_maintenance_v1"));
+            actions.extend_from_slice(MAINTENANCE);
+        }
         if enabled {
             actions.extend_from_slice(CREATE);
             for cap in [
@@ -185,7 +195,13 @@ impl Channel {
         tasks.authority.check()?;
         self.clean(tasks);
         let action = |v: &Value| v["action"].as_str().map(str::to_owned).ok_or(INVALID);
-        let response = match serde_json::from_str(raw).map_err(|_| INVALID)? {
+        let command = serde_json::from_str(raw).map_err(|_| INVALID)?;
+        if !matches!(&command, Command::Read { .. } | Command::Receipt { .. })
+            && !self.ui.as_ref().is_some_and(|ui| ui.bot_available())
+        {
+            return Err(DENIED);
+        }
+        let response = match command {
             Command::Read { space, request } => {
                 if !READ.contains(&action(&request)?.as_str()) {
                     return Err(DENIED);

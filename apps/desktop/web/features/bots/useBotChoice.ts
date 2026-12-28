@@ -24,7 +24,7 @@ export function useBotChoice(key:string,connected:boolean,fail:(message:string)=
   useEffect(()=>{
     if(!connected||!api.bots||!api.recipient)return
     let active=true
-    void api.bots.available().then(v=>{if(active)setAvailable(v.enabled||v.maintenance)}).catch(()=>{})
+    void api.bots.available().then(v=>{if(active)setAvailable(v.enabled||v.maintenance||!!v.readOnly)}).catch(()=>{})
     const off=api.projects.console?.onDisconnect(()=>{
       active=false
       ++seq.current

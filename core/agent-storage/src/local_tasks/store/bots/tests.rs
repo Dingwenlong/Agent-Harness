@@ -32,7 +32,7 @@ fn call_at(s: &mut Store, space: Option<&str>, r: Value, now: i64) -> Value {
         .unwrap_or_else(|e| panic!("commit {}: {e}", r["action"]))
 }
 
-fn call(s: &mut Store, space: Option<&str>, r: Value) -> Value {
+pub(in crate::local_tasks::store) fn call(s: &mut Store, space: Option<&str>, r: Value) -> Value {
     call_at(s, space, r, NOW)
 }
 
@@ -53,7 +53,13 @@ fn trial_request(bot: &str, draft: &str, expected: i64) -> Value {
     json!({"action":"bot.trial","bot_id":bot,"draft_id":draft,"draft_rev":1,"expected":expected,"sample":"核对库存；整理物料；核对库存"})
 }
 
-fn publish(s: &mut Store, space: &str, bot: &str, head: i64, epoch: i64) -> String {
+pub(in crate::local_tasks::store) fn publish(
+    s: &mut Store,
+    space: &str,
+    bot: &str,
+    head: i64,
+    epoch: i64,
+) -> String {
     let draft = draft(s, bot, head);
     let trial = call(s, Some(space), trial_request(bot, &draft, epoch))["target_id"]
         .as_str()
@@ -67,7 +73,12 @@ fn publish(s: &mut Store, space: &str, bot: &str, head: i64, epoch: i64) -> Stri
     trial
 }
 
-fn enable(bot: &str, trial: &str, version: i64, expected: i64) -> Value {
+pub(in crate::local_tasks::store) fn enable(
+    bot: &str,
+    trial: &str,
+    version: i64,
+    expected: i64,
+) -> Value {
     json!({"action":"bot.binding.enable","bot_id":bot,"trial_id":trial,"version":version,"expected":expected})
 }
 
@@ -365,6 +376,65 @@ fn interrupted_first_enable_and_expired_predecessor_clear_the_pointer() {
     assert_eq!(failed["stage"], 3);
     assert_eq!(failed["status"], "failed");
     assert!(failed["binding_rev"].is_null());
+}
+
+#[test]
+fn startup_isolates_a_rejected_binding_but_propagates_storage_failure() {
+    let (_dir, mut s, home) = fixture();
+    s.create_space(OTHER, "B").unwrap();
+    let blocked = seed(&mut s, OTHER);
+    let healthy = seed(&mut s, &home);
+    for (space, bot) in [(OTHER, &blocked), (home.as_str(), &healthy)] {
+        let ctx = s.bot_caller(Some(space.into()), true).unwrap();
+        let trial = publish(&mut s, space, bot, 1, 1);
+        interrupted(&mut s, &ctx, &enable(bot, &trial, 2, 1), true);
+    }
+    // A clock behind a persisted verification also leaves its pointer fenced.
+    s.bot_recover_bindings(true, NOW - 86_400_000).unwrap();
+    assert!(live_config(&s.db, OWNER, OTHER, &blocked).is_err());
+    assert!(live_config(&s.db, OWNER, &home, &healthy).is_err());
+
+    s.db.execute_batch(&format!(
+        "CREATE TEMP TRIGGER refuse_one_readback BEFORE INSERT ON main.bot_activation
+         WHEN NEW.space_id='{OTHER}' BEGIN SELECT RAISE(ABORT,'stale readback'); END;"
+    ))
+    .unwrap();
+    s.bot_recover_bindings(true, NOW + 10000).unwrap();
+    let state = queries::binding(&s.db, OWNER, OTHER, &blocked).unwrap();
+    assert_eq!(state["status"], "applied_unverified");
+    assert_eq!(state["stage"], 1);
+    assert!(live_config(&s.db, OWNER, OTHER, &blocked).is_err());
+    assert_eq!(
+        live_config(&s.db, OWNER, &home, &healthy).unwrap()["version"],
+        1
+    );
+    let restricted = s.bot_caller(Some(OTHER.into()), false).unwrap();
+    let (key,hash):(String,String) = s.db.query_row(
+        "SELECT o.op_key,o.request_digest FROM bot_operation o JOIN bot_binding_revision v
+           ON v.op_ref=o.op_ref WHERE v.owner_id=? AND v.space_id=? AND v.bot_id=? AND v.binding_rev=2",
+        [OWNER,OTHER,&blocked], |r|Ok((r.get(0)?,r.get(1)?))
+    ).unwrap();
+    assert_eq!(
+        s.bot_receipt(&restricted, "bot.binding.enable", &key, &hash)
+            .unwrap()["status"],
+        "accepted"
+    );
+    let read = s
+        .bot_read(&restricted, &json!({"action":"bot.binding.list"}))
+        .unwrap();
+    assert_eq!(read["items"][0]["available"], false);
+    assert!(read.get("skills").is_none());
+
+    s.db.execute_batch("DROP TRIGGER temp.refuse_one_readback; PRAGMA query_only=ON;")
+        .unwrap();
+    assert_eq!(s.bot_recover_bindings(true, NOW + 11000), Err(UNAVAILABLE));
+    assert!(live_config(&s.db, OWNER, OTHER, &blocked).is_err());
+    s.db.execute_batch("PRAGMA query_only=OFF").unwrap();
+    s.bot_recover_bindings(true, NOW + 12000).unwrap();
+    assert_eq!(
+        live_config(&s.db, OWNER, OTHER, &blocked).unwrap()["version"],
+        1
+    );
 }
 
 #[test]

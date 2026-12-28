@@ -27,7 +27,7 @@ async function fixture(){
     import {useBotActivity} from "./web/features/bots/botRail"
     import {memberWork} from "./web/features/bots/botStatus"
     const app=createRoot(document.querySelector("#root"))
-    const id="b".repeat(32),space="a".repeat(32)
+    const id="b".repeat(32),projectId="c".repeat(32),space="a".repeat(32)
     const skills=["order","coverage"].map((check,i)=>({slug:String(i).repeat(32),version:1,
       name:"Checklist "+i,digest:String(i).repeat(64),checks:[check]}))
     let member,draft,trial,binding,opened=false
@@ -35,12 +35,14 @@ async function fixture(){
     window.reads=[]
     window.enabled=true
     window.harness={projects:{console:{onDisconnect(fn){window.disconnect=fn;return ()=>{}}}},bots:{
-      available:async()=>({enabled:window.enabled,maintenance:true}),
+      available:async()=>window.readOnly?{enabled:false,maintenance:false,readOnly:true}:{enabled:window.enabled,maintenance:true},
       recover:async project=>project===space?"cleared":"pending",
       read:async(scope,r)=>{
         window.reads.push(r.action)
         if(scope!==((r.action.startsWith("bot.binding.")||r.action==="assignment.list")?space:null))throw Error("scope")
-        const project={...member,binding,available:binding?.status==="verified"&&member?.status==="active",trials:trial?[trial]:[]}
+        if(r.bot_id&&r.bot_id!==(scope?projectId:id))throw Error("wrong reference")
+        const project={...member,bot_id:projectId,profile_ref:id,binding,
+          available:binding?.status==="verified"&&member?.status==="active",trials:trial?[trial]:[]}
         switch(r.action){
           case "bot.list":return {items:member?[member]:[]}
           case "bot.binding.list":return {items:binding?[project]:[],skills}
@@ -61,7 +63,7 @@ async function fixture(){
           case "bot.revision.save":draft={draft_id:"draft",draft_rev:1,base_version:0,role:r};break
           case "bot.trial":
             binding={status:"new",control_epoch:0,change_rev:0}
-            trial={trial_id:"trial",draft_id:"draft",draft_rev:1,expires_ms:Date.now()+60000,verdict:"verified",current:true}
+            trial={trial_id:"trial",draft_id:"project-draft",draft_ref:"draft",draft_rev:1,expires_ms:Date.now()+60000,verdict:"verified",current:true}
             break
           case "bot.revision.publish":member={...member,head_version:1};break
           case "bot.binding.enable":
@@ -71,7 +73,7 @@ async function fixture(){
           case "bot.binding.pause":binding={...binding,status:"paused",control_epoch:2};break
           default:throw Error("unexpected write")
         }
-        return {status:"accepted",bot_id:id}
+        return {status:"accepted",bot_id:scope?projectId:id}
       }
     }}
     function render(locale="zh-CN"){
@@ -195,6 +197,9 @@ async function check(page){
     [null,"bot.revision.publish"],["a".repeat(32),"bot.binding.enable"]])
   assert.equal(writes[4][1].expected,0)
   assert.equal(writes[4][1].trial_id,"trial")
+  assert.equal(writes[3][1].bot_id,"b".repeat(32))
+  assert.equal(writes[3][1].space,"a".repeat(32))
+  assert.equal(writes[4][1].bot_id,"c".repeat(32))
   assert.deepEqual(writes[2][1].skills,["1","0"].map(n=>({slug:n.repeat(32),digest:n.repeat(64),version:1})))
   assert.equal(await dialog.getByRole("tab").count(),6)
   await tab(1).focus()
@@ -216,8 +221,18 @@ async function check(page){
   await dialog.locator(".bm-row").focus()
   await page.keyboard.press("Enter")
   await primary.click()
-  assert.deepEqual(await page.evaluate(()=>window.picked),{bot_id:"b".repeat(32),label:"清单助理",version:1,expected:1})
-  await page.evaluate(()=>{window.enabled=false})
+  assert.deepEqual(await page.evaluate(()=>window.picked),{bot_id:"c".repeat(32),label:"清单助理",version:1,expected:1})
+  await page.evaluate(()=>{window.enabled=false;window.readOnly=true})
+  await entry.click()
+  await tab(1).click()
+  await dialog.locator(".bm-version").waitFor()
+  await dialog.getByText("当前仅可查看成员和核对原单。").waitFor()
+  assert.equal(await dialog.locator(".bm-add,.bm-primary,.bm-controls").count(),0)
+  await dialog.locator(".bm-recover").click()
+  await dialog.locator(".bm-receipt").waitFor()
+  await page.keyboard.press("Escape")
+  await dialog.waitFor({state:"detached"})
+  await page.evaluate(()=>{window.readOnly=false})
   await entry.click()
   await tab(1).click()
   assert.equal(await dialog.locator(".bm-add,.bm-primary").count(),0)

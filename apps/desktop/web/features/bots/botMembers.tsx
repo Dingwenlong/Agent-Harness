@@ -11,11 +11,11 @@ type Binding={
 }
 type Member={
   bot_id:string;label:string;head_version:number;control_epoch:number;status:"active"|"paused"|"archived"
-  binding?:Binding;available?:boolean
+  profile_ref?:string;binding?:Binding;available?:boolean
 }
 type Role={role:string;instructions:string;deliverable:string;requirements:string[]}
 type Draft={draft_id:string;draft_rev:number;base_version:number;role:Role}
-type Trial={trial_id:string;draft_id:string;draft_rev:number;expires_ms:number;verdict:string;current:boolean}
+type Trial={trial_id:string;draft_ref?:string;draft_rev:number;expires_ms:number;verdict:string;current:boolean}
 type Skill={name:string;slug:string;version:number;digest:string;checks:("order"|"coverage"|"duplicates")[]}
 type Work={task_id:string;state:string;version:number;outcome:string}
 const phases:Record<string,string>={queued:"scheduled",running:"running",waiting_approval:"auth",blocked:"stuck",
@@ -49,19 +49,25 @@ async function load(api:BotApi,space:string,id?:string){
   const mode=await api.available()
   const workspace=await api.read(null,{action:"bot.list"}) as {items:Member[]}
   const local=await api.read(space,{action:"bot.binding.list"}) as {items:Member[];skills?:Skill[]}
-  const byId=new Map(local.items.map(row=>[row.bot_id,row]))
+  // The main process attaches a correlation only when both independent
+  // scopes have disclosed this identity. Never join on display names.
+  const profiles=new Set(workspace.items.map(row=>row.bot_id))
+  if(local.items.some(row=>!row.profile_ref||!profiles.has(row.profile_ref)))throw Error("ERR_BOT_CHANGED")
+  const byId=new Map(local.items.map(row=>[row.profile_ref,row]))
   const members=workspace.items.map(row=>byId.get(row.bot_id)??row)
-  const selected=id?members.find(row=>row.bot_id===id):members[0]
+  const selected=id?members.find(row=>row.bot_id===id||row.profile_ref===id):members[0]
   if(id&&!selected)throw Error("ERR_BOT_CHANGED")
   if(!selected)return {members,mode}
   const bot_id=selected.bot_id
-  const profile=await api.read(null,{action:"bot.get",bot_id}) as Member&{drafts:Draft[]}
+  const workspaceId=selected.profile_ref??bot_id
+  const profile=await api.read(null,{action:"bot.get",bot_id:workspaceId}) as Member&{drafts:Draft[]}
+  const revision=async(version:number)=>await api.read(null,{action:"bot.revision.get",bot_id:workspaceId,version}) as Draft
+  const published=profile.head_version?await revision(profile.head_version):undefined
   const project=selected.binding?await api.read(space,{action:"bot.binding.get",bot_id}) as Member&{trials:Trial[];skills?:Skill[]}:undefined
-  if(profile.head_version!==selected.head_version||profile.control_epoch!==selected.control_epoch||
-      project&&project.binding?.control_epoch!==selected.binding?.control_epoch)throw Error("ERR_BOT_CHANGED")
+  if(profile.bot_id!==workspaceId||profile.head_version!==selected.head_version||profile.control_epoch!==selected.control_epoch||
+      project&&(project.bot_id!==bot_id||project.profile_ref!==workspaceId||
+        project.binding?.control_epoch!==selected.binding?.control_epoch))throw Error("ERR_BOT_CHANGED")
   const member=project??profile
-  const revision=async(version:number)=>await api.read(null,{action:"bot.revision.get",bot_id,version}) as Draft
-  const published=member.head_version?await revision(member.head_version):undefined
   const bound=member.binding?.version?(member.binding.version===member.head_version?published:await revision(member.binding.version)):undefined
   const draft=profile.drafts.find(row=>row.base_version===member.head_version)
   const records=project?await api.read(space,{action:"assignment.list",bot_id}) as {items:Work[]}:undefined
@@ -198,7 +204,7 @@ function MemberDialog({space,name,onClose,onPick,onOpen}:Props){
         </button>)}
       </aside>
       <section className="bm-body">
-        {!error&&enabled&&!creating&&tab==="role"&&unsaved&&details?.member.bot_id===unsaved.id&&
+        {!error&&enabled&&!creating&&tab==="role"&&unsaved&&details&&(details.member.profile_ref??details.member.bot_id)===unsaved.id&&
           details.member.status!=="archived"&&<div className="bm-unsaved" role="alert">
             <label>{tr("bm.submitted")}<textarea rows={4} readOnly value={unsaved.body}/></label>
             <button onClick={()=>keep(undefined)}>{tr("bm.dismiss")}</button>
@@ -211,7 +217,7 @@ function MemberDialog({space,name,onClose,onPick,onOpen}:Props){
               <button type="button" onClick={()=>create(false)}>{tr("bm.cancel")}</button></div>
           </form>:details?<MemberView key={details.member.bot_id} details={details} space={space}
             tab={tab} show={show} mode={data.mode} write={write} onOpen={onOpen} onPick={onPick}/>:
-            <><h3>{tr("bm.empty")}</h3><p>{tr(enabled?"bm.intro":"bm.restricted")}</p></>}
+            <><h3>{tr("bm.empty")}</h3><p>{tr(enabled?"bm.intro":data.mode.maintenance?"bm.restricted":"bm.readOnly")}</p></>}
       </section>
     </div>
     {busy&&<div className="bm-wait" role="status">{tr("bm."+busy)}</div>}
@@ -240,7 +246,7 @@ function MemberView({details,tab,show,mode,write,space,onPick,onOpen}:{
         tabIndex={tab===t?0:-1} onClick={()=>show(t)}>{tr("bm."+t)}</button>)}
     </div>
     <div role="tabpanel" id={prefix+"panel"} aria-labelledby={prefix+tab}>
-      {!mode.enabled&&<p>{tr("bm.restricted")}</p>}
+      {!mode.enabled&&<p>{tr(mode.maintenance?"bm.restricted":"bm.readOnly")}</p>}
       {tab==="chat"&&<>
         <p>{details.bound?.role.role??details.published?.role.role??details.draft?.role.role}</p>
         <p>{tr("bm.boundary")}</p>
@@ -270,6 +276,7 @@ function skillLabel(skill:Skill){
 function RolePanel({details,space,mode,write}:{details:Details;space:string;mode:Mode;write:Write}){
   const {member:row,draft,published,trials}=details
   const bot_id=row.bot_id
+  const workspaceId=row.profile_ref??bot_id
   const b=row.binding
   const expected=b?.control_epoch??0
   const [edit,editing]=useState(false)
@@ -278,7 +285,7 @@ function RolePanel({details,space,mode,write}:{details:Details;space:string;mode
   const [chosen,choose]=useState<Skill[]>([])
   const [now,tick]=useState(()=>Date.now())
   const candidate=draft??published
-  const evidence=trials.find(t=>t.draft_id===candidate?.draft_id&&t.draft_rev===candidate?.draft_rev)
+  const evidence=trials.find(t=>t.draft_ref===candidate?.draft_id&&t.draft_rev===candidate?.draft_rev)
   const expires=evidence?.expires_ms??0
   useEffect(()=>{
     tick(Date.now())
@@ -296,7 +303,7 @@ function RolePanel({details,space,mode,write}:{details:Details;space:string;mode
       sample:sample.trim(),skills:chosen.map(({slug,version,digest})=>({slug,version,digest}))}))retest(false)
   }
   const control=(action:string)=>action.startsWith("bot.binding.")?
-    write(space,{action,bot_id,expected}):write(null,{action,bot_id,expected:row.control_epoch})
+    write(space,{action,bot_id,expected}):write(null,{action,bot_id:workspaceId,expected:row.control_epoch})
   return <>
     {b?.version&&<div className="bm-version"><strong>{tr("bm.projectVersion",{version:b.version})}</strong>
       {b.phase==="verified"&&<>
@@ -307,7 +314,7 @@ function RolePanel({details,space,mode,write}:{details:Details;space:string;mode
     {editAllowed&&(edit||!candidate)?
       <RoleEditor key={candidate?.draft_id??"initial"} initial={candidate?.role}
         save={async role=>{
-          const saved=await write(null,{action:"bot.revision.save",bot_id,expected:draft?.draft_rev??0,
+          const saved=await write(null,{action:"bot.revision.save",bot_id:workspaceId,expected:draft?.draft_rev??0,
             base_version:row.head_version,...(draft?{draft_id:draft.draft_id}:{}),...role})
           if(saved)editing(false)
         }}
@@ -342,7 +349,7 @@ function RolePanel({details,space,mode,write}:{details:Details;space:string;mode
             {eligible?<button onClick={()=>retest(true)}>{tr("bm.repeat")}</button>:
               <button disabled={!sample.trim()} className="bm-primary" onClick={()=>void runTrial(candidate)}>{tr("bm.trial")}</button>}
             {eligible&&evidence&&(draft?
-              <button className="bm-primary" onClick={()=>void write(null,{action:"bot.revision.publish",space,bot_id,
+              <button className="bm-primary" onClick={()=>void write(null,{action:"bot.revision.publish",space,bot_id:workspaceId,
                 trial_id:evidence.trial_id,expected:row.head_version})}>{tr("bm.publish",{version:row.head_version+1})}</button>:
               <button className="bm-primary" onClick={()=>void write(space,{action:"bot.binding.enable",bot_id,
                 trial_id:evidence.trial_id,expected,version:row.head_version})}>{tr("bm.enable",{version:row.head_version})}</button>)}

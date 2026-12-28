@@ -12,7 +12,7 @@ const client={client_id:"1".repeat(64),registration_ref:"2".repeat(64)}
 const space="3".repeat(32),workspace="4".repeat(64),member="5".repeat(32),hash="6".repeat(64)
 const example={...client,action:"bot.pause",op_key:"7".repeat(32),request_digest:hash,created_at:1,...botScope(client,workspace,null)}
 const caps=["bot_maintenance_v1","bot_read_v1","bot_draft_v1","bot_receipt_v1","assignment_request_v1"]
-const actions=["bot.pause","bot.create","bot.list","assignment.request","operation.get"]
+const actions=["bot.pause","bot.create","bot.list","bot.binding.list","assignment.request","operation.get"]
 const current=()=>true
 const messages=[]
 let outcome="cancel",lookup=false
@@ -28,6 +28,79 @@ async function rpc(m){
   }
   return {status:"accepted",action:m.action,request_digest:hash,bot_id:member,op_ref:"b".repeat(64)}
 }
+async function scopedRefs(){
+  const other="8".repeat(32)
+  const calls=[]
+  const journal={...client,list:()=>[],record:()=>true,clear:()=>{}}
+  const readActions=["bot.list","bot.get","bot.binding.list","bot.binding.get","assignment.get","operation.get"]
+  const all=[...readActions,"bot.trial","bot.revision.publish","bot.binding.enable","bot.binding.revoke","assignment.request"]
+  const raw={bot_id:member,draft_id:"0".repeat(32),assignment_id:"9".repeat(32),trial_id:"a".repeat(32),slug:"e".repeat(32)}
+  let delayed
+  async function send(m){
+    calls.push(m)
+    if(m.op==="bot.read")return delayed?.promise??(m.space?raw:{bot_id:member,draft_id:raw.draft_id})
+    if(m.op==="bot.prepare")return {intent_ref:"c".repeat(32),request_digest:hash,expires_ms:Date.now()+10000}
+    assert(["bot.commit","operation.get"].includes(m.op))
+    return {status:"accepted",action:m.action,request_digest:hash,bot_id:member,op_ref:"b".repeat(64),
+      ...(m.action==="bot.trial"&&{target_id:raw.trial_id})}
+  }
+  const on=botHost(send,workspace,[...caps,"bot_manage_v1","bot_binding_v1","bot_trial_v1","assignment_read_v1"],all,journal,true)
+  const list=s=>on.invoke(false,s,{action:s?"bot.binding.list":"bot.list"},current)
+  const early=await list(space)
+  assert(!early.profile_ref&&!early.draft_ref)
+  const profile=await list(null),first=await list(space),second=await list(other)
+  assert.equal(first.profile_ref,profile.bot_id)
+  assert.equal(first.draft_ref,profile.draft_id)
+  for(const name of Object.keys(raw)){
+    assert.notEqual(first[name],raw[name])
+    assert.notEqual(first[name],second[name])
+    assert.notEqual(first[name],profile[name])
+  }
+  const assignment={action:"assignment.get",bot_id:second.bot_id,assignment_id:first.assignment_id}
+  const trial={action:"bot.trial",bot_id:profile.bot_id,draft_id:profile.draft_id,
+    skills:[{slug:first.slug,version:1,digest:hash}]}
+  const publish={action:"bot.revision.publish",space,bot_id:profile.bot_id,trial_id:first.trial_id}
+  const enable={action:"bot.binding.enable",bot_id:first.bot_id,trial_id:first.trial_id}
+  const rejected=async(write,scope,request)=>{
+    const before=calls.length
+    await assert.rejects(on.invoke(write,scope,request,current),/ERR_BOT_CHANGED/)
+    assert.equal(calls.length,before)
+  }
+  await rejected(false,null,{action:"bot.get",bot_id:first.bot_id})
+  await rejected(false,other,{action:"bot.binding.get",bot_id:first.bot_id})
+  await rejected(false,other,assignment)
+  await rejected(true,other,trial)
+  await rejected(true,null,{...publish,space:other})
+  await rejected(true,null,{...publish,space:null})
+  await rejected(true,other,{...enable,bot_id:second.bot_id})
+  await rejected(true,other,{action:"assignment.request",bot_id:profile.bot_id})
+  const receipt=await on.invoke(true,space,trial,current)
+  assert.equal(receipt.target_id,first.trial_id)
+  assert.deepEqual(calls.at(-2).request.skills,[{slug:raw.slug,version:1,digest:hash}])
+  await on.invoke(true,null,publish,current)
+  assert.equal(calls.at(-2).request.trial_id,raw.trial_id)
+  await on.invoke(true,space,enable,current)
+  const active=await list(space)
+  await on.invoke(true,space,{action:"bot.binding.revoke",bot_id:active.bot_id},current)
+  await rejected(false,space,{action:"bot.binding.get",bot_id:active.bot_id})
+  const previous=await list(space)
+  delayed=Promise.withResolvers()
+  const late=list(space)
+  on.clear()
+  delayed.resolve(raw)
+  await assert.rejects(late,/ERR_BOT_CHANGED/)
+  await rejected(false,space,{action:"bot.binding.get",bot_id:previous.bot_id})
+  assert.notEqual((await list(space)).bot_id,previous.bot_id)
+  const ro=botHost(send,workspace,["bot_receipt_v1","bot_read_v1","assignment_read_v1"],readActions,journal,true)
+  assert.deepEqual(ro.available,{enabled:false,maintenance:false,readOnly:true})
+  assert((await ro.invoke(false,null,{action:"bot.list"},current)).bot_id)
+  await assert.rejects(ro.invoke(true,null,{action:"bot.create",label:"A"},current))
+  journal.list=()=>[example]
+  assert.equal(await ro.recover(space,current,async()=>assert.fail("accepted receipt needs no approval")),"accepted")
+  assert.deepEqual(calls.at(-1),{op:"operation.get",action:example.action,op_key:example.op_key,request_digest:hash})
+}
+await scopedRefs()
+
 const dir=await mkdtemp(join(tmpdir(),"centaurus-bot-journal-"))
 try{
   if(process.platform==="win32"){
@@ -50,10 +123,12 @@ try{
     const row=await read(on)
     assert.notEqual(row.bot_id,member)
     assert.deepEqual(Object.keys(row),["bot_id","label"])
-    const assignment={action:"assignment.request",bot_id:row.bot_id}
+    const local=await on.invoke(false,space,{action:"bot.binding.list"},current)
+    const assignment={action:"assignment.request",bot_id:local.items[0].bot_id}
     const apply=()=>on.invoke(true,space,assignment,current)
     await assert.rejects(on.invoke(true,null,assignment,current))
     await assert.rejects(on.invoke(true,space,{...assignment,bot_id:member},current))
+    await assert.rejects(on.invoke(true,space,{...assignment,bot_id:row.bot_id},current))
     await assert.rejects(apply(),/ERR_BOT_CANCELLED/)
     assert.equal(slots.list().length,0)
     assert.equal(messages.at(-2).request.bot_id,member)

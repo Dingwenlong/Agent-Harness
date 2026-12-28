@@ -44,6 +44,7 @@ export const botLocale={
   "bm.note":["选择成员后回到会话，发送前仍需核对。","Selecting a member returns to chat. Review the request before sending.","選取成員後回到對話，傳送前仍須確認。"],
   "bm.setup":["核对职责与启用范围","Review role and project access","確認職責與啟用範圍"],
   "bm.restricted":["当前仅可查看和收紧权限。","Only viewing and restricting access are available.","目前僅可檢視及縮減權限。"],
+  "bm.readOnly":["当前仅可查看成员和核对原单。","You can only view members and check existing receipts.","目前僅可檢視成員及核對原始紀錄。"],
   "bm.noMemory":["本版未开放成员记忆。对话内容不会自动写入成员记忆。","Member memory is unavailable. Chats are not added to member memory.","本版未開放成員記憶。對話內容不會自動寫入成員記憶。"],
   "bm.noRoutines":["暂不支持定时或自动执行。","Scheduled and automatic runs are unavailable.","暫不支援排程或自動執行。"],
   "bm.noSkills":["未选用项目技能。成员不能自动加载其他工具。","No project skills selected. This member cannot load additional tools automatically.","未選取專案技能。成員無法自動載入其他工具。"],

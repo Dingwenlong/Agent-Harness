@@ -294,13 +294,21 @@ async function session(scenario,test,route){
       win.focus()
     },{scenario,material,duplicate})
     const click=async name=>{
-      // The trusted host checks foreground ownership at both entry points.
-      // A previous Electron test may still be relinquishing native focus.
-      if(name==="授权并开始"||name==="发送"){
-        await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].focus())
-        await page.waitForFunction(()=>document.hasFocus())
+      const button=page.getByRole("button",{name,exact:true})
+      // Each write rechecks foreground ownership. The receipt can be visible
+      // while the next delivery is still preparing. Wait before the one click.
+      if(["授权并开始","发送","采纳回答","保存计划"].includes(name)){
+        await until(async()=>{
+          if(!await button.isVisible()||!await button.isEnabled())return false
+          return await app.evaluate(({BrowserWindow})=>{
+            const win=BrowserWindow.getAllWindows()[0]
+            if(!win||win.isDestroyed()||!win.isVisible()||!win.isEnabled())return false
+            if(!win.isFocused())win.focus()
+            return win.isFocused()
+          })&&await page.evaluate(()=>document.hasFocus())
+        },"foreground and enabled button: "+name)
       }
-      await page.getByRole("button",{name,exact:true}).click()
+      await button.click()
     }
     const allow=name=>app.evaluate(({app},name)=>{app.allow=name},name)
     const trace=()=>app.evaluate(({app})=>app.trace)
@@ -376,8 +384,20 @@ async function plan({app,page,home,click,trace,list,allow},scenario,checkCancel=
   const disclosed=(await trace()).sent[0].text
   assert(disclosed.startsWith("Centaurus Project Plan v1\n")&&disclosed.endsWith(scenario.goal))
   assert(![localDraft,contents,basename(material)].some(value=>disclosed.includes(value)))
-  assert.equal(await page.getByRole("button",{name:"保存计划",exact:true}).count(),0)
+  const save=page.getByRole("button",{name:"保存计划",exact:true})
+  assert.equal(await save.count(),0)
   await click("采纳回答")
+  // Arm the native dialog only once the review has returned to the renderer.
+  // If review failed, report that boundary rather than timing out on save.
+  const issue=page.locator('.project-error[role="alert"]').first()
+  try{
+    await save.or(issue).first().waitFor()
+    if(await issue.isVisible())assert.fail(await issue.innerText())
+  }catch(error){
+    const methods=(await trace()).calls.map(c=>c.method)
+    const focused=await page.evaluate(()=>document.hasFocus())
+    throw new Error(`Review did not expose save (focused=${focused}, calls=${methods.join(",")}): ${error.message}`,{cause:error})
+  }
   await allow("保存计划")
   await click("保存计划")
   await page.locator(".project-plan").waitFor()

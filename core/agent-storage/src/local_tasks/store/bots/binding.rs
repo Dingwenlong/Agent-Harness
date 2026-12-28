@@ -117,10 +117,13 @@ impl Activation<'_> {
         let p = queries::profile(db, owner, bot)?;
         let seal = if ctx.enabled && p["status"] == "active" && p["control_epoch"] == profile_epoch
         {
-            resolve(db, owner, space, bot, rev)
-                .ok()
-                .filter(|t| t.expires > now && t.profile_epoch == profile_epoch)
-                .map(|t| digest(&t.config))
+            match resolve(db, owner, space, bot, rev) {
+                Ok(t) if t.expires > now && t.profile_epoch == profile_epoch => {
+                    Some(digest(&t.config))
+                }
+                Err(UNAVAILABLE) => return Err(UNAVAILABLE),
+                _ => None,
+            }
         } else {
             None
         };
@@ -132,9 +135,11 @@ impl Activation<'_> {
     }
 
     fn independent_read(&self, path: &Path, now: i64) -> Result<Option<Step>> {
-        let reader = events::Reader::open(path)?.into_connection();
+        let reader = events::Reader::open(path)
+            .map_err(|_| UNAVAILABLE)?
+            .into_connection();
         let tx = reader.unchecked_transaction().map_err(db_error)?;
-        ctsk10::verify_schema10(&tx)?;
+        ctsk10::verify_schema10(&tx).map_err(|_| UNAVAILABLE)?;
         self.step(&tx, now)
     }
 
@@ -152,6 +157,9 @@ impl Activation<'_> {
             let now = || start.saturating_add(clock.elapsed().as_millis() as i64);
             let read_id = nonce()?[..32].to_owned();
             let observed = self.independent_read(&path, now());
+            if recover && matches!(observed, Err(UNAVAILABLE)) {
+                return Err(UNAVAILABLE);
+            }
             let tx = db
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(db_error)?;
@@ -197,7 +205,18 @@ impl Activation<'_> {
                     phase
                 ],
             )
-            .map_err(db_error)?;
+            .map_err(|err| match &err {
+                rusqlite::Error::SqliteFailure(code, Some(reason))
+                    if code.code == rusqlite::ErrorCode::ConstraintViolation
+                        && matches!(
+                            reason.as_str(),
+                            "stale readback" | "invalid binding transition"
+                        ) =>
+                {
+                    STALE
+                }
+                _ => db_error(err),
+            })?;
             a.commit_if_current(|| tx.commit().map_err(|_| "ERR_BOT_UNKNOWN"))?;
             if phase == "verified" || phase == "failed" && (previous.is_none() || stage >= 3) {
                 return Ok(());
@@ -243,9 +262,27 @@ impl Store {
         };
         let started = Instant::now();
         for (space, bot, change) in pending {
-            let ctx = self.bot_caller(Some(space), enabled)?;
             let time = now.saturating_add(started.elapsed().as_millis() as i64);
-            self.bot_recover_binding(&ctx, &bot, change, time)?;
+            let result = self
+                .bot_caller(Some(space.clone()), enabled)
+                .and_then(|ctx| self.bot_recover_binding(&ctx, &bot, change, time));
+            match result {
+                Ok(_) => {}
+                Err(code @ (STALE | DENIED | INVALID)) => {
+                    // Skip only a rejected row that is still fenced after rollback.
+                    // A writer failure or uncertain commit is not a local refusal.
+                    actor.check()?;
+                    if !self.db.is_autocommit() || !self.db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM bot_binding
+                         WHERE owner_id=? AND space_id=? AND bot_id=? AND change_rev=?
+                           AND status IN ('pending','applied_unverified','failed','paused','revoked'))",
+                        params![self.owner,space,bot,change], |row| row.get::<_,bool>(0)
+                    ).map_err(db_error)? {
+                        return Err(code);
+                    }
+                }
+                Err(code) => return Err(code),
+            }
         }
         actor.check()
     }

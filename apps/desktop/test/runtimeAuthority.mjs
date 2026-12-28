@@ -86,28 +86,46 @@ async function sessions(){
   const {dev,ino}=await stat(db,{bigint:true})
   await writeFile(join(profile,"owner"),owner)
   await writeFile(join(profile,"binding"),sha(owner+":"+dev+"-"+ino))
-  const win=Object.assign(new EventEmitter(),{webContents:new EventEmitter(),isDestroyed:()=>false,contentView:{children:[]}})
+  const disconnected=Promise.withResolvers(),botRead=Promise.withResolvers(),inFlight=Promise.withResolvers()
+  const webContents=Object.assign(new EventEmitter(),{isDestroyed:()=>false,send(){}})
+  const win=Object.assign(new EventEmitter(),{webContents,isDestroyed:()=>false,contentView:{children:[]}})
   const channels=new Map(),ops=[]
+  let delayed=false
   const service=async req=>{
     if(req.op==="profile.prepare")return {ready:true}
-    if(req.op==="task_space_v1")return {capability:req.op,capabilities,client_id:sha("cid"),registration_ref:sha("rid"),pending_root:scratch}
+    if(req.op==="task_space_v1")return {capability:req.op,client_id:sha("cid"),registration_ref:sha("rid"),pending_root:scratch,
+      capabilities:["execution_authority_v1","bot_read_v1","bot_receipt_v1","assignment_read_v1"],
+      bot_actions:["bot.binding.list","bot.binding.get","operation.get"],bot_workspace:sha("workspace")}
     ops.push(req.op)
+    if(req.op==="bot.read"){
+      if(delayed){inFlight.resolve();return botRead.promise}
+      return {items:[{bot_id:owner}]}
+    }
     if(req.op==="session.open")return {...req,draft:{goal:"",kind:"",sources:[],model:"auto"}}
     if(req.op==="session.archive")return true
     assert.fail(req.op)
   }
   let blocked
-  const bridge=registerProjectTasks(win,(k,v)=>channels.set(k,v),service,undefined,undefined,undefined,{
+  const bridge=registerProjectTasks(win,(k,v)=>channels.set(k,v),service,undefined,disconnected.promise,undefined,{
     releaseRuns:async()=>{ops.push("release");await blocked?.promise},storage:{}
   })
   await bridge.ensureLedger()
   const space="b".repeat(32),ref={space,id:"c".repeat(32)},next={space:"d".repeat(32),id:"e".repeat(32)}
   const open=(ref,before=null)=>channels.get("project-open-session")({ref,before})
+  const read=(space,bot_id)=>channels.get("project-bot-read")({space,
+    request:bot_id?{action:"bot.binding.get",bot_id}:{action:"bot.binding.list"}})
+  assert.deepEqual(await channels.get("project-bot-available")(),{enabled:false,maintenance:false,readOnly:true})
+  const blank=(await read(space)).items[0].bot_id
+  await read(next.space)
+  await assert.rejects(read(space,blank),/ERR_BOT_CHANGED/)
   await open(ref)
   ops.length=0
   await open(ref)
   await open(ref,2)
   assert.deepEqual(ops,["session.open","session.open"])
+  const prior=(await read(space)).items[0].bot_id
+  await open({...ref,id:"f".repeat(32)})
+  await assert.rejects(read(space,prior),/ERR_BOT_CHANGED/)
   ops.length=0
   blocked=Promise.withResolvers()
   const switched=open(next)
@@ -137,6 +155,18 @@ async function sessions(){
   await assert.rejects(failed)
   assert.equal(ops.at(-1),"release")
   assert.equal(await bridge.scope(),undefined)
+  const old=(await read(space)).items[0].bot_id
+  delayed=true
+  const late=read(space,old)
+  await inFlight.promise
+  disconnected.resolve()
+  await tick()
+  botRead.resolve({bot_id:owner})
+  await assert.rejects(late,/ERR_BOT_CHANGED/)
+  const count=ops.length
+  await assert.rejects(read(space,old),/ERR_BOT_CHANGED/)
+  assert.equal(ops.length,count)
+  assert.deepEqual(await channels.get("project-bot-available")(),{enabled:false,maintenance:false})
 }
 try{
   await grants()

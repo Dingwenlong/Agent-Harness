@@ -72,6 +72,109 @@ fn task_center_bot_negotiation_preserves_unassigned_roots_and_separates_snapshot
 }
 
 #[test]
+fn task_center_bot_keeps_original_versions_until_revocation() {
+    let (_root, mut db) = open();
+    db.upgrade_test_v9().unwrap();
+    db.upgrade_test_v10().unwrap();
+    let space = project_id(OWNER);
+    let bot = bots::seed(&mut db, &space);
+    let ctx = db.bot_caller(Some(space.clone()), true).unwrap();
+    let mut input = request(Some(&space));
+    input["bots"] = json!(true);
+    let mut rail = input.clone();
+    rail["rail"] = json!(true);
+    let delegate = |db: &mut Store, version: i64| {
+        let sid = format!("{version:032x}");
+        let goal = format!("核对清单；准备第{version}批材料");
+        let draft = serde_json::from_value(json!({"space":space,"id":sid,"generation":0,
+            "goal":goal,"model":"auto","kind":"","sources":[],"message":null}))
+        .unwrap();
+        let generation = db.write_session(draft).unwrap();
+        bots::call(
+            db,
+            Some(&space),
+            json!({"action":"assignment.request","bot_id":bot,
+            "session":sid,"generation":generation,"version":version,"expected":version,"goal":goal}),
+        );
+        db.workers.join().unwrap();
+        let list = db
+            .bot_read(&ctx, &json!({"action":"assignment.list","bot_id":bot}))
+            .unwrap();
+        let item = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["version"] == version)
+            .unwrap();
+        assert_eq!(item["state"], "completed");
+        assert_eq!(item["binding_rev"], version);
+        item.clone()
+    };
+    let upgrade = |db: &mut Store, version: i64, epoch: i64| {
+        let trial = bots::publish(db, &space, &bot, version - 1, epoch);
+        let receipt = bots::call(db, Some(&space), bots::enable(&bot, &trial, version, epoch));
+        assert_eq!(receipt["binding"]["status"], "verified");
+    };
+    let control = |action: &str, epoch: i64| json!({"action":action,"bot_id":bot,"expected":epoch});
+    let one = delegate(&mut db, 1);
+    let (original, watch) = read(&db, input.clone()).unwrap();
+    let label = &original["rows"][0]["bot"];
+    assert_eq!(label["id"], bot);
+    upgrade(&mut db, 2, 1);
+    assert!(watch.unwrap().check(&db.db).is_err());
+    let upgraded = page(&db, input.clone());
+    assert_ne!(original["snapshot"], upgraded["snapshot"]);
+    assert_eq!(&upgraded["rows"][0]["bot"], label);
+    assert_eq!(page(&db, rail.clone())["rows"][0]["id"], one["task_id"]);
+    assert!(!db
+        .db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM bot_dispatch_eligible WHERE task_id=?)",
+            [one["task_id"].as_str().unwrap()],
+            |r| r.get::<_, bool>(0)
+        )
+        .unwrap());
+    let two = delegate(&mut db, 2);
+    assert_ne!(one["task_id"], two["task_id"]);
+    bots::call(&mut db, Some(&space), control("bot.binding.pause", 2));
+    let both = page(&db, input.clone());
+    assert_eq!(both["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(page(&db, rail.clone())["rows"].as_array().unwrap().len(), 1);
+    for item in [&one, &two] {
+        let row = both["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == item["task_id"])
+            .unwrap();
+        assert_eq!(&row["bot"], label);
+        let detail = db
+            .bot_read(
+                &ctx,
+                &json!({"action":"assignment.get","bot_id":bot,
+            "assignment_id":item["assignment_id"]}),
+            )
+            .unwrap();
+        assert_eq!(&detail, item);
+    }
+
+    // Re-enabling the very same identity cannot repopulate a revoked rail.
+    bots::call(&mut db, Some(&space), control("bot.binding.revoke", 3));
+    upgrade(&mut db, 3, 4);
+    assert_eq!(page(&db, rail.clone())["rows"], json!([]));
+    let three = delegate(&mut db, 3);
+    let rebound = page(&db, input.clone());
+    assert_eq!(rebound["rows"].as_array().unwrap().len(), 3);
+    for row in rebound["rows"].as_array().unwrap() {
+        assert_eq!(row.get("bot").is_some(), row["id"] == three["task_id"]);
+    }
+    bots::call(&mut db, None, control("bot.archive", 1));
+    bots::call(&mut db, None, control("bot.restore", 2));
+    upgrade(&mut db, 4, 6);
+    assert_eq!(page(&db, rail)["rows"], json!([]));
+}
+
+#[test]
 fn center_authorization_snapshot_and_c1b() {
     let (root, mut db) = open();
     let d = draft();

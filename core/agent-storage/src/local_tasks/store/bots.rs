@@ -17,7 +17,7 @@ pub(super) use trial::methods;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(super) use tests::seed;
+pub(super) use tests::{call, enable, publish, seed};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Caller {

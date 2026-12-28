@@ -63,6 +63,77 @@ fn exact_frames_and_handshake_reject_client_approval() {
 }
 
 #[test]
+fn missing_confirm_host_preserves_authorized_reads_and_receipts_only() {
+    runtime::root::with_bot_profile(|root, ledger, version| {
+        let mut t = Tasks::new(root, ledger.authority.clone());
+        let owner = ledger.owner.clone();
+        t.inner.lock().unwrap().attach(ledger);
+        let list = json!({"op":"bot.read","request":{"action":"bot.list"}});
+        let mut hello = t
+            .call(json!({"op":"task_space_v1","create":false,"owner":owner}))
+            .unwrap();
+        let mut reader = Channel::new(None);
+        reader.negotiate(&mut t, true, &mut hello);
+        if version != 10 {
+            assert!(hello.get("bot_actions").is_none());
+            assert_eq!(rpc(&mut reader, &t, list), Err(DENIED));
+            return;
+        }
+        let mut expected = local_tasks::capabilities();
+        let caps = expected["capabilities"].as_array_mut().unwrap();
+        caps.extend(["bot_read_v1", "assignment_read_v1", "bot_receipt_v1"].map(Value::from));
+        let mut actions = READ.to_vec();
+        actions.push("operation.get");
+        assert_eq!(hello["capabilities"], expected["capabilities"]);
+        assert_eq!(hello["bot_actions"], json!(actions));
+        assert!(!t.center_bots);
+        assert_eq!(
+            rpc(&mut reader, &t, list.clone()).unwrap()["items"],
+            json!([])
+        );
+
+        // Produce a real receipt on a different connection with a live Lite.
+        let mut writer = Channel::new(Some(Arc::new(Lite::spawn(|_| true).unwrap())));
+        let mut writer_hello = local_tasks::capabilities();
+        writer.negotiate(&mut t, true, &mut writer_hello);
+        assert_eq!(hello["bot_workspace"], writer_hello["bot_workspace"]);
+        let create = json!({"action":"bot.create","label":"项目助理"});
+        let mut ticket = prepare(&mut writer, &t, create.clone(), None).unwrap();
+        let saved = rpc(&mut writer, &t, ticket.clone()).unwrap();
+        assert_eq!(saved["status"], "accepted");
+        drop(writer);
+        t.disconnect();
+        t.authority = t.authority.reconnect().unwrap();
+        let mut reader = Channel::new(None);
+        let mut resumed = local_tasks::capabilities();
+        reader.negotiate(&mut t, false, &mut resumed);
+        assert_eq!(resumed, hello);
+        assert!(!t.center_bots);
+        assert_eq!(
+            rpc(&mut reader, &t, list).unwrap()["items"][0]["bot_id"],
+            saved["bot_id"]
+        );
+        assert_eq!(prepare(&mut reader, &t, create, None), Err(DENIED));
+        let pause = json!({"action":"bot.pause","bot_id":saved["bot_id"],"expected":1});
+        assert_eq!(prepare(&mut reader, &t, pause, None), Err(DENIED));
+        assert!(reader.waiting.is_empty());
+        assert_eq!(rpc(&mut reader, &t, ticket.clone()), Err(DENIED));
+        ticket["op"] = json!("bot.cancel");
+        assert_eq!(rpc(&mut reader, &t, ticket.clone()), Err(DENIED));
+        ticket.as_object_mut().unwrap().remove("intent_ref");
+        ticket["op"] = json!("operation.get");
+        assert_eq!(rpc(&mut reader, &t, ticket.clone()).unwrap(), saved);
+        ticket["request_digest"] = json!(nonce().unwrap());
+        // This key was committed. Its digest is checked by the durable
+        // idempotency ledger, not by a live reservation on this connection.
+        assert_eq!(
+            rpc(&mut reader, &t, ticket),
+            Err("ERR_IDEMPOTENCY_CONFLICT")
+        );
+    });
+}
+
+#[test]
 fn desktop_member_approval_replay_maintenance_and_connection_fences() {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     static WAIT: AtomicBool = AtomicBool::new(false);
@@ -92,9 +163,6 @@ fn desktop_member_approval_replay_maintenance_and_connection_fences() {
         let mut hello = t
             .call(json!({"op":"task_space_v1","create":false,"owner":owner}))
             .unwrap();
-        let mut no_ui = Channel::new(None);
-        no_ui.negotiate(&mut t, true, &mut hello);
-        assert!(hello.get("bot_actions").is_none());
         let mut ch = Channel::new(Some(ui.clone()));
         ch.negotiate(&mut t, true, &mut hello);
         assert_eq!(t.center_bots, version == 10);

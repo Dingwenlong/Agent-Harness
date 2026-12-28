@@ -290,6 +290,10 @@ fn details(a: &ExecutionAuthority, space: Option<&str>, p: &Intent) -> Result<Di
 }
 
 impl Lite {
+    pub(crate) fn bot_available(&self) -> bool {
+        !self.fifo.invalidated.load(Ordering::Acquire)
+    }
+
     pub(crate) fn bot(
         &self,
         a: &ExecutionAuthority,
