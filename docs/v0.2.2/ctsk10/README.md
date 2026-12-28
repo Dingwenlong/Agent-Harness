@@ -1,6 +1,6 @@
 # CTSK 10 候选模式与隔离迁库、恢复演练
 
-**专项待独立签核。** 依据 [B2 技术评审第二节](../b2-tech-review.md#二现有实现与持久化选择) 的修订版 `3aa58d8`。本次只验证新结构、旧账保全、写入隔离与恢复边界。常规桌面和 Runtime 仍只打开已支持的版本，默认建库为 8。没有发布 10 的安装、恢复或放行命令，没有升级正式资料库，也没有启用 Bot 协议、委托、试跑或真实模型调用。
+**专项已签核。** [B2 技术评审第二节](../b2-tech-review.md#二现有实现与持久化选择)修订版 `3aa58d8` 对应 `540372c`、`afecdfe`。下文的构建限制、版本分派、演练命令与数据记录均指 `afecdfe` 签核时点。复现当时的候选专用断言请使用该提交。当前打开与恢复边界见 [B2 内核验证](../b2-kernel.md)，业务验收另见 [B2 实施记录](../b2-implementation.md)。
 
 ## 复核入口
 
@@ -11,7 +11,7 @@
 | [assignment.sql](assignment.sql) | 5 张表保存建根预留、分派、依赖、认领和尝试。模型资格、开关与项目事件以真实关联为准 |
 | [candidate.py](candidate.py) 与 [schema.sha256](schema.sha256) | 文件装入顺序、逐表写入保护、模式白名单、旧对象保持和完整性校验。调用方最后才更新版本 |
 | [隔离宿主](../../../core/agent-daemon/src/runtime/protocol/ctsk10_tests.rs) 与 [演练驱动](drill.py) | 真实根锁、文件身份、原登记、故障注入、封存、重新打开与原位恢复。仅调试测试二进制并开启 `runtime-isolation` 可调用宿主 |
-| [Rust 存储测试](../../../core/agent-storage/src/local_tasks/store/history/ctsk10_tests.rs) | 独立安装同一候选，验证空库、旧连接、只读开库、历史撤权与回滚。普通构建不装载候选 SQL |
+| [Rust 存储测试](../../../core/agent-storage/src/local_tasks/store/history/ctsk10_tests.rs) | 独立安装同一候选，验证空库、旧连接、只读开库、历史撤权与回滚。签核后由[版本校验器](../../../core/agent-storage/src/local_tasks/store/ctsk10.rs)复用原 SQL |
 
 ### 模式指纹
 
@@ -111,7 +111,7 @@ node apps/desktop/test/verify-build.mjs
 | Rust 存储定向 | 29 项通过，含 64 条历史依赖撤权后的候选筛选与原文定位。9 和候选 10 在两个项目、多会话、多接收方下，分别测试更换 permit、归档、`no_model`、非空 `required`，注入撤权写失败、重开、验证旧预览失效。原工作线程已缓存的增删改均因缺 10 写函数被拒。只读端核对指纹与 9 的两个受限函数，不能写入 |
 | Rust 宿主定向 | 修订后专项 1 项、旧切换与开库 4 项、历史升级与丢失回执 1 项、CTPA 导入与恢复 8 项通过。使用[仓库夹具](../../../core/agent-daemon/tests/junction.ps1)由父进程生成链接，原 Junction 重定向和唯一锁用例通过 |
 
-## 待签核与下一道门槛
+## 签核结论与当时保留的实施门槛
 
 - 复核候选指纹、跨表单活、开关重建、原单完整性及回退限制。`ctsk10.pending` 在本轮只阻断普通入口。完整安装与重启后受控复核仍待实施。不能用演练命令维护正式库。
 - [历史能力判断](../../../core/agent-storage/src/local_tasks/store/history.rs)只在调试单测对指定合成主体和固定候选模式放行 10。正式写入方、工作线程、事件读取、模型账、握手和构建声明仍不得接受 10。后续按[逐入口清单](../b2-tech-review.md#精确版本分派与历史撤权p1-4)逐个放行，包含模型查活与错误分类、发出前对实际动作和来源的核验。

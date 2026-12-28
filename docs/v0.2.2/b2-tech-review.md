@@ -1,6 +1,6 @@
 # V0.2.2 B2 实施前技术评审 · 身份、项目与委托
 
-**已获准进入存储专项。** `3aa58d8` 修订四项 P1 与三项 P2。[CTSK 10 候选模式与隔离演练](ctsk10/README.md)单独提交复核，功能编码尚未放行。对照 `3733199` 的[已签核 B1](b1-implementation.md)、`cbba453` 的工作质量增补和 `29bc563` 的[执行实例](bot-agent-contract.md)与[资源变更](resource-change-contract.md)契约。以下接口、状态名、约束与用例均为提案。没有注册新能力、发布模式、升级资料或验证运行结果。
+**评审及存储专项已签核。** `3aa58d8` 修订四项 P1 与三项 P2。[CTSK 10 候选模式与隔离演练](ctsk10/README.md) `540372c`、`afecdfe` 已通过复验。本文保留对照 `3733199` 的[已签核 B1](b1-implementation.md)、`cbba453` 的工作质量增补和 `29bc563` 的[执行实例](bot-agent-contract.md)与[资源变更](resource-change-contract.md)契约所确定的设计。实际进度与未验项见 [B2 实施记录](b2-implementation.md)。
 
 ## 一、提请签核的决定
 

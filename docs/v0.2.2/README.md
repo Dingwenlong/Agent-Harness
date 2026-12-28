@@ -2,7 +2,7 @@
 
 [驾驶舱、Bot 与启航逐项回归](../regression/v0.2.2.md) · [产品能力继承与回归矩阵](../regression/README.md)
 
-**B1 已签核，B2 存储专项待独立复核。** [B1 评审稿](b1-tech-review.md) `598faca` 与[实现复验](b1-implementation.md) `3733199` 分别通过。按 [B2 实施前评审](b2-tech-review.md) `3aa58d8` 进入 [CTSK 10 候选模式与隔离演练](ctsk10/README.md)。专项签核前不接入 Bot 业务，不发布迁库入口。
+**B1 和 CTSK 10 存储专项已签核，B2 实施中。** [B1 评审](b1-tech-review.md) `598faca` 与[实现复验](b1-implementation.md) `3733199` 分别通过。[B2 实施前评审](b2-tech-review.md) `3aa58d8` 与 [CTSK 10 模式及隔离演练](ctsk10/README.md) `540372c`、`afecdfe` 已获准进入功能开发。参见 [B2 实施记录](b2-implementation.md)。默认建库仍为 8，默认构建关闭 `--bots`。
 
 **产品方向**　让个人在本机组建自己的 AI 团队，按项目委托工作，自由选择获准的模型，并保有自己的资料、技能和工作记录。
 
