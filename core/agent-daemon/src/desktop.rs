@@ -5,6 +5,8 @@ use crate::{local_tasks, workspace};
 use agent_storage::local_tasks::authority::ExecutionAuthority;
 #[cfg(windows)]
 mod bots;
+#[cfg(windows)]
+pub(crate) use bots::MemberFlight;
 mod execution;
 #[cfg(windows)]
 mod plan;
@@ -91,6 +93,10 @@ impl Output {
 pub(crate) struct Tasks {
     pending_root: Option<PathBuf>,
     center_bots: bool,
+    #[cfg(windows)]
+    pub(crate) member_lite: Arc<std::sync::OnceLock<Arc<crate::runtime::Lite>>>,
+    #[cfg(windows)]
+    member_flight: Arc<Mutex<std::sync::Weak<MemberFlight>>>,
     #[cfg(all(windows, debug_assertions, feature = "runtime-isolation"))]
     local_loop_only: bool,
     pub path: PathBuf,
@@ -107,6 +113,10 @@ impl Tasks {
         Self {
             pending_root: None,
             center_bots: false,
+            #[cfg(windows)]
+            member_lite: Default::default(),
+            #[cfg(windows)]
+            member_flight: Default::default(),
             #[cfg(all(windows, debug_assertions, feature = "runtime-isolation"))]
             local_loop_only: false,
             #[cfg(windows)]
@@ -438,7 +448,11 @@ fn connection(
         tasks.authority = tasks.authority.reconnect()?;
     }
     #[cfg(windows)]
-    private.rebind_tasks(tasks.clone());
+    {
+        // Never inherit an opt-in or a confirmation host across a handoff.
+        tasks.member_lite = Default::default();
+        private.rebind_tasks(tasks.clone());
+    }
     let (send, rx) = mpsc::sync_channel::<Frame>(32);
     let mut core = tasks.clone();
     let sink = output.clone();

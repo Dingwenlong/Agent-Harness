@@ -1,5 +1,7 @@
 import { app, BrowserWindow, dialog, shell } from "electron"
 import type { DesktopDaemon } from "../runtime/daemon"
+import {profileDirectory} from "../runtime/profile"
+import {botTools} from "../../shared/bots"
 import { createHash, randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { readFile } from "node:fs/promises"
@@ -121,7 +123,7 @@ async function packageBinary() {
 
 function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>BrowserWindow|undefined,confirmLoop:ConfirmLoop,daemon:DesktopDaemon,appearance:()=>WorkAppearance){
   let closed=false, opening=true, prompting=false
-  let pending:{id:string, resolve:(v:any)=>void, reject:(why:string)=>void,permit?:()=>Promise<boolean>,
+  let pending:{id:string, method?:string, resolve:(v:any)=>void, reject:(why:string)=>void,permit?:()=>Promise<boolean>,
     recheck?:ReturnType<typeof projectionRecheck>,large?:boolean,plain?:(kind:string,details:unknown)=>boolean}|undefined
   let team:{id:string,step:number,limit:number,permit:()=>Promise<boolean>,automatic?:(kind:string,details:unknown)=>boolean}|undefined
   let notice:string|undefined,flow:string|undefined
@@ -181,12 +183,15 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
         if(prompting || !/^[a-f0-9]{32}$/.test(m.challenge))return close()
         prompting=true
         const request=pending
+        const member=request?.method?.startsWith("member.")
         const reviewSend=async()=>{
           const current=()=>live()&&!!request&&pending===request
           if(!current()||!request?.permit||!await request.permit()||!current())return 0
-          return confirmText(textOwner(),m.details,current,appearance(),m.challenge)
+          return confirmText(member?win:textOwner(),m.details,current,appearance(),m.challenge)
         }
-        const decision=request?.plain ? Promise.resolve(request.plain(m.kind,m.details)?1:0) :
+        const decision=member?(request?.method==="member.commit"&&m.kind==="api_tool"&&botTools.includes(m.details?.instructions)?
+          reviewSend():Promise.resolve(0)):
+          request?.plain ? Promise.resolve(request.plain(m.kind,m.details)?1:0) :
           m.kind==="team_send" ? reviewTurn(m.details,m.challenge) :
           m.kind==="loop" ? confirmLoop(m.details) :
           m.kind==="api_recheck" ? request?.recheck?.(m.details,()=>live()&&pending===request)??Promise.resolve(0) :
@@ -215,8 +220,10 @@ function attach(win:BrowserWindow, file:string, valid:()=>boolean,textOwner:()=>
     const reply=await new Promise<any>((resolve,reject)=>{
       const id=randomUUID()
       const large=method==="text.loop_run"
-      pending={id,resolve,reject,permit,large,plain,recheck:projectionRecheck(method,id,params,permit)}
-      timer=setTimeout(close,large?850_000:300_000)
+      pending={id,method,resolve,reject,permit,large,plain,recheck:projectionRecheck(method,id,params,permit)}
+      // Native review (120s) plus the complete model deadline (120s) and IPC.
+      // Keep the 1 MiB frame bound for member RPCs even on this longer timer.
+      timer=setTimeout(close,method==="member.commit"?255_000:large?850_000:300_000)
       try{write({request_id:id,method,params})}catch{close()}
     })
     if(method==="text.team_start"&&permit&&reply?.run?.id===(params as {id:string}).id)
@@ -666,6 +673,43 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     }
     finally{if(doc===generation)busy=false}
   })
+  // This host callback is not a renderer RPC. The project host already owns
+  // the session lock, so it supplies a scoped recheck instead of projects.scope().
+  const available=()=>process.platform==="win32"&&app.isPackaged&&!app.commandLine.hasSwitch("user-data-dir")&&
+    !!process.env.LOCALAPPDATA&&app.getPath("userData")===profileDirectory(process.env.LOCALAPPDATA,true)
+  projects.bindMember?.({available,async run(scope,signal,current,permit,perform){
+    const doc=generation,receiver=recipientGeneration
+    const active=()=>doc===generation&&receiver===recipientGeneration&&recipient&&!signal.aborted&&current()&&
+      !text.owner()&&win.isVisible()
+    if(!available()||busy||homeTurn?.running||!foreground()||!active())throw Error("ERR_BOT_MODEL")
+    busy=true
+    try{
+      const bound=await connected(doc,scope)
+      const live=()=>active()&&channel===bound&&bound.live()&&sameScope(scope)
+      const allowed=async()=>live()&&await permit()&&live()
+      if(!live()||!foreground())throw Error("ERR_BOT_CHANGED")
+      const stop=()=>bound.close()
+      signal.addEventListener("abort",stop,{once:true})
+      try{
+        return await perform(async(method,params)=>{
+          if(method==="member.cancel")return bound.rpc(method,params)
+          if(!live()||!foreground())throw Error("ERR_BOT_CHANGED")
+          if(method==="member.prepare"){
+            if(!await allowed()||!foreground())throw Error("ERR_BOT_CHANGED")
+            const intent=await bound.rpc(method,params)
+            if(!await allowed()||!foreground()){bound.close();throw Error("ERR_BOT_CHANGED")}
+            return intent
+          }
+          if(method!=="member.commit")throw Error("ERR_BOT_CHANGED")
+          return bound.rpc(method,params,allowed)
+        })
+      }finally{signal.removeEventListener("abort",stop)}
+    }catch(e){
+      if(e==="ERR_PLAN_CONSENT_REQUIRED")throw Error(e)
+      if(e instanceof Error)throw e
+      throw Error("ERR_BOT_MODEL")
+    }finally{if(doc===generation)busy=false}
+  }})
   // Exclusively lease the authenticated channel to one foreground project.
   // This callback is main-process only, outside both renderer method lists.
   projects.bindLoop(async (confirm,signal,execute,scope)=>{

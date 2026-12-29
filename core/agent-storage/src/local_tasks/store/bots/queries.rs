@@ -67,6 +67,29 @@ pub(super) fn revision(db: &Connection, owner: &str, bot: &str, version: i64) ->
     )
 }
 
+/// Only a verified activation advances this project's version floor. A
+/// failed upgrade can still restore its verified predecessor. Revoking
+/// a binding never resets the floor or disables reads of older revisions.
+pub(super) fn activation_version(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    bot: &str,
+    version: i64,
+) -> Result<Value> {
+    let downgrade:bool=db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bot_activation a JOIN bot_binding_revision v
+         ON v.owner_id=a.owner_id AND v.space_id=a.space_id AND v.bot_id=a.bot_id
+           AND v.binding_rev=a.pointer
+         WHERE a.owner_id=? AND a.space_id=? AND a.bot_id=? AND a.phase='verified' AND v.version>?)",
+        params![owner,space,bot,version],|r|r.get(0)
+    ).map_err(db_error)?;
+    if downgrade {
+        return Err(STALE);
+    }
+    revision(db, owner, bot, version)
+}
+
 // The current desktop recipient picker can dispatch only local checklists.
 // Keep a verified model binding visible for maintenance and receipt lookup.
 fn recipient(row: &mut Value, live: Result<Value>) -> Option<Value> {
@@ -258,7 +281,7 @@ pub(super) fn read(db: &Connection, owner: &str, ctx: &Caller, request: &Value) 
             },
         ) => {
             let t = trial::verified(db, owner, space, &bot_id, &trial_id)?;
-            let v = revision(db, owner, &bot_id, version)?;
+            let v = activation_version(db, owner, space, &bot_id, version)?;
             if t.draft != v["draft_id"] || t.rev != v["draft_rev"] {
                 return Err(STALE);
             }

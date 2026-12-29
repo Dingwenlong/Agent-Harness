@@ -8,6 +8,116 @@ fn usage() -> Usage {
         cost_micros: None,
     }
 }
+
+#[test]
+fn bot_store_rollback_of_api_tools_requires_new_project_decisions() {
+    let (_dir, mut s, project) = fixture();
+    s.create_space(OTHER, "B").unwrap();
+    let bot = create(&mut s);
+    let route = json!({"channel":"model","meter":"rounds","auth_method":"api_key","billing":"api_project",
+        "provider":"openai","account":digest(&"offline"),"model":"fixture","config_revision":1});
+    let fresh = |s: &mut Store, base: i64| {
+        call(s,None,json!({"action":"bot.revision.save","bot_id":bot,"expected":0,"base_version":base,
+        "model":true,"tools":["calculate"],"role":"校验","instructions":"核对金额。","deliverable":"结果","requirements":["仅用给定金额"]}))
+            ["target_id"].as_str().unwrap().to_owned()
+    };
+    let probe = |s: &mut Store, space: &str, draft: &str, epoch: i64| {
+        let ctx = s.bot_caller(Some(space.into()), true).unwrap();
+        let session = session(OWNER, space);
+        let permit = cloud::permit(&s.db, OWNER, space, &session).unwrap();
+        cloud::grant(&mut s.db, OWNER, space, &session, &permit).unwrap();
+        let key = &nonce().unwrap()[..32];
+        let request = json!({"action":"bot.trial","bot_id":bot,"draft_id":draft,"draft_rev":1,"expected":epoch});
+        let cap = Some(("USD", 100));
+        let pending = s
+            .bot_model_trial_prepare(&ctx, key, &request, &session, &route, "OpenAI", cap, NOW)
+            .unwrap();
+        let trial = pending.disclosure["trial_id"].as_str().unwrap().to_owned();
+        let ticket = s
+            .bot_model_trial_claim(&ctx, pending, &nonce().unwrap(), &route, "OpenAI", cap, NOW)
+            .unwrap()
+            .unwrap();
+        assert!(s
+            .bot_model_trial_finish(
+                &ticket,
+                TrialEnd::Completed(ticket.sample()),
+                Usage {
+                    cost_micros: Some(1),
+                    ..usage()
+                },
+                Some(&route),
+                NOW
+            )
+            .unwrap());
+        trial
+    };
+    let publish_api = |s: &mut Store, base: i64, trial: &str| {
+        call(
+            s,
+            None,
+            json!({"action":"bot.revision.publish","space":project,"bot_id":bot,"trial_id":trial,"expected":base}),
+        );
+    };
+    // v1 with one tool. v2 removes all model access in both bindings.
+    let first = fresh(&mut s, 0);
+    let old = probe(&mut s, &project, &first, 0);
+    publish_api(&mut s, 0, &old);
+    call(&mut s, Some(&project), enable(&bot, &old, 1, 0));
+    let local = publish(&mut s, &project, &bot, 1, 1);
+    call(&mut s, Some(&project), enable(&bot, &local, 2, 1));
+    let w = s.bot_caller(None, true).unwrap();
+    let v2 = s
+        .bot_read(
+            &w,
+            &json!({"action":"bot.revision.get","bot_id":bot,"version":2}),
+        )
+        .unwrap();
+    let second = call(
+        &mut s,
+        Some(OTHER),
+        trial_request(&bot, v2["draft_id"].as_str().unwrap(), 0),
+    );
+    call(
+        &mut s,
+        Some(OTHER),
+        enable(&bot, second["target_id"].as_str().unwrap(), 2, 0),
+    );
+    // v3 restores the content, not the permission. A's decision cannot
+    // replace B's own trial, and a successful trial alone cannot dispatch.
+    let third = fresh(&mut s, 2);
+    assert!(s
+        .bot_prepare(
+            &w,
+            OTHER,
+            &json!({"action":"bot.revision.publish","space":project,
+        "bot_id":bot,"trial_id":old,"expected":2}),
+            NOW
+        )
+        .is_err());
+    let a = probe(&mut s, &project, &third, 2);
+    publish_api(&mut s, 2, &a);
+    let live = |s: &Store, space: &str| live_config(&s.db, OWNER, space, &bot).unwrap();
+    assert_eq!(live(&s, &project)["version"], 2);
+    call(&mut s, Some(&project), enable(&bot, &a, 3, 2));
+    assert_eq!(live(&s, &project)["config"]["tools"], json!(["calculate"]));
+    let b = s.bot_caller(Some(OTHER.into()), true).unwrap();
+    assert!(s
+        .bot_prepare(&b, OTHER, &enable(&bot, &a, 3, 1), NOW)
+        .is_err());
+    let own = probe(&mut s, OTHER, &third, 1);
+    assert_eq!(live(&s, OTHER)["version"], 2);
+    let decision = s
+        .bot_prepare(&b, OTHER, &enable(&bot, &own, 3, 1), NOW)
+        .unwrap();
+    assert_eq!(
+        decision.disclosure["boundary"]["tools"],
+        json!(["calculate"])
+    );
+    assert_eq!(live(&s, OTHER)["config"]["route"]["channel"], "local");
+    s.bot_commit(&b, decision, &nonce().unwrap(), NOW).unwrap();
+    assert_eq!(live(&s, OTHER)["version"], 3);
+    assert_eq!(live(&s, OTHER)["config"]["tools"], json!(["calculate"]));
+}
 fn setup(s: &mut Store, space: &str) -> (Caller, String, String, Value, Value) {
     let sid = session(OWNER, space);
     let permit = cloud::permit(&s.db, OWNER, space, &sid).unwrap();

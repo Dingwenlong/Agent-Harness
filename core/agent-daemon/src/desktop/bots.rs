@@ -101,6 +101,56 @@ fn store<T>(
     run(db, caller)
 }
 
+pub(crate) struct MemberFlight {
+    space: Option<String>,
+    action: String,
+    key: String,
+    digest: String,
+}
+
+impl Tasks {
+    pub(crate) fn reserve_member(
+        &self,
+        ctx: &Caller,
+        intent: &Intent,
+    ) -> Result<Arc<MemberFlight>> {
+        let mut slot = self.member_flight.lock().map_err(|_| CLOSED)?;
+        if slot.upgrade().is_some() {
+            return Err(BUSY);
+        }
+        let flight = Arc::new(MemberFlight {
+            space: ctx.space.clone(),
+            action: intent.action.clone(),
+            key: intent.key.clone(),
+            digest: intent.request_digest.clone(),
+        });
+        *slot = Arc::downgrade(&flight);
+        Ok(flight)
+    }
+    fn member_pending(
+        &self,
+        space: &Option<String>,
+        action: &str,
+        key: &str,
+    ) -> Result<Option<Arc<MemberFlight>>> {
+        Ok(self
+            .member_flight
+            .lock()
+            .map_err(|_| CLOSED)?
+            .upgrade()
+            .filter(|f| f.space == *space && f.action == action && f.key == key))
+    }
+    pub(crate) fn member_store<T>(&self, run: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+        self.member_lite.get().ok_or(DENIED)?;
+        let mut service = self.inner.lock().map_err(|_| CLOSED)?;
+        let db = service.store_mut()?;
+        db.bind_authority(self.authority.clone());
+        // The operation checks its caller. A late charge must still settle on
+        // the original row after the foreground document has disconnected.
+        run(db)
+    }
+}
+
 impl Channel {
     pub(super) fn new(ui: Option<Arc<Lite>>) -> Self {
         Self {
@@ -151,6 +201,10 @@ impl Channel {
         }
         if enabled {
             actions.extend_from_slice(CREATE);
+            if let Some(ui) = &self.ui {
+                tasks.member_lite.get_or_init(|| ui.clone());
+                caps.push(json!("bot_model_v1"));
+            }
             for cap in [
                 "task_center_bot_v1",
                 "bot_draft_v1",
@@ -216,6 +270,9 @@ impl Channel {
                 op_key,
                 request_digest,
             } => {
+                // Sample before the database read. A simultaneous commit
+                // can yield pending or accepted, never a dismissible gap.
+                let personal = tasks.member_pending(&space, &action, &op_key)?;
                 let row = lookup(
                     tasks,
                     enabled,
@@ -228,17 +285,21 @@ impl Channel {
                     // The journal can be persisted between prepare and commit.
                     // Never allow explicit dismissal while this operation still
                     // owns a reservation, a live window or a writer.
-                    let current = self.flight(space.as_deref(), &action, &op_key).or_else(|| {
-                        self.waiting
-                            .values()
-                            .find(|p| {
-                                p.caller.space == space
-                                    && p.intent.action == action
-                                    && p.intent.key == op_key
-                                    && p.until > Instant::now()
-                            })
-                            .map(|p| p.intent.request_digest.as_str())
-                    });
+                    let current = personal
+                        .as_ref()
+                        .map(|p| p.digest.as_str())
+                        .or_else(|| self.flight(space.as_deref(), &action, &op_key))
+                        .or_else(|| {
+                            self.waiting
+                                .values()
+                                .find(|p| {
+                                    p.caller.space == space
+                                        && p.intent.action == action
+                                        && p.intent.key == op_key
+                                        && p.until > Instant::now()
+                                })
+                                .map(|p| p.intent.request_digest.as_str())
+                        });
                     if current.is_some_and(|hash| hash != request_digest) {
                         return Err("ERR_BOT_CONFLICT");
                     }
@@ -267,6 +328,7 @@ impl Channel {
                     return Err(DENIED);
                 }
                 if self.waiting.len() + self.active.len() >= 8
+                    || tasks.member_pending(&space, &action, &op_key)?.is_some()
                     || self.waiting.values().any(|p| {
                         p.caller.space == space
                             && p.intent.action == action

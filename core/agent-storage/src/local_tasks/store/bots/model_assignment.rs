@@ -7,6 +7,29 @@ use rusqlite::Transaction;
 const ACTION: &str = "assignment.request";
 const DOMAIN: &str = "b2.assignment.model.v1";
 
+/// Resolve the active model without accepting an assignment route or a budget
+/// from the desktop. prepare and reserve re-read the entire binding.
+pub fn bound_channel(
+    db: &Connection,
+    owner: &str,
+    ctx: &Caller,
+    bot: &str,
+) -> Result<(String, String, bool)> {
+    ctx.check(db, owner, ACTION, true)?;
+    let live = live_config(db, owner, ctx.project(), bot)?;
+    let c = &live["config"];
+    let provider = match c["route"]["meter"].as_str() {
+        Some("single") => "ChatGPT",
+        Some("rounds") => c["account_label"].as_str().ok_or(DENIED)?,
+        _ => return Err(DENIED),
+    };
+    Ok((
+        provider.to_owned(),
+        c["route"]["model"].as_str().ok_or(DENIED)?.to_owned(),
+        !c["tools"].as_array().ok_or(DENIED)?.is_empty(),
+    ))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {

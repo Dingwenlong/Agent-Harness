@@ -86,6 +86,15 @@ function captureChat(event:MouseEvent|KeyboardEvent){
 }
 window.addEventListener("click",captureChat,true)
 window.addEventListener("keydown",captureChat,true)
+// The pending stop token stays in this isolated world. A synthetic click
+// or a gesture delayed from a previous request cannot release another lease.
+let memberStop:string|undefined
+window.addEventListener("click",function captureMemberStop(event){
+  if(!memberStop||!recipient||!event.isTrusted||!document.hasFocus()||!(event.target instanceof Element))return
+  const button=event.target.closest<HTMLButtonElement>("button[data-member-stop]:enabled")
+  if(!button||!button.getClientRects().length||button.closest("[inert]"))return
+  void ipcRenderer.invoke("project-bot-stop",memberStop).catch(()=>{})
+},true)
 // Drain the independent host only from the visible, focused handoff button.
 // No renderer can pass a free-form desktop action or a profile through here.
 let transfer:string|undefined
@@ -102,8 +111,14 @@ const api: Desktop = {
     available:()=>ipcRenderer.invoke("project-bot-available"),
     recover:space=>ipcRenderer.invoke("project-bot-recover",space),
     read:(space,request)=>ipcRenderer.invoke("project-bot-read",{space,request}),
-    apply:(space,request)=>request?.action==="assignment.request"&&!recipient?
-      Promise.reject(Error("ERR_BOT_CHANGED")):ipcRenderer.invoke("project-bot-apply",{space,request}),
+    apply:async(space,request,launch)=>{
+      if((request?.action==="assignment.request"||launch)&&!recipient)throw Error("ERR_BOT_CHANGED")
+      if(!launch)return ipcRenderer.invoke("project-bot-apply",{space,request})
+      if(memberStop)throw Error("ERR_BOT_CHANGED")
+      const stop=memberStop=crypto.randomUUID().replaceAll("-","")
+      try{return await ipcRenderer.invoke("project-bot-apply",{space,request,launch,stop})}
+      finally{if(memberStop===stop)memberStop=undefined}
+    },
   },
   recipient:async enabled=>{
     if(typeof enabled!=="boolean")return false

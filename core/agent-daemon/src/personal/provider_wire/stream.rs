@@ -12,6 +12,7 @@ const MAX_COUNT: u64 = (1 << 53) - 1;
 
 #[derive(Default)]
 pub(super) struct Stream<'a> {
+    pub(super) meter: Option<super::member::Meter>,
     received: usize,
     first: bool,
     cr: bool,
@@ -172,6 +173,9 @@ impl<'a> Stream<'a> {
         {
             return Err(INVALID);
         }
+        if let Some(meter) = &mut self.meter {
+            meter.observe(&v)?;
+        }
         if let Some(state) = self.claude.as_mut() {
             let kind = v["type"].as_str().ok_or(INVALID)?;
             if event != Some(kind) {
@@ -278,7 +282,23 @@ impl<'a> Stream<'a> {
         cumulative(&mut self.reply.total_tokens, &usage["total_tokens"])
     }
 
-    pub(super) fn finish(mut self, key: &str) -> Checked<Reply> {
+    pub(super) fn finish(self, key: &str) -> Checked<Reply> {
+        let (reply, rejected) = self.finish_checked(key)?;
+        if rejected {
+            return Err(INVALID);
+        }
+        Ok(reply)
+    }
+
+    // An absent terminal frame or an invalid meter is not a chargeable
+    // receipt. After complete framing, validate the payload separately so
+    // a member can settle a paid but unusable answer without releasing it.
+    pub(super) fn finish_checked(mut self, key: &str) -> Checked<(Reply, bool)> {
+        if !self.done || !self.line.is_empty() || !self.data.is_empty() || self.event.is_some() {
+            self.reply.answer.zeroize();
+            return Err(INVALID);
+        }
+        self.reply.totals(self.claude)?;
         let compact = Zeroizing::new(
             self.reply
                 .answer
@@ -286,24 +306,18 @@ impl<'a> Stream<'a> {
                 .filter(|c| !c.is_whitespace())
                 .collect::<String>(),
         );
-        if !self.done
-            || !self.line.is_empty()
-            || !self.data.is_empty()
-            || self.event.is_some()
-            || (compact.is_empty() && !self.calls.as_ref().is_some_and(Calls::pending))
-            || compact.contains(key)
-        {
-            // Check the assembled response so a key split over multiple events
-            // cannot cross the transport boundary.
+        // Check the assembled response so a key split over multiple events
+        // cannot cross the transport boundary.
+        let pending = self.calls.filter(Calls::pending);
+        let mut rejected = (compact.is_empty() && pending.is_none()) || compact.contains(key);
+        if rejected {
             self.reply.answer.zeroize();
-            return Err(INVALID);
-        }
-        self.reply.totals(self.claude)?;
-        if let Some(calls) = self.calls.filter(Calls::pending) {
-            self.reply.call = Some(calls.finish(&self.reply.answer, key)?);
+        } else if let Some(calls) = pending {
+            self.reply.call = calls.finish(&self.reply.answer, key).ok();
+            rejected = self.reply.call.is_none();
             self.reply.answer.zeroize();
         }
-        Ok(self.reply)
+        Ok((self.reply, rejected))
     }
 }
 

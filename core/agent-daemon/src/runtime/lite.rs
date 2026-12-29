@@ -7,7 +7,6 @@ mod cross_client;
 #[cfg(test)]
 pub(super) use cross_client::wait_for_cancel;
 mod disclosure;
-#[cfg(test)]
 pub(crate) use disclosure::BotModel;
 pub(crate) use disclosure::{capabilities, LocalDecision, Pairing, Receipt};
 use std::{

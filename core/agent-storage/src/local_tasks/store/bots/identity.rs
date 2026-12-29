@@ -213,16 +213,20 @@ pub(super) fn plan(
                 None if expected == 0 => id,
                 _ => return Err(INVALID),
             };
-            let (rev, published): (i64, bool) = db
+            // A concurrent publication can leave an editable candidate
+            // based on an older head. Keep that candidate for comparison,
+            // but a new head needs a fresh draft, never a client-side rebase.
+            let (rev, published, changed_base): (i64, bool, bool) = db
                 .query_row(
                     "SELECT coalesce(max(draft_rev),0),
-              EXISTS(SELECT 1 FROM bot_revision WHERE owner_id=?1 AND bot_id=?2 AND draft_id=?3)
+              EXISTS(SELECT 1 FROM bot_revision WHERE owner_id=?1 AND bot_id=?2 AND draft_id=?3),
+              EXISTS(SELECT 1 FROM bot_draft WHERE owner_id=?1 AND bot_id=?2 AND draft_id=?3 AND base_version<>?4)
               FROM bot_draft WHERE owner_id=?1 AND bot_id=?2 AND draft_id=?3",
-                    [owner, &bot, &target],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    params![owner,bot,target,s.base_version],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .map_err(db_error)?;
-            if expected != rev || published {
+            if expected != rev || published || changed_base {
                 return Err(STALE);
             }
             let boundary = match (s.model, s.tools) {
@@ -303,7 +307,7 @@ pub(super) fn plan(
                 }
             } else {
                 let source: Enable = parse(&data)?;
-                let version = queries::revision(db, owner, &bot, source.version)?;
+                let version = queries::activation_version(db, owner, space, &bot, source.version)?;
                 if version["draft_id"] != t.draft
                     || version["draft_rev"] != t.rev
                     || matches!(

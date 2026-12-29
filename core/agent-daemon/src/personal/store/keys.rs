@@ -75,6 +75,14 @@ impl Store {
         }
     }
 
+    pub(in crate::personal) fn member_account(&self, provider: &str) -> Result<String> {
+        let binding = self
+            .checked_binding(provider)?
+            .filter(|b| b.slot.is_some())
+            .ok_or(UNBOUND)?;
+        Ok(self.key_tag(provider, binding))
+    }
+
     fn key_tag(&self, provider: &str, b: &Binding) -> String {
         digest(&(
             "api_project_v1",

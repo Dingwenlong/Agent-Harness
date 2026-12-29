@@ -5,8 +5,15 @@ import type { LoopChannel } from "./projectLoop"
 
 type PersonalCopy = {origin:string; text:string; answer:string}
 export type ProjectScope = {space:string;session:string}
+export type MemberRpc=(method:"member.prepare"|"member.commit"|"member.cancel",params:object)=>Promise<Record<string,unknown>>
+export type MemberChannel={
+  available:()=>boolean
+  run:(scope:ProjectScope,signal:AbortSignal,current:()=>boolean,permit:()=>Promise<boolean>,
+    perform:(rpc:MemberRpc)=>Promise<unknown>)=>Promise<unknown>
+}
 export type PlanCopy = {origin:string; goal:string; answer:string}
 export type ProjectBridge = {
+  bindMember?:(channel:MemberChannel)=>void
   recipient?:(enabled:boolean)=>void
   contextJournal?:()=>import("../security/pendingOperation").ContextJournal|undefined
   bindLoop:(channel:LoopChannel)=>void

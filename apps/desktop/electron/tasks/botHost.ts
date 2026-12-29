@@ -1,4 +1,7 @@
 import {randomBytes} from "node:crypto"
+import {botTools,type BotLaunch} from "../../shared/bots"
+import {providerIds,validModel} from "../../shared/provider"
+import type {MemberRpc} from "./projectCopy"
 import {botScope,projectActions,workspaceActions,type BotAction,type BotJournal,type BotOperation} from "../security/pendingOperation"
 
 const reads=["bot.list","bot.get","bot.revision.get","bot.revision.diff"]
@@ -12,6 +15,14 @@ const capabilities:Record<BotAction,string>={
 }
 type Rpc=<T>(cmd:unknown)=>Promise<T>
 type Fields=Record<string,unknown>
+type ModelCall={launch:BotLaunch;run:(perform:(rpc:MemberRpc)=>Promise<unknown>)=>Promise<unknown>}
+function shape(v:object,names:string){
+  const keys=names.split(",")
+  return !!v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k))
+}
+const revision=(v:unknown,min=1):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=min
+const pure=(items:unknown):items is string[]=>Array.isArray(items)&&items.length<=botTools.length&&
+  new Set(items).size===items.length&&items.every(v=>botTools.includes(v))
 const fresh=()=>randomBytes(16).toString("hex")
 const hex=(s:unknown,n=32):s is string=>typeof s==="string"&&s.length===n&&/^[a-f0-9]+$/.test(s)
 function check(condition:unknown):asserts condition{if(!condition)throw Error("ERR_BOT_CHANGED")}
@@ -25,6 +36,7 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
   const has=(cap:string)=>features.includes(cap)
   check(hex(workspace,64)&&has("bot_receipt_v1")&&has("bot_read_v1")&&actions.includes("operation.get"))
   const ready=enabled&&has("assignment_request_v1")
+  const canModel=ready&&has("bot_model_v1")&&has("bot_trial_v1")&&has("bot_draft_v1")
   const models=ready&&has("task_center_bot_v1")&&has("assignment_read_v1")
   const readOnly=!ready&&!has("bot_maintenance_v1")
   const refs=new Map<string,{space:string|null,name:string,id:string,until:number}>()
@@ -69,7 +81,8 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
         out.model_member=true
       }else if(k==="kind"&&models&&v==="bot_model"&&space&&hex((row as Fields).assignment_id)){
         out.kind=v
-      }else if(visible.has(k))out[k]=clean(space,v,depth+1)
+      }else if(k==="tools"&&(row as Fields).location==="model"&&pure(v))out.tools=[...v]
+      else if(visible.has(k))out[k]=clean(space,v,depth+1)
     }
     return out
   }
@@ -146,7 +159,7 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
     }
     return "none"
   }
-  async function invoke(write:boolean,space:string|null,input:Fields,live:()=>boolean){
+  async function invoke(write:boolean,space:string|null,input:Fields,live:()=>boolean,model?:ModelCall){
     const epoch=generation
     let until=Infinity
     const current=()=>epoch===generation&&performance.now()<until&&live()
@@ -155,6 +168,25 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
     check(typeof action==="string"&&actions.includes(action)&&JSON.stringify(input).length<16384)
     const scope=space?{space}:{}
     const request={...input}
+    if(model){
+      const {launch}=model
+      check(write&&canModel&&space&&hex(launch.session)&&revision(request.expected,action==="bot.trial"?0:1))
+      if(action==="bot.trial"){
+        const route=launch.route
+        check(shape(launch,"route,session")&&route&&shape(route,"model,provider")&&
+          (route.provider==="ChatGPT"||providerIds.includes(route.provider))&&validModel(route.model)&&
+          !/\.\.|\/\/|:\//.test(route.model)&&revision(request.draft_rev)&&shape(request,"action,bot_id,draft_id,draft_rev,expected"))
+      }else check(action==="assignment.request"&&shape(launch,"session")&&launch.session===request.session&&
+        revision(request.version)&&revision(request.generation,0)&&typeof request.goal==="string"&&
+        request.goal.trim()&&!request.goal.includes("\0")&&[...request.goal].length<=500&&
+        shape(request,"action,bot_id,expected,generation,goal,session,version"))
+    }
+    if("model" in request||"tools" in request){
+      check(write&&canModel&&action==="bot.revision.save"&&request.model===true&&
+        shape(request,"action,bot_id,model,expected,base_version,role,instructions,deliverable,requirements"+
+          ("draft_id" in request?",draft_id":"")+("tools" in request?",tools":""))&&
+        (!("tools" in request)||pure(request.tools)))
+    }
     // A first trial consumes a Workspace profile and draft in one project.
     // Publishing goes in the other direction: the evidence must be from the
     // project named in the publish request even though the operation is global.
@@ -193,27 +225,38 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
     await reconcile(space,action,request.bot_id,current)
     check(current())
     const op_key=fresh()
-    const preview=await send<Fields>({op:"bot.prepare",...scope,request,op_key})
-    const {request_digest,intent_ref}=preview
-    check(hex(intent_ref)&&hex(request_digest,64))
-    const pending:BotOperation={client_id:journal.client_id,registration_ref:journal.registration_ref,
-      ...(hex(request.bot_id)&&{subject:request.bot_id}),
-      ...botScope(journal,workspace,space),action,op_key,request_digest,created_at:Date.now()}
-    const grant={...original(space,pending),intent_ref}
-    try{
-      check(current()&&typeof preview.expires_ms==="number"&&Date.now()<preview.expires_ms&&journal.record(pending))
-    }catch(e){
-      await send({op:"bot.cancel",...grant}).catch(()=>{})
-      throw e
+    // Both transports share the same journal, scope and original receipt.
+    // The personal transport stays exclusively leased across all three steps.
+    const perform=async(rpc?:MemberRpc)=>{
+      check(current())
+      const preview=rpc&&model?
+        await rpc("member.prepare",{...scope,request,op_key,session:model.launch.session,...model.launch.route&&{route:model.launch.route}}):
+        await send<Fields>({op:"bot.prepare",...scope,request,op_key})
+      const {request_digest,intent_ref}=preview
+      check(hex(intent_ref)&&hex(request_digest,64))
+      const pending:BotOperation={client_id:journal.client_id,registration_ref:journal.registration_ref,
+        ...(hex(request.bot_id)&&{subject:request.bot_id}),
+        ...botScope(journal,workspace,space),action,op_key,request_digest,created_at:Date.now()}
+      const grant={...original(space,pending),intent_ref}
+      try{
+        check(current()&&typeof preview.expires_ms==="number"&&Date.now()<preview.expires_ms&&journal.record(pending))
+      }catch(e){
+        await (rpc?rpc("member.cancel",grant):send({op:"bot.cancel",...grant})).catch(()=>{})
+        throw e
+      }
+      // The original short-lived references have been consumed. A native
+      // review plus a model response can exceed the 120s reference lifetime.
+      if(rpc)until=Infinity
+      const result=await (rpc?rpc("member.commit",grant):send<Fields>({op:"bot.commit",...grant})).catch(()=>{throw Error("ERR_BOT_UNKNOWN")})
+      if(!current()||result?.request_digest!==request_digest)throw Error("ERR_BOT_UNKNOWN")
+      if(result.status==="rejected"&&typeof result.code==="string"){
+        journal.clear(pending)
+        throw Error(result.code==="cancelled"?"ERR_BOT_CANCELLED":rpc&&result.code==="ERR_PLAN_CONSENT_REQUIRED"?result.code:"ERR_BOT_CHANGED")
+      }
+      if(result.status!=="accepted")throw Error("ERR_BOT_UNKNOWN")
+      return accepted(space,pending,result)
     }
-    const result=await send<Fields>({op:"bot.commit",...grant}).catch(()=>{throw Error("ERR_BOT_UNKNOWN")})
-    if(!current()||result?.request_digest!==request_digest)throw Error("ERR_BOT_UNKNOWN")
-    if(result.status==="rejected"&&typeof result.code==="string"){
-      journal.clear(pending)
-      throw Error(result.code==="cancelled"?"ERR_BOT_CANCELLED":"ERR_BOT_CHANGED")
-    }
-    if(result.status!=="accepted")throw Error("ERR_BOT_UNKNOWN")
-    return accepted(space,pending,result)
+    return model?model.run(perform):perform()
   }
-  return {invoke,recover,clear,available:{enabled:ready,maintenance:has("bot_maintenance_v1"),...(readOnly&&{readOnly:true})}}
+  return {invoke,recover,clear,canModel,available:{enabled:ready,maintenance:has("bot_maintenance_v1"),...(readOnly&&{readOnly:true})}}
 }

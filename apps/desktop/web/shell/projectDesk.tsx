@@ -6,6 +6,7 @@ import type {Board,ConfiguredModels,CustomProviderId,InboxState,Snapshot,WorkSur
 import {DesktopFrame,RailSplitter,useOpenWork} from "./shell"
 import {ProjectBots} from "../features/bots/projectBots"
 import {BotMembers} from "../features/bots/botMembers"
+import {MemberProgress} from "../features/bots/modelMember"
 import {useBotChoice} from "../features/bots/useBotChoice"
 import type {Preview} from "../features/bots/botStatus"
 import {WorkspaceSearch,type ProjectNavigation,type ProjectHit,type SearchHit} from "../features/search/workspaceEntries"
@@ -263,6 +264,8 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
   const board=projectBoards.find(b=>b.id===canvas)
   const draftKey=id+":"+thread.id
   const member=useBotChoice(draftKey,!!project,fail)
+  const [memberSending,sendingMember]=useState(false)
+  const [memberReceipt,showMemberReceipt]=useState<string>()
   const draft=thread.space&&thread.space!==id?fresh():thread.draft
   const last=thread.space===id?thread.turns.at(-1):undefined
   const lastTask=last?.task?tasks.find(t=>t.space===id&&t.id===last.task):undefined
@@ -1024,7 +1027,8 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
     }
     await switchTo(space)
   })
-  const memberBlocked=hasMaterials||[...draft.goal].length>500
+  const localDraft=member.pick?.model&&draft.model==="local"
+  const memberBlocked=hasMaterials||[...draft.goal].length>500||localDraft
   const ticket=member.locked?(memberBlocked||!member.pick||member.changing?"":undefined):
     usingPlan?(chatBlock||chat.invalid?"":chat.ready?.delivery?.ticket??""):undefined
   const receipt=last&&chat.receipt?.key===draftKey+":"+last.position+":"+last.version?chat.receipt:undefined
@@ -1042,10 +1046,19 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
           current.draft.sources.length||current.draft.ids.length||!current.generation)throw Error(tr("bm.error"))
         let accepted=false
         try{
+          if(selected.model){sendingMember(true);showMemberReceipt(undefined)}
           const order=await desktop.bots.apply(id,{action:"assignment.request",bot_id:selected.bot_id,
-            version:selected.version,expected:selected.expected,session:current.id,generation:current.generation,goal:draft.goal})
+            version:selected.version,expected:selected.expected,session:current.id,generation:current.generation,goal:draft.goal},
+            selected.model?{session:current.id}:undefined)
           if((order as {status?:string})?.status!=="accepted")throw Error("ERR_BOT_UNKNOWN")
           accepted=true
+          if(selected.model){
+            // The model receipt belongs to the personal ledger. It did not
+            // append a chat turn. Keep the draft and ordinary send interlock.
+            member.invalidate()
+            showMemberReceipt(draftKey)
+            return
+          }
           const saved=await sessions.open({space:id,id:current.id})
           const turn=saved.turns.at(-1)
           if(!turn?.task||turn.goal!==draft.goal)throw Error("ERR_BOT_UNKNOWN")
@@ -1054,8 +1067,9 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
         }catch(e){
           if(!accepted&&String(e).includes("ERR_BOT_CANCELLED"))return
           member.invalidate()
-          throw Error(tr(accepted||String(e).includes("ERR_BOT_UNKNOWN")?"bm.unknown":"bm.error"))
-        }
+          throw Error(tr(accepted||String(e).includes("ERR_BOT_UNKNOWN")?"bm.unknown":
+            String(e).includes("ERR_PLAN_CONSENT_REQUIRED")?"bm.consent":selected.model?"bm.modelError":"bm.error"))
+        }finally{sendingMember(false)}
       })
     }
     if(!usingPlan)return send(body)
@@ -1104,7 +1118,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
       recipient={member.locked?<div className="row ct-bot-choice">
         <button className="ct-chat ct-cut" disabled={!member.available||member.changing} onClick={member.open}>
           {member.pick?"@"+member.pick.label+" · v"+member.pick.version:tr("bm.repick")}</button>
-        <small>{tr("bm.localOnly")}</small><span className="grow"/>
+        {member.pick&&<small>{tr(member.pick.model?"bm.network":"bm.localOnly")}</small>}<span className="grow"/>
         <button className="ct-minor" disabled={member.changing} onClick={member.clear}>{tr("bm.removePick")}</button>
       </div>:undefined}
       project={project} projects={spaces} switchProject={canSwitchProject?switchBlankProject:undefined}
@@ -1128,7 +1142,12 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
       busy={busy} add={add} files={files} models={models} customChoice={customChoice}
       selectCustom={setCustomChoice} manageModels={()=>configure("models")} refreshModels={refreshModels} choosePlan={choosePlan}
       trailing={preferences}/>
-    {member.locked&&memberBlocked&&<p className="ct-minor" role="status">{tr("bm.textOnly")}</p>}
+    {member.locked&&memberBlocked&&<p className="ct-minor" role="status">{tr(localDraft?"bm.localDraft":"bm.textOnly")}</p>}
+    {memberReceipt===draftKey&&member.locked&&!member.pick&&<div className="row bm-result">
+      <span role="status">{tr("bm.modelAccepted")}</span>
+      <button className="ct-minor" onClick={()=>void openPersonal("history")}>{tr("bm.planBilling")}</button>
+      <button className="ct-minor" onClick={()=>void openPersonal("custom")}>{tr("bm.apiBilling")}</button>
+    </div>}
     {usingPlan&&<ChatHint body={draft.goal.trim()} ready={chat.ready} problem={chatBlock} options={chat.options}
       rules={()=>setRulesProjectId(id)} retry={chat.refresh}/>}
     {usingPlan&&!models.plan?.selected&&<button className="ct-minor" onClick={()=>configure("personal")}>连接或配置模型</button>}
@@ -1413,16 +1432,18 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
           <div inert={busy||!!pendingChat||!!draft.invalidated}>{preferences}</div>
         </SessionStatus>}
       </ProjectBots>
-      {member.dialog&&project&&<BotMembers key={draftKey} space={id} name={project.name}
+      {member.dialog&&project&&<BotMembers key={draftKey} space={id} name={project.name} session={learningBound?thread.id:undefined}
         onClose={member.close} onPick={pick=>void run(async()=>{
           if(indexOnly.current)await refresh()
           const active=sessions.latest()
           if(active.id!==thread.id||active.space&&active.space!==id)throw Error(tr("bm.repick"))
+          showMemberReceipt(undefined)
           member.select(pick)
           go("home")
         })}
         onOpen={task=>{member.close();openProject({kind:"task",ref:{space:id,id:task}})}}/>}
     </div>
+    {memberSending&&<MemberProgress/>}
     {notice&&<div className="toast" role="status">{notice}</div>}
     {entry&&!sheet&&problem&&<div className="toast" role="alert">{problem}</div>}
     {learning&&<LearningSheet scope={learning} close={()=>setLearning(undefined)}/>}

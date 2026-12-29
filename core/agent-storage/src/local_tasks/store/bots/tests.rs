@@ -3,6 +3,7 @@ use super::*;
 
 mod models;
 mod ordinary;
+mod revisions;
 
 const OWNER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER: &str = "cccccccccccccccccccccccccccccccc";

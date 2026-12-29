@@ -127,7 +127,7 @@ bot.model.instructions	外发系统指令	System instructions sent externally	�
 bot.model.criterion	核验条件	Review criteria	驗證條件
 bot.model.revisions	职责版本 {} · 项目规则版本 {} · 绑定代次 {}	Role revision {} · Project policy revision {} · Binding epoch {}	職責版本 {} · 專案規則版本 {} · 綁定代次 {}
 bot.model.route	{} · {} · {} · 账号标识 {} · 配置版本 {}	{} · {} · {} · Account ID {} · Configuration revision {}	{} · {} · {} · 帳號識別碼 {} · 設定版本 {}
-bot.model.api	使用项目 API 密钥，按供应商用量计费。	The provider bills usage to the project API key.	使用專案 API 金鑰，依供應商用量計費。
+bot.model.api	使用项目 API 密钥。费用上限按公开标准价核算，实际扣费以供应商账单为准。	Uses the project API key. The cost limit uses published standard rates. Actual charges depend on the provider's bill.	使用專案 API 金鑰。費用上限依公開標準費率計算，實際扣款以供應商帳單為準。
 bot.model.plan	使用 ChatGPT 套餐，可能消耗额外点数。	Uses the ChatGPT plan and may consume extra credits.	使用 ChatGPT 方案，可能消耗額外點數。
 bot.model.quota	以账号的套餐限额为准，本机无法核实金额。	The account's plan limits apply. A monetary amount is unavailable.	依帳號方案額度為準，本機無法核實金額。
 bot.model.seconds	每次最多 120 秒	Up to 120 seconds per request	每次最多 120 秒

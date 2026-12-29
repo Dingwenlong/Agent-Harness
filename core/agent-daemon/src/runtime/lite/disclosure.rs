@@ -27,7 +27,6 @@ pub(crate) fn capabilities(checklist: bool, history: bool, scoped: bool) -> &'st
 }
 mod bot;
 mod bot_model;
-#[cfg(test)]
 pub(crate) use bot_model::BotModel;
 mod task;
 pub use task::LocalDecision;

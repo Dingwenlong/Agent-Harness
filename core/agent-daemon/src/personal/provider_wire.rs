@@ -1,12 +1,14 @@
 //! API Key transport. A call is a single POST to a compiled-in service.
 //! Dropping the future cancels I/O. Never retry, expose upstream errors,
 //! or release provisional text before both protocol and HTTP completion.
+mod member;
 mod stream;
 #[cfg(test)]
 mod tests;
 mod tools;
 
 use super::{oauth::strict_json, store::valid_model};
+pub(super) use member::{member_quote, send_member};
 use reqwest::{header, Client, Request};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -31,6 +33,18 @@ pub(super) struct Reply {
     pub(super) input_tokens: Option<u64>,
     pub(super) output_tokens: Option<u64>,
     pub(super) total_tokens: Option<u64>,
+}
+
+/// The receipt contains public-rate accounting, never a provider invoice.
+/// Keep provenance and cache detail separate from the five-key ledger shape.
+pub(super) struct MemberReply {
+    pub(super) reply: Reply,
+    /// The terminal receipt is valid, but no content or tool may be used.
+    pub(super) rejected: bool,
+    pub(super) usage: Value,
+    pub(super) cost_basis: &'static str,
+    pub(super) cache_read: Option<u64>,
+    pub(super) cache_write: Option<u64>,
 }
 
 pub(super) fn endpoint(provider: &str) -> Option<&'static str> {
@@ -90,6 +104,17 @@ fn post_guided(
     turn: Turn<'_>,
     preferences: &[String],
 ) -> Checked<Request> {
+    let guidance = super::providers::system_guidance(preferences);
+    post_for(client, key, turn, &guidance, None)
+}
+
+fn post_for(
+    client: &Client,
+    key: &str,
+    turn: Turn<'_>,
+    guidance: &str,
+    member: Option<member::Rate>,
+) -> Checked<Request> {
     let Turn {
         provider,
         model,
@@ -114,7 +139,9 @@ fn post_guided(
         "max_tokens": 2048, "stream": true
     });
     turn.configure(&mut body, key)?;
-    let guidance = super::providers::system_guidance(preferences);
+    if let Some(rate) = member {
+        rate.configure(turn, guidance, &mut body)?;
+    }
     if !guidance.is_empty() {
         if guidance.contains(key) || guidance.len() + text.len() > MAX_TEXT {
             return Err(INVALID);
@@ -190,6 +217,10 @@ pub(super) async fn send_turn(
     };
     let client = client()?;
     let post = post_guided(&client, key, turn, preferences)?;
+    receive(client, post, Stream::turn(turn)).await?.finish(key)
+}
+
+async fn receive<'a>(client: Client, post: Request, mut stream: Stream<'a>) -> Checked<Stream<'a>> {
     let mut response = client.execute(post).await.map_err(|_| HTTP)?;
     if response.status() != reqwest::StatusCode::OK {
         return Err(HTTP);
@@ -201,9 +232,8 @@ pub(super) async fn send_turn(
     {
         return Err(INVALID);
     }
-    let mut stream = Stream::turn(turn);
     while let Some(bytes) = response.chunk().await.map_err(|_| HTTP)? {
         stream.feed(&bytes)?;
     }
-    stream.finish(key)
+    Ok(stream)
 }

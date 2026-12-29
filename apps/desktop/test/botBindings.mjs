@@ -34,8 +34,18 @@ async function fixture(){
     window.writes=[]
     window.reads=[]
     window.enabled=true
-    window.harness={projects:{console:{onDisconnect(fn){window.disconnect=fn;return ()=>{}}}},bots:{
-      available:async()=>window.readOnly?{enabled:false,maintenance:false,readOnly:true}:{enabled:window.enabled,maintenance:true},
+    window.resetModel=()=>{
+      member=draft=trial=binding=window.picked=undefined
+      window.enabled=window.online=true
+      window.modelMember=false
+      window.writes=[]
+      window.launches=[]
+      opened=false
+      render()
+    }
+    window.harness={projects:{console:{onDisconnect(fn){window.disconnect=fn;return ()=>{}}}},
+      configuredModels:async()=>({plan:{selected:{slug:"example-plan"}},custom:[{id:"Gemini",model:"example-api"}]}),bots:{
+      available:async()=>window.readOnly?{enabled:false,maintenance:false,readOnly:true}:{enabled:window.enabled,maintenance:true,model:!!window.online},
       recover:async project=>project===space?"cleared":"pending",
       read:async(scope,r)=>{
         window.reads.push(r.action)
@@ -54,20 +64,23 @@ async function fixture(){
           default:throw Error("unexpected read")
         }
       },
-      apply:async(scope,r)=>{
+      apply:async(scope,r,launch)=>{
+        if(launch)window.launches.push(launch)
         if(window.cancelNext){window.cancelNext=false;throw Error("ERR_BOT_CANCELLED")}
         if(window.staleNext){window.staleNext=false;throw Error("ERR_BOT_CHANGED")}
         if(window.unknown){window.unknown=false;throw Error("ERR_BOT_UNKNOWN")}
         window.writes.push([scope,r])
         switch(r.action){
           case "bot.create":member={bot_id:id,label:r.label,head_version:0,status:"active",control_epoch:1};break
-          case "bot.revision.save":draft={draft_id:"draft",draft_rev:1,base_version:0,role:r};break
+          case "bot.revision.save":draft={draft_id:"draft",draft_rev:1,base_version:0,
+            role:{...r,...r.model&&{boundary:{location:"model",tools:r.tools}}}};break
           case "bot.trial":
             binding={status:"new",control_epoch:0,change_rev:0}
             trial={trial_id:"trial",draft_id:"project-draft",draft_ref:"draft",draft_rev:1,expires_ms:Date.now()+60000,verdict:"verified",current:true}
             break
           case "bot.revision.publish":member={...member,head_version:1};break
           case "bot.binding.enable":
+            if(draft.role.model)window.modelMember=true
             trial.current=false
             binding={status:"verified",phase:"verified",control_epoch:1,version:1,binding_rev:1,change_rev:1,checked_ms:Date.now(),stage:2}
             break
@@ -88,7 +101,8 @@ async function fixture(){
             <main/>
           </ProjectBots>
         </div>
-        {opened&&<BotMembers space={space} name="Alpha" onPick={v=>{window.picked=v;close()}}
+        {opened&&<BotMembers space={space} name="Alpha" session={window.online?"7".repeat(32):undefined}
+          onPick={v=>{window.picked=v;close()}}
           onOpen={key=>{window.record=key;close()}} onClose={close}/>}
       </div>))
     }
@@ -293,6 +307,42 @@ async function check(page){
   assert.equal(await page.evaluate(()=>window.writes.length),6)
 }
 
+async function modelCheck(page){
+  await page.evaluate(()=>window.resetModel())
+  const dialog=page.locator(".bm-dialog[open]")
+  await page.locator(".bot-members-entry").click()
+  await dialog.locator(".bm-add").click()
+  await dialog.locator("form input").fill("模型助理")
+  await dialog.locator(".bm-primary").click()
+  assert.equal(await dialog.locator("form select").inputValue(),"local")
+  await dialog.locator("form select").selectOption("model")
+  assert.equal(await dialog.getByRole("checkbox").count(),4)
+  assert.equal(await dialog.getByRole("checkbox",{checked:true}).count(),0)
+  await dialog.getByRole("checkbox",{name:"数值计算"}).check()
+  const fields=dialog.locator("form :is(input:not([type=checkbox]),textarea)")
+  for(const [index,value] of ["检查","计算","结果","正确"].entries())await fields.nth(index).fill(value)
+  await dialog.locator(".bm-primary").click()
+  await dialog.locator("form").waitFor({state:"detached"})
+  const route=dialog.locator("select")
+  assert.equal(await route.inputValue(),"")
+  assert.equal(await route.locator("option").count(),2,"A tool-enabled role cannot select a subscription")
+  const trial=dialog.getByRole("button",{name:"核对联网试跑"})
+  assert(await trial.isDisabled())
+  await route.selectOption("Gemini/example-api")
+  await trial.click()
+  await dialog.getByRole("button",{name:"发布职责 v1"}).click()
+  await dialog.getByRole("button",{name:"在此项目启用 v1"}).click()
+  await dialog.locator(".bm-version").waitFor()
+  const [writes,launches]=await page.evaluate(()=>[window.writes,window.launches])
+  assert.deepEqual(writes[1][1].tools,["calculate"])
+  assert.equal(writes[1][1].model,true)
+  assert.deepEqual(Object.keys(writes[2][1]).sort(),["action","bot_id","draft_id","draft_rev","expected"])
+  assert.deepEqual(launches,[{session:"7".repeat(32),route:{provider:"Gemini",model:"example-api"}}])
+  await dialog.locator('[role="tab"]').first().click()
+  await dialog.locator(".bm-primary").click()
+  assert.equal(await page.evaluate(()=>window.picked.model),true)
+}
+
 async function railCheck(page){
   const faces=page.locator(".bot-face")
   await page.evaluate(()=>window.startRail())
@@ -335,6 +385,7 @@ try{
   await page.goto(pathToFileURL(join(root,"index.html")).href)
   await check(page)
   await railCheck(page)
+  await modelCheck(page)
   await checkBotRoutes(page)
   await page.evaluate(()=>window.modelCenter())
   await page.locator('.tc-line[data-kind="bot_model"]').click()

@@ -9,7 +9,10 @@ pub(crate) use ctsk9::{exercise_history, seed_ctsk9, verify_ctsk9};
 mod leases;
 mod ledger;
 mod loop_host;
+mod member;
 pub(crate) use leases::Leases;
+#[cfg(test)]
+pub(crate) use member::exercise_member;
 mod oauth;
 mod provider_prompt;
 mod provider_wire;
@@ -471,7 +474,9 @@ fn serve(
     let mut flow = None;
     let mut catalog = None;
     let mut work = text::Runtime::default();
+    let mut members = member::Session::default();
     loop {
+        members.expire();
         let request = if let Some(req) = ui.backlog.pop_front() {
             req
         } else {
@@ -549,6 +554,16 @@ fn serve(
                 && !matches!(request.method.as_str(), "plan.status" | "model.status")
             {
                 Err(BUSY)
+            } else if request.method.starts_with("member.") {
+                if flow.is_some() {
+                    Err(BUSY)
+                } else {
+                    let result = members.call(tasks, s, &mut ui, &request);
+                    if matches!(result, Err("ERR_BOT_UNKNOWN")) {
+                        return Err(VAULT);
+                    }
+                    result
+                }
             } else {
                 handle(s, &mut flow, &mut catalog, &mut ui, &request)
             }

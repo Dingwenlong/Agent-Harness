@@ -5,7 +5,7 @@ import { basename, extname, isAbsolute, join } from "node:path"
 import { localLabels, type LocalInput, type ProjectState, type ReviewIntent,
   type PlanRow, type ProjectSource, type TaskDetail, type TaskRef, type TaskControl, type SessionWrite, type SessionKey, type Conversation } from "../../shared/projectTasks"
 import {parseProjectPlan} from "../../shared/projectPlan"
-import type {ProjectBridge} from "../tasks/projectCopy"
+import type {MemberChannel,ProjectBridge} from "../tasks/projectCopy"
 import { recall } from "../native/library"
 import {ProjectLoop, prepareLoopExit, type LoopChannel} from "../tasks/projectLoop"
 import {documentLimit,FileImportError,isDocument,parseDocument,saveParsedDocument} from "../native/documents"
@@ -184,7 +184,7 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(hell
       throw error
     }
     const response=await send<T>(cmd,subscription)
-    if(/^(console\.|session\.|dispatch\.|directory\.|bot\.|operation\.get$)/.test(operation.op)||
+    if(/^(console\.|session\.|dispatch\.|directory\.|bot\.|operation\.get$|plan\.permission$)/.test(operation.op)||
       operation.op==="space.page"||operation.op==="space.create"){
       try{await verifyBinding()}catch(error){
         if(subscription)void send({op:"console.unsubscribe",subscription:(response as {subscription:string}).subscription}).catch(()=>{})
@@ -208,6 +208,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let contexts:ContextJournal|undefined
   let authority=false
   let bots:ReturnType<typeof botHost>|undefined
+  let memberChannel:MemberChannel|undefined
+  let runningMember:{stop:string;cancel:AbortController}|undefined
   let botProject:string|undefined
   let canCenterBots=false,recipient=false,recipientEpoch=0
   let canObserve=false,canWatch=false,canDispatch=false,canCenter=false,disconnected=false
@@ -354,6 +356,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     botProject=space
   }
   function invalidate(){
+    runningMember?.cancel.abort()
     sessionEpoch++
     // Shared by disconnect, session release/open, archive and navigation.
     botProject=undefined
@@ -394,7 +397,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       }catch(e){
         if(channel==="attach"&&e instanceof FileImportError)throw Error(e.message)
         const code=e instanceof Error?e.message:""
-        if(channel.startsWith("bot-"))throw Error(["ERR_BOT_CANCELLED","ERR_BOT_UNKNOWN"].includes(code)?code:"ERR_BOT_CHANGED")
+        if(channel.startsWith("bot-"))throw Error(["ERR_BOT_CANCELLED","ERR_BOT_UNKNOWN","ERR_PLAN_CONSENT_REQUIRED","ERR_BOT_MODEL"].includes(code)?code:"ERR_BOT_CHANGED")
         throw Error(Object.hasOwn(errors,code)?errors[code]:"未能核实操作结果，请重开应用查看任务中心。")
       }finally{if(exclusive)busy=false;if(controlKey)controlling.delete(controlKey)}
     })
@@ -433,10 +436,16 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     }
     return result
   })
+  const modelHost=()=>bots?.canModel&&memberChannel?.available()&&authority&&!disconnected
   bind("bot-available",false,async input=>{
     requireValid(input===undefined)
     await ready()
-    return !disconnected&&bots?bots.available:{enabled:false,maintenance:false}
+    return !disconnected&&bots?{...bots.available,...modelHost()&&{model:true}}:{enabled:false,maintenance:false}
+  })
+  bind("bot-stop",false,async stop=>{
+    if(!runningMember||runningMember.stop!==stop||!win.isVisible()||!win.isFocused()||!win.isEnabled())return false
+    runningMember.cancel.abort()
+    return true
   })
   bind("bot-recover",true,async(space,v)=>{
     const session=sessionEpoch,language=botLanguage()
@@ -452,11 +461,30 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       const session=sessionEpoch,receiver=recipientEpoch
       const current=()=>live(v)&&session===sessionEpoch&&receiver===recipientEpoch&&!releasing&&!disconnected
       await ready()
-      requireValid(exact(input,["space","request"])&&bots&&current())
-      const {space,request}=input
+      const model=mode==="apply"&&exact(input,["space","request","launch","stop"])
+      requireValid((model||exact(input,["space","request"]))&&bots&&current())
+      const {space,request,launch,stop}=input
       const target=space??(request?.action==="bot.revision.publish"?request.space:null)
       if(target!==null)enterBotProject(target)
       if(request?.action==="assignment.request")requireValid(recipient&&same(space,request.session))
+      if(request?.model===true)requireValid(modelHost()&&recipient)
+      if(model){
+        const scope=currentScope(),channel=memberChannel
+        requireValid(modelHost()&&channel&&scope&&scope.space===space&&launch?.session===scope.session&&
+          recipient&&valid(stop)&&!runningMember)
+        const cancel=new AbortController()
+        const active=()=>current()&&recipient&&!cancel.signal.aborted&&same(scope.space,scope.session)
+        runningMember={stop,cancel}
+        try{
+          return await bots.invoke(true,space,request,active,{launch,run:async perform=>{
+            const read=()=>send<string>({op:"plan.permission",...scope})
+            const baseline=await read()
+            requireValid(active()&&typeof baseline==="string"&&/^[0-9a-f]{64}$/.test(baseline))
+            const permit=async()=>active()&&await read().catch(()=>undefined)===baseline&&active()
+            return channel.run(scope,cancel.signal,active,permit,perform)
+          }})
+        }finally{runningMember=undefined}
+      }
       return bots.invoke(mode==="apply",space,request,current)
     })
   }
@@ -1250,7 +1278,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   // window can initiate a copy. It cannot supply a project or task key.
   return {
     list,
-    recipient:(enabled:boolean)=>{recipient=enabled;recipientEpoch++},
+    recipient:(enabled:boolean)=>{runningMember?.cancel.abort();recipient=enabled;recipientEpoch++},
+    bindMember:channel=>{requireValid(!memberChannel);memberChannel=channel},
     deleteBoard:async(board:number,revision:number)=>{
       requireValid(studio&&!deletingBoard)
       deletingBoard=true
@@ -1277,7 +1306,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       return currentScope()
     },
     background:()=>loop?.authorized()?loop:attached?.job,
-    invalidateDispatch:gates.clear,
+    invalidateDispatch:()=>{runningMember?.cancel.abort();gates.clear()},
     ensureLedger:async()=>{await ready()},
     async leave(run:ProjectLoop,stop:boolean){
       if(!await prepareLoopExit(run,currentLoop,stop))return false

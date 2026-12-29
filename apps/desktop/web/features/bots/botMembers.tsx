@@ -1,6 +1,7 @@
 import React,{useCallback,useEffect,useId,useLayoutEffect,useRef,useState} from "react"
 import {Bot,CheckCircle2,ChevronRight,FileText,Plus,RefreshCw,X} from "lucide-react"
-import type {BotApi,BotPick} from "../../../shared/bots"
+import type {BotApi,BotLaunch,BotPick,BotTool} from "../../../shared/bots"
+import {MemberProgress,ToolScope,TrialRoute} from "./modelMember"
 import {text as tr,uiLocale} from "../../../shared/uiLocale"
 import "./botMembers.css"
 
@@ -13,7 +14,8 @@ type Member={
   bot_id:string;label:string;head_version:number;control_epoch:number;status:"active"|"paused"|"archived"
   profile_ref?:string;binding?:Binding;available?:boolean;model_member?:boolean
 }
-type Role={role:string;instructions:string;deliverable:string;requirements:string[]}
+type Role={role:string;instructions:string;deliverable:string;requirements:string[]
+  boundary?:{location:string;tools?:BotTool[]}}
 type Draft={draft_id:string;draft_rev:number;base_version:number;role:Role}
 type Trial={trial_id:string;draft_ref?:string;draft_rev:number;expires_ms:number;verdict:string;current:boolean}
 type Skill={name:string;slug:string;version:number;digest:string;checks:("order"|"coverage"|"duplicates")[]}
@@ -28,16 +30,16 @@ type Details={
   options:Skill[];skills:Skill[]
 }
 type Props={
-  space:string;name:string;onPick:(p:BotPick)=>void;onOpen:(id:string)=>void;onClose:()=>void
+  space:string;name:string;session?:string;onPick:(p:BotPick)=>void;onOpen:(id:string)=>void;onClose:()=>void
 }
-type Write=(space:string|null,request:Record<string,unknown>)=>Promise<boolean>
-type Mode={enabled:boolean;maintenance:boolean}
+type Write=(space:string|null,request:Record<string,unknown>,launch?:BotLaunch)=>Promise<boolean>
+type Mode={enabled:boolean;maintenance:boolean;model?:boolean;session?:string}
 const tabs=["chat","role","memory","skills","routines","work"] as const
 type Tab=typeof tabs[number]
 
 function status(member:Member){
   if(member.status!=="active")return member.status
-  if(member.available)return "verified"
+  if(member.available||member.model_member)return "verified"
   const state=member.binding?.status
   if(!state||state==="new")return "unbound"
   return ["paused","revoked","failed"].includes(state)?state:"check"
@@ -80,13 +82,13 @@ export function BotMembers(props:Props){
   return <MemberDialog key={props.space} {...props}/>
 }
 
-function MemberDialog({space,name,onClose,onPick,onOpen}:Props){
+function MemberDialog({space,name,session,onClose,onPick,onOpen}:Props){
   const panel=useRef<HTMLDialogElement>(null)
   const [data,setData]=useState<Awaited<ReturnType<typeof load>>>()
   const [tab,show]=useState<Tab>("chat")
   const [creating,create]=useState(false)
   const [label,rename]=useState("")
-  const [busy,wait]=useState<"load"|"busy"|undefined>("load")
+  const [busy,wait]=useState<"load"|"busy"|"model"|undefined>("load")
   const [error,fail]=useState("")
   const [receipt,report]=useState("")
   const [unsaved,keep]=useState<{id:string;body:string}>()
@@ -126,15 +128,15 @@ function MemberDialog({space,name,onClose,onPick,onOpen}:Props){
       if(origin instanceof HTMLElement&&origin.isConnected)origin.focus({preventScroll:true})
     }
   },[refresh])
-  const write:Write=async(scope,request)=>{
+  const write:Write=async(scope,request,launch)=>{
     if(lock.current||busy)return false
     lock.current=true
     const seq=++serial.current
-    wait("busy")
+    wait(launch?"model":"busy")
     report("")
     fail("")
     try{
-      const result=await window.harness.bots!.apply(scope,request) as {bot_id:string;status:string}
+      const result=await window.harness.bots!.apply(scope,request,launch) as {bot_id:string;status:string}
       if(seq!==serial.current)return false
       if(result?.status!=="accepted"||!result.bot_id)throw Error("ERR_BOT_UNKNOWN")
       if(request.action==="bot.revision.save")keep(undefined)
@@ -156,7 +158,8 @@ function MemberDialog({space,name,onClose,onPick,onOpen}:Props){
             }
           }
           setData(undefined)
-          fail(code.includes("ERR_BOT_UNKNOWN")?"unknown":"error")
+          fail(code.includes("ERR_BOT_UNKNOWN")?"unknown":code.includes("ERR_PLAN_CONSENT_REQUIRED")?"consent":
+            launch?"modelError":"error")
         }
         wait(undefined)
       }
@@ -184,14 +187,14 @@ function MemberDialog({space,name,onClose,onPick,onOpen}:Props){
   const details=data?.details
   const enabled=data?.mode.enabled
   return <dialog ref={panel} className="bm-dialog" aria-labelledby={title}
-    onCancel={e=>{e.preventDefault();if(busy!=="busy")onClose()}}>
+    onCancel={e=>{e.preventDefault();if(!lock.current)onClose()}}>
     <header className="bm-header">
       <h2 id={title}>{tr("bm.title")}</h2>
       <span title={name}>{name}</span>
       {window.harness.bots?.recover&&<button disabled={!!busy} className="bm-recover" onClick={()=>void recover()}>{tr("bm.recover")}</button>}
       <button aria-label={tr("bm.reload")} title={tr("bm.reload")} disabled={!!busy}
         onClick={()=>void refresh(details?.member.bot_id)}><RefreshCw/></button>
-      <button aria-label={tr("bm.close")} disabled={busy==="busy"} onClick={onClose}><X/></button>
+      <button aria-label={tr("bm.close")} disabled={busy==="busy"||busy==="model"} onClick={onClose}><X/></button>
     </header>
     {receipt&&<div className="bm-receipt" role="status">{tr("bm.result."+receipt)}</div>}
     <div className="bm-layout" inert={!!busy}>
@@ -216,11 +219,11 @@ function MemberDialog({space,name,onClose,onPick,onOpen}:Props){
             <div className="bm-actions"><button className="bm-primary" disabled={!label.trim()}>{tr("bm.create")}</button>
               <button type="button" onClick={()=>create(false)}>{tr("bm.cancel")}</button></div>
           </form>:details?<MemberView key={details.member.bot_id} details={details} space={space}
-            tab={tab} show={show} mode={data.mode} write={write} onOpen={onOpen} onPick={onPick}/>:
+            tab={tab} show={show} mode={{...data.mode,session}} write={write} onOpen={onOpen} onPick={onPick}/>:
             <><h3>{tr("bm.empty")}</h3><p>{tr(enabled?"bm.intro":data.mode.maintenance?"bm.restricted":"bm.readOnly")}</p></>}
       </section>
     </div>
-    {busy&&<div className="bm-wait" role="status">{tr("bm."+busy)}</div>}
+    {busy==="model"?<MemberProgress/>:busy&&<div className="bm-wait" role="status">{tr("bm."+busy)}</div>}
   </dialog>
 }
 
@@ -230,6 +233,8 @@ function MemberView({details,tab,show,mode,write,space,onPick,onOpen}:{
 }){
   const row=details.member
   const b=row.binding
+  const network=row.model_member||(!details.bound&&(details.draft??details.published)?.role.boundary?.location==="model")
+  const allowed=mode.model&&mode.session
   const prefix=useId()
   const active=tabs.indexOf(tab)
   return <>
@@ -249,18 +254,20 @@ function MemberView({details,tab,show,mode,write,space,onPick,onOpen}:{
       {!mode.enabled&&<p>{tr(mode.maintenance?"bm.restricted":"bm.readOnly")}</p>}
       {tab==="chat"&&<>
         <p>{details.bound?.role.role??details.published?.role.role??details.draft?.role.role}</p>
-        <p>{tr(row.model_member?"bm.modelPending":"bm.boundary")}</p>
-        {row.model_member?null:row.available&&mode.enabled&&b?.version&&b.binding_rev?
-          <><button className="bm-primary" onClick={()=>onPick({bot_id:row.bot_id,label:row.label,version:b.version!,expected:b.binding_rev!})}>
+        <p>{tr(network?(!mode.model?"bm.modelPending":!mode.session?"bm.session":"bm.modelBoundary"):"bm.boundary")}</p>
+        {row.model_member&&!allowed?null:(row.model_member?allowed:row.available)&&mode.enabled&&b?.version&&b.binding_rev?
+          <><button className="bm-primary" onClick={()=>onPick({bot_id:row.bot_id,label:row.label,version:b.version!,expected:b.binding_rev!,
+            ...row.model_member&&{model:true}})}>
             {tr("bm.invite")}</button><p>{tr("bm.note")}</p></>:
           <button onClick={()=>show("role")}>{tr("bm.setup")}<ChevronRight/></button>}
       </>}
       {tab==="role"&&<RolePanel details={details} mode={mode} write={write} space={space}/>}
       {tab==="memory"&&<p>{tr("bm.noMemory")}</p>}
-      {tab==="skills"&&<><p>{tr(row.model_member?"bm.modelPending":"bm.boundary")}</p>
+      {tab==="skills"&&(network?<><p>{tr("bm.toolLimit")}</p>
+        <ToolScope tools={(details.bound??details.draft??details.published)?.role.boundary?.tools??[]}/></>:<><p>{tr("bm.boundary")}</p>
         {details.skills.length?<ol>{details.skills.map(s=><li key={s.slug}>{skillLabel(s)}</li>)}</ol>:
           <p>{tr(row.available?"bm.noSkills":"bm.missing")}</p>}
-      </>}
+      </>)}
       {tab==="routines"&&<p>{tr("bm.noRoutines")}</p>}
       {tab==="work"&&(details.work.length?details.work.map(w=>w.kind==="bot_model"?
         <div className="bm-record" key={w.task_id}><FileText/><span>{tr("bm.modelRecord")} · v{w.version}</span>{workStatus(w)}</div>:
@@ -287,6 +294,7 @@ function RolePanel({details,space,mode,write}:{details:Details;space:string;mode
   const [chosen,choose]=useState<Skill[]>([])
   const [now,tick]=useState(()=>Date.now())
   const candidate=draft??published
+  const network=candidate?.role.boundary?.location==="model"
   const evidence=trials.find(t=>t.draft_ref===candidate?.draft_id&&t.draft_rev===candidate?.draft_rev)
   const expires=evidence?.expires_ms??0
   useEffect(()=>{
@@ -295,11 +303,11 @@ function RolePanel({details,space,mode,write}:{details:Details;space:string;mode
     const timer=setTimeout(()=>tick(Date.now()),Math.max(0,expires-Date.now()+1))
     return ()=>clearTimeout(timer)
   },[expires])
-  const editAllowed=mode.enabled&&row.status!=="archived"
-  const trialAllowed=mode.enabled&&row.status==="active"&&
+  const editAllowed=mode.enabled&&row.status!=="archived"&&(!network||mode.model)
+  const trialAllowed=mode.enabled&&(!network||mode.model)&&row.status==="active"&&
     !["paused","pending","applied_unverified"].includes(b?.status??"")
   const eligible=!repeat&&evidence?.verdict==="verified"&&evidence.current&&expires>now
-  const needTrial=!!draft||!row.available||b?.version!==row.head_version||repeat||eligible
+  const needTrial=!!draft||!(row.available||row.model_member)||b?.version!==row.head_version||repeat||eligible
   const runTrial=async(d:Draft)=>{
     if(await write(space,{action:"bot.trial",bot_id,draft_id:d.draft_id,draft_rev:d.draft_rev,expected,
       sample:sample.trim(),skills:chosen.map(({slug,version,digest})=>({slug,version,digest}))}))retest(false)
@@ -314,7 +322,7 @@ function RolePanel({details,space,mode,write}:{details:Details;space:string;mode
       </>}
     </div>}
     {editAllowed&&(edit||!candidate)?
-      <RoleEditor key={candidate?.draft_id??"initial"} initial={candidate?.role}
+      <RoleEditor key={candidate?.draft_id??"initial"} initial={candidate?.role} models={mode.model}
         save={async role=>{
           const saved=await write(null,{action:"bot.revision.save",bot_id:workspaceId,expected:draft?.draft_rev??0,
             base_version:row.head_version,...(draft?{draft_id:draft.draft_id}:{}),...role})
@@ -326,14 +334,20 @@ function RolePanel({details,space,mode,write}:{details:Details;space:string;mode
           {editAllowed&&<button onClick={()=>editing(true)}>{tr("bm.edit")}</button>}
         </div>
         <dl>
+          <dt>{tr("bm.execution")}</dt><dd>{tr(network?"bm.network":"bm.device")}</dd>
           <dt>{tr("bm.job")}</dt><dd>{candidate.role.role}</dd>
           <dt>{tr("bm.instructions")}</dt><dd>{candidate.role.instructions}</dd>
           <dt>{tr("bm.deliverable")}</dt><dd>{candidate.role.deliverable}</dd>
           <dt>{tr("bm.criteria")}</dt><dd>{candidate.role.requirements.join("\n")}</dd>
         </dl>
-        {trialAllowed&&!needTrial&&!!details.options.length&&<button onClick={()=>retest(true)}>{tr("bm.recheck")}</button>}
+        {network&&<ToolScope tools={candidate.role.boundary?.tools??[]}/>}
+        {network&&!mode.model&&<p>{tr("bm.modelPending")}</p>}
+        {trialAllowed&&!needTrial&&(network||!!details.options.length)&&<button onClick={()=>retest(true)}>{tr(network?"bm.repeat":"bm.recheck")}</button>}
         {trialAllowed&&needTrial&&<>
-          {eligible?<p>{tr("bm.savedTrial")}</p>:<>
+          {eligible?<p>{tr(network?"bm.modelSaved":"bm.savedTrial")}</p>:network?
+            <TrialRoute key={candidate.draft_id+candidate.draft_rev} session={mode.session} apiOnly={!!candidate.role.boundary?.tools?.length}
+              start={route=>void write(space,{action:"bot.trial",bot_id,draft_id:candidate.draft_id,
+                draft_rev:candidate.draft_rev,expected},{session:mode.session!,route}).then(ok=>{if(ok)retest(false)})}/>:<>
             <label>{tr("bm.sample")}<textarea rows={2} maxLength={500} value={sample} onChange={e=>fill(e.target.value)}/></label>
             {!!details.options.length&&<fieldset><legend>{tr("bm.method")}</legend>
               {details.options.map(s=>{
@@ -345,10 +359,10 @@ function RolePanel({details,space,mode,write}:{details:Details;space:string;mode
             </fieldset>}
             <p>{tr("bm.trialNote")}</p>
           </>}
-          {evidence&&!repeat&&<p className={eligible?"bm-pass":"bm-warn"}>{tr(eligible?"bm.pass":expires<=now?"bm.expired":
+          {evidence&&!repeat&&<p className={eligible?"bm-pass":"bm-warn"}>{tr(eligible?(network?"bm.modelPass":"bm.pass"):expires<=now?"bm.expired":
             evidence.verdict==="failed"?"bm.failed":"bm.stale")}</p>}
           <div className="bm-actions">
-            {eligible?<button onClick={()=>retest(true)}>{tr("bm.repeat")}</button>:
+            {eligible?<button onClick={()=>retest(true)}>{tr("bm.repeat")}</button>:network?null:
               <button disabled={!sample.trim()} className="bm-primary" onClick={()=>void runTrial(candidate)}>{tr("bm.trial")}</button>}
             {eligible&&evidence&&(draft?
               <button className="bm-primary" onClick={()=>void write(null,{action:"bot.revision.publish",space,bot_id:workspaceId,
@@ -375,7 +389,9 @@ function RolePanel({details,space,mode,write}:{details:Details;space:string;mode
   </>
 }
 
-function RoleEditor({initial,save,cancel}:{initial?:Role;save:(role:Role)=>Promise<void>;cancel?:()=>void}){
+function RoleEditor({initial,save,cancel,models}:{initial?:Role;save:(role:Role&{model?:boolean;tools?:BotTool[]})=>Promise<void>;cancel?:()=>void;models?:boolean}){
+  const [network,select]=useState(initial?.boundary?.location==="model")
+  const [tools,choose]=useState<BotTool[]>(initial?.boundary?.tools??[])
   const [role,setRole]=useState(initial?.role??"")
   const [instructions,setInstructions]=useState(initial?.instructions??"")
   const [deliverable,setDeliverable]=useState(initial?.deliverable??"")
@@ -385,9 +401,17 @@ function RoleEditor({initial,save,cancel}:{initial?:Role;save:(role:Role)=>Promi
     requirements.length<=8&&requirements.every(r=>r.length<=200)
   return <form onSubmit={e=>{
     e.preventDefault()
-    if(valid)void save({role:role.trim(),instructions:instructions.trim(),deliverable:deliverable.trim(),requirements})
+    if(valid)void save({role:role.trim(),instructions:instructions.trim(),deliverable:deliverable.trim(),requirements,
+      ...network&&{model:true,tools}})
   }}>
-    <p>{tr("bm.boundary")}</p>
+    {models&&<label>{tr("bm.execution")}
+      <select value={network?"model":"local"} onChange={e=>select(e.target.value==="model")}>
+        <option value="local">{tr("bm.device")}</option>
+        <option value="model">{tr("bm.network")}</option>
+      </select>
+    </label>}
+    <p>{tr(network?"bm.modelBoundary":"bm.boundary")}</p>
+    {network&&<ToolScope tools={tools} choose={choose}/>}
     <label>{tr("bm.job")}<input required value={role} maxLength={128} onChange={e=>setRole(e.target.value)}/></label>
     <label>{tr("bm.instructions")}<textarea required rows={3} value={instructions} maxLength={2000} onChange={e=>setInstructions(e.target.value)}/></label>
     <label>{tr("bm.deliverable")}<input required value={deliverable} maxLength={200} onChange={e=>setDeliverable(e.target.value)}/></label>

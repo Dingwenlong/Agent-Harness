@@ -5,6 +5,7 @@ import {mkdtemp,rm} from "node:fs/promises"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {runInNewContext} from "node:vm"
+import {checkMemberChannel} from "./memberChannel.mjs"
 const result=await build({stdin:{contents:'export * from "./electron/tasks/botHost"; export * from "./electron/security/pendingOperation"',
   resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"esm",platform:"node"})
 const {botHost,botJournal,botScope,contextJournal,pendingJournal}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].contents).toString("base64"))
@@ -117,6 +118,93 @@ async function scopedRefs(){
 }
 await scopedRefs()
 
+// Private member transport, actual reference resolution and journal lifecycle.
+// The model daemon is never contacted by this fixture.
+async function memberLease(){
+  const session="8".repeat(32),draft="9".repeat(32),intent="a".repeat(32)
+  const log=[],stored=[]
+  const journal={...client,list:()=>stored.slice(),record:p=>{stored.push(p);return true},
+    clear:p=>{assert.equal(p,stored[0]);stored.shift()}}
+  let outcome="accepted",readback="unknown",revoked=false
+  const send=async cmd=>{
+    log.push(cmd)
+    if(cmd.op==="operation.get")return {status:readback,action:cmd.action,bot_id:member,op_ref:hash,request_digest:hash}
+    assert.equal(cmd.op,"bot.read","model actions must not fall back to local commands")
+    return {bot_id:member,draft_id:draft,model_member:true,route:{account:"hidden"},
+      role:{boundary:{location:"model",tools:["calculate"]}}}
+  }
+  const features=[...caps,"bot_model_v1","bot_trial_v1","bot_draft_v1"]
+  const names=[...actions,"bot.trial","bot.revision.save"]
+  const on=botHost(send,workspace,features,names,journal,true)
+  const item=await on.invoke(false,space,{action:"bot.binding.list"},current)
+  assert.deepEqual(item.role.boundary,{location:"model",tools:["calculate"]})
+  assert.equal(item.route,undefined)
+  const trial={action:"bot.trial",bot_id:item.bot_id,draft_id:item.draft_id,draft_rev:1,expected:0}
+  const order={action:"assignment.request",bot_id:item.bot_id,version:1,expected:1,generation:2,session,goal:"synthetic"}
+  const route={provider:"Claude",model:"offline"}
+  const run=async perform=>perform(async(method,p)=>{
+    log.push({method,...p})
+    if(method==="member.prepare"){
+      assert.equal(stored.length,0)
+      if(outcome==="stale")revoked=true
+      return {intent_ref:intent,request_digest:hash,expires_ms:Date.now()+10000}
+    }
+    assert.deepEqual(Object.keys(p).sort(),["action","intent_ref","op_key","request_digest","space"])
+    if(method==="member.cancel")return {}
+    assert.equal(method,"member.commit")
+    assert.equal(stored.length,1)
+    assert.equal(stored[0].subject,member)
+    assert.equal(stored[0].op_key,p.op_key)
+    assert(!Object.hasOwn(stored[0],"goal")&&!Object.hasOwn(stored[0],"route"))
+    assert.equal(p.intent_ref,intent)
+    if(outcome==="disconnect")throw Error("disconnected")
+    if(outcome==="cancel")return {status:"rejected",code:"cancelled",request_digest:hash}
+    return {status:"accepted",action:p.action,bot_id:member,target_id:session,op_ref:hash,request_digest:hash,permit:"hidden"}
+  })
+  const apply=(request,launch)=>on.invoke(true,space,request,()=>!revoked,{launch,run})
+  for(const host of [botHost(send,workspace,caps,names,journal,true),botHost(send,workspace,features,names,journal,false)]){
+    assert.equal(host.canModel,false)
+    await assert.rejects(host.invoke(true,space,trial,current,{launch:{session,route},run}))
+  }
+  for(const bad of [{session},{session,route:{...route,account:"secret"}},{session,route,proof:hash},
+    {session,route:{...route,provider:"unknown"}},{session,route:{...route,model:"a/../b"}}]){
+    await assert.rejects(apply(trial,bad))
+  }
+  await assert.rejects(apply({...trial,sample:"unsafe"},{session,route}))
+  await assert.rejects(apply({...order,permit:hash},{session}))
+  await assert.rejects(apply(order,{session,route}))
+  await assert.rejects(apply(order,{session:draft}))
+  for(const tools of [["read_file"],["calculate","calculate"]]){
+    await assert.rejects(on.invoke(true,null,{action:"bot.revision.save",model:true,tools},current))
+  }
+  assert.equal(log.length,1)
+  const result=await apply(trial,{session,route})
+  assert.equal(result.permit,undefined)
+  assert.deepEqual(log.at(-2).route,route)
+  assert.equal(log.at(-2).session,session)
+  assert.deepEqual(log.at(-2).request,{...trial,bot_id:member,draft_id:draft})
+  assert.equal(stored.length,0)
+  outcome="stale"
+  await assert.rejects(apply(order,{session}),/ERR_BOT_CHANGED/)
+  assert.equal(log.at(-1).method,"member.cancel")
+  assert.equal(stored.length,0)
+  revoked=false
+  outcome="cancel"
+  await assert.rejects(apply(order,{session}),/ERR_BOT_CANCELLED/)
+  assert(!Object.hasOwn(log.at(-2),"route"))
+  assert.equal(stored.length,0)
+  outcome="disconnect"
+  await assert.rejects(apply(order,{session}),/ERR_BOT_UNKNOWN/)
+  assert.equal(stored.length,1)
+  const before=log.length
+  await assert.rejects(apply(order,{session}),/ERR_BOT_UNKNOWN/)
+  readback="accepted"
+  await assert.rejects(apply(order,{session}),/ERR_BOT_CHANGED/)
+  assert.deepEqual(log.slice(before).map(row=>row.op),["operation.get","operation.get"])
+  assert.equal(stored.length,0)
+}
+await memberLease()
+
 const dir=await mkdtemp(join(tmpdir(),"centaurus-bot-journal-"))
 try{
   if(process.platform==="win32"){
@@ -189,8 +277,9 @@ try{
 // before selection must fail even after the user removes the recipient.
 const preload=await build({entryPoints:["electron/preload.ts"],bundle:true,write:false,platform:"node",format:"cjs",external:["electron"]})
 let api
-const listeners=[],calls=[]
-const ipcRenderer={on(){},invoke:async(name,args)=>{calls.push([name,args]);return true}}
+const listeners=[],calls=[],clicks=[]
+let deferred
+const ipcRenderer={on(){},invoke:async(name,args)=>{calls.push([name,args]);return name==="project-bot-apply"?deferred.promise:true}}
 class Element{}
 class KeyboardEvent{}
 const button={dataset:{chatTicket:"abc"},getClientRects:()=>[1],contains:()=>true,removeAttribute(){delete this.dataset.chatTicket}}
@@ -198,7 +287,7 @@ const field={value:"hello",getClientRects:()=>[1]}
 const box={querySelector:sel=>sel.startsWith("button")?button:field,closest:()=>null}
 const target=Object.assign(new Element(),{closest:()=>box})
 runInNewContext(preload.outputFiles[0].text,{require:name=>{assert.equal(name,"electron");return {ipcRenderer,contextBridge:{exposeInMainWorld:(_,v)=>api=v}}},
-  Element,KeyboardEvent,setTimeout,window:{addEventListener:(name,fn)=>{if(name==="click"&&fn.name==="captureChat")listeners.push(fn)}},
+  Element,KeyboardEvent,crypto,setTimeout,window:{addEventListener:(name,fn)=>{if(name==="click"){clicks.push(fn);if(fn.name==="captureChat")listeners.push(fn)}}},
   document:{hasFocus:()=>true,querySelectorAll:()=>[button]},performance})
 assert.equal(listeners.length,1)
 const click=()=>listeners[0]({isTrusted:true,target})
@@ -219,4 +308,23 @@ button.dataset.chatTicket="new"
 click()
 await api.claimChat("new","hello")()
 assert.equal(calls.at(-1)[1].ticket,"new")
+const session="a".repeat(32)
+await assert.rejects(api.bots.apply(space,{action:"bot.trial"},{session}),/ERR_BOT_CHANGED/)
+await api.recipient(true)
+deferred=Promise.withResolvers()
+const running=api.bots.apply(space,{action:"assignment.request"},{session})
+assert.equal(calls.at(-1)[0],"project-bot-apply")
+const token=calls.at(-1)[1].stop
+assert.match(token,/^[a-f0-9]{32}$/)
+const stopButton=Object.assign(new Element(),{closest:sel=>sel==="button[data-member-stop]:enabled"?stopButton:null,getClientRects:()=>[1]})
+const stop=trusted=>clicks.find(fn=>fn.name==="captureMemberStop")({isTrusted:trusted,target:stopButton})
+stop(false)
+assert.equal(calls.at(-1)[0],"project-bot-apply")
+stop(true)
+assert.deepEqual(calls.at(-1),["project-bot-stop",token])
+deferred.resolve(true)
+await running
+stop(true)
+assert.equal(calls.filter(([name])=>name==="project-bot-stop").length,1)
+if(process.platform==="win32")await checkMemberChannel()
 console.log("B2 bot host and preload boundaries passed")
