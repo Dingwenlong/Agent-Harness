@@ -322,10 +322,25 @@ async function modelCheck(page){
   await dialog.getByRole("checkbox",{name:"数值计算"}).check()
   const fields=dialog.locator("form :is(input:not([type=checkbox]),textarea)")
   for(const [index,value] of ["检查","计算","结果","正确"].entries())await fields.nth(index).fill(value)
+  await page.evaluate(()=>{
+    const models=window.harness.configuredModels
+    window.modelReads=0
+    window.harness.configuredModels=async()=>++window.modelReads===1?{busy:true,custom:[]}:models()
+  })
   await dialog.locator(".bm-primary").click()
   await dialog.locator("form").waitFor({state:"detached"})
   const route=dialog.locator("select")
+  for(const [locale,hint,retry] of [["en","The model connection is busy.","Retry"],
+    ["zh-TW","模型管道忙碌中","重試"],["zh-CN","模型通道正忙","重试"]]){
+    await page.evaluate(lang=>window.render(lang),locale)
+    await dialog.getByRole("status").filter({hasText:hint}).waitFor()
+    assert.equal(await dialog.getByRole("button",{name:retry,exact:true}).count(),1)
+    assert.equal(await dialog.locator(".bm-warn,select").count(),0)
+  }
+  const reads=await page.evaluate(()=>window.reads.length)
+  await dialog.getByRole("button",{name:"重试",exact:true}).click()
   assert.equal(await route.inputValue(),"")
+  assert.deepEqual(await page.evaluate(()=>[window.modelReads,window.reads.length,window.launches.length]),[2,reads,0])
   assert.equal(await route.locator("option").count(),2,"A tool-enabled role cannot select a subscription")
   const trial=dialog.getByRole("button",{name:"核对联网试跑"})
   assert(await trial.isDisabled())

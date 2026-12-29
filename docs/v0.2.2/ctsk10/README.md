@@ -1,6 +1,6 @@
 # CTSK 10 候选模式与隔离迁库、恢复演练
 
-**`afecdfe` 已签核，B2 模型路由修订待复核。** [技术评审](../b2-tech-review.md)及 `540372c`、`afecdfe` 的原始演练证据保留在下文。当前模式以本页的“项目路由与会话许可”及 [schema.sha256](schema.sha256) 为准。打开与恢复边界见 [内核验证](../b2-kernel.md)，业务验收见 [实施记录](../b2-implementation.md)。
+**CTSK 10 模式及隔离演练已签核，含 `20e9d7c` 的模型路由修订。** [技术评审](../b2-tech-review.md)及 `540372c`、`afecdfe` 的原始演练证据保留在下文。当前模式以本页的“项目路由与会话许可”及 [schema.sha256](schema.sha256) 为准。打开与恢复边界见 [内核验证](../b2-kernel.md)，业务验收见 [实施记录](../b2-implementation.md)。
 
 ## 复核入口
 
@@ -20,7 +20,7 @@
 | [已签核 CTSK 9](../../v0.2.1/ctsk9/README.md) 原 Python `repr` 口径 | `d1e7f1635f7bceed4cea42656709a117f0e739b054b668de42cb0ed6027e671e` |
 | 同一 CTSK 9，按本次跨语言口径 | `e13fc02ad04aea5245afd51eee28d562be66bcaaa0d2a4eac1cc6230656624c1` |
 | `afecdfe` 的 CTSK 10 旧候选，限历史对照 | `52d9a1d644acb9efe63624aa337ac2f4adcff7d5fe024d07b28cec616d192608` |
-| 本轮 CTSK 10 候选，项目路由与会话许可分离 | `c5ab3bb200241590b8fa78c05d4f768cc211bba140cd7192782fac63bf80722d` |
+| `20e9d7c` 已签核 CTSK 10，项目路由与会话许可分离 | `c5ab3bb200241590b8fa78c05d4f768cc211bba140cd7192782fac63bf80722d` |
 
 读取 `main.sqlite_schema` 的 `(type,name,tbl_name,sql)`，含自动索引的 NULL，按 `type,name` 排序，仅统一 SQL 的 CRLF 为 LF。对行数组的紧凑 UTF-8 JSON 求 SHA-256，不转义非 ASCII。Rust 用 `agent_proto::digest`，Python 用 `ensure_ascii=False` 和无空格分隔符。两者独立对照固定摘要。变更候选须重新核查结构差异及演练结果，不在复跑时自动更新摘要。
 

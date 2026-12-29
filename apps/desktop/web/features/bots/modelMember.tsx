@@ -18,21 +18,29 @@ export function ToolScope({tools,choose}:{tools:BotTool[];choose?:(tools:BotTool
 // Read only configured models. Never select a paid destination implicitly,
 // look up a catalog online or pass catalog tickets to an assignment.
 export function TrialRoute({session,apiOnly,start}:{session?:string;apiOnly:boolean;start:(r:BotRoute)=>void}){
-  const [items,list]=useState<BotRoute[]>()
+  const [items,list]=useState<BotRoute[]|"busy">()
+  const [attempt,retry]=useState(0)
   const [chosen,choose]=useState("")
   useEffect(()=>{
+    list(undefined)
+    choose("")
     if(!session)return
     let live=true
-    void window.harness.configuredModels().then(({plan,custom})=>{
+    void window.harness.configuredModels().then(({plan,custom,busy})=>{
       if(!live)return
+      if(busy){list("busy");return}
       const routes:BotRoute[]=custom.map(({id,model})=>({provider:id,model}))
       if(!apiOnly&&plan?.selected)routes.unshift({provider:"ChatGPT",model:plan.selected.slug})
       list(routes)
     }).catch(()=>{if(live)list([])})
     return ()=>{live=false}
-  },[session,apiOnly])
+  },[session,apiOnly,attempt])
   if(!session)return <p className="bm-warn">{tr("bm.session")}</p>
   if(!items)return <p>{tr("bm.load")}</p>
+  if(items==="busy")return <div className="bm-actions">
+    <p role="status">{tr("bm.modelsBusy")}</p>
+    <button type="button" onClick={()=>retry(n=>n+1)}>{tr("common.retry")}</button>
+  </div>
   if(!items.length)return <p className="bm-warn">{tr(apiOnly?"bm.configureApi":"bm.configure")}</p>
   const route=items.find(v=>v.provider+"/"+v.model===chosen)
   return <>

@@ -15,6 +15,7 @@ export const botLocale={
   "bm.toolLimit":["仅项目 API 可使用这些工具，每次调用单独确认。模型和工具合计最多 6 次。未选择工具时只请求模型 1 次。","Only project APIs can use these tools. Each tool call needs approval. Up to 6 calls across the model and tools, or a single model request if no tools are selected.","僅專案 API 可使用這些工具，每次呼叫均須確認。模型與工具合計最多 6 次。未選取工具時僅向模型提出 1 次要求。"],
   "bm.trialRoute":["试跑渠道与模型","Trial provider and model","試跑管道與模型"],
   "bm.selectRoute":["选择已配置的模型","Choose a configured model","選取已設定的模型"],
+  "bm.modelsBusy":["模型通道正忙，请稍后重试。","The model connection is busy. Try again shortly.","模型管道忙碌中，請稍後重試。"],
   "bm.configure":["请在设置中配置模型并授权当前会话。","Configure a model in Settings and authorize this chat.","請在設定中指定模型並授權目前的對話。"],
   "bm.configureApi":["已选择工具，请在设置中配置项目 API 模型。","With tools selected, configure a project API model in Settings.","已選取工具，請在設定中指定專案 API 模型。"],
   "bm.trialCloud":["核对后发送一次合成样例，可能消耗套餐额度或产生费用。试跑不调用工具，不携带会话历史和附件。","After review, one synthetic sample will be sent. Usage or charges may apply. No tools, chat history or attachments are included.","核對後會傳送一次合成範例，可能耗用方案額度或產生費用。試跑不呼叫工具，也不附上對話紀錄和附件。"],
