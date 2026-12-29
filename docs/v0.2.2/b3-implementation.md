@@ -1,6 +1,6 @@
 # V0.2.2 B3 实施记录
 
-**第一批 · 本机可撤回闭环，修订后待独立复验。** [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。本页记录在隔离资料根中验证的能力。B3 的 16 项主验仍需分批取证，[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
+**第一批已签核 · 本机可撤回闭环。** [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。本页记录在隔离资料根中验证的能力。B3 的 16 项主验仍需分批取证，[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
 
 ## 进入与退出
 
