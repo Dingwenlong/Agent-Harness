@@ -23,6 +23,19 @@ const INVALID: &str = "ERR_CUSTOM_INPUT";
 const FAILED: &str = "ERR_CUSTOM_STORE";
 const SHOW: u32 = WM_APP + 1;
 
+#[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+const CAPPED_SOL: &str = concat!(
+    "隔离联网测试 · OpenAI · api.openai.com · gpt-6.1-sol\r\n\r\n",
+    "点击「授权测试」仅授权本次最多 2 次固定合成请求。\r\n",
+    "1. 试跑，请模型原样返回随机 B2 短码。\r\n",
+    "2. 试跑通过后委托模型返回 B2-OK。\r\n",
+    "第二次发出后模拟本机暂停与撤权，已发请求仍可能计费。\r\n",
+    "不发送历史消息，不使用工具，不重试。\r\n\r\n",
+    "两次按标准费率合计在本机预留最多 0.122880 美元。\r\n",
+    "仅限已在服务商设置费用硬上限的专用测试密钥。\r\n",
+    "密钥仅用 Windows DPAPI 加密存入临时资料根，测试结束清理。",
+);
+
 thread_local! {
     // DialogBox runs the callback synchronously on the calling thread.
     // No raw pointers to Rust memory are accepted from window messages.
@@ -53,6 +66,13 @@ fn template(details: &str, remove: bool) -> Vec<u32> {
         | WS_SYSMENU
         | (DS_SETFONT | DS_MODALFRAME | DS_CENTER | DS_SETFOREGROUND) as u32;
     let bottom = if remove { 87 } else { 147 };
+    let confirm = if remove { "移除" } else { "保存" };
+    #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+    let (bottom, confirm) = if !remove && details == CAPPED_SOL {
+        (184, "授权测试")
+    } else {
+        (bottom, confirm)
+    };
     let mut words = vec![
         style as u16,
         (style >> 16) as u16,
@@ -118,7 +138,7 @@ fn template(details: &str, remove: bool) -> Vec<u32> {
         IDOK as u16,
         [308, bottom, 54, 18],
         WS_TABSTOP,
-        if remove { "移除" } else { "保存" },
+        confirm,
     );
     if words.len() % 2 != 0 {
         words.push(0);
@@ -258,6 +278,15 @@ pub(super) fn ask(
         .transpose()
 }
 
+#[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+pub(super) fn capped_sol(
+    live: &Arc<AtomicBool>,
+) -> Result<Option<Zeroizing<String>>, &'static str> {
+    prompt(CAPPED_SOL, false, live)?
+        .map(|buf| decode(&buf, false))
+        .transpose()
+}
+
 pub(super) fn confirm_remove(provider: &str, model: &str, live: &Arc<AtomicBool>) -> bool {
     let Ok(model) = display_model(model) else {
         return false;
@@ -271,6 +300,31 @@ pub(super) fn confirm_remove(provider: &str, model: &str, live: &Arc<AtomicBool>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+    #[test]
+    fn capped_sol_discloses_the_test_and_defaults_to_cancel() {
+        let closed = Arc::new(AtomicBool::new(false));
+        assert!(matches!(capped_sol(&closed), Ok(None)));
+        let dlg = template(CAPPED_SOL, false);
+        let default = WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON as u32;
+        let button = dlg.iter().position(|&v| v == default).unwrap();
+        assert_eq!(dlg[button + 4] as u16, IDCANCEL as u16);
+        assert_eq!(dlg.iter().filter(|&&v| v == default).count(), 1);
+        let labels = |details: &str| {
+            let units: Vec<_> = template(details, false)
+                .into_iter()
+                .flat_map(|v| [v as u16, (v >> 16) as u16])
+                .collect();
+            String::from_utf16_lossy(&units)
+        };
+        let shown = labels(CAPPED_SOL);
+        assert!(shown.contains(CAPPED_SOL));
+        assert!(shown.contains("0.122880 美元"));
+        assert!(shown.contains("授权测试\0"));
+        assert!(!shown.contains("保存\0"));
+        assert!(!labels("OpenAI").contains("授权测试\0"));
+    }
 
     #[test]
     fn key_limits_and_keep_existing_require_explicit_state() {

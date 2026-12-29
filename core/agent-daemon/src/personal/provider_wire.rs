@@ -8,6 +8,8 @@ mod tests;
 mod tools;
 
 use super::{oauth::strict_json, store::valid_model};
+#[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+pub(super) use member::send_sol_probe;
 pub(super) use member::{member_quote, send_member};
 use reqwest::{header, Client, Request};
 use serde_json::{json, Value};

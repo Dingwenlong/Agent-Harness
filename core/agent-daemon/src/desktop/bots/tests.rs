@@ -6,17 +6,49 @@ use std::sync::atomic::AtomicUsize;
 
 #[test]
 fn member_lease_requires_opt_in_and_tracks_the_pending_digest() {
+    with_member_channel(false, |t, root, owner, ch| {
+        crate::personal::exercise_member(t, root, owner, |request| rpc(ch, t, request));
+    });
+}
+
+#[cfg(all(debug_assertions, feature = "runtime-isolation"))]
+impl Tasks {
+    pub(crate) fn with_isolated_member(
+        interactive: bool,
+        mut exercise: impl FnMut(&Tasks, &std::path::Path, &str),
+    ) {
+        with_member_channel(interactive, |t, root, owner, _| exercise(t, root, owner));
+    }
+}
+
+fn with_member_channel(
+    interactive: bool,
+    mut exercise: impl FnMut(&Tasks, &std::path::Path, &str, &mut Channel),
+) {
+    let mut exercised = false;
     runtime::root::with_bot_profile(|root, ledger, version| {
         if version != 10 {
             return;
         }
+        assert!(!exercised, "duplicate CTSK 10 fixture");
+        exercised = true;
         let mut t = Tasks::new(root, ledger.authority.clone());
         let owner = ledger.owner.clone();
         t.inner.lock().unwrap().attach(ledger);
         let hello = t
             .call(json!({"op":"task_space_v1","create":false,"owner":owner}))
             .unwrap();
-        let lite = Arc::new(Lite::spawn(|q| !q.text.contains("fixture-secret")).unwrap());
+        // Never fall back to a test response if the interactive host fails.
+        let lite = Arc::new(if interactive {
+            Lite::start().unwrap()
+        } else {
+            Lite::spawn(|q| {
+                !q.text.trim().is_empty()
+                    && !q.text.contains("fixture-secret")
+                    && !q.text.contains("synthetic-key-")
+            })
+            .unwrap()
+        });
         let mut off = Channel::new(Some(lite.clone()));
         let mut disabled = hello.clone();
         off.negotiate(&mut t, false, &mut disabled);
@@ -32,8 +64,10 @@ fn member_lease_requires_opt_in_and_tracks_the_pending_digest() {
             .as_array()
             .unwrap()
             .contains(&json!("bot_model_v1")));
-        crate::personal::exercise_member(&t, root, &owner, |request| rpc(&mut ch, &t, request));
+        assert!(t.member_lite.get().is_some());
+        exercise(&t, root, &owner, &mut ch);
     });
+    assert!(exercised, "missing CTSK 10 fixture");
 }
 
 fn rpc(ch: &mut Channel, t: &Tasks, body: Value) -> Result<Value> {

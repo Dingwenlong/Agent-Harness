@@ -5,6 +5,10 @@ use super::{client, post_for, Checked, MemberReply, Stream, Turn, INVALID};
 use serde_json::{json, Value};
 mod meter;
 pub(super) use meter::Meter;
+#[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+mod sol;
+#[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+pub(in crate::personal) use sol::send_sol_probe;
 #[cfg(test)]
 mod tests;
 
@@ -78,6 +82,10 @@ fn rate(provider: &str, model: &str, now_ms: i64) -> Checked<Rate> {
     if !(REVIEWED..EXPIRES - 120_000).contains(&now_ms) {
         return Err(REFUSED);
     }
+    #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+    if (provider, model) == (sol::RATE.provider, sol::RATE.model) {
+        return Ok(sol::RATE);
+    }
     RATES
         .iter()
         .copied()
@@ -128,6 +136,10 @@ impl Rate {
                 if !turn.tools.is_empty() {
                     body["parallel_tool_calls"] = json!(false);
                 }
+                #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+                if self.model == sol::RATE.model {
+                    sol::configure(turn, instructions, body)?;
+                }
             }
             "Gemini" => {
                 body["reasoning_effort"] = json!("minimal");
@@ -169,6 +181,11 @@ pub(in crate::personal) async fn send_member(
     history: &[Value],
     quote: (&str, u64),
 ) -> Checked<MemberReply> {
+    #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+    if model == sol::RATE.model {
+        // The isolated probe must always pass its response-header checkpoint.
+        return Err(REFUSED);
+    }
     let turn = Turn {
         provider,
         model,

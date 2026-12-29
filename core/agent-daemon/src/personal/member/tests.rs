@@ -1,6 +1,9 @@
 use super::*;
 use std::path::Path;
 
+#[cfg(all(debug_assertions, feature = "runtime-isolation"))]
+mod local_api;
+
 struct Profile(std::path::PathBuf);
 impl Drop for Profile {
     fn drop(&mut self) {

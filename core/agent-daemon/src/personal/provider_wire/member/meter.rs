@@ -78,6 +78,17 @@ impl Meter {
             if usage.is_object() {
                 let prompt = &usage["prompt_tokens_details"];
                 let completion = &usage["completion_tokens_details"];
+                let unknown_write = !zero_or_absent(prompt, "cache_write_tokens");
+                #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+                let unknown_write = if self.rate.model == super::sol::RATE.model {
+                    self.write = super::sol::cache_write(usage);
+                    // The isolated probe uses the one default cache lifetime.
+                    self.short = self.write;
+                    self.long = Some(0);
+                    self.write.is_none()
+                } else {
+                    unknown_write
+                };
                 self.uncertain |= self.terminal
                     || !supported(
                         usage,
@@ -107,7 +118,7 @@ impl Meter {
                     || !usage["completion_tokens"].is_u64()
                     || !usage["total_tokens"].is_u64()
                     || !zero_or_absent(prompt, "audio_tokens")
-                    || !zero_or_absent(prompt, "cache_write_tokens")
+                    || unknown_write
                     || !zero_or_absent(completion, "audio_tokens")
                     || !zero_or_absent(completion, "accepted_prediction_tokens")
                     || !zero_or_absent(completion, "rejected_prediction_tokens")
