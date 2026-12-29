@@ -1,0 +1,34 @@
+flowchart TB
+%% @title 桌面宿主与独立运行时
+%% @order 50
+%% @scope V0.2.1 R1 / R2 · 本机范围
+%% @summary 同一资料根只有一个写入方。普通桌面走私有桥；独立实例的桌面附着窗口通过内部 SDK 只读观察。独立服务的生命周期由启动方持有。
+%% @source core/agent-daemon/src/desktop.rs
+%% @source core/agent-daemon/src/runtime/mod.rs
+%% @source core/agent-daemon/src/runtime/root.rs
+%% @source apps/desktop/electron/runtime/daemon.ts
+%% @source apps/desktop/electron/runtime/desktopChannel.ts
+%% @source apps/desktop/shared/sdk/index.ts
+%% @source apps/desktop/web/shell/runtimeWindow.tsx
+%% @source docs/v0.2.1/r2-implementation.md
+    UI["React 工作区"] --> Bridge["受限 preload 与 IPC"]
+    Bridge --> Electron["Electron 主进程"]
+    Electron -->|私有通道| Desktop["桌面内置宿主"]
+    Attach["附着窗口"] --> SDK["内部 TypeScript SDK"]
+    SDK -->|只读附着| Independent["独立运行时"]
+    Desktop --> Lock{"资料根写入权"}
+    Independent --> Lock
+    Lock -->|唯一持有| Active["持锁宿主的 Runtime 接口"]
+    Client["配对的本机客户端"] -->|项目与能力协商| Active
+    Active --> Service["任务服务与执行资格"]
+    Lock -->|已占用| Busy["核对现有实例或拒绝"]
+    Service --> Tasks[("任务库与模型账本")]
+    ContentHost["内容服务"] --> Content[("资料、知识与画布")]
+    Desktop -->|按需开启内容通道| ContentHost
+    Desktop --> Personal["个人模型通道"]
+    Personal --> Tasks
+    click Personal href "../security/flow.mmd" "本机出站"
+    click Service href "./impl/class-crates.mmd" "Rust 依赖"
+    click Tasks href "./impl/flow-data.mmd" "持久化边界"
+    click Desktop href "../task/flow.mmd" "本机任务"
+    click Client href "../roadmap/flow-clients.mmd" "多端规划"

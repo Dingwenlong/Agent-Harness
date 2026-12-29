@@ -1,0 +1,25 @@
+stateDiagram-v2
+%% @title 执行状态与尝试
+%% @order 90
+%% @scope 状态约束 · 本机受管任务
+%% @summary 只画常规执行、停止与修订。暂停保留原状态并设置 hold。过期批准和未结动作有单独的显示状态。completed 仍需看 outcome。
+%% @source core/agent-storage/src/local_tasks/store/lifecycle.rs
+%% @source core/agent-storage/src/local_tasks/store/lifecycle.sql
+%% @source core/agent-storage/src/local_tasks/store/record.rs
+    state "排队 queued" as Queued
+    state "运行 running" as Running
+    state "完成 completed" as Completed
+    state "失败 failed" as Failed
+    state "已停 cancelled" as Cancelled
+    [*] --> Queued : 已核准
+    Queued --> Running : 原子认领
+    Running --> Completed : 保存候选
+    Running --> Failed : 失败结算
+    Queued --> Cancelled : 可停止
+    Running --> Cancelled : 允许终止且无未决
+    Failed --> Cancelled : 停止
+    Failed --> Queued : 修订获准
+    Completed --> Queued : 未裁决且修订获准
+    Cancelled --> [*]
+    %% @see ./seq-dispatch.mmd
+    %% @see ./flow-verdict.mmd

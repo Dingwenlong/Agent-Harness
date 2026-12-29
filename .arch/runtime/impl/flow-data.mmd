@@ -1,0 +1,26 @@
+flowchart TB
+%% @title 任务事实与内容来源
+%% @order 70
+%% @scope 存储约束 · 同一资料根
+%% @summary 任务及推理账本共享 tasks.sqlite3。内容库与任务库按来源、版本和摘要核对。旧数据只走兼容路径，未决效果先查账。
+%% @source core/agent-daemon/src/main.rs
+%% @source core/agent-daemon/src/desktop.rs
+%% @source core/agent-storage/src/studio/content.rs
+%% @source core/agent-storage/src/local_tasks/store/model.sql
+%% @source docs/v0.2/contracts/storage.md
+%% @source docs/v0.2.1/ctsk9/README.md
+%% @source docs/v0.2.2/ctsk10/README.md
+    Run["项目任务"] --> Tasks[("tasks.sqlite3")]
+    Ledger["个人模型账本"] --> Tasks
+    Canvas["画布 · 资料 · 知识"] --> Assets[("content.sqlite3")]
+    Legacy["旧 Studio 来源"] -.->|只读映射| Assets
+    Tasks --> Join["核对来源、版本与摘要"]
+    Assets --> Join
+    Join --> Read["按当前许可展示或复用"]
+    subgraph Layout["任务库代际 · 独占迁移"]
+        Eight["CTSK 8 · 默认"] -->|显式升级| Nine["CTSK 9 · 会话历史"]
+        Nine -.->|隔离迁移演练| Ten["CTSK 10 · 候选模式"]
+    end
+    Tasks -.->|新建默认| Eight
+    click Ten href "../../bot/flow.mmd" "成员运行条件"
+    click Read href "../../domain.mmd" "项目对象"

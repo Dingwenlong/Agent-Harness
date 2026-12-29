@@ -1,0 +1,41 @@
+classDiagram
+%% @title 五个 Rust 模块的依赖
+%% @order 60
+%% @scope 构建约束 · Cargo 生产依赖
+%% @summary 箭头从使用方指向依赖。存储层只在测试中引用本机工具。凭据与厂商协议适配由 daemon 承担，桌面端不直接持有厂商密钥。
+%% @source Cargo.toml
+%% @source core/agent-daemon/Cargo.toml
+%% @source core/agent-kernel/Cargo.toml
+%% @source core/agent-proto/Cargo.toml
+%% @source core/agent-storage/Cargo.toml
+%% @source core/agent-local-tools/Cargo.toml
+    direction TB
+    class Daemon["agent-daemon"] {
+      进程与连接
+      模型授权与出站
+    }
+    class Kernel["agent-kernel"] {
+      任务编排
+      路由与预算
+    }
+    class Storage["agent-storage"] {
+      事务与版本
+      认领和恢复
+    }
+    class Tools["agent-local-tools"] {
+      受控本机操作
+    }
+    class Proto["agent-proto"] {
+      协议与证据类型
+    }
+    Daemon --> Kernel
+    Daemon --> Storage
+    Daemon --> Proto
+    Kernel --> Storage
+    Kernel --> Tools
+    Kernel --> Proto
+    Storage --> Proto
+    Tools --> Proto
+    click Storage href "./flow-data.mmd" "存储边界"
+    click Daemon href "../../security/flow.mmd" "出站流程"
+    click Kernel href "../../task/flow.mmd" "任务推进"

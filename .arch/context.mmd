@@ -1,0 +1,37 @@
+flowchart TB
+%% @title Centaurus 系统全景
+%% @order 10
+%% @scope 当前架构 · Windows 桌面
+%% @summary 会话收集目标，Rust 负责任务执行与结算。画布、驾驶舱和 Bot 都是可选入口。点击带箭头的节点可深入查看。
+%% @source docs/ARCHITECTURE.md
+%% @source apps/desktop/web/shell/projectDesk.tsx
+%% @source apps/desktop/electron/main.ts
+%% @source core/agent-daemon/src/desktop.rs
+%% @source core/agent-daemon/src/runtime/mod.rs
+    Person(["用户"]) --> Desk["桌面工作区"]
+    Desk --> Session["项目与会话"]
+    Desk --> Board["资料库与画布"]
+    Desk -.-> Cockpit["驾驶舱 · 可选"]
+    Session --> Local["普通任务"]
+    Session -.-> Bot["成员委托 · B2 设计"]
+    Local --> Host["Rust 任务服务"]
+    Bot --> Host
+    Host --> Actions["本机执行"]
+    Host --> Guard["模型出站核验"]
+    Host --> Record[("任务与模型账本")]
+    Board --> Assets[("资料与知识")]
+    Cockpit -.->|按权限汇总| Record
+    Cockpit -.->|来源投影| Assets
+    Record --> Learning["验收后复用"]
+    Guard --> Provider(["已授权模型服务"])
+    click Session href "./domain.mmd" "项目领域"
+    click Board href "./domain.mmd" "画布的引用边界"
+    click Local href "./flow-delivery.mmd" "从目标到交付"
+    click Bot href "./bot/flow.mmd" "成员委托"
+    click Host href "./runtime/context.mmd" "运行时"
+    click Actions href "./task/flow.mmd" "受管本机任务"
+    click Guard href "./security/flow.mmd" "模型出站"
+    click Learning href "./memory/flow.mmd" "学习与复用"
+    click Cockpit href "./flow-cockpit.mmd" "驾驶舱"
+    classDef optional fill:#fff5e4,stroke:#c78127,color:#733e0d
+    class Bot,Cockpit optional

@@ -1,0 +1,25 @@
+flowchart TB
+%% @title 本机任务如何执行
+%% @order 80
+%% @scope 执行主线 · 受管项目任务
+%% @summary 目标和输入预览不会启动工具。每个尝试独立占用一次审批。暂停挡住新派发，已发动作仍须结算。
+%% @source core/agent-storage/src/local_tasks/store/record.rs
+%% @source core/agent-storage/src/local_tasks/store/checklist.rs
+%% @source core/agent-storage/src/local_tasks/store/lifecycle.rs
+%% @source core/agent-storage/src/local_tasks/store/dispatch.rs
+%% @source core/agent-kernel/src/local_tasks.rs
+    Input["目标与选定输入"] --> Preview["预览计划与范围"]
+    Preview --> Auth{"核准本次执行？"}
+    Auth -->|否| Leave["保留草稿或退出"]
+    Auth -->|是| Queue["固定任务、运行与批准"]
+    Queue --> Claim["复核并认领"]
+    Claim --> Work["执行本机动作"]
+    Work --> Settle{"本次结果"}
+    Settle -->|已完成| Output["候选成果与证据"]
+    Settle -->|失败| Failed["保留失败事实"]
+    Settle -->|效果不明| Recover["按原键核账"]
+    Output --> Accept["按原修订验收"]
+    click Queue href "./impl/state-local.mmd" "本机任务状态"
+    click Claim href "./impl/seq-dispatch.mmd" "执行日志与恢复"
+    click Recover href "./impl/seq-dispatch.mmd" "认领和结算"
+    click Accept href "./impl/flow-verdict.mmd" "本人验收"

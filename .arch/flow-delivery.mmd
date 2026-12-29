@@ -1,0 +1,32 @@
+flowchart TB
+%% @title 从目标到人工验收
+%% @order 30
+%% @scope 主线 · 无画布可用
+%% @summary 以无画布任务为主线。计划、授权、执行与验收各有自己的生效条件。ChatGPT 套餐发送前须移除画布、附件和本机引用，采纳计划后再选本机输入。
+%% @source docs/DOMAIN.md
+%% @source docs/EXPERIENCE.md
+%% @source core/agent-kernel/src/orchestration.rs
+%% @source core/agent-storage/src/local_tasks/store/record.rs
+%% @source core/agent-daemon/src/personal/ledger.rs
+    Goal(["输入目标"]) --> Draft["项目内起草"]
+    Board["画布选定的版本"] -.->|仅本机| Local
+    Draft --> Route{"工作路径"}
+    Route -->|直接执行| Local["核对本机计划"]
+    Route -->|纯文本模型路径| Authorize["核对出站与计费"]
+    Authorize --> Plan["ChatGPT 规划"]
+    Plan -->|采纳并另行批准| Local
+    Authorize --> Text["个人文本推理"]
+    Local --> Execute["受管执行与结算"]
+    Execute -->|交付成功| Candidate["核对候选与证据"]
+    Text -->|答复已结算| Candidate
+    Candidate --> Verdict{"本人裁决"}
+    Verdict -->|通过| Accepted["保留已验收版本"]
+    Verdict -->|拒绝| Rejected["保留拒绝记录"]
+    Accepted -.-> Learn["按需提炼经验"]
+    click Draft href "./domain.mmd" "领域关系"
+    click Authorize href "./security/flow.mmd" "授权范围"
+    click Execute href "./task/flow.mmd" "本机任务"
+    click Candidate href "./task/impl/flow-verdict.mmd" "待验收判据"
+    click Learn href "./memory/flow.mmd" "偏好与技能"
+    classDef result fill:#e3f6ee,stroke:#319279,color:#125246
+    class Accepted result

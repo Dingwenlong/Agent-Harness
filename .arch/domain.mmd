@@ -1,0 +1,34 @@
+classDiagram
+%% @title 项目、会话与画布
+%% @order 20
+%% @scope 领域模型 · 归属和引用
+%% @summary 同一任务可出现在多个视图中。画布只保存引用和布局，连线不授权。移除卡片不改变原任务、证据或验收结论。
+%% @source docs/DOMAIN.md
+%% @source docs/v0.2/contracts/task-space.md
+%% @source apps/desktop/web/features/canvas/ProjectionCards.tsx
+%% @source docs/regression/inherited-tasks.md
+    direction TB
+    class Space["项目"]
+    class Session["会话"]
+    class Canvas["画布"]
+    class Task["根任务"]
+    class Run["运行"]
+    class Version["成果版本"]
+    class Evidence["验收证据"]
+    class Asset["资料版本"]
+    Space "1" *-- "0..*" Session : 组织
+    Space "1" *-- "0..*" Task : 归属
+    Space "1" *-- "0..*" Canvas : 可选视图
+    Session --> Task : 发起或跟进
+    Canvas ..> Asset : 引用
+    Canvas ..> Task : 展示
+    Canvas ..> Version : 展示
+    Task "1" --> "0..*" Run : 执行
+    Task --> Evidence : 核验
+    Evidence --> Version : 锁定版本
+    Run --> Version : 交付候选
+    Run ..> Asset : 固定输入
+    click Task href "./flow-delivery.mmd" "任务与验收"
+    click Canvas href "./flow-cockpit.mmd" "多视图与原对象"
+    click Run href "./task/flow.mmd" "本机执行"
+    click Version href "./memory/flow.mmd" "已验收来源"

@@ -1,0 +1,30 @@
+flowchart TB
+%% @title 哪些内容能发给模型
+%% @order 120
+%% @scope 授权边界 · 本机先核对
+%% @summary 从选定内容生成最小披露，混合输入遵守最严格的驻留要求。账号、会话许可、动作批准和费用来源要分别核对。
+%% @source docs/ARCHITECTURE.md
+%% @source core/agent-daemon/src/personal/providers.rs
+%% @source core/agent-daemon/src/personal/provider_wire.rs
+%% @source core/agent-daemon/src/personal/oauth/inference.rs
+%% @source core/agent-daemon/src/personal/ledger.rs
+%% @source core/agent-storage/src/local_tasks/store/memory/prompt.rs
+    Sources["本轮选定内容及其来源"] --> Scope{"含仅本机数据？"}
+    Scope -->|是| Block["禁止外发"]
+    Scope -->|否| Grants{"项目与会话许可有效？"}
+    Grants -->|否| Stop["拒绝请求"]
+    Grants -->|是| Projection["固定披露、模型与计费"]
+    Projection --> Route{"授权渠道"}
+    Route -->|套餐| Plan["ChatGPT 授权"]
+    Route -->|独立项目| Key["对应厂商 API Key"]
+    Plan --> Gate{"本次范围与预算仍有效？"}
+    Key --> Gate
+    Gate -->|否| Pause["停止派发"]
+    Gate -->|是| Claim["登记并认领模型请求"]
+    Claim --> Send["按原渠道发送"]
+    Send --> Account["结算或保留待核对"]
+    click Projection href "../memory/flow.mmd" "可使用的记忆"
+    click Route href "./impl/flow-rounds.mmd" "按渠道核对多步执行"
+    click Account href "../task/impl/flow-verdict.mmd" "文本结果与验收"
+    classDef stop fill:#fff0ec,color:#8e331f,stroke:#d49583
+    class Block,Stop,Pause stop

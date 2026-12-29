@@ -1,0 +1,26 @@
+flowchart TB
+%% @title 遥控本机和云端独立执行
+%% @order 180
+%% @scope 设计 · V0.2.3 执行位置
+%% @summary 本机离线不会把工作自动迁到云端。自托管服务在线时可用云端已有的合规版本另建任务，本地与云端各自记账和验收。
+%% @source docs/v0.2.3/self-hosted.md
+%% @source docs/v0.2.3/terminal-mobile.md
+%% @source docs/v0.2.3/cloud-bots.md
+%% @source docs/v0.2.3/execution-quality.md
+    Future(["规划 · 手机工作入口"]) --> Site{"选择执行位置"}
+    Site -->|本机原任务| Laptop{"本机在线且配对有效？"}
+    Laptop -->|否| Unavailable["拒绝遥控 · 不排队"]
+    Laptop -->|是| Control["核对本机操作范围"]
+    Control --> Local["接续本机原任务"]
+    Local --> LocalLog[("本机账本与验收")]
+    Site -->|新建云任务| Server{"自托管服务可用？"}
+    Server -->|否| Block["暂不可执行"]
+    Server -->|是| Project["独立云身份与云项目"]
+    Project --> Grant["核对云资料版本与执行预算"]
+    Grant --> Execute["云端建单执行"]
+    CloudBot["云成员与例行 · 另行授权"] -.-> Grant
+    Execute --> CloudLog[("云端账本与验收")]
+    classDef future fill:#f3efff,stroke:#9279bd,color:#493879
+    class Project,CloudBot,CloudLog future
+    click Local href "../runtime/context.mmd" "本机运行时"
+    click CloudBot href "./flow-bots.mmd" "成员设计"

@@ -1,0 +1,28 @@
+flowchart TB
+%% @title 一位 Bot 接受一次委托
+%% @order 150
+%% @scope V0.2.2 B2 · 单成员本机清单设计，整批待验
+%% @summary 该路径要求驾驶舱与 Bot 构建开关、CTSK 10 和宿主协商。普通模型授权不等于成员模型开放。图谱分支只提供契约和候选模式。
+%% @source docs/v0.2.2/bot-agent-contract.md
+%% @source docs/v0.2.2/b2-tech-review.md
+%% @source docs/v0.2.2/ctsk10/README.md
+%% @source docs/v0.2.2/ctsk10/identity.sql
+%% @source docs/v0.2.2/ctsk10/assignment.sql
+%% @source docs/v0.2.2/acceptance.md
+    Gating{"宿主与库支持？"} -->|否| Ordinary["保留普通任务"]
+    Gating -->|是| Member["核对成员职责与版本"]
+    Member --> Trial["在目标项目试跑"]
+    Trial --> Binding["启用项目绑定并回读"]
+    Binding --> Pick["右栏手选一位成员"]
+    Pick --> Preview["预览当前会话的本机清单"]
+    Preview --> Allow{"宿主确认且绑定仍有效？"}
+    Allow -->|否| Stop["阻止新分派"]
+    Allow -->|是| Assign["同一根任务登记分派"]
+    Assign --> Run["本机执行"]
+    Run --> Review["核对原分派与成果"]
+    click Ordinary href "../flow-delivery.mmd" "普通任务"
+    click Member href "../roadmap/flow-bots.mmd" "后续规划"
+    click Run href "../task/flow.mmd" "执行主线"
+    click Review href "../task/impl/flow-verdict.mmd" "验收"
+    classDef gate fill:#fff4da,stroke:#cd8e19,color:#654100
+    class Gating,Allow gate
