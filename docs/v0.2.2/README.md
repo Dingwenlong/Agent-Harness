@@ -4,6 +4,8 @@
 
 **B1 与 B2 隔离基线已签核，B2 整体尚未放行。** [B1 评审](b1-tech-review.md) `598faca` 与[实现复验](b1-implementation.md) `3733199` 分别通过。[B2 实施前评审](b2-tech-review.md) `3aa58d8` 与 [CTSK 10 模式及隔离演练](ctsk10/README.md) `540372c`、`afecdfe` 已获准进入功能开发。`20e9d7c` 分离项目路由与会话许可，修订后的 [CTSK 10 指纹](ctsk10/README.md#模式指纹)已签核。B2 以 `daf9fa6` 冻结隔离架构、桌面全链路及 OpenAI API 隔离直连证据。[桌面复验](b2-implementation.md#桌面隔离复验)单列本地任务和模拟模型回执。ChatGPT 套餐、Claude、Gemini 和 DeepSeek 真实发送暂记阻塞，成对 Release 联网及提供方账单按[分渠道清单](b2-channel-verification.md)待验。默认建库仍为 8，默认构建关闭 `--bots`。
 
+**B3 实施前技术评审待独立复核。** [记忆与技能评审稿](b3-tech-review.md)对照 `59995fd`，覆盖 BOT-16–24、BOT-49、WORK-06–10 与 CTX-07 共 16 项主验。提议先单独评审 CTSK 11 候选模式、目录授权协调与隔离恢复演练。当前尚未迁库或进入 B3 功能编码，B2 真实渠道仍按原清单验收。
+
 **产品方向**　让个人在本机组建自己的 AI 团队，按项目委托工作，自由选择获准的模型，并保有自己的资料、技能和工作记录。
 
 **长期成员与执行实例。** [Bot 负责什么](architecture-v0.2.2.md#bot-与-agent)由用户按项目指定，[Agent 如何执行](bot-agent-contract.md)由 Runtime 按分派安排。可以不设 Bot，一位成员可用多个技能独立完成工作。专业交接、独立复核和并行分工按实际需要启用，闲置成员没有常驻执行循环。
