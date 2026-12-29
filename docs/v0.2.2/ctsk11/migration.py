@@ -56,8 +56,7 @@ def idle(db):
         OR EXISTS(SELECT 1 FROM bot_trial_call WHERE status='running')
         OR EXISTS(SELECT 1 FROM bot_binding WHERE status IN ('pending','applied_unverified'))"""):
         return False
-    return v == 10 or not old.one(db, """SELECT EXISTS(SELECT 1 FROM directory_order d
-        LEFT JOIN directory_ack a USING(owner_id,space_id,epoch) WHERE a.epoch IS NULL)""")
+    return v == 10 or not old.one(db, "SELECT EXISTS(SELECT 1 FROM directory_pending)")
 
 
 def install(db, stage=lambda _: None):

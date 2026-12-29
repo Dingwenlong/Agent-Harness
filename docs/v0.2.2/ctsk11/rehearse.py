@@ -164,6 +164,7 @@ def legacy_writer(db, image):
 
 def exercise(db, image):
     import assignment_tests
+    import credit_tests
     import directory_tests
     import directory_restart_tests
     import graph_tests
@@ -171,9 +172,10 @@ def exercise(db, image):
     import learning_tests
     import publish_tests
     legacy_writer(db, image)
-    for module, minimum in ((directory_tests, 97), (directory_restart_tests, 22),
-                            (assignment_tests, 64), (history_tests, 47),
-                            (learning_tests, 53), (graph_tests, 27), (publish_tests, 2)):
+    for module, minimum in ((directory_tests, 112), (directory_restart_tests, 47),
+                            (assignment_tests, 70), (history_tests, 56),
+                            (learning_tests, 53), (credit_tests, 18),
+                            (graph_tests, 27), (publish_tests, 2)):
         with sandbox() as clone:
             old.copy(db, clone)
             require(old.facts(clone) == image, "wrong behavior fixture")

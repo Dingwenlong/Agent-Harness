@@ -167,7 +167,7 @@ WHERE (t.channel='local' OR p.model_enabled=1)
       WHERE x.owner_id=t.owner_id AND x.space_id=t.space_id AND x.trial_id=t.trial_id
         AND (x.legacy=0 OR json_type(t.config_json,'$.methods') IS NULL)
         AND CASE t.channel WHEN 'model' THEN x.methods='[]'
-            ELSE json_array_length(x.methods) BETWEEN (1-x.legacy) AND 8 END
+            ELSE json_array_length(x.methods) BETWEEN 0 AND 8 END
         AND json_array_length(x.methods)=(SELECT count(DISTINCT json_array(m.kind,m.object_id))
             FROM bot_method_current m WHERE m.owner_id=x.owner_id AND m.space_id=x.space_id
              AND m.trial_id=x.trial_id)
@@ -282,8 +282,8 @@ WHEN NEW.status='verified' AND NOT EXISTS(
     WHERE b.owner_id=NEW.owner_id AND b.space_id=NEW.space_id AND b.bot_id=NEW.bot_id)
 BEGIN SELECT RAISE(ABORT,'stale binding methods'); END;
 
--- This reverse FK forbids committed partial orders. Empty is reserved for
--- model assignments, which may never carry local methods or directory text.
+-- Every new assignment needs a header, including a zero-method checklist.
+-- Only a verified empty trial can match an empty order. Models require it.
 CREATE TABLE assignment_order(
     owner_id TEXT NOT NULL, space_id TEXT NOT NULL, task_id TEXT NOT NULL,
     run_id TEXT NOT NULL, assignment_id TEXT NOT NULL, method_count INTEGER NOT NULL CHECK(method_count BETWEEN 0 AND 8),
@@ -355,7 +355,7 @@ WHEN NEW.dependency_digest IS NOT ctsk9_sha256(NEW.dependencies)
       AND o.action='assignment.request' AND o.target_id=NEW.intent_id AND o.request_digest=NEW.request_digest
       AND v.version=NEW.version AND h.task_id=NEW.task_id AND h.run_id=NEW.run_id
       AND h.assignment_id=NEW.assignment_id AND h.methods=x.methods
-      AND (NEW.kind='bot_model' OR h.method_count>0) AND h.method_digest=ctsk9_sha256(h.methods)
+      AND h.method_digest=ctsk9_sha256(h.methods)
       AND NEW.request_digest=ctsk9_sha256(json_array('assignment.v11',NEW.owner_id,NEW.space_id,
           NEW.task_id,NEW.session_id,NEW.run_id,NEW.assignment_id,NEW.kind,NEW.bot_id,NEW.version,
           NEW.binding_rev,NEW.grant_epoch,NEW.profile_epoch,NEW.binding_epoch,NEW.project_epoch,
@@ -436,8 +436,7 @@ LEFT JOIN assignment_complete_order h USING(owner_id,space_id,task_id,run_id,ass
 WHERE a.dependencies=x.integers AND a.dependency_digest=ctsk9_sha256(a.dependencies)
   AND a.dependencies=(SELECT json_group_array(json(d.spec) ORDER BY d.ordinal) FROM assignment_dependency d
       WHERE d.owner_id=a.owner_id AND d.space_id=a.space_id AND d.assignment_id=a.assignment_id)
-  AND ((h.assignment_id IS NOT NULL AND h.methods=x.methods AND h.method_digest=ctsk9_sha256(h.methods)
-          AND (a.kind='bot_model' OR h.method_count>0))
+  AND ((h.assignment_id IS NOT NULL AND h.methods=x.methods AND h.method_digest=ctsk9_sha256(h.methods))
        OR (l.assignment_id IS NOT NULL AND x.legacy=1 AND x.methods=a.dependencies));
 
 CREATE VIEW bot_dispatch_eligible AS

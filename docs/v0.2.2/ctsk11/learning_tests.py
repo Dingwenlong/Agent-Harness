@@ -30,11 +30,11 @@ def _project(db, size):
     return owner, space, _digest("task_space_v1", owner, space, "session")[:32]
 
 
-def _event(db, scope, event, kind, payload, task=None):
+def _event(db, scope, event, kind, payload, task=None, *, raw_scope=None):
     owner, space, _ = scope
     db.execute("""INSERT INTO feedback_events(owner_id,space_id,event_id,task_id,event_type,
                   payload_json,privacy_mode,scope_json) VALUES(?,?,?,?,?,?,'local_only',?)""",
-               (owner, space, event, task, kind, _json(payload), _json(_scope(owner, space))))
+               (owner, space, event, task, kind, _json(payload), raw_scope or _json(_scope(owner, space))))
 
 
 def _mode(db, scope, number, mode="deep_dialectic"):
@@ -52,21 +52,28 @@ def _sample(db, scope, number, outcome="accepted"):
     task, event = _key(scope, number)
     local = _scope(owner, space)
     resource = _digest(task, "resource")
-    proof = _digest(task, "candidate")
     grant = dict(action="checklist", writer_protocol=4, space_revision=1, policy_revision=1)
     db.execute("""INSERT INTO tasks(owner_id,space_id,session_id,task_id,root_space_id,root_task_id,
             goal,grant_json,state,result_ref,acceptance_json,privacy_mode,scope_json)
             VALUES(?,?,?,?,?,?,'Check the date',?,'completed',?,?,'local_only',?)""",
                (*scope, task, space, task, _json(grant), resource,
                 _json(dict(revision=1, scope=local, criteria=["review"])), _json(local)))
+    _evaluate(db, scope, task, event, resource, outcome)
+
+
+def _evaluate(db, scope, task, event, resource, outcome):
+    owner, space, _ = scope
+    raw = _one(db, "SELECT scope_json FROM tasks WHERE owner_id=? AND space_id=? AND task_id=?",
+               (owner, space, task))
+    proof = _digest(task, "candidate")
     db.execute("""INSERT INTO deliverables(owner_id,space_id,task_id,deliverable_id,version,
                resource_ref,sha256,state,privacy_mode,scope_json) VALUES(?,?,?,?,1,?,?,'ready','local_only',?)""",
-               (owner, space, task, task, resource, proof, _json(local)))
+               (owner, space, task, task, resource, proof, raw))
     receipt = dict(review_id=event, task_id=task, acceptance_revision=1, criterion_id="review",
                    evidence_digest=proof, hash=proof, outcome=outcome, candidate_set=_digest(resource))
-    _event(db, scope, event, "task.review", receipt, task)
+    _event(db, scope, event, "task.review", receipt, task, raw_scope=raw)
     evaluation = dict(task_id=task, acceptance_revision=1, evaluation_revision=1,
-                      outcome=outcome, scope=local, evaluated_at_ms=1, evidence_digest=proof,
+                      outcome=outcome, scope=json.loads(raw), evaluated_at_ms=1, evidence_digest=proof,
                       checks=[dict(criterion_id="review", evidence_ids=[event],
                                    verdict="pass" if outcome == "accepted" else "fail")])
     db.execute("""UPDATE tasks SET outcome=?,evaluation_revision=1,evaluation_json=?,revision=revision+1,
@@ -78,7 +85,7 @@ def _sample(db, scope, number, outcome="accepted"):
                       target_ref,signal,independence_key,evidence_json,privacy_mode,scope_json)
                       VALUES(?,?,?,?,?,'verified_use',?,?,'local_only',?)""",
                    (owner, space, _digest(task, "artifact"), event, resource, task,
-                    _json(dict(artifact=task, task=task, version=1, attempt=1, hash=proof, proof=proof)), _json(local)))
+                    _json(dict(artifact=task, task=task, version=1, attempt=1, hash=proof, proof=proof)), raw))
 
 
 def _retract(db, scope, number):
@@ -162,29 +169,30 @@ def _state(db, scope, seen, consumed, pending):
 
 
 def _decision(db, scope, target, rev, *, kind="attribution", domain="project", action="learning.propose",
-              draft=None, bad_result=False, key=None):
+              draft=None, bad_result=False, key=None, binding=None):
     owner, space, sid = scope
     raw = draft or _json(dict(content="local review"))
     request, decision = _digest(target, rev, raw), _digest("confirmed", target, rev)
     result = _digest(domain, kind, target, rev, action, request, decision, raw)
     db.execute("""INSERT INTO learning_decision(owner_id,space_id,domain,session_id,registration,op_key,action,
-                  kind,target,revision,expected,request_digest,decision_digest,result_digest,accepted_ms,draft_json,policy_revision)
-                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,1)""",
+                  kind,target,revision,expected,request_digest,decision_digest,result_digest,accepted_ms,draft_json,
+                  policy_revision,bot_id,binding_rev,version)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,1,?,?,?)""",
                (owner, space, domain, sid if domain == "session" else None, _digest("registered"),
                 key or _digest(target, rev)[:32], action, kind, target, rev, rev-1, request, decision,
-                _digest("wrong") if bad_result else result, raw))
+                _digest("wrong") if bad_result else result, raw, *(binding or (None, None, None))))
 
 
 def _contribution(db, scope, number, reject):
     owner, space, _ = scope
     task, event = _key(scope, number)
     subject = _digest("project", owner, space, task)
-    target = _digest("task", subject, "v1")
+    target = _digest(owner, space, task, "task", subject, "v1")
     candidate = _digest("subject", task)
     db.execute("""INSERT INTO evidence_candidates(owner_id,space_id,candidate_id,source_event_id,
                   target_ref,signal,independence_key,evidence_json,privacy_mode,scope_json)
                   VALUES(?,?,?,?,?,'learning.subject.v1',?,?,'local_only',?)""",
-               (owner, space, candidate, event, target, _digest(owner, space, task),
+               (owner, space, candidate, event, _digest("task", subject, "v1"), _digest(owner, space, task),
                 _json(dict(task=task, subject=subject)), _json(_scope(owner, space))))
 
     def credit(rev, decision="grant", **override):

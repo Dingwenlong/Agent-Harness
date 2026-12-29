@@ -119,11 +119,13 @@ def _bind(db, project, role, methods, route=LOCAL, revision=1):
     return trial
 
 
-def _assign(db, project, sid, root, bot, methods, *, route=LOCAL, rows=None, head=True, bad_hash=False):
+def _assign(db, project, sid, root, bot, methods, *, route=LOCAL, rows=None, head=True, bad_hash=False,
+            order_digest=None, signed_config=None):
     task, assignment, run = root
     key = *project, task, run, assignment
+    order_digest = order_digest or _sha(_json(methods))
     if head:
-        db.execute("INSERT INTO assignment_order VALUES(?,?,?,?,?,?,?)", (*key, len(methods), _sha(_json(methods))))
+        db.execute("INSERT INTO assignment_order VALUES(?,?,?,?,?,?,?)", (*key, len(methods), order_digest))
         for i, item in enumerate(methods if rows is None else rows, 1):
             db.execute("INSERT INTO assignment_method VALUES(?,?,?,?,?)", (*project, assignment, i, _json(item)))
     version, revision, grant, control, config_hash = db.execute("""
@@ -136,8 +138,8 @@ def _assign(db, project, sid, root, bot, methods, *, route=LOCAL, rows=None, hea
     inputs = (*project, task, sid, run, assignment, kind, bot, version, revision, grant, 1, control, 1, _id(db))
     checks = (_sha(goal), _sha(acceptance), _sha("criteria"), 3, _json(route))
     deps = _json([m for m in methods if m["kind"] == "skill"])
-    digest = _sha(_json(["assignment.v11", *inputs, *checks, _sha(deps), config_hash,
-                         len(methods), _sha(_json([] if bad_hash else methods))]))
+    digest = _sha(_json(["assignment.v11", *inputs, *checks, _sha(deps), signed_config or config_hash,
+                         len(methods), _sha("[]") if bad_hash else order_digest]))
     if kind == "local":
         db.execute("INSERT INTO task_operations VALUES(?,?,?,?,'b2.assignment.v1',?,1)",
                    (*project, task, task, digest))
@@ -210,6 +212,33 @@ def _receipt(db, project, root, methods, rejects):
                         (assignment,)).fetchall() == [("adopt",)], "mere viewing credited")
 
 
+def _empty_checklist(db, rejects):
+    project, (sid,) = _project(db)
+    role = _role(db, project[0])
+    bot, _ = role
+    config = _config(db, project, role, [])
+    for missing in ("methods", "method_count", "method_digest"):
+        with rejects("invalid trial"):
+            roles._trial(db, *project, *role, config={k: v for k, v in config.items() if k != missing})
+    _bind(db, project, role, [])
+    root = _prepare(db, project, sid)
+    _, assignment, run = root
+    for defect in (dict(head=False), dict(order_digest=_sha("wrong order"))):
+        with rejects("invalid assignment admission"):
+            _assign(db, project, sid, root, bot, [], **defect)
+    _assign(db, project, sid, root, bot, [])
+    header = db.execute("""SELECT method_count,method_digest,methods,dependencies
+        FROM assignment_complete_order JOIN assignment USING(owner_id,space_id,task_id,run_id,assignment_id)
+        WHERE owner_id=? AND space_id=? AND assignment_id=?""", (*project, assignment)).fetchone()
+    _require(header == (0, _sha("[]"), "[]", "[]"), "missing explicit empty checklist order")
+    old._claim(db, project, assignment)
+    _visible(db, root, True)
+    old._dispatch(db, run)
+    db.execute("UPDATE task_units SET state='running' WHERE execution_id=?", (run,))
+    _require(db.execute("SELECT execution_key FROM assignment_attempt WHERE assignment_id=?",
+                        (assignment,)).fetchall() == [(run,)], "empty checklist failed to dispatch")
+
+
 def _directory_cases(db, rejects):
     import directory_tests
     project, (sid, other) = _project(db, 2)
@@ -222,7 +251,7 @@ def _directory_cases(db, rejects):
         with rejects("invalid trial"):
             roles._trial(db, *project, *role, config=bad)
     first = methods[0]
-    for bad in ([], [first, first], [dict(first, purpose="execute")], [dict(first, required=False)],
+    for bad in ([first, first], [dict(first, purpose="execute")], [dict(first, required=False)],
                 [dict(first, ref=dict(first["ref"], epoch=0))], [dict(first, ref=dict(first["ref"], version=1))]):
         with rejects("stale trial scope"):
             roles._trial(db, *project, *role, config=_config(db, project, role, bad))
@@ -249,8 +278,11 @@ def _directory_cases(db, rejects):
                      dict(rows=methods[::-1]), dict(bad_hash=True)):
         with rejects("invalid assignment admission"):
             _assign(db, project, sid, root, bot, methods, **override)
-    with rejects("invalid assignment admission"):
-        _assign(db, project, sid, root, bot, methods[::-1])
+    # Both orders have correct counts, digests and integer subsets. Neither
+    # equals the directory methods frozen in the verified trial.
+    for changed in ([], methods[::-1]):
+        with rejects("invalid assignment admission"):
+            _assign(db, project, sid, root, bot, changed)
     _assign(db, project, sid, root, bot, methods)
     _require(db.execute("SELECT dependencies FROM assignment WHERE assignment_id=?",
                         (assignment,)).fetchone() == ("[]",), "directory polluted integer list")
@@ -294,6 +326,17 @@ def _directory_cases(db, rejects):
                    "VALUES(?,2,'work','checklist',1,'running')", (run,))
     _require(not db.execute("SELECT 1 FROM assignment_attempt WHERE assignment_id=?", (assignment,)).fetchone(),
              "stale call charged")
+
+    # Removing all methods requires a fresh trial, enable and both readbacks.
+    # The earlier configuration cannot sign the new assignment or revive its old root.
+    _bind(db, project, role, [], revision=2)
+    new = _prepare(db, project, other)
+    with rejects("invalid assignment admission"):
+        _assign(db, project, other, new, bot, [], signed_config=_sha(_json(config)))
+    _assign(db, project, other, new, bot, [])
+    old._claim(db, project, new[1], epochs=(1, 2, 1))
+    _visible(db, new, True)
+    _visible(db, root, False)
 
 
 def _publish_v2(db, project, sid, first, same_package=False):
@@ -506,10 +549,10 @@ def run(db):
         with _undo(db, "model"):
             _model(db, meter, rejects)
             _require(not db.execute("PRAGMA foreign_key_check").fetchone(), "model foreign key")
-    for probe in (_directory_cases, _mixed):
-        with _undo(db, "directory"):
+    for probe in (_empty_checklist, _directory_cases, _mixed):
+        with _undo(db, "local_methods"):
             probe(db, rejects)
-            _require(not db.execute("PRAGMA foreign_key_check").fetchone(), "directory foreign key")
+            _require(not db.execute("PRAGMA foreign_key_check").fetchone(), "local method foreign key")
     extra = _archive(db, rejects)
     _require(not db.execute("PRAGMA foreign_key_check").fetchone(), "assignment foreign key")
     return refused + extra

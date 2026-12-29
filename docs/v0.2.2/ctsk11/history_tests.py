@@ -171,6 +171,17 @@ def run(db):
     def eligible(task, role="assistant"):
         return bool(_one(db, "SELECT count(*) FROM history_eligible WHERE task_id=? AND role=?", (task, role)))
 
+    def pair(task):
+        return [[ordinal, task, role, 0, len(text.encode("utf-16-le"))//2, sha(text), 1, "manual"]
+                for ordinal, (role, text) in enumerate((("user", base.GOAL), ("assistant", base.ANSWER)), 1)]
+
+    def complete(task):
+        return eligible(task, "user") and eligible(task, "assistant")
+
+    check([row[2] for row in db.execute("PRAGMA index_info(history_replaced_by)")] ==
+          ["owner_id", "space_id", "residence", "purpose", "recipient", "replacement"],
+          "reverse lookup lacks a scope key")
+
     # A released inner savepoint is not a COMMIT. Try to persist the broken
     # proof at the transaction boundary and check rollback of the whole bill.
     initial = ledger.facts(db)
@@ -219,6 +230,19 @@ def run(db):
         def correct_local(src, dst, **kw):
             _correct(db, (owner, local), src, dst, scope=local_domain, **kw)
 
+        with undo(db, "independent_local"):
+            correct_local(anchors[0], anchors[1])
+            check(db.execute("""SELECT residence,purpose,recipient FROM history_paths
+                  WHERE owner_id=? AND space_id=? AND original=? AND replacement=?""",
+                  (owner, local, *anchors[:2])).fetchall() == [local_domain], "lost local correction scope")
+            correct_local(anchors[0], anchors[1], previous=1, decision="withdraw")
+            choices = {row[0] for row in db.execute("SELECT anchor FROM history_local_choice WHERE session_id=?",
+                                                    (local,))}
+            check(choices == set(anchors[1:]), "local withdrawal lost independent request or revived original")
+            with reject("unverified correction path"):
+                correct_local(anchors[2], anchors[0])
+            correct_local(anchors[2], anchors[1])
+
         with reject("unverified correction"):
             correct_local(anchors[0], anchors[1], corrupt=True)
         with reject("unverified correction"):
@@ -266,7 +290,40 @@ def run(db):
         _claim(db, project, a, first)
         _settle(db, project, a, first)
         original = anchor(a)
-        check(eligible(a), "zero-source proof lost")
+        check(complete(a), "zero-source proof lost")
+        # B is independent. Withdraw only A's correction, keeping B open for
+        # a fresh selection. Neither the old zero-head consumer nor a consumer
+        # of the active replacement can inherit B's current proof.
+        for role, other in (("assistant", "user"), ("user", "assistant")):
+            with undo(db, "independent_cloud"):
+                _claim(db, project, b, second)
+                _settle(db, project, b, second)
+                _claim(db, project, c, third, pair(b))
+                _settle(db, project, c, third)
+                check(complete(c), "original pair unusable")
+                src, dst = anchor(a, role), anchor(b, role)
+                _correct(db, project, src, dst)
+                check(db.execute("""SELECT residence,purpose,recipient FROM history_paths
+                      WHERE owner_id=? AND space_id=? AND original=? AND replacement=?""",
+                      (*project, src, dst)).fetchall() == [("sync_to_platform", "reference", recipient)],
+                      "lost cloud correction scope")
+                check(not eligible(a, role) and eligible(a, other) and complete(b) and not eligible(c),
+                      "cloud correction changed the other role or kept an old proof")
+                _claim(db, project, e, third, pair(b))
+                _settle(db, project, e, third)
+                check(complete(e), "corrected pair unusable")
+                _correct(db, project, src, dst, previous=1, decision="withdraw")
+                check(not eligible(a, role) and eligible(a, other) and complete(b),
+                      "withdrawal lost independent answer or revived original")
+                check(not eligible(c) and not eligible(e) and eligible(c, "user") and eligible(e, "user"),
+                      "old decision chain was silently reused")
+                with reject("invalid history segment"):
+                    _claim(db, project, d, third, pair(a))
+                with reject("invalid history segment"):
+                    _claim(db, project, d, third, pair(e))
+                _claim(db, project, d, third, pair(b))
+                _settle(db, project, d, third)
+                check(complete(d), "independent replacement cannot be selected again")
         parts = [base._segment(a), base._segment(a, ordinal=2, start=0, end=1, text="A")]
         for defect, reason in (("partial", "history scope"), ("order", "invalid history item"),
                                ("head", "invalid history item"), ("omit", "history scope")):
@@ -328,23 +385,39 @@ def run(db):
         _settle(db, project, d, third)
         check(eligible(b) and eligible(c) and eligible(d), "valid upstream rejected")
         correct()
-        check(not eligible(a) and eligible(a, "user") and eligible(b), "correction exception or role failed")
+        check(not eligible(a) and eligible(a, "user") and complete(b), "correction exception or role failed")
         check(not eligible(c) and not eligible(d), "stale conclusion reused downstream")
+        check(eligible(c, "user") and eligible(d, "user"), "stale answer also suppressed its prompt")
+        with undo(db, "independent_prompt"):
+            # C's original request is unaffected by its superseded answer.
+            # E uses that request only. Revocation of A still closes BOTH roles.
+            _claim(db, project, e, third, pair(c)[:1])
+            _settle(db, project, e, third)
+            check(complete(e), "correction traversal crossed a user message")
+            base._policy(db, "source", first, 2, "none", epoch=2, project=project)
+            check(not any(eligible(task, role) for task in (b, c, d, e) for role in ("user", "assistant")),
+                  "a user message bypassed full upstream authorization")
         with reject("unverified correction"):
             correct()
         with reject("invalid history segment"):
             _claim(db, project, e, third, parts)
         with undo(db, "source_revoked"):
             base._policy(db, "source", first, 2, "none", epoch=2, project=project)
-            check(not eligible(b), "correction granted source authority")
+            check(not eligible(b) and not eligible(b, "user"), "correction granted source authority")
             with reject("invalid history segment"):
                 _claim(db, project, e, third, [base._segment(b)])
-        _claim(db, project, e, third, [base._segment(b)])
+            with reject("invalid history segment"):
+                _claim(db, project, e, third, pair(b)[:1])
+        _claim(db, project, e, third, pair(b))
         _settle(db, project, e, third)
         check(eligible(e), "explicitly reviewed replacement unusable")
         _correct(db, project, original, revised, previous=1, decision="withdraw")
         check(not any(eligible(task) for task in (a, b, c, d, e)), "withdrawal revived old selection")
+        check(all(eligible(task, "user") for task in (a, b, c, d, e)), "withdrawal lost independent prompts")
+        for task in (a, b, e):
+            with reject("invalid history segment"):
+                _claim(db, project, id_for("blocked pair"), third, pair(task))
         _correct(db, project, original, revised, previous=2)
-        check(eligible(b) and not eligible(e), "proof silently rebound to a later decision")
+        check(complete(b) and not eligible(e), "proof silently rebound to a later decision")
         check(not db.execute("PRAGMA foreign_key_check").fetchall(), "dangling history relation")
     return count

@@ -30,12 +30,12 @@ def _attribution(db, scope, number):
     owner, space, _ = scope
     task, event = _key(scope, number)
     subject = _digest("project", owner, space, task)
-    target = _digest("task", subject, "v1")
+    target = _digest(owner, space, task, "task", subject, "v1")
     candidate = _digest("subject", task)
     db.execute("""INSERT INTO evidence_candidates(owner_id,space_id,candidate_id,source_event_id,
         target_ref,signal,independence_key,evidence_json,privacy_mode,scope_json)
         VALUES(?,?,?,?,?,'learning.subject.v1',?,?,'local_only',?)""",
-               (owner, space, candidate, event, target, _digest(owner, space, task),
+               (owner, space, candidate, event, _digest("task", subject, "v1"), _digest(owner, space, task),
                 _json(dict(task=task, subject=subject)), _json(_scope(owner, space))))
     _decision(db, scope, target, 1)
     db.execute("""INSERT INTO learning_credit(owner_id,space_id,root_id,task_id,kind,subject,version,

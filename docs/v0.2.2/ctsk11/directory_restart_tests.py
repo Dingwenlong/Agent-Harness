@@ -13,7 +13,7 @@ import sqlite3
 import assignment_tests as jobs
 import directory as d
 from directory_tests import Checks
-from migration import HERE, require, sandbox
+from migration import HERE, idle, require, sandbox
 
 
 def _seal(path):
@@ -133,6 +133,71 @@ def _observe(pair, row, old_keys, phase, checks):
     require((pair.tasks.total_changes, pair.db.total_changes) == before, 'lookup replayed a mutation')
 
 
+def _idle_without_job(pair, root, expected):
+    # Isolate the directory barrier from the unrelated live task approval.
+    # Keep the original job runnable outside this rollback-only inventory.
+    with jobs._undo(pair.tasks, 'hold_for_inventory'):
+        pair.tasks.execute('UPDATE dispatch_gates SET held=1,gate_revision=gate_revision+1 WHERE run_id=?',
+                           (root[2],))
+        require(bool(idle(pair.tasks)) == expected, 'wrong directory maintenance guard')
+
+
+def _resolve(folder, images, project, pins, root, swap, body, hold, applied, checks):
+    fence = hold or swap
+    label = 'applied-held' if applied else 'aborted-held' if hold else 'aborted'
+    # No replay during restart. Resolve against the original op and a fresh
+    # read-only DIR snapshot, then reopen again to prove the terminal state.
+    with _reopen(images, project, pins) as pair:
+        _idle_without_job(pair, root, False)
+        changes = pair.db.total_changes
+        if hold:
+            checks.rejects('stale directory readback', d.ack, pair.tasks, swap)
+            checks.rejects('stale order', pair.reconcile, swap)
+        pair.reconcile(fence)
+        require(pair.db.total_changes == changes, 'resolution rewrote DIR')
+        resolved = _save(folder, label, pair)
+    with _reopen(resolved, project, pins) as pair:
+        pair.check()
+        _blocked(pair, project, root, checks)
+        _idle_without_job(pair, root, True)
+        checks.rejects('stale order', pair.write, swap, body)
+        checks.rejects('stale order', pair.reconcile, fence)
+        checks.rejects('stale directory readback', d.ack, pair.tasks, swap)
+        require(not d.one(pair.tasks, 'SELECT count(*) FROM directory_live WHERE owner_id=? AND space_id=?',
+                          project), 'original permission reopened')
+        seq, result = (swap[7], swap[9]) if applied else (swap[7]-1, swap[8])
+        states = ['applied' if applied else 'aborted'] + (['quarantined'] if hold else [])
+        require(pair.tasks.execute('SELECT state,fence_epoch,observed_seq,observed_result FROM directory_ack '
+                                   'WHERE owner_id=? AND space_id=? AND epoch>=? ORDER BY epoch', swap[:3]
+                                   ).fetchall() == [(s, fence[2], seq, result) for s in states], 'wrong resolution')
+        require(pair.tasks.execute('SELECT seq,result FROM directory_anchor WHERE owner_id=? AND space_id=?',
+                                   project).fetchone() == (seq, result), 'anchor drift')
+        # A manually approved replacement has a new order key and a new
+        # logical epoch. It replaces the actual slot in DIR, even when the
+        # original grant has already disappeared from the eligibility view.
+        new, payload = pair.prepare('enable', 'provider', 'plugins', version='3.0')
+        prior = json.loads(swap[13])['key'] if applied else swap[11]
+        require(new[2] == fence[2]+1 and new[6] != swap[6] and new[7:9] == (seq+1, result)
+                and new[11] == prior, 'replacement used an uncommitted anchor')
+        d.reserve(pair.tasks, new)
+        pair.write(new, payload)
+        pair.finish(new)
+        pair.check()
+        _blocked(pair, project, root, checks)
+        require(d.one(pair.tasks, 'SELECT count(*) FROM directory_live WHERE owner_id=? AND space_id=?',
+                      project) == 1, 'new grant missing or inherited children')
+        _idle_without_job(pair, root, True)
+    if not hold:
+        # Independent explicit tightening paths after the same failed swap.
+        for action, prior in (('disable', swap[11]), ('remove', json.loads(swap[13])['source'])):
+            with _reopen(resolved, project, pins) as pair:
+                pair.change(action, prior=prior)
+                pair.check()
+                require(not d.one(pair.db, 'SELECT count(*) FROM grants WHERE scope=?', (pair.scope,)),
+                        'tightening left the previous children')
+                _idle_without_job(pair, root, True)
+
+
 def run(db):
     require(not db.in_transaction, 'expected autocommit')
     checks = Checks()
@@ -182,6 +247,13 @@ def run(db):
             _blocked(reader, project, root, checks)
             require(not d.one(reader.tasks, 'SELECT count(*) FROM directory_live WHERE owner_id=? AND space_id=?',
                               project), 'late open after quarantine')
+        with _reopen(reserved, project, pins) as writer:
+            # Same quarantine intent arrived before the DIR commit. These two
+            # identical CTSK images require different outcomes, derived from DIR.
+            d.reserve(writer.tasks, hold)
+            early = _save(folder, 'early-quarantine', writer)
+        for images, barrier, applied in ((reserved, None, False), (early, hold, False), (held, hold, True)):
+            _resolve(folder, images, project, pins, root, swap, body, barrier, applied, checks)
         # The same names and project are insufficient when only one file was restored.
         for images, why in (((before[0], confirmed[1]), 'wrong original receipt'),
                             ((confirmed[0], before[1]), 'wrong original receipt')):

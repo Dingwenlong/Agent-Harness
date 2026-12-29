@@ -90,7 +90,7 @@ WHERE h.archived=0 AND l.linked=0 AND l.refs='[]' AND trim(l.goal)<>''
        AND j.state='completed' AND j.result_hash IS NOT NULL)));
 
 CREATE VIEW history_cloud_anchor AS
-SELECT a.*,r.role,json_array(a.session_id,a.position,a.version,
+SELECT a.*,'sync_to_platform' AS residence,'reference' AS purpose,r.role,json_array(a.session_id,a.position,a.version,
     CASE r.role WHEN 'user' THEN 'goal' ELSE 'response' END,
     CASE r.role WHEN 'user' THEN a.input_digest ELSE a.output_digest END,a.task_id,a.source_epoch) AS anchor
 FROM history_access a CROSS JOIN (SELECT 'user' AS role UNION ALL SELECT 'assistant') r;
@@ -98,7 +98,7 @@ FROM history_access a CROSS JOIN (SELECT 'user' AS role UNION ALL SELECT 'assist
 CREATE VIEW history_anchor AS
 SELECT * FROM history_local_anchor
 UNION ALL
-SELECT owner_id,space_id,session_id,'sync_to_platform','reference',recipient,future_scope,anchor
+SELECT owner_id,space_id,session_id,residence,purpose,recipient,future_scope,anchor
 FROM history_cloud_anchor;
 
 -- The task host authenticates the person and binds the exact append.
@@ -125,7 +125,7 @@ CREATE TABLE history_corrections(
     FOREIGN KEY(owner_id,space_id,new_session,new_pos,new_version)
         REFERENCES session_turns(owner_id,space_id,session_id,position,version)
 ) STRICT;
-CREATE INDEX history_replaced_by ON history_corrections(owner_id,space_id,recipient,replacement);
+CREATE INDEX history_replaced_by ON history_corrections(owner_id,space_id,residence,purpose,recipient,replacement);
 CREATE TRIGGER correction_fixed BEFORE UPDATE ON history_corrections
 BEGIN SELECT RAISE(ABORT,'immutable correction'); END;
 CREATE TRIGGER correction_keep BEFORE DELETE ON history_corrections
@@ -141,9 +141,11 @@ WHEN NEW.decision_digest IS NOT ctsk9_sha256(json_array('ctsk11.correction',NEW.
     NEW.residence,NEW.purpose,NEW.recipient,NEW.original,NEW.replacement,NEW.previous,
     NEW.decision,NEW.registration_id,NEW.op_key))
  OR NEW.previous<>coalesce((SELECT revision FROM history_heads d WHERE d.owner_id=NEW.owner_id
-    AND d.space_id=NEW.space_id AND d.recipient=NEW.recipient AND d.original=NEW.original),0)
+    AND d.space_id=NEW.space_id AND d.residence=NEW.residence AND d.purpose=NEW.purpose
+    AND d.recipient=NEW.recipient AND d.original=NEW.original),0)
  OR (NEW.decision='withdraw' AND NOT EXISTS(SELECT 1 FROM history_heads d WHERE d.owner_id=NEW.owner_id
-    AND d.space_id=NEW.space_id AND d.recipient=NEW.recipient AND d.original=NEW.original
+    AND d.space_id=NEW.space_id AND d.residence=NEW.residence AND d.purpose=NEW.purpose
+    AND d.recipient=NEW.recipient AND d.original=NEW.original
     AND d.replacement=NEW.replacement AND d.decision='replace'))
  OR NOT EXISTS (WITH anchors AS MATERIALIZED (SELECT * FROM history_anchor)
     SELECT 1 FROM anchors a JOIN anchors b
@@ -157,16 +159,16 @@ BEGIN SELECT RAISE(ABORT,'unverified correction'); END;
 -- Reverse path includes any earlier ancestors of an amended conclusion.
 -- Validate all paths containing the new edge including backwards extensions.
 CREATE VIEW history_paths AS
-WITH RECURSIVE links(owner_id,space_id,recipient,original,replacement,depth) AS (
- SELECT owner_id,space_id,recipient,original,replacement,1 FROM history_heads WHERE decision='replace'
+WITH RECURSIVE links(owner_id,space_id,residence,purpose,recipient,original,replacement,depth) AS (
+ SELECT owner_id,space_id,residence,purpose,recipient,original,replacement,1 FROM history_heads WHERE decision='replace'
  UNION ALL
- SELECT p.owner_id,p.space_id,p.recipient,p.original,h.replacement,p.depth+1
- FROM links p JOIN history_heads h USING(owner_id,space_id,recipient)
+ SELECT p.owner_id,p.space_id,p.residence,p.purpose,p.recipient,p.original,h.replacement,p.depth+1
+ FROM links p JOIN history_heads h USING(owner_id,space_id,residence,purpose,recipient)
  WHERE h.original=p.replacement AND h.decision='replace' AND p.depth<=16)
 SELECT * FROM links;
 CREATE TRIGGER correction_limits AFTER INSERT ON history_corrections
 WHEN EXISTS (SELECT 1 FROM history_paths WHERE owner_id=NEW.owner_id AND space_id=NEW.space_id
-    AND recipient=NEW.recipient GROUP BY replacement
+    AND residence=NEW.residence AND purpose=NEW.purpose AND recipient=NEW.recipient GROUP BY replacement
     HAVING max(depth)>16 OR count(*)>=256 OR max(original=replacement))
 BEGIN SELECT RAISE(ABORT,'invalid correction graph'); END;
 
@@ -177,27 +179,27 @@ CREATE TRIGGER correction_path_check AFTER INSERT ON history_corrections
 WHEN NEW.decision='replace' AND EXISTS (
  WITH anchors AS MATERIALIZED (SELECT * FROM history_anchor)
  SELECT 1 FROM history_paths p WHERE p.owner_id=NEW.owner_id AND p.space_id=NEW.space_id
-   AND p.recipient=NEW.recipient AND (p.original=NEW.original OR p.replacement=NEW.replacement)
+   AND p.residence=NEW.residence AND p.purpose=NEW.purpose AND p.recipient=NEW.recipient
+   AND (p.original=NEW.original OR p.replacement=NEW.replacement)
    AND (NOT EXISTS (SELECT 1 FROM anchors a WHERE a.owner_id=p.owner_id AND a.space_id=p.space_id
-      AND a.recipient=p.recipient AND a.anchor=p.original)
+      AND a.residence=p.residence AND a.purpose=p.purpose AND a.recipient=p.recipient AND a.anchor=p.original)
     OR NOT EXISTS (SELECT 1 FROM anchors a WHERE a.owner_id=p.owner_id AND a.space_id=p.space_id
-      AND a.recipient=p.recipient AND a.anchor=p.replacement)
+      AND a.residence=p.residence AND a.purpose=p.purpose AND a.recipient=p.recipient AND a.anchor=p.replacement)
     OR EXISTS (SELECT 1 FROM history_heads d WHERE d.owner_id=p.owner_id AND d.space_id=p.space_id
-      AND d.recipient=p.recipient AND d.original=p.replacement AND d.decision='withdraw')))
+      AND d.residence=p.residence AND d.purpose=p.purpose AND d.recipient=p.recipient
+      AND d.original=p.replacement AND d.decision='withdraw')))
 BEGIN SELECT RAISE(ABORT,'unverified correction path'); END;
 
 CREATE VIEW history_local_choice AS
 WITH anchors AS MATERIALIZED (SELECT * FROM history_local_anchor)
 SELECT a.* FROM anchors a
 WHERE NOT EXISTS (SELECT 1 FROM history_heads d WHERE d.owner_id=a.owner_id AND d.space_id=a.space_id
-   AND d.recipient='' AND d.original=a.anchor)
- AND (NOT EXISTS (SELECT 1 FROM history_corrections d WHERE d.owner_id=a.owner_id AND d.space_id=a.space_id
-   AND d.recipient='' AND d.replacement=a.anchor)
-   OR EXISTS (SELECT 1 FROM history_heads d WHERE d.owner_id=a.owner_id AND d.space_id=a.space_id
-   AND d.recipient='' AND d.replacement=a.anchor AND d.decision='replace'))
+   AND d.residence=a.residence AND d.purpose=a.purpose AND d.recipient=a.recipient AND d.original=a.anchor)
  AND NOT EXISTS (SELECT 1 FROM history_paths p WHERE p.owner_id=a.owner_id AND p.space_id=a.space_id
-   AND p.recipient='' AND p.replacement=a.anchor AND NOT EXISTS (
-    SELECT 1 FROM anchors u WHERE u.owner_id=a.owner_id AND u.space_id=a.space_id AND u.anchor=p.original));
+   AND p.residence=a.residence AND p.purpose=a.purpose AND p.recipient=a.recipient
+   AND p.replacement=a.anchor AND NOT EXISTS (
+    SELECT 1 FROM anchors u WHERE u.owner_id=p.owner_id AND u.space_id=p.space_id AND u.residence=p.residence
+     AND u.purpose=p.purpose AND u.recipient=p.recipient AND u.anchor=p.original));
 
 -- A non-optional obligation is emitted by the engine, not by the caller.
 CREATE TABLE history_obligation(
@@ -252,27 +254,31 @@ BEGIN SELECT RAISE(ABORT,'immutable history item'); END;
 CREATE TRIGGER history_item_keep BEFORE DELETE ON history_proof_items
 BEGIN SELECT RAISE(ABORT,'immutable history item'); END;
 
--- Fingerprint the actual selected endpoint (explicit zero head), plus
--- every incoming active edge in canonical order. A withdrawn or displaced
--- replacement without an active incoming decision needs explicit reselection.
+-- Withdrawal tombstones only the original. An independent replacement is
+-- still selectable, but its incoming generation cannot revert to the state
+-- before the correction. Include that generation at each active ancestor.
+CREATE VIEW history_incoming AS
+SELECT owner_id,space_id,residence,purpose,recipient,replacement AS anchor,count(*) AS generation
+FROM history_corrections GROUP BY owner_id,space_id,residence,purpose,recipient,replacement;
+
 CREATE VIEW history_choice AS
 WITH anchors AS MATERIALIZED (SELECT * FROM history_cloud_anchor)
 SELECT a.*,json_array(a.anchor,0,json((
-   SELECT json_group_array(json_array(h.original,h.replacement,h.revision,h.decision_digest) ORDER BY h.original)
-   FROM history_paths p JOIN history_heads h USING(owner_id,space_id,recipient,original)
-   WHERE p.owner_id=a.owner_id AND p.space_id=a.space_id AND p.recipient=a.recipient
-     AND p.replacement=a.anchor))) AS chain
-FROM anchors a
+   SELECT json_group_array(json_array(h.original,h.replacement,h.revision,h.decision_digest,
+      coalesce(i.generation,0)) ORDER BY h.original)
+   FROM history_paths p JOIN history_heads h USING(owner_id,space_id,residence,purpose,recipient,original)
+   LEFT JOIN history_incoming i ON i.owner_id=p.owner_id AND i.space_id=p.space_id AND i.residence=p.residence
+     AND i.purpose=p.purpose AND i.recipient=p.recipient AND i.anchor=p.original
+   WHERE p.owner_id=a.owner_id AND p.space_id=a.space_id AND p.residence=a.residence AND p.purpose=a.purpose
+     AND p.recipient=a.recipient AND p.replacement=a.anchor)),coalesce(g.generation,0)) AS chain
+FROM anchors a LEFT JOIN history_incoming g USING(owner_id,space_id,residence,purpose,recipient,anchor)
 WHERE NOT EXISTS (SELECT 1 FROM history_heads d WHERE d.owner_id=a.owner_id AND d.space_id=a.space_id
-   AND d.recipient=a.recipient AND d.original=a.anchor)
- AND (NOT EXISTS (SELECT 1 FROM history_corrections d WHERE d.owner_id=a.owner_id AND d.space_id=a.space_id
-   AND d.recipient=a.recipient AND d.replacement=a.anchor)
-   OR EXISTS (SELECT 1 FROM history_heads d WHERE d.owner_id=a.owner_id AND d.space_id=a.space_id
-   AND d.recipient=a.recipient AND d.replacement=a.anchor AND d.decision='replace'))
+   AND d.residence=a.residence AND d.purpose=a.purpose AND d.recipient=a.recipient AND d.original=a.anchor)
  AND NOT EXISTS (SELECT 1 FROM history_paths p WHERE p.owner_id=a.owner_id AND p.space_id=a.space_id
-   AND p.recipient=a.recipient AND p.replacement=a.anchor AND NOT EXISTS (
-    SELECT 1 FROM anchors u WHERE u.owner_id=a.owner_id AND u.space_id=a.space_id
-     AND u.recipient=a.recipient AND u.anchor=p.original));
+   AND p.residence=a.residence AND p.purpose=a.purpose AND p.recipient=a.recipient
+   AND p.replacement=a.anchor AND NOT EXISTS (
+    SELECT 1 FROM anchors u WHERE u.owner_id=p.owner_id AND u.space_id=p.space_id AND u.residence=p.residence
+     AND u.purpose=p.purpose AND u.recipient=p.recipient AND u.anchor=p.original));
 
 CREATE VIEW history_item_expected AS
 SELECT s.*,a.recipient,json_array(s.ordinal,s.source_task,s.role,s.start_u16,s.end_u16,
@@ -282,33 +288,35 @@ FROM history_sources s JOIN history_attempts a ON a.owner_id=s.owner_id AND a.sp
 JOIN history_choice b ON b.owner_id=s.owner_id AND b.space_id=s.space_id AND b.task_id=s.source_task
  AND b.role=s.role AND b.recipient=a.recipient AND b.source_epoch=s.source_epoch;
 
--- Role-specific traversal of the original dependency graph. Only a user's
--- exact A -> B decision can excuse a superseded A used in B. It does not
--- bypass the independent authorization checks for every ancestor in B.
+-- Only answers derive content from a turn's sources. Stop at a user
+-- message, including in nested chains. history_access still checks every
+-- ancestor's authority for both roles. Only the exact A -> B decision
+-- can excuse a superseded A used in B's answer.
 CREATE VIEW history_eligible AS
 WITH choices AS MATERIALIZED (SELECT * FROM history_choice)
 SELECT c.* FROM choices c WHERE NOT EXISTS (
- WITH RECURSIVE edges(parent,parent_role,ordinal,child,role) AS (
-   SELECT c.task_id,c.role,ordinal,source_task,role FROM history_sources
-    WHERE owner_id=c.owner_id AND space_id=c.space_id AND consumer_task=c.task_id
+ WITH RECURSIVE edges(parent,ordinal,child,role) AS (
+   SELECT c.task_id,ordinal,source_task,role FROM history_sources
+    WHERE c.role='assistant' AND owner_id=c.owner_id AND space_id=c.space_id AND consumer_task=c.task_id
    UNION
-   SELECT e.child,e.role,s.ordinal,s.source_task,s.role FROM edges e JOIN history_sources s
-    ON s.owner_id=c.owner_id AND s.space_id=c.space_id AND s.consumer_task=e.child)
+   SELECT e.child,s.ordinal,s.source_task,s.role FROM edges e JOIN history_sources s
+    ON e.role='assistant' AND s.owner_id=c.owner_id AND s.space_id=c.space_id AND s.consumer_task=e.child)
  SELECT 1 FROM edges e
  JOIN history_sources s ON s.owner_id=c.owner_id AND s.space_id=c.space_id
     AND s.consumer_task=e.parent AND s.ordinal=e.ordinal
- LEFT JOIN choices m ON m.owner_id=c.owner_id AND m.space_id=c.space_id AND m.recipient=c.recipient
+ LEFT JOIN choices m ON m.owner_id=c.owner_id AND m.space_id=c.space_id AND m.residence=c.residence
+    AND m.purpose=c.purpose AND m.recipient=c.recipient
     AND m.task_id=e.child AND m.role=e.role AND m.source_epoch=s.source_epoch
  LEFT JOIN history_proof_items i ON i.owner_id=c.owner_id AND i.space_id=c.space_id
     AND i.consumer_task=e.parent AND i.ordinal=e.ordinal
  LEFT JOIN history_legacy l ON l.owner_id=c.owner_id AND l.space_id=c.space_id AND l.task_id=e.parent
  WHERE (m.chain IS NULL OR (l.task_id IS NULL AND json_extract(i.item,'$[8]') IS NOT m.chain)
-    OR (l.task_id IS NOT NULL AND json_array_length(m.chain,'$[2]')<>0))
+    OR (l.task_id IS NOT NULL AND m.chain IS NOT json_array(m.anchor,0,json('[]'),0)))
  AND NOT EXISTS (SELECT 1 FROM history_heads h WHERE h.owner_id=c.owner_id AND h.space_id=c.space_id
-    AND h.recipient=c.recipient AND h.decision='replace'
+    AND h.residence=c.residence AND h.purpose=c.purpose AND h.recipient=c.recipient AND h.decision='replace'
     AND json_extract(h.original,'$[5]')=e.child AND json_extract(h.replacement,'$[5]')=e.parent
     AND json_extract(h.original,'$[3]')=CASE e.role WHEN 'user' THEN 'goal' ELSE 'response' END
-    AND json_extract(h.replacement,'$[3]')=CASE e.parent_role WHEN 'user' THEN 'goal' ELSE 'response' END));
+    AND json_extract(h.replacement,'$[3]')='response'));
 
 CREATE TRIGGER history_segment BEFORE INSERT ON history_sources
 WHEN EXISTS (SELECT 1 FROM personal_inference i WHERE i.owner_id=NEW.owner_id AND i.task_id=NEW.consumer_task)

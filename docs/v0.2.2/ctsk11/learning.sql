@@ -124,8 +124,14 @@ CREATE TABLE learning_decision(
     -- An opaque content reference, never runnable settings.
     draft_json TEXT NOT NULL CHECK(json_valid(draft_json) AND json_type(draft_json)='object'),
     suppression_key TEXT, policy_revision INTEGER NOT NULL CHECK(policy_revision>0),
+    -- An attribution proposal cannot advance a decision chain without
+    -- the matching verified contribution. A withdrawal appends no new credit.
+    credit_target TEXT GENERATED ALWAYS AS
+        (CASE WHEN kind='attribution' AND action='learning.propose' THEN target END) STORED,
     PRIMARY KEY(owner_id,space_id,registration,action,op_key),
     UNIQUE(owner_id,space_id,target,revision),
+    FOREIGN KEY(owner_id,space_id,credit_target,revision)
+        REFERENCES learning_credit(owner_id,space_id,target,revision) DEFERRABLE INITIALLY DEFERRED,
     FOREIGN KEY(owner_id,space_id) REFERENCES spaces(owner_id,space_id),
     FOREIGN KEY(owner_id,space_id,session_id) REFERENCES sessions(owner_id,space_id,session_id),
     FOREIGN KEY(owner_id,space_id,bot_id,binding_rev,version)
@@ -166,6 +172,7 @@ CREATE TABLE learning_credit(
     event_id TEXT NOT NULL, acceptance_revision INTEGER NOT NULL,evaluation_revision INTEGER NOT NULL,
     evidence_digest TEXT NOT NULL CHECK(length(evidence_digest)=64), candidate TEXT NOT NULL,use_id TEXT,
     PRIMARY KEY(owner_id,space_id,root_id,kind,subject,version,rev),
+    UNIQUE(owner_id,space_id,target,revision),
     FOREIGN KEY(owner_id,space_id,task_id) REFERENCES tasks(owner_id,space_id,task_id),
     FOREIGN KEY(owner_id,space_id,target,revision) REFERENCES learning_decision(owner_id,space_id,target,revision),
     FOREIGN KEY(owner_id,space_id,candidate) REFERENCES evidence_candidates(owner_id,space_id,candidate_id),
@@ -199,7 +206,11 @@ WHEN NEW.rev<>1+coalesce((SELECT max(rev) FROM learning_credit WHERE owner_id=NE
          OR (d.domain='bot' AND EXISTS(SELECT 1 FROM assignment x WHERE x.owner_id=d.owner_id
              AND x.space_id=d.space_id AND x.task_id=t.task_id AND x.bot_id=d.bot_id
              AND x.binding_rev=d.binding_rev AND x.version=d.version)))
-      AND d.target=c.target_ref AND d.revision=(SELECT max(revision) FROM learning_decision
+      -- Keep the object-wide candidate key above. Decisions and their
+      -- downstream dependencies follow one independent root's key K only.
+      AND d.target=ctsk9_sha256(json_array(NEW.owner_id,NEW.space_id,NEW.root_id,
+                                            NEW.kind,NEW.subject,NEW.version))
+      AND d.revision=(SELECT max(revision) FROM learning_decision
        WHERE owner_id=d.owner_id AND space_id=d.space_id AND target=d.target)
       AND (NEW.rev>1 OR c.source_event_id=NEW.event_id))
  OR NOT EXISTS(SELECT 1 FROM learning_accepted a WHERE a.owner_id=NEW.owner_id AND a.space_id=NEW.space_id

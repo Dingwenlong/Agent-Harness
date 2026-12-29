@@ -103,18 +103,25 @@ def order(db, owner, space, action, ref=None, prior=None, *, instance=None, iden
           seq=None, tag=None, before=None, after=None, cuts=None, operation=None):
     epoch = next_epoch(db, owner, space)
     scope = digest([tag or digest([owner]), space])
+    head = db.execute('SELECT seq,result FROM directory_anchor WHERE owner_id=? AND space_id=?',
+                      (owner, space)).fetchone() or (0, digest(0))
+    if seq is None:
+        seq = head[0]+1
+    if before is None:
+        before = head[1]
+    if after is None:
+        after = before if action == 'quarantine' else digest(epoch)
     if action == 'enable':
-        row = db.execute('SELECT grant_key FROM directory_live WHERE owner_id=? AND space_id=? AND slot=?',
+        row = db.execute('SELECT grant_key FROM directory_owned WHERE owner_id=? AND space_id=? AND slot=?',
                          (owner, space, ref['slot'])).fetchone()
         prior = row and row[0]
     if cuts is None:
         cuts = sorted(key for key, parent, source in db.execute(
-            'SELECT grant_key,parent,source FROM directory_live WHERE owner_id=? AND space_id=?', (owner, space))
+            'SELECT grant_key,parent,source FROM directory_owned WHERE owner_id=? AND space_id=?', (owner, space))
             if action in ('off', 'quarantine') or (source == prior if action == 'remove' else
                                                   prior is not None and prior in (key, parent)))
     row = (owner, space, epoch, scope, instance or digest([owner, 'fixture']), identity,
-           operation or secrets.token_hex(16), seq or epoch,
-           before or digest(epoch-1), after or digest(epoch), action, prior, encode(cuts), ref and encode(ref))
+           operation or secrets.token_hex(16), seq, before, after, action, prior, encode(cuts), ref and encode(ref))
     return (*row, digest(row))
 
 
@@ -123,7 +130,13 @@ def reserve(db, row):
 
 
 def ack(db, row):
-    db.execute('INSERT INTO directory_ack VALUES(?,?,?,?,?,?)', (*row[:3], row[6], row[-1], row[9]))
+    # A normal readback cannot borrow the current epoch after a tightening.
+    settle(db, row, 'applied', row[2], row[7], row[9])
+
+
+def settle(db, row, state, fence, seq, result):
+    db.execute('INSERT INTO directory_ack VALUES(?,?,?,?,?,?,?,?,?,?)',
+               (*row[:3], row[6], row[-1], row[9], state, fence, seq, result))
 
 
 def open_private(path):
@@ -339,11 +352,12 @@ class Coordinator:
         return request, body
 
     def current(self, row):
-        require(row == self.tasks.execute('SELECT * FROM directory_order WHERE owner_id=? AND space_id=? '
+        require(row == self.tasks.execute('SELECT * FROM directory_pending WHERE owner_id=? AND space_id=? '
                 'ORDER BY epoch DESC LIMIT 1', (self.owner, self.space)).fetchone(), 'stale order')
 
     def write(self, row, body, fail=False):
         self.current(row)
+        require(row[10] != 'quarantine', 'quarantine is a task fence only')
         with tx(self.db):
             self.pin(self.db)
             require(row[3:6] == (self.scope, self.instance, self.identity), 'wrong project')
@@ -373,6 +387,49 @@ class Coordinator:
     def finish(self, row):
         ack(self.tasks, self.inspect(row))
 
+    def _observed(self, reader, pending=None):
+        # Neither a matching maximum revision nor equal content alone proves
+        # that the current ledger is the one that committed the original key.
+        self.pin(reader)
+        project = self.owner, self.space
+        head = self.tasks.execute('SELECT seq,result FROM directory_anchor WHERE owner_id=? AND space_id=?',
+                                  project).fetchone()
+        actual = reader.execute('SELECT seq,operation,request_digest,previous,result FROM dir3_receipt '
+                                'WHERE scope=? ORDER BY seq', (self.scope,)).fetchall()
+        applied = self.tasks.execute("""SELECT d.seq,d.operation,d.request_digest,d.previous,d.result
+            FROM directory_order d JOIN directory_ack a USING(owner_id,space_id,epoch)
+            WHERE d.owner_id=? AND d.space_id=? AND a.state='applied' ORDER BY d.epoch""", project).fetchall()
+        require(head and len(applied) == head[0], 'missing task anchor')
+        committed = pending is not None and len(actual) == len(applied)+1
+        if committed:
+            require(pending[10] != 'quarantine', 'unexpected quarantine receipt')
+            applied.append((pending[7], pending[6], pending[-1], pending[8], pending[9]))
+            head = pending[7], pending[9]
+        require(applied == actual, 'wrong original receipt')
+        require(authority(reader, self.scope) == head[1], 'directory state changed')
+        return committed, head
+
+    def reconcile(self, fence):
+        # Explicit resolution only, serialized with DIR commits under the sole
+        # coordinator. A failed read is never proof of an aborted write.
+        self.current(fence)
+        pending = self.tasks.execute('SELECT * FROM directory_pending WHERE owner_id=? AND space_id=? '
+                                     'ORDER BY epoch', (self.owner, self.space)).fetchall()
+        held = fence[10] == 'quarantine'
+        require(all(row[3:6] == (self.scope, self.instance, self.identity) for row in pending)
+                and (len(pending) == 1 or (held and len(pending) == 2)), 'unexpected pending scope')
+        original = pending[0] if pending[0][10] != 'quarantine' else None
+        with closing(readback(self.db)) as reader:
+            committed, (seq, result) = self._observed(reader, original)
+        # A successful, unfenced open needs its ordinary, explicit readback.
+        require(held or not committed, 'committed order needs normal readback')
+        with tx(self.tasks):
+            self.current(fence)
+            if original:
+                settle(self.tasks, original, 'applied' if committed else 'aborted', fence[2], seq, result)
+            if held:
+                settle(self.tasks, fence, 'quarantined', fence[2], seq, result)
+
     def change(self, *args, **kwargs):
         row, body = self.prepare(*args, **kwargs)
         reserve(self.tasks, row)
@@ -389,6 +446,12 @@ class Coordinator:
                     'missing task anchor')
             return
         require(row[3:6] == (self.scope, self.instance, self.identity), 'scope mismatch')
+        resolved = self.tasks.execute('SELECT state FROM directory_ack WHERE owner_id=? AND space_id=? AND epoch=?',
+                                      row[:3]).fetchone()
+        if resolved and resolved[0] != 'applied':
+            with closing(readback(self.db)) as reader:
+                self._observed(reader)
+            return
         self.inspect(row)
         require(one(self.tasks, 'SELECT count(*) FROM directory_ack WHERE owner_id=? AND space_id=? AND epoch=?',
                     row[:3]) == 1, 'unconfirmed order')

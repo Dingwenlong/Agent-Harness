@@ -204,7 +204,8 @@ def _chain(db, directory, owner, space, checks, stale):
     d.require(names() == {a['key'], b['key'], fixed['key']}, 'index or tool acquired read access')
     row, body = pair.prepare('enable', 'provider', 'plugins', version='2')
     race, _ = pair.prepare('enable', 'provider', 'plugins', version='3')
-    d.require(len(json.loads(row[12])) == 5, 'provider closure')
+    d.require(len(json.loads(row[12])) == 6 and lost['key'] in json.loads(row[12]),
+              'provider closure omitted a suspended child')
     checks.rejects('directory reservation mismatch', d.reserve, db, _changed(row, 12, d.encode([p['key']])))
     checks.rejects('directory reservation mismatch', d.reserve, db, _changed(row, 11, None))
     checks.rejects('invalid directory reference', d.reserve, db, _changed(row, 4, d.digest('rebuild')))
@@ -249,7 +250,61 @@ def _chain(db, directory, owner, space, checks, stale):
     d.reserve(db, hold)
     checks.rejects('stale directory readback', d.ack, db, proof)
     checks.rejects('stale directory readback', d.ack, db, hold)
+    checks.rejects('stale directory readback', d.settle, db, hold, 'quarantined', hold[2], pending[7], pending[9])
+    checks.rejects('stale directory readback', d.settle, db, proof, 'applied', hold[2], pending[7]-1, pending[8])
+    # A caller cannot borrow the fence epoch and commit only the first terminal row.
+    # Pause between the two inserts to check the raw intermediate view as well.
+    def incomplete():
+        with d.tx(db):
+            d.settle(db, proof, 'applied', hold[2], pending[7], pending[9])
+            d.require(not names(), 'temporary opening under quarantine')
+    checks.rejects('FOREIGN KEY constraint failed', incomplete)
+    checks.rejects('stale order', pair.reconcile, pending)
+    checks.rejects('quarantine is a task fence only', pair.write, hold, None)
+    checks.rejects('directory reservation mismatch', d.reserve, db,
+                   d.order(db, owner, space, 'quarantine', instance=pair.instance, identity=pair.identity, tag=pair.tag))
+    pair.reconcile(hold)
+    pair.check()
+    checks.rejects('stale directory readback', d.ack, db, proof)
+    checks.rejects('stale order', pair.reconcile, hold)
     d.require(not names(), 'late receipt reopened authority')
+
+
+def _bootstrap(pair, checks):
+    # A first-ever failure must restore the zero sequence. Neither changed
+    # grants at the same sequence nor an unreadable instance is a negative proof.
+    row, body = pair.prepare('enable', 'first')
+    d.reserve(pair.tasks, row)
+    checks.rejects('interrupted', pair.write, row, body, True)
+    checks.rejects('stale directory readback', d.settle, pair.tasks, row, 'aborted', row[2], row[7], row[9])
+    with closing(d.memory_copy(pair.db)) as altered:
+        altered.execute('UPDATE directory SET discover=0')
+        original = pair.db
+        try:
+            pair.db = altered
+            checks.rejects('directory state changed', pair.reconcile, row)
+        finally:
+            pair.db = original
+    pair.reconcile(row)
+    checks.rejects('stale order', pair.write, row, body)
+    checks.rejects('stale directory readback', d.ack, pair.tasks, row)
+    pair.check()
+    again, body = pair.prepare('enable', 'first')
+    d.require(again[2] == 2 and again[7:9] == row[7:9] and again[6] != row[6], 'failed genesis advanced DIR')
+    d.reserve(pair.tasks, again)
+    pair.write(again, body)
+    checks.rejects('committed order needs normal readback', pair.reconcile, again)
+    pair.finish(again)
+    pair.check()
+    hold = d.order(pair.tasks, pair.owner, pair.space, 'quarantine', instance=pair.instance,
+                   identity=pair.identity, tag=pair.tag)
+    d.reserve(pair.tasks, hold)
+    checks.rejects('stale directory readback', d.settle, pair.tasks, hold, 'aborted', hold[2], again[7], again[9])
+    pair.reconcile(hold)
+    pair.check()
+    d.require(not d.one(pair.tasks, 'SELECT count(*) FROM directory_live'), 'revived old permission')
+    pair.change('enable', 'first')
+    pair.check()
 
 
 def run(db):
@@ -268,7 +323,7 @@ def run(db):
 
 
 def _scenarios(source, checks, owner, space):
-    for action in ('chain', 'suspend', 'disable', 'off', 'remove', 'downgrade'):
+    for action in ('chain', 'bootstrap', 'suspend', 'disable', 'off', 'remove', 'downgrade'):
         with sandbox() as db, closing(d.isolated_fixture()) as directory:
             source.backup(db)
             if action == 'chain':
@@ -276,6 +331,9 @@ def _scenarios(source, checks, owner, space):
                 _chain(db, directory, owner, space, checks, source)
                 continue
             pair = d.Coordinator(db, directory, owner, space)
+            if action == 'bootstrap':
+                _bootstrap(pair, checks)
+                continue
             leaf = pair.change('enable', 'one')
             if action == 'downgrade':
                 pair.change('enable', 'one', access='index')
