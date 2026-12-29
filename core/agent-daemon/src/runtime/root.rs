@@ -21,7 +21,7 @@ const BIND: &str = "binding_mismatch";
 const LOCK: &str = "centaurus.lock";
 mod cutover;
 #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
-pub(super) use cutover::audit_fixture;
+pub(super) use cutover::{audit_candidate, audit_fixture};
 #[cfg(test)]
 pub(crate) use cutover::migrate_9;
 pub(super) use cutover::{migrate_10_for, migrate_9_for, verify_10, verify_9};

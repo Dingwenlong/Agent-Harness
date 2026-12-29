@@ -102,6 +102,12 @@ fn slots(base: &Path, parts: &[&str], depth: usize, audit: &mut Audit) -> Result
 }
 
 pub(super) fn for_target<const V: i64>(ledger: &Ledger, app: &Path) -> Result<String> {
+    // Only the isolated test host can ever select an unpublished target.
+    if !matches!(V, 9 | 10)
+        && !(cfg!(all(test, debug_assertions, feature = "runtime-isolation")) && V == 11)
+    {
+        return Err(RECOVER);
+    }
     if !exists(app)? {
         return Ok(agent_proto::digest(&(&ledger.workspace, Audit::new())));
     }
@@ -115,7 +121,16 @@ pub(super) fn for_target<const V: i64>(ledger: &Ledger, app: &Path) -> Result<St
         slots(app, &[kind, &client], 1, &mut audit)?;
         // 8→9 keeps the original receipt recovery path. 9→10 requires a
         // fully reconciled source, even when no registry exists yet.
-        if (V == 10 || kind == "pending-bot-v1") && audit.len() != before {
+        if (V >= 10 || kind == "pending-bot-v1") && audit.len() != before {
+            return Err(RECOVER);
+        }
+    }
+    #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+    if V == 11 {
+        // No registration is needed to discover old or orphaned clients.
+        let scope = agent_proto::digest(&("learning-workspace-v1", workspace, owner));
+        slots(app, &["pending-learning-v1", &scope], 2, &mut audit)?;
+        if !audit.is_empty() {
             return Err(RECOVER);
         }
     }
@@ -199,7 +214,7 @@ pub(super) fn for_target<const V: i64>(ledger: &Ledger, app: &Path) -> Result<St
             let directory = agent_proto::digest(&("r1-pending-scope-v1", &client, scope));
             let before = audit.len();
             slots(app, &["pending-native-v1", &directory], 0, &mut audit)?;
-            if V == 10 && audit.len() != before {
+            if V >= 10 && audit.len() != before {
                 return Err(RECOVER);
             }
         }

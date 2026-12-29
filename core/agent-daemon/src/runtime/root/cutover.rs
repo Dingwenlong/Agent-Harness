@@ -11,6 +11,10 @@ pub(super) const MARKER_10: &str = "ctsk10.pending";
 pub(in crate::runtime) fn audit_fixture(ledger: &Ledger, app: &Path) -> Result<String> {
     audit::for_target::<10>(ledger, app)
 }
+#[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+pub(in crate::runtime) fn audit_candidate(ledger: &Ledger, app: &Path) -> Result<String> {
+    audit::for_target::<11>(ledger, app)
+}
 const SCOPES: &str = "original-scopes.sha256";
 const MARK_SIZE: usize = 32 + 64 + 64;
 
