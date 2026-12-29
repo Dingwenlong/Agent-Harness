@@ -15,6 +15,10 @@ export function LocalLearning(props:Props){
   const [mode,set]=useState<Mode>()
   const [open,toggle]=useState(!!props.bot)
   const [domain,select]=useState<Domain>(props.bot?"bot":"project")
+  const [offline,lost]=useState(false)
+  const [inFlight,lock]=useState(false)
+  // Scope remounts must not turn a disconnected panel back into an editor.
+  useLayoutEffect(()=>window.harness.projects.console?.onDisconnect(()=>lost(true)),[])
   useEffect(()=>{
     let current=true
     void api?.available().then(m=>{if(current)set(m)}).catch(()=>{})
@@ -23,20 +27,22 @@ export function LocalLearning(props:Props){
   if(!api||!mode||!(mode.enabled||mode.maintenance||mode.lookupOnly)||props.bot&&!mode.bots)
     return props.bot?<p>{tr("bm.noMemory")}</p>:null
   return <section className="ll-panel">
-    {!props.bot&&<button className="ll-head" aria-expanded={open} onClick={()=>toggle(!open)}>
+    {!props.bot&&<button className="ll-head" aria-expanded={open} disabled={offline||inFlight} onClick={()=>toggle(!open)}>
       <BookOpenCheck size={16}/>{tr("ll.title")}<ChevronRight size={14}/></button>}
     {open&&<>
       {!props.bot&&<div className="ll-tabs" role="group" aria-label={tr("ll.title")}>
-        {(["personal","project","session"] as const).map(d=><button key={d} aria-pressed={domain===d}
+        {(["personal","project","session"] as const).map(d=><button key={d} aria-pressed={domain===d} disabled={offline||inFlight}
           onClick={()=>select(d)}>{tr("ll."+d)}</button>)}
       </div>}
       <LocalScope key={JSON.stringify([props.space,props.session,props.bot,props.task,domain])}
-        {...props} domain={domain} api={api} enabled={mode.enabled} lookupOnly={!!mode.lookupOnly}/>
+        {...props} domain={domain} api={api} enabled={mode.enabled} lookupOnly={!!mode.lookupOnly} offline={offline} lock={lock}/>
     </>}
   </section>
 }
 
-function LocalScope({api,space,session,bot,task,domain,enabled,lookupOnly}:Props&{api:LearningApi;domain:Domain;enabled:boolean;lookupOnly:boolean}){
+function LocalScope({api,space,session,bot,task,domain,enabled,lookupOnly,offline,lock}:Props&{
+  api:LearningApi;domain:Domain;enabled:boolean;lookupOnly:boolean;offline:boolean;lock:(value:boolean)=>void
+}){
   const owner=domain==="personal"?null:space
   const scope={domain,...domain==="session"&&{session},...bot&&{bot_id:bot}}
   const [entries,list]=useState<LearningItem[]>([])
@@ -45,7 +51,6 @@ function LocalScope({api,space,session,bot,task,domain,enabled,lookupOnly}:Props
   const [preview,show]=useState<LearningPreview>()
   const [message,tell]=useState("")
   const [busy,setBusy]=useState(false)
-  const [offline,lost]=useState(false)
   const [revision,reload]=useState(0)
   const generation=useRef(0)
   const writing=useRef(false)
@@ -54,11 +59,8 @@ function LocalScope({api,space,session,bot,task,domain,enabled,lookupOnly}:Props
   useLayoutEffect(()=>{
     const seq=++generation.current
     clear()
+    if(offline){setBusy(false);tell("offline");return}
     setBusy(true)
-    const stop=window.harness.projects.console?.onDisconnect(()=>{
-      generation.current++
-      clear();lost(true);tell("offline")
-    })
     if(lookupOnly)setBusy(false)
     else void api.read(owner,{...scope,action:"memory.list"}).then(result=>{
       if(seq===generation.current)list(result.items)
@@ -69,14 +71,14 @@ function LocalScope({api,space,session,bot,task,domain,enabled,lookupOnly}:Props
     },119000)
     return ()=>{
       clearTimeout(expiry)
-      generation.current++;stop?.()
+      generation.current++
       void api.clear().catch(()=>{})
     }
-  },[revision])
+  },[revision,offline])
   function act(action:string,fields:Record<string,unknown>={}){
     if(busy||offline||writing.current)return
     const seq=generation.current
-    tell("");setBusy(true);writing.current=true
+    tell("");setBusy(true);writing.current=true;lock(true)
     const work=action==="recover"?api.recover(owner):
       action==="learning.preview"?api.read(owner,{...scope,action,task}):
       api.apply(owner,{...scope,action,...fields})
@@ -91,7 +93,7 @@ function LocalScope({api,space,session,bot,task,domain,enabled,lookupOnly}:Props
       clear()
       tell(String(e).includes("ERR_LEARNING_UNKNOWN")?"pending":"error")
     }).finally(()=>{
-      writing.current=false
+      writing.current=false;lock(false)
       if(seq===generation.current)setBusy(false)
     })
   }

@@ -42,7 +42,16 @@ fn metadata(mut result: Value) -> Value {
     result
 }
 
-fn snapshot_sql(columns: &'static str, predicate: &'static str) -> String {
+fn snapshot_sql(columns: &'static str, predicate: &'static str, methods: bool) -> String {
+    // The direct and batch paths must reject a missing inline receipt alike.
+    // Test the immutable order inside this snapshot, with no query per row.
+    let receipt = if methods {
+        "AND (j.result_json IS NOT NULL OR NOT EXISTS(
+            SELECT 1 FROM assignment_order h WHERE h.owner_id=d.owner_id AND h.space_id=d.space_id
+              AND h.task_id=d.task_id AND h.run_id=r.execution_id AND h.method_count>0))"
+    } else {
+        ""
+    };
     format!(
         "SELECT json_object('task',d.task_id,'hash',d.sha256,'scope',d.scope_json,'ref',d.resource_ref,
             'attempt',coalesce(a.attempt,d.version),'revision',a.task_revision,'slot',coalesce(a.slot,'main'),
@@ -61,7 +70,7 @@ fn snapshot_sql(columns: &'static str, predicate: &'static str) -> String {
          LEFT JOIN tool_journal j ON j.execution_id=r.execution_id AND j.owner_id=r.owner_id
              AND j.space_id=r.space_id AND j.session_id=r.session_id AND j.task_id=r.task_id
              AND j.scope_json=d.scope_json AND j.privacy_mode='local_only' AND j.state='completed'
-         WHERE {predicate}
+         WHERE {predicate} {receipt}
            AND d.privacy_mode='local_only' AND d.state='ready' AND ({})",lifecycle::status_query().1)
 }
 
@@ -75,10 +84,14 @@ fn snapshot(db: &Connection, owner: &str, space: &str, id: &str, version: i64) -
     // No status summary is needed to verify an artifact. Apply the same
     // session and task visibility guards without joining the recovery log.
     static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let sql = SQL.get_or_init(|| {
+    static SQL11: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let methods = cloud::version(db)? == 11;
+    let cache = if methods { &SQL11 } else { &SQL };
+    let sql = cache.get_or_init(|| {
         snapshot_sql(
             "",
             "d.owner_id=? AND d.space_id=? AND d.deliverable_id=? AND d.version=?",
+            methods,
         )
     });
     let raw: String = db

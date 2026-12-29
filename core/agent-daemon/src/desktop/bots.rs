@@ -232,8 +232,7 @@ impl Channel {
         if self.learning.is_some() || self.enabled.is_none() {
             return;
         }
-        let write = self.ui.as_ref().is_some_and(|ui| ui.bot_available());
-        let enabled = write && requested;
+        let enabled = requested && self.ui.as_ref().is_some_and(|ui| ui.bot_available());
         let Ok(workspace) = store(tasks, None, enabled, |db, c| {
             if !db.learning_available()? {
                 return Err(DENIED);
@@ -252,6 +251,16 @@ impl Channel {
         let Some(caps) = hello["capabilities"].as_array_mut() else {
             return;
         };
+        // SQL readers now have the still-closed gate. Only a live confirmer
+        // can open it, and that same confirmer owns revocation on shutdown.
+        let write = self.ui.as_ref().is_some_and(|ui| {
+            if requested {
+                enabled && ui.activate_recall(&self.recall)
+            } else {
+                ui.bot_available()
+            }
+        });
+        let enabled = write && requested;
         let mut actions = vec!["operation.get", "learning.status"];
         // The authenticated ledger can still answer an original receipt
         // if the native confirmation host was unavailable at startup.
@@ -277,7 +286,24 @@ impl Channel {
         hello["learning_workspace"] = json!(workspace);
         hello["learning_actions"] = json!(actions);
         self.learning = Some(enabled);
-        self.recall.store(enabled, Ordering::Release);
+    }
+
+    fn learning_access(&self, request: &Value) -> Result<bool> {
+        let enabled = self.learning.ok_or(DENIED)?;
+        // A project or session cannot stand in for a disabled member by
+        // supplying a method-use reference. This also applies to withdrawals.
+        if self.enabled != Some(true)
+            && (request["domain"] == "bot" || request.get("use_id").is_some())
+        {
+            return Err(DENIED);
+        }
+        if request["action"] != "learning.status"
+            && (!self.ui.as_ref().is_some_and(|ui| ui.bot_available())
+                || enabled && !self.recall.load(Ordering::Acquire))
+        {
+            return Err(DENIED);
+        }
+        Ok(enabled)
     }
 
     fn clean(&mut self, tasks: &Tasks) {
@@ -317,16 +343,12 @@ impl Channel {
             Command::Read { space, request } => {
                 let name = action(&request)?;
                 if learning::READ.contains(&name.as_str()) || name == "learning.status" {
-                    let allowed = self.learning.ok_or(DENIED)?;
-                    if (request["domain"] == "bot" && !enabled)
-                        || (name != "learning.status" && self.ui.is_none())
-                    {
-                        return Err(DENIED);
-                    }
-                    return store(tasks, space.as_deref(), allowed, |db, c| {
+                    let allowed = self.learning_access(&request)?;
+                    let row = store(tasks, space.as_deref(), allowed, |db, c| {
                         db.learning_read(&c, &request)
-                    })
-                    .map(Some);
+                    })?;
+                    self.learning_access(&request)?;
+                    return Ok(Some(row));
                 }
                 if !READ.contains(&name.as_str()) {
                     return Err(DENIED);
@@ -394,15 +416,8 @@ impl Channel {
                 // authoritative refusal. Reclaim expired slots on new work.
                 self.waiting.retain(|_, p| p.until > Instant::now());
                 let is_learning = learning::action(&action);
-                if is_learning
-                    && !enabled
-                    && request["domain"] == "bot"
-                    && !learning::MAINTENANCE.contains(&action.as_str())
-                {
-                    return Err(DENIED);
-                }
                 let enabled = if is_learning {
-                    self.learning.ok_or(DENIED)?
+                    self.learning_access(&request)?
                 } else {
                     enabled
                 };
@@ -450,6 +465,9 @@ impl Channel {
                     }
                     Ok((intent, c))
                 })?;
+                if is_learning {
+                    self.learning_access(&request)?;
+                }
                 let token = nonce()?[..32].to_owned();
                 let payload = json!({"intent_ref":token,"request_digest":intent.request_digest,"expires_ms":intent.expires_ms});
                 let charge = tasks

@@ -35,7 +35,9 @@ pub(in crate::local_tasks::store) fn read(
     if keys.is_empty() {
         return Ok(result);
     }
-    let mut q = db.prepare(&snapshot_sql(EXTRA, NEEDED)).map_err(db_error)?;
+    let mut q = db
+        .prepare(&snapshot_sql(EXTRA, NEEDED, cloud::version(db)? == 11))
+        .map_err(db_error)?;
     let mut rows = q
         .query(params![owner, json!(keys).to_string()])
         .map_err(db_error)?;

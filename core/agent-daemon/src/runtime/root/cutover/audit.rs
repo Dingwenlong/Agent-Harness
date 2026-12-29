@@ -142,7 +142,12 @@ fn slots(base: &Path, parts: &[&str], depth: usize, audit: &mut Audit) -> Result
             .file_name()
             .into_string()
             .map_err(|_| RECOVER)?;
-        if depth == 0 && (name == LOCK || name.strip_suffix(".tmp").is_some_and(|s| hex(s, 32))) {
+        // Only the native client's per-scope lock survives a clean shutdown.
+        // Verify the empty, single-link regular file before excluding it.
+        // Unpublished .tmp files may represent an interrupted write. Never
+        // ignore or remove them during either cutover or recovery.
+        if depth == 0 && matches!(parts, ["pending-native-v1", _]) && name == LOCK {
+            read(&dir.join(LOCK), 0)?;
             continue;
         }
         if !hex(&name, 64) {
@@ -164,6 +169,58 @@ fn slots(base: &Path, parts: &[&str], depth: usize, audit: &mut Audit) -> Result
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::tests::Temp;
+
+    #[test]
+    fn unpublished_writes_and_disguised_slot_entries_block_cutover() {
+        let app = Temp::new();
+        let base = app.0.canonicalize().unwrap();
+        let scope = "1".repeat(64);
+        let data = base.join("empty");
+        fresh(&data, &[]).unwrap();
+        let tmp = format!("{}.tmp", "a".repeat(32));
+        for (kind, depth) in [
+            ("pending-native-v1", 0),
+            ("pending-v1", 1),
+            ("pending-context-v1", 1),
+            ("pending-bot-v1", 1),
+            ("pending-learning-v1", 2),
+        ] {
+            let mut leaf = base.clone();
+            for name in std::iter::once(kind).chain(std::iter::repeat_n(scope.as_str(), depth + 1))
+            {
+                leaf.push(name);
+                private(&leaf).unwrap();
+            }
+            let audit = || slots(&base, &[kind, &scope], depth, &mut Audit::new());
+            assert_eq!(audit(), Ok(()));
+            for name in [LOCK, tmp.as_str()] {
+                let path = leaf.join(name);
+                private(&path).unwrap();
+                assert!(audit().is_err());
+                fs::remove_dir(&path).unwrap();
+                fs::hard_link(&data, &path).unwrap();
+                assert!(audit().is_err());
+                fs::remove_file(&path).unwrap();
+                fresh(&path, &[]).unwrap();
+                let blocked = OpenOptions::new()
+                    .read(true)
+                    .share_mode(0)
+                    .open(&path)
+                    .unwrap();
+                assert!(audit().is_err());
+                drop(blocked);
+                assert_eq!(audit().is_ok(), kind == "pending-native-v1" && name == LOCK);
+                fs::remove_file(&path).unwrap();
+            }
+            assert_eq!(audit(), Ok(()));
+        }
+    }
 }
 
 pub(super) fn for_target<const V: i64>(ledger: &Ledger, app: &Path) -> Result<String> {

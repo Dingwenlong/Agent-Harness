@@ -558,6 +558,22 @@ fn ctsk11_history_proof_changes_on_same_wire_after_correction() {
             .len(),
         2
     );
+    correct_answer(db, &c, &old, &current);
+    let after = prepare(db, &plan, &Options::default()).unwrap();
+    assert_eq!(before.wire, after.wire);
+    assert_ne!(before.request_digest, after.request_digest);
+    assert_ne!(before.approval_digest, after.approval_digest);
+    assert_eq!(sources(db, &c.target(), 2, 1).unwrap()["items"], json!([]));
+    let tx = db.unchecked_transaction().unwrap();
+    assert_eq!(
+        start(&tx, &plan, &before, &before.request_digest[..32]),
+        Err(STALE)
+    );
+    tx.rollback().unwrap();
+    send(db, plan, &after, "周二开会。");
+}
+
+fn correct_answer(db: &Connection, c: &Case, old: &str, current: &str) {
     // A synthetic confirmed decision, not a public API for creating one.
     assert_eq!(
         db.execute(
@@ -575,16 +591,48 @@ fn ctsk11_history_proof_changes_on_same_wire_after_correction() {
         .unwrap(),
         1
     );
-    let after = prepare(db, &plan, &Options::default()).unwrap();
-    assert_eq!(before.wire, after.wire);
-    assert_ne!(before.request_digest, after.request_digest);
-    assert_ne!(before.approval_digest, after.approval_digest);
-    assert_eq!(sources(db, &c.target(), 2, 1).unwrap()["items"], json!([]));
-    let tx = db.unchecked_transaction().unwrap();
-    assert_eq!(
-        start(&tx, &plan, &before, &before.request_digest[..32]),
-        Err(STALE)
-    );
-    tx.rollback().unwrap();
-    send(db, plan, &after, "周二开会。");
+}
+
+#[test]
+fn ctsk11_history_single_role_keeps_original_question_after_answer_correction() {
+    let (_path, mut store, c) = fixture();
+    store.upgrade_test_v10().unwrap();
+    store.upgrade_test_v11().unwrap();
+    let db = &store.db;
+    c.policy(db, "session", "session");
+    let old = complete(db, &c, "请写一条通知", "原定周二。");
+    let t = c.target();
+    let items = find(db, &t, "").unwrap()["items"].clone();
+    let user = items[0]["id"].as_str().unwrap();
+    let assistant = items[1]["id"].as_str().unwrap();
+    let options = |id: &str| Options {
+        mode: Some("none".into()),
+        manual: vec![id.to_owned()],
+        ..Default::default()
+    };
+    let plan = c.draft(db, "改到周三");
+    let frozen = prepare(db, &plan, &options(user)).unwrap();
+    let current = send(db, plan, &frozen, "改为周三。");
+    correct_answer(db, &c, &old, &current);
+
+    let sources = sources(db, &t, 2, 1).unwrap();
+    assert_eq!(sources["items"], json!([items[0]]));
+    assert_eq!(find(db, &t, "请写").unwrap(), sources);
+    assert_eq!(find(db, &t, "原定").unwrap()["items"], json!([]));
+    assert_eq!(locate(db, &t, &c.sid, 1, user).unwrap(), sources);
+    assert_eq!(locate(db, &t, &c.sid, 1, assistant), Err(ABSENT));
+    let mut reader = source::Reader::new(db, t, "session", "session");
+    assert!(matches!(reader.recent(1, "recent"), Err(ABSENT)));
+    assert!(matches!(
+        reader.piece(&old, "assistant", "manual"),
+        Err(ABSENT)
+    ));
+    let next = c.draft(db, "仅参考原问题");
+    let selected = prepare(db, &next, &options(user)).unwrap();
+    assert_eq!(selected.preview["items"], sources["items"]);
+    assert!(matches!(
+        prepare(db, &next, &options(assistant)),
+        Err(ABSENT)
+    ));
+    send(db, next, &selected, "通知");
 }

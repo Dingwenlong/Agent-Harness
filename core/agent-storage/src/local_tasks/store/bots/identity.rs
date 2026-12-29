@@ -279,6 +279,9 @@ pub(super) fn plan(
                 .as_str()
                 .filter(|v| valid_id(v))
                 .ok_or(INVALID)?;
+            if action == "bot.binding.enable" && !queries::fresh_trial(db, owner, space, trial)? {
+                return Err(STALE);
+            }
             let t = trial::verified(db, owner, space, &bot, trial)?;
             if profile["status"] != "active"
                 || t.profile_epoch != profile_epoch

@@ -1,4 +1,5 @@
 import {text as tr} from "../../../shared/uiLocale"
+import {isLearnCommand} from "../../../shared/learning"
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react"
 import {ArrowUp,Check,ChevronDown,ChevronRight,Folder,Info,PanelsTopLeft,Pencil,Plus,RefreshCw,SlidersHorizontal,X} from "lucide-react"
 import type {Board,ConfiguredModels,CustomProviderId} from "../../../shared/desktop"
@@ -134,6 +135,7 @@ export function GoalBubble({text,busy,pause,apply,separate,heading}:EditProps){
   })
   const save=()=>perform(async()=>{
     if(!value?.trim()||!apply)return
+    if(isLearnCommand(value))throw Error(tr("ll.reserved"))
     await apply(value.trim())
     held.current=undefined
     change(undefined)
@@ -154,6 +156,7 @@ export function GoalBubble({text,busy,pause,apply,separate,heading}:EditProps){
         {held.current&&<small role="status">已暂停后续步骤</small>}
         <span className="grow"/>
         {separate&&<button className="ct-minor" disabled={waiting||!value.trim()} onClick={()=>perform(async()=>{
+          if(isLearnCommand(value))throw Error(tr("ll.reserved"))
           await separate(value.trim());held.current=undefined;change(undefined)
         })}>另建关联任务</button>}
         <button aria-label={tr("chat.cancel")} title="取消编辑 (Esc)" onClick={cancel} disabled={waiting}><X size={15}/></button>

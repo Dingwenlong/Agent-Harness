@@ -59,7 +59,8 @@ fn local(db: &mut Store, n: i64) -> Value {
         "goal":"","model":"auto","kind":"","sources":[],"message":{"goal":goal,"response":"本机清单","edit":false}})).unwrap()).unwrap();
     let draft: Draft = serde_json::from_value(
         json!({"id":id,"space":space,"session":sid,"generation":next,
-        "revision":1,"mode":"work","action":"checklist","goal":goal,"sources":[]}),
+        "revision":1,"policy":context::profile(&db.db,O,&space).unwrap().0,
+        "mode":"work","action":"checklist","goal":goal,"sources":[]}),
     )
     .unwrap();
     let preview = db.preview(&draft).unwrap();
@@ -234,6 +235,215 @@ fn group_to_local_checklist_revocation_and_restart() {
             .unwrap(),
         proof
     );
+}
+
+#[test]
+fn saved_policy_controls_adoption_recall_and_in_flight_intents() {
+    let dir = Managed::new();
+    let (mut db, c) = open(&dir, true);
+    db.enable_learning_recall(Arc::new(AtomicBool::new(true)))
+        .unwrap();
+    let sid = session(O, c.project());
+    let update = |db: &mut Store, rev: i64| {
+        let current = db
+            .context(json!({"action":"get","space":c.project()}))
+            .unwrap();
+        let mut settings = current["settings"].clone();
+        settings["inspector"] = json!(rev == 1);
+        let saved = db
+            .context(json!({"action":"set","space":c.project(),"revision":rev,"settings":settings}))
+            .unwrap();
+        assert_eq!(saved["revision"], rev + 1);
+    };
+    update(&mut db, 1);
+    let row = local(&mut db, 17);
+    let source = save(
+        &mut db,
+        &c,
+        json!({"action":"learning.propose","domain":"project",
+        "task":row["artifacts"][0]["task"],"expected":0}),
+    );
+    let request = json!({"action":"memory.correct","domain":"project","expected":0,
+        "source":source["target"],"source_rev":1,"content":"说明依据","usage":"detail"});
+    save(&mut db, &c, request.clone());
+    let before = prepare(&db, &c, request);
+    assert_eq!(before.disclosure["policy"], 2);
+    assert_eq!(list(&db, &c).as_array().unwrap().len(), 2);
+    assert_eq!(
+        memory::local(&db.db, O, c.project(), &sid).unwrap(),
+        ["详细说明步骤与依据"]
+    );
+    assert!(local(&mut db, 18)["routing"]["turn"]["learning"].is_string());
+    update(&mut db, 2);
+    assert_eq!(list(&db, &c), json!([]));
+    assert!(memory::local(&db.db, O, c.project(), &sid)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        db.learning_commit(&c, before, &nonce().unwrap(), NOW),
+        Err(STALE)
+    );
+    assert!(local(&mut db, 19)["routing"]["turn"]["learning"].is_null());
+}
+
+#[test]
+fn home_key_collision_is_private_and_paused_maintenance_can_revoke() {
+    let dir = Managed::new();
+    let (mut db, c) = open(&dir, true);
+    let workspace = db.bot_caller(None, true).unwrap();
+    let personal =
+        json!({"action":"memory.correct","domain":"personal","expected":0,"content":"个人备注"});
+    let project =
+        json!({"action":"memory.correct","domain":"project","expected":0,"content":"项目备注"});
+    let mut target = Value::Null;
+    for (caller, request, peer, other) in [
+        (&workspace, &personal, &c, &project),
+        (&c, &project, &workspace, &personal),
+    ] {
+        let first = prepare(&db, caller, request.clone());
+        let key = first.key.clone();
+        let hash = first.request_digest.clone();
+        let proof = db
+            .learning_commit(caller, first, &nonce().unwrap(), NOW)
+            .unwrap();
+        let pending = db.learning_prepare(peer, &key, other, NOW).unwrap();
+        for digest in [&hash, &pending.request_digest] {
+            assert_eq!(
+                db.learning_receipt(peer, "memory.correct", &key, digest),
+                Err(CONFLICT)
+            );
+        }
+        assert_eq!(
+            db.learning_commit(peer, pending, &nonce().unwrap(), NOW),
+            Err(CONFLICT)
+        );
+        assert_eq!(
+            db.learning_receipt(caller, "memory.correct", &key, &hash)
+                .unwrap(),
+            proof
+        );
+        if caller.space.is_some() {
+            target = proof["target"].clone()
+        }
+    }
+    db.transition(json!({"action":"gate","space":c.project(),"generation":1,"enabled":false}))
+        .unwrap();
+    assert_eq!(
+        db.learning_read(&c, &json!({"action":"memory.list","domain":"project"})),
+        Err(DENIED)
+    );
+    let maintenance = db.bot_caller(c.space.clone(), false).unwrap();
+    assert_eq!(
+        list(&db, &maintenance),
+        json!([{"target":target,"revision":1,"kind":"memory","content":"","usage":"note"}])
+    );
+    assert!(db
+        .learning_prepare(&maintenance, &nonce().unwrap()[..32], &project, NOW)
+        .is_err());
+    save(
+        &mut db,
+        &maintenance,
+        json!({"action":"memory.revoke","domain":"project","target":target,"expected":1}),
+    );
+    assert_eq!(list(&db, &maintenance), json!([]));
+}
+
+#[test]
+fn archived_session_exposes_only_its_revocation_handle_in_maintenance() {
+    let dir = Managed::new();
+    let (mut db, c) = open(&dir, true);
+    let sid = "e".repeat(32);
+    let generation = db
+        .write_session(
+            serde_json::from_value(json!({"space":c.project(),"id":sid,
+        "generation":0,"goal":"草稿","model":"auto","kind":"","sources":[],"message":null}))
+            .unwrap(),
+        )
+        .unwrap();
+    let item = save(
+        &mut db,
+        &c,
+        json!({"action":"memory.correct","domain":"session",
+        "session":sid,"content":"归档前的本机备注","expected":0}),
+    );
+    db.archive(c.project(), &sid, generation.as_i64().unwrap(), true)
+        .unwrap();
+    let query = json!({"action":"memory.list","domain":"session","session":sid});
+    assert!(db.learning_read(&c, &query).is_err());
+    let maintenance = db.bot_caller(c.space.clone(), false).unwrap();
+    assert_eq!(
+        db.learning_read(&maintenance, &query).unwrap()["items"],
+        json!([{"target":item["target"],"revision":1,"kind":"memory","usage":"note","content":""}])
+    );
+    let revoke = prepare(
+        &db,
+        &maintenance,
+        json!({"action":"memory.revoke","domain":"session",
+        "session":sid,"target":item["target"],"expected":1}),
+    );
+    assert!(revoke.disclosure["session_generation"].is_null());
+    db.learning_commit(&maintenance, revoke, &nonce().unwrap(), NOW)
+        .unwrap();
+    assert_eq!(
+        db.learning_read(&maintenance, &query).unwrap()["items"],
+        json!([])
+    );
+}
+
+#[test]
+fn reserved_command_is_not_a_local_turn_task_or_amendment() {
+    let dir = Managed::new();
+    let (mut db, c) = open(&dir, true);
+    let space = c.project();
+    let sid = session(O, space);
+    let generation = sessions::head(&db.db, O, space, &sid).unwrap().0;
+    let goal = "\u{feff}\u{85} /LeArN\u{feff} 资料";
+    assert!(is_learn_command(goal));
+    assert!(!is_learn_command("/learner x"));
+    let write = |edit| {
+        serde_json::from_value(json!({"space":space,"id":sid,"generation":generation,
+        "goal":"","model":"auto","kind":"","sources":[],"message":{"goal":goal,"response":"","edit":edit}})).unwrap()
+    };
+    for edit in [true, false] {
+        assert_eq!(db.write_session(write(edit)), Err(INVALID));
+    }
+    let id = format!("{:032x}", 17);
+    let d: Draft = serde_json::from_value(
+        json!({"id":id,"space":space,"session":sid,"generation":generation,
+        "revision":1,"mode":"work","action":"checklist","goal":goal,"sources":[]}),
+    )
+    .unwrap();
+    assert_eq!(db.preview(&d), Err(INVALID));
+    assert_eq!(db.submit(&d, &nonce().unwrap()), Err(INVALID));
+    assert_eq!(
+        db.control_async(Control {
+            space: space.into(),
+            id,
+            revision: 1,
+            op_key: format!("{:032x}", 22),
+            action: "amend".into(),
+            goal: Some(goal.into()),
+            hold: None,
+            gate_guard: None,
+            candidate: None
+        }),
+        Err(INVALID)
+    );
+    assert_eq!(
+        sessions::head(&db.db, O, space, &sid).unwrap().0,
+        generation
+    );
+    assert_eq!(
+        db.db
+            .query_row(
+                "SELECT (SELECT count(*) FROM session_turns)+(SELECT count(*) FROM tasks)",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
+    assert_eq!(local(&mut db, 17)["state"], "completed");
 }
 
 #[test]

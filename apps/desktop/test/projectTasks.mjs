@@ -426,6 +426,15 @@ try {
     await click("编辑消息")
     await page.getByText("已暂停后续步骤",{exact:true}).waitFor()
     assert.equal((await current()).paused,1)
+    const reserved=page.getByLabel("编辑最后一条消息")
+    await reserved.fill(" /LEARN 仅在本地")
+    for(const action of ["提交修改并重新执行","另建关联任务"]){
+      await click(action)
+      await result.getByRole("alert").filter({hasText:"/learn"}).waitFor()
+      assert.equal(await reserved.inputValue()," /LEARN 仅在本地")
+      assert.equal((await current()).paused,1)
+      assert.equal((await list()).tasks.length,priorCount+1)
+    }
     await click("取消编辑")
     await page.getByLabel("编辑最后一条消息").waitFor({state:"hidden"})
     assert.equal((await current()).attempt,1)

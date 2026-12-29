@@ -29,4 +29,5 @@ export const localLearningLocale={
   "ll.recover":["核对上次操作","Check last operation","核對上次操作"],
   "ll.reload":["刷新","Refresh","重新整理"],
   "ll.command":["请先取消成员选择，再在原会话使用 /learn。草稿已保留。","Deselect the Bot and use /learn in the original chat. Your draft is saved.","請先取消選取成員，再於原對話使用 /learn。已保留草稿。"],
+  "ll.reserved":["请在会话输入框单独发送 /learn。它不能作为任务目标。","Send /learn separately in the chat box. It cannot be a task goal.","請在對話輸入框單獨傳送 /learn。它不能作為任務目標。"],
 } as const

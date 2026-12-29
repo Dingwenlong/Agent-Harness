@@ -1,6 +1,6 @@
 # V0.2.2 B3 实施记录
 
-**第一批 · 本机可撤回闭环，待独立复核。** [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。本页记录在隔离资料根中验证的能力。B3 的 16 项主验仍需分批取证，[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
+**第一批 · 本机可撤回闭环，修订后待独立复验。** [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。本页记录在隔离资料根中验证的能力。B3 的 16 项主验仍需分批取证，[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
 
 ## 进入与退出
 
@@ -42,6 +42,23 @@ cargo build --offline --locked -p agent-daemon --bin agent-daemon --features run
 上述存储组通过 43 项，包含同一任务重复复核不重复配对、跨域派生拒绝和两个独立写者竞争。另跑历史、成员与驾驶舱定向用例、账本双版本、原位恢复和桌面宿主。不同测试组有交集，按脚本记录结果。
 
 **构建复核。** 保持原桌面版本标识 `0.2.1-preview.1` 和 `task_space_v1`，重建默认 Release 守护进程与无开关桌面，`node verify-build.mjs` 核对二进制摘要及四版能力通过。确认窗口缺席时，原生宿主与桌面分别复验只查账、无正文读取和新写入被拒。TypeScript、585 项矩阵、20 个校验器测试和 33 组原型检查通过。未跑完整工作区全量回归，未打包或发布新版。
+
+## 第一批复核修订
+
+以下均用合成数据，维持已签核的 CTSK 11 定义及默认开关。验证范围限于第一批。
+
+| 复核项 | 行为与复验入口 |
+| --- | --- |
+| P1-1 项目规则 | [学习决定与召回](../../core/agent-storage/src/local_tasks/store/bots/learning/tests.rs)统一读取 `task_profiles`。保存规则到修订 2 后采纳偏好，下一张清单确实引用。升至修订 3 后，列表、召回、在途确认和新清单都停止使用旧来源。 |
+| P1-2 切换盘点 | [槽盘点](../../core/agent-daemon/src/runtime/root/cutover/audit.rs)仅在原生槽叶目录接受可读、空、单链接的常规锁文件。临时写入残留、伪目录、链接和无法读取的文件均阻断切换，不自动删除。 |
+| P1-3 历史 | [按角色核权](../../core/agent-storage/src/local_tasks/store/history/tests.rs)覆盖查找、手选、定位和已用来源回显。更正回答后，单独引用原问题的下游仍能核实原文。最近轮次和上一轮成对引用继续核实双方。 |
+| P1-4 成员范围 | [成员引用](../../apps/desktop/test/learningIpc.mjs)在暂停、归档、撤销、启用与恢复时失效。关闭成员能力时，守护拒绝成员域及携带 `use_id` 的请求。[方法归因](../../core/agent-storage/src/local_tasks/store/learn/tests.rs)按对象、版本及摘要核实专属或共享范围，项目和会话不能借用成员专属方法。 |
+| P1-5 本机命令 | 普通会话的新输入保留 `/learn` 分流。[编辑旧消息](../../apps/desktop/test/conversation.mjs)、[改写与另建任务](../../apps/desktop/test/projectTasks.mjs)、[画布预览](../../apps/desktop/test/projections.mjs)保留输入并提示使用会话入口。主进程与存储层独立阻断写入轮次、提交及改写，草稿和 `/learner` 等普通文本仍可使用。 |
+| P2-1 资格与查账 | [确认宿主](../../core/agent-daemon/src/desktop/bots/tests.rs)失活立即关闭执行召回及学习正文读取，保留原单查账。个人与默认项目共用物理键时，跨域命中返回幂等冲突，不返回另一域的回执。维护态按原范围提供脱敏撤销条目。 |
+| P2-2 在途与断线 | [展示引用](../../apps/desktop/test/learningHost.mjs)在提交前核实时效，派发后按有效登记、代次和请求摘要核销已确认结果。[面板](../../apps/desktop/test/localLearning.mjs)在操作期间锁住折叠和切页，断线后清空并保持锁定。 |
+| P2-3 附加校验 | 封存试跑在重新启用前即失效。有方法的运行缺少内联回执时，详情和单项、批量成果均拒读。只读快照核实打开时版本和注册函数。主进程先验字段再切项目，撤销披露中的成员显示名和会话代次必须为空。 |
+
+本轮定向回归通过。存储复跑学习、单角色历史、旧试跑、方法回执、只读快照和驾驶舱批查。守护复跑 Lite、切换盘点及恢复，另用 [Junction 夹具](../../core/agent-daemon/tests/junction.ps1)验证锁名与临时文件名下的真实目录联接。桌面复跑四个 B3 脚本、`botHost.mjs`、`runtimeAuthority.mjs`、`conversation.mjs`、`projectTasks.mjs`、`projections.mjs`、`learning.mjs` 和 `learningCutover.mjs`。其中 `projectTasks.mjs` 首轮第三次启动超时，单独复跑四次启动完整通过。默认 Release 守护与桌面配对校验、TypeScript、585 项矩阵、20 个校验器测试和 33 组原型检查通过。
 
 ## 后续批次
 

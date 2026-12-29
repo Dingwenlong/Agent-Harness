@@ -104,6 +104,23 @@ fn recipient(row: &mut Value, live: Result<Value>) -> Option<Value> {
     local.then_some(config)
 }
 
+// A CTSK 10 trial sealed at migration is evidence for its old binding
+// only. A new activation needs a fresh-format trial, even before expiry.
+pub(super) fn fresh_trial(db: &Connection, owner: &str, space: &str, trial: &str) -> Result<bool> {
+    match version(db)? {
+        10 => Ok(true),
+        11 => db
+            .query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM legacy_bot_trial
+                WHERE owner_id=? AND space_id=? AND trial_id=?)",
+                [owner, space, trial],
+                |r| r.get(0),
+            )
+            .map_err(db_error),
+        _ => Err(DENIED),
+    }
+}
+
 fn detail(db: &Connection, owner: &str, space: &str, bot: &str) -> Result<Value> {
     let mut row = profile(db, owner, bot)?;
     if space.is_empty() {
@@ -143,7 +160,8 @@ fn detail(db: &Connection, owner: &str, space: &str, bot: &str) -> Result<Value>
             let mut item=item.map_err(db_error)?;
             item["gaps"]=serde_json::from_str(item["gaps"].as_str().ok_or(DENIED)?).map_err(|_|DENIED)?;
             let id=item["trial_id"].as_str().ok_or(DENIED)?;
-            item["current"]=json!(row["status"]=="active" && trial::verified(db,owner,space,bot,id)
+            item["current"]=json!(row["status"]=="active" && fresh_trial(db, owner, space, id)?
+                && trial::verified(db,owner,space,bot,id)
                 .is_ok_and(|t| t.profile_epoch==row["control_epoch"] && t.binding_epoch==state["control_epoch"]));
             trials.push(item);
         }
@@ -280,6 +298,9 @@ pub(super) fn read(db: &Connection, owner: &str, ctx: &Caller, request: &Value) 
                 trial_id,
             },
         ) => {
+            if !fresh_trial(db, owner, space, &trial_id)? {
+                return Err(STALE);
+            }
             let t = trial::verified(db, owner, space, &bot_id, &trial_id)?;
             let v = activation_version(db, owner, space, &bot_id, version)?;
             if t.draft != v["draft_id"] || t.rev != v["draft_rev"] {

@@ -102,7 +102,11 @@ pub(super) fn freeze(
         || d["kind"] != if memory { "memory" } else { "attribution" }
         || d["revision"] != expected + 1
         || d["sources"] != i64::from(source || propose)
-        || (closing && (expected == 0 || d["content"] != "withdrawn"))
+        || (closing
+            && (expected == 0
+                || d["content"] != "withdrawn"
+                || d.get("session_generation") != Some(&Value::Null)
+                || d.get("bot_label") != Some(&Value::Null)))
         || (closing || expected == 0) != d["previous"].is_null()
         || !d["content"].is_string()
         || (source

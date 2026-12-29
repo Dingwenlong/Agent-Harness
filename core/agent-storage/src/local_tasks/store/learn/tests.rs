@@ -982,7 +982,7 @@ fn ctsk11_method_receipts_bind_the_checked_output_and_order() {
         s.bot_prepare(&ctx, OTHER, &q, 1_890_000_000_000).err(),
         Some(DENIED)
     );
-    for spec in &skills {
+    for (index, spec) in skills.iter().enumerate() {
         s.db.execute(
             "INSERT INTO method_scope(owner_id,space_id,kind,object_id,method_version,
             digest,bot_id,decision_digest) VALUES(?,?,'skill',?,?,?,?,?)",
@@ -992,7 +992,7 @@ fn ctsk11_method_receipts_bind_the_checked_output_and_order() {
                 spec["slug"].as_str(),
                 spec["version"].as_i64(),
                 spec["digest"].as_str(),
-                bot.as_str(),
+                if index == 0 { bot.as_str() } else { None },
                 digest(&spec)
             ],
         )
@@ -1046,4 +1046,79 @@ fn ctsk11_method_receipts_bind_the_checked_output_and_order() {
         true,
     )
     .unwrap();
+
+    for (index, spec) in skills.iter().enumerate() {
+        let use_id: String =
+            s.db.query_row(
+                "SELECT u.use_id FROM method_use_eligible u
+           JOIN assignment_method m USING(owner_id,space_id,assignment_id,ordinal)
+           WHERE u.task_id=? AND m.object_id=?",
+                params![task, spec["slug"].as_str()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        for mut req in [
+            json!({"domain":"project"}),
+            json!({"domain":"session","session":sid}),
+            json!({"domain":"bot","bot_id":bot}),
+        ] {
+            req["action"] = json!("learning.preview");
+            req["task"] = json!(task);
+            req["use_id"] = json!(use_id);
+            let result = s.learning_read(&ctx, &req);
+            req["action"] = json!("learning.propose");
+            req["expected"] = json!(0);
+            let prepare = s.learning_prepare(&ctx, OTHER, &req, 1_890_000_000_000);
+            if index == 0 && req["domain"] != "bot" {
+                assert_eq!(result, Err(DENIED));
+                assert_eq!(prepare.err(), Some(DENIED));
+            } else {
+                assert_eq!(result.unwrap()["kind"], "method");
+                prepare.unwrap();
+            }
+        }
+    }
+    // Simulate loss of the inline receipt while preserving the result and
+    // correct plaintext digest. This must not downgrade to an ordinary task.
+    let tx = s.db.unchecked_transaction().unwrap();
+    let artifact: String = tx
+        .query_row(
+            "SELECT deliverable_id FROM deliverables WHERE task_id=?",
+            [&task],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let keys = std::collections::BTreeSet::from([(space.clone(), artifact.clone(), 1)]);
+    let batch = || outcomes::batch::read(&tx, OWNER, &keys, &Default::default()).unwrap();
+    assert!(outcomes::read(&tx, OWNER, &space, &artifact, 1).is_ok());
+    assert_eq!(batch().len(), 1);
+    // Ordinary updates cannot change a terminal journal. Restore the
+    // exact trigger before testing reads so only the missing proof differs.
+    let guard: String = tx
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='journal_terminal'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    tx.execute_batch("DROP TRIGGER journal_terminal").unwrap();
+    assert_eq!(
+        tx.execute(
+            "UPDATE tool_journal SET result_ref=json_extract(result_json,'$.output_ref'),
+             result_hash=json_extract(result_json,'$.output_hash'), result_json=NULL
+         WHERE task_id=? AND state='completed'",
+            [&task],
+        )
+        .unwrap(),
+        1
+    );
+    tx.execute_batch(&guard).unwrap();
+    ctsk11::verify_schema11(&tx).unwrap();
+    assert_eq!(lifecycle::detail(&tx, OWNER, &space, &task), Err(DENIED));
+    assert_eq!(
+        outcomes::read(&tx, OWNER, &space, &artifact, 1),
+        Err(DENIED)
+    );
+    assert!(batch().is_empty());
+    tx.rollback().unwrap();
 }

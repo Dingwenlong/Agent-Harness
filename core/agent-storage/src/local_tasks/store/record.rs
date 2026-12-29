@@ -423,6 +423,9 @@ impl Store {
     }
 
     pub fn preview(&self, d: &Draft) -> Result<Value> {
+        if bots::is_learn_command(&d.goal) {
+            return Err(INVALID);
+        }
         let prompt = criterion(d)?;
         authorize(&self.db, &self.owner, d, None)?;
         sessions::pending(&self.db, &self.owner, d)?;
@@ -445,6 +448,9 @@ impl Store {
     }
 
     pub fn submit(&mut self, d: &Draft, expected: &str) -> Result<Value> {
+        if bots::is_learn_command(&d.goal) {
+            return Err(INVALID);
+        }
         let owner = &self.owner;
         let prompt = criterion(d)?;
         authorize(&self.db, owner, d, None)?;

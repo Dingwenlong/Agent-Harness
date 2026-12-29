@@ -84,12 +84,18 @@ await assert.rejects(disabled.invoke(false,space,bot,current),/ERR_LEARNING_CHAN
 await assert.rejects(disabled.invoke(true,space,{...correct,domain:"bot",bot_id:scopedBot},current),/ERR_LEARNING_CHANGED/)
 await reject(space,{...bot,bot_id:workspaceBot})
 await reject(other,bot)
-const botRow=(await invoke(space,bot)).items[0]
+const [botRow,botEvidence]=(await invoke(space,bot)).items
 assert.equal(calls.at(-1).request.bot_id,member)
 assert.notEqual(botRow.target,target)
 await reject(space,{...revoke,target:botRow.target},true)
 bots.clear()
 await reject(space,bot)
+const nextBot=(await bots.invoke(false,space,{action:"bot.binding.list"},current)).items[0].bot_id
+const nextDomain={domain:"bot",bot_id:nextBot}
+await reject(space,{...revoke,...nextDomain,target:botRow.target},true)
+await reject(space,{...nextDomain,action:"learning.withdraw",target:botEvidence.target,expected:1},true)
+await reject(space,{...correct,...nextDomain,source:botEvidence.target,source_rev:1},true)
+assert.equal(calls.some(m=>m.op==="bot.prepare"),false)
 
 const rows=await invoke(space,project)
 assert.deepEqual(Object.keys(rows),["items"])
@@ -137,6 +143,37 @@ resume()
 await assert.rejects(delayed,/ERR_LEARNING_CHANGED/)
 gate=undefined
 assert.equal(operations.length,0)
+
+// The display token may expire inside Lite, but not before dispatch. A
+// genuine authority change, unlike display expiry, must force receipt lookup.
+async function aging(mode){
+  const send=async m=>{
+    if(m.op==="bot.cancel")return {status:"cancelled",request_digest:hash}
+    if(m.op==="bot.prepare"&&mode==="early")advance(120_001)
+    if(m.op==="bot.commit"){
+      advance(120_001)
+      if(mode==="cancel")return {status:"rejected",request_digest:hash,code:"cancelled"}
+      if(mode==="revoked")bots.clear()
+      if(mode==="unmounted")agingHost.clearView()
+    }
+    if(m.op==="operation.get")return {status:"accepted",request_digest:hash,target,result_digest:hash,revision:1,accepted_ms:3}
+    return rpc(m)
+  }
+  const agingHost=learningHost(send,caps,actions,journal,true,bots)
+  const bot_id=(await bots.invoke(false,space,{action:"bot.binding.list"},current)).items[0].bot_id
+  const route={domain:"bot",bot_id}
+  const row=(await agingHost.invoke(false,space,{...route,action:"memory.list"},current)).items[0]
+  const write=agingHost.invoke(true,space,{...revoke,...route,target:row.target},current)
+  if(mode==="early")await assert.rejects(write,/ERR_LEARNING_CHANGED/)
+  else if(mode==="cancel")await assert.rejects(write,/ERR_LEARNING_CANCELLED/)
+  else if(mode==="revoked"){
+    await assert.rejects(write,/ERR_LEARNING_UNKNOWN/)
+    assert.equal(operations.length,1)
+    assert.equal(await agingHost.recover(space,current,assert.fail),"accepted")
+  }else assert.deepEqual(await write,{status:"accepted",revision:3})
+  assert.equal(operations.length,0)
+}
+for(const mode of ["early","accepted","cancel","unmounted","revoked"])await aging(mode)
 
 // Disabled builds can revoke but never materialize a body, preview or new decision.
 const maintenance=learningHost(rpc,caps,actions,journal,false)

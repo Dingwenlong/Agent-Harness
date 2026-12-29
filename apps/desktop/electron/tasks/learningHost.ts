@@ -24,10 +24,14 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
     ["memory_read_v1","memory_decision_v1","learning_read_v1","learning_decision_v1"].every(k=>features.includes(k))
   const pending=learningPending(journal,send)
   const refs=new Map<string,Selection>()
-  let generation=0
+  let generation=0,view=0
+  function clearView(){
+    view++
+    refs.clear()
+  }
   function clear(){
     generation++
-    refs.clear()
+    clearView()
   }
   function issue(selection:Omit<Selection,"until">){
     const now=performance.now()
@@ -54,9 +58,14 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
       check(space&&bots?.available.enabled)
       route.bot_id=bots.learningBot(space,bot_id)
     }
-    const scope=JSON.stringify([space,route]),epoch=generation
+    // A newly issued Bot token, even for the same persistent identity,
+    // must not revive a target from an earlier binding or presentation.
+    const botEpoch=domain==="bot"?bots?.learningGeneration():undefined
+    const scope=JSON.stringify([space,route,botEpoch,bot_id]),epoch=generation,display=view
+    const bound=()=>epoch===generation&&live()&&(domain!=="bot"||botEpoch===bots?.learningGeneration())
+    let until=Infinity
     const current=()=>{
-      if(epoch!==generation||!live())return false
+      if(!bound()||view!==display||performance.now()>=until)return false
       if(domain!=="bot")return true
       try{return !!space&&bots?.learningBot(space,bot_id)===route.bot_id}catch{return false}
     }
@@ -69,6 +78,7 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
       check(hex(key))
       const r=refs.get(key)
       check(r&&r.scope===scope&&r.kind===kind&&r.revision===expected&&performance.now()<r.until)
+      until=Math.min(until,r.until)
       return r
     }
     async function read(query:Fields){
@@ -129,17 +139,17 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
       check(action==="memory.revoke"||action==="learning.withdraw")
       request.target=take(input.target,action==="memory.revoke"?"memory":"attribution",expected).target
     }
-    const {status,revision:rev}=await pending.submit(space,request,current)
+    const {status,revision:rev}=await pending.submit(space,request,current,bound)
     clear()
     return {status,revision:rev}
   }
   async function recover(space:Space,live:Current,confirm:Parameters<typeof pending.recover>[2]){
     check(receipts&&live()&&(space===null||hex(space)))
-    const epoch=generation
-    const status=await pending.recover(space,()=>epoch===generation&&live(),confirm)
+    const epoch=generation,display=view
+    const status=await pending.recover(space,()=>epoch===generation&&view===display&&live(),confirm)
     if(status==="accepted"||status==="cleared")clear()
     return status
   }
-  return {invoke,recover,clear,available:{enabled,maintenance,bots:!!bots?.available.enabled,
+  return {invoke,recover,clear,clearView,available:{enabled,maintenance,bots:!!bots?.available.enabled,
     ...receipts&&!maintenance&&{lookupOnly:true}}}
 }

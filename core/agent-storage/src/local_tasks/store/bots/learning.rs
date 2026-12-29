@@ -186,11 +186,14 @@ struct Domain<'a> {
 }
 impl<'a> Domain<'a> {
     fn bind(db: &'a Connection, owner: &'a str, c: &Caller, r: &'a Request) -> Result<Self> {
-        let closing = MAINTENANCE.contains(&r.action.as_str());
+        // Maintenance lists disclose only the revocation handles, even if a
+        // session is archived or the project/member has since been paused.
+        let maintenance =
+            MAINTENANCE.contains(&r.action.as_str()) || (!c.enabled && r.action == "memory.list");
         if !installed(db)?
             || !hex(&c.registration, 64)
             || !hex(&c.workspace, 64)
-            || (!closing && !c.enabled && r.action != "memory.list")
+            || (!maintenance && !c.enabled)
             || (r.domain == "personal") != c.space.is_none()
         {
             return Err(DENIED);
@@ -200,11 +203,10 @@ impl<'a> Domain<'a> {
             None => home(db, owner)?,
         };
         let project = queries::project(db, owner, &space)?;
-        let gate = transition::gate(db, owner, &space)?;
-        if !closing && !gate.0 {
+        if !maintenance && !transition::gate(db, owner, &space)?.0 {
             return Err(DENIED);
         }
-        let session_generation = if !closing {
+        let session_generation = if !maintenance {
             r.session
                 .as_ref()
                 .map(|id| sessions::head(db, owner, &space, id).map(|row| row.0))
@@ -213,7 +215,7 @@ impl<'a> Domain<'a> {
             None
         };
         let binding = match &r.bot_id {
-            Some(bot) if !closing => live_config(db, owner, &space, bot)?,
+            Some(bot) if !maintenance => live_config(db, owner, &space, bot)?,
             _ => Value::Null,
         };
         let scope = digest(&(
@@ -226,13 +228,7 @@ impl<'a> Domain<'a> {
             &binding["binding_rev"],
             &binding["version"],
         ));
-        let policy = db
-            .query_row(
-                "SELECT profile_revision FROM spaces WHERE owner_id=? AND space_id=?",
-                [owner, &space],
-                |r| r.get(0),
-            )
-            .map_err(db_error)?;
+        let policy = context::profile(db, owner, &space)?.0;
         Ok(Self {
             db,
             owner,
@@ -332,15 +328,20 @@ fn lookup(
         }
         None => home(db, o)?,
     };
-    let row=db.query_row("SELECT request_digest,target,revision,result_digest,accepted_ms FROM learning_decision
-      WHERE owner_id=? AND space_id=? AND registration=? AND action=? AND op_key=? AND (domain='personal')=?",
-      params![o,space,c.registration,action_name,key,c.space.is_none()],|r|Ok(json!({"status":"accepted",
+    // Personal and Home share a physical primary key. Detect a collision even
+    // if the caller supplies the other scope's exact receipt digest.
+    let row=db.query_row("SELECT request_digest,target,revision,result_digest,accepted_ms,domain='personal' FROM learning_decision
+      WHERE owner_id=? AND space_id=? AND registration=? AND action=? AND op_key=?",
+      params![o,space,c.registration,action_name,key],|r|Ok((r.get::<_,bool>(5)?,json!({"status":"accepted",
         "request_digest":r.get::<_,String>(0)?,"target":r.get::<_,String>(1)?,"revision":r.get::<_,i64>(2)?,
-        "result_digest":r.get::<_,String>(3)?,"accepted_ms":r.get::<_,i64>(4)?}))).optional().map_err(db_error)?;
-    if row.as_ref().is_some_and(|v| v["request_digest"] != hash) {
-        return Err(CONFLICT);
+        "result_digest":r.get::<_,String>(3)?,"accepted_ms":r.get::<_,i64>(4)?})))).optional().map_err(db_error)?;
+    match row {
+        None => Ok(Value::Null),
+        Some((personal, v)) if personal == c.space.is_none() && v["request_digest"] == hash => {
+            Ok(v)
+        }
+        _ => Err(CONFLICT),
     }
-    Ok(row.unwrap_or(Value::Null))
 }
 
 impl Store {

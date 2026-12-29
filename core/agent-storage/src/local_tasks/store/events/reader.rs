@@ -279,16 +279,10 @@ impl Reader {
             .map_err(db_error)?;
         match version {
             8 => {}
-            9 => {
-                ctsk9::schema::verify_schema9(&tx)?;
-                ctsk9::schema::register_read(&tx)?;
-            }
-            10 | 11 => {
-                bots::verify_member_schema(&tx)?;
-                ctsk9::schema::register_read(&tx)?;
-            }
+            9 | 10 | 11 => ctsk9::schema::register_read(&tx)?,
             _ => return Err(DENIED),
         }
+        Self::verify_snapshot(&tx, version)?;
         tx.commit().map_err(db_error)?;
         Ok(Self(db, version))
     }
@@ -301,6 +295,9 @@ impl Reader {
     ) -> Result<()> {
         if db.is_autocommit()
             || !db
+                .is_readonly(rusqlite::DatabaseName::Main)
+                .map_err(db_error)?
+            || !db
                 .query_row(
                     "SELECT user_version=?1 AND application_id=0x4354534b AND query_only=1
              FROM pragma_user_version,pragma_application_id,pragma_query_only",
@@ -312,16 +309,33 @@ impl Reader {
             return Err(DENIED);
         }
         match expected {
-            8 => Ok(()),
-            9 => ctsk9::schema::verify_schema9(db),
-            10 => ctsk10::verify_schema10(db),
-            11 => ctsk11::history_enabled(db).map(drop),
-            _ => Err(DENIED),
+            8 => return Ok(()),
+            9 => ctsk9::schema::verify_schema9(db)?,
+            10 => ctsk10::verify_schema10(db)?,
+            11 => ctsk11::verify_schema11(db)?,
+            _ => return Err(DENIED),
         }
+        let pure = db.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM pragma_function_list WHERE name GLOB 'ctsk*_writer')
+              AND ctsk9_sha256('a')=?1 AND ctsk9_slice('a',0,1)='a'",
+            [sha256(b"a")], |r| r.get::<_,bool>(0),
+        ).map_err(|_| DENIED)?;
+        if !pure {
+            return Err(DENIED);
+        }
+        Ok(())
     }
-    pub fn poll(&self, watch: &Watch, after: i64) -> Result<Vec<Change>> {
+
+    pub(in crate::local_tasks::store) fn snapshot<T>(
+        &self,
+        read: impl FnOnce(&Connection, i64) -> Result<T>,
+    ) -> Result<T> {
         let tx = self.0.unchecked_transaction().map_err(db_error)?;
         Self::verify_snapshot(&tx, self.1)?;
-        watch.changes(&tx, after).map(|(_, changes)| changes)
+        read(&tx, self.1)
+    }
+
+    pub fn poll(&self, watch: &Watch, after: i64) -> Result<Vec<Change>> {
+        self.snapshot(|tx, _| watch.changes(tx, after).map(|(_, changes)| changes))
     }
 }

@@ -1,4 +1,5 @@
 import {text as tr,uiLocale} from "../shared/uiLocale"
+import {isLearnCommand} from "../shared/learning"
 import {startLocale,useLocale} from "./features/settings/locale"
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
@@ -71,12 +72,13 @@ function CanvasTask({selected,busy,clear,swap,initial,submit,projectName,links}:
   submit:(goal:string)=>void
 }){
   const [goal,edit]=useState(initial)
+  const reserved=isLearnCommand(goal)
   const input=useRef<HTMLTextAreaElement>(null)
   useEffect(()=>{edit(initial);if(initial)input.current?.focus()},[initial])
   return <aside className="chief">
     <div className="chief-heading"><i><Sparkles size={19}/></i><h2>用资料提问</h2><small>{projectName}</small></div>
     <div className="chief-body">
-      <form onSubmit={e=>{e.preventDefault();if(!busy&&goal.trim())submit(goal.trim())}}>
+      <form onSubmit={e=>{e.preventDefault();if(!busy&&!reserved&&goal.trim())submit(goal.trim())}}>
         <textarea ref={input} className="field board-goal" aria-label="画布任务目标" placeholder="说出你想基于这些资料做什么…" maxLength={500}
           value={goal} onChange={e=>edit(e.target.value)}/>
         <div className="row spread"><h3>已选资料 · {selected.length}</h3>
@@ -86,7 +88,8 @@ function CanvasTask({selected,busy,clear,swap,initial,submit,projectName,links}:
         {selected.length?<div className="picked">{selected.map((a,i)=><p className="ct-cut" key={a.id}>{i+1} · {clean(a)} · v{a.version}</p>)}</div>:
           <p className="ct-note">① 先在左边画布点选资料卡 → ② 在上方输入想做的事，或点下方快捷按钮。</p>}
         {links}
-        <button className="primary" disabled={busy||!goal.trim()||selected.length>8}>预览任务</button>
+        {reserved&&<p role="alert" className="project-error">{tr("ll.reserved")}</p>}
+        <button className="primary" disabled={busy||reserved||!goal.trim()||selected.length>8}>预览任务</button>
       </form>
       <div className="board-shortcuts">
         {([

@@ -151,7 +151,7 @@ pub fn grant(
     tx.commit().map_err(db_error)
 }
 
-fn version(db: &Connection) -> Result<i64> {
+pub(super) fn version(db: &Connection) -> Result<i64> {
     db.query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(db_error)
 }
@@ -258,15 +258,13 @@ impl Binding<'_> {
         path: &Path,
         read: impl FnOnce(&Connection) -> Result<R>,
     ) -> Result<R> {
-        let db = events::Reader::open(path)?.into_connection();
-        let tx = db.unchecked_transaction().map_err(db_error)?;
-        let v = version(&tx)?;
-        events::Reader::verify_snapshot(&tx, v)?;
-        check_owners(&tx, self.owner, v)?;
-        if !self.bound(&tx)? {
-            return Err(DENIED);
-        }
-        read(&tx)
+        events::Reader::open(path)?.snapshot(|tx, pinned| {
+            check_owners(tx, self.owner, pinned)?;
+            if !self.bound(tx)? {
+                return Err(DENIED);
+            }
+            read(tx)
+        })
     }
     pub fn bound(&self, db: &Connection) -> Result<bool> {
         let existing:Option<bool>=db.query_row("SELECT owner_id=? AND profile_id=? AND init_id=? AND target_file=? AND old_file IS ? FROM model_origin WHERE singleton=1",

@@ -201,14 +201,18 @@ fn project(reader: &mut Reader, assembly: &mut Assembly, q: &str) -> Result<()> 
     }
     let mut matches = Vec::new();
     reader.candidates("", true, |order, pair| {
-        if pair.iter().any(|p| {
+        let Some(answer) = &pair[1] else { return true };
+        if pair.iter().flatten().any(|p| {
             assembly.excluded.contains(&p.id) || assembly.accepted.iter().any(|a| a.id == p.id)
         }) {
             return true;
         }
-        let mut evidence = pair[0].text().to_lowercase();
-        evidence.push(' ');
-        evidence.push_str(&pair[1].text().to_lowercase());
+        let mut evidence = String::new();
+        if let Some(question) = &pair[0] {
+            evidence.push_str(&question.text().to_lowercase());
+            evidence.push(' ');
+        }
+        evidence.push_str(&answer.text().to_lowercase());
         // Match a complete ASCII token (not "v0.2" in "v0.2.1" or
         // "card" in "discard") or the same pair of ideographs.
         let evidence_keys = terms(&evidence);
@@ -241,7 +245,7 @@ fn project(reader: &mut Reader, assembly: &mut Assembly, q: &str) -> Result<()> 
                 "supersedes",
             ],
         );
-        matches.push((score, corrected, terms, pair[1].clone(), order));
+        matches.push((score, corrected, terms, answer.clone(), order));
         true
     })?;
     matches.sort_by_key(|(score, new, _, _, _)| std::cmp::Reverse((*new, *score)));
@@ -267,7 +271,7 @@ fn project(reader: &mut Reader, assembly: &mut Assembly, q: &str) -> Result<()> 
     for (_, _, answer, _) in chosen {
         // Reuse the assembly reader for the selected sources so its graph
         // budget covers the union of recent and project dependencies.
-        let [_, answer] = reader.pair(&answer.turn.task, "project")?;
+        let answer = reader.piece(&answer.turn.task, "assistant", "project")?;
         assembly.push(&[answer], false)?;
     }
     Ok(())

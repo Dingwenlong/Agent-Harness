@@ -372,6 +372,31 @@ fn ctsk11_cache_parent_worker_reader_and_old_connections() {
     access(11)
 }
 
+#[test]
+fn readonly_snapshots_pin_generation_and_require_pure_functions() {
+    let (dir, mut store, _) = fixture();
+    for version in [9_i64, 10, 11] {
+        let pinned = events::Reader::open(&dir.0).unwrap();
+        assert_eq!(pinned.snapshot(|_, v| Ok(v)), Ok(version));
+        for (name, argc) in [("ctsk9_sha256", 1), ("ctsk9_slice", 3), ("ctsk8_writer", 0)] {
+            let db = events::Reader::open(&dir.0).unwrap().into_connection();
+            if argc == 0 {
+                dispatch::writer(&db).unwrap();
+            } else {
+                db.remove_function(name, argc).unwrap();
+            }
+            let tx = db.unchecked_transaction().unwrap();
+            assert_eq!(events::Reader::verify_snapshot(&tx, version), Err(DENIED));
+        }
+        match version {
+            9 => upgrade(&mut store),
+            10 => store.upgrade_test_v11().unwrap(),
+            _ => break,
+        }
+        assert_eq!(pinned.snapshot(|_, v| Ok(v)), Err(DENIED));
+    }
+}
+
 fn access(version: i64) {
     let (dir, mut store, case) = fixture();
     if version == 11 {

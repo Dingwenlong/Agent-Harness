@@ -14,6 +14,7 @@ pub(super) mod method_receipts;
 pub mod model_assignment;
 pub mod model_trial;
 mod order;
+pub(super) use order::learn as is_learn_command;
 mod queries;
 pub(super) mod review;
 mod trial;

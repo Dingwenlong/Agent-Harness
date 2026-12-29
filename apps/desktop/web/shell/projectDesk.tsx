@@ -872,7 +872,10 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
   const send=(text:string,replace=false,separate=false)=>run(async()=>{
     if(member.locked)throw Error(tr("bm.repick"))
     // Local slash commands never enter the goal, model routing or task history.
-    if(!replace&&isLearnCommand(text))return openLearning("learn",undefined,text.replace(/^[\s\u0085]*\/learn/i,"").trim())
+    if(isLearnCommand(text)){
+      if(replace)throw Error(tr("ll.reserved"))
+      return openLearning("learn",undefined,text.replace(/^[\s\u0085]*\/learn/i,"").trim())
+    }
     if(canvas!=null&&!board)throw Error("原画布暂不可用，请重新选择。")
     const next={...draft,sent:text.trim(),goal:replace?draft.goal:"",ticket:undefined}
     const refs=replace?[]:selection.refs
@@ -888,11 +891,13 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
     await dispatch(next)
   })
   const revisePlan=async(text:string)=>{
+    if(isLearnCommand(text))throw Error(tr("ll.reserved"))
     await switchTo(id)
     sessions.change(id,{...fresh(),model:"chatgpt",goal:text})
     await sessions.flush()
   }
   const reviseProject=(text:string,separate=false)=>run(async()=>{
+    if(isLearnCommand(text))throw Error(tr("ll.reserved"))
     if(!detail)return
     if(detail.plan){await revisePlan(text);return}
     const saved=await sessions.open({space:detail.space,id:detail.session})
@@ -905,6 +910,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
   const leave:Leave=(destination,text,boardId,ids,target)=>{
     void run(async()=>{
       if(text&&boardId){
+        if(isLearnCommand(text))throw Error(tr("ll.reserved"))
         const state=await loadBoard()
         const origin=state.boards.find(b=>b.id===boardId)
         if(!origin||boardOwner(origin)!==id||ids?.some(key=>!origin.scene.nodes.some(n=>n.id===key)))

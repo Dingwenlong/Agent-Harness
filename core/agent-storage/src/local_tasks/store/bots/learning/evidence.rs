@@ -98,9 +98,12 @@ pub(super) fn preview(tx: &Transaction, d: &Domain) -> Result<Value> {
             .query_row(
                 "SELECT ctsk9_sha256(json_array(m.kind,m.object_id)),
           json_array(m.method_version,m.digest) FROM method_use_eligible u JOIN assignment_method m
-          USING(owner_id,space_id,assignment_id,ordinal) WHERE u.owner_id=? AND u.space_id=?
-          AND u.task_id=? AND u.use_id=? AND u.action IN ('adopt','check') AND m.kind='skill'",
-                [o, s, t, id],
+          USING(owner_id,space_id,assignment_id,ordinal) JOIN method_scope s
+          ON (s.owner_id,s.space_id,s.kind,s.object_id,s.method_version,s.digest)
+           = (m.owner_id,m.space_id,m.kind,m.object_id,m.method_version,m.digest)
+          WHERE u.owner_id=? AND u.space_id=? AND u.task_id=? AND u.use_id=?
+          AND u.action IN ('adopt','check') AND m.kind='skill' AND (s.bot_id IS NULL OR s.bot_id=?)",
+                params![o, s, t, id, r.bot_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()

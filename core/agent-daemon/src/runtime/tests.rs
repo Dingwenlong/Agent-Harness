@@ -153,6 +153,30 @@ fn root_entry_retarget_stops_admission_without_unlocking_original() {
     assert_eq!(original.id, root.id);
     let _guard = root.lock().unwrap();
     let ledger = root::init(&root, None).unwrap();
+    #[cfg(all(debug_assertions, feature = "runtime-isolation"))]
+    {
+        // Reuse the verified second junction without asking the parent
+        // fixture to create extra links or passing it a user-supplied path.
+        let app = tmp.0.canonicalize().unwrap();
+        let workspace =
+            agent_proto::digest(&("learning-workspace-v1", &ledger.workspace, &ledger.owner));
+        let id = "1".repeat(64);
+        let mut leaf = app.clone();
+        for part in ["pending-learning-v1", &workspace, &id, &id] {
+            leaf.push(part);
+            root::private(&leaf).unwrap();
+        }
+        let source = app.join("second");
+        let before = root::audit_candidate(&ledger, &app).unwrap();
+        for name in ["centaurus.lock", &format!("{}.tmp", "a".repeat(32))] {
+            let path = leaf.join(name);
+            fs::rename(&source, &path).unwrap();
+            assert_eq!(path.canonicalize().unwrap(), app.join("two"));
+            assert!(root::audit_candidate(&ledger, &app).is_err());
+            fs::rename(&path, &source).unwrap();
+            assert_eq!(root::audit_candidate(&ledger, &app), Ok(before.clone()));
+        }
+    }
     fs::remove_dir(&entry).unwrap();
     junction(links[1]);
     assert!(ledger.pins.verify().is_err());

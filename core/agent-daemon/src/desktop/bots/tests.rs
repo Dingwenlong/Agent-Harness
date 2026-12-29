@@ -106,7 +106,7 @@ fn submit(ch: &mut Channel, t: &Tasks, request: Value, space: Option<&str>) -> V
     saved
 }
 
-fn accepted_checklist(t: &Tasks, home: &str) -> String {
+fn accepted_checklist(t: &Tasks, home: &str, recalled: bool) -> String {
     let id = nonce().unwrap()[..32].to_string();
     let sid = &nonce().unwrap()[..32];
     let goal = "核实场地；准备清单";
@@ -129,6 +129,7 @@ fn accepted_checklist(t: &Tasks, home: &str) -> String {
         db.checklist_drain()?;
         let done = db.detail(home, &id)?;
         assert_eq!(done["state"], "completed", "{}", done["failure"]);
+        assert_eq!(done["routing"]["turn"]["learning"].is_string(), recalled);
         db.review(
             home,
             &id,
@@ -166,6 +167,23 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
         assert!(!t.center_bots);
         let scoped = json!({"action":"memory.correct","domain":"bot","bot_id":"a".repeat(32),"expected":0,"content":"Local only"});
         assert_eq!(prepare(&mut ch, &t, scoped, Some(home)), Err(DENIED));
+        for action in ["memory.revoke", "learning.withdraw"] {
+            let request = json!({"action":action,"domain":"bot","bot_id":"a".repeat(32),
+                "target":"b".repeat(64),"expected":1});
+            assert_eq!(prepare(&mut ch, &t, request, Some(home)), Err(DENIED));
+        }
+        for domain in ["project", "session"] {
+            let mut request = json!({"domain":domain,"task":"a".repeat(32),
+                "use_id":"b".repeat(32),"action":"learning.preview"});
+            if domain == "session" {
+                request["session"] = json!("c".repeat(32));
+            }
+            let read = json!({"op":"bot.read","space":home,"request":request});
+            assert_eq!(rpc(&mut ch, &t, read), Err(DENIED));
+            request["action"] = json!("learning.propose");
+            request["expected"] = json!(0);
+            assert_eq!(prepare(&mut ch, &t, request, Some(home)), Err(DENIED));
+        }
         assert_eq!(
             rpc(
                 &mut ch,
@@ -193,8 +211,15 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
 
         // Accept on the private desktop. Exercise null caller.space and evidence
         // tied to a real accepted task via the same transport as bot decisions.
+        let cancelled_recall = ch.recall.clone();
+        assert!(cancelled_recall.load(Ordering::Acquire));
+        drop(ch);
+        assert!(!cancelled_recall.load(Ordering::Acquire));
         let ui = Arc::new(Lite::automated().unwrap());
-        ch.ui = Some(ui.clone());
+        let mut ch = Channel::new(Some(ui.clone()));
+        let mut renewed = base.clone();
+        ch.negotiate(&mut t, false, &mut renewed);
+        ch.negotiate_learning(&t, true, &mut renewed);
         ui.set_locale("en");
         let mut query = prepare(&mut ch, &t, correct.clone(), None).unwrap();
         let saved = rpc(&mut ch, &t, query.clone()).unwrap();
@@ -206,7 +231,7 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
             correct["content"]
         );
         ui.set_locale("zh-TW");
-        let task = accepted_checklist(&t, home);
+        let task = accepted_checklist(&t, home, false);
         let propose =
             json!({"action":"learning.propose","domain":"project","expected":0,"task":task});
         let credit = submit(&mut ch, &t, propose.clone(), Some(home));
@@ -219,9 +244,30 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
             None,
         );
         assert_eq!(amended["revision"], 2);
+        submit(
+            &mut ch,
+            &t,
+            json!({"action":"memory.correct","domain":"project","expected":0,
+            "content":"核对清单依据","source":credit["target"],"source_rev":1,"usage":"detail"}),
+            Some(home),
+        );
+        accepted_checklist(&t, home, true);
         let recall = ch.recall.clone();
-        drop(ch);
+        assert!(recall.load(Ordering::Acquire));
+        ui.stop_for_test();
+        // No RPC or Channel::drop between host shutdown and the next task.
         assert!(!recall.load(Ordering::Acquire));
+        assert!(!ui.activate_recall(&recall));
+        accepted_checklist(&t, home, false);
+        assert_eq!(rpc(&mut ch, &t, list.clone()), Err(DENIED));
+        let preview = json!({"op":"bot.read","space":home,"request":{
+            "action":"learning.preview","domain":"project","task":task}});
+        assert_eq!(rpc(&mut ch, &t, preview), Err(DENIED));
+        assert_eq!(prepare(&mut ch, &t, correct.clone(), None), Err(DENIED));
+        assert_eq!(rpc(&mut ch, &t, query.clone()).unwrap(), saved);
+        let status = json!({"op":"bot.read","request":{"action":"learning.status"}});
+        assert_eq!(rpc(&mut ch, &t, status).unwrap()["revision"], 2);
+        drop(ch);
         t.disconnect();
         t.authority = t.authority.reconnect().unwrap();
 
@@ -240,7 +286,7 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
             Err(DENIED)
         );
         drop(readonly);
-        let mut off = Channel::new(Some(ui));
+        let mut off = Channel::new(Some(Arc::new(Lite::automated().unwrap())));
         let mut resume = base;
         off.negotiate(&mut t, false, &mut resume);
         off.negotiate_learning(&t, false, &mut resume);

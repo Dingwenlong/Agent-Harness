@@ -94,6 +94,37 @@ pub(in crate::local_tasks::store) fn seed(s: &mut Store, space: &str) -> String 
 }
 
 #[test]
+fn ctsk11_legacy_trial_is_history_not_a_new_binding() {
+    let (_dir, mut s, space) = fixture();
+    let bot = create(&mut s);
+    let old = publish(&mut s, &space, &bot, 0, 0);
+    let ctx = s.bot_caller(Some(space.clone()), true).unwrap();
+    let request = enable(&bot, &old, 1, 0);
+    let key = nonce().unwrap()[..32].to_owned();
+    let get = json!({"action":"bot.binding.get", "bot_id":bot});
+    let preview = json!({"action":"bot.binding.preview","bot_id":bot,"version":1,"trial_id":old});
+    assert_eq!(
+        s.bot_read(&ctx, &get).unwrap()["trials"][0]["current"],
+        true
+    );
+    assert!(s.bot_read(&ctx, &preview).is_ok());
+    s.bot_prepare(&ctx, &key, &request, NOW).unwrap();
+
+    s.upgrade_test_v11().unwrap();
+    let ctx = s.bot_caller(Some(space.clone()), true).unwrap();
+    let info = s.bot_read(&ctx, &get).unwrap();
+    assert_eq!(info["trials"][0]["verdict"], "verified");
+    assert_eq!(info["trials"][0]["current"], false);
+    assert_eq!(s.bot_read(&ctx, &preview), Err(STALE));
+    assert_eq!(s.bot_prepare(&ctx, &key, &request, NOW).err(), Some(STALE));
+
+    let draft = info["trials"][0]["draft_id"].as_str().unwrap();
+    let new = call(&mut s, Some(&space), trial_request(&bot, draft, 0));
+    let request = enable(&bot, new["target_id"].as_str().unwrap(), 1, 0);
+    s.bot_prepare(&ctx, &key, &request, NOW).unwrap();
+}
+
+#[test]
 fn native_trial_and_two_fresh_reads_no_formal_effect() {
     let (_dir, mut s, space) = fixture();
     let bot = seed(&mut s, &space);

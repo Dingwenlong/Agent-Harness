@@ -265,7 +265,9 @@ pub(super) fn detail(db: &Connection, owner: &str, space: &str, id: &str) -> Res
         let hash = sha256(field(&candidate, "output")?.as_bytes());
         if let Some(raw) = raw {
             bots::method_receipts::verify(db, &execution, &ref_id, &hash, &journal, &raw)?;
-        } else if journal != hash {
+        } else if journal != hash
+            || bots::method_receipts::completion(db, &execution, &hash)?.is_some()
+        {
             return Err(DENIED);
         }
         let fact = proof(&d, &ref_id, &hash, field(&candidate, "evidence")?, attempt);
@@ -713,6 +715,9 @@ impl Store {
     }
 
     pub fn control_async(&mut self, c: Control) -> Result<Value> {
+        if c.action == "amend" && c.goal.as_deref().is_some_and(bots::is_learn_command) {
+            return Err(INVALID);
+        }
         if !valid_id(&c.space) || !valid_id(&c.id) || !valid_id(&c.op_key) || c.revision < 1 {
             return Err(INVALID);
         }

@@ -77,6 +77,7 @@ impl Job {
 #[derive(Default)]
 struct Queue {
     waiting: VecDeque<Job>,
+    recalls: Vec<std::sync::Weak<AtomicBool>>,
     closed: bool,
 }
 #[derive(Default)]
@@ -95,9 +96,14 @@ impl Fifo {
         q.waiting.pop_front()
     }
     fn close(&self) {
-        self.invalidated.store(true, Ordering::Release);
         let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
         q.closed = true;
+        // Revoke both the foreground and worker SQL gates even when the
+        // client sends no more frames after the confirmation thread exits.
+        for live in q.recalls.drain(..).filter_map(|gate| gate.upgrade()) {
+            live.store(false, Ordering::Release);
+        }
+        self.invalidated.store(true, Ordering::Release);
         let cancelled = std::mem::take(&mut q.waiting);
         self.signal.notify_one();
         drop(q);
@@ -111,6 +117,25 @@ pub struct Lite {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 impl Lite {
+    // Activation and shutdown use the same lock. A late negotiation cannot
+    // re-enable recall after shutdown or keep an old channel alive.
+    pub(crate) fn activate_recall(&self, gate: &Arc<AtomicBool>) -> bool {
+        let Ok(mut q) = self.fifo.queue.lock() else {
+            return false;
+        };
+        if q.closed {
+            return false;
+        }
+        q.recalls.retain(|r| r.strong_count() != 0);
+        q.recalls.push(Arc::downgrade(gate));
+        gate.store(true, Ordering::Release);
+        true
+    }
+    #[cfg(test)]
+    pub(crate) fn stop_for_test(&self) {
+        self.fifo.close();
+    }
+
     pub fn start() -> Result<Self> {
         Self::start_with(Display {
             #[cfg(test)]

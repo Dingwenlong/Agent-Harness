@@ -462,7 +462,10 @@ impl Store {
                 } else {
                     2048
                 };
-                m.goal.trim().is_empty() || m.goal.len() > 32768 || m.response.len() > max_reply
+                m.goal.trim().is_empty()
+                    || m.goal.len() > 32768
+                    || bots::is_learn_command(&m.goal)
+                    || m.response.len() > max_reply
             })
         {
             return Err(INVALID);

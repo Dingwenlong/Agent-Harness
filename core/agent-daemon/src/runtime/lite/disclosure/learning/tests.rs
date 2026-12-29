@@ -15,7 +15,7 @@ fn sample(action: &str, domain: &str) -> Value {
         "kind":if credit{"attribution"}else{"memory"},"usage":"note","target":TARGET,
         "expected":1,"revision":2,"previous":(!closing).then_some("old note"),
         "content":if closing{"withdrawn"}else{CONTENT},
-        "policy":1,"network":false,"fee":0,"seal":TARGET,
+        "policy":1,"network":false,"fee":0,"seal":TARGET,"session_generation":null,"bot_label":null,
         "sources":i64::from(propose),"proof":{}});
     if propose {
         data["proof"] = json!({"root":KEY,"count":2,"target":TARGET,"expected":1,
@@ -122,4 +122,17 @@ fn reject_swapped_targets_wrong_project_or_nonlocal_risk() {
     assert!(intent(&actor, &d, "memory.correct", Some(SPACE)).is_err());
     d["content"] = json!("fake\u{202E}label");
     assert!(intent(&actor, &d, "memory.correct", None).is_err());
+    for action in ["memory.revoke", "learning.withdraw"] {
+        for (domain, key, value) in [
+            ("bot", "bot_label", json!("stale name")),
+            ("session", "session_generation", json!(3)),
+        ] {
+            let mut d = sample(action, domain);
+            assert!(intent(&actor, &d, action, Some(SPACE)).is_ok());
+            d[key] = value;
+            assert!(intent(&actor, &d, action, Some(SPACE)).is_err());
+            d.as_object_mut().unwrap().remove(key);
+            assert!(intent(&actor, &d, action, Some(SPACE)).is_err());
+        }
+    }
 }

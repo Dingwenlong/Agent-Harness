@@ -153,6 +153,22 @@ async function check(page){
   await ready()
   assert.deepEqual(await last("recover"),{action:"recover",owner:space})
   assert.equal((await calls("memory.revoke")).length,1)
+  // Folding and switching domains are both unavailable while a native
+  // decision is outstanding. A successful reply re-enables navigation.
+  await editor.fill("in flight")
+  await answer("delay")
+  const prior=(await calls("clear")).length
+  await issue("memory.correct").last().click()
+  await page.waitForFunction(()=>!!window.finishWrite)
+  assert.ok(await head.isDisabled())
+  assert.equal(await page.locator(".ll-tabs button:disabled").count(),3)
+  await page.evaluate(()=>{document.querySelector(".ll-tabs button").click();document.querySelector(".ll-head").click()})
+  assert.equal(await editor.inputValue(),"in flight")
+  assert.equal((await calls("clear")).length,prior)
+  await page.evaluate(()=>{window.finishWrite();delete window.finishWrite})
+  await ready()
+  assert.ok(await head.isEnabled())
+  assert.equal(await page.locator(".ll-tabs button:disabled").count(),0)
   await head.click()
   assert.equal(await editor.count(),0)
   for(const [lang,title] of [["en","Local memory"],["zh-TW","本機記憶"],["zh-CN","本机记忆"]]){
@@ -197,6 +213,19 @@ async function check(page){
   assert.equal(await editor.count(),0)
   assert.equal(await issue("learning.withdraw").count(),0)
 
+  await page.evaluate(()=>window.mount("en"))
+  await head.click()
+  await ready()
+  await editor.fill("offline draft")
+  const priorReads=(await calls("memory.list")).length
+  await page.evaluate(()=>window.lost())
+  await page.getByText("Disconnected.").waitFor()
+  assert.ok(await head.isDisabled())
+  assert.equal(await page.locator(".ll-tabs button:disabled").count(),3)
+  await page.evaluate(()=>{document.querySelector(".ll-head").click();document.querySelector(".ll-tabs button").click()})
+  assert.ok(await editor.isDisabled())
+  assert.equal(await editor.inputValue(),"")
+  assert.equal((await calls("memory.list")).length,priorReads)
   await page.evaluate(id=>window.mount("en",id),member)
   await ready()
   assert.equal(await tabs.count(),0)

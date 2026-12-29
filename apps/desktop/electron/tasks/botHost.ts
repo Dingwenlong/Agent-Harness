@@ -33,7 +33,8 @@ const visible=new Set(("items label status display_rev head_version control_epoc
   "expires_ms verdict positive_digest denied_digest gaps task_id state outcome revision before after boundary level object location recipient "+
   "network max_chars calls fee review effects action skills current name checks").split(" "))
 
-export function botHost(send:Rpc,workspace:string,features:string[],actions:string[],journal:BotJournal,enabled:boolean){
+export function botHost(send:Rpc,workspace:string,features:string[],actions:string[],journal:BotJournal,enabled:boolean,
+  invalidateLearning?:()=>void){
   const has=(cap:string)=>features.includes(cap)
   check(hex(workspace,64)&&has("bot_receipt_v1")&&has("bot_read_v1")&&actions.includes("operation.get"))
   const ready=enabled&&has("assignment_request_v1")
@@ -45,6 +46,7 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
   function clear(){
     generation++
     refs.clear()
+    invalidateLearning?.()
   }
   function lookup(space:string|null,name:string,id:unknown){
     check(hex(id))
@@ -266,5 +268,16 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
     check(ref?.space===space&&ref.name==="bot_id"&&performance.now()<ref.until)
     return ref.id
   }
-  return {invoke,recover,clear,canModel,learningBot,available:{enabled:ready,maintenance:has("bot_maintenance_v1"),...(readOnly&&{readOnly:true})}}
+  // New reads may arrive during a native review. Invalidate their learning
+  // selections too, including when a lost reply has left the result unknown.
+  async function mutation<T>(run:()=>Promise<T>){
+    invalidateLearning?.()
+    try{return await run()}finally{invalidateLearning?.()}
+  }
+  return {
+    invoke:(...args:Parameters<typeof invoke>)=>args[0]?mutation(()=>invoke(...args)):invoke(...args),
+    recover:(...args:Parameters<typeof recover>)=>mutation(()=>recover(...args)),
+    clear,canModel,learningBot,learningGeneration:()=>generation,
+    available:{enabled:ready,maintenance:has("bot_maintenance_v1"),...(readOnly&&{readOnly:true})}
+  }
 }

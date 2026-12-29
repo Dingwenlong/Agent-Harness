@@ -229,24 +229,27 @@ impl<'a> Reader<'a> {
         Ok(height)
     }
 
-    pub fn pair(&mut self, task: &str, how: &'static str) -> Result<[Piece; 2]> {
+    // Role selection is independent of access to the whole source graph.
+    // Never reconstruct a missing side of a turn from its surviving side.
+    fn pieces(&mut self, task: &str, how: &'static str) -> Result<[Option<Piece>; 2]> {
         let (turn, _) = self.walk(task, 1)?;
-        // A pair is disclosed together. Fail closed when either role is
-        // superseded; checking just one row could expose the other role.
-        if proof::required(self.db)?
-            && !self
-                .db
+        let roles = if proof::required(self.db)? {
+            self.db
                 .query_row(
-                    "SELECT count(DISTINCT role)=2 FROM history_eligible
-             WHERE owner_id=? AND space_id=? AND task_id=? AND recipient=? AND source_epoch=?",
+                    "SELECT count(*) FILTER (WHERE role='user')=1,
+                        count(*) FILTER (WHERE role='assistant')=1 FROM history_eligible
+                  WHERE owner_id=? AND space_id=? AND task_id=? AND recipient=? AND source_epoch=?",
                     params![self.t.owner, self.t.space, task, self.recipient, turn.epoch],
-                    |r| r.get::<_, bool>(0),
+                    |r| Ok([r.get::<_, bool>(0)?, r.get::<_, bool>(1)?]),
                 )
                 .map_err(db_error)?
-        {
-            return Err(ABSENT);
-        }
+        } else {
+            [true, true]
+        };
         Ok([false, true].map(|assistant| {
+            if !roles[usize::from(assistant)] {
+                return None;
+            }
             let id = digest(&(
                 "ctsk9.message.v1",
                 self.t.owner,
@@ -257,14 +260,31 @@ impl<'a> Reader<'a> {
                 turn.epoch,
                 if assistant { "assistant" } else { "user" },
             ));
-            Piece {
+            Some(Piece {
                 id,
                 turn: turn.clone(),
                 assistant,
                 how,
-            }
+            })
         }))
     }
+
+    pub fn piece(&mut self, task: &str, role: &str, how: &'static str) -> Result<Piece> {
+        self.pieces(task, how)?
+            .into_iter()
+            .flatten()
+            .find(|p| p.role() == role)
+            .ok_or(ABSENT)
+    }
+
+    fn identified(&mut self, task: &str, id: &str) -> Result<Piece> {
+        self.pieces(task, "manual")?
+            .into_iter()
+            .flatten()
+            .find(|p| p.id == id)
+            .ok_or(ABSENT)
+    }
+
     pub fn manual(&mut self, id: &str) -> Result<Piece> {
         // The target may now have a new session id (a blank draft). The
         // source, account, registration, epoch and recipient are unchanged.
@@ -284,10 +304,7 @@ impl<'a> Reader<'a> {
             .optional()
             .map_err(db_error)?
             .ok_or(ABSENT)?;
-        self.pair(&task, "manual")?
-            .into_iter()
-            .find(|p| p.id == id)
-            .ok_or(ABSENT)
+        self.identified(&task, id)
     }
 
     pub fn recent(&mut self, position: i64, how: &'static str) -> Result<[Piece; 2]> {
@@ -317,7 +334,8 @@ impl<'a> Reader<'a> {
                 return Err(ABSENT);
             }
         }
-        self.pair(&id, how)
+        let [user, assistant] = self.pieces(&id, how)?;
+        Ok([user.ok_or(ABSENT)?, assistant.ok_or(ABSENT)?])
     }
 
     // Stream in stable receipt order. Only a fully verified graph takes a
@@ -327,7 +345,7 @@ impl<'a> Reader<'a> {
         &self,
         query: &str,
         other_only: bool,
-        mut visit: impl FnMut(usize, [Piece; 2]) -> bool,
+        mut visit: impl FnMut(usize, [Option<Piece>; 2]) -> bool,
     ) -> Result<()> {
         let t = &self.t;
         if self.read == "none" || other_only && self.read != "project" {
@@ -335,7 +353,7 @@ impl<'a> Reader<'a> {
         }
         // Drive indexed turn lookups from personal_recent, prefiltering
         // archived/revoked rows without materializing the eligibility view
-        // for an entire project. pair() remains the authority for each row.
+        // for an entire project. Each role is still checked by pieces().
         let mut q = self.db.prepare_cached(
             "SELECT i.task_id FROM personal_inference i INDEXED BY personal_recent
             CROSS JOIN history_turns b USING(owner_id,space_id,task_id)
@@ -365,6 +383,7 @@ impl<'a> Reader<'a> {
             )
             .map_err(db_error)?;
         let mut accepted = 0;
+        let needle = query.to_lowercase();
         let how = if other_only { "project" } else { "manual" };
         let mut reader = Self::new(self.db, *t, self.read, self.future);
         for row in rows {
@@ -375,17 +394,25 @@ impl<'a> Reader<'a> {
                 reader = Self::new(self.db, *t, self.read, self.future);
             }
             let reused = !reader.checked.is_empty();
-            let mut result = reader.pair(&id, how);
+            let mut result = reader.pieces(&id, how);
             if reused && reader.graph_full {
                 reader = Self::new(self.db, *t, self.read, self.future);
-                result = reader.pair(&id, how);
+                result = reader.pieces(&id, how);
             }
-            let pair = match result {
+            let pieces = match result {
                 Ok(pair) => pair,
                 Err(ABSENT) => continue,
                 Err(e) => return Err(e),
             };
-            if !visit(accepted, pair) {
+            // A match on a superseded side must not consume the search
+            // budget. Project matching always selects an answer.
+            let matches = pieces.map(|entry| {
+                entry.filter(|p| needle.is_empty() || p.text().to_lowercase().contains(&needle))
+            });
+            if matches[1].is_none() && (other_only || matches[0].is_none()) {
+                continue;
+            }
+            if !visit(accepted, matches) {
                 break;
             }
             accepted += 1;
@@ -405,12 +432,8 @@ pub fn find(db: &Connection, t: &Target, query: &str) -> Result<Value> {
     let reader = Reader::new(db, *t, g.read()?, "none");
     let mut items = Vec::new();
     let mut bytes = 0;
-    let needle = query.trim().to_lowercase();
     reader.candidates(query.trim(), false, |_, pieces| {
-        for p in pieces {
-            if !needle.is_empty() && !p.text().to_lowercase().contains(&needle) {
-                continue;
-            }
+        for p in pieces.into_iter().flatten() {
             let item = p.preview();
             let len = item.to_string().len();
             if bytes + len <= 60 * 1024 {
@@ -450,11 +473,7 @@ pub fn locate(
         .optional()
         .map_err(db_error)?
         .ok_or(ABSENT)?;
-    let item = reader
-        .pair(&task, "manual")?
-        .into_iter()
-        .find(|p| p.id == source)
-        .ok_or(ABSENT)?;
+    let item = reader.identified(&task, source)?;
     Ok(json!({"items":[item.preview()]}))
 }
 
@@ -570,11 +589,7 @@ fn disclosed(db: &Connection, t: &Target, position: i64) -> Result<Vec<Value>> {
             _ => return Err(ABSENT),
         };
         let role = s(1)?;
-        let piece = reader
-            .pair(s(0)?, how)?
-            .into_iter()
-            .find(|p| p.role() == role)
-            .ok_or(ABSENT)?;
+        let piece = reader.piece(s(0)?, role, how)?;
         piece.parts(&mut parts)?;
         items.push(piece.preview());
     }

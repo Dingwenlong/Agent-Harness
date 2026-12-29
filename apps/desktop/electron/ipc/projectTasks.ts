@@ -5,6 +5,7 @@ import { basename, extname, isAbsolute, join } from "node:path"
 import { localLabels, type LocalInput, type ProjectState, type ReviewIntent,
   type PlanRow, type ProjectSource, type TaskDetail, type TaskRef, type TaskControl, type SessionWrite, type SessionKey, type Conversation } from "../../shared/projectTasks"
 import {parseProjectPlan} from "../../shared/projectPlan"
+import {isLearnCommand} from "../../shared/learning"
 import type {MemberChannel,ProjectBridge} from "../tasks/projectCopy"
 import { recall } from "../native/library"
 import {ProjectLoop, prepareLoopExit, type LoopChannel} from "../tasks/projectLoop"
@@ -244,7 +245,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       // Receipt lookup and authorized reads survive loss of the confirmation host.
       if(bot_workspace&&capabilities&&Array.isArray(bot_actions)&&has("bot_read_v1")&&has("bot_receipt_v1")){
         const slots=botJournal(pending_root,{client_id,registration_ref},execution.storage,bot_workspace)
-        bots=botHost(send,bot_workspace,capabilities,bot_actions,slots,builtBots)
+        bots=botHost(send,bot_workspace,capabilities,bot_actions,slots,builtBots,()=>learning?.clear())
         canCenterBots=builtBots&&canCenter&&has("task_center_bot_v1")&&has("assignment_read_v1")
       }
       if(learning_workspace&&capabilities&&Array.isArray(learning_actions)&&has("learning_maintenance_v1")){
@@ -455,7 +456,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   })
   bind("learning-clear",false,async input=>{
     requireValid(input===undefined)
-    learning?.clear()
+    learning?.clearView()
   })
   for(const mode of ["read","apply","recover"] as const){
     bind("learning-"+mode,mode!=="read",async(input,v)=>{
@@ -464,6 +465,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
         authority&&language===botLanguage()
       await ready()
       requireValid(learning&&current())
+      if(mode!=="recover")requireValid(exact(input,["space","request"]))
       const space=mode==="recover"?input:input?.space
       if(space!==null)enterBotProject(space)
       if(mode==="recover"){
@@ -472,7 +474,6 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
             botText("lm.snapshot"),state,"SHA-256 "+hash,"",botText("bm.clearWarning")].join("\n"),
           botText("bm.clearLocal"),botText("bm.keepSlot")))
       }
-      requireValid(exact(input,["space","request"]))
       const {request}=input
       if(request?.domain==="session")requireValid(same(space,request.session))
       return learning.invoke(mode==="apply",space,request,current)
@@ -870,7 +871,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       typeof input.goal==="string"&&input.goal.length<=32768&&typeof input.kind==="string"&&
       (input.message===null||(exact(input.message,["goal","response","edit"])||
         exact(input.message,["goal","response","edit","separate"])&&input.message.edit===true&&input.message.separate===true)&&
-        typeof input.message.goal==="string"&&input.message.goal.length<=32768&&
+        typeof input.message.goal==="string"&&input.message.goal.length<=32768&&!isLearnCommand(input.message.goal)&&
         typeof input.message.response==="string"&&Buffer.byteLength(input.message.response)<=(input.model==="chatgpt"?65536:2048)&&typeof input.message.edit==="boolean"))
     requireValid(same(input.space,input.id)||!active&&input.generation===0,"ERR_SCOPE_INVALID")
     if(quotes!==undefined){
@@ -1155,6 +1156,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     requireValid(exact(input,["space","id","revision","action",...(hasGoal?["goal"]:[])])&&
       ["pause","resume","stop","advance","renew","amend","link","correct"].includes(input.action)&&Number.isSafeInteger(input.revision))
     const {space,id,action,goal}=input
+    if(action==="amend")requireValid(typeof goal==="string"&&!!goal.trim()&&[...goal].length<=500&&!isLearnCommand(goal))
     let guard:string|undefined
     const task=await detail({space,id})
     requireValid(task.revision===input.revision&&task.state!=="needs_review","ERR_APPROVAL_STALE")
@@ -1185,7 +1187,6 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       if(!await confirm(v,"引用任务",task.goal,"仅在所选同项目会话中添加引用，保留原任务和原验收。","添加引用"))return null
     }else if(action==="amend"||action==="advance"||action==="renew"){
       if(action==="renew")requireValid(task.state==="waiting_approval"&&!task.paused,"ERR_APPROVAL_STALE")
-      if(action==="amend")requireValid(typeof goal==="string"&&!!goal.trim()&&[...goal].length<=500)
       requireValid(task.managed===1&&task.outcome==="pending","ERR_APPROVAL_STALE")
       const files=task.sources.map(s=>s.name+" · "+s.hash.slice(0,12))
       const summary=[goal??task.goal,...files,task.routing?routeNotes(task.routing):task.criterion,"仅在本机执行，保留旧证据，共用原任务预算。"].join("\n")
@@ -1204,7 +1205,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     const d:LocalInput=value.input
     const optional=["canvas","executor","delivery"].filter(name=>d&&Object.hasOwn(d,name))
     requireValid(exact(d,["space","action","goal","sources","session","generation",...optional])&&valid(d.space)&&typeof d.action==="string"&&
-      Object.hasOwn(localLabels,d.action)&&typeof d.goal==="string"&&d.goal.length<=1000)
+      Object.hasOwn(localLabels,d.action)&&typeof d.goal==="string"&&d.goal.length<=1000&&!isLearnCommand(d.goal))
     requireValid((d.executor===undefined||["tool","write","repair","inspect","poster","skill","checked_patch"].includes(d.executor))&&
       (d.delivery===undefined||d.delivery==="message"))
     requireValid(valid(d.session)&&same(d.space,d.session)&&Number.isSafeInteger(d.generation)&&d.generation>0,"ERR_SCOPE_INVALID")

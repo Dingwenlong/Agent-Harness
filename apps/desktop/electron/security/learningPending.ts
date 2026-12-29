@@ -76,7 +76,7 @@ export function learningPending(slots:LearningJournal,send:Rpc){
     check(row.status==="pending"||row.status==="unknown")
     return row.status
   }
-  async function submit(space:Space,input:Fields,current:Current){
+  async function submit(space:Space,input:Fields,current:Current,bound:Current=current){
     const request={...input}, {action,domain}=request
     check(validAction(action)&&(domain==="personal"||domain==="project"||domain==="session"||domain==="bot")&&
       (domain==="personal")===(space===null)&&(space!==null||action.startsWith("memory.")),changed)
@@ -99,12 +99,14 @@ export function learningPending(slots:LearningJournal,send:Rpc){
         check(current()&&Date.now()<expires_ms,changed)
       }catch(error){
         const cancelled=await send<Fields>({op:"bot.cancel",...ticket}).catch(()=>undefined)
-        if(published&&current()&&cancelled?.status==="cancelled"&&cancelled.request_digest===request_digest)
+        if(published&&bound()&&cancelled?.status==="cancelled"&&cancelled.request_digest===request_digest)
           slots.clear(p)
         throw error
       }
       const row=await send<Fields>({op:"bot.commit",...ticket}).catch(()=>{throw Error(unknown)})
-      check(current()&&row?.request_digest===request_digest)
+      // A dispatched ticket consumes its display references. Only the live
+      // authority, registration and exact request digest govern settlement.
+      check(bound()&&row?.request_digest===request_digest)
       if(row.status==="rejected"&&typeof row.code==="string"&&
         (row.code==="cancelled"||(/^ERR_[A-Z0-9_]+$/.test(row.code)&&!row.code.endsWith("_UNKNOWN")))){
         slots.clear(p)

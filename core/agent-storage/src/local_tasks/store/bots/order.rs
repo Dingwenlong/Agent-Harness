@@ -4,9 +4,11 @@ use super::*;
 
 const ACTION: &str = "assignment.request";
 
-pub(super) fn learn(goal: &str) -> bool {
-    goal.split_whitespace()
-        .next()
+pub(in crate::local_tasks::store) fn learn(goal: &str) -> bool {
+    // Match the desktop command boundary, including ECMAScript's BOM
+    // whitespace and Unicode NEXT LINE.
+    goal.split(|ch: char| ch.is_whitespace() || ch == '\u{feff}')
+        .find(|token| !token.is_empty())
         .is_some_and(|token| token.eq_ignore_ascii_case("/learn"))
 }
 
