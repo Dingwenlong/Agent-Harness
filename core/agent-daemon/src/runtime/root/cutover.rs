@@ -7,6 +7,17 @@ mod audit;
 
 pub(super) const MARKER_9: &str = "ctsk9.pending";
 pub(super) const MARKER_10: &str = "ctsk10.pending";
+pub(super) const MARKER_11: &str = "ctsk11.pending";
+pub(super) const MARKERS: [&str; 3] = [MARKER_9, MARKER_10, MARKER_11];
+
+pub(super) fn require_no_other_marker(root: &Root, own: Option<&str>) -> Result<()> {
+    for name in MARKERS {
+        if own != Some(name) && exists(&root.path.join(name))? {
+            return Err(RECOVER);
+        }
+    }
+    Ok(())
+}
 #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
 pub(in crate::runtime) fn audit_fixture(ledger: &Ledger, app: &Path) -> Result<String> {
     audit::for_target::<10>(ledger, app)
@@ -20,7 +31,6 @@ const MARK_SIZE: usize = 32 + 64 + 64;
 
 struct Layout {
     marker: &'static str,
-    incompatible: &'static str,
     domain: &'static str,
     copies: &'static str,
     copy: &'static str,
@@ -29,6 +39,7 @@ struct Layout {
 struct Backup<const V: i64> {
     name: String,
     fence: OnceCell<String>,
+    catalogue: Option<audit::Catalogue>,
     parent: File,
     dir: File,
     copy: File,
@@ -36,26 +47,35 @@ struct Backup<const V: i64> {
 }
 
 impl<const V: i64> Backup<V> {
-    // Never reinterpret a pending 8→9 seal or backup as a 9→10 release.
+    // Never reinterpret a prior generation's seal or backup.
     const FILES: Layout = match V {
         9 => Layout {
             marker: MARKER_9,
-            incompatible: MARKER_10,
             domain: "ctsk9-pending-v1",
             copies: "ctsk9-backups",
             copy: "verified-v8.sqlite3",
         },
         10 => Layout {
             marker: MARKER_10,
-            incompatible: MARKER_9,
             domain: "ctsk10-pending-v1",
             copies: "ctsk10-backups",
             copy: "verified-v9.sqlite3",
+        },
+        11 => Layout {
+            marker: MARKER_11,
+            domain: "ctsk11-pending-v1",
+            copies: "ctsk11-backups",
+            copy: "verified-v10.sqlite3",
         },
         _ => panic!("unsupported cutover"),
     };
 
     fn open(root: &Root, prior: Option<(&str, &str)>) -> Result<Self> {
+        let catalogue = if V == 11 {
+            Some(audit::Catalogue::hold(root)?)
+        } else {
+            None
+        };
         let base = root.path.join(Self::FILES.copies);
         let parent = if prior.is_none() {
             private(&base)?
@@ -84,6 +104,7 @@ impl<const V: i64> Backup<V> {
         let backup = Self {
             name,
             fence,
+            catalogue,
             parent,
             dir,
             copy,
@@ -98,8 +119,11 @@ impl<const V: i64> Backup<V> {
         // Storage calls this before restore and immediately before COMMIT.
         // A second cutover or a removed/replaced fence invalidates the proof.
         let marker = root.path.join(Self::FILES.marker);
+        require_no_other_marker(root, Some(Self::FILES.marker))?;
+        if let Some(catalogue) = &self.catalogue {
+            catalogue.verify(root)?;
+        }
         if exists(&root.path.join(STAGING))?
-            || exists(&root.path.join(Self::FILES.incompatible))?
             || match self.fence.get() {
                 Some(expected) => read(&marker, MARK_SIZE)? != expected.as_bytes(),
                 None => exists(&marker)?,
@@ -125,7 +149,7 @@ impl<const V: i64> Backup<V> {
 
     fn seal(&self, workspace: &str, digest: &str) -> Result<String> {
         let id = key(&self.copy)?;
-        Ok(agent_proto::digest(&(
+        let seal = agent_proto::digest(&(
             Self::FILES.domain,
             workspace,
             &self.name,
@@ -133,7 +157,12 @@ impl<const V: i64> Backup<V> {
             id.1,
             digest,
             read(&self.path.join(SCOPES), 64)?,
-        )))
+        ));
+        // Keep the two previously published marker formats byte-identical.
+        Ok(match &self.catalogue {
+            Some(catalogue) => agent_proto::digest(&(seal, &catalogue.digest)),
+            None => seal,
+        })
     }
 
     fn fence(&self, root: &Root, workspace: &str, digest: &str) -> Result<()> {
@@ -177,7 +206,8 @@ fn with_pins<T, const V: i64>(
 // paths. This cannot create a backup, invent a binding, or install a table.
 fn release<const V: i64>(root: &Root, app: &Path, expected: Option<i64>) -> Result<i64> {
     let files = Backup::<V>::FILES;
-    if exists(&root.path.join(STAGING))? || exists(&root.path.join(files.incompatible))? {
+    require_no_other_marker(root, Some(files.marker))?;
+    if exists(&root.path.join(STAGING))? {
         return Err(RECOVER);
     }
     let marker = root.path.join(files.marker);
@@ -193,7 +223,8 @@ fn release<const V: i64>(root: &Root, app: &Path, expected: Option<i64>) -> Resu
         None,
         match V {
             9 => Store::existing_pre_bots,
-            10 => Store::existing,
+            10 => Store::existing_pre_learning,
+            11 => Store::existing,
             _ => return Err(RECOVER),
         },
     )?;
@@ -238,6 +269,12 @@ pub(crate) fn verify_10(root: &Root, test: Option<&Path>) -> Result<i64> {
     release::<10>(root, &app.path, None)
 }
 
+pub(crate) fn verify_11(root: &Root, test: Option<&Path>) -> Result<i64> {
+    let _lock = root.lock()?;
+    let app = audit::configuration(test)?;
+    release::<11>(root, &app.path, None)
+}
+
 #[cfg(test)]
 pub(crate) fn migrate_9(root: &Root, rehearsal: bool) -> Result<i64> {
     let temp = crate::runtime::tests::Temp::new();
@@ -252,6 +289,10 @@ pub(crate) fn migrate_10_for(root: &Root, test: Option<&Path>, rehearsal: bool) 
     migrate::<10>(root, test, rehearsal)
 }
 
+pub(crate) fn migrate_11_for(root: &Root, test: Option<&Path>, rehearsal: bool) -> Result<i64> {
+    migrate::<11>(root, test, rehearsal)
+}
+
 fn migrate<const V: i64>(root: &Root, test: Option<&Path>, rehearsal: bool) -> Result<i64> {
     let _lock = root.lock()?;
     if maintenance(root)? {
@@ -260,6 +301,7 @@ fn migrate<const V: i64>(root: &Root, test: Option<&Path>, rehearsal: bool) -> R
     let mut ledger = match V {
         9 => Ledger::open_v8(root)?,
         10 => Ledger::existing(root, None, Store::existing_pre_bots)?,
+        11 => Ledger::existing(root, None, Store::existing_pre_learning)?,
         _ => return Err(RECOVER),
     };
     if ledger.store.take().ok_or(RECOVER)?.schema_version()? != V - 1 {
@@ -284,10 +326,11 @@ fn migrate<const V: i64>(root: &Root, test: Option<&Path>, rehearsal: bool) -> R
             backup.fence(root, &ledger.workspace, digest)
         })?;
         // Reopen the restore proof through the original version's checks.
-        let source = if V == 9 {
-            Store::existing_v8
-        } else {
-            Store::existing_pre_bots
+        let source = match V {
+            9 => Store::existing_v8,
+            10 => Store::existing_pre_bots,
+            11 => Store::existing_pre_learning,
+            _ => return Err(RECOVER),
         };
         let proof = Ledger::existing(root, None, source)?;
         if proof.workspace != ledger.workspace
@@ -320,6 +363,87 @@ mod tests {
         };
         assert_eq!(migrate_9_for(root, Some(&app.0), false), Ok(9));
         workspace
+    }
+
+    #[test]
+    fn ctsk11_recovery_checks_workspace_slots_and_independent_catalogue() {
+        let profile = Temp::new();
+        let root = profile.root();
+        let app = Temp::new();
+        let test = Some(app.0.as_path());
+        let workspace = existing_9(&root, &app);
+        assert_eq!(
+            migrate_11_for(&root, test, false),
+            Err("schema_incompatible")
+        );
+        assert_eq!(migrate_10_for(&root, test, false), Ok(10));
+        let owner = Ledger::open(&root).unwrap().owner;
+        let scope = agent_proto::digest(&("learning-workspace-v1", &workspace, &owner));
+        let app_pending = Temp::new();
+        let mut path = app_pending.0.canonicalize().unwrap();
+        for part in [
+            "pending-learning-v1",
+            &scope,
+            &"a".repeat(64),
+            &"b".repeat(64),
+        ] {
+            path.push(part);
+            private(&path).unwrap();
+        }
+        fresh(&path.join("c".repeat(64)), b"orphan").unwrap();
+        assert_eq!(
+            migrate_11_for(&root, Some(&app_pending.0), false),
+            Err(RECOVER)
+        );
+        assert!(!root.path.join(Backup::<11>::FILES.copies).exists());
+        let file = root.path.join(LEDGER).join("extension-directory.sqlite3");
+        let catalogue = rusqlite::Connection::open(&file).unwrap();
+        catalogue
+            .execute_batch("CREATE TABLE witness(v TEXT);INSERT INTO witness VALUES('old')")
+            .unwrap();
+        assert_eq!(migrate_11_for(&root, test, false), Err(RECOVER));
+        assert!(!root.path.join(MARKER_11).exists());
+        drop(catalogue);
+        for installed in [false, true] {
+            {
+                let _lock = root.lock().unwrap();
+                let mut ledger = Ledger::open(&root).unwrap();
+                drop(ledger.store.take());
+                let audit = audit::for_target::<11>(&ledger, &app.0).unwrap();
+                let backup = Backup::<11>::open(&root, None).unwrap();
+                assert!(OpenOptions::new().write(true).open(&file).is_err());
+                fresh(&backup.path.join(SCOPES), audit.as_bytes()).unwrap();
+                with_pins(&ledger.pins, &backup, |f| {
+                    let prepared = f.prepare(|digest| backup.fence(&root, &workspace, digest))?;
+                    if installed {
+                        prepared.install()?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            }
+            let reopened = profile.root();
+            assert_eq!(Ledger::open(&reopened).err(), Some(RECOVER));
+            assert_eq!(verify_9(&reopened, test), Err(RECOVER));
+            assert_eq!(verify_10(&reopened, test), Err(RECOVER));
+            if installed {
+                // Same bytes and filename, different physical DIR identity.
+                let held = app.0.join("original.sqlite3");
+                fs::rename(&file, &held).unwrap();
+                fs::copy(&held, &file).unwrap();
+                assert!(verify_11(&reopened, test).is_err());
+                assert_eq!(Ledger::open(&reopened).err(), Some(RECOVER));
+                fs::rename(&file, app.0.join("replacement.sqlite3")).unwrap();
+                fs::rename(held, &file).unwrap();
+                assert!(verify_11(&reopened, Some(&app_pending.0)).is_err());
+            }
+            assert_eq!(
+                verify_11(&reopened, test),
+                Ok(if installed { 11 } else { 10 })
+            );
+            assert_eq!(Ledger::open(&reopened).unwrap().workspace, workspace);
+            assert!(!root.path.join(MARKER_11).exists());
+        }
     }
 
     #[test]

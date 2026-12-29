@@ -493,3 +493,98 @@ pub(super) mod ctsk10_tests;
 mod permissions_tests;
 #[path = "revoke_tests.rs"]
 mod revoke_tests;
+
+#[test]
+fn ctsk11_history_proof_binds_even_empty_then_rechecks_chain_at_settlement() {
+    let (_path, mut store, c) = fixture();
+    store.upgrade_test_v10().unwrap();
+    store.upgrade_test_v11().unwrap();
+    let db = &mut store.db;
+    c.policy(db, "session", "session");
+    let first = complete(db, &c, "请写一条通知", "会议改到周二。");
+    let second = complete(db, &c, "把上一条缩短", "会议改周二。");
+    let proof = |id: &str| {
+        db.query_row(
+            "SELECT p.source_count, (SELECT count(*) FROM history_proof_items i
+            WHERE i.consumer_task=p.task_id), p.request_base<>p.request_digest
+         FROM history_proof p WHERE p.task_id=?",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, bool>(2)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(proof(&first), (0, 0, true));
+    assert_eq!(proof(&second), (2, 2, true));
+    let plan = c.draft(db, "请把上一条展开");
+    let frozen = prepare(db, &plan, &Options::default()).unwrap();
+    let key = &frozen.request_digest[..32];
+    let tx = db.unchecked_transaction().unwrap();
+    start(&tx, &plan, &frozen, key).unwrap();
+    tx.commit().unwrap();
+    assert!(live(db, OWNER, &c.space, key).unwrap());
+    c.policy(db, "none", "none");
+    assert!(!live(db, OWNER, &c.space, key).unwrap());
+    let tx = db.unchecked_transaction().unwrap();
+    assert!(settle(&tx, OWNER, &c.space, &c.sid, key, "迟到回复").is_err());
+    assert_eq!(
+        tx.query_row("SELECT count(*) FROM history_turns", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+}
+
+#[test]
+fn ctsk11_history_proof_changes_on_same_wire_after_correction() {
+    let (_path, mut store, c) = fixture();
+    store.upgrade_test_v10().unwrap();
+    c.policy(&store.db, "session", "session");
+    let old = complete(&store.db, &c, "请写一条通知", "会议改到周二。");
+    store.upgrade_test_v11().unwrap();
+    let db = &store.db;
+    let current = complete(db, &c, "把上一条缩短", "会议改周二。");
+    let plan = c.draft(db, "把上一条缩短");
+    let before = prepare(db, &plan, &Options::default()).unwrap();
+    assert_eq!(
+        sources(db, &c.target(), 2, 1).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    // A synthetic confirmed decision, not a public API for creating one.
+    assert_eq!(
+        db.execute(
+            "INSERT INTO history_corrections(owner_id,space_id,residence,purpose,recipient,
+            original,replacement,revision,previous,decision,registration_id,op_key,decision_digest)
+         SELECT a.owner_id,a.space_id,a.residence,a.purpose,a.recipient,
+            a.anchor,b.anchor,1,0,'replace',?3,'fixture',
+            ctsk9_sha256(json_array('ctsk11.correction',a.owner_id,a.space_id,
+              a.residence,a.purpose,a.recipient,a.anchor,b.anchor,0,'replace',?3,'fixture'))
+         FROM history_cloud_anchor a JOIN history_cloud_anchor b
+           USING(owner_id,space_id,residence,purpose,recipient,role)
+         WHERE a.task_id=?1 AND b.task_id=?2 AND a.role='assistant'",
+            params![old, current, c.target().registration],
+        )
+        .unwrap(),
+        1
+    );
+    let after = prepare(db, &plan, &Options::default()).unwrap();
+    assert_eq!(before.wire, after.wire);
+    assert_ne!(before.request_digest, after.request_digest);
+    assert_ne!(before.approval_digest, after.approval_digest);
+    assert_eq!(sources(db, &c.target(), 2, 1).unwrap()["items"], json!([]));
+    let tx = db.unchecked_transaction().unwrap();
+    assert_eq!(
+        start(&tx, &plan, &before, &before.request_digest[..32]),
+        Err(STALE)
+    );
+    tx.rollback().unwrap();
+    send(db, plan, &after, "周二开会。");
+}

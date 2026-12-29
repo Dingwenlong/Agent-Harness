@@ -160,7 +160,8 @@ impl MemoryPort<'_> {
              AND NOT EXISTS(SELECT 1 FROM feedback_events x WHERE x.owner_id=f.owner_id AND x.space_id=f.space_id
                AND x.task_id=f.task_id AND x.event_type='task.review.retract'
                AND json_extract(x.payload_json,'$.retracts_event_id')=f.event_id)
-             ORDER BY f.rowid DESC LIMIT 48").map_err(db_error)?;
+             ORDER BY f.rowid DESC LIMIT (CASE (SELECT user_version FROM pragma_user_version)
+                WHEN 11 THEN -1 ELSE 48 END)").map_err(db_error)?;
         let mut rows = q.query(self.key()).map_err(db_error)?;
         let mut roots = BTreeSet::new();
         // Revalidate each distinct archive once per read, never across turns.
@@ -179,7 +180,12 @@ impl MemoryPort<'_> {
                 let Ok(row) = lifecycle::detail(self.db, self.owner, self.space, &id) else {
                     continue;
                 };
-                if row["session"] != self.sid || row["invalidated"] == true || row["hash"] != hash {
+                // The legacy sampler has no dependency graph for learned inputs.
+                if !row["routing"]["turn"]["learning"].is_null()
+                    || row["session"] != self.sid
+                    || row["invalidated"] == true
+                    || row["hash"] != hash
+                {
                     continue;
                 }
                 if accepted
@@ -299,7 +305,11 @@ impl MemoryPort<'_> {
         // exact human corrections count against a preference. A rejected task
         // alone says nothing about the reason for the rejection.
         if self.mode()? == "deep_dialectic" && recent.len() >= 2 {
-            let slice = &recent[recent.len() % 2..];
+            let slice = if bots::learning::installed(self.db)? {
+                samples
+            } else {
+                &samples[recent.len() % 2..recent.len()]
+            };
             let mut seen = BTreeSet::new();
             for topic in slice.iter().map(|s| s.value) {
                 if !seen.insert(topic.label()) {

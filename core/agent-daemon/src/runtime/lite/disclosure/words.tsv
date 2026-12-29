@@ -141,3 +141,25 @@ bot.model.control	仅变更成员状态。原有任务继续受原授权约束�
 bot.model.separate	本次不外发内容。模型试跑和新委托均需单独确认。	No content is sent now. Each model trial and new assignment requires separate confirmation.	本次不對外傳送內容。模型試跑與新委派皆須個別確認。
 bot.model.noRequest	本次不调用模型	No model request now	本次不呼叫模型
 bot.model.future	后续委托 ·	Future assignments ·	後續委派 ·
+memory.correct	保存本机记忆	Save local memory	儲存本機記憶
+memory.revoke	撤销本机记忆	Revoke local memory	撤銷本機記憶
+learning.propose	确认整组学习归因	Confirm learning attribution for the whole task	確認整組學習歸因
+learning.withdraw	撤回学习归因	Withdraw learning attribution	撤回學習歸因
+learning.domain	使用范围	Scope of use	使用範圍
+learning.personal	仅本人，仅本机。	Private to you on this device.	僅限本人於本機使用。
+learning.project	仅本项目	This project only	僅限本專案
+learning.bot	仅本项目的指定成员	Only the specified member in this project	僅限本專案的指定成員
+learning.session	仅本会话	This conversation only	僅限本次對話
+learning.target	目标标识	Target ID	目標識別碼
+learning.revisions	原修订 → 新修订	Current → new revision	原修訂 → 新修訂
+learning.previous	可核实的原文	Verified previous text	可核實的原文
+learning.content	本次保存的内容	Content to save	本次儲存的內容
+learning.usage	适用条件	Conditions of use	適用條件
+learning.note	仅本机记录	Local record only	僅本機記錄
+learning.detail	允许在本机任务详情中参考	May be referenced in local task details	可在本機任務詳情中參考
+learning.sources	来源数量	Source count	來源數量
+learning.proof	来源与核验依据	Sources and verification evidence	來源與核驗依據
+learning.policy	项目规则修订	Project rule revision	專案規則修訂
+learning.save	只保存本机记忆，不外发、不发布技能，不更改授权。	Saves memory locally. Sends nothing externally, publishes no skills and changes no permissions.	只儲存本機記憶，不對外傳送、不發佈技能，不變更授權。
+learning.attribute	仅记录这一组的学习依据，不自动采纳为偏好、发布技能或授予权限。	Records learning evidence for this task only. Does not adopt preferences, publish skills or grant permissions.	僅記錄本組的學習依據，不自動採納為偏好、發佈技能或授予權限。
+learning.stop	停止复用此项及依赖它的内容。保留原记录和任务验收结果。	Stops reuse of this item and its dependants. Keeps the original record and task review.	停止重複使用此項及依賴它的內容。保留原記錄和任務驗收結果。

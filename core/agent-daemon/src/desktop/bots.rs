@@ -11,7 +11,7 @@ use agent_proto::local_tasks::{
 use agent_storage::local_tasks::{
     authority::nonce,
     store::{
-        bots::{Caller, Intent},
+        bots::{learning, Caller, Intent},
         events, Store,
     },
 };
@@ -58,6 +58,8 @@ pub(super) struct Hello {
     create: bool,
     #[serde(default)]
     pub bots: bool,
+    #[serde(default)]
+    pub learning: bool,
 }
 impl Hello {
     pub fn base(&self) -> String {
@@ -83,6 +85,8 @@ struct Flight {
 pub(super) struct Channel {
     ui: Option<Arc<Lite>>,
     enabled: Option<bool>,
+    learning: Option<bool>,
+    recall: Arc<AtomicBool>,
     waiting: HashMap<String, Reservation>,
     active: Vec<Flight>,
 }
@@ -156,6 +160,8 @@ impl Channel {
         Self {
             ui,
             enabled: None,
+            learning: None,
+            recall: Arc::new(AtomicBool::new(false)),
             waiting: HashMap::new(),
             active: vec![],
         }
@@ -222,6 +228,58 @@ impl Channel {
         tasks.center_bots = enabled;
     }
 
+    pub(super) fn negotiate_learning(&mut self, tasks: &Tasks, requested: bool, hello: &mut Value) {
+        if self.learning.is_some() || self.enabled.is_none() {
+            return;
+        }
+        let write = self.ui.as_ref().is_some_and(|ui| ui.bot_available());
+        let enabled = write && requested;
+        let Ok(workspace) = store(tasks, None, enabled, |db, c| {
+            if !db.learning_available()? {
+                return Err(DENIED);
+            }
+            if enabled {
+                db.enable_learning_recall(self.recall.clone())?;
+            }
+            Ok(agent_proto::digest(&(
+                "learning-workspace-v1",
+                &c.workspace,
+                db.owner(),
+            )))
+        }) else {
+            return;
+        };
+        let Some(caps) = hello["capabilities"].as_array_mut() else {
+            return;
+        };
+        let mut actions = vec!["operation.get", "learning.status"];
+        // The authenticated ledger can still answer an original receipt
+        // if the native confirmation host was unavailable at startup.
+        caps.push(json!("learning_maintenance_v1"));
+        if write {
+            if !enabled {
+                actions.push("memory.list");
+            }
+            actions.extend_from_slice(learning::MAINTENANCE);
+        }
+        if enabled {
+            for cap in [
+                "memory_read_v1",
+                "learning_read_v1",
+                "memory_decision_v1",
+                "learning_decision_v1",
+            ] {
+                caps.push(json!(cap));
+            }
+            actions.extend_from_slice(learning::READ);
+            actions.extend_from_slice(learning::WRITE);
+        }
+        hello["learning_workspace"] = json!(workspace);
+        hello["learning_actions"] = json!(actions);
+        self.learning = Some(enabled);
+        self.recall.store(enabled, Ordering::Release);
+    }
+
     fn clean(&mut self, tasks: &Tasks) {
         self.active.retain(|flight| !flight.worker.is_finished());
         self.waiting
@@ -257,7 +315,20 @@ impl Channel {
         }
         let response = match command {
             Command::Read { space, request } => {
-                if !READ.contains(&action(&request)?.as_str()) {
+                let name = action(&request)?;
+                if learning::READ.contains(&name.as_str()) || name == "learning.status" {
+                    let allowed = self.learning.ok_or(DENIED)?;
+                    if (request["domain"] == "bot" && !enabled)
+                        || (name != "learning.status" && self.ui.is_none())
+                    {
+                        return Err(DENIED);
+                    }
+                    return store(tasks, space.as_deref(), allowed, |db, c| {
+                        db.learning_read(&c, &request)
+                    })
+                    .map(Some);
+                }
+                if !READ.contains(&name.as_str()) {
                     return Err(DENIED);
                 }
                 store(tasks, space.as_deref(), enabled, |db, c| {
@@ -322,8 +393,24 @@ impl Channel {
                 // A late commit for the same ticket may still receive an
                 // authoritative refusal. Reclaim expired slots on new work.
                 self.waiting.retain(|_, p| p.until > Instant::now());
+                let is_learning = learning::action(&action);
+                if is_learning
+                    && !enabled
+                    && request["domain"] == "bot"
+                    && !learning::MAINTENANCE.contains(&action.as_str())
+                {
+                    return Err(DENIED);
+                }
+                let enabled = if is_learning {
+                    self.learning.ok_or(DENIED)?
+                } else {
+                    enabled
+                };
                 if !(MAINTENANCE.contains(&action.as_str())
-                    || enabled && CREATE.contains(&action.as_str()))
+                    || learning::MAINTENANCE.contains(&action.as_str())
+                    || enabled
+                        && (CREATE.contains(&action.as_str())
+                            || learning::WRITE.contains(&action.as_str())))
                 {
                     return Err(DENIED);
                 }
@@ -342,6 +429,16 @@ impl Channel {
                     return Err(BUSY);
                 }
                 let (intent, caller) = store(tasks, space.as_deref(), enabled, |db, c| {
+                    if is_learning {
+                        let intent = db.learning_prepare(&c, &op_key, &request, runtime::now()?)?;
+                        if !db
+                            .learning_receipt(&c, &action, &op_key, &intent.request_digest)?
+                            .is_null()
+                        {
+                            return Err(STALE);
+                        }
+                        return Ok((intent, c));
+                    }
                     let intent = db.bot_prepare(&c, &op_key, &request, runtime::now()?)?;
                     // New previews cannot replace a committed operation, even
                     // when a target is still at the expected revision.
@@ -434,6 +531,7 @@ impl Channel {
 
 impl Drop for Channel {
     fn drop(&mut self) {
+        self.recall.store(false, Ordering::Release);
         for f in &self.active {
             f.live.store(false, Ordering::Release)
         }
@@ -451,6 +549,11 @@ fn lookup(
     op_key: &str,
     hash: &str,
 ) -> Result<Value> {
+    if learning::action(action) {
+        return store(tasks, space, false, |db, c| {
+            db.learning_receipt(&c, action, op_key, hash)
+        });
+    }
     if !(MAINTENANCE.contains(&action) || CREATE.contains(&action)) {
         return Err(DENIED);
     }
@@ -521,7 +624,11 @@ fn decide(ui: &Lite, tasks: &Tasks, p: Reservation, live: &Arc<AtomicBool>) -> R
             }
             let proof =
                 answer?.consume_bot(&tasks.authority, caller.space.as_deref(), &p.intent)?;
-            db.bot_commit(&caller, p.intent, &proof, runtime::now()?)
+            if learning::action(&p.intent.action) {
+                db.learning_commit(&caller, p.intent, &proof, runtime::now()?)
+            } else {
+                db.bot_commit(&caller, p.intent, &proof, runtime::now()?)
+            }
         },
     );
     // Only this reservation could submit this key. Unknown commit results
@@ -543,7 +650,7 @@ fn decide(ui: &Lite, tasks: &Tasks, p: Reservation, live: &Arc<AtomicBool>) -> R
             if !row.is_null() {
                 return Ok(row);
             }
-            if code == "ERR_BOT_UNKNOWN" {
+            if matches!(code, "ERR_BOT_UNKNOWN" | "ERR_LEARNING_UNKNOWN") {
                 return Err(code);
             }
             Ok(json!({"status":"rejected","request_digest":hash,"code":code}))

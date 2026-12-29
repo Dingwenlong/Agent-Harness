@@ -49,7 +49,8 @@ fn snapshot_sql(columns: &'static str, predicate: &'static str) -> String {
             'seal',a.candidate_digest,'current',t.acceptance_revision,'outcome',t.outcome,
             'decision',t.evaluation_revision,'evidence',t.evidence_json,'session',t.session_id,
             'result',t.result_ref,'run',r.execution_id,'input',r.input_ref,'criterion',r.criterion,
-            'request',r.request_hash,'primary',j.result_ref,'journalHash',j.result_hash,
+            'request',r.request_hash,'primary',coalesce(j.result_ref,json_extract(j.result_json,'$.output_ref')),
+            'journalHash',j.result_hash,'inline',j.result_json,
             'evaluation',t.evaluation_json,'headSeal',json_extract(t.grant_json,'$.candidate_digest')){columns}
          FROM deliverables d JOIN tasks t USING(owner_id,space_id,task_id)
          JOIN visible_sessions s USING(owner_id,space_id,session_id)
@@ -128,6 +129,7 @@ fn snapshot(db: &Connection, owner: &str, space: &str, id: &str, version: i64) -
             .optional().map_err(db_error)?.ok_or(DENIED)
     };
     verify_run(
+        db,
         owner,
         space,
         id,
@@ -145,6 +147,7 @@ fn snapshot(db: &Connection, owner: &str, space: &str, id: &str, version: i64) -
     )
 }
 fn verify_run(
+    db: &Connection,
     owner: &str,
     space: &str,
     id: &str,
@@ -166,6 +169,18 @@ fn verify_run(
     let report = row["slot"] == "report";
     let primary = field(&row, "primary")?;
     let current = attempt == number(&row, "current")?;
+    if let Some(inline) = row["inline"].as_str() {
+        bots::method_receipts::verify(
+            db,
+            field(row, "run")?,
+            reference,
+            hash,
+            field(row, "journalHash")?,
+            inline,
+        )?;
+    } else if !report && row["journalHash"] != hash {
+        return Err(DENIED);
+    }
     let proof = lifecycle::proof(&d, reference, hash, evidence, attempt);
     if d.id != task
         || d.space != space
@@ -175,7 +190,7 @@ fn verify_run(
         || row["request"] != record::preview_digest(owner, &d, prompt, None)
         || sha256(field(&body, "output")?.as_bytes()) != hash
         || (!row["seal"].is_null() && digest(&body) != row["seal"])
-        || (!report && (primary != reference || row["journalHash"] != hash))
+        || (!report && primary != reference)
         || (report && (primary == reference || d.action != "patch"))
         || (current && (row["result"] != primary || (!report && digest(&body) != row["headSeal"])))
         || !parse(field(&row, "evidence")?)?

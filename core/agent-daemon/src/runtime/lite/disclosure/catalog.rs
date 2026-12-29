@@ -121,6 +121,7 @@ mod tests {
             .iter()
             .chain(task::layout())
             .chain(bot::FIELDS)
+            .chain(learning::FIELDS)
             .chain(bot_model::FIELDS)
         {
             for i in 0..3 {

@@ -185,7 +185,11 @@ pub(super) fn projection(
     let expected = if preferences.is_empty() && skill.is_none() {
         None
     } else {
-        Some(json!({"preferences":preferences,"skill":skill}))
+        let mut turn = json!({"preferences":preferences,"skill":skill});
+        if let Some(key) = local.learning {
+            turn["learning"] = json!(key);
+        }
+        Some(turn)
     };
     if route.get("turn") != expected.as_ref() {
         return Err(REQUIRED);

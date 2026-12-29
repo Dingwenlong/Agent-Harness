@@ -5,7 +5,7 @@ import {createBuildInfo,verifyPair} from "../verify-build.mjs"
 
 // Offline fixtures only. Never launch a daemon, a model, or Electron.
 const {version} = createRequire(import.meta.url)("../package.json")
-const expected = {version,protocol:"task_space_v1",schema:8,supported_schemas:[8,9,10]}
+const expected = {version,protocol:"task_space_v1",schema:8,supported_schemas:[8,9,10,11]}
 const hash = "d".repeat(64)
 const current = {...expected,daemonSha256:hash}
 const front = await createBuildInfo(new URL("./missing-"+randomUUID(),import.meta.url))
@@ -31,9 +31,11 @@ verifyPair(current,hash,read)
 assert.equal(probes,1)
 const legacy={version,protocol:"task_space_v1",schema:8,daemonSha256:hash}
 rejected(()=>verifyPair(legacy,hash,()=>legacy))
-for(const supported_schemas of [undefined,[8],[9],[8,9],[8,10],[9,10],[8,9,10,11],[8,10,9],"8,9,10",null]) {
+for(const supported_schemas of [undefined,[8],[9],[8,9],[8,10],[9,10],[8,9,10],[8,10,11],[8,9,10,11,12],[8,10,9,11],"8,9,10,11",null]) {
   rejected(()=>verifyPair(current,hash,()=>({...expected,supported_schemas})))
   rejected(()=>verifyPair({...current,supported_schemas},hash,read))
+  rejected(()=>verifyPair({...current,supported_schemas},hash,()=>({...expected,supported_schemas})))
 }
+rejected(()=>verifyPair({...current,schema:11},hash,()=>({...expected,schema:11})))
 assert.equal(probes,1,"a mismatched renderer must not probe the daemon")
 console.log("Desktop build identity, CTSK schema and daemon pairing passed")

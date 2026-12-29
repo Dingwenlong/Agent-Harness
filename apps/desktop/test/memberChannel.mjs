@@ -157,8 +157,12 @@ export async function checkMemberChannel(){
     const assign=(request=order,launch={session})=>call("project-bot-apply",{space,request,launch,stop})
     const before=log.length
     await call("personal-recipient",false)
+    for(const body of ["/learn","  /LEARN\nsample","\t/LeArN example"]){
+      assert.equal((await call("personal-chat",{action:"send",ticket:session,body})).error,"ERR_INVALID_REQUEST")
+    }
     await assert.rejects(assign(),/ERR_BOT_CHANGED/)
     await call("personal-recipient",true)
+    await assert.rejects(assign({...order,goal:" /LeArN example"}),/ERR_BOT_CHANGED/)
     await assert.rejects(assign({...order,bot_id:refs.bot_id}),/ERR_BOT_CHANGED/)
     await assert.rejects(assign({...order,session:member}),/ERR_BOT_CHANGED/)
     await assert.rejects(assign(order,{session,route:{provider:"Claude",model:"offline"}}),/ERR_BOT_CHANGED/)

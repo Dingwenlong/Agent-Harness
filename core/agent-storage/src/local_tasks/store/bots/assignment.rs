@@ -1,6 +1,6 @@
 //! An assignment is a reservation on the original checklist, never a second job.
 use super::super::*;
-use super::{fingerprint, live_config, methods, receipt, record_operation, Caller, Intent};
+use super::{live_config, methods, order, receipt, record_operation, Caller, Intent};
 use crate::local_tasks::authority::ExecutionAuthority;
 use rusqlite::Transaction;
 use std::time::{Duration, Instant};
@@ -46,6 +46,7 @@ fn stage(
         || !valid_id(&r.bot_id)
         || !valid_id(&r.session)
         || r.goal.trim().is_empty()
+        || order::learn(&r.goal)
         || r.goal.chars().count() > 500
         || r.goal.contains('\0')
         || r.expected < 1
@@ -180,10 +181,9 @@ impl Store {
     ) -> Result<Intent> {
         let a = self.bot_authority(ctx)?;
         let tx = self.db.unchecked_transaction().map_err(db_error)?;
-        let staged = stage(self.executors, &tx, &self.owner, ctx, request);
+        let disclosure = stage(self.executors, &tx, &self.owner, ctx, request)?.disclosure;
+        let request_digest = order::request(&tx, &self.owner, ctx, key, &disclosure)?.0;
         tx.rollback().map_err(db_error)?;
-        let disclosure = staged?.disclosure;
-        let request_digest = fingerprint(&self.owner, ctx, key, ACTION, MARKER, &disclosure);
         a.check()?;
         Ok(Intent {
             action: ACTION.into(),
@@ -227,9 +227,8 @@ impl Store {
             return Err(STALE);
         }
         let f = stage(self.executors, &tx, owner, ctx, &p.request)?;
-        if f.disclosure != p.disclosure
-            || fingerprint(owner, ctx, &p.key, ACTION, MARKER, &f.disclosure) != *hash
-        {
+        let (request, evidence) = order::request(&tx, owner, ctx, &p.key, &f.disclosure)?;
+        if f.disclosure != p.disclosure || request != *hash {
             return Err(STALE);
         }
         let op = record_operation(
@@ -264,6 +263,15 @@ impl Store {
                 |r| r.get(0),
             )
             .map_err(db_error)?;
+        order::insert(
+            &tx,
+            owner,
+            &d.space,
+            &d.id,
+            &execution,
+            &assignment,
+            &f.disclosure,
+        )?;
         let n=tx.execute("INSERT INTO assignment(owner_id,space_id,task_id,session_id,run_id,assignment_id,kind,bot_id,
             version,binding_rev,grant_epoch,profile_epoch,binding_epoch,project_epoch,intent_id,op_ref,request_digest,
             input_digest,acceptance_digest,evidence_digest,max_attempts,route,dependencies,dependency_digest)
@@ -276,7 +284,7 @@ impl Store {
             JOIN bot_binding_revision v USING(owner_id,space_id,bot_id,binding_rev)
             JOIN bot_trial t USING(owner_id,space_id,bot_id,trial_id)
             WHERE r.owner_id=?7 AND r.space_id=?8 AND r.task_id=?9 AND b.bot_id=?10 AND b.binding_rev=?11",
-            params![execution,assignment,f.intent,op,hash,digest(&f.disclosure),owner,d.space,d.id,f.bot,f.expected]).map_err(db_error)?;
+            params![execution,assignment,f.intent,op,hash,evidence,owner,d.space,d.id,f.bot,f.expected]).map_err(db_error)?;
         if n != 1 {
             return Err(STALE);
         }
@@ -362,12 +370,10 @@ pub(in crate::local_tasks::store) fn reserved(
     space: &str,
     id: &str,
 ) -> Result<bool> {
-    if db
-        .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
-        .map_err(db_error)?
-        != 10
-    {
-        return Ok(false);
+    match super::version(db)? {
+        8 | 9 => return Ok(false),
+        10 | 11 => {}
+        _ => return Err(DENIED),
     }
     let (marker,assignment):(bool,bool)=db.query_row("SELECT
         EXISTS(SELECT 1 FROM task_operations WHERE owner_id=?1 AND space_id=?2 AND task_id=?3 AND kind='b2.assignment.v1'),

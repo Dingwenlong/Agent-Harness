@@ -71,6 +71,7 @@ struct Locate {
 }
 
 pub struct Reader {
+    schema: i64,
     owner: String,
     path: PathBuf,
     physical: String,
@@ -109,6 +110,7 @@ impl Store {
         let path = PathBuf::from(self.db.path().ok_or(DENIED)?);
         Ok(Reader {
             owner: self.owner.clone(),
+            schema: self.schema_version()?,
             physical: file(&path)?,
             absent: studio::absent(root(&path)?),
             path,
@@ -188,8 +190,9 @@ impl Reader {
         for attempt in 0..attempts {
             let before = version(&db)?;
             let tx = db.unchecked_transaction().map_err(db_error)?;
-            if input.bots() {
-                ctsk10::verify_schema10(&tx)?;
+            events::Reader::verify_snapshot(&tx, self.schema)?;
+            if input.bots() && !matches!(self.schema, 10 | 11) {
+                return Err(DENIED);
             }
             let home = home(&tx, &self.owner)?;
             let at = now(&tx)?;

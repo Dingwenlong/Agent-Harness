@@ -119,8 +119,14 @@ fn original_digest(h: &Home<'_>, config: u64, c: &Claim<'_>, permit: Option<&str
 fn version(db: &Connection) -> Result<i64> {
     db.query_row("SELECT user_version FROM pragma_user_version
         WHERE (user_version IN (4,5) AND (SELECT application_id FROM pragma_application_id)=1129599041)
-            OR (user_version IN (6,7,8,9,10) AND (SELECT application_id FROM pragma_application_id)=0x4354534b)",
+            OR (user_version IN (6,7,8,9,10,11) AND (SELECT application_id FROM pragma_application_id)=0x4354534b)",
         [], |r| r.get(0)).map_err(storage)
+}
+
+// The cloud opener has already verified the schema. Recheck both header
+// fields on the transaction so an unknown version never skips the bot lane.
+fn member_ledger(db: &Connection) -> Result<bool> {
+    Ok(matches!(version(db)?, 10 | 11))
 }
 
 #[cfg(test)]
@@ -506,7 +512,7 @@ fn dispatch_inner(
     }
     let original = request_digest(&h, s.config, c, permit, preferences.map(|(_, stamp)| stamp));
     let binding = if let Some((plan, frozen)) = reuse {
-        if !matches!(version(&tx)?, 9 | 10) {
+        if !matches!(version(&tx)?, 9 | 10 | 11) {
             return Err(DENIED);
         }
         if context::lookup(&tx, &plan.target, c.id, &frozen.request_digest)?.is_some() {
@@ -679,7 +685,7 @@ fn dispatch_inner(
 }
 
 fn delegated(db: &Connection, h: &Home<'_>, id: &str) -> Result<bool> {
-    if version(db)? != 10 {
+    if !member_ledger(db)? {
         return Ok(false);
     }
     db.query_row("SELECT EXISTS(SELECT 1 FROM assignment_origin WHERE owner_id=? AND space_id=? AND task_id=?)",
@@ -1029,7 +1035,7 @@ fn settle(
     let mut usage = end.usage;
     let mut cost_micros: Option<u64> = None;
     let mut member_api = false;
-    if budget.get("project_permit").is_some() && matches!(version(tx)?, 6..=10) {
+    if budget.get("project_permit").is_some() && matches!(version(tx)?, 6..=11) {
         member_api = delegated(tx, h, id)?;
         if let Some(total) =
             agent_storage::local_tasks::store::calls::close(tx, h.owner, &h.space, id)?

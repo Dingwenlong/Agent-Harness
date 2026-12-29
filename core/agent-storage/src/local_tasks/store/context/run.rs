@@ -170,9 +170,13 @@ pub(in crate::local_tasks::store) fn execute(
             ));
         }
     }
-    if let Some(methods) = methods {
+    let receipt = if let Some(methods) = methods {
         bots::assignment::verify_methods(&methods, &d.goal, &mut out)?;
-    }
-    complete(db, stop, key, 1, &out.output, &out.evidence)?;
+        bots::method_receipts::completion(db, key, &sha256(out.output.as_bytes()))?
+    } else {
+        None
+    };
+    let result = receipt.as_ref().map_or(&out.output, |r| &r.raw);
+    complete(db, stop, key, 1, result, &out.evidence)?;
     Ok(out)
 }

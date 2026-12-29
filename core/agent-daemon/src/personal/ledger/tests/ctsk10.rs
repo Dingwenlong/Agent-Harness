@@ -1,52 +1,21 @@
-//! The ordinary model ledger after the real 8 -> 9 -> 10 cutover. No HTTP,
+//! The ordinary model ledger after the real 8 -> 9 -> 10 -> 11 cutover. No HTTP,
 //! credentials, verified model trial, member assignment or activation.
 use super::*;
-use crate::personal::{id, provider_wire, vault};
-use agent_storage::local_tasks::store::{calls::Run, cloud, memory, Store};
+use crate::personal::{id, provider_wire};
+use agent_storage::local_tasks::store::{calls::Run, memory, Store};
 
 fn isolated(mut exercise: impl FnMut(&mut Store, &mut Connection, &Scope, &str)) {
-    let mut ran = false;
-    crate::runtime::root::with_bot_profile(|root, mut ledger, version| {
-        if version != 10 {
-            return;
-        }
-        let path = root.join("project-tasks/tasks.sqlite3");
-        let (_pin, file) = vault::project_file(&path).unwrap();
-        let owner = &ledger.owner;
-        let mut db = cloud::connection(&path, owner).unwrap();
-        let init = id().unwrap();
-        cloud::Binding {
-            owner,
-            profile: &id().unwrap(),
-            init: &init,
-            file: &file,
-            old: None,
-        }
-        .migrate(&mut db, None)
-        .unwrap();
-        let (space, session) = cloud::target(&db, owner, None, None).unwrap();
-        let permit = cloud::permit(&db, owner, &space, &session).unwrap();
-        cloud::grant(&mut db, owner, &space, &session, &permit).unwrap();
-        let scope = Scope {
-            project: Some((space, session)),
-            owner: owner.clone(),
-            init,
-            config: 3,
-        };
-        exercise(ledger.store.as_mut().unwrap(), &mut db, &scope, &permit);
+    profiles::each(|_, store, db, scope, _, permit| {
+        exercise(store, db, &scope, &permit);
         assert!(db
             .query_row(
-                "SELECT (SELECT user_version FROM pragma_user_version)=10
-                AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)
-                AND NOT EXISTS(SELECT 1 FROM assignment)
+                "SELECT NOT EXISTS(SELECT 1 FROM assignment)
                 AND NOT EXISTS(SELECT 1 FROM bot_trial_result)",
                 [],
                 |r| r.get::<_, bool>(0)
             )
             .unwrap());
-        ran = true;
     });
-    assert!(ran);
 }
 
 #[test]
@@ -202,11 +171,19 @@ fn reserve_trial(store: &mut Store, db: &mut Connection, scope: &Scope, request:
     let draft = saved["target_id"].as_str().unwrap();
     let (space, _) = scope.project.as_ref().unwrap();
     let trial = id().unwrap();
-    let config = json!({"instructions":"sample","dependencies":[],"actions":["plain"],
+    let mut config = json!({"instructions":"sample","dependencies":[],"actions":["plain"],
         "budget":{"max_calls":1},"route":{"channel":"model","meter":"single",
             "provider":"openai","auth_method":"chatgpt_oauth","billing":"chatgpt_plan",
-            "account":digest(&"trial account"),"config_revision":1,"model":"fixture"}})
-    .to_string();
+            "account":digest(&"trial account"),"config_revision":1,"model":"fixture"}});
+    if version(db).unwrap() == 11 {
+        let (digest,rev):(String,i64)=db.query_row("SELECT digest,instruction_revision FROM bot_draft WHERE bot_id=? AND draft_id=? AND draft_rev=1",[bot,draft],|r| Ok((r.get(0)?,r.get(1)?))).unwrap();
+        config["role_digest"] = json!(digest);
+        config["instruction_revision"] = json!(rev);
+        config["methods"] = json!([]);
+        config["method_count"] = json!(0);
+        config["method_digest"] = json!(agent_proto::sha256(b"[]"));
+    }
+    let config = config.to_string();
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .unwrap();

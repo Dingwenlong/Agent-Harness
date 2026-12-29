@@ -932,3 +932,118 @@ fn skill_prompt_is_separate_from_the_skill_and_only_valid_for_the_loaded_version
         .unwrap();
     assert!(read(&store).0.is_empty());
 }
+
+#[test]
+fn ctsk11_method_receipts_bind_the_checked_output_and_order() {
+    let profile = Profile::new();
+    let mut s = profile.open();
+    s.upgrade_test_v9().unwrap();
+    s.upgrade_test_v10().unwrap();
+    let space = project_id(OWNER);
+    let mut skills = vec![];
+    for (i, (name, check)) in [("逐项核对", "coverage"), ("顺序核对", "order")]
+        .into_iter()
+        .enumerate()
+    {
+        let task = local(&mut s, 700 + i, true);
+        let draft = call(
+            &mut s,
+            json!({"op":"draft","task":task,"name":name,"checks":[check]}),
+        )
+        .unwrap();
+        call(&mut s, cmd("approve", &draft)).unwrap();
+        skills.push(
+            json!({"slug":draft["slug"],"version":draft["version"],"digest":draft["digest"]}),
+        );
+    }
+    s.upgrade_test_v11().unwrap();
+    s.bind_authority(
+        crate::local_tasks::authority::ExecutionAuthority::desktop(&digest(&"bot-fixture"), OWNER)
+            .unwrap(),
+    );
+    let bot = bots::call(
+        &mut s,
+        None,
+        json!({"action":"bot.create","label":"清单助理"}),
+    )["bot_id"]
+        .clone();
+    let draft = bots::call(
+        &mut s,
+        None,
+        json!({"action":"bot.revision.save","bot_id":bot,
+        "expected":0,"base_version":0,"role":"整理清单","instructions":"保留顺序。",
+        "deliverable":"清单","requirements":["不添加项目"]}),
+    )["target_id"]
+        .clone();
+    let q = json!({"action":"bot.trial","bot_id":bot,"draft_id":draft,"draft_rev":1,"expected":0,
+        "sample":"核对库存；整理物料；核对库存","skills":skills});
+    let ctx = s.bot_caller(Some(space.clone()), true).unwrap();
+    assert_eq!(
+        s.bot_prepare(&ctx, OTHER, &q, 1_890_000_000_000).err(),
+        Some(DENIED)
+    );
+    for spec in &skills {
+        s.db.execute(
+            "INSERT INTO method_scope(owner_id,space_id,kind,object_id,method_version,
+            digest,bot_id,decision_digest) VALUES(?,?,'skill',?,?,?,?,?)",
+            params![
+                OWNER,
+                space,
+                spec["slug"].as_str(),
+                spec["version"].as_i64(),
+                spec["digest"].as_str(),
+                bot.as_str(),
+                digest(&spec)
+            ],
+        )
+        .unwrap();
+    }
+    let trial = bots::call(&mut s, Some(&space), q)["target_id"].clone();
+    bots::call(
+        &mut s,
+        None,
+        json!({"action":"bot.revision.publish","bot_id":bot,
+        "space":space,"trial_id":trial,"expected":0}),
+    );
+    bots::call(
+        &mut s,
+        Some(&space),
+        bots::enable(bot.as_str().unwrap(), trial.as_str().unwrap(), 1, 0),
+    );
+    let sid = "dddddddddddddddddddddddddddddddd";
+    let goal = "核实库存；整理物料";
+    let generation = s
+        .write_session(
+            serde_json::from_value(json!({"space":space,"id":sid,
+        "generation":0,"goal":goal,"model":"auto","kind":"","sources":[],"message":null}))
+            .unwrap(),
+        )
+        .unwrap();
+    bots::call(
+        &mut s,
+        Some(&space),
+        json!({"action":"assignment.request","session":sid,
+        "bot_id":bot,"generation":generation,"version":1,"expected":1,"goal":goal}),
+    );
+    s.workers.join().unwrap();
+    let task: String =
+        s.db.query_row("SELECT task_id FROM assignment", [], |r| r.get(0))
+            .unwrap();
+    let entry = lifecycle::detail(&s.db, OWNER, &space, &task).unwrap();
+    assert_eq!(entry["state"], "completed", "{entry}");
+    assert_eq!(
+        s.db.query_row("SELECT count(*) FROM method_use_eligible", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    assert!(s.files().unwrap().to_string().contains(&task));
+    s.review(
+        &space,
+        &task,
+        entry["revision"].as_i64().unwrap(),
+        entry["hash"].as_str().unwrap(),
+        true,
+    )
+    .unwrap();
+}

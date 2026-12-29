@@ -115,6 +115,11 @@ pub(super) fn message(
     Ok(())
 }
 
+pub(super) fn first_acceptance(scope: &Value, prompt: &str) -> Value {
+    json!({"revision":1,"scope":scope,"criteria":[{"criterion_id":"review",
+        "required":true,"kind":"human","scope":scope,"rule":{"prompt":prompt}}]})
+}
+
 pub(super) fn prepare(
     db: &Connection,
     owner: &str,
@@ -130,8 +135,7 @@ pub(super) fn prepare(
         transition::enabled(db, owner, &d.space)?;
     }
     let (input, scope) = source(owner, d, plan);
-    let acceptance = json!({"revision":1,"scope":scope,"criteria":[{"criterion_id":"review",
-        "required":true,"kind":"human","scope":scope,"rule":{"prompt":prompt}}]});
+    let acceptance = first_acceptance(&scope, prompt);
     let mut grant = json!({"input":input,"action":d.action,"task_mode":d.mode,"space_revision":d.revision,
         "profile_revision":1,"policy_revision":1,"writer_protocol":4});
     if let Some(reference) = plan {
@@ -336,15 +340,34 @@ impl Store {
         let db = self.db.unchecked_transaction().map_err(db_error)?;
         let owner = &self.owner;
         home(&db, owner)?;
+        // The original project_files view requires a journal result_ref.
+        // A v11 method receipt stores its result inline, retaining the same
+        // authorized message and artifact identity as an ordinary delivery.
+        let additional = if self.schema_version()? == 11 {
+            "UNION ALL SELECT p.owner_id,p.space_id,p.task_id,p.created_at_ms,o.body_json,i.body_json,p.grant_json,p.scope_json
+             FROM project_status p JOIN task_runs r USING(owner_id,space_id,task_id,session_id)
+             JOIN assignment_order h USING(owner_id,space_id,task_id)
+             JOIN messages i ON i.owner_id=p.owner_id AND i.space_id=p.space_id AND i.session_id=p.session_id AND i.message_id=r.input_ref
+             JOIN tool_journal j ON j.execution_id=h.run_id AND j.execution_id=r.execution_id AND j.state='completed'
+             JOIN messages o ON o.owner_id=p.owner_id AND o.space_id=p.space_id AND o.session_id=p.session_id
+              AND o.message_id=json_extract(j.result_json,'$.output_ref')
+             WHERE r.attempt=p.acceptance_revision AND json_extract(p.summary,'$.state')='completed'
+              AND i.deleted_at_ms IS NULL AND o.deleted_at_ms IS NULL AND i.scope_json=p.scope_json AND o.scope_json=p.scope_json
+              AND i.privacy_mode='local_only' AND o.privacy_mode='local_only' AND h.method_count>0
+              AND json_extract(p.summary,'$.hash')=json_extract(j.result_json,'$.output_hash')
+              AND j.result_hash=ctsk9_sha256(j.result_json)"
+        } else {
+            ""
+        };
         let mut q = db
-            .prepare(
+            .prepare(&format!(
                 "SELECT space_id,task_id,json_extract(candidate,'$.filename'),
                     (SELECT json_group_array(json_extract(s.value,'$.name') ORDER BY s.key)
                      FROM json_each(draft,'$.sources') s),
                     json_extract(grant_json,'$.plan_ref'),scope_json,json_extract(draft,'$.session'),
                     (SELECT session_id FROM tasks t WHERE t.owner_id=e.owner_id AND t.space_id=e.space_id AND t.task_id=e.task_id),
                     (SELECT acceptance_revision FROM tasks t WHERE t.owner_id=e.owner_id AND t.space_id=e.space_id AND t.task_id=e.task_id)
-                 FROM (SELECT * FROM project_files
+                 FROM (SELECT * FROM project_files {additional}
                        UNION ALL SELECT owner_id,space_id,task_id,created_at_ms,candidate,draft,grant_json,scope_json
                        FROM withdrawn_plan_entries) e
                  WHERE owner_id=?1 AND json_extract(draft,'$.space')=space_id
@@ -352,8 +375,8 @@ impl Store {
                    AND (json_extract(grant_json,'$.plan_ref') IS NOT NULL
                         OR NOT EXISTS(SELECT 1 FROM messages m
                         WHERE m.owner_id=e.owner_id AND m.operation_id='plan:'||e.task_id))
-                 ORDER BY created_at_ms DESC,task_id",
-            )
+                 ORDER BY created_at_ms DESC,task_id"
+            ))
             .map_err(db_error)?;
         let mut rows = q.query([owner]).map_err(db_error)?;
         let mut files = Vec::new();

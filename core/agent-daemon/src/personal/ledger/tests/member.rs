@@ -1,11 +1,11 @@
 //! Offline transport fixtures on the production migrated schema. Exercise the
 //! actual trial, activation, reservation, C2 fence and metering paths.
 use super::*;
-use crate::personal::{id, provider_wire, vault};
+use crate::personal::{id, provider_wire};
 use agent_storage::local_tasks::store::{
     bots::{model_assignment, model_trial, Caller},
     calls::Run,
-    cloud, Store,
+    Store,
 };
 
 const GOAL: &str = "Review the heading.";
@@ -122,163 +122,98 @@ impl Example {
     }
 }
 
-// Migrate an empty synthetic profile once per test process. Each case gets
-// a separate private file and independent owner-bound personal origin.
-fn pristine() -> &'static (String, Vec<u8>) {
-    static IMAGE: std::sync::OnceLock<(String, Vec<u8>)> = std::sync::OnceLock::new();
-    IMAGE.get_or_init(|| {
-        let mut clean = None;
-        crate::runtime::root::with_bot_profile(|root, ledger, version| {
-            if version == 10 {
-                let path = root.join("project-tasks/tasks.sqlite3");
-                let owner = ledger.owner.clone();
-                drop(ledger);
-                let db = cloud::connection(&path, &owner).unwrap();
-                let checkpoint: i64 = db
-                    .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
-                    .unwrap();
-                assert_eq!(checkpoint, 0);
-                drop(db);
-                clean = Some((owner, std::fs::read(path).unwrap()));
-            }
-        });
-        clean.unwrap()
-    })
-}
-struct FileRoot(std::path::PathBuf);
-impl Drop for FileRoot {
-    fn drop(&mut self) {
-        assert_eq!(self.0.parent(), Some(std::env::temp_dir().as_path()));
-        std::fs::remove_dir_all(&self.0).unwrap();
-    }
-}
-fn fixture(api: bool, test: impl FnOnce(&mut Store, &mut Connection, &mut Example)) {
+fn fixture(api: bool, test: impl Fn(&mut Store, &mut Connection, &mut Example)) {
     fixture_with(api, &[], test)
 }
 fn fixture_with(
     api: bool,
     tools: &[&str],
-    test: impl FnOnce(&mut Store, &mut Connection, &mut Example),
+    test: impl Fn(&mut Store, &mut Connection, &mut Example),
 ) {
-    let (owner, empty) = pristine();
-    let dir = std::env::temp_dir().join(format!("member-{}", id().unwrap()));
-    vault::secure::create_new_private(&dir).unwrap();
-    let root = FileRoot(dir);
-    let path = root.0.join("tasks.sqlite3");
-    std::fs::write(&path, empty).unwrap();
-    let (_pin, file) = vault::project_file(&path).unwrap();
-    let executors = agent_kernel::local_tasks::executors(crate::chief::project_cases);
-    let store = &mut Store::existing(&path, owner, executors).unwrap();
-    let mut db = cloud::connection(&path, owner).unwrap();
-    let init = id().unwrap();
-    cloud::Binding {
-        owner,
-        profile: &id().unwrap(),
-        init: &init,
-        file: &file,
-        old: None,
-    }
-    .migrate(&mut db, None)
-    .unwrap();
-    let authority = ExecutionAuthority::desktop(&digest(&"isolated"), owner).unwrap();
-    store.bind_authority(authority.clone());
-    let (space, sid) = cloud::target(&db, owner, None, None).unwrap();
-    let permit = cloud::permit(&db, owner, &space, &sid).unwrap();
-    cloud::grant(&mut db, owner, &space, &sid, &permit).unwrap();
-    let generation: i64 = db
-        .query_row(
-            "SELECT generation FROM visible_sessions WHERE session_id=?",
-            [&sid],
-            |r| r.get(0),
-        )
-        .unwrap();
-    let saved = store
-        .write_session(
-            serde_json::from_value(
-                json!({"space":space,"id":sid,"generation":generation,"goal":GOAL,
-            "model":"auto","kind":"","sources":[],"message":null}),
+    profiles::each(|_, store, db, scope, authority, permit| {
+        let (space, sid) = scope.project.clone().unwrap();
+        let generation: i64 = db
+            .query_row(
+                "SELECT generation FROM visible_sessions WHERE session_id=?",
+                [&sid],
+                |r| r.get(0),
             )
-            .unwrap(),
-        )
-        .unwrap();
-    let bot =
-        operation(store, None, json!({"action":"bot.create","label":"Editor"}))["bot_id"].clone();
-    let draft = operation(
-        store,
-        None,
-        json!({"action":"bot.revision.save","bot_id":bot,"expected":0,
+            .unwrap();
+        let saved = store
+            .write_session(
+                serde_json::from_value(
+                    json!({"space":space,"id":sid,"generation":generation,"goal":GOAL,
+            "model":"auto","kind":"","sources":[],"message":null}),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let bot = operation(store, None, json!({"action":"bot.create","label":"Editor"}))["bot_id"]
+            .clone();
+        let draft = operation(
+            store,
+            None,
+            json!({"action":"bot.revision.save","bot_id":bot,"expected":0,
             "base_version":0,"model":true,"tools":tools,"role":"Editor","instructions":"Check spelling.",
             "deliverable":"Text","requirements":["Brief review"]}),
-    );
-    let label = if api { "Claude" } else { "ChatGPT 1234" };
-    let route = json!({"channel":"model","model":"offline","config_revision":3,"account":digest(&label),
+        );
+        let label = if api { "Claude" } else { "ChatGPT 1234" };
+        let route = json!({"channel":"model","model":"offline","config_revision":3,"account":digest(&label),
             "auth_method":if api{"api_key"}else{"chatgpt_oauth"},"provider":if api{"anthropic"}else{"openai"},
             "billing":if api{"api_project"}else{"chatgpt_plan"},"meter":if api{"rounds"}else{"single"}});
-    let ctx = store.bot_caller(Some(space.clone()), true).unwrap();
-    let cap = api.then_some(("USD", 100));
-    let key = id().unwrap();
-    let probe = json!({"action":"bot.trial","bot_id":bot,"draft_id":draft["target_id"],"draft_rev":1,"expected":0});
-    let intent = store
-        .bot_model_trial_prepare(&ctx, &key, &probe, &sid, &route, label, cap, timestamp())
-        .unwrap();
-    let trial_id = intent.disclosure["trial_id"].clone();
-    let proof = check_presentation(&authority, &space, &intent);
-    let call = store
-        .bot_model_trial_claim(&ctx, intent, &proof, &route, label, cap, timestamp())
-        .unwrap()
-        .unwrap();
-    check_consumed(&db, "bot.trial", &key, &proof);
-    assert!(store
-        .bot_model_trial_finish(
-            &call,
-            model_trial::TrialEnd::Completed(call.sample()),
-            model_trial::Usage {
-                input: Some(8),
-                output: Some(2),
-                cost_micros: api.then_some(1)
-            },
-            Some(&route),
-            timestamp()
-        )
-        .unwrap());
-    operation(
-        store,
-        None,
-        json!({"action":"bot.revision.publish","bot_id":bot,"space":space,"trial_id":trial_id,"expected":0}),
-    );
-    operation(
-        store,
-        Some(&space),
-        json!({"action":"bot.binding.enable","bot_id":bot,"trial_id":trial_id,"version":1,"expected":0}),
-    );
-    let body = json!({"action":"assignment.request","session":sid,"bot_id":bot,"generation":saved,
+        let ctx = store.bot_caller(Some(space.clone()), true).unwrap();
+        let cap = api.then_some(("USD", 100));
+        let key = id().unwrap();
+        let probe = json!({"action":"bot.trial","bot_id":bot,"draft_id":draft["target_id"],"draft_rev":1,"expected":0});
+        let intent = store
+            .bot_model_trial_prepare(&ctx, &key, &probe, &sid, &route, label, cap, timestamp())
+            .unwrap();
+        let trial_id = intent.disclosure["trial_id"].clone();
+        let proof = check_presentation(&authority, &space, &intent);
+        let call = store
+            .bot_model_trial_claim(&ctx, intent, &proof, &route, label, cap, timestamp())
+            .unwrap()
+            .unwrap();
+        check_consumed(db, "bot.trial", &key, &proof);
+        assert!(store
+            .bot_model_trial_finish(
+                &call,
+                model_trial::TrialEnd::Completed(call.sample()),
+                model_trial::Usage {
+                    input: Some(8),
+                    output: Some(2),
+                    cost_micros: api.then_some(1)
+                },
+                Some(&route),
+                timestamp()
+            )
+            .unwrap());
+        operation(
+            store,
+            None,
+            json!({"action":"bot.revision.publish","bot_id":bot,"space":space,"trial_id":trial_id,"expected":0}),
+        );
+        operation(
+            store,
+            Some(&space),
+            json!({"action":"bot.binding.enable","bot_id":bot,"trial_id":trial_id,"version":1,"expected":0}),
+        );
+        let body = json!({"action":"assignment.request","session":sid,"bot_id":bot,"generation":saved,
             "version":1,"expected":1,"goal":GOAL});
-    let scope = Scope {
-        project: Some((space, sid)),
-        owner: owner.clone(),
-        init,
-        config: 3,
-    };
-    test(
-        store,
-        &mut db,
-        &mut Example {
-            scope,
-            authority,
-            ctx,
-            body,
-            route,
-            label: label.into(),
-            permit,
-        },
-    );
-    assert!(db
-        .query_row(
-            "SELECT NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
-            [],
-            |r| r.get::<_, bool>(0)
-        )
-        .unwrap());
+        test(
+            store,
+            db,
+            &mut Example {
+                scope,
+                authority,
+                ctx,
+                body,
+                route,
+                label: label.into(),
+                permit,
+            },
+        );
+    });
 }
 
 // The internal Lite test responder approves the exact intent handed to the

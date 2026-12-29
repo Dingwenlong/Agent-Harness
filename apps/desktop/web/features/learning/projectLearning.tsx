@@ -6,6 +6,7 @@ import type {TaskRow} from "../../../shared/projectTasks"
 import {Sheet} from "../../shell/centaurus"
 import {useOpenWork} from "../../shell/shell"
 import "./projectLearning.css"
+import {LocalLearning} from "./localLearning"
 
 type Entry={id:string;label:string;origin:string;state:string;quality:string;count:number;value:string
   pending?:boolean;confirmed?:boolean;restorable?:boolean;sources?:string[]}
@@ -464,6 +465,7 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
     </div>
     {error&&<p className="ct-ref-warning" role="alert">{error}</p>}
     {notice&&<p role="status">{notice}</p>}
+    {(tab==="memory"||scope.task)&&<LocalLearning space={space} session={session} task={scope.task?.id}/>}
     {!turn&&busy&&<p className="learning-muted">正在读取本机记忆与技能…</p>}
     {memory&&<fieldset disabled={busy}>
       {tab==="memory"?<>

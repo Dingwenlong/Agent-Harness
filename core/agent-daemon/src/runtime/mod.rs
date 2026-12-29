@@ -127,6 +127,9 @@ pub fn cli(args: &[OsString]) -> Result<()> {
                             | "--to-10"
                             | "--rehearse-10"
                             | "--verify-10"
+                            | "--to-11"
+                            | "--rehearse-11"
+                            | "--verify-11"
                     )
                 ) =>
         {
@@ -163,6 +166,10 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         "--verify-10" => Some(root::verify_10(&root, test)?),
         "--to-10" | "--rehearse-10" => {
             Some(root::migrate_10_for(&root, test, cmd == "--rehearse-10")?)
+        }
+        "--verify-11" => Some(root::verify_11(&root, test)?),
+        "--to-11" | "--rehearse-11" => {
+            Some(root::migrate_11_for(&root, test, cmd == "--rehearse-11")?)
         }
         _ => None,
     } {

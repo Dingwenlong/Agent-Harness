@@ -343,14 +343,24 @@ pub(super) fn turn(db: &Connection, owner: &str, d: &Draft) -> Result<Option<Val
     if d.generation.is_none() {
         return Ok(None);
     }
-    let local = memory::local(db, owner, &d.space, &d.session)?;
+    let (local, learning) = memory::local_turn(
+        db,
+        owner,
+        &d.space,
+        &d.session,
+        d.action == "checklist" && d.executor.as_deref().unwrap_or("tool") == "tool",
+    )?;
     let skill = learn::loaded(db, owner, &d.space, &d.session)?.map(
         |v| json!({"name":v["name"],"version":v["version"],"digest":v["digest"],"slug":v["slug"]}),
     );
     if local.is_empty() && skill.is_none() {
         Ok(None)
     } else {
-        Ok(Some(json!({"preferences":local,"skill":skill})))
+        let mut turn = json!({"preferences":local,"skill":skill});
+        if let Some(key) = learning {
+            turn["learning"] = json!(key);
+        }
+        Ok(Some(turn))
     }
 }
 pub(super) fn resolve(
@@ -503,12 +513,19 @@ pub(super) fn verify_units(
             return Err(DENIED);
         }
         previous = row.get(5).map_err(db_error)?;
-        if previous.len() != 64
-            || (index + 1 == units.len()
-                && (previous != sha256(out.output.as_bytes())
-                    || row.get::<_, String>(6).map_err(db_error)? != out.evidence))
-        {
+        if previous.len() != 64 {
             return Err(DENIED);
+        }
+        if index + 1 == units.len() {
+            let mut hash = sha256(out.output.as_bytes());
+            if d.action == "checklist" {
+                if let Some(receipt) = bots::method_receipts::completion(db, key, &hash)? {
+                    hash = receipt.hash();
+                }
+            }
+            if previous != hash || row.get::<_, String>(6).map_err(db_error)? != out.evidence {
+                return Err(DENIED);
+            }
         }
     }
     if units.is_empty() || rows.next().map_err(db_error)?.is_some() {

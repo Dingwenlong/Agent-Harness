@@ -252,6 +252,7 @@ pub(super) fn plan(
             check_text(&t.sample, 500)?;
             agent_proto::local_tasks::checklist(&t.sample)?;
             let deps = trial::dependencies(&t.skills);
+            order::check_scope(db, owner, ctx.project(), &bot, &deps)?;
             let config = trial::resolve(
                 db,
                 owner,

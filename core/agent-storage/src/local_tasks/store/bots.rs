@@ -9,8 +9,11 @@ use std::time::{Duration, Instant};
 pub mod assignment;
 mod binding;
 mod identity;
+pub mod learning;
+pub(super) mod method_receipts;
 pub mod model_assignment;
 pub mod model_trial;
+mod order;
 mod queries;
 pub(super) mod review;
 mod trial;
@@ -41,6 +44,23 @@ pub struct Intent {
     connection: String,
     until: Instant,
     issued: i64,
+}
+
+fn version(db: &Connection) -> Result<i64> {
+    db.query_row(
+        "SELECT user_version FROM pragma_user_version WHERE (SELECT application_id FROM pragma_application_id)=0x4354534b",
+        [],
+        |r| r.get(0),
+    )
+    .map_err(db_error)
+}
+
+pub(super) fn verify_member_schema(db: &Connection) -> Result<()> {
+    match version(db)? {
+        10 => ctsk10::verify_schema10(db),
+        11 => ctsk11::verify_schema11(db),
+        _ => Err(DENIED),
+    }
 }
 
 impl Caller {
@@ -75,10 +95,14 @@ impl Caller {
     }
 
     fn scope(&self, db: &Connection, owner: &str) -> Result<()> {
-        if !hex(&self.workspace,64) || !(1..=128).contains(&self.registration.len())
-            || !db.query_row("SELECT application_id=0x4354534b AND user_version=10 FROM pragma_application_id,pragma_user_version",[],|r|r.get::<_,bool>(0)).map_err(db_error)? {
+        if !hex(&self.workspace, 64) || !(1..=128).contains(&self.registration.len()) {
             return Err(DENIED);
         }
+        match version(db)? {
+            10 => ctsk10::history_enabled(db)?,
+            11 => ctsk11::history_enabled(db)?,
+            _ => return Err(DENIED),
+        };
         home(db, owner)?;
         if let Some(space) = &self.space {
             transition::authorize(db, owner, space)?;

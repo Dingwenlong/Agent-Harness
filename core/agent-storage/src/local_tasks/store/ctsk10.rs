@@ -41,16 +41,24 @@ pub(super) const ADDED: [&str; 16] = [
 // whether a file was trusted: full definitions are re-read in each snapshot.
 fn definition10(db: &Connection) -> Result<()> {
     static EXPECTED: OnceLock<Vec<schema::SchemaRow>> = OnceLock::new();
+    signed_definition(db, &EXPECTED, DESTINATION)
+}
+
+pub(super) fn signed_definition(
+    db: &Connection,
+    cache: &OnceLock<Vec<schema::SchemaRow>>,
+    fingerprint: &str,
+) -> Result<()> {
     let rows = schema::schema_rows(db).map_err(db_error)?;
-    if let Some(expected) = EXPECTED.get() {
+    if let Some(expected) = cache.get() {
         if &rows != expected {
             return Err(DENIED);
         }
     } else {
-        if digest(&rows) != DESTINATION.trim() {
+        if digest(&rows) != fingerprint.trim() {
             return Err(DENIED);
         }
-        let _ = EXPECTED.set(rows);
+        let _ = cache.set(rows);
     }
     Ok(())
 }
@@ -58,23 +66,28 @@ fn definition10(db: &Connection) -> Result<()> {
 /// Require one live transaction so the checked header, objects and all
 /// follow-up reads or writes belong to the same snapshot.
 pub(super) fn verify_schema10(db: &Connection) -> Result<()> {
+    snapshot(db, 10)?;
+    definition10(db)
+}
+
+pub(super) fn snapshot(db: &Connection, version: i64) -> Result<()> {
     if db.is_autocommit()
         || !db
             .query_row(
                 "SELECT (SELECT application_id FROM pragma_application_id)=0x4354534b
-           AND (SELECT user_version FROM pragma_user_version)=10
+           AND (SELECT user_version FROM pragma_user_version)=?1
            AND (SELECT journal_mode FROM pragma_journal_mode)='wal'
            AND (SELECT trusted_schema FROM pragma_trusted_schema)=0
            AND NOT EXISTS(SELECT 1 FROM temp.sqlite_schema)
            AND NOT EXISTS(SELECT 1 FROM pragma_database_list WHERE name NOT IN ('main','temp'))",
-                [],
+                [version],
                 |r| r.get::<_, bool>(0),
             )
             .map_err(db_error)?
     {
         return Err(DENIED);
     }
-    definition10(db)
+    Ok(())
 }
 
 // Imported model identities have no Bot authority. All sixteen relations
@@ -101,22 +114,26 @@ pub(super) fn check(db: &Connection, owner: &str) -> Result<()> {
 // In addition to the v8 -> v9 checks, only a parked, unconsumed approval
 // behind a held root gate can survive the offline window.
 pub(super) fn idle(db: &Connection, version: i64) -> Result<bool> {
-    let pending:bool=db.query_row(
+    match version {
+        9 => Ok(!pending_approval(db)?),
+        10 => Ok(!pending_approval(db)? && inactive_bots(db)?),
+        _ => Err(DENIED),
+    }
+}
+
+pub(super) fn pending_approval(db: &Connection) -> Result<bool> {
+    db.query_row(
         "SELECT EXISTS(SELECT 1 FROM approvals a WHERE a.state IN ('pending','approved') AND NOT EXISTS(
            SELECT 1 FROM tool_journal j JOIN dispatch_gates g USING(owner_id,space_id,task_id)
              WHERE j.owner_id=a.owner_id AND j.space_id=a.space_id AND j.execution_id=a.execution_id
-             AND j.state='pending_approval' AND g.held=1))",[],|r|r.get(0)).map_err(db_error)?;
-    if pending {
-        return Ok(false);
-    }
-    match version {
-        9=>Ok(true),
-        10=>db.query_row(
+             AND j.state='pending_approval' AND g.held=1))",[],|r|r.get(0)).map_err(db_error)
+}
+
+pub(super) fn inactive_bots(db: &Connection) -> Result<bool> {
+    db.query_row(
             "SELECT NOT EXISTS(SELECT 1 FROM bot_trial_call WHERE status='running')
              AND NOT EXISTS(SELECT 1 FROM bot_binding WHERE status IN ('pending','applied_unverified'))",
-            [],|r|r.get(0)).map_err(db_error),
-        _=>Err(DENIED),
-    }
+            [],|r|r.get(0)).map_err(db_error)
 }
 
 pub(super) fn physical(db: &Connection) -> Result<String> {
@@ -177,7 +194,7 @@ pub(super) fn history_enabled(db: &Connection) -> Result<bool> {
     Ok(true)
 }
 
-fn guards(tx: &Transaction<'_>) -> Result<()> {
+pub(super) fn guards(tx: &Transaction<'_>, version: i64) -> Result<()> {
     let tables = tx
         .prepare(
             "SELECT name FROM pragma_table_list WHERE schema='main' AND type='table'
@@ -188,7 +205,7 @@ fn guards(tx: &Transaction<'_>) -> Result<()> {
         .map_err(db_error)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(db_error)?;
-    if tables.len() != 66 {
+    if !matches!((version, tables.len()), (10, 66) | (11, 88)) {
         return Err(DENIED);
     }
     let mut sql = String::new();
@@ -200,7 +217,7 @@ fn guards(tx: &Transaction<'_>) -> Result<()> {
             return Err(DENIED);
         }
         for op in ["INSERT", "UPDATE", "DELETE"] {
-            sql.push_str(&format!("CREATE TRIGGER writer10_{table}_{op} BEFORE {op} ON {table} WHEN ctsk10_writer() IS NOT 1 BEGIN SELECT RAISE(ABORT,'obsolete writer'); END;\n"));
+            sql.push_str(&format!("CREATE TRIGGER writer{version}_{table}_{op} BEFORE {op} ON {table} WHEN ctsk{version}_writer() IS NOT 1 BEGIN SELECT RAISE(ABORT,'obsolete writer'); END;\n"));
         }
     }
     tx.execute_batch(&sql).map_err(db_error)
@@ -241,7 +258,7 @@ pub(super) fn migrate(
     step("after_identity")?;
     tx.execute_batch(signed!("assignment.sql"))
         .map_err(db_error)?;
-    guards(tx)?;
+    guards(tx, 10)?;
     schema::valid_header(tx, 9)?;
     definition10(tx)?;
     if tx.is_autocommit()

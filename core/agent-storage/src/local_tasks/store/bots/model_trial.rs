@@ -126,7 +126,8 @@ pub(super) fn resolve(
     let instructions = json!({"role":role["role"],"instructions":role["instructions"],
         "deliverable":role["deliverable"],"requirements":role["requirements"]})
     .to_string();
-    Ok(
+    order::configure(
+        db,
         json!({"instructions":instructions,"role_digest":seal,"instruction_revision":1,
         "route":route,"account_label":label,"actions":["text"],"dependencies":[],
         "method_evidence":digest(&json!([])),"budget":limit,"boundary":scope,"tools":tools,

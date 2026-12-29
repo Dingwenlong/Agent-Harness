@@ -99,19 +99,26 @@ impl<'a> Reader<'a> {
 
     fn load(&self, task: &str) -> Result<Turn> {
         let t = &self.t;
+        // Upstream authority is independent of content selection. A corrected
+        // answer may cite the old source without making that source selectable.
+        let relation = if proof::required(self.db)? {
+            "history_access"
+        } else {
+            "history_eligible"
+        };
         let mut stmt = self
             .db
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "SELECT a.task_id,a.session_id,a.source_epoch,b.position,
               a.goal,a.response,a.future_scope,a.manifest_digest,a.source_count,a.network_digest
-          FROM history_eligible a JOIN history_turns b USING(owner_id,space_id,task_id,session_id)
+          FROM {relation} a JOIN history_turns b USING(owner_id,space_id,task_id,session_id)
           JOIN personal_inference i USING(owner_id,space_id,task_id)
           WHERE a.owner_id=?1 AND a.space_id=?2 AND a.task_id=?3 AND a.recipient=?4
             AND b.input_digest=ctsk9_sha256(a.goal) AND b.output_digest=ctsk9_sha256(a.response)
             AND i.scope_json=json_object('approval_digest',a.approval_digest,'owner_id',a.owner_id,
             'privacy_mode','conversation_reuse_v1','request_digest',a.request_digest,
-            'session_id',a.session_id,'space_id',a.space_id,'task_id',a.task_id)",
-            )
+            'session_id',a.session_id,'space_id',a.space_id,'task_id',a.task_id)"
+            ))
             .map_err(db_error)?;
         let (turn, permit) = stmt
             .query_row([t.owner, t.space, task, &self.recipient], |r| {
@@ -224,6 +231,21 @@ impl<'a> Reader<'a> {
 
     pub fn pair(&mut self, task: &str, how: &'static str) -> Result<[Piece; 2]> {
         let (turn, _) = self.walk(task, 1)?;
+        // A pair is disclosed together. Fail closed when either role is
+        // superseded; checking just one row could expose the other role.
+        if proof::required(self.db)?
+            && !self
+                .db
+                .query_row(
+                    "SELECT count(DISTINCT role)=2 FROM history_eligible
+             WHERE owner_id=? AND space_id=? AND task_id=? AND recipient=? AND source_epoch=?",
+                    params![self.t.owner, self.t.space, task, self.recipient, turn.epoch],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(db_error)?
+        {
+            return Err(ABSENT);
+        }
         Ok([false, true].map(|assistant| {
             let id = digest(&(
                 "ctsk9.message.v1",
@@ -519,6 +541,7 @@ fn disclosed(db: &Connection, t: &Target, position: i64) -> Result<Vec<Value>> {
     {
         return Err(ABSENT);
     }
+    proof::recheck(db, t, &task)?;
     let mut reader = Reader::new(db, *t, &read, &future);
     reader.validate_manifest(&task, count, &manifest, 0)?;
     // The v1 assembler sends whole messages. Rebuild the ordered segment

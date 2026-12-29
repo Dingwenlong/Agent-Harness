@@ -14,7 +14,7 @@ fn active(db: &Connection, owner: &str) -> Result<Option<Active>> {
     let mut sql = String::from(
         "SELECT space_id,task_id,0 FROM personal_inference WHERE owner_id=?1 AND status='running'",
     );
-    if version(db)? == 10 {
+    if member_ledger(db)? {
         sql.push_str(" UNION ALL SELECT space_id,request_id,1 FROM bot_trial_call WHERE owner_id=?1 AND status='running'");
     }
     sql.push_str(" LIMIT 2");
@@ -36,7 +36,7 @@ fn active(db: &Connection, owner: &str) -> Result<Option<Active>> {
 }
 
 pub(super) fn admit(db: &Connection, owner: &str, id: &str) -> Result<()> {
-    if version(db)? == 10
+    if member_ledger(db)?
         && db
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM personal_inference WHERE owner_id=?1 AND task_id=?2
@@ -70,7 +70,7 @@ pub(super) fn constraint(e: rusqlite::Error) -> &'static str {
 
 pub(in crate::personal) fn unsettled(db: &Connection, owner: &str) -> Result<bool> {
     // Retain the old check for imported inferences as well as the home owner.
-    if version(db)? == 10 {
+    if member_ledger(db)? {
         db.query_row(
             "SELECT EXISTS(SELECT 1 FROM personal_inference WHERE status='running')
                OR EXISTS(SELECT 1 FROM bot_trial_call WHERE owner_id=?1 AND status='running')",
@@ -97,7 +97,7 @@ pub(super) fn recover(db: &Connection, owner: &str, space: &str) -> Result<Optio
 // Only the exclusive executor may recover the owner's lane. A trial has
 // no session. Require the exact frozen operation and never send or publish.
 pub(in crate::personal) fn recover_trial(db: &mut Connection, owner: &str) -> Result<()> {
-    if version(db)? != 10 {
+    if !member_ledger(db)? {
         return Ok(());
     }
     let tx = db
@@ -146,6 +146,12 @@ mod tests {
 
     #[test]
     fn owner_lane_distinguishes_cross_project_collisions_and_ambiguous_state() {
+        for v in [10, 11] {
+            check_lane(v);
+        }
+    }
+
+    fn check_lane(v: i64) {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(
             "PRAGMA application_id=0x4354534b; PRAGMA user_version=9;
@@ -158,9 +164,13 @@ mod tests {
         assert_eq!(recover_trial(&mut db, "a"), Ok(()));
         assert_eq!(recover(&db, "a", "y"), Ok(None));
         assert_eq!(recover(&db, "a", "x"), Ok(Some("old".to_owned())));
-        db.execute_batch("PRAGMA user_version=10; CREATE TABLE bot_trial_call(owner_id,space_id,request_id,status);
+        db.pragma_update(None, "user_version", v).unwrap();
+        db.execute_batch(
+            "CREATE TABLE bot_trial_call(owner_id,space_id,request_id,status);
             UPDATE personal_inference SET status='completed';
-            INSERT INTO bot_trial_call VALUES('a','y','trial','running');").unwrap();
+            INSERT INTO bot_trial_call VALUES('a','y','trial','running');",
+        )
+        .unwrap();
         assert_eq!(admit(&db, "a", "old"), Err(CONFLICT));
         assert_eq!(admit(&db, "a", "trial"), Err(CONFLICT));
         assert_eq!(admit(&db, "a", "new"), Err(BUSY));
@@ -175,7 +185,34 @@ mod tests {
     }
 
     #[test]
+    fn incompatible_physical_store_cannot_bypass_the_member_lane() {
+        let db = Connection::open_in_memory().unwrap();
+        for (app, v) in [
+            (0x4354534b, 12),
+            (1129599041, 10),
+            (1129599041, 11),
+            (0x4354534b, 4),
+        ] {
+            db.pragma_update(None, "application_id", app).unwrap();
+            db.pragma_update(None, "user_version", v).unwrap();
+            assert!(member_ledger(&db).is_err());
+        }
+        for v in [4, 5] {
+            db.pragma_update(None, "application_id", 1129599041)
+                .unwrap();
+            db.pragma_update(None, "user_version", v).unwrap();
+            assert_eq!(member_ledger(&db), Ok(false));
+        }
+    }
+
+    #[test]
     fn trial_recovery_uses_the_home_owner_and_original_project_without_a_session() {
+        for v in [10, 11] {
+            check_trial_recovery(v);
+        }
+    }
+
+    fn check_trial_recovery(v: i64) {
         let mut db = Connection::open_in_memory().unwrap();
         db.create_scalar_function(
             "ctsk9_sha256",
@@ -184,7 +221,8 @@ mod tests {
             |ctx| Ok(agent_proto::sha256(ctx.get::<String>(0)?.as_bytes())),
         )
         .unwrap();
-        db.execute_batch(r#"PRAGMA application_id=0x4354534b; PRAGMA user_version=10;
+        db.pragma_update(None, "user_version", v).unwrap();
+        db.execute_batch(r#"PRAGMA application_id=0x4354534b;
             CREATE TABLE personal_home(singleton,owner_id,space_id);
             INSERT INTO personal_home VALUES(1,'owner','home');
             CREATE TABLE personal_inference(owner_id,space_id,task_id,status);

@@ -16,7 +16,7 @@ pub(super) fn source(h: &Home<'_>, id: &str) -> Value {
 }
 
 pub(super) fn inference_scope(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Value> {
-    if matches!(version(tx)?, 9 | 10) {
+    if matches!(version(tx)?, 9 | 10 | 11) {
         if let Some(scope) = context::scope(tx, h.owner, &h.space, id)? {
             return Ok(scope);
         }
@@ -111,7 +111,7 @@ pub(super) fn read(tx: &Connection, h: &Home<'_>, id: &str) -> Result<Record> {
     let history = budget.get("history_v1").is_some();
     if history {
         let part = &budget["history_v1"];
-        if !matches!(version(tx)?,9|10) || permit.is_some() || decision_for.is_some() || request.team.is_some() ||
+        if !matches!(version(tx)?,9|10|11) || permit.is_some() || decision_for.is_some() || request.team.is_some() ||
             part["current"]!=current || !tx.query_row::<bool,_,_>(
              "SELECT EXISTS(SELECT 1 FROM history_attempts a JOIN history_operations o USING(owner_id,space_id,op_ref)
               WHERE a.owner_id=?1 AND a.space_id=?2 AND a.task_id=?3 AND a.session_id=?4 AND a.config_revision=?5

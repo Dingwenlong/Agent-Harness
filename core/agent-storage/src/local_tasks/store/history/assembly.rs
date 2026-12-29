@@ -403,20 +403,25 @@ pub fn prepare(db: &Connection, plan: &Plan, options: &Options) -> Result<Frozen
         &wire_digest,
     ));
     let request_digest = digest(&("ctsk9.request.v1", &approval_digest, wire_digest));
-    Ok(Frozen {
-        enabled: !parts.is_empty() || future != "none",
-        request_digest,
-        approval_digest,
-        wire,
-        preview,
-        options: options.clone(),
-        parts,
-        generation,
-        pos,
-        version,
-        read: read.into(),
-        future: future.into(),
-    })
+    proof::bind(
+        db,
+        t,
+        Frozen {
+            proof: None,
+            enabled: !parts.is_empty() || future != "none",
+            request_digest,
+            approval_digest,
+            wire,
+            preview,
+            options: options.clone(),
+            parts,
+            generation,
+            pos,
+            version,
+            read: read.into(),
+            future: future.into(),
+        },
+    )
 }
 
 #[test]

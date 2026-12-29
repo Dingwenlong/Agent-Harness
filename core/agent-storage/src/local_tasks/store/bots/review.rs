@@ -52,6 +52,25 @@ pub(in crate::local_tasks::store) fn check(
     }
     // A reservation or a queued unit is not a completed call. Compare the
     // actual per-key receipt and step with the independently verified output.
+    let mut hash = entry["hash"].as_str().ok_or(DENIED)?.to_owned();
+    if let Some(receipt) = method_receipts::completion(db, run, &hash)? {
+        hash = receipt.hash();
+        let raw: String = db
+            .query_row(
+                "SELECT result_json FROM tool_journal WHERE execution_id=?",
+                [run],
+                |r| r.get(0),
+            )
+            .map_err(db_error)?;
+        method_receipts::verify(
+            db,
+            run,
+            &receipt.reference,
+            entry["hash"].as_str().ok_or(DENIED)?,
+            &hash,
+            &raw,
+        )?;
+    }
     let ok:bool=db.query_row(
         "SELECT EXISTS(SELECT 1 FROM assignment_attempt x
            JOIN assignment_claim c USING(owner_id,space_id,assignment_id,generation)
@@ -67,7 +86,7 @@ pub(in crate::local_tasks::store) fn check(
             AND u.input_hash=?8 AND u.output_hash=?7 AND u.evidence=?9)
          AND (SELECT count(*) FROM task_units WHERE execution_id=?4)=1
          AND (SELECT count(*) FROM assignment_attempt WHERE owner_id=?1 AND space_id=?2 AND assignment_id=?3)=1",
-        params![owner,d.space,assignment,run,d.id,d.session,entry["hash"].as_str(),digest(d),entry["evidence"].as_str()],
+        params![owner,d.space,assignment,run,d.id,d.session,hash,digest(d),entry["evidence"].as_str()],
         |r|r.get(0),
     ).map_err(db_error)?;
     if !ok {

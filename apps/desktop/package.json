@@ -13,6 +13,7 @@
     "test:legacy": "node test/legacySuite.mjs",
     "test:b1": "node test/centerProtocol.mjs && node test/taskCenter.mjs && node test/launch.mjs && node test/launchHost.mjs",
     "test:b2": "node test/botHost.mjs && node test/botBindings.mjs",
+    "test:b3": "node test/learningPending.mjs && node test/learningHost.mjs && node test/learningIpc.mjs && node test/localLearning.mjs",
     "test:b2:cutover": "node test/botCutover.mjs --isolated ../../target/debug/agent-daemon.exe",
     "test:b2:composer": "node test/botComposer.mjs --isolated ../../target/debug/agent-daemon.exe",
     "package:win": "node package-win.mjs",

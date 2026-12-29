@@ -5,7 +5,7 @@ use crate::local_tasks::authority::RunKey;
 use rusqlite::Transaction;
 
 const ACTION: &str = "assignment.request";
-const DOMAIN: &str = "b2.assignment.model.v1";
+pub(super) const DOMAIN: &str = "b2.assignment.model.v1";
 
 /// Resolve the active model without accepting an assignment route or a budget
 /// from the desktop. prepare and reserve re-read the entire binding.
@@ -64,6 +64,7 @@ fn stage(
         || !valid_id(&r.bot_id)
         || !valid_id(&r.session)
         || r.goal.trim().is_empty()
+        || order::learn(&r.goal)
         || r.goal.contains('\0')
         || r.goal.chars().count() > 500
         || r.version < 1
@@ -166,7 +167,7 @@ pub fn prepare(
     }
     let tx = db.unchecked_transaction().map_err(db_error)?;
     let disclosure = stage(&tx, owner, ctx, a, request, route, account_label, cap)?;
-    let request_digest = fingerprint(owner, ctx, key, ACTION, DOMAIN, &disclosure);
+    let request_digest = order::request(&tx, owner, ctx, key, &disclosure)?.0;
     a.check()?;
     Ok(Intent {
         action: ACTION.into(),
@@ -289,8 +290,7 @@ impl MemberApproval {
             leased.label,
             leased.cap,
         )?;
-        if current != *d
-            || fingerprint(owner, ctx, &p.key, ACTION, DOMAIN, &current) != p.request_digest
+        if current != *d || order::request(tx, owner, ctx, &p.key, &current)?.0 != p.request_digest
         {
             return Err(STALE);
         }
@@ -432,6 +432,19 @@ impl Member {
     pub fn attach(&self, tx: &Transaction<'_>, approval: &MemberApproval) -> Result<()> {
         let p = &approval.intent;
         let d = &p.disclosure;
+        let (request, evidence) = order::request(tx, &self.owner, &p.caller, &p.key, d)?;
+        if request != p.request_digest {
+            return Err(STALE);
+        }
+        order::insert(
+            tx,
+            &self.owner,
+            &self.space,
+            &self.task,
+            &self.run,
+            &self.assignment,
+            d,
+        )?;
         let n=tx.execute("INSERT INTO assignment(owner_id,space_id,task_id,session_id,run_id,assignment_id,kind,bot_id,
             version,binding_rev,grant_epoch,profile_epoch,binding_epoch,project_epoch,intent_id,op_ref,request_digest,
             input_digest,acceptance_digest,evidence_digest,max_attempts,route,dependencies,dependency_digest)
@@ -444,7 +457,7 @@ impl Member {
             JOIN bot_binding_revision v USING(owner_id,space_id,bot_id,binding_rev)
             JOIN bot_trial t USING(owner_id,space_id,bot_id,trial_id)
             WHERE r.owner_id=?9 AND r.space_id=?10 AND r.task_id=?11 AND b.bot_id=?12 AND b.binding_rev=?13 AND r.goal=?14",
-            params![self.run,self.assignment,d["intent_id"].as_str(),self.op,p.request_digest,digest(d),
+            params![self.run,self.assignment,d["intent_id"].as_str(),self.op,p.request_digest,evidence,
                 d["max_attempts"].as_i64(),self.permit,self.owner,self.space,self.task,self.bot,
                 self.live["binding_rev"].as_i64(),approval.goal()]).map_err(db_error)?;
         if n != 1 {

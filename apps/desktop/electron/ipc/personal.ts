@@ -21,6 +21,7 @@ import { confirmText, textHost } from "../window/textHost"
 import { offerPlain } from "../approval/plainText"
 import { homeOffer, homeReply, type HomeRequest } from "../models/homeChat"
 import type { ChatResult } from "../../shared/homeChat"
+import {isLearnCommand} from "../../shared/learning"
 import {historyController,manualRequired,validOptions,type PreparedHistory,type ActiveHistory} from "../models/context"
 import {text as tr,uiLocale} from "../../shared/uiLocale"
 
@@ -560,6 +561,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     const receiver=recipientGeneration
     const ordinary=()=>!recipient&&receiver===recipientGeneration
     if((action==="prepare"||action==="send")&&!ordinary())return {error:"ERR_POLICY_CHANGED"}
+    if((action==="prepare"||action==="send")&&isLearnCommand(input.body))return {error:"ERR_INVALID_REQUEST"}
     const keys=Object.keys(input).sort().join(",")
     if(action==="prepare"?!(keys==="action,config,model,session,space"||
       keys==="action,body,config,model,options,session,space"&&typeof input.body==="string"&&validOptions(input.options))||

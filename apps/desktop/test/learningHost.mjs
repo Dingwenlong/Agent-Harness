@@ -1,0 +1,184 @@
+// Synthetic RPCs only. Exercise the real main-process selection table and isolated preload.
+import assert from "node:assert/strict"
+import {runInNewContext} from "node:vm"
+import {build} from "esbuild"
+
+const bundle=await build({stdin:{contents:'export * from "./electron/tasks/learningHost"; export * from "./electron/tasks/botHost"; export * from "./shared/learning"',
+  resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"esm",platform:"node"})
+const {learningHost,botHost,advance,isLearnCommand}=await import("data:text/javascript;base64,"+Buffer.from(
+  "let time=1;const performance={now:()=>time};export function advance(ms){time+=ms}\n"+bundle.outputFiles[0].text).toString("base64"))
+for(const message of ["/learn"," /LeArN ","\n/LEARN sample","\t/learn\nsample"])assert.ok(isLearnCommand(message))
+for(const message of ["/learning","/learner","quote /learn sample","//learn","/learn!"])assert.ok(!isLearnCommand(message))
+const workspace="a".repeat(64),space="b".repeat(32),other="c".repeat(32),member="d".repeat(32)
+const session="2".repeat(32),task="3".repeat(32),target="4".repeat(64),source="5".repeat(64),hash="6".repeat(64)
+const client={workspace,client_id:"7".repeat(64),registration_ref:"8".repeat(64)}
+const operations=[]
+const journal={...client,list:()=>operations,record:r=>!!operations.push(r),clear:r=>assert.equal(operations.shift(),r)}
+const caps=["memory_read_v1","memory_decision_v1","learning_read_v1","learning_decision_v1","learning_maintenance_v1"]
+const actions=["operation.get","learning.status","memory.list","memory.correct","memory.revoke","learning.preview","learning.propose","learning.withdraw"]
+const current=()=>true
+const calls=[]
+let evidence=1,gate
+const rpc=async m=>{
+  calls.push(m)
+  const q=m.request
+  if(m.op==="bot.read"){
+    if(gate)await gate
+    if(q.action.startsWith("bot."))return {items:[{bot_id:member,label:"sample"}]}
+    if(q.action==="memory.list")return {secret:true,items:[
+      {target,revision:2,content:"synthetic",usage:"note",kind:"memory",event:"internal"},
+      {target:source,revision:1,content:"source title",usage:"note",kind:"attribution",grant:"internal"}]}
+    if(q.action==="learning.preview")return {root:task,session,event:evidence,group:source,attempt:8,evaluation:7,subject:"internal",
+      target:source,title:"sample",expected:0,kind:"task",count:1,version:"internal",use_id:null}
+  }
+  if(m.op==="bot.prepare")return {request_digest:hash,intent_ref:"9".repeat(32),expires_ms:Date.now()+10_000}
+  if(m.op==="bot.commit")return {status:"accepted",target,revision:3,request_digest:hash,result_digest:target,accepted_ms:3}
+  assert.fail("unexpected RPC")
+}
+const bots=botHost(rpc,workspace,["bot_read_v1","bot_receipt_v1","assignment_request_v1"],
+  ["bot.list","bot.binding.list","operation.get"],journal,true)
+const host=learningHost(rpc,caps,actions,journal,true,bots)
+assert.deepEqual(host.available,{enabled:true,maintenance:true,bots:true})
+const project={action:"memory.list",domain:"project"}
+const personal={action:"memory.list",domain:"personal"}
+const preview={action:"learning.preview",domain:"project",task}
+const invoke=(scope,q,write=false)=>host.invoke(write,scope,q,current)
+const reject=(scope,q,write=false)=>assert.rejects(invoke(scope,q,write),/ERR_(LEARNING|BOT)_CHANGED/)
+const correct={action:"memory.correct",domain:"project",expected:0,content:"hello"}
+const revoke={action:"memory.revoke",domain:"project",expected:2}
+const prepared=()=>calls.findLast(m=>m.op==="bot.prepare")
+const absent=learningHost(rpc,[],[],journal,true)
+assert.deepEqual(absent.available,{enabled:false,maintenance:false,bots:false})
+const receipts=learningHost(rpc,caps,["learning.status","operation.get"],journal,true)
+assert.deepEqual(receipts.available,{enabled:false,maintenance:false,bots:false,lookupOnly:true})
+assert.equal(await receipts.recover(space,current,()=>assert.fail("nothing to resolve")),"none")
+await assert.rejects(receipts.invoke(true,space,correct,current))
+await assert.rejects(absent.invoke(false,space,project,current))
+for(const cap of caps.slice(0,4)){
+  const partial=learningHost(rpc,caps.filter(c=>c!==cap),actions,journal,true)
+  assert.equal(partial.available.enabled,false)
+  await assert.rejects(partial.invoke(true,space,correct,current))
+}
+await reject(space,personal)
+await reject(null,project)
+await reject(null,{...preview,domain:"personal"})
+await reject(space,{...project,session})
+await reject(space,{...project,domain:"session"})
+await reject(space,{...preview,use_id:target})
+await reject(space,{...project,domain:"bot",bot_id:member})
+await reject(space,{...correct,source},true)
+await reject(space,{...correct,content:"a".repeat(513)},true)
+await reject(space,{...correct,content:"a\u0000b"},true)
+await reject(space,{...correct,usage:"detail"},true)
+await reject(space,{...revoke,target},true)
+await reject(space,{...revoke,target:source},true)
+await reject(space,correct)
+await reject(space,preview,true)
+assert.equal(calls.length,0)
+
+const workspaceBot=(await bots.invoke(false,null,{action:"bot.list"},current)).items[0].bot_id
+const scopedBot=(await bots.invoke(false,space,{action:"bot.binding.list"},current)).items[0].bot_id
+const bot={...project,domain:"bot",bot_id:scopedBot}
+const disabled=learningHost(rpc,caps,actions,journal,true,{...bots,available:{enabled:false}})
+await assert.rejects(disabled.invoke(false,space,bot,current),/ERR_LEARNING_CHANGED/)
+await assert.rejects(disabled.invoke(true,space,{...correct,domain:"bot",bot_id:scopedBot},current),/ERR_LEARNING_CHANGED/)
+await reject(space,{...bot,bot_id:workspaceBot})
+await reject(other,bot)
+const botRow=(await invoke(space,bot)).items[0]
+assert.equal(calls.at(-1).request.bot_id,member)
+assert.notEqual(botRow.target,target)
+await reject(space,{...revoke,target:botRow.target},true)
+bots.clear()
+await reject(space,bot)
+
+const rows=await invoke(space,project)
+assert.deepEqual(Object.keys(rows),["items"])
+const [memory,attribution]=rows.items
+assert.deepEqual(Object.keys(memory).sort(),["content","kind","revision","target","usage"])
+assert.match(memory.target,/^[a-f0-9]{32}$/)
+assert.equal(memory.content,"synthetic")
+assert.equal(JSON.stringify(rows).includes("internal"),false)
+const edit={...revoke,target:memory.target}
+await reject(other,edit,true)
+await reject(null,{...edit,domain:"personal"},true)
+await reject(space,{...edit,domain:"session",session},true)
+await reject(space,{...edit,expected:3},true)
+await reject(space,{...edit,action:"learning.withdraw"},true)
+await reject(space,{...edit,tag:"extra"},true)
+const promote={...correct,source:attribution.target,source_rev:1,usage:"detail"}
+await reject(space,{...promote,source_rev:2},true)
+assert.deepEqual(await invoke(space,promote,true),{status:"accepted",revision:3})
+assert.deepEqual(prepared().request,{...promote,source})
+await reject(space,edit,true)
+
+const selected=await invoke(space,preview)
+assert.deepEqual(selected,{preview:selected.preview,kind:"task",title:"sample",count:1,expected:0})
+const propose={action:"learning.propose",domain:"project",preview:selected.preview,expected:0}
+await reject(other,propose,true)
+await reject(space,{...propose,task},true)
+evidence++
+await reject(space,propose,true)
+assert.equal(calls.filter(m=>m.op==="bot.prepare").length,1)
+const next=await invoke(space,preview)
+assert.notEqual(selected.preview,next.preview)
+await invoke(space,{...propose,preview:next.preview},true)
+assert.deepEqual(prepared().request,{action:"learning.propose",domain:"project",task,expected:0})
+await invoke(null,{...correct,domain:"personal"},true)
+assert.equal("space" in prepared(),false)
+
+const stale={...revoke,target:(await invoke(space,project)).items[0].target}
+advance(120_001)
+await reject(space,stale,true)
+let resume
+gate=new Promise(resolve=>{resume=resolve})
+const delayed=invoke(space,project)
+host.clear()
+resume()
+await assert.rejects(delayed,/ERR_LEARNING_CHANGED/)
+gate=undefined
+assert.equal(operations.length,0)
+
+// Disabled builds can revoke but never materialize a body, preview or new decision.
+const maintenance=learningHost(rpc,caps,actions,journal,false)
+const list=await maintenance.invoke(false,space,project,current)
+assert.ok(list.items.every(r=>r.content===""))
+await assert.rejects(maintenance.invoke(true,space,correct,current))
+await assert.rejects(maintenance.invoke(false,space,preview,current))
+await maintenance.invoke(true,space,{...revoke,target:list.items[0].target},current)
+assert.equal(prepared().request.target,target)
+assert.equal(operations.length,0)
+
+const preload=await build({entryPoints:["electron/preload.ts"],bundle:true,write:false,platform:"node",format:"cjs",external:["electron"]})
+let api,capture,focused=true
+const callsIPC=[]
+class Element{}
+const ipcRenderer={on(){},invoke:async(name,args)=>{callsIPC.push([name,args]);return true}}
+runInNewContext(preload.outputFiles[0].text,{require:name=>{assert.equal(name,"electron");return {ipcRenderer,
+  contextBridge:{exposeInMainWorld:(_,v)=>api=v.learning}}},Element,crypto,setTimeout,
+  window:{addEventListener:(name,fn)=>{if(name==="click"&&fn.name==="captureLearning")capture=fn}},
+  document:{hasFocus:()=>focused},performance})
+const click=(action,trusted=true,visible=true)=>capture({isTrusted:trusted,target:Object.assign(new Element(),{
+  closest:()=>({dataset:{learningAction:action},getClientRects:()=>visible?[1]:[],closest:()=>null})})})
+const send=()=>api.apply(space,correct)
+await assert.rejects(send())
+click(correct.action,false)
+await assert.rejects(send())
+click(correct.action,true,false)
+await assert.rejects(send())
+click(revoke.action)
+await assert.rejects(send())
+click(correct.action)
+await new Promise(r=>setTimeout(r,2))
+await assert.rejects(send())
+click(correct.action)
+focused=false
+await assert.rejects(send())
+focused=true
+click(correct.action)
+await send()
+await assert.rejects(send())
+await assert.rejects(api.recover(space))
+click("recover")
+await api.recover(space)
+assert.deepEqual(callsIPC.map(([name])=>name),["project-learning-apply","project-learning-recover"])
+console.log("B3 learning host and preload: scopes, redaction, proof drift, revocation and one-shot gestures passed")

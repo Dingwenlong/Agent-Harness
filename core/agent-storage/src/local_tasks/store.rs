@@ -13,6 +13,7 @@ pub mod console;
 pub mod context;
 pub mod conversation;
 pub mod ctsk10;
+pub mod ctsk11;
 pub mod ctsk9;
 pub mod dispatch;
 pub mod events;
@@ -186,6 +187,7 @@ enum OpenMode {
     ExistingV8,
     ExistingV9,
     ExistingV10,
+    ExistingV11,
 }
 
 pub struct Store {
@@ -233,9 +235,13 @@ impl Store {
         Self::existing_version(path, owner, executors, &[8, 9])
     }
 
+    pub fn existing_pre_learning(path: &Path, owner: &str, executors: Executors) -> Result<Self> {
+        Self::existing_version(path, owner, executors, &[8, 9, 10])
+    }
+
     /// No CREATE or ALTER. The runtime already holds the physical owner lock.
     pub fn existing(path: &Path, owner: &str, executors: Executors) -> Result<Self> {
-        Self::existing_version(path, owner, executors, &[8, 9, 10])
+        Self::existing_version(path, owner, executors, &[8, 9, 10, 11])
     }
 
     fn existing_version(
@@ -264,6 +270,7 @@ impl Store {
             8 => OpenMode::ExistingV8,
             9 => OpenMode::ExistingV9,
             10 => OpenMode::ExistingV10,
+            11 => OpenMode::ExistingV11,
             _ => return Err("schema_incompatible"),
         };
         let valid:bool=reader.query_row("SELECT (SELECT application_id FROM pragma_application_id)=0x4354534b AND (SELECT journal_mode FROM pragma_journal_mode)='wal'",[],|r|r.get(0)).map_err(db_error)?;
@@ -314,6 +321,21 @@ impl Store {
         tx.commit().map_err(db_error)
     }
 
+    #[cfg(test)]
+    fn upgrade_test_v11(&mut self) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        ctsk9::schema::verify(&tx, &self.owner, 10)?;
+        ctsk11::register(&tx)?;
+        ctsk11::migrate(&tx, &mut |_| Ok(()))?;
+        tx.execute_batch("PRAGMA user_version=11")
+            .map_err(db_error)?;
+        ctsk9::schema::verify(&tx, &self.owner, 11)?;
+        tx.commit().map_err(db_error)
+    }
+
     pub fn resume_verified_desktop(&mut self) -> Result<()> {
         learn::recover(&mut self.db, &self.owner)
     }
@@ -351,11 +373,14 @@ impl Store {
         // Never upgrade a legacy writer's capabilities. Even if a
         // migration is committed while waiting for this transaction, the
         // locked check must match the independently observed header.
-        if matches!(mode, OpenMode::ExistingV9 | OpenMode::ExistingV10) {
+        if matches!(mode, OpenMode::ExistingV9 | OpenMode::ExistingV10 | OpenMode::ExistingV11) {
             let tx = db
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(db_error)?;
-            if mode == OpenMode::ExistingV10 {
+            if mode == OpenMode::ExistingV11 {
+                ctsk9::schema::verify(&tx, owner, 11)?;
+                ctsk11::register(&tx)?;
+            } else if mode == OpenMode::ExistingV10 {
                 ctsk9::schema::verify(&tx, owner, 10)?;
                 ctsk10::register(&tx)?;
             } else {

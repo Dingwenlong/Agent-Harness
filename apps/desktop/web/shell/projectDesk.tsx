@@ -1,4 +1,5 @@
 import {text as tr,uiLocale,uiStatus} from "../../shared/uiLocale"
+import {isLearnCommand} from "../../shared/learning"
 import React, {useEffect,useRef,useState} from "react"
 import {ArrowLeft,Check,ChevronDown,ChevronRight,ClipboardCheck,CodeXml,Download,FileText,Folder,Sparkles,ArrowUpDown,PanelRight,Clock3} from "lucide-react"
 import {localLabels,matchesRuntimeReview,sessionContextLocked,taskStatus,type ProjectState,type RuntimeReview,type TaskDetail,type TaskRow,type LocalAction,type Executor} from "../../shared/projectTasks"
@@ -871,7 +872,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
   const send=(text:string,replace=false,separate=false)=>run(async()=>{
     if(member.locked)throw Error(tr("bm.repick"))
     // Local slash commands never enter the goal, model routing or task history.
-    if(!replace&&/^\/learn(?:\s|$)/i.test(text.trim()))return openLearning("learn",undefined,text.trim().slice(6).trim())
+    if(!replace&&isLearnCommand(text))return openLearning("learn",undefined,text.replace(/^[\s\u0085]*\/learn/i,"").trim())
     if(canvas!=null&&!board)throw Error("原画布暂不可用，请重新选择。")
     const next={...draft,sent:text.trim(),goal:replace?draft.goal:"",ticket:undefined}
     const refs=replace?[]:selection.refs
@@ -996,7 +997,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
   const spaces=data?.spaces??[]
   const alert=problem&&<p className="project-error" role="alert">{problem}</p>
   const action=route(draft,canvas)
-  const usingPlan=!member.locked&&draft.model==="chatgpt"&&!customChoice&&!/^\/learn(?:\s|$)/i.test(draft.goal.trim())
+  const usingPlan=!member.locked&&draft.model==="chatgpt"&&!customChoice&&!isLearnCommand(draft.goal)
   const hasMaterials=canvas!=null||draft.ids.length>0||draft.sources.length>0||selection.refs.length>0
   const chatBlock=hasMaterials?
     tr("home.materials"):
@@ -1037,6 +1038,10 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
     if(el&&pendingChat&&(!pendingChat.partial||el.scrollHeight-el.clientHeight-el.scrollTop<200))el.scrollTop=el.scrollHeight
   },[pendingChat?.body,pendingChat?.partial])
   function submit(body:string){
+    if(isLearnCommand(body)){
+      if(member.locked){fail(tr("ll.command"));return}
+      return send(body)
+    }
     if(member.locked){
       const selected=member.pick
       if(!selected||memberBlocked||member.changing||busy||pendingChat||body!==draft.goal.trim())return

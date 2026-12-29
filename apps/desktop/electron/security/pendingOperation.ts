@@ -4,7 +4,7 @@ import {join} from "node:path"
 
 export type DPAPI=Pick<Electron.SafeStorage,"encryptString"|"decryptString"|"isEncryptionAvailable">
 export type Client={client_id:string;registration_ref:string}
-type Operation<Action extends string>=Client & {
+export type Operation<Action extends string>=Client & {
   scope_id:string;op_key:string;scope_ref:string;action:Action;request_digest:string;created_at:number
 }
 export type PendingOperation=Operation<"hold"|"release">
@@ -66,16 +66,19 @@ export function botJournal(parent:string,client:Client,storage:DPAPI,workspace:s
     return JSON.stringify({purpose,client_id,scope_id,op_key,registration_ref,scope_ref,action,request_digest,created_at,subject})
   })
 }
-function journal<Action extends string>(parent:string,client:Client,storage:DPAPI,folderName:string,purpose:string,actions:readonly Action[],
-  codec?:(op:Operation<Action>)=>string){
+export function journal<Action extends string>(parent:string,client:Client,storage:DPAPI,
+  folderName:"pending-v1"|"pending-context-v1"|"pending-bot-v1"|"pending-learning-v1",purpose:string,actions:readonly Action[],
+  codec?:(op:Operation<Action>)=>string,workspace?:string){
   type PendingOperation=Operation<Action>
   const encode=codec??((op:PendingOperation)=>encodeRecord(op,purpose,actions))
   const {client_id,registration_ref}=client
   check(hex(client_id)&&hex(registration_ref))
-  const root=join(parent,folderName),base=join(root,client_id)
+  check(["pending-v1","pending-context-v1","pending-bot-v1","pending-learning-v1"].includes(folderName))
+  check(folderName==="pending-learning-v1"?hex(workspace):workspace===undefined)
+  const root=join(parent,folderName),prefix=workspace?join(root,workspace):root,base=join(prefix,client_id)
   function ready(create=false){
     check(process.platform==="win32"&&storage.isEncryptionAvailable()&&folder(parent))
-    return folder(root,create)&&folder(base,create)
+    return folder(root,create)&&(!workspace||folder(prefix,create))&&folder(base,create)
   }
   function read(path:string,scope_id:string,slot:string){
     const stat=lstatSync(path)
@@ -93,7 +96,10 @@ function journal<Action extends string>(parent:string,client:Client,storage:DPAP
       const dir=join(base,scope)
       check(folder(dir))
       for(const slot of readdirSync(dir)){
-        if(!hex(slot))continue // unpublished temporary name
+        if(!hex(slot)){
+          if(workspace)check(/^[0-9a-f]{32}\.tmp$/.test(slot))
+          continue // unpublished temporary name
+        }
         const record=read(join(dir,slot),scope,slot)
         if(record.registration_ref===registration_ref)out.push(record)
       }

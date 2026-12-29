@@ -260,6 +260,10 @@ pub(super) fn one(db: &Connection, ctx: Context<'_>, id: &str) -> Result<Trace> 
     let mut pinned = Value::Null;
     if local {
         let entry = lifecycle::detail(db, owner, space, id)?;
+        // This publisher cannot preserve a B3 dependency on a local memory.
+        if !entry["routing"]["turn"]["learning"].is_null() {
+            return Err(DENIED);
+        }
         pinned = entry["routing"]["turn"]["skill"].clone();
         let (proof, _) = outcomes::evidence_digest(owner, space, id, attempt, &facts, &entry)?;
         let reviewed=db.query_row(

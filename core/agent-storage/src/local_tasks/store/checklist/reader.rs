@@ -11,6 +11,7 @@ use std::{
 
 #[derive(Clone)]
 pub struct Readers {
+    version: i64,
     path: PathBuf,
     owner: String,
     instance: String,
@@ -25,6 +26,7 @@ impl Store {
         let a = self.authority.as_ref().ok_or(DENIED)?;
         a.check()?;
         Ok(Readers {
+            version: self.schema_version()?,
             path: self
                 .db
                 .path()
@@ -48,6 +50,7 @@ impl Drop for Slot {
     }
 }
 pub struct Reader {
+    version: i64,
     store: Store,
     _slot: Slot,
 }
@@ -93,7 +96,11 @@ impl Readers {
             executors: self.executors,
         };
         a.check()?;
-        Ok(Reader { store, _slot: slot })
+        Ok(Reader {
+            store,
+            version: self.version,
+            _slot: slot,
+        })
     }
 }
 
@@ -213,6 +220,7 @@ impl Reader {
         let a = s.authority.as_ref().ok_or(DENIED)?;
         a.inspect(&a.key(&s.owner, space, "", "", ""))?;
         let tx = s.db.unchecked_transaction().map_err(db_error)?;
+        events::Reader::verify_snapshot(&tx, self.version)?;
         transition::authorize(&tx, &s.owner, space)?;
         let result = query(s, &tx, a)?;
         tx.rollback().map_err(db_error)?;

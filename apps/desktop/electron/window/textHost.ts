@@ -8,6 +8,7 @@ import { isReflection,validReflectionInput } from "../../shared/reflection"
 import { captionHeight, type WorkSurface, type WorkAppearance } from "../../shared/desktop"
 import {isProjectInput,projectGoal} from "../../shared/projectPlan"
 import {providerRequest} from "../../shared/provider"
+import {isLearnCommand} from "../../shared/learning"
 
 type Page = "text" | "review"
 const file = (name:Page) => join(__dirname, name+".html")
@@ -120,6 +121,7 @@ export function confirmText(owner:BrowserWindow|undefined, details:unknown, live
 
 function allowed(method:string,p:any) {
   if(!p || typeof p!=="object" || Array.isArray(p))return false
+  if(isLearnCommand(p.text)||isLearnCommand(p.goal?.text))return false
   const keys=Object.keys(p).sort().join(",")
   if(method.startsWith("custom_"))return providerRequest(method,p)
   if(["status","history","usage","back"].includes(method))return !Object.keys(p).length

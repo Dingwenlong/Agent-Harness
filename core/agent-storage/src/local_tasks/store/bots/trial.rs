@@ -92,7 +92,8 @@ pub(super) fn resolve(
     let (policy, settings) = context::profile(db, owner, space)?;
     let project = transition::gate(db, owner, space)?.1;
     let checks = methods(db, owner, space, deps)?;
-    Ok(
+    order::configure(
+        db,
         json!({"instructions":role["instructions"],"role_digest":seal,"instruction_revision":ir,
         "route":{"channel":"local","meter":"local"},"actions":["checklist"],
         "dependencies":deps,"method_evidence":digest(&checks),"budget":{"max_calls":1,"fee":0},
@@ -130,11 +131,26 @@ pub(super) fn verified(
             [owner,space,bot,trial],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)))
             .optional().map_err(db_error)?.ok_or(STALE)?;
     let frozen: Value = serde_json::from_str(&raw).map_err(|_| DENIED)?;
-    let config = if frozen["route"]["channel"] == "model" {
+    let mut config = if frozen["route"]["channel"] == "model" {
         model_trial::resolve(db, owner, space, bot, &draft, rev, &frozen)?
     } else {
         resolve(db, owner, space, bot, &draft, rev, &frozen["dependencies"])?
     };
+    // Only a migration-sealed trial may retain its original B2 encoding.
+    if version(db)? == 11
+        && db
+            .query_row(
+                "SELECT legacy FROM bot_trial_order WHERE owner_id=? AND space_id=? AND trial_id=?",
+                [owner, space, trial],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(db_error)?
+    {
+        let old = config.as_object_mut().ok_or(DENIED)?;
+        for key in ["methods", "method_count", "method_digest"] {
+            old.remove(key);
+        }
+    }
     if frozen != config || seal != digest(&config) {
         return Err(STALE);
     }

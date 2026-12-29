@@ -75,7 +75,7 @@ fn connect(path: &Path, readonly: bool, exclusive: bool) -> Result<Connection> {
     Ok(db)
 }
 
-fn idle(db: &Connection, source_version: i64, target_version: i64) -> Result<()> {
+pub(super) fn idle(db: &Connection, source_version: i64, target_version: i64) -> Result<()> {
     let busy: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM tasks WHERE state='running')
@@ -86,10 +86,17 @@ fn idle(db: &Connection, source_version: i64, target_version: i64) -> Result<()>
             |row| row.get(0),
         )
         .map_err(db_error)?;
-    if busy || (target_version == 10 && !ctsk10::idle(db, source_version)?) {
+    if busy {
         return Err(BUSY);
     }
-    Ok(())
+    let free = match (target_version, source_version) {
+        (9, 8 | 9) => true,
+        (10, 9 | 10) => ctsk10::idle(db, source_version)?,
+        (11, 10) => ctsk10::idle(db, 10)? && ctsk11::no_publication(db)?,
+        (11, 11) => ctsk11::idle(db)?,
+        _ => return Err(DENIED),
+    };
+    free.then_some(()).ok_or(BUSY)
 }
 
 pub(super) fn verify_model_file(db: &Connection, owner: &str, file: &str) -> Result<()> {
@@ -111,6 +118,7 @@ impl<'a, const V: i64> Migration<'a, V> {
         match V {
             9 => Ok(8),
             10 => Ok(9),
+            11 => Ok(10),
             _ => Err(DENIED),
         }
     }
@@ -118,6 +126,7 @@ impl<'a, const V: i64> Migration<'a, V> {
         let (base, name) = match V {
             9 => ("ctsk9-backups", "verified-v8.sqlite3"),
             10 => ("ctsk10-backups", "verified-v9.sqlite3"),
+            11 => ("ctsk11-backups", "verified-v10.sqlite3"),
             _ => return Err(DENIED),
         };
         if !self.ledger.ends_with("project-tasks/tasks.sqlite3")
@@ -317,6 +326,7 @@ impl<'a, const V: i64> Prepared<'a, V> {
             match V {
                 9 => schema::register(&db)?,
                 10 => ctsk10::register(&db)?,
+                11 => ctsk11::register(&db)?,
                 _ => return Err(DENIED),
             }
             let tx = db
@@ -328,6 +338,7 @@ impl<'a, const V: i64> Prepared<'a, V> {
             match V {
                 9 => schema::migrate(&tx, &mut step)?,
                 10 => ctsk10::migrate(&tx, &mut step)?,
+                11 => ctsk11::migrate(&tx, &mut step)?,
                 _ => return Err(DENIED),
             }
             tx.pragma_update(None, "user_version", V)

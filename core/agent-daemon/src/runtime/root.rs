@@ -20,11 +20,13 @@ const DB: &str = "tasks.sqlite3";
 const BIND: &str = "binding_mismatch";
 const LOCK: &str = "centaurus.lock";
 mod cutover;
-#[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
-pub(super) use cutover::{audit_candidate, audit_fixture};
 #[cfg(test)]
 pub(crate) use cutover::migrate_9;
-pub(super) use cutover::{migrate_10_for, migrate_9_for, verify_10, verify_9};
+#[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+pub(super) use cutover::{audit_candidate, audit_fixture};
+pub(super) use cutover::{
+    migrate_10_for, migrate_11_for, migrate_9_for, verify_10, verify_11, verify_9,
+};
 #[cfg(test)]
 pub(crate) fn with_bot_profile(exercise: impl FnMut(&Path, Ledger, i64)) {
     with_bot_profile_then(exercise, |_| {});
@@ -32,6 +34,20 @@ pub(crate) fn with_bot_profile(exercise: impl FnMut(&Path, Ledger, i64)) {
 
 #[cfg(test)]
 pub(crate) fn with_bot_profile_then(
+    exercise: impl FnMut(&Path, Ledger, i64),
+    reopen: impl FnOnce(&Path),
+) {
+    with_profile(10, exercise, reopen)
+}
+
+#[cfg(test)]
+pub(crate) fn with_learning_profile(exercise: impl FnMut(&Path, Ledger, i64)) {
+    with_profile(11, exercise, |_| {})
+}
+
+#[cfg(test)]
+fn with_profile(
+    target: i64,
     mut exercise: impl FnMut(&Path, Ledger, i64),
     reopen: impl FnOnce(&Path),
 ) {
@@ -49,7 +65,11 @@ pub(crate) fn with_bot_profile_then(
             migrate_9_for as fn(&Root, Option<&Path>, bool) -> Result<i64>,
         ),
         (10, migrate_10_for),
+        (11, migrate_11_for),
     ] {
+        if version > target {
+            break;
+        }
         assert_eq!(migrate(&root, Some(&app.0), false), Ok(version));
         let _lock = root.lock().unwrap();
         exercise(&root.path, Ledger::open(&root).unwrap(), version);
@@ -61,6 +81,13 @@ pub(crate) fn with_bot_profile_then(
 #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
 pub(super) fn probe_fixture(root: &Root) -> Result<i64> {
     Ledger::existing(root, None, Store::existing_pre_bots)?
+        .store
+        .ok_or(RECOVER)?
+        .schema_version()
+}
+#[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
+pub(super) fn probe_before_learning(root: &Root) -> Result<i64> {
+    Ledger::existing(root, None, Store::existing_pre_learning)?
         .store
         .ok_or(RECOVER)?
         .schema_version()
@@ -320,9 +347,12 @@ impl Pins {
     }
 }
 fn maintenance(root: &Root) -> Result<bool> {
-    Ok(exists(&root.path.join(STAGING))?
-        || exists(&root.path.join(cutover::MARKER_9))?
-        || exists(&root.path.join(cutover::MARKER_10))?)
+    for marker in cutover::MARKERS {
+        if exists(&root.path.join(marker))? {
+            return Ok(true);
+        }
+    }
+    exists(&root.path.join(STAGING))
 }
 impl Ledger {
     pub fn open(root: &Root) -> Result<Self> {

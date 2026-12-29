@@ -291,6 +291,10 @@ runInNewContext(preload.outputFiles[0].text,{require:name=>{assert.equal(name,"e
   document:{hasFocus:()=>true,querySelectorAll:()=>[button]},performance})
 assert.equal(listeners.length,1)
 const click=()=>listeners[0]({isTrusted:true,target})
+field.value=" /LeArN sample"
+click()
+assert.equal(api.claimChat("abc",field.value.trim()),undefined)
+field.value="hello"
 click()
 const late=api.claimChat("abc","hello")
 assert.equal(typeof late,"function")

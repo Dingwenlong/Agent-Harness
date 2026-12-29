@@ -1,0 +1,517 @@
+//! CTSK 11 local learning decisions. Same authenticated desktop peer and
+//! native presentation lifecycle as member operations, separate receipts.
+use super::*;
+use rusqlite::Transaction;
+// Only a typed local presentation preference is executable. Never inject
+// a note, personal text, a member's memory or an unapproved candidate.
+pub(in crate::local_tasks::store) fn detail_source(
+    db: &Connection,
+    o: &str,
+    s: &str,
+    sid: &str,
+) -> Result<Option<(String, i64)>> {
+    if !db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_function_list WHERE name='learning_recall')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(db_error)?
+        || !db
+            .query_row("SELECT learning_recall()", [], |r| r.get::<_, bool>(0))
+            .map_err(db_error)?
+    {
+        return Ok(None);
+    }
+    authorized_detail(db, o, s, sid)
+}
+
+// An explicitly enabled learning reader has its own read-only snapshot.
+// Never install the task execution switch on a preview/receipt connection.
+fn authorized_detail(
+    db: &Connection,
+    o: &str,
+    s: &str,
+    sid: &str,
+) -> Result<Option<(String, i64)>> {
+    // Bind one source, preferring the session to the project. A second
+    // preference with the same rendered label cannot renew this approval.
+    for domain in ["session", "project"] {
+        let mut v = json!({"action":"memory.list","domain":domain});
+        if domain == "session" {
+            v["session"] = json!(sid)
+        }
+        let r = Request::parse(&v)?;
+        let project = queries::project(db, o, s)?;
+        let scope = digest(&(
+            "learning.scope.v1",
+            o,
+            s,
+            domain,
+            &r.session,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+        ));
+        let d = Domain {
+            db,
+            owner: o,
+            space: s.to_owned(),
+            request: &r,
+            binding: Value::Null,
+            scope,
+            project,
+            policy: context::profile(db, o, s)?.0,
+            session_generation: None,
+        };
+        let mut q = db
+            .prepare(
+                "SELECT d.target FROM learning_decision d WHERE d.owner_id=?
+            AND d.space_id=? AND d.domain=? AND d.session_id IS ? AND d.bot_id IS NULL
+            AND d.action='memory.correct' AND json_extract(d.draft_json,'$.conditions')='detail'
+            AND NOT EXISTS(SELECT 1 FROM learning_decision n WHERE n.owner_id=d.owner_id
+             AND n.space_id=d.space_id AND n.target=d.target AND n.revision>d.revision)
+            ORDER BY d.rowid DESC LIMIT 64",
+            )
+            .map_err(db_error)?;
+        let keys = q
+            .query_map(params![o, s, domain, r.session], |r| r.get::<_, String>(0))
+            .map_err(db_error)?;
+        for key in keys {
+            let key = key.map_err(db_error)?;
+            let head = d.head(&key)?.ok_or(STALE)?;
+            if d.live(&head)?.is_some() {
+                return Ok(Some((key, head["revision"].as_i64().ok_or(STALE)?)));
+            }
+        }
+    }
+    Ok(None)
+}
+mod evidence;
+#[cfg(test)]
+mod tests;
+mod write;
+
+pub const READ: &[&str] = &["memory.list", "learning.preview"];
+pub const WRITE: &[&str] = &["memory.correct", "learning.propose"];
+pub const MAINTENANCE: &[&str] = &["memory.revoke", "learning.withdraw"];
+pub fn action(name: &str) -> bool {
+    WRITE.contains(&name) || MAINTENANCE.contains(&name)
+}
+pub(in crate::local_tasks::store) fn installed(db: &Connection) -> Result<bool> {
+    Ok(version(db)? == 11)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    action: String,
+    domain: String,
+    session: Option<String>,
+    bot_id: Option<String>,
+    task: Option<String>,
+    use_id: Option<String>,
+    target: Option<String>,
+    expected: Option<i64>,
+    content: Option<String>,
+    source: Option<String>,
+    source_rev: Option<i64>,
+    usage: Option<String>,
+}
+impl Request {
+    fn parse(v: &Value) -> Result<Self> {
+        if v.as_object().is_none_or(|o| o.values().any(Value::is_null)) {
+            return Err(INVALID);
+        }
+        let r: Self = serde_json::from_value(v.clone()).map_err(|_| INVALID)?;
+        if !matches!(
+            r.domain.as_str(),
+            "personal" | "project" | "session" | "bot"
+        ) || (r.domain == "session") != r.session.is_some()
+            || (r.domain == "bot") != r.bot_id.is_some()
+            || [&r.session, &r.bot_id, &r.task]
+                .into_iter()
+                .flatten()
+                .any(|s| !valid_id(s))
+            || [&r.source, &r.target]
+                .into_iter()
+                .flatten()
+                .any(|s| !hex(s, 64))
+            || r.use_id.as_ref().is_some_and(|id| !hex(id, 32))
+            || r.source.is_some() != r.source_rev.is_some()
+            || r.source_rev.is_some_and(|n| n <= 0)
+            || r.expected.is_some_and(|n| !(0..i64::MAX).contains(&n))
+        {
+            return Err(INVALID);
+        }
+        let fields = match r.action.as_str() {
+            "memory.list" => r.task.is_none(),
+            "learning.preview" => r.task.is_some(),
+            "learning.propose" => r.task.is_some() && r.expected.is_some(),
+            "learning.withdraw" | "memory.revoke" => {
+                r.task.is_none() && r.target.is_some() && r.expected.is_some_and(|n| n > 0)
+            }
+            "memory.correct" => {
+                r.task.is_none()
+                    && r.expected.is_some()
+                    && r.content.is_some()
+                    && (r.expected == Some(0)) == r.target.is_none()
+            }
+            _ => false,
+        };
+        if !fields
+            || (r.action != "memory.correct"
+                && (r.source.is_some() || r.content.is_some() || r.usage.is_some()))
+            || (r.task.is_none() && r.use_id.is_some())
+            || r.domain == "personal" && r.action.starts_with("learning.")
+            || READ.contains(&r.action.as_str()) && (r.target.is_some() || r.expected.is_some())
+            || r.action == "learning.propose" && r.target.is_some()
+        {
+            return Err(INVALID);
+        }
+        Ok(r)
+    }
+}
+
+struct Domain<'a> {
+    db: &'a Connection,
+    owner: &'a str,
+    space: String,
+    request: &'a Request,
+    binding: Value,
+    policy: i64,
+    scope: String,
+    project: Value,
+    session_generation: Option<i64>,
+}
+impl<'a> Domain<'a> {
+    fn bind(db: &'a Connection, owner: &'a str, c: &Caller, r: &'a Request) -> Result<Self> {
+        let closing = MAINTENANCE.contains(&r.action.as_str());
+        if !installed(db)?
+            || !hex(&c.registration, 64)
+            || !hex(&c.workspace, 64)
+            || (!closing && !c.enabled && r.action != "memory.list")
+            || (r.domain == "personal") != c.space.is_none()
+        {
+            return Err(DENIED);
+        }
+        let space = match &c.space {
+            Some(s) => s.clone(),
+            None => home(db, owner)?,
+        };
+        let project = queries::project(db, owner, &space)?;
+        let gate = transition::gate(db, owner, &space)?;
+        if !closing && !gate.0 {
+            return Err(DENIED);
+        }
+        let session_generation = if !closing {
+            r.session
+                .as_ref()
+                .map(|id| sessions::head(db, owner, &space, id).map(|row| row.0))
+                .transpose()?
+        } else {
+            None
+        };
+        let binding = match &r.bot_id {
+            Some(bot) if !closing => live_config(db, owner, &space, bot)?,
+            _ => Value::Null,
+        };
+        let scope = digest(&(
+            "learning.scope.v1",
+            owner,
+            &space,
+            &r.domain,
+            &r.session,
+            &r.bot_id,
+            &binding["binding_rev"],
+            &binding["version"],
+        ));
+        let policy = db
+            .query_row(
+                "SELECT profile_revision FROM spaces WHERE owner_id=? AND space_id=?",
+                [owner, &space],
+                |r| r.get(0),
+            )
+            .map_err(db_error)?;
+        Ok(Self {
+            db,
+            owner,
+            space,
+            request: r,
+            binding,
+            scope,
+            project,
+            policy,
+            session_generation,
+        })
+    }
+    fn seal(&self) -> String {
+        digest(&(&self.scope, &self.binding, &self.project, self.policy))
+    }
+    fn head(&self, target: &str) -> Result<Option<Value>> {
+        self.db.query_row("SELECT target,revision,kind,action,request_digest,result_digest,draft_json,
+              binding_rev,version,policy_revision FROM learning_decision WHERE owner_id=? AND space_id=?
+              AND domain=? AND session_id IS ? AND bot_id IS ? AND target=? ORDER BY revision DESC LIMIT 1",
+              params![self.owner,self.space,self.request.domain,self.request.session,self.request.bot_id,target],
+              |r|Ok(json!({"target":r.get::<_,String>(0)?,"revision":r.get::<_,i64>(1)?,
+                  "kind":r.get::<_,String>(2)?,"action":r.get::<_,String>(3)?,"request":r.get::<_,String>(4)?,
+                  "result":r.get::<_,String>(5)?,"body":r.get::<_,String>(6)?,"binding_rev":r.get::<_,Option<i64>>(7)?,
+                  "version":r.get::<_,Option<i64>>(8)?,"policy":r.get::<_,i64>(9)?}))).optional().map_err(db_error)
+    }
+    fn live(&self, d: &Value) -> Result<Option<Value>> {
+        let rev = d["revision"].as_i64().ok_or(INVALID)?;
+        let id = d["target"].as_str().ok_or(INVALID)?;
+        let draft: Value =
+            serde_json::from_str(d["body"].as_str().ok_or(DENIED)?).map_err(|_| DENIED)?;
+        if d["policy"]!=self.policy||draft["scope"]!=self.seal() ||
+          self.db.query_row("SELECT EXISTS(SELECT 1 FROM learning_blocked WHERE owner_id=? AND space_id=? AND target=? AND revision=?)",
+            params![self.owner,self.space,id,rev],|r|r.get::<_,bool>(0)).map_err(db_error)? {
+            return Ok(None)
+        }
+        if !evidence::still_readable(self, id, rev)? {
+            return Ok(None);
+        }
+        Ok(Some(draft))
+    }
+    fn list(&self, redact: bool) -> Result<Value> {
+        let mut q=self.db.prepare("SELECT d.target FROM learning_decision d WHERE d.owner_id=? AND d.space_id=?
+          AND d.domain=? AND d.session_id IS ? AND d.bot_id IS ?
+          AND d.action IN ('memory.correct','learning.propose')
+          AND NOT EXISTS(SELECT 1 FROM learning_decision n WHERE n.owner_id=d.owner_id AND n.space_id=d.space_id
+            AND n.target=d.target AND n.revision>d.revision)
+          ORDER BY d.accepted_ms DESC,d.target LIMIT 64").map_err(db_error)?;
+        let keys = q
+            .query_map(
+                params![
+                    self.owner,
+                    self.space,
+                    self.request.domain,
+                    self.request.session,
+                    self.request.bot_id
+                ],
+                |r| r.get::<_, String>(0),
+            )
+            .map_err(db_error)?;
+        let mut items = vec![];
+        for key in keys {
+            let key = key.map_err(db_error)?;
+            let d = self.head(&key)?.ok_or(STALE)?;
+            if redact {
+                items.push(json!({"target":key,"revision":d["revision"],"kind":d["kind"],"content":"","usage":"note"}));
+            } else if let Some(body) = self.live(&d)? {
+                items.push(
+                    json!({"target":key,"revision":d["revision"],"kind":d["kind"],
+                    "content":body["content"],"usage":body["conditions"]}),
+                );
+            }
+        }
+        Ok(json!({"items":items}))
+    }
+}
+
+fn lookup(
+    db: &Connection,
+    o: &str,
+    c: &Caller,
+    action_name: &str,
+    key: &str,
+    hash: &str,
+) -> Result<Value> {
+    if !action(action_name)
+        || !valid_id(key)
+        || !hex(hash, 64)
+        || !installed(db)?
+        || !hex(&c.registration, 64)
+    {
+        return Err(INVALID);
+    }
+    let space = match &c.space {
+        Some(s) => {
+            transition::authorize(db, o, s)?;
+            s.clone()
+        }
+        None => home(db, o)?,
+    };
+    let row=db.query_row("SELECT request_digest,target,revision,result_digest,accepted_ms FROM learning_decision
+      WHERE owner_id=? AND space_id=? AND registration=? AND action=? AND op_key=? AND (domain='personal')=?",
+      params![o,space,c.registration,action_name,key,c.space.is_none()],|r|Ok(json!({"status":"accepted",
+        "request_digest":r.get::<_,String>(0)?,"target":r.get::<_,String>(1)?,"revision":r.get::<_,i64>(2)?,
+        "result_digest":r.get::<_,String>(3)?,"accepted_ms":r.get::<_,i64>(4)?}))).optional().map_err(db_error)?;
+    if row.as_ref().is_some_and(|v| v["request_digest"] != hash) {
+        return Err(CONFLICT);
+    }
+    Ok(row.unwrap_or(Value::Null))
+}
+
+impl Store {
+    pub fn learning_available(&self) -> Result<bool> {
+        installed(&self.db)
+    }
+    fn learning_reader(
+        &self,
+        c: &Caller,
+        read: impl FnOnce(&Transaction) -> Result<Value>,
+    ) -> Result<Value> {
+        let a = self.bot_authority(c)?;
+        let reader =
+            events::Reader::open(Path::new(self.db.path().ok_or(DENIED)?))?.into_connection();
+        let tx = reader.unchecked_transaction().map_err(db_error)?;
+        c.scope(&tx, &self.owner)?;
+        ctsk11::verify_schema11(&tx)?;
+        let result = read(&tx)?;
+        a.check()?;
+        Ok(result)
+    }
+    pub fn learning_read(&self, c: &Caller, v: &Value) -> Result<Value> {
+        if *v == json!({"action":"learning.status"}) {
+            return self.learning_reader(c,|tx|{
+                let s=match &c.space{Some(s)=>s.clone(),None=>home(tx,&self.owner)?};
+                let (rev,last):(i64,String)=tx.query_row("SELECT count(*),coalesce(max(printf('%020d',rowid)||result_digest),'')
+                    FROM learning_decision WHERE owner_id=? AND space_id=? AND (domain='personal')=?",
+                    params![self.owner,s,c.space.is_none()], |r|Ok((r.get(0)?,r.get(1)?))).map_err(db_error)?;
+                Ok(json!({"revision":rev,"digest":digest(&(&c.workspace,&c.registration,&s,rev,last,transition::gate(tx,&self.owner,&s)?))}))
+            });
+        }
+        let r = Request::parse(v)?;
+        self.learning_reader(c, |tx| {
+            let d = Domain::bind(tx, &self.owner, c, &r)?;
+            match r.action.as_str() {
+                "memory.list" => d.list(!c.enabled),
+                "learning.preview" => evidence::preview(tx, &d),
+                _ => Err(INVALID),
+            }
+        })
+    }
+    /// Local recall is negotiated per desktop document and expires with it.
+    pub fn enable_learning_recall(
+        &mut self,
+        live: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
+        if !installed(&self.db)? {
+            return Err(DENIED);
+        }
+        Self::bind_recall(&self.db, live.clone())?;
+        self.workers.recall = Some(live);
+        Ok(())
+    }
+    pub(in crate::local_tasks::store) fn bind_recall(
+        db: &Connection,
+        live: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
+        use rusqlite::functions::FunctionFlags as F;
+        db.create_scalar_function(
+            "learning_recall",
+            0,
+            F::SQLITE_UTF8 | F::SQLITE_DIRECTONLY,
+            move |_| Ok(live.load(std::sync::atomic::Ordering::Acquire)),
+        )
+        .map_err(db_error)
+    }
+    pub fn learning_receipt(
+        &self,
+        c: &Caller,
+        action: &str,
+        key: &str,
+        hash: &str,
+    ) -> Result<Value> {
+        self.learning_reader(c, |tx| lookup(tx, &self.owner, c, action, key, hash))
+    }
+    pub fn learning_prepare(&self, c: &Caller, key: &str, v: &Value, now: i64) -> Result<Intent> {
+        if !valid_id(key) || now < 1 || v.to_string().len() > 8192 {
+            return Err(INVALID);
+        }
+        let r = Request::parse(v)?;
+        if !action(&r.action) {
+            return Err(INVALID);
+        }
+        let authority = self.bot_authority(c)?;
+        let disclosure = self.learning_reader(c, |tx| {
+            let d = Domain::bind(tx, &self.owner, c, &r)?;
+            write::plan(tx, &d, key)
+        })?;
+        let hash = fingerprint(
+            &self.owner,
+            c,
+            key,
+            &r.action,
+            "learning.intent.v1",
+            &disclosure,
+        );
+        Ok(Intent {
+            action: r.action,
+            key: key.into(),
+            request_digest: hash,
+            disclosure,
+            request: v.clone(),
+            caller: c.clone(),
+            connection: authority.connection_id().into(),
+            until: Instant::now() + Duration::from_secs(120),
+            issued: now,
+            expires_ms: now.checked_add(120_000).ok_or(INVALID)?,
+        })
+    }
+    pub fn learning_commit(
+        &mut self,
+        c: &Caller,
+        intent: Intent,
+        proof: &str,
+        now: i64,
+    ) -> Result<Value> {
+        let auth = self.bot_authority(c)?;
+        let owner = &self.owner;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        let prior = lookup(
+            &tx,
+            owner,
+            c,
+            &intent.action,
+            &intent.key,
+            &intent.request_digest,
+        )?;
+        if !prior.is_null() {
+            auth.check()?;
+            return Ok(prior);
+        }
+        if !hex(proof, 64)
+            || intent.caller != *c
+            || intent.connection != auth.connection_id()
+            || now < intent.issued
+            || now >= intent.expires_ms
+            || Instant::now() >= intent.until
+        {
+            return Err(STALE);
+        }
+        let request = Request::parse(&intent.request)?;
+        let domain = Domain::bind(&tx, owner, c, &request)?;
+        let plan = write::plan(&tx, &domain, &intent.key)?;
+        if plan != intent.disclosure
+            || fingerprint(
+                owner,
+                c,
+                &intent.key,
+                &request.action,
+                "learning.intent.v1",
+                &plan,
+            ) != intent.request_digest
+        {
+            return Err(STALE);
+        }
+        write::record(&domain, c, &intent, proof, now)?;
+        let row = lookup(
+            &tx,
+            owner,
+            c,
+            &intent.action,
+            &intent.key,
+            &intent.request_digest,
+        )?;
+        if row.is_null() {
+            return Err(DENIED);
+        }
+        auth.commit_if_current(|| tx.commit().map_err(|_| "ERR_LEARNING_UNKNOWN"))?;
+        Ok(row)
+    }
+}

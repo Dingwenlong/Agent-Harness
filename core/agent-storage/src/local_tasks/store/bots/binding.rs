@@ -139,7 +139,7 @@ impl Activation<'_> {
             .map_err(|_| UNAVAILABLE)?
             .into_connection();
         let tx = reader.unchecked_transaction().map_err(db_error)?;
-        ctsk10::verify_schema10(&tx).map_err(|_| UNAVAILABLE)?;
+        verify_member_schema(&tx).map_err(|_| UNAVAILABLE)?;
         self.step(&tx, now)
     }
 

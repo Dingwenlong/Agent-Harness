@@ -17,9 +17,13 @@ import {dispatchController,DispatchNotSent,type NativeGate} from "../tasks/dispa
 import {consoleReader,supportsConsole} from "../tasks/agentConsole"
 import {centerReader} from "../tasks/taskCenter"
 import {botHost} from "../tasks/botHost"
+import {learningHost} from "../tasks/learningHost"
+import {learningJournal} from "../security/learningPending"
 import {text as botText,uiLocale as botLanguage} from "../../shared/uiLocale"
 import {botJournal} from "../security/pendingOperation"
 declare const __BOTS__:boolean
+declare const __LEARNING__:boolean
+const builtLearning=typeof __LEARNING__!=="undefined"&&__LEARNING__
 const builtBots=typeof __BOTS__!=="undefined"&&__BOTS__&&typeof __TASK_CENTER__!=="undefined"&&__TASK_CENTER__
 declare const __TASK_CENTER__:boolean
 declare const __LAUNCH__:boolean
@@ -128,7 +132,8 @@ async function identity(path:string){
 // A new app-local owner is bound once, separately from the personal model vault.
 // Neither an unbound database nor a lost active file may be adopted on a retry.
 type Attached = {space:string;session:string;id:string}
-type Hello={capability:string;capabilities?:string[];active?:Attached|null;pending_root?:string;bot_workspace?:string;bot_actions?:string[]}&Partial<Client>
+type Hello={capability:string;capabilities?:string[];active?:Attached|null;pending_root?:string;bot_workspace?:string;bot_actions?:string[];
+  learning_workspace?:string;learning_actions?:string[]}&Partial<Client>
 type BoundSend=<T>(cmd:unknown,subscription?:Subscription,current?:()=>boolean)=>Promise<T>
 async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(hello:Hello,tag:string)=>void):Promise<BoundSend> {
   const dir=join(app.getPath("userData"),"project-tasks")
@@ -151,7 +156,7 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(hell
   const owner=await readFile(intent,"utf8")
   requireValid(valid(owner),"ERR_SCOPE_INVALID")
   if(ready)requireValid(file && (await readFile(active,"utf8"))===sha(owner+":"+file),"ERR_SCOPE_INVALID")
-  const hello=await send<Hello>({op:"task_space_v1",owner,create:!ready,...(builtBots&&{bots:true})})
+  const hello=await send<Hello>({op:"task_space_v1",owner,create:!ready,...(builtBots&&{bots:true}),...(builtLearning&&{learning:true})})
   requireValid(hello.capability==="task_space_v1","ERR_SCOPE_INVALID")
   const bound=await identity(db)
   requireValid(bound && (!file||file===bound),"ERR_SCOPE_INVALID")
@@ -208,6 +213,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let contexts:ContextJournal|undefined
   let authority=false
   let bots:ReturnType<typeof botHost>|undefined
+  let learning:ReturnType<typeof learningHost>|undefined
   let memberChannel:MemberChannel|undefined
   let runningMember:{stop:string;cancel:AbortController}|undefined
   let botProject:string|undefined
@@ -219,7 +225,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let attached:{job:ProjectLoop;session:string}|undefined
   const ready=()=>init??=initialize(tasks,run=>{
     attached={session:run.session,job:ProjectLoop.attached(run.id,run.space,send)}
-  },({capabilities,client_id,registration_ref,pending_root,bot_workspace,bot_actions},tag)=>{
+  },({capabilities,client_id,registration_ref,pending_root,bot_workspace,bot_actions,learning_workspace,learning_actions},tag)=>{
     const has=(feature:string)=>capabilities?.includes(feature)===true
     canObserve=supportsConsole(capabilities)
     canCenter=typeof __TASK_CENTER__!=="undefined"&&__TASK_CENTER__&&has("task_center_read_v1")
@@ -240,6 +246,10 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
         const slots=botJournal(pending_root,{client_id,registration_ref},execution.storage,bot_workspace)
         bots=botHost(send,bot_workspace,capabilities,bot_actions,slots,builtBots)
         canCenterBots=builtBots&&canCenter&&has("task_center_bot_v1")&&has("assignment_read_v1")
+      }
+      if(learning_workspace&&capabilities&&Array.isArray(learning_actions)&&has("learning_maintenance_v1")){
+        const slots=learningJournal(pending_root,{client_id,registration_ref},execution.storage,learning_workspace)
+        learning=learningHost(send,capabilities,learning_actions,slots,builtLearning,bots)
       }
     }
   }).catch(error=>{init=undefined;throw error})
@@ -352,7 +362,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   // A blank draft may have a project before the first session.save.
   function enterBotProject(space:string){
     requireValid(valid(space)&&(!active||active.space===space))
-    if(botProject&&botProject!==space)bots?.clear()
+    if(botProject&&botProject!==space){bots?.clear();learning?.clear()}
     botProject=space
   }
   function invalidate(){
@@ -361,6 +371,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     // Shared by disconnect, session release/open, archive and navigation.
     botProject=undefined
     bots?.clear()
+    learning?.clear()
     gates.clear()
     stopObservations()
     active=undefined
@@ -398,6 +409,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
         if(channel==="attach"&&e instanceof FileImportError)throw Error(e.message)
         const code=e instanceof Error?e.message:""
         if(channel.startsWith("bot-"))throw Error(["ERR_BOT_CANCELLED","ERR_BOT_UNKNOWN","ERR_PLAN_CONSENT_REQUIRED","ERR_BOT_MODEL"].includes(code)?code:"ERR_BOT_CHANGED")
+        if(channel.startsWith("learning-"))throw Error(["ERR_LEARNING_UNKNOWN","ERR_LEARNING_CANCELLED"].includes(code)?code:"ERR_LEARNING_CHANGED")
         throw Error(Object.hasOwn(errors,code)?errors[code]:"未能核实操作结果，请重开应用查看任务中心。")
       }finally{if(exclusive)busy=false;if(controlKey)controlling.delete(controlKey)}
     })
@@ -436,6 +448,36 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     }
     return result
   })
+  bind("learning-available",false,async input=>{
+    requireValid(input===undefined)
+    await ready()
+    return !disconnected&&learning?learning.available:{enabled:false,maintenance:false,bots:false}
+  })
+  bind("learning-clear",false,async input=>{
+    requireValid(input===undefined)
+    learning?.clear()
+  })
+  for(const mode of ["read","apply","recover"] as const){
+    bind("learning-"+mode,mode!=="read",async(input,v)=>{
+      const session=sessionEpoch,receiver=recipientEpoch,language=botLanguage()
+      const current=()=>live(v)&&session===sessionEpoch&&receiver===recipientEpoch&&!releasing&&!disconnected&&
+        authority&&language===botLanguage()
+      await ready()
+      requireValid(learning&&current())
+      const space=mode==="recover"?input:input?.space
+      if(space!==null)enterBotProject(space)
+      if(mode==="recover"){
+        return learning.recover(space,current,(action,scope,state,hash)=>confirm(v,botText("lm.recovery"),
+          botText("bm.clearQuestion"),[botText("lm."+action),scope==="Workspace"?botText("lm.personal"):botText("lm.project",{id:scope}),
+            botText("lm.snapshot"),state,"SHA-256 "+hash,"",botText("bm.clearWarning")].join("\n"),
+          botText("bm.clearLocal"),botText("bm.keepSlot")))
+      }
+      requireValid(exact(input,["space","request"]))
+      const {request}=input
+      if(request?.domain==="session")requireValid(same(space,request.session))
+      return learning.invoke(mode==="apply",space,request,current)
+    })
+  }
   const modelHost=()=>bots?.canModel&&memberChannel?.available()&&authority&&!disconnected
   bind("bot-available",false,async input=>{
     requireValid(input===undefined)
@@ -1278,7 +1320,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   // window can initiate a copy. It cannot supply a project or task key.
   return {
     list,
-    recipient:(enabled:boolean)=>{runningMember?.cancel.abort();recipient=enabled;recipientEpoch++},
+    recipient:(enabled:boolean)=>{runningMember?.cancel.abort();recipient=enabled;recipientEpoch++;learning?.clear()},
     bindMember:channel=>{requireValid(!memberChannel);memberChannel=channel},
     deleteBoard:async(board:number,revision:number)=>{
       requireValid(studio&&!deletingBoard)

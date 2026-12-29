@@ -9,6 +9,71 @@ use std::collections::BTreeMap;
 const REG: &str = "registrations-v1.sqlite3";
 type Audit = BTreeMap<String, String>;
 
+// CTSK never opens or upgrades DIR here. Keep its data files pinned against
+// writes and deletion until the workspace fence is released. An interrupted
+// 10→11 operation must find the identical set, physical IDs and bytes.
+pub(super) struct Catalogue {
+    files: Vec<(PathBuf, File)>,
+    pub(super) digest: String,
+}
+
+impl Catalogue {
+    pub(super) fn hold(root: &Root) -> Result<Self> {
+        let dir = root.path.join(LEDGER);
+        let mut files = Vec::new();
+        let mut witness = Vec::new();
+        for suffix in ["", "-wal", "-journal", "-shm"] {
+            let path = dir.join(format!("extension-directory.sqlite3{suffix}"));
+            if !exists(&path)? {
+                continue;
+            }
+            if files.is_empty() && !suffix.is_empty() {
+                return Err(RECOVER);
+            }
+            let pin = checked(&path)?;
+            let mut file = OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(&path)
+                .map_err(|_| RECOVER)?;
+            let id = key(&file)?;
+            if id.0 != root.id.0 || key(&pin)? != id {
+                return Err(BIND);
+            }
+            use sha2::Digest;
+            let mut hash = sha2::Sha256::new();
+            std::io::copy(&mut file, &mut hash).map_err(|_| RECOVER)?;
+            witness.push((suffix, id.0, id.1, format!("{:x}", hash.finalize())));
+            files.push((path, file));
+        }
+        Ok(Self {
+            files,
+            digest: agent_proto::digest(&witness),
+        })
+    }
+
+    pub(super) fn verify(&self, root: &Root) -> Result<()> {
+        let mut held = self.files.iter();
+        for suffix in ["", "-wal", "-journal", "-shm"] {
+            let path = root
+                .path
+                .join(LEDGER)
+                .join(format!("extension-directory.sqlite3{suffix}"));
+            if exists(&path)? {
+                let (expected, file) = held.next().ok_or(RECOVER)?;
+                if &path != expected || key(file)? != key(&checked(&path)?)? {
+                    return Err(BIND);
+                }
+            }
+        }
+        if held.next().is_some() {
+            return Err(RECOVER);
+        }
+        Ok(())
+    }
+}
+
 pub(super) struct Configuration {
     pub path: PathBuf,
     _held: Vec<File>,
@@ -102,10 +167,7 @@ fn slots(base: &Path, parts: &[&str], depth: usize, audit: &mut Audit) -> Result
 }
 
 pub(super) fn for_target<const V: i64>(ledger: &Ledger, app: &Path) -> Result<String> {
-    // Only the isolated test host can ever select an unpublished target.
-    if !matches!(V, 9 | 10)
-        && !(cfg!(all(test, debug_assertions, feature = "runtime-isolation")) && V == 11)
-    {
+    if !matches!(V, 9 | 10 | 11) {
         return Err(RECOVER);
     }
     if !exists(app)? {
@@ -125,7 +187,6 @@ pub(super) fn for_target<const V: i64>(ledger: &Ledger, app: &Path) -> Result<St
             return Err(RECOVER);
         }
     }
-    #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
     if V == 11 {
         // No registration is needed to discover old or orphaned clients.
         let scope = agent_proto::digest(&("learning-workspace-v1", workspace, owner));

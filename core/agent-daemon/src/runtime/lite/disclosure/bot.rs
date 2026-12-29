@@ -53,7 +53,7 @@ pub(super) fn original(value: &Value) -> Result<String> {
     Ok(raw)
 }
 
-fn fields(data: &Value, names: &[&str]) -> Result<Text> {
+pub(super) fn fields(data: &Value, names: &[&str]) -> Result<Text> {
     let mut parts = vec![];
     for &key in names {
         if let Some(value) = data.get(key).filter(|v| !v.is_null()) {
@@ -102,6 +102,17 @@ fn check_route(action: &str, data: &Value) -> Result<()> {
 
 fn details(a: &ExecutionAuthority, space: Option<&str>, p: &Intent) -> Result<Disclosure> {
     a.check()?;
+    if learning::target(&p.action).is_some() {
+        return learning::freeze(
+            a,
+            space,
+            &p.action,
+            &p.key,
+            &p.request_digest,
+            &p.disclosure,
+            p.expires_ms,
+        );
+    }
     let (action, kind, effect) = target(&p.action).ok_or(DENIED)?;
     let data = &p.disclosure;
     let request = &data["request"];
@@ -247,22 +258,6 @@ fn details(a: &ExecutionAuthority, space: Option<&str>, p: &Intent) -> Result<Di
     if action == "bot.revision.publish" && !project["name"].is_string() {
         return Err(DENIED);
     }
-    let rows = FIELDS
-        .iter()
-        .zip(values)
-        .map(|(&(id, kind), value)| {
-            let mut h = Hash::new("bot.value.v1");
-            h.text(id).text(&value.0[0]);
-            Row {
-                risk: Risk {
-                    id,
-                    kind,
-                    value_digest: h.finish(),
-                },
-                value,
-            }
-        })
-        .collect();
     let request = Request {
         action,
         target: kind,
@@ -286,6 +281,35 @@ fn details(a: &ExecutionAuthority, space: Option<&str>, p: &Intent) -> Result<Di
         target_digest: agent_proto::digest(&(kind, id, &p.key, data)),
         input_digest: agent_proto::digest(data),
     };
+    freeze_rows(request, FIELDS, values, expires_at, "bot.value.v1")
+}
+
+pub(super) fn freeze_rows<const N: usize>(
+    request: Request,
+    fields: &'static [(&'static str, &'static str)],
+    values: [Text; N],
+    expires_at: u64,
+    domain: &str,
+) -> Result<Disclosure> {
+    if fields.len() != N {
+        return Err(DENIED);
+    }
+    let rows = fields
+        .iter()
+        .zip(values)
+        .map(|(&(id, kind), value)| {
+            let mut h = Hash::new(domain);
+            h.text(id).text(&value.0[0]);
+            Row {
+                risk: Risk {
+                    id,
+                    kind,
+                    value_digest: h.finish(),
+                },
+                value,
+            }
+        })
+        .collect();
     let disclosure = Disclosure {
         language: 0,
         request,
@@ -329,7 +353,13 @@ impl Receipt {
     ) -> Result<String> {
         a.check()?;
         let r = &self.intent.request;
-        if target(&p.action).is_none()
+        let kind = target(&p.action)
+            .or_else(|| learning::target(&p.action))
+            .ok_or("cancelled")?
+            .1;
+        if r.target != kind
+            || (learning::target(&p.action).is_some()
+                && r.target_digest != learning::binding(kind, &p.key, &p.disclosure))
             || r.action != p.action
             || r.operation_digest != p.request_digest
             || r.project.as_deref() != space

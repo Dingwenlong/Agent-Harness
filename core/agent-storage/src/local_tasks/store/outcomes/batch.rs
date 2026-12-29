@@ -58,6 +58,7 @@ pub(in crate::local_tasks::store) fn read(
         ) {
             let accepted = r.get::<_, bool>(6).map_err(db_error)?;
             if let Ok(v) = verify_run(
+                db,
                 owner,
                 &space,
                 &artifact,

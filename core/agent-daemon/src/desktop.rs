@@ -594,6 +594,7 @@ fn connection(
                     #[cfg(windows)]
                     if let (Some(hello), Some(members)) = (hello, members.as_mut()) {
                         members.negotiate(&mut core, hello.bots, v);
+                        members.negotiate_learning(&core, hello.learning, v);
                     }
                     if let Some(caps) = v["capabilities"].as_array_mut() {
                         caps.push(json!("agent_console_events_v1"));

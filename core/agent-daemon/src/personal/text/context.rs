@@ -63,7 +63,7 @@ struct Send {
 
 pub(super) fn supported(db: &Connection) -> Result<bool> {
     db.query_row(
-        "SELECT application_id=0x4354534b AND user_version IN (9,10)
+        "SELECT application_id=0x4354534b AND user_version IN (9,10,11)
         FROM pragma_application_id,pragma_user_version",
         [],
         |r| r.get(0),

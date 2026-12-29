@@ -46,6 +46,7 @@ pub struct Frozen {
     pub approval_digest: String,
     pub wire: Vec<u8>,
     pub preview: Value,
+    proof: Option<proof::Proof>,
     options: Options,
     parts: Vec<Value>,
     generation: i64,
@@ -69,6 +70,7 @@ pub(super) fn enabled(db: &Connection) -> Result<bool> {
         (0x4354534b, 8) => Ok(false),
         (0x4354534b, 9) => Ok(true),
         (0x4354534b, 10) => ctsk10::history_enabled(db),
+        (0x4354534b, 11) => ctsk11::history_enabled(db),
         _ => Err(DENIED),
     }
 }
@@ -116,6 +118,7 @@ fn op_ref(owner: &str, space: &str, registration: &str, action: &str, key: &str)
 mod source;
 pub use source::{find, locate, sources};
 mod assembly;
+mod proof;
 pub use assembly::prepare;
 mod ledger;
 pub use ledger::{claim, live, lookup, scope, settle};

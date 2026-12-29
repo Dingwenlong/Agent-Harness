@@ -1,5 +1,6 @@
 import {randomBytes} from "node:crypto"
 import {botTools,type BotLaunch} from "../../shared/bots"
+import {isLearnCommand} from "../../shared/learning"
 import {providerIds,validModel} from "../../shared/provider"
 import type {MemberRpc} from "./projectCopy"
 import {botScope,projectActions,workspaceActions,type BotAction,type BotJournal,type BotOperation} from "../security/pendingOperation"
@@ -168,6 +169,7 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
     check(typeof action==="string"&&actions.includes(action)&&JSON.stringify(input).length<16384)
     const scope=space?{space}:{}
     const request={...input}
+    if(action==="assignment.request")check(!isLearnCommand(request.goal))
     if(model){
       const {launch}=model
       check(write&&canModel&&space&&hex(launch.session)&&revision(request.expected,action==="bot.trial"?0:1))
@@ -258,5 +260,11 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
     }
     return model?model.run(perform):perform()
   }
-  return {invoke,recover,clear,canModel,available:{enabled:ready,maintenance:has("bot_maintenance_v1"),...(readOnly&&{readOnly:true})}}
+  function learningBot(space:string,token:unknown){
+    check(hex(space)&&hex(token))
+    const ref=refs.get(token)
+    check(ref?.space===space&&ref.name==="bot_id"&&performance.now()<ref.until)
+    return ref.id
+  }
+  return {invoke,recover,clear,canModel,learningBot,available:{enabled:ready,maintenance:has("bot_maintenance_v1"),...(readOnly&&{readOnly:true})}}
 }

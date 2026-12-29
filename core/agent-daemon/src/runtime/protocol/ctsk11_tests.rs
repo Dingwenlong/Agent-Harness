@@ -1,4 +1,4 @@
-//! Candidate-only drill. No command, production registration or caller-supplied paths.
+//! Cross-language drill followed by the offline host on the restored profile.
 use super::*;
 use rusqlite::Connection;
 
@@ -139,6 +139,8 @@ fn rehearsal() {
                 ));
                 root::fresh(&marker, value.as_bytes()).unwrap();
                 seal = Some(value.into_bytes());
+                assert_eq!(Ledger::open(&root).err(), Some(RECOVER));
+                assert_eq!(root::probe_before_learning(&root), Ok(10));
                 // Temporary synthetic application root. A slot appearing after backup must block release.
                 let late = put_slot(&app.0, &w, "6");
                 assert_eq!(root::audit_candidate(&ledger, &app.0), Err(RECOVER));
@@ -147,13 +149,20 @@ fn rehearsal() {
                 check_candidate(&path, &ledger.owner, &files);
             }
             "prepare" => {
-                let db = cloud::connection(&path, &ledger.owner).unwrap();
+                let db = cloud::connection_pre_learning(&path, &ledger.owner).unwrap();
                 assert_eq!(db.prepare_cached(PROBE).unwrap().execute([]).unwrap(), 0);
                 old = Some(db);
             }
             "v11" => {
-                assert!(cloud::connection(&path, &ledger.owner).is_err());
-                assert!(Ledger::open(&root).is_err());
+                assert_eq!(Ledger::open(&root).err(), Some(RECOVER));
+                assert_eq!(
+                    root::probe_before_learning(&root),
+                    Err("schema_incompatible")
+                );
+                assert!(cloud::connection_pre_learning(&path, &ledger.owner).is_err());
+                let current = cloud::connection(&path, &ledger.owner).unwrap();
+                check_writer(&current);
+                drop(current);
                 let db = old.take().unwrap();
                 let e = db
                     .prepare_cached(PROBE)
@@ -177,14 +186,14 @@ fn rehearsal() {
                     .unwrap(),
                     0
                 );
-                eprintln!("CTSK 11: current opener, cloud and cached CTSK 10 writer refused");
+                eprintln!(
+                    "CTSK 11: old openers and cached writer refused; current cloud writer verified"
+                );
             }
             "restored" => {
                 assert_eq!(root::read(&marker, 64).unwrap(), seal.take().unwrap());
-                assert_eq!(
-                    Ledger::open(&root).unwrap().store.unwrap().schema_version(),
-                    Ok(10)
-                );
+                assert_eq!(root::probe_before_learning(&root), Ok(10));
+                assert_eq!(Ledger::open(&root).err(), Some(RECOVER));
                 std::fs::rename(&marker, scratch.0.join("verified")).unwrap();
             }
             _ => panic!("unexpected drill stage"),
@@ -198,6 +207,59 @@ fn rehearsal() {
         ["v10", "fence", "prepare", "v11", "restored", "v10"]
     );
     ledger.pins.verify().unwrap();
+    let owner = ledger.owner.clone();
+    let client = ledger.authority.client_id();
+    let binding = ledger.workspace.clone();
+    drop((ledger, _lock));
+    // Fresh Rust-only cutovers. The restored paused root, workspace and
+    // native registration must survive rehearsal and independent reopen.
+    for (rehearsal, version) in [(true, 10), (false, 11)] {
+        assert_eq!(
+            root::migrate_11_for(&root, Some(&app.0), rehearsal),
+            Ok(version)
+        );
+        let _lock = root.lock().unwrap();
+        let reopened = Ledger::open(&root).unwrap();
+        assert_eq!(reopened.owner, owner);
+        assert_eq!(reopened.workspace, binding);
+        assert_eq!(reopened.authority.client_id(), client);
+        assert_eq!(root::audit_candidate(&reopened, &app.0).unwrap(), audit);
+        assert_eq!(reopened.store.unwrap().schema_version(), Ok(version));
+        let db = cloud::connection(&path, &owner).unwrap();
+        assert_eq!(
+            db.query_row(
+                "SELECT held FROM dispatch_gates WHERE task_id=?",
+                [queued.as_str().unwrap()],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        if version == 11 {
+            check_writer(&db);
+            assert_eq!(schema(&db), digest(&files, "schema.sha256"));
+            assert_eq!(
+                root::probe_before_learning(&root),
+                Err("schema_incompatible")
+            );
+        }
+    }
+}
+
+fn check_writer(db: &Connection) {
+    assert!(db
+        .query_row(
+            "SELECT ctsk8_writer()=1 AND ctsk9_writer()=1 AND ctsk10_writer()=1
+        AND ctsk11_writer()=1 AND (SELECT trusted_schema FROM pragma_trusted_schema)=0",
+            [],
+            |r| r.get::<_, bool>(0)
+        )
+        .unwrap());
+    assert_eq!(
+        db.execute("DELETE FROM task_operations WHERE 0", [])
+            .unwrap(),
+        0
+    );
 }
 
 fn put_slot(app: &Path, w: &str, id: &str) -> std::path::PathBuf {

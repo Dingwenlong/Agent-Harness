@@ -125,7 +125,7 @@ pub fn claim(
     let mut insert = db
         .prepare("INSERT INTO history_sources VALUES(?,?,?,?,?,?,?,?,?,?,?)")
         .map_err(db_error)?;
-    for r in fresh.parts {
+    for r in &fresh.parts {
         insert
             .execute(params![
                 t.owner,
@@ -142,6 +142,7 @@ pub fn claim(
             ])
             .map_err(db_error)?;
     }
+    proof::seal(db, t, task, &fresh)?;
     scope(db, t.owner, t.space, task)
 }
 

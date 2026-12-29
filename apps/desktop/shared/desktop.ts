@@ -304,6 +304,7 @@ import type { PlanOffer, PlanResult, PlanSelection } from "./workPlan"
 export type WorkExit = {status:"setup"|"unavailable"} | {status:"closed"; asset?:number; offer?:PlanOffer; projectPlan?:string; reflection?:import("./reflection").Reflection}
 import type { LoopRequest, LoopRef, LoopView } from "./toolLoop"
 export type Desktop = {
+  learning?:import("./learning").LearningApi
   bots?:import("./bots").BotApi
   recipient?:(enabled:boolean)=>Promise<boolean>
   locale:import("./uiLocale").LocaleApi

@@ -14,6 +14,7 @@ use std::{
 pub(super) struct Pool {
     jobs: Vec<Job>,
     occupancy: Occupancy,
+    pub(super) recall: Option<Arc<AtomicBool>>,
     #[cfg(test)]
     pub(super) ready: Option<std::sync::mpsc::Receiver<()>>,
     #[cfg(test)]
@@ -122,6 +123,20 @@ impl Pool {
             return Err("ERR_WORKERS_BUSY");
         }
         let path = db.path().filter(|p| !p.is_empty()).ok_or(DENIED)?;
+        // A stale worker cannot inherit an upgrade by reopening its filename.
+        // All writer generations on the parent must agree with the new file.
+        let (parent, writers):(i64,i64)=db.query_row("SELECT user_version,
+            (SELECT coalesce(sum(CASE name WHEN 'ctsk8_writer' THEN 1 WHEN 'ctsk9_writer' THEN 2
+                        WHEN 'ctsk10_writer' THEN 4 WHEN 'ctsk11_writer' THEN 8 ELSE 0 END),0)
+             FROM pragma_function_list WHERE narg=0)
+            FROM pragma_user_version WHERE (SELECT application_id FROM pragma_application_id)=0x4354534b",
+            [],|r|Ok((r.get(0)?,r.get(1)?))).map_err(db_error)?;
+        let source = match (parent, writers) {
+            (8, 1) | (9, 3) => None,
+            (10, 7) => Some(ctsk10::writer(db)?),
+            (11, 15) => Some(ctsk11::writer(db)?),
+            _ => return Err(DENIED),
+        };
         let worker = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -135,14 +150,6 @@ impl Pool {
             PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF;",
             )
             .map_err(db_error)?;
-        // A stale worker cannot inherit an upgrade by reopening its filename.
-        // All writer generations on the parent must agree with the new file.
-        let (parent, writers):(i64,i64)=db.query_row("SELECT user_version,
-            (SELECT coalesce(sum(CASE name WHEN 'ctsk8_writer' THEN 1 WHEN 'ctsk9_writer' THEN 2
-                        WHEN 'ctsk10_writer' THEN 4 ELSE 0 END),0)
-             FROM pragma_function_list WHERE narg=0)
-            FROM pragma_user_version WHERE (SELECT application_id FROM pragma_application_id)=0x4354534b",
-            [],|r|Ok((r.get(0)?,r.get(1)?))).map_err(db_error)?;
         let read = worker.unchecked_transaction().map_err(db_error)?;
         let version: i64 = read
             .query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -154,7 +161,7 @@ impl Pool {
                 ctsk9::schema::register(&read)?;
             }
             (10, 10, 7) => {
-                let file = ctsk10::writer(db)?;
+                let file = source.ok_or(DENIED)?;
                 if file != ctsk10::physical(&read)? {
                     return Err(DENIED);
                 }
@@ -162,6 +169,20 @@ impl Pool {
                 ctsk10::register(&read)?;
                 if ctsk10::writer(&read)? != file {
                     return Err(DENIED);
+                }
+            }
+            (11, 11, 15) => {
+                let file = source.ok_or(DENIED)?;
+                if file != ctsk10::physical(&read)? {
+                    return Err(DENIED);
+                }
+                ctsk11::verify_schema11(&read)?;
+                ctsk11::register(&read)?;
+                if ctsk11::writer(&read)? != file {
+                    return Err(DENIED);
+                }
+                if let Some(live) = &self.recall {
+                    Store::bind_recall(&read, live.clone())?;
                 }
             }
             _ => return Err(DENIED),

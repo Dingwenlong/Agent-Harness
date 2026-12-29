@@ -163,10 +163,10 @@ pub(super) fn current(
 fn history(db: &Connection, owner: &str, space: &str, id: &str) -> Result<Vec<Value>> {
     let mut stmt=db.prepare("SELECT json_object('attempt',r.attempt,'position',r.position,'version',r.version,
         'goal',l.goal,'criterion',r.criterion,'reason',r.reason,'state',j.state,'approval',a.state,
-        'hash',j.result_hash,'evidence',json_extract(m.body_json,'$.evidence'))
+        'hash',coalesce(json_extract(j.result_json,'$.output_hash'),j.result_hash),'evidence',json_extract(m.body_json,'$.evidence'))
         FROM task_runs r JOIN tool_journal j USING(execution_id) JOIN approvals a USING(execution_id)
         JOIN session_turns l ON l.owner_id=r.owner_id AND l.space_id=r.space_id AND l.session_id=r.session_id AND l.position=r.position AND l.version=r.version
-        LEFT JOIN messages m ON m.owner_id=r.owner_id AND m.space_id=r.space_id AND m.session_id=r.session_id AND m.message_id=j.result_ref
+        LEFT JOIN messages m ON m.owner_id=r.owner_id AND m.space_id=r.space_id AND m.session_id=r.session_id AND m.message_id=coalesce(j.result_ref,json_extract(j.result_json,'$.output_ref'))
            AND m.privacy_mode='local_only' AND m.deleted_at_ms IS NULL AND m.scope_json=j.scope_json
         WHERE r.owner_id=? AND r.space_id=? AND r.task_id=? AND j.owner_id=r.owner_id AND j.space_id=r.space_id AND j.task_id=r.task_id
         ORDER BY r.attempt").map_err(db_error)?;
@@ -250,17 +250,24 @@ pub(super) fn detail(db: &Connection, owner: &str, space: &str, id: &str) -> Res
             .collect(),
     );
     if row["state"] == "completed" {
-        let (candidate,evidence,ref_id,expected):(String,String,String,String)=db.query_row(
-            "SELECT m.body_json,t.evidence_json,m.message_id,json_extract(t.grant_json,'$.candidate_digest')
+        let (candidate,evidence,ref_id,expected,journal,raw):(String,String,String,String,String,Option<String>)=db.query_row(
+            "SELECT m.body_json,t.evidence_json,m.message_id,json_extract(t.grant_json,'$.candidate_digest'),
+                    j.result_hash,j.result_json
             FROM tasks t JOIN tool_journal j USING(owner_id,space_id,task_id,session_id)
             JOIN messages m USING(owner_id,space_id,session_id)
             WHERE t.owner_id=? AND t.space_id=? AND t.task_id=? AND j.execution_id=? AND j.state='completed'
-            AND j.result_ref=t.result_ref AND m.message_id=j.result_ref AND m.role='assistant' AND m.turn_id=t.task_id
-            AND m.scope_json=t.scope_json AND m.deleted_at_ms IS NULL AND m.privacy_mode='local_only' AND j.result_hash=?",
-            params![owner,space,id,execution,field(&row,"hash")?],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))
+            AND coalesce(j.result_ref,json_extract(j.result_json,'$.output_ref'))=t.result_ref
+            AND m.message_id=t.result_ref AND m.role='assistant' AND m.turn_id=t.task_id
+            AND m.scope_json=t.scope_json AND m.deleted_at_ms IS NULL AND m.privacy_mode='local_only'",
+            params![owner,space,id,execution],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))
             .optional().map_err(db_error)?.ok_or(DENIED)?;
         let candidate = parse(&candidate)?;
         let hash = sha256(field(&candidate, "output")?.as_bytes());
+        if let Some(raw) = raw {
+            bots::method_receipts::verify(db, &execution, &ref_id, &hash, &journal, &raw)?;
+        } else if journal != hash {
+            return Err(DENIED);
+        }
         let fact = proof(&d, &ref_id, &hash, field(&candidate, "evidence")?, attempt);
         if digest(&candidate) != expected
             || row["hash"] != hash
@@ -623,8 +630,20 @@ pub(super) fn finish(
         candidate.clone(),
         &local.to_string(),
     )?;
-    one(db.execute("UPDATE tool_journal SET state='completed',result_ref=?,result_hash=? WHERE execution_id=? AND state='dispatched'",
-        params![output,hash,execution]))?;
+    let receipt = if d.action == "checklist" {
+        bots::method_receipts::completion(db, execution, &hash)?
+    } else {
+        None
+    };
+    if let Some(receipt) = receipt {
+        if receipt.reference != output {
+            return Err(DENIED);
+        }
+        receipt.settle(db, execution)?;
+    } else {
+        one(db.execute("UPDATE tool_journal SET state='completed',result_ref=?,result_hash=? WHERE execution_id=? AND state='dispatched'",
+            params![output,hash,execution]))?;
+    }
     one(db.execute("UPDATE tasks SET state='completed',revision=revision+1,result_ref=?1,
         evidence_json=json_insert(evidence_json,'$[#]',json(?2)),grant_json=json_set(grant_json,'$.candidate_digest',?3)
         WHERE owner_id=?4 AND space_id=?5 AND task_id=?6 AND revision=?7",

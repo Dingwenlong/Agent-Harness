@@ -1,5 +1,13 @@
 // Ordinary member UI. Decisions use the independently versioned Win32 manifest.
 export const botLocale={
+  "lm.recovery":["核对记忆与学习记录","Verify memory and learning records","確認記憶與學習紀錄"],
+  "lm.personal":["个人记忆","Personal memory","個人記憶"],
+  "lm.project":["项目 {id}","Project {id}","專案 {id}"],
+  "lm.snapshot":["当前修订与状态摘要","Current revision and state digest","目前版本與狀態摘要"],
+  "lm.memory.correct":["保存记忆","Save memory","儲存記憶"],
+  "lm.memory.revoke":["撤销记忆","Revoke memory","撤銷記憶"],
+  "lm.learning.propose":["记录学习依据","Record learning evidence","記錄學習依據"],
+  "lm.learning.withdraw":["撤回学习依据","Withdraw learning evidence","撤回學習依據"],
   "bm.execution":["执行方式","Execution mode","執行方式"],
   "bm.device":["本机清单","Local checklist","本機清單"],
   "bm.network":["联网模型 · 需确认","Online model · Review required","連線模型 · 需確認"],

@@ -134,7 +134,7 @@ pub(in crate::local_tasks::store) fn verify(
     owner: &str,
     version: i64,
 ) -> Result<()> {
-    if !valid_id(owner) || !matches!(version, 8 | 9 | 10) {
+    if !valid_id(owner) || !matches!(version, 8 | 9 | 10 | 11) {
         return Err(DENIED);
     }
     valid_header(db, version)?;
@@ -142,6 +142,7 @@ pub(in crate::local_tasks::store) fn verify(
         8 => schema_matches(db, &reference8()?)?,
         9 => verify_schema9(db)?,
         10 => ctsk10::verify_schema10(db)?,
+        11 => ctsk11::verify_schema11(db)?,
         _ => return Err(DENIED),
     }
     let ok: bool = db
@@ -161,7 +162,7 @@ pub(in crate::local_tasks::store) fn verify(
     sessions::check_bindings(db, owner)?;
     dispatch::check(db, owner)?;
     events::check(db, owner)?;
-    if matches!(version, 9 | 10) {
+    if matches!(version, 9 | 10 | 11) {
         // The imported CTPA owner is read-only and can never hold new rights.
         let foreign: bool = db
             .query_row(
@@ -174,8 +175,11 @@ pub(in crate::local_tasks::store) fn verify(
             return Err(DENIED);
         }
     }
-    if version == 10 {
+    if matches!(version, 10 | 11) {
         ctsk10::check(db, owner)?;
+    }
+    if version == 11 {
+        ctsk11::check(db, owner)?;
     }
     Ok(())
 }

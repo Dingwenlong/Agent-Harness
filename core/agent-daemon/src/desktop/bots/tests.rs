@@ -106,6 +106,172 @@ fn submit(ch: &mut Channel, t: &Tasks, request: Value, space: Option<&str>) -> V
     saved
 }
 
+fn accepted_checklist(t: &Tasks, home: &str) -> String {
+    let id = nonce().unwrap()[..32].to_string();
+    let sid = &nonce().unwrap()[..32];
+    let goal = "核实场地；准备清单";
+    store(t, Some(home), true, |db, _| {
+        let generation = db.write_session(serde_json::from_value(json!({
+            "space":home,"id":sid,"generation":0,"goal":"","model":"auto","kind":"","sources":[],
+            "message":{"goal":goal,"response":"本机清单","edit":false}
+        })).unwrap())?;
+        let draft =
+            serde_json::from_value(json!({"space":home,"session":sid,"generation":generation,
+            "id":id,"goal":goal,"revision":1,"mode":"work","action":"checklist","sources":[]}))
+            .unwrap();
+        let preview = db.preview(&draft)?;
+        let queued = db.submit(&draft, preview["digest"].as_str().unwrap())?;
+        db.control_async(
+            serde_json::from_value(json!({"space":home,"id":id,"revision":queued["revision"],
+            "op_key":&nonce()?[..32],"action":"advance"}))
+            .unwrap(),
+        )?;
+        db.checklist_drain()?;
+        let done = db.detail(home, &id)?;
+        assert_eq!(done["state"], "completed", "{}", done["failure"]);
+        db.review(
+            home,
+            &id,
+            done["revision"].as_i64().unwrap(),
+            done["hash"].as_str().unwrap(),
+            true,
+        )
+    })
+    .unwrap();
+    id
+}
+
+#[test]
+fn desktop_learning_lite_three_languages_and_maintenance_only() {
+    let mut exercised = false;
+    runtime::root::with_learning_profile(|root, ledger, version| {
+        let mut t = Tasks::new(root, ledger.authority.clone());
+        let owner = ledger.owner.clone();
+        let home = &agent_proto::digest(&("task_space_v1", &owner, "home"))[..32];
+        t.inner.lock().unwrap().attach(ledger);
+        let base = t
+            .call(json!({"op":"task_space_v1","create":false,"owner":owner}))
+            .unwrap();
+        let mut hello = base.clone();
+        let mut ch = Channel::new(Some(Arc::new(Lite::automated_cancel().unwrap())));
+        ch.negotiate(&mut t, false, &mut hello);
+        ch.negotiate_learning(&t, true, &mut hello);
+        let correct = json!({"action":"memory.correct","domain":"personal","expected":0,"content":"Keep headings"});
+        if version != 11 {
+            assert!(hello.get("learning_actions").is_none());
+            assert_eq!(prepare(&mut ch, &t, correct, None), Err(DENIED));
+            return;
+        }
+        exercised = true;
+        assert!(!t.center_bots);
+        let scoped = json!({"action":"memory.correct","domain":"bot","bot_id":"a".repeat(32),"expected":0,"content":"Local only"});
+        assert_eq!(prepare(&mut ch, &t, scoped, Some(home)), Err(DENIED));
+        assert_eq!(
+            rpc(
+                &mut ch,
+                &t,
+                json!({"op":"bot.read","space":home,"request":{
+            "action":"memory.list","domain":"bot","bot_id":"a".repeat(32)}})
+            ),
+            Err(DENIED)
+        );
+        assert!(hello["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("memory_decision_v1")));
+        assert_eq!(
+            prepare(&mut ch, &t, correct.clone(), Some(home)),
+            Err("ERR_SCOPE_INVALID")
+        );
+        let list = json!({"op":"bot.read","request":{"action":"memory.list","domain":"personal"}});
+        let ticket = prepare(&mut ch, &t, correct.clone(), None).unwrap();
+        let declined = rpc(&mut ch, &t, ticket.clone()).unwrap();
+        assert_eq!(declined["status"], "rejected");
+        assert_eq!(declined["request_digest"], ticket["request_digest"]);
+        assert_eq!(rpc(&mut ch, &t, ticket), Err(STALE));
+        assert_eq!(rpc(&mut ch, &t, list.clone()).unwrap()["items"], json!([]));
+
+        // Accept on the private desktop. Exercise null caller.space and evidence
+        // tied to a real accepted task via the same transport as bot decisions.
+        let ui = Arc::new(Lite::automated().unwrap());
+        ch.ui = Some(ui.clone());
+        ui.set_locale("en");
+        let mut query = prepare(&mut ch, &t, correct.clone(), None).unwrap();
+        let saved = rpc(&mut ch, &t, query.clone()).unwrap();
+        assert_eq!(saved["status"], "accepted", "{saved}");
+        query.as_object_mut().unwrap().remove("intent_ref");
+        query["op"] = json!("operation.get");
+        assert_eq!(
+            rpc(&mut ch, &t, list.clone()).unwrap()["items"][0]["content"],
+            correct["content"]
+        );
+        ui.set_locale("zh-TW");
+        let task = accepted_checklist(&t, home);
+        let propose =
+            json!({"action":"learning.propose","domain":"project","expected":0,"task":task});
+        let credit = submit(&mut ch, &t, propose.clone(), Some(home));
+        ui.set_locale("zh-CN");
+        let amended = submit(
+            &mut ch,
+            &t,
+            json!({"action":"memory.correct","domain":"personal",
+            "expected":1,"target":saved["target"],"content":"保留小标题"}),
+            None,
+        );
+        assert_eq!(amended["revision"], 2);
+        let recall = ch.recall.clone();
+        drop(ch);
+        assert!(!recall.load(Ordering::Acquire));
+        t.disconnect();
+        t.authority = t.authority.reconnect().unwrap();
+
+        let mut readonly = Channel::new(None);
+        let mut no_ui = base.clone();
+        readonly.negotiate(&mut t, false, &mut no_ui);
+        readonly.negotiate_learning(&t, true, &mut no_ui);
+        assert_eq!(
+            no_ui["learning_actions"],
+            json!(["operation.get", "learning.status"])
+        );
+        assert_eq!(rpc(&mut readonly, &t, query.clone()).unwrap(), saved);
+        assert_eq!(rpc(&mut readonly, &t, list.clone()), Err(DENIED));
+        assert_eq!(
+            prepare(&mut readonly, &t, correct.clone(), None),
+            Err(DENIED)
+        );
+        drop(readonly);
+        let mut off = Channel::new(Some(ui));
+        let mut resume = base;
+        off.negotiate(&mut t, false, &mut resume);
+        off.negotiate_learning(&t, false, &mut resume);
+        let caps = resume["capabilities"].as_array().unwrap();
+        assert!(caps.contains(&json!("learning_maintenance_v1")));
+        assert!(!caps.contains(&json!("memory_decision_v1")));
+        assert_eq!(resume["learning_workspace"], hello["learning_workspace"]);
+        assert_eq!(rpc(&mut off, &t, query).unwrap(), saved);
+        assert_eq!(prepare(&mut off, &t, correct, None), Err(DENIED));
+        assert_eq!(prepare(&mut off, &t, propose, Some(home)), Err(DENIED));
+        let redacted = rpc(&mut off, &t, list.clone()).unwrap();
+        assert_eq!(redacted["items"][0]["content"], "");
+        submit(
+            &mut off,
+            &t,
+            json!({"action":"memory.revoke","domain":"personal",
+            "expected":2,"target":saved["target"]}),
+            None,
+        );
+        submit(
+            &mut off,
+            &t,
+            json!({"action":"learning.withdraw","domain":"project",
+            "expected":1,"target":credit["target"]}),
+            Some(home),
+        );
+        assert_eq!(rpc(&mut off, &t, list).unwrap()["items"], json!([]));
+    });
+    assert!(exercised, "missing CTSK 11 desktop fixture");
+}
+
 #[test]
 fn exact_frames_and_handshake_reject_client_approval() {
     let body = json!({"op":"task_space_v1","create":false,"owner":"x","bots":true});

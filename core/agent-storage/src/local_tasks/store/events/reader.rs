@@ -249,7 +249,7 @@ impl Watch {
 }
 
 // This reader owns no execution capabilities, service mutex or pipe sink.
-pub struct Reader(Connection);
+pub struct Reader(Connection, i64);
 impl Reader {
     pub(in crate::local_tasks::store) fn into_connection(self) -> Connection {
         self.0
@@ -283,17 +283,45 @@ impl Reader {
                 ctsk9::schema::verify_schema9(&tx)?;
                 ctsk9::schema::register_read(&tx)?;
             }
-            10 => {
-                ctsk10::verify_schema10(&tx)?;
+            10 | 11 => {
+                bots::verify_member_schema(&tx)?;
                 ctsk9::schema::register_read(&tx)?;
             }
             _ => return Err(DENIED),
         }
         tx.commit().map_err(db_error)?;
-        Ok(Self(db))
+        Ok(Self(db, version))
+    }
+
+    // Opening a WAL reader and using it are separate snapshots. Reconfirm
+    // the original schema generation in the snapshot serving the caller.
+    pub(in crate::local_tasks::store) fn verify_snapshot(
+        db: &Connection,
+        expected: i64,
+    ) -> Result<()> {
+        if db.is_autocommit()
+            || !db
+                .query_row(
+                    "SELECT user_version=?1 AND application_id=0x4354534b AND query_only=1
+             FROM pragma_user_version,pragma_application_id,pragma_query_only",
+                    [expected],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(db_error)?
+        {
+            return Err(DENIED);
+        }
+        match expected {
+            8 => Ok(()),
+            9 => ctsk9::schema::verify_schema9(db),
+            10 => ctsk10::verify_schema10(db),
+            11 => ctsk11::history_enabled(db).map(drop),
+            _ => Err(DENIED),
+        }
     }
     pub fn poll(&self, watch: &Watch, after: i64) -> Result<Vec<Change>> {
         let tx = self.0.unchecked_transaction().map_err(db_error)?;
+        Self::verify_snapshot(&tx, self.1)?;
         watch.changes(&tx, after).map(|(_, changes)| changes)
     }
 }

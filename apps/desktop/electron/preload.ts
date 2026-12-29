@@ -3,6 +3,7 @@ import type { Desktop } from "../shared/desktop"
 import type {FileOffer} from "../shared/conversation"
 import type {ProfileRequest} from "../shared/projectTasks"
 import type {TeamFields} from "../shared/homeChat"
+import {isLearnCommand} from "../shared/learning"
 
 // The workspace can read a profile, but cannot supply a new permission
 // payload. Capture the displayed controls before the page handles the click.
@@ -81,6 +82,7 @@ function captureChat(event:MouseEvent|KeyboardEvent){
     fields={required:inputs[0].value,source:inputs[1].value,examples:inputs[2].value}
   }
   const body=field.value.trim()
+  if(isLearnCommand(body))return
   const bound=chatGesture={ticket:button.dataset.chatTicket,body,...body!==field.value?{original:field.value}:{},...(fields&&{fields})}
   setTimeout(()=>{if(chatGesture===bound)chatGesture=undefined},0)
 }
@@ -106,7 +108,36 @@ window.addEventListener("click",event=>{
   const key=transfer=button.dataset.runtimeHandoff
   setTimeout(()=>{if(transfer===key)transfer=undefined},0)
 },true)
+// One trusted click allows just its named learning action in this turn.
+// The host separately verifies the document and the native review.
+let learningClick:{action:string}|undefined
+window.addEventListener("click",function captureLearning(event){
+  learningClick=undefined
+  if(!event.isTrusted||!document.hasFocus()||!(event.target instanceof Element))return
+  const button=event.target.closest<HTMLButtonElement>("button[data-learning-action]:enabled")
+  if(!button?.dataset.learningAction||!button.getClientRects().length||button.closest("[inert]"))return
+  const key=learningClick={action:button.dataset.learningAction}
+  setTimeout(()=>{if(learningClick===key)learningClick=undefined},0)
+},true)
+function learningGesture(action:unknown){
+  const click=learningClick
+  learningClick=undefined
+  if(!click||click.action!==action||!document.hasFocus())throw Error("ERR_LEARNING_CHANGED")
+}
 const api: Desktop = {
+  learning:{
+    available:()=>ipcRenderer.invoke("project-learning-available"),
+    clear:()=>ipcRenderer.invoke("project-learning-clear"),
+    read:(space,request)=>ipcRenderer.invoke("project-learning-read",{space,request}),
+    recover:async space=>{
+      learningGesture("recover")
+      return ipcRenderer.invoke("project-learning-recover",space)
+    },
+    apply:async(space,request)=>{
+      learningGesture(request?.action)
+      return ipcRenderer.invoke("project-learning-apply",{space,request})
+    },
+  },
   bots:{
     available:()=>ipcRenderer.invoke("project-bot-available"),
     recover:space=>ipcRenderer.invoke("project-bot-recover",space),

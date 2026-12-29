@@ -1,0 +1,136 @@
+import {useEffect,useLayoutEffect,useRef,useState} from "react"
+import {BookOpenCheck,ChevronRight,RefreshCw} from "lucide-react"
+import type {LearningApi,LearningItem,LearningPreview} from "../../../shared/learning"
+import {text as tr} from "../../../shared/uiLocale"
+import "./localLearning.css"
+
+type Props={space:string;session?:string;task?:string;bot?:string}
+type Mode=Awaited<ReturnType<LearningApi["available"]>>
+type Domain="personal"|"project"|"session"|"bot"
+
+// A new recipient remounts the entire editor. Even an already-issued click
+// cannot put the old list, evidence or draft in another project.
+export function LocalLearning(props:Props){
+  const api=window.harness.learning
+  const [mode,set]=useState<Mode>()
+  const [open,toggle]=useState(!!props.bot)
+  const [domain,select]=useState<Domain>(props.bot?"bot":"project")
+  useEffect(()=>{
+    let current=true
+    void api?.available().then(m=>{if(current)set(m)}).catch(()=>{})
+    return ()=>{current=false}
+  },[api])
+  if(!api||!mode||!(mode.enabled||mode.maintenance||mode.lookupOnly)||props.bot&&!mode.bots)
+    return props.bot?<p>{tr("bm.noMemory")}</p>:null
+  return <section className="ll-panel">
+    {!props.bot&&<button className="ll-head" aria-expanded={open} onClick={()=>toggle(!open)}>
+      <BookOpenCheck size={16}/>{tr("ll.title")}<ChevronRight size={14}/></button>}
+    {open&&<>
+      {!props.bot&&<div className="ll-tabs" role="group" aria-label={tr("ll.title")}>
+        {(["personal","project","session"] as const).map(d=><button key={d} aria-pressed={domain===d}
+          onClick={()=>select(d)}>{tr("ll."+d)}</button>)}
+      </div>}
+      <LocalScope key={JSON.stringify([props.space,props.session,props.bot,props.task,domain])}
+        {...props} domain={domain} api={api} enabled={mode.enabled} lookupOnly={!!mode.lookupOnly}/>
+    </>}
+  </section>
+}
+
+function LocalScope({api,space,session,bot,task,domain,enabled,lookupOnly}:Props&{api:LearningApi;domain:Domain;enabled:boolean;lookupOnly:boolean}){
+  const owner=domain==="personal"?null:space
+  const scope={domain,...domain==="session"&&{session},...bot&&{bot_id:bot}}
+  const [entries,list]=useState<LearningItem[]>([])
+  const [draft,edit]=useState("")
+  const [selected,pick]=useState<LearningItem>()
+  const [preview,show]=useState<LearningPreview>()
+  const [message,tell]=useState("")
+  const [busy,setBusy]=useState(false)
+  const [offline,lost]=useState(false)
+  const [revision,reload]=useState(0)
+  const generation=useRef(0)
+  const writing=useRef(false)
+  const refresh=()=>reload(n=>n+1)
+  const clear=()=>{list([]);show(undefined);pick(undefined);edit("")}
+  useLayoutEffect(()=>{
+    const seq=++generation.current
+    clear()
+    setBusy(true)
+    const stop=window.harness.projects.console?.onDisconnect(()=>{
+      generation.current++
+      clear();lost(true);tell("offline")
+    })
+    if(lookupOnly)setBusy(false)
+    else void api.read(owner,{...scope,action:"memory.list"}).then(result=>{
+      if(seq===generation.current)list(result.items)
+    }).catch(()=>{if(seq===generation.current)tell("error")})
+      .finally(()=>{if(seq===generation.current)setBusy(false)})
+    const expiry=setTimeout(()=>{
+      if(!lookupOnly&&generation.current===seq&&!writing.current){clear();tell("error");generation.current++}
+    },119000)
+    return ()=>{
+      clearTimeout(expiry)
+      generation.current++;stop?.()
+      void api.clear().catch(()=>{})
+    }
+  },[revision])
+  function act(action:string,fields:Record<string,unknown>={}){
+    if(busy||offline||writing.current)return
+    const seq=generation.current
+    tell("");setBusy(true);writing.current=true
+    const work=action==="recover"?api.recover(owner):
+      action==="learning.preview"?api.read(owner,{...scope,action,task}):
+      api.apply(owner,{...scope,action,...fields})
+    void work.then(result=>{
+      if(generation.current!==seq)return
+      if(typeof result==="object"&&"preview" in result){show(result);return}
+      tell(result==="pending"?"pending":result==="none"?"nothing":result==="cleared"?"cleared":"done")
+      refresh()
+    }).catch((e:unknown)=>{
+      if(seq!==generation.current)return
+      if(String(e).includes("ERR_LEARNING_CANCELLED"))return
+      clear()
+      tell(String(e).includes("ERR_LEARNING_UNKNOWN")?"pending":"error")
+    }).finally(()=>{
+      writing.current=false
+      if(seq===generation.current)setBusy(false)
+    })
+  }
+  const save=(source?:LearningItem)=>act("memory.correct",source?
+    {expected:0,content:tr("ll.detail"),usage:"detail",source:source.target,source_rev:source.revision}:
+    {expected:selected?.revision??0,content:draft.trim(),...selected&&{target:selected.target}})
+  return <fieldset className="ll-body" disabled={offline||busy} aria-busy={busy}>
+    <div className="ll-tools">
+      <small>{tr(lookupOnly?"ll.lookupOnly":enabled?"ll.hint":"ll.locked")}</small>
+      <button type="button" title={tr("ll.reload")} aria-label={tr("ll.reload")} onClick={()=>{tell("");refresh()}}><RefreshCw size={14}/></button>
+      <button type="button" data-learning-action="recover" onClick={()=>act("recover")}>{tr("ll.recover")}</button>
+    </div>
+    {message&&<small role="status">{tr("ll."+message)}</small>}
+    {enabled&&task&&owner&&<div className="ll-row">
+      {preview?<><strong>{preview.title}</strong><small>{tr("ll.group",{count:preview.count})}</small>
+        {!preview.expected&&<button type="button" data-learning-action="learning.propose"
+          onClick={()=>act("learning.propose",{preview:preview.preview,expected:preview.expected})}>{tr("ll.accept")}</button>}</>:
+        <button type="button" onClick={()=>act("learning.preview")}>{tr("ll.approve")}</button>}
+    </div>}
+    {entries.map((item,index)=>{
+      const fromTask=item.kind==="attribution"
+      const revoke=fromTask?"learning.withdraw":"memory.revoke"
+      return <div className="ll-row" key={item.target}>
+        <small>{tr(fromTask?"ll.source":"ll."+domain)} · {index+1} · v{item.revision}</small>
+        {item.content&&<p>{item.content}</p>}
+        <div className="ll-actions">
+          {enabled&&fromTask&&!bot&&<button type="button" data-learning-action="memory.correct" title={tr("ll.detailHelp")} onClick={()=>save(item)}>{tr("ll.adopt")}</button>}
+          {enabled&&!fromTask&&item.usage==="note"&&<button type="button" onClick={()=>{pick(item);edit(item.content)}}>{tr("ll.edit")}</button>}
+          <button type="button" data-learning-action={revoke} onClick={()=>act(revoke,{target:item.target,expected:item.revision})}>{tr(fromTask?"ll.withdraw":"ll.revoke")}</button>
+        </div>
+        {enabled&&fromTask&&!bot&&<small>{tr("ll.detailHelp")}</small>}
+      </div>
+    })}
+    {enabled&&<>
+      <textarea maxLength={512} rows={2} value={draft} placeholder={tr("ll.placeholder")} aria-label={tr("ll.title")} onChange={e=>edit(e.target.value)}/>
+      <div className="ll-actions">
+        {selected&&<button type="button" onClick={()=>{edit("");pick(undefined)}}>{tr("ll.cancel")}</button>}
+        <button type="button" disabled={!draft.trim()} data-learning-action="memory.correct" onClick={()=>save()}>{tr("ll.review")}</button>
+      </div>
+    </>}
+  </fieldset>
+}

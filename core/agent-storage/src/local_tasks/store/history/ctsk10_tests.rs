@@ -18,13 +18,13 @@ fn reader(dir: &Managed, version: i64) -> Connection {
     if version == 9 {
         ctsk9::schema::verify_schema9(&db).unwrap();
     } else {
-        ctsk10::verify_schema10(&db).unwrap();
+        bots::verify_member_schema(&db).unwrap();
     }
     let valid: bool = db
         .query_row(
             "SELECT ctsk9_sha256('abc')=?1 AND ctsk9_slice('a😀b',1,3)='😀'
          AND NOT EXISTS(SELECT 1 FROM pragma_function_list
-                        WHERE name IN ('ctsk8_writer','ctsk9_writer','ctsk10_writer'))
+                        WHERE name IN ('ctsk8_writer','ctsk9_writer','ctsk10_writer','ctsk11_writer'))
          AND (SELECT integrity_check FROM pragma_integrity_check LIMIT 1)='ok'
          AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
             [sha256(b"abc")],
@@ -74,8 +74,11 @@ fn scenario(version: i64, action: Action) {
     let plan = first.draft(&store.db, "把上一条缩短");
     let frozen = prepare(&store.db, &plan, &Options::default()).unwrap();
     assert_eq!(frozen.parts.len(), 2);
-    if version == 10 {
+    if matches!(version, 10 | 11) {
         upgrade(&mut store);
+    }
+    if version == 11 {
+        store.upgrade_test_v11().unwrap();
     }
     let (space, sid) = (&first.space, &first.sid);
     let db = &mut store.db;
@@ -121,7 +124,11 @@ fn scenario(version: i64, action: Action) {
          BEGIN SELECT RAISE(ABORT,'simulated write error'); END",
         )
         .unwrap();
-    assert_eq!(apply(&mut store), Err(UNAVAILABLE));
+    // CTSK 11 rejects temporary objects before any policy write.
+    assert_eq!(
+        apply(&mut store),
+        Err(if version == 11 { DENIED } else { UNAVAILABLE })
+    );
     store
         .db
         .execute_batch("DROP TRIGGER temp.refuse_revoke")
@@ -190,11 +197,24 @@ fn revocation_and_atomic_failure_on_v10() {
 }
 
 #[test]
+fn ctsk11_revocation_preserves_recipient_and_project_isolation() {
+    for action in [
+        Action::Regrant,
+        Action::Archive,
+        Action::Ban,
+        Action::Required,
+    ] {
+        scenario(11, action);
+    }
+}
+
+#[test]
 fn incompatible_headers_and_missing_policy_never_skip_revocation() {
     let (_dir, mut store, case) = fixture();
     case.policy(&store.db, "project", "project");
     for (key, wrong, correct) in [
         ("application_id", 1, 0x4354534b),
+        ("user_version", 12, 9),
         ("user_version", 11, 9),
         ("user_version", 10, 9),
     ] {
@@ -344,15 +364,39 @@ fn offline_cutover_and_in_place_recovery_preserve_the_same_file_and_history() {
 
 #[test]
 fn stale_writer_and_legacy_readers_cannot_open_candidate() {
+    access(10)
+}
+
+#[test]
+fn ctsk11_cache_parent_worker_reader_and_old_connections() {
+    access(11)
+}
+
+fn access(version: i64) {
     let (dir, mut store, case) = fixture();
+    if version == 11 {
+        upgrade(&mut store);
+    }
     let old = store.workers.reserve(&store.db).unwrap();
     for probe in PROBES {
         assert_eq!(old.prepare_cached(probe).unwrap().execute([]).unwrap(), 0);
     }
-    upgrade(&mut store);
+    if version == 11 {
+        store.upgrade_test_v11().unwrap();
+        assert_eq!(
+            Store::existing_pre_learning(&dir.0, OWNER, crate::local_tasks::test_executors()).err(),
+            Some("schema_incompatible")
+        );
+        assert!(cloud::connection_pre_learning(&dir.0, OWNER).is_err());
+    } else {
+        upgrade(&mut store);
+    }
     for probe in PROBES {
         let err = old.prepare_cached(probe).unwrap().execute([]).unwrap_err();
-        assert!(err.to_string().contains("ctsk10_writer"), "{err}");
+        assert!(
+            err.to_string().contains(&format!("ctsk{version}_writer")),
+            "{err}"
+        );
     }
     assert_eq!(enabled(&old), Err(DENIED));
     assert_eq!(store.workers.reserve(&old).err(), Some(DENIED));
@@ -367,11 +411,22 @@ fn stale_writer_and_legacy_readers_cannot_open_candidate() {
     let file = ctsk10::physical(&store.db).unwrap();
     for writer in [&store.db, &opened.db, &worker, &cloud] {
         assert_eq!(ctsk10::writer(writer).unwrap(), file);
+        if version == 11 {
+            assert_eq!(ctsk11::writer(writer).unwrap(), file);
+        }
         for sql in PROBES {
             assert_eq!(writer.execute(sql, []).unwrap(), 0);
         }
     }
-    for name in ["ctsk8_writer", "ctsk9_writer", "ctsk10_writer"] {
+    for name in [
+        "ctsk8_writer",
+        "ctsk9_writer",
+        "ctsk10_writer",
+        "ctsk11_writer",
+    ]
+    .into_iter()
+    .take((version - 7) as usize)
+    {
         let bad = cloud::connection(&dir.0, OWNER).unwrap();
         bad.remove_function(name, 0).unwrap();
         assert_eq!(opened.workers.reserve(&bad).err(), Some(DENIED));
@@ -385,12 +440,17 @@ fn stale_writer_and_legacy_readers_cannot_open_candidate() {
         )
         .unwrap();
     assert_eq!(opened.workers.reserve(&cloud).err(), Some(DENIED));
-    drop(reader(&dir, 10));
+    let independent = reader(&dir, version);
+    events::Reader::verify_snapshot(&independent, version).unwrap();
+    independent.execute_batch("ROLLBACK").unwrap();
     store
         .db
-        .execute_batch("DROP TRIGGER writer10_tasks_DELETE")
+        .execute_batch(&format!("DROP TRIGGER writer{version}_tasks_DELETE"))
         .unwrap();
     assert_eq!(rules(&mut store, &case.space, 1, true, ""), Err(DENIED));
+    let tx = independent.unchecked_transaction().unwrap();
+    assert!(events::Reader::verify_snapshot(&tx, version).is_err());
+    tx.rollback().unwrap();
     assert!(events::Reader::open(&dir.0).is_err());
     assert!(opened.workers.reserve(&opened.db).is_err());
     assert!(cloud::connection(&dir.0, OWNER).is_err());

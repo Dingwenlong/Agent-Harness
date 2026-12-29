@@ -523,6 +523,7 @@ impl<'a> MemoryPort<'a> {
         samples: &[Sample],
         changed_task: Option<&str>,
         changed_mode: bool,
+        new_root: bool,
     ) -> Result<()> {
         self.refresh_instruction(samples)?;
         let now: i64 = self
@@ -564,7 +565,28 @@ impl<'a> MemoryPort<'a> {
         }
         // A bounded local pro/contra pass. Hybrid checks the changed signal;
         // deep mode additionally revisits dormant hypotheses every two roots.
-        let deep = self.mode()? == "deep_dialectic" && (changed_mode || samples.len() % 2 == 0);
+        let deep = self.mode()? == "deep_dialectic"
+            && (changed_mode
+                || if bots::learning::installed(self.db)? {
+                    // Feedback or a replay of a pair's second member must
+                    // not retrigger the already consumed review.
+                    match changed_task.filter(|_| new_root) {
+                        Some(task) => self
+                            .db
+                            .query_row(
+                                "SELECT EXISTS(SELECT 1 FROM review_seen s
+                        JOIN review_pair p ON p.owner_id=s.owner_id AND p.space_id=s.space_id
+                        AND p.session_id=s.session_id AND p.second_id=s.id
+                        WHERE s.owner_id=? AND s.space_id=? AND s.session_id=? AND s.root_id=?)",
+                                [self.owner, self.space, self.sid, task],
+                                |r| r.get(0),
+                            )
+                            .map_err(db_error)?,
+                        None => false,
+                    }
+                } else {
+                    samples.len() % 2 == 0
+                });
         let candidates = [
             Preference::Concise,
             Preference::Detailed,
@@ -759,6 +781,24 @@ pub fn record_review(db: &Connection, owner: &str, space: &str, sid: &str, id: &
     if db.is_autocommit() {
         return Err(DENIED);
     }
+    let new_root = if bots::learning::installed(db)? {
+        // The same transaction appends a root at most once. Neither a
+        // replay nor a projection read can advance the review clock.
+        db.execute(
+            "INSERT INTO review_seen(owner_id,space_id,session_id,root_id,event_id)
+          SELECT r.owner_id,r.space_id,r.session_id,r.root_id,r.event_id FROM review_live r
+          WHERE r.owner_id=? AND r.space_id=? AND r.session_id=? AND r.task_id=?
+            AND NOT EXISTS(SELECT 1 FROM review_legacy_root l WHERE l.owner_id=r.owner_id
+                AND l.space_id=r.space_id AND l.session_id=r.session_id AND l.root_id=r.root_id)
+            AND NOT EXISTS(SELECT 1 FROM review_seen s WHERE s.owner_id=r.owner_id
+                AND s.space_id=r.space_id AND s.session_id=r.session_id AND s.root_id=r.root_id)",
+            [owner, space, sid, id],
+        )
+        .map_err(db_error)?
+            == 1
+    } else {
+        false
+    };
     let port = match MemoryPort::bind(db, owner, space, sid) {
         Ok(p) => p,
         Err(UNAVAILABLE) => return Err(UNAVAILABLE),
@@ -767,7 +807,7 @@ pub fn record_review(db: &Connection, owner: &str, space: &str, sid: &str, id: &
     port.cloud_review(id)?;
     let samples = port.samples()?;
     if samples.iter().any(|s| s.id == id) {
-        port.refresh(&samples, Some(id), false)?;
+        port.refresh(&samples, Some(id), false, new_root)?;
         port.summarize(&samples)?;
     }
     Ok(())
@@ -788,6 +828,10 @@ pub fn handle(
         .map_err(db_error)?;
     let port = MemoryPort::bind(&tx, owner, space, sid)?;
     let mut samples = port.samples()?;
+    let changed_mode = match &command {
+        Request::Mode { mode, .. } => !bots::learning::installed(&tx)? || *mode != port.mode()?,
+        _ => false,
+    };
     port.manage(&command, &samples)?;
     if matches!(
         command,
@@ -804,7 +848,7 @@ pub fn handle(
         | Request::Correct { task, .. } => Some(task.as_str()),
         _ => None,
     };
-    port.refresh(&samples, feedback, matches!(command, Request::Mode { .. }))?;
+    port.refresh(&samples, feedback, changed_mode, false)?;
     let result = port.build_turn_context(&command, &samples)?;
     tx.commit().map_err(db_error)?;
     Ok(result)
@@ -813,22 +857,33 @@ pub fn handle(
 /// Read-only task projection. The caller already pins the preview transaction.
 /// Recheck evidence and time even when no UI context has been built recently.
 pub fn local(db: &Connection, owner: &str, space: &str, sid: &str) -> Result<Vec<String>> {
+    Ok(local_turn(db, owner, space, sid, true)?.0)
+}
+
+pub(super) fn local_turn(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    sid: &str,
+    checklist: bool,
+) -> Result<(Vec<String>, Option<String>)> {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(db_error)?;
     if version < 6 {
-        return Ok(vec![]);
+        return Ok((vec![], None));
     }
     let port = match MemoryPort::bind(db, owner, space, sid) {
         Ok(port) => port,
         Err(UNAVAILABLE) => return Err(UNAVAILABLE),
-        Err(_) => return Ok(vec![]),
+        Err(_) => return Ok((vec![], None)),
     };
-    local_values(db, &port, None)
+    local_values(db, &port, None, checklist)
 }
 
 pub(super) struct CheckedLocal {
     pub labels: Vec<String>,
+    pub learning: Option<String>,
     pub versions: Vec<(String, i64)>,
 }
 
@@ -841,16 +896,21 @@ pub(super) fn checked_local(
 ) -> Result<CheckedLocal> {
     let port = MemoryPort::bind(db, owner, space, sid)?;
     let mut versions = Vec::new();
-    let labels = local_values(db, &port, Some(&mut versions))?;
+    let (labels, learning) = local_values(db, &port, Some(&mut versions), true)?;
     versions.sort_unstable();
-    Ok(CheckedLocal { labels, versions })
+    Ok(CheckedLocal {
+        labels,
+        versions,
+        learning,
+    })
 }
 
 fn local_values(
     db: &Connection,
     port: &MemoryPort<'_>,
     mut versions: Option<&mut Vec<(String, i64)>>,
-) -> Result<Vec<String>> {
+    checklist: bool,
+) -> Result<(Vec<String>, Option<String>)> {
     let mut entries = port.entries()?;
     let note = port.note()?;
     if versions.is_some() {
@@ -915,7 +975,7 @@ fn local_values(
         .collect::<Vec<_>>();
     if let Some(n) = note.filter(|n| n.active() && n.confirmed) {
         if n.explicit || n.supported(&port.samples()?) {
-            if let Some(proof) = versions {
+            if let Some(proof) = versions.as_mut() {
                 proof.push((port.note_id(), n.version));
             }
             local.push(n.text);
@@ -923,7 +983,22 @@ fn local_values(
             return Err(DENIED);
         }
     }
-    Ok(local)
+    let mut learning = None;
+    if checklist
+        && !local
+            .iter()
+            .any(|s| s == Preference::Concise.label() || s == Preference::Detailed.label())
+        && bots::learning::installed(db)?
+    {
+        if let Some(source) = bots::learning::detail_source(db, port.owner, port.space, port.sid)? {
+            local.push(Preference::Detailed.label().to_owned());
+            learning = Some(digest(&source));
+            if let Some(v) = versions {
+                v.push(source);
+            }
+        }
+    }
+    Ok((local, learning))
 }
 
 /// Production senders must re-query this projection at disclosure and again

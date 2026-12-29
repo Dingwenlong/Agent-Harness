@@ -4,6 +4,7 @@ import type {BotApi,BotLaunch,BotPick,BotTool} from "../../../shared/bots"
 import {MemberProgress,ToolScope,TrialRoute} from "./modelMember"
 import {text as tr,uiLocale} from "../../../shared/uiLocale"
 import "./botMembers.css"
+import {LocalLearning} from "../learning/localLearning"
 
 type Binding={
   binding_rev:number|null;version:number|null;control_epoch:number;change_rev:number
@@ -262,7 +263,7 @@ function MemberView({details,tab,show,mode,write,space,onPick,onOpen}:{
           <button onClick={()=>show("role")}>{tr("bm.setup")}<ChevronRight/></button>}
       </>}
       {tab==="role"&&<RolePanel details={details} mode={mode} write={write} space={space}/>}
-      {tab==="memory"&&<p>{tr("bm.noMemory")}</p>}
+      {tab==="memory"&&(row.available||row.model_member?<LocalLearning space={space} bot={row.bot_id}/>:<p>{tr("bm.noMemory")}</p>)}
       {tab==="skills"&&(network?<><p>{tr("bm.toolLimit")}</p>
         <ToolScope tools={(details.bound??details.draft??details.published)?.role.boundary?.tools??[]}/></>:<><p>{tr("bm.boundary")}</p>
         {details.skills.length?<ol>{details.skills.map(s=><li key={s.slug}>{skillLabel(s)}</li>)}</ol>:

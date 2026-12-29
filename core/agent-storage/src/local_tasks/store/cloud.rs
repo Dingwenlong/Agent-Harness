@@ -158,7 +158,7 @@ fn version(db: &Connection) -> Result<i64> {
 
 fn check(db: &Connection, owner: &str) -> Result<()> {
     match version(db)? {
-        v @ (9 | 10) => return ctsk9::schema::verify(db, owner, v),
+        v @ (9 | 10 | 11) => return ctsk9::schema::verify(db, owner, v),
         8 => {}
         _ => return Err(DENIED),
     }
@@ -197,6 +197,10 @@ fn check(db: &Connection, owner: &str) -> Result<()> {
 }
 
 pub fn connection(path: &Path, owner: &str) -> Result<Connection> {
+    connect(path, owner, &[8, 9, 10, 11])
+}
+
+pub fn connection_pre_learning(path: &Path, owner: &str) -> Result<Connection> {
     connect(path, owner, &[8, 9, 10])
 }
 
@@ -232,6 +236,7 @@ fn connect(path: &Path, owner: &str, supported: &[i64]) -> Result<Connection> {
         8 => dispatch::writer(&tx)?,
         9 => ctsk9::schema::register(&tx)?,
         10 => ctsk10::register(&tx)?,
+        11 => ctsk11::register(&tx)?,
         _ => return Err(DENIED),
     }
     tx.commit().map_err(db_error)?;
@@ -256,12 +261,7 @@ impl Binding<'_> {
         let db = events::Reader::open(path)?.into_connection();
         let tx = db.unchecked_transaction().map_err(db_error)?;
         let v = version(&tx)?;
-        match v {
-            8 => {}
-            9 => ctsk9::schema::verify_schema9(&tx)?,
-            10 => ctsk10::verify_schema10(&tx)?,
-            _ => return Err(DENIED),
-        }
+        events::Reader::verify_snapshot(&tx, v)?;
         check_owners(&tx, self.owner, v)?;
         if !self.bound(&tx)? {
             return Err(DENIED);

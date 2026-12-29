@@ -50,6 +50,7 @@ impl Manifest {
         let added: &[&str] = match (old.version, self.version) {
             (8, 9) => &ADDED,
             (9, 10) => &ctsk10::ADDED,
+            (10, 11) if old.tables.len() == 78 => &ctsk11::ADDED,
             _ => return false,
         };
         self.schema != old.schema
@@ -60,7 +61,9 @@ impl Manifest {
                 .all(|(k, v)| self.tables.get(k) == Some(v))
             && added.iter().all(|name| {
                 !old.tables.contains_key(*name)
-                    && self.tables.get(*name).is_some_and(|v| v.count == 0)
+                    && self.tables.get(*name).is_some_and(|v| {
+                        v.count == 0 || (self.version == 11 && ctsk11::SEALED.contains(name))
+                    })
             })
     }
 }
@@ -156,8 +159,13 @@ pub(super) fn manifest(db: &Connection) -> Result<Manifest> {
     let version: i64 = db
         .query_row("PRAGMA main.user_version", [], |r| r.get(0))
         .map_err(db_error)?;
-    if !valid || !matches!(version, 8 | 9 | 10) {
+    if !valid || !matches!(version, 8 | 9 | 10 | 11) {
         return Err(DENIED);
+    }
+    // This manifest is used only within a fenced cutover. On a restart
+    // reconstruct the six seed projections from the unchanged original rows.
+    if version == 11 {
+        ctsk11::verify_seals(db)?;
     }
     let schema = content(
         db,

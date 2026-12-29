@@ -14,10 +14,17 @@ fn draft(s: &mut Store, space: &str, session: &str, goal: &str, generation: i64)
 }
 
 fn fixture() -> (Managed, Store, Caller, Value) {
+    fixture_at(false)
+}
+
+fn fixture_at(v11: bool) -> (Managed, Store, Caller, Value) {
     let path = Managed::new();
     let mut s = Store::open(&path.0, OWNER, true).unwrap();
     s.upgrade_test_v9().unwrap();
     s.upgrade_test_v10().unwrap();
+    if v11 {
+        s.upgrade_test_v11().unwrap();
+    }
     let space = project_id(OWNER);
     let bot = seed(&mut s, &space);
     let sid = &nonce().unwrap()[..32];
@@ -51,7 +58,28 @@ fn counts(s: &Store) -> Vec<i64> {
 
 #[test]
 fn single_root_uses_original_delivery_and_exact_receipt() {
-    let (_path, mut s, ctx, r) = fixture();
+    single_root(fixture());
+}
+
+#[test]
+fn ctsk11_empty_order_uses_original_delivery_and_exact_receipt() {
+    single_root(fixture_at(true));
+}
+
+#[test]
+fn ctsk11_legacy_empty_binding_uses_v11_order_and_refuses_learn() {
+    let (path, mut s, ctx, r) = fixture();
+    s.upgrade_test_v11().unwrap();
+    for input in [" /LEARN ", "/learn\nnew", "/Learn 备注"] {
+        let mut q = r.clone();
+        q["goal"] = json!(input);
+        assert_eq!(s.bot_prepare(&ctx, KEY, &q, NOW).err(), Some(INVALID));
+    }
+    assert!(!order::learn("/learner"));
+    single_root((path, s, ctx, r));
+}
+
+fn single_root((_path, mut s, ctx, r): (Managed, Store, Caller, Value)) {
     let p = s.bot_prepare(&ctx, KEY, &r, NOW).unwrap();
     let concurrent = s.bot_prepare(&ctx, KEY, &r, NOW).unwrap();
     let competing = s
@@ -84,6 +112,18 @@ fn single_root_uses_original_delivery_and_exact_receipt() {
         .unwrap();
     let item = &rows["items"][0];
     assert_eq!(item["state"], "completed");
+    if s.schema_version().unwrap() == 11 {
+        assert!(s
+            .db
+            .query_row(
+                "SELECT method_count=0 AND method_digest=ctsk9_sha256('[]')
+            AND NOT EXISTS(SELECT 1 FROM assignment_method) AND NOT EXISTS(SELECT 1 FROM method_use)
+            FROM assignment_order",
+                [],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap());
+    }
     assert_eq!(item["outcome"], "pending");
     let task = item["task_id"].as_str().unwrap();
     center::assert_local_member(&s, ctx.project(), task, r["bot_id"].as_str().unwrap());
