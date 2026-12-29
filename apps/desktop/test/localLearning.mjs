@@ -33,6 +33,11 @@ async function launch(){
       learning:{
         available:async()=>window.mode,
         clear:async()=>{window.calls.push({action:"clear"})},
+        discardTeaching:async()=>{window.calls.push({action:"discard"})},
+        teach:async(owner,task,example)=>{
+          window.calls.push({action:"teaching",owner,task,example})
+          return example.verify?"test sample":example.steps.map(s=>s.slot).join(" ")
+        },
         read:async(owner,q)=>{
           window.calls.push({owner,...q})
           if(window.delay===q.domain){
@@ -55,14 +60,27 @@ async function launch(){
       }
     }
     let generation=0
-    window.mount=(locale="zh-CN",bot,enabled=true,lookupOnly=false)=>{
+    window.mount=(locale="zh-CN",bot,enabled=true,lookupOnly=false,handoff=false)=>{
       applyLocale(locale)
       window.answer=""
-      window.mode={enabled,maintenance:!lookupOnly,bots:true,lookupOnly}
+      window.mode={enabled,maintenance:!lookupOnly,bots:true,lookupOnly,handoff}
       flushSync(()=>app.render(<LocalLearning key={++generation} space={space} session={session} task={task} bot={bot}/>))
     }
     window.mount()
-  `},define:{"process.env.NODE_ENV":'"production"'},bundle:true,outfile:join(root,"app.js")})
+    window.openLearn=async()=>{
+      const {LearningPage}=await import("./web/features/learning/projectLearning")
+      applyLocale("zh-CN")
+      window.mode={enabled:true,maintenance:true,bots:true,handoff:true}
+      window.harness.projects.learning=async({kind,input})=>{
+        if(kind==="turn")return {memory:{revision:1,items:[],local:[],personal:[],remote:[],prompts:{}},skill:null}
+        if(input.op==="search")return {items:[]}
+        if(input.op==="draft"){window.calls.push({action:"skill.draft",...input});return {cancelled:true}}
+        throw Error("unexpected operation")
+      }
+      const scope={space,project:"Alpha",session,tab:"learn",task:{id:task,title:"Approved"}}
+      flushSync(()=>app.render(<LearningPage scope={scope} onBusy={()=>{}} back={()=>{}}/>))
+    }
+  `},define:{"process.env.NODE_ENV":'"production"'},loader:{".svg":"dataurl"},bundle:true,outfile:join(root,"app.js")})
   const main=join(root,"main.cjs")
   await writeFile(main,`
     const {app,BrowserWindow,screen}=require("electron")
@@ -172,7 +190,7 @@ async function check(page){
   await head.click()
   assert.equal(await editor.count(),0)
   for(const [lang,title] of [["en","Local memory"],["zh-TW","本機記憶"],["zh-CN","本机记忆"]]){
-    await page.evaluate(lang=>window.mount(lang),lang)
+    await page.evaluate(lang=>window.mount(lang,undefined,true,false,true),lang)
     await page.getByRole("button",{name:title}).click()
     await ready()
     for(const width of [1440,1024,390,320]){
@@ -189,6 +207,84 @@ async function check(page){
       assert.deepEqual(overflow,[],lang+" at "+width)
     }
   }
+
+  await page.setViewportSize({width:720,height:820})
+  const buttons=name=>page.getByRole("button",{name,exact:true})
+  await buttons("例行任务草案").click()
+  const title=page.getByLabel("例行任务草案")
+  await title.fill("按周核对")
+  await answer("cancel")
+  await buttons("核对并保存草案").click()
+  await ready()
+  assert.equal(await title.inputValue(),"按周核对")
+  await answer("")
+  await buttons("核对并保存草案").click()
+  await ready()
+  assert.deepEqual(await last("learning.propose"),{owner:space,domain:"project",action:"learning.propose",
+    kind:"routine",source,source_rev:1,expected:0,content:"按周核对"})
+  await buttons("新成员草案").click()
+  await page.getByLabel("新成员草案").fill("资料复核")
+  await buttons("核对并保存草案").click()
+  await ready()
+  assert.equal((await last("learning.propose")).kind,"new_member")
+  const teach=page.locator(".lh-handoff details").filter({hasText:"我演示一次"})
+  await teach.locator("summary").click()
+  const beforeDemo=(await calls("learning.preview")).length
+  await buttons("开始演示").click()
+  await buttons("核对验收任务").click()
+  await buttons("暂停").click()
+  assert.equal(await buttons("核对验收任务").count(),0)
+  await buttons("删步").click()
+  assert.ok(await buttons("停止并整理").isDisabled())
+  await buttons("继续演示").click()
+  await buttons("核对整组成果数").click()
+  await buttons("停止并整理").click()
+  await teach.getByRole("checkbox").check()
+  await teach.getByPlaceholder("用通用参数描述这一步").fill("核对交付数量")
+  for(const key of ["适用前提","成功证据","例外"])await teach.getByLabel(key).fill(key)
+  assert.ok(await buttons("验证样例").isDisabled())
+  assert.ok(await buttons("填入新草案").isEnabled())
+  await teach.getByLabel("失败时如何处理").fill("暂停并报告")
+  await buttons("验证样例").click()
+  await teach.getByText(/test sample/).waitFor()
+  await teach.getByLabel("失败时如何处理").fill("暂停并报告。")
+  assert.equal(await teach.getByText(/test sample/).count(),0)
+  await buttons("填入新草案").click()
+  assert.deepEqual((await last("teaching")).example.steps,[{kind:"count",receipt:proof,slot:"核对交付数量"}])
+  await buttons("核对并保存草案").click()
+  await ready()
+  const teaching=await last("learning.propose")
+  assert.equal(teaching.kind,"role")
+  assert.match(teaching.content,/核对交付数量/)
+  assert.doesNotMatch(teaching.content,/synthetic evidence|核对验收任务|66666666/)
+  assert.equal((await calls("learning.preview")).length,beforeDemo+2,"never replay the demonstration")
+  await teach.locator("summary").click()
+  await buttons("开始演示").click()
+  await buttons("核对验收任务").click()
+  await buttons("放弃演示").click()
+  assert.equal(await buttons("删步").count(),0)
+  assert.equal(await teach.getByText("synthetic evidence").count(),0)
+  await page.evaluate(()=>{
+    window.harness.learning.template=async()=>({format:"centaurus.role.v1",role:"review",
+      inputs:"list",deliverable:"report",limits:"local",methods:[],tools:["gap"]})
+  })
+  await page.locator(".lh-handoff summary").filter({hasText:"岗位模板"}).click()
+  await buttons("导入预览").click()
+  await page.getByText("gap · 尚未匹配或授权").waitFor()
+  await page.evaluate(()=>{
+    window.harness.learning.template=async()=>({format:"centaurus.role.v1",role:"review",
+      inputs:"list",deliverable:"report",limits:"local",methods:["Duplicate","Unavailable"],tools:["Visible","Denied"]})
+    window.harness.projects.directory=async()=>({page:{enabled:true,discover:true,issues:[],lost:[],learned:[{name:"Duplicate"}],
+      items:[{kind:"skills",slug:"duplicate",name:"Duplicate"},{kind:"tools",slug:"visible",name:"Visible",access:"read"},
+        {kind:"tools",slug:"denied",name:"Denied",access:"index"}]}})
+  })
+  await buttons("导入预览").click()
+  for(const label of ["Duplicate · 同名冲突，请人工核对版本","Unavailable · 当前可见目录中缺失",
+    "Visible · 名称匹配，仍需核对版本并单独授权","Denied · 未授权"])await page.getByText(label).waitFor()
+  await buttons("填入新草案").click()
+  await buttons("核对并保存草案").click()
+  await ready()
+  assert.equal(JSON.parse((await last("learning.propose")).content).role,"review")
 
   // With learning disabled, only tracking and revocation are available.
   await page.evaluate(()=>window.mount("en",undefined,false))
@@ -242,6 +338,18 @@ async function check(page){
   assert.ok(await editor.isDisabled())
   assert.equal(await page.locator(".ll-row p").count(),0)
   assert.equal((await calls("memory.list")).length,before)
+  await page.setViewportSize({width:1024,height:760})
+  await page.evaluate(()=>window.openLearn())
+  const choices=page.locator(".learning-checks input[type=checkbox]")
+  await choices.first().waitFor()
+  assert.equal(await choices.count(),3)
+  assert.equal(await page.locator(".learning-checks input:checked").count(),0)
+  await buttons("保存为模板").click()
+  assert.ok(!("checks" in await last("skill.draft")))
+  await choices.nth(2).check()
+  await choices.nth(0).check()
+  await buttons("保存为模板").click()
+  assert.deepEqual((await last("skill.draft")).checks,["order","duplicates"])
 }
 
 let app

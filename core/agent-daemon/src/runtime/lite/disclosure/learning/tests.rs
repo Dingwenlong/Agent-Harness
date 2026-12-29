@@ -136,3 +136,37 @@ fn reject_swapped_targets_wrong_project_or_nonlocal_risk() {
         }
     }
 }
+
+#[test]
+fn local_handoff_and_grant_require_their_own_presentation() {
+    let actor = ExecutionAuthority::desktop(TARGET, KEY).unwrap();
+    let action = "learning.propose";
+    let mut data = sample(action, "project");
+    data["proof"] = json!({});
+    data["source"] = json!(TARGET);
+    data["source_rev"] = json!(1);
+    data["source_digest"] = json!(TARGET);
+    for kind in ["new_member", "routine"] {
+        data["kind"] = json!(kind);
+        intent(&actor, &data, action, Some(SPACE)).unwrap();
+        let mut bad = data.clone();
+        bad["source"] = Value::Null;
+        assert!(intent(&actor, &bad, action, Some(SPACE)).is_err());
+    }
+    data["kind"] = json!("method");
+    data["expected"] = json!(0);
+    data["revision"] = json!(1);
+    for key in ["previous", "source", "source_rev", "source_digest"] {
+        data[key] = Value::Null;
+    }
+    data["sources"] = json!(0);
+    data["usage"] = json!("private");
+    data["proof"] = json!({"title":CONTENT,"target":TARGET,"content_digest":TARGET,"usage":"private",
+        "method":{"kind":"skill","id":SESSION,"digest":TARGET,"version":2},"recipient":{"bot_id":KEY,"label":"Bot"}});
+    intent(&actor, &data, action, Some(SPACE)).unwrap();
+    data["usage"] = json!("shared");
+    assert!(intent(&actor, &data, action, Some(SPACE)).is_err());
+    data["proof"]["usage"] = json!("shared");
+    data["proof"]["recipient"] = Value::Null;
+    assert!(intent(&actor, &data, action, Some(SPACE)).is_err());
+}

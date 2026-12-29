@@ -1,5 +1,5 @@
 /** An opaque, short-lived selection for this project and document only. */
-export type BotPick={bot_id:string;version:number;expected:number;label:string;model?:true}
+export type BotPick={bot_id:string;version:number;expected:number;label:string;model?:true;adopt?:string[]}
 export type BotRoute={provider:"ChatGPT"|import("./desktop").CustomProviderId;model:string}
 export type BotLaunch={session:string;route?:BotRoute}
 export const botTools=["calculate","text_stats","group_items","tool_search"] as const

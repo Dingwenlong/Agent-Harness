@@ -130,6 +130,10 @@ pub fn cli(args: &[OsString]) -> Result<()> {
                             | "--to-11"
                             | "--rehearse-11"
                             | "--verify-11"
+                            | "--init-dir3"
+                            | "--to-dir3"
+                            | "--rehearse-dir3"
+                            | "--verify-dir3"
                     )
                 ) =>
         {
@@ -161,6 +165,10 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         }
     }
     if let Some(version) = match cmd {
+        "--init-dir3" | "--to-dir3" | "--rehearse-dir3" | "--verify-dir3" => {
+            let version = root::directory_upgrade::run(&root, test, cmd)?;
+            return emit(&json!({"type":"verified","directory_schema":version}));
+        }
         "--verify" => Some(root::verify_9(&root, test)?),
         "--to-9" | "--rehearse-9" => Some(root::migrate_9_for(&root, test, cmd == "--rehearse-9")?),
         "--verify-10" => Some(root::verify_10(&root, test)?),

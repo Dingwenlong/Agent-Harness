@@ -9,23 +9,22 @@ pub(super) const TRIAL_MS: i64 = 30 * 60 * 1000;
 #[serde(deny_unknown_fields)]
 pub(super) struct Skill {
     slug: String,
-    version: i64,
+    version: Value,
     digest: String,
 }
 
-pub(super) fn dependencies(skills: &[Skill]) -> Value {
-    Value::Array(
-        skills
-            .iter()
-            .map(|s| {
-                json!({"kind":"skill","id":s.slug,"version":s.version,
-        "digest":s.digest,"required":true,"purpose":"review"})
-            })
-            .collect(),
-    )
+pub(super) fn dependencies(db: &Connection, o: &str, s: &str, skills: &[Skill]) -> Result<Value> {
+    if skills.len() > 8 {
+        return Err(INVALID);
+    }
+    skills
+        .iter()
+        .map(|k| method_scope::Key::resolve(db, o, s, &k.slug, &k.version, &k.digest))
+        .collect::<Result<Vec<_>>>()
+        .map(Value::Array)
 }
 
-// No directory fallback or stale archive substitution. Reopen the exact approved
+// No fallback or stale archive substitution. Reopen the exact approved
 // local package and its complete evidence chain, including its source session.
 pub(in crate::local_tasks::store) fn methods(
     db: &Connection,
@@ -36,6 +35,29 @@ pub(in crate::local_tasks::store) fn methods(
     let specs = deps.as_array().filter(|a| a.len() <= 8).ok_or(INVALID)?;
     let mut result = Vec::with_capacity(specs.len());
     for spec in specs {
+        if spec["kind"] == "directory" {
+            let reference = &spec["ref"];
+            let id = reference["key"].as_str().ok_or(DENIED)?;
+            let hash = spec["digest"].as_str().ok_or(DENIED)?;
+            if &method_scope::Key::resolve(db, owner, space, id, &reference["version"], hash)?
+                != spec
+                || result.iter().any(|v: &Value| v["slug"] == id)
+            {
+                return Err(DENIED);
+            }
+            let (name, body) = gateway::directory_method(db, owner, space, reference)?;
+            if name.trim().is_empty()
+                || name.chars().count() > 128
+                || name.chars().any(char::is_control)
+                || body.trim().is_empty()
+                || body.chars().count() > 8192
+            {
+                return Err(DENIED);
+            }
+            result.push(json!({"slug":id,"version":reference["version"],"name":name,
+                "digest":hash,"body":body,"checks":[]}));
+            continue;
+        }
         let slug = spec["id"].as_str().filter(|s| valid_id(s)).ok_or(INVALID)?;
         let version = spec["version"].as_i64().filter(|v| *v > 0).ok_or(INVALID)?;
         let hash = spec["digest"]
@@ -55,7 +77,7 @@ pub(in crate::local_tasks::store) fn methods(
             params![owner,space,slug,version,hash],|r| Ok((r.get(0)?,r.get(1)?))).optional()
             .map_err(db_error)?.ok_or(DENIED)?;
         let pinned = json!({"slug":slug,"version":version,"digest":hash,"name":name});
-        let (mut evidence, live) = learn::verified_source(db, owner, space, &sid, &pinned)?;
+        let (mut evidence, live) = learn::bot_source(db, owner, space, &sid, &pinned)?;
         if !live {
             return Err(STALE);
         }
@@ -134,7 +156,7 @@ pub(super) fn verified(
     let mut config = if frozen["route"]["channel"] == "model" {
         model_trial::resolve(db, owner, space, bot, &draft, rev, &frozen)?
     } else {
-        resolve(db, owner, space, bot, &draft, rev, &frozen["dependencies"])?
+        resolve(db, owner, space, bot, &draft, rev, order::list(&frozen)?)?
     };
     // Only a migration-sealed trial may retain its original B2 encoding.
     if version(db)? == 11
@@ -150,6 +172,8 @@ pub(super) fn verified(
         for key in ["methods", "method_count", "method_digest"] {
             old.remove(key);
         }
+    } else {
+        order::check_scope(db, owner, space, bot, order::list(&frozen)?)?;
     }
     if frozen != config || seal != digest(&config) {
         return Err(STALE);
@@ -250,7 +274,7 @@ impl Sample<'_> {
         };
         let (items, _) = checklist(sample)?;
         let required = context::profile(db, owner, space)?.1.required;
-        let checks = methods(db, owner, space, &config["dependencies"])?;
+        let checks = methods(db, owner, space, order::list(config)?)?;
         let output = (executors.produce)(&d, None).and_then(|mut out| {
             assignment::verify_methods(&checks, sample, &mut out)?;
             Ok(out)

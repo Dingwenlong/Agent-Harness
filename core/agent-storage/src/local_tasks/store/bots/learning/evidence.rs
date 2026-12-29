@@ -102,7 +102,7 @@ pub(super) fn preview(tx: &Transaction, d: &Domain) -> Result<Value> {
           ON (s.owner_id,s.space_id,s.kind,s.object_id,s.method_version,s.digest)
            = (m.owner_id,m.space_id,m.kind,m.object_id,m.method_version,m.digest)
           WHERE u.owner_id=? AND u.space_id=? AND u.task_id=? AND u.use_id=?
-          AND u.action IN ('adopt','check') AND m.kind='skill' AND (s.bot_id IS NULL OR s.bot_id=?)",
+          AND u.action IN ('adopt','check') AND (s.bot_id IS NULL OR s.bot_id=?)",
                 params![o, s, t, id, r.bot_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -147,7 +147,17 @@ pub(super) fn still_readable(d: &Domain, target: &str, rev: i64) -> Result<bool>
         let task: String = row.get(0).map_err(db_error)?;
         let proof: String = row.get(1).map_err(db_error)?;
         match group(d.db, d.owner, &d.space, &task) {
-            Ok(g) if g["evidence"] == proof => (),
+            Ok(g) if g["evidence"] == proof => {
+                if assignment::reserved(d.db, d.owner, &d.space, &task)? {
+                    let (draft, run, _) = lifecycle::current(d.db, d.owner, &d.space, &task)?;
+                    let detail = lifecycle::detail(d.db, d.owner, &d.space, &task)?;
+                    match review::check(d.db, d.owner, &draft, &run, &detail) {
+                        Ok(()) => (),
+                        Err(UNAVAILABLE) => return Err(UNAVAILABLE),
+                        Err(_) => return Ok(false),
+                    }
+                }
+            }
             Err(UNAVAILABLE) => return Err(UNAVAILABLE),
             _ => return Ok(false),
         }

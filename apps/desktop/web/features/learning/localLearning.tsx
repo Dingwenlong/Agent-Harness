@@ -3,8 +3,9 @@ import {BookOpenCheck,ChevronRight,RefreshCw} from "lucide-react"
 import type {LearningApi,LearningItem,LearningPreview} from "../../../shared/learning"
 import {text as tr} from "../../../shared/uiLocale"
 import "./localLearning.css"
+import {Handoff} from "./handoff"
 
-type Props={space:string;session?:string;task?:string;bot?:string}
+type Props={space:string;session?:string;task?:string;bot?:string;project?:string;handoffTo?:"existing"|"new_member"|"routine"}
 type Mode=Awaited<ReturnType<LearningApi["available"]>>
 type Domain="personal"|"project"|"session"|"bot"
 
@@ -13,7 +14,7 @@ type Domain="personal"|"project"|"session"|"bot"
 export function LocalLearning(props:Props){
   const api=window.harness.learning
   const [mode,set]=useState<Mode>()
-  const [open,toggle]=useState(!!props.bot)
+  const [open,toggle]=useState(!!props.bot||!!props.handoffTo)
   const [domain,select]=useState<Domain>(props.bot?"bot":"project")
   const [offline,lost]=useState(false)
   const [inFlight,lock]=useState(false)
@@ -35,12 +36,14 @@ export function LocalLearning(props:Props){
           onClick={()=>select(d)}>{tr("ll."+d)}</button>)}
       </div>}
       <LocalScope key={JSON.stringify([props.space,props.session,props.bot,props.task,domain])}
-        {...props} domain={domain} api={api} enabled={mode.enabled} lookupOnly={!!mode.lookupOnly} offline={offline} lock={lock}/>
+        {...props} domain={domain} api={api} enabled={mode.enabled} lookupOnly={!!mode.lookupOnly}
+        handoff={!!mode.handoff} bots={mode.bots} offline={offline} lock={lock}/>
     </>}
   </section>
 }
 
-function LocalScope({api,space,session,bot,task,domain,enabled,lookupOnly,offline,lock}:Props&{
+function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled,lookupOnly,handoff,bots,offline,lock}:Props&{
+  handoff:boolean;bots:boolean
   api:LearningApi;domain:Domain;enabled:boolean;lookupOnly:boolean;offline:boolean;lock:(value:boolean)=>void
 }){
   const owner=domain==="personal"?null:space
@@ -52,18 +55,21 @@ function LocalScope({api,space,session,bot,task,domain,enabled,lookupOnly,offlin
   const [message,tell]=useState("")
   const [busy,setBusy]=useState(false)
   const [revision,reload]=useState(0)
+  const [present,showDrafts]=useState(false)
   const generation=useRef(0)
   const writing=useRef(false)
   const refresh=()=>reload(n=>n+1)
-  const clear=()=>{list([]);show(undefined);pick(undefined);edit("")}
+  const clear=()=>{list([]);show(undefined);pick(undefined);edit("");showDrafts(false)}
   useLayoutEffect(()=>{
     const seq=++generation.current
     clear()
     if(offline){setBusy(false);tell("offline");return}
     setBusy(true)
     if(lookupOnly)setBusy(false)
-    else void api.read(owner,{...scope,action:"memory.list"}).then(result=>{
-      if(seq===generation.current)list(result.items)
+    else void api.read(owner,{...scope,action:"memory.list"}).then(async result=>{
+      if(seq!==generation.current)return
+      const proof=handoffTo&&domain==="project"&&task&&handoff?await api.read(space,{...scope,action:"learning.preview",task}):undefined
+      if(seq===generation.current){list(result.items);showDrafts(true);show(proof)}
     }).catch(()=>{if(seq===generation.current)tell("error")})
       .finally(()=>{if(seq===generation.current)setBusy(false)})
     const expiry=setTimeout(()=>{
@@ -113,7 +119,10 @@ function LocalScope({api,space,session,bot,task,domain,enabled,lookupOnly,offlin
           onClick={()=>act("learning.propose",{preview:preview.preview,expected:preview.expected})}>{tr("ll.accept")}</button>}</>:
         <button type="button" onClick={()=>act("learning.preview")}>{tr("ll.approve")}</button>}
     </div>}
-    {entries.map((item,index)=>{
+    {domain==="project"&&present&&!offline&&<Handoff space={space} task={task} project={project} entries={entries}
+      handoffTo={handoffTo} matching={preview?.source}
+      enabled={enabled&&handoff} bots={bots} act={act} lock={lock} refresh={refresh}/>}
+    {entries.filter(item=>item.kind==="memory"||item.kind==="attribution").map((item,index)=>{
       const fromTask=item.kind==="attribution"
       const revoke=fromTask?"learning.withdraw":"memory.revoke"
       return <div className="ll-row" key={item.target}>

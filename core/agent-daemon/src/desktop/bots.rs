@@ -277,6 +277,7 @@ impl Channel {
                 "learning_read_v1",
                 "memory_decision_v1",
                 "learning_decision_v1",
+                "directory_gateway_v1",
             ] {
                 caps.push(json!(cap));
             }
@@ -288,12 +289,46 @@ impl Channel {
         self.learning = Some(enabled);
     }
 
+    pub(super) fn directory(&self, tasks: &Tasks, raw: &str) -> Result<Value> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Request {
+            op: String,
+            space: String,
+            input: Value,
+        }
+        let req: Request = serde_json::from_str(raw).map_err(|_| DENIED)?;
+        if req.op != "directory.gateway"
+            || self.learning != Some(true)
+            || !self.recall.load(Ordering::Acquire)
+            || !self.ui.as_ref().is_some_and(|ui| ui.bot_available())
+        {
+            return Err(DENIED);
+        }
+        tasks.authority.check()?;
+        let result = tasks
+            .inner
+            .lock()
+            .map_err(|_| CLOSED)?
+            .store_mut()?
+            .directory_gateway(&req.space, &req.input, runtime::now()?);
+        agent_storage::local_tasks::store::events::notify();
+        tasks.authority.check()?;
+        if !self.recall.load(Ordering::Acquire) {
+            return Err(DENIED);
+        }
+        result
+    }
+
     fn learning_access(&self, request: &Value) -> Result<bool> {
         let enabled = self.learning.ok_or(DENIED)?;
         // A project or session cannot stand in for a disabled member by
         // supplying a method-use reference. This also applies to withdrawals.
         if self.enabled != Some(true)
-            && (request["domain"] == "bot" || request.get("use_id").is_some())
+            && (request["domain"] == "bot"
+                || request.get("use_id").is_some()
+                || request["action"] == "learning.list"
+                || request["kind"] == "method")
         {
             return Err(DENIED);
         }

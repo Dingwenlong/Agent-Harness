@@ -1,5 +1,11 @@
 // Bundled interface strings. Identifiers and placement of arguments stay independent of user data.
 export const desktopCopy={
+  "dir.audit":["核对原单","Check original receipt","核對原單"],
+  "dir.parentRead":["请先授予提供此项的插件本机阅读权限","Allow local reading of the parent plugin first.","請先授予提供此項的外掛程式本機閱讀權限"],
+  "dir.auditTitle":["核对上次目录操作？","Check the last directory change?","核對上次目錄操作？"],
+  "dir.auditDetail":["上次目录操作尚未结案。将核对本机原单与当前权限，不会重发授权。","A directory change is unresolved. Check the local receipt and current permissions without resending the grant.","上次目錄操作尚未結案。將核對本機原單與目前權限，不會重送授權。"],
+  "dir.checked":["已核对原单，请检查当前权限。","Receipt checked. Review current permissions.","已核對原單，請檢查目前權限。"],
+  "dir.rebind":["旧版目录需撤销后重新添加。","Remove and re-add this legacy directory.","舊版目錄需撤銷後重新加入。"],
   "locale.title":["软件语言","App language","軟體語言"],
   "locale.summary":["仅更改界面语言，不影响模型回复。","Changes the interface only. Model replies are unaffected.","僅變更介面語言，不影響模型回覆。"],
   "locale.pairing_required":["尚未授权保存软件语言。","Allow this app to save your language preference.","尚未授權儲存軟體語言。"],

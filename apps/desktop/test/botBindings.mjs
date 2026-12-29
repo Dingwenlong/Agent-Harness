@@ -31,6 +31,29 @@ async function fixture(){
     const id="b".repeat(32),projectId="c".repeat(32),space="a".repeat(32)
     const skills=["order","coverage"].map((check,i)=>({slug:String(i).repeat(32),version:1,
       name:"Checklist "+i,digest:String(i).repeat(64),checks:[check]}))
+    const guide={slug:"ref",name:"Guide",version:"1.0.0",digest:"9".repeat(64),checks:[],body:"Review scope"}
+    window.enableMethods=()=>{
+      window.decisions=[]
+      window.harness.learning={
+        available:async()=>({enabled:true,maintenance:true,bots:true,handoff:true}),
+        clear:async()=>{},
+        read:async(owner,q)=>{
+          if(owner!==space)throw Error("scope")
+          if(q.action==="learning.list"&&q.recipient===projectId&&q.page===64)
+            return {methods:[{...skills[0],token:"archived",scope:"shared",granted:true,disabled:false,retired:true}],
+              history:[{name:"Older",version:1,group:1,ordinal:1,action:"check",use:"retired",retired:true}]}
+          if(q.action==="learning.list"&&q.recipient===projectId)
+            return {next:64,methods:[{...guide,token:"method",scope:"shared",granted:true,disabled:false}],
+              history:[{name:"Guide",version:"1.0.0",group:1,ordinal:2,action:"adopt",use:"trace"},
+                {name:"Check",version:2,group:1,ordinal:1,action:"view",use:"one"},
+                {name:"Guide",version:"1.0.0",group:2,ordinal:1,action:"view",use:"two"}]}
+          if(q.action==="learning.preview"&&q.domain==="bot"&&q.bot_id===projectId&&q.use==="trace")
+            return {title:"Approved",count:1,kind:"method",expected:0,preview:"proof"}
+          throw Error("unexpected")
+        },
+        apply:async(owner,r)=>{window.decisions.push({owner,...r});return {status:"accepted",revision:1}}
+      }
+    }
     let member,draft,trial,binding,opened=false
     window.writes=[]
     window.reads=[]
@@ -58,7 +81,7 @@ async function fixture(){
           case "bot.list":return {items:member?[member]:[]}
           case "bot.binding.list":return {items:binding?[project]:[],skills}
           case "bot.get":return {...member,drafts:draft&&!member.head_version?[draft]:[]}
-          case "bot.binding.get":return project
+          case "bot.binding.get":return {...project,...window.harness.learning&&{skills:[guide]}}
           case "bot.revision.get":return {...draft,version:r.version}
           case "assignment.list":return {items:binding?.version?[{task_id:"root-task",version:1,state:"completed",outcome:"accepted",
             ...(window.modelMember&&{kind:"bot_model"})}]:[]}
@@ -265,6 +288,45 @@ async function check(page){
   await page.keyboard.press("Enter")
   await primary.click()
   assert.deepEqual(await page.evaluate(()=>window.picked),{bot_id:"c".repeat(32),label:"清单助理",version:1,expected:1})
+  await page.evaluate(()=>window.enableMethods())
+  await entry.click()
+  await dialog.locator(".bm-compare summary").click()
+  await dialog.getByText("Review scope").waitFor()
+  await dialog.getByRole("checkbox").check()
+  await primary.click()
+  assert.deepEqual(await page.evaluate(()=>window.picked.adopt),["ref"])
+  await entry.click()
+  await tab(3).click()
+  const methods=dialog.locator(".bm-methods")
+  await methods.locator("summary").first().click()
+  await methods.getByText("移除此成员的授权").click()
+  await methods.getByText("操作已核实。").waitFor()
+  assert.deepEqual(await page.evaluate(()=>window.decisions[0]),{
+    owner:"a".repeat(32),action:"learning.propose",domain:"project",expected:0,
+    kind:"method",method:"method",usage:"remove",recipient:"c".repeat(32)})
+  await methods.getByText("方法履历").click()
+  const groups=methods.locator(".bm-method-group")
+  assert.equal(await groups.count(),2)
+  assert.match(await groups.first().innerText(),/任务 2/)
+  assert.match(await groups.last().innerText(),/1\. Check[\s\S]*2\. Guide/)
+  await methods.getByText("核对整组依据").click()
+  await methods.getByText("记录为学习依据").click()
+  await page.waitForFunction(()=>window.decisions.length===2)
+  assert.equal(await page.evaluate(()=>window.decisions[1].preview),"proof")
+  await methods.getByText("下一页方法").click()
+  await methods.getByText(/已归档/).click()
+  await methods.getByText("方法履历").click()
+  assert.equal(await methods.getByText("核对整组依据").count(),0)
+  await methods.getByText("移除此成员的授权").click()
+  await page.waitForFunction(()=>window.decisions.length===3)
+  assert.equal(await page.evaluate(()=>window.decisions[2].method),"archived")
+  await methods.locator(".bm-primary").click()
+  await dialog.getByText("更改本项目技能").click()
+  await dialog.getByRole("checkbox").check()
+  await dialog.locator(".bm-compare dd").last().filter({hasText:"Guide"}).waitFor()
+  await page.keyboard.press("Escape")
+  await dialog.waitFor({state:"detached"})
+  await page.evaluate(()=>{delete window.harness.learning})
   // A verified model member may keep its receipts, but must never take the
   // local send path or try to open an unrelated ordinary task.
   await page.evaluate(()=>{window.modelMember=true;window.record=null;window.picked=null})

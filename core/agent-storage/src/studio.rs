@@ -41,6 +41,20 @@ pub fn directory_board(profile: &Path, board: i64) -> Result<Value> {
     Ok(json!({"revision":revision,"space":space,"library":library}))
 }
 
+/// The delete acknowledgement must come from the original readable library.
+/// A missing database or a failed lookup never proves that a board is gone.
+pub fn directory_deleted(profile: &Path, board: i64) -> Result<Value> {
+    let (c, library) = content::read(profile)?;
+    let deleted: bool = c
+        .query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM boards WHERE id=?)",
+            [board],
+            |r| r.get(0),
+        )
+        .map_err(db)?;
+    Ok(json!({"deleted":deleted,"library":library}))
+}
+
 fn valid_name(s: &str) -> bool {
     !s.trim().is_empty()
         && s.chars().count() <= 180

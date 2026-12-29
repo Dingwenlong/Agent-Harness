@@ -28,6 +28,7 @@ export type ResourceRow={
   access?:Access;revision?:number;blocked?:string;replace?:boolean
 }
 export type DirectoryPage={
+  pending?:boolean
   distribution?:boolean
   drafts?:{id:string;kind:PackageKind;slug:string;version:string}[]
   canvas?:CanvasPage
@@ -39,7 +40,7 @@ export type DirectoryPage={
 export type DirectoryInput=
   |CanvasInput
   |{space:string;op:"transfer";request:Transfer}
-  |{space:string;op:"list"|"bind"|"stop"|"start"}
+  |{space:string;op:"list"|"bind"|"stop"|"start"|"reconcile"}
   |{space:string;op:"remove"|"disable"|"read";ref:string}
   |{space:string;op:"enable";ref:string;access:Access}
 export type DirectoryResult={page:DirectoryPage;message?:string;note?:string;editor?:Editor}

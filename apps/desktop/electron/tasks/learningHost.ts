@@ -1,15 +1,19 @@
 import {createHash,randomBytes} from "node:crypto"
 import {learningPending,type LearningJournal} from "../security/learningPending"
-import type {LearningItem,LearningPreview} from "../../shared/learning"
+import {draftKinds,type LearningItem,type LearningPreview,type MethodList,type TeachingStep} from "../../shared/learning"
+import {validateDraft,prepareExample,runExample} from "./roleTemplate"
 import type {botHost} from "./botHost"
 
 type Fields=Record<string,unknown>
 type Rpc=<T>(cmd:unknown)=>Promise<T>
 type Space=string|null
-type Selection={scope:string;kind:LearningItem["kind"]|"preview";target:string;revision:number;until:number;proof?:string}
+type Selection={scope:string;kind:LearningItem["kind"]|"preview"|"use"|"method"|"teaching";target:string;revision:number;until:number;proof?:string
+  page?:number;step?:TeachingStep["kind"]
+  method?:{kind:"skill"|"directory";id:string;version:string|number;digest:string};use?:string}
 type Current=()=>boolean
 const hex=(s:unknown,n=32):s is string=>typeof s==="string"&&s.length===n&&/^[a-f0-9]+$/.test(s)
 const revision=(v:unknown,min=1):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=min
+const isDraft=(v:unknown):v is typeof draftKinds[number]=>draftKinds.some(k=>k===v)
 const proof=(v:Fields)=>createHash("sha256").update(JSON.stringify(v)).digest("hex")
 const text=(s:unknown,max:number):s is string=>typeof s==="string"&&s.length<=max*2&&[...s].length<=max&&
   !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(s)
@@ -22,9 +26,15 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
   const maintenance=receipts&&has("memory.list","memory.revoke","learning.withdraw")
   const enabled=requested&&maintenance&&has("learning.preview","memory.correct","learning.propose")&&
     ["memory_read_v1","memory_decision_v1","learning_read_v1","learning_decision_v1"].every(k=>features.includes(k))
+  const handoff=enabled&&has("learning.list")
   const pending=learningPending(journal,send)
   const refs=new Map<string,Selection>()
   let generation=0,view=0
+  let teaching=0
+  function discardTeaching(){
+    teaching++
+    for(const [key,r] of refs)if(r.kind==="teaching")refs.delete(key)
+  }
   function clearView(){
     view++
     refs.clear()
@@ -37,12 +47,12 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
     const now=performance.now()
     for(const [key,r] of refs){
       if(now>=r.until)refs.delete(key)
-      else if(selection.scope===r.scope&&selection.kind===r.kind&&selection.target===r.target&&
-        selection.revision===r.revision&&selection.proof===r.proof)return key
+      else if(selection.scope===r.scope&&selection.kind===r.kind&&selection.target===r.target&&selection.page===r.page&&selection.step===r.step&&
+        selection.revision===r.revision&&selection.proof===r.proof&&selection.use===r.use)return key
     }
     check(refs.size<4096)
     const key=randomBytes(16).toString("hex")
-    refs.set(key,{...selection,until:now+120_000})
+    refs.set(key,{...selection,until:now+(selection.step?90_000:120_000)})
     return key
   }
   async function invoke(write:boolean,space:Space,input:Fields,live:Current){
@@ -60,14 +70,16 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
     }
     // A newly issued Bot token, even for the same persistent identity,
     // must not revive a target from an earlier binding or presentation.
-    const botEpoch=domain==="bot"?bots?.learningGeneration():undefined
-    const scope=JSON.stringify([space,route,botEpoch,bot_id]),epoch=generation,display=view
-    const bound=()=>epoch===generation&&live()&&(domain!=="bot"||botEpoch===bots?.learningGeneration())
+    const botEpoch=domain==="bot"||input.recipient!==undefined?bots?.learningGeneration():undefined
+    const scope=JSON.stringify([space,route,botEpoch,bot_id,input.recipient]),epoch=generation,display=view
+    const bound=()=>epoch===generation&&live()&&(botEpoch===undefined||botEpoch===bots?.learningGeneration())
     let until=Infinity
     const current=()=>{
       if(!bound()||view!==display||performance.now()>=until)return false
-      if(domain!=="bot")return true
-      try{return !!space&&bots?.learningBot(space,bot_id)===route.bot_id}catch{return false}
+      try{
+        if(input.recipient!==undefined&&(!space||!bots?.recipient(space,input.recipient)))return false
+        return domain!=="bot"||!!space&&bots?.learningBot(space,bot_id)===route.bot_id
+      }catch{return false}
     }
     const request:Fields={...route,action}
     const exact=(...extra:string[])=>{
@@ -89,36 +101,127 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
       check(current()&&row&&typeof row==="object")
       return row
     }
+    const methodList=async(page:unknown=0)=>{
+      check(handoff&&domain==="project"&&space&&bots?.available.enabled)
+      check(revision(page,0)&&page<=2147483647)
+      const recipient=bots.recipient(space,input.recipient)
+      const {methods,history,next}=await read({...route,action:"learning.list",recipient,...page>0&&{page}})
+      check(bots.recipient(space,input.recipient)===recipient&&Array.isArray(methods)&&methods.length<=64&&
+        Array.isArray(history)&&history.length<=64&&(next===undefined||next===null||revision(next,page+1)&&next<=2147483647))
+      return {recipient,methods,history,next:next??undefined,page}
+    }
+    const methodFields=(v:Fields)=>text(v.name,256)&&hex(v.digest,64)&&(revision(v.version)||text(v.version,128))
     if(!write){
+      if(action==="learning.list"){
+        exact("recipient","origin","page")
+        if(input.origin!==undefined){
+          check(handoff&&domain==="project"&&hex(input.origin))
+          const verified=await read({...route,action:"learning.preview",task:input.origin})
+          check(verified.root===input.origin&&verified.kind==="task"&&hex(verified.target,64))
+        }
+        const {recipient,methods,history,next,page}=await methodList(input.page)
+        check(space&&bots)
+        // Group the authorized records in this response without publishing
+        // a durable task identifier or any task content to the panel.
+        const groups=new Map<string,number>()
+        return {
+          ...next!==undefined&&{next},
+          methods:methods.map((m:Fields)=>{
+            const {kind,id,version,digest,name,body,scope:permission,granted,disabled,checks}=m
+            check(methodFields(m)&&hex(digest,64)&&(kind==="skill"&&hex(id)&&revision(version)||
+              kind==="directory"&&hex(id,64)&&text(version,128))&&text(body,8192)&&
+              (permission==="private"&&m.recipient===recipient||(permission==="shared"||permission==="none")&&m.recipient===null)&&
+              typeof granted==="boolean"&&typeof disabled==="boolean"&&Array.isArray(checks)&&
+              !(granted&&(disabled||permission==="none"))&&checks.every(s=>["order","coverage","duplicates"].includes(s)))
+            const token=issue({scope,kind:"method",target:recipient,revision:0,page,proof:proof(m),method:{kind,id,version,digest}})
+            const retired=m.retired===true
+            const slug=granted&&!disabled&&!retired?bots.method(space,recipient,id,version,digest):token
+            return {token,slug,name:String(name),version,digest,checks,body:retired||disabled?"":body,scope:permission,granted,disabled,retired,
+              ...input.origin!==undefined&&kind==="skill"&&m.source_task===input.origin&&{fromTask:true}}
+          }),
+          history:history.map((h:Fields)=>{
+            const {task,use_id,name,version,ordinal,action}=h
+            check(methodFields(h)&&hex(task)&&hex(use_id)&&h.bot_id===recipient&&revision(ordinal)&&ordinal<=8&&
+              (action==="check"||action==="view"||action==="adopt"))
+            const boundBot=JSON.stringify([space,{domain:"bot",bot_id:recipient},botEpoch,input.recipient,undefined])
+            const retired=h.retired===true
+            const use=retired||action==="view"?randomBytes(16).toString("hex"):
+              issue({scope:boundBot,kind:"use",target:task,revision:0,use:use_id,proof:recipient})
+            const group=groups.get(task)??groups.size+1
+            groups.set(task,group)
+            return {name:String(name),version:version as number|string,group,ordinal,action,use,retired}
+          })
+        } satisfies MethodList
+      }
       if(action==="memory.list"){
         exact()
         const {items}=await read(request)
         check(Array.isArray(items)&&items.length<=64)
         return {items:items.map((r:Fields):LearningItem=>{
           const {target,revision:rev,kind,content,usage}=r
-          check(hex(target,64)&&revision(rev)&&(kind==="memory"||kind==="attribution")&&
+          const draft=isDraft(kind)
+          check(hex(target,64)&&revision(rev)&&(kind==="memory"||kind==="attribution"||draft&&domain==="project")&&
             (usage==="detail"||usage==="note")&&text(content,512))
+          if(enabled&&draft&&kind!=="role"){
+            check(hex(r.source,64)&&revision(r.source_rev))
+            return {target:issue({scope,kind,target,revision:rev}),revision:rev,kind,usage,content:enabled?content:"",
+              source:issue({scope,kind:"attribution",target:r.source,revision:r.source_rev}),source_rev:r.source_rev}
+          }
           return {target:issue({scope,kind,target,revision:rev}),revision:rev,kind,usage,content:enabled?content:""}
         })}
       }
-      exact("task")
-      check(enabled&&action==="learning.preview"&&hex(input.task))
-      const row=await read({...request,task:input.task})
+      exact("task","use","step")
+      const item=input.use===undefined?undefined:take(input.use,"use",0)
+      const task=item?.target??input.task
+      check(enabled&&action==="learning.preview"&&hex(task)&&(!item||handoff&&input.task===undefined))
+      const capture=teaching
+      const row=await read({...request,task,...item&&{use_id:item.use}})
       const {title,count,kind,expected}=row
-      check(row.root===input.task&&hex(row.target,64)&&text(title,80)&&revision(count)&&
+      check(row.root===task&&(!item||row.use_id===item.use)&&hex(row.target,64)&&text(title,80)&&revision(count)&&
         (kind==="task"||kind==="method")&&revision(expected,0))
-      const preview=issue({scope,kind:"preview",target:input.task,revision:expected,proof:proof(row)})
-      return {preview,title,count,kind,expected} satisfies LearningPreview
+      const step=input.step
+      check(step===undefined||handoff&&capture===teaching&&domain==="project"&&kind==="task"&&(step==="inspect"||step==="count"))
+      const preview=issue({scope,kind:step?"teaching":"preview",step,target:task,revision:expected,proof:proof(row),use:item?.use})
+      const source=handoff&&domain==="project"&&kind==="task"&&expected?
+        issue({scope,kind:"attribution",target:row.target,revision:expected}):undefined
+      return {preview,title,count,kind,expected,...source&&{source}} satisfies LearningPreview
     }
     const {expected,content,usage,source,source_rev}=input
     check(revision(expected,0))
     request.expected=expected
-    if(action==="learning.propose"){
+    if(action==="learning.propose"&&input.kind==="method"){
+      exact("expected","kind","method","usage","recipient")
+      check(expected===0&&(usage==="private"||usage==="shared"||usage==="remove"||usage==="disable"))
+      const selected=take(input.method,"method",0)
+      const {recipient,methods}=await methodList(selected.page)
+      const snapshot=methods.find(m=>proof(m)===selected.proof)
+      check(selected.target===recipient&&snapshot&&!snapshot.disabled)
+      check(!snapshot.retired||usage==="remove"||usage==="disable")
+      if(usage==="private")check(snapshot.scope==="none")
+      if(usage==="shared")check(!snapshot.granted&&snapshot.scope!=="private")
+      if(usage==="remove")check(snapshot.granted)
+      if(usage==="disable")check(snapshot.scope==="shared")
+      Object.assign(request,{kind:"method",method:selected.method,usage,...usage!=="disable"&&{recipient}})
+    }else if(action==="learning.propose"&&draftKinds.some(k=>k===input.kind)){
+      exact("kind","target","expected","content","source","source_rev")
+      const kind=input.kind as LearningItem["kind"]
+      check(handoff&&domain==="project"&&text(content,512)&&content.trim())
+      validateDraft(content)
+      Object.assign(request,{kind,content})
+      if(expected>0)request.target=take(input.target,kind,expected).target
+      else check(!Object.hasOwn(input,"target"))
+      if(kind!=="role"){
+        check(revision(source_rev))
+        request.source=take(source,"attribution",source_rev).target
+        request.source_rev=source_rev
+      }else check(!Object.hasOwn(input,"source")&&!Object.hasOwn(input,"source_rev"))
+    }else if(action==="learning.propose"){
       exact("preview","expected")
       check(enabled)
       const old=take(input.preview,"preview",expected)
       // A replacement proof, even for the same task and revision, needs a new review.
-      const row=await read({...route,action:"learning.preview",task:old.target})
+      if(old.use)request.use_id=old.use
+      const row=await read({...route,action:"learning.preview",task:old.target,...old.use&&{use_id:old.use}})
       check(take(input.preview,"preview",expected).proof===proof(row))
       request.task=old.target
     }else if(action==="memory.correct"){
@@ -135,12 +238,18 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
       if(usage==="detail")check(request.source&&(domain==="project"||domain==="session"))
       if(usage)request.usage=usage
     }else{
-      exact("target","expected")
+      exact("target","expected","kind")
       check(action==="memory.revoke"||action==="learning.withdraw")
-      request.target=take(input.target,action==="memory.revoke"?"memory":"attribution",expected).target
+      if(Object.hasOwn(input,"kind")){
+        check(action==="learning.withdraw"&&domain==="project"&&draftKinds.some(k=>k===input.kind))
+        request.target=take(input.target,input.kind as LearningItem["kind"],expected).target
+      }else request.target=take(input.target,action==="memory.revoke"?"memory":"attribution",expected).target
     }
-    const {status,revision:rev}=await pending.submit(space,request,current,bound)
+    const {status,revision:rev,target}=await pending.submit(space,request,current,bound)
+    const visible=display===view
     clear()
+    if(visible&&action==="learning.propose"&&isDraft(input.kind))
+      return {status,revision:rev,target:issue({scope,kind:input.kind,target,revision:rev})}
     return {status,revision:rev}
   }
   async function recover(space:Space,live:Current,confirm:Parameters<typeof pending.recover>[2]){
@@ -150,6 +259,30 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
     if(status==="accepted"||status==="cleared")clear()
     return status
   }
-  return {invoke,recover,clear,clearView,available:{enabled,maintenance,bots:!!bots?.available.enabled,
-    ...receipts&&!maintenance&&{lookupOnly:true}}}
+  async function teach(space:string,task:string,input:unknown,live:Current,confirm:(body:string)=>Promise<boolean>){
+    check(handoff&&hex(space)&&hex(task)&&live())
+    const {steps,content,verify}=prepareExample(input)
+    const display=view
+    const current=()=>display===view&&live()
+    // All events belong to the same root. Re-read its complete evidence
+    // once per checkpoint and compare the proof of every selected step.
+    async function recheck(){
+      check(current())
+      const row=await send<Fields>({op:"bot.read",space,request:{action:"learning.preview",domain:"project",task}})
+      check(current()&&row.root===task&&row.kind==="task"&&hex(row.target,64))
+      const fingerprint=proof(row)
+      for(const {kind,receipt} of steps){
+        const r=refs.get(receipt)
+        check(r&&r.kind==="teaching"&&r.step===kind&&r.target===task&&r.until>performance.now()&&
+          r.scope===JSON.stringify([space,{domain:"project"},undefined,undefined,undefined])&&r.proof===fingerprint)
+      }
+    }
+    await recheck()
+    if(!verify)return content
+    if(!await confirm(content))return
+    await recheck()
+    return runExample(steps)
+  }
+  return {invoke,recover,teach,discardTeaching,clear,clearView,available:{enabled,maintenance,bots:!!bots?.available.enabled,
+    ...handoff&&{handoff:true},...receipts&&!maintenance&&{lookupOnly:true}}}
 }

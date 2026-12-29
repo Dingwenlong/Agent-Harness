@@ -160,9 +160,13 @@ fn detail(db: &Connection, owner: &str, space: &str, bot: &str) -> Result<Value>
             let mut item=item.map_err(db_error)?;
             item["gaps"]=serde_json::from_str(item["gaps"].as_str().ok_or(DENIED)?).map_err(|_|DENIED)?;
             let id=item["trial_id"].as_str().ok_or(DENIED)?;
-            item["current"]=json!(row["status"]=="active" && fresh_trial(db, owner, space, id)?
-                && trial::verified(db,owner,space,bot,id)
-                .is_ok_and(|t| t.profile_epoch==row["control_epoch"] && t.binding_epoch==state["control_epoch"]));
+            let current=if row["status"]=="active" && fresh_trial(db, owner, space, id)? {
+                trial::verified(db,owner,space,bot,id).ok().filter(|t|t.profile_epoch==row["control_epoch"] && t.binding_epoch==state["control_epoch"])
+            }else{None};
+            item["current"]=json!(current.is_some());
+            if let Some(deps)=current.as_ref().and_then(|t|t.config["methods"].as_array()){
+                item["method_digests"]=json!(deps.iter().map(|m|&m["digest"]).collect::<Vec<_>>());
+            }
             trials.push(item);
         }
         if state["status"] == "new" && trials.is_empty() {
@@ -172,7 +176,7 @@ fn detail(db: &Connection, owner: &str, space: &str, bot: &str) -> Result<Value>
         row["trials"] = Value::Array(trials);
         let live = live_config(db, owner, space, bot);
         if let Some(live) = recipient(&mut row, live) {
-            row["skills"] = methods(db, owner, space, &live["config"]["dependencies"])?;
+            row["skills"] = methods(db, owner, space, order::list(&live["config"])?)?;
         }
     }
     Ok(row)
@@ -181,7 +185,8 @@ fn detail(db: &Connection, owner: &str, space: &str, bot: &str) -> Result<Value>
 // Directory packages and archived or untraceable methods never appear as
 // selectable checks. Re-resolve the exact tuple again at trial and claim.
 fn choices(db: &Connection, owner: &str, space: &str) -> Result<Value> {
-    if !transition::gate(db, owner, space)?.0 {
+    // In 11 the picker must have a named recipient, even for shared methods.
+    if version(db)? == 11 || !transition::gate(db, owner, space)?.0 {
         return Ok(json!([]));
     }
     let mut stmt=db.prepare("SELECT slug,version,package_hash FROM bot_active_skill WHERE owner_id=? AND space_id=? ORDER BY slug,version").map_err(db_error)?;
@@ -302,6 +307,7 @@ pub(super) fn read(db: &Connection, owner: &str, ctx: &Caller, request: &Value) 
                 return Err(STALE);
             }
             let t = trial::verified(db, owner, space, &bot_id, &trial_id)?;
+            learning::require_methods(db, &t.config)?;
             let v = activation_version(db, owner, space, &bot_id, version)?;
             if t.draft != v["draft_id"] || t.rev != v["draft_rev"] {
                 return Err(STALE);

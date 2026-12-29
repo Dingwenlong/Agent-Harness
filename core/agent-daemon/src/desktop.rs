@@ -552,6 +552,21 @@ fn connection(
             #[cfg(windows)]
             let body = normalized.as_deref().unwrap_or(body);
             #[cfg(windows)]
+            if !rebind && head.as_ref().is_some_and(|h| h.op == "directory.gateway") {
+                let reply = match members
+                    .as_ref()
+                    .ok_or("ERR_POLICY_DENIED")
+                    .and_then(|m| m.directory(&core, body))
+                {
+                    Ok(value) => json!({"ok":value}),
+                    Err(code) => json!({"error":code}),
+                };
+                if sink.reply(&f.lane, &f.id, reply).is_err() {
+                    break;
+                }
+                continue;
+            }
+            #[cfg(windows)]
             if !rebind
                 && head
                     .as_ref()
@@ -611,6 +626,15 @@ fn connection(
                         }
                         #[cfg(windows)]
                         caps.push(json!("extension_directory_v1"));
+                        #[cfg(windows)]
+                        if core.inner.lock().is_ok_and(|service| {
+                            matches!(
+                                service.store().and_then(|db| db.schema_version()),
+                                Ok(8..=10)
+                            )
+                        }) {
+                            caps.push(json!("directory_legacy_v1"));
+                        }
                         #[cfg(windows)]
                         caps.push(json!("extension_distribution_v1"));
                     }

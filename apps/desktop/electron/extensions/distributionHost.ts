@@ -4,12 +4,12 @@ import {basename,dirname,join,relative,resolve} from "node:path"
 import {type Draft,type Editor,type Transfer} from "../../shared/directory"
 import {check,hash,sealed} from "./directoryPackages"
 import {type Files,type PackageData,assemble,fingerprint,pluginDraft,unpack,validName} from "./distributionPackages"
-import type {Registry} from "./directoryStore"
+import type {DirectoryGateway} from "./directoryGateway"
 import type {Link} from "./directoryCanvas"
 
 type Source=Link&{revision:number}
 type Extras={extra:Files;source?:Source}
-type Snapshot=ReturnType<Registry["inspect"]>&{
+type Snapshot=Awaited<ReturnType<DirectoryGateway["inspect"]>>&{
   paths:Map<string,string>
   methods:Map<string,{name:string;version:number;slug:string;digest:string}>
 }
@@ -17,7 +17,7 @@ type Context={
   space:string;stamp:string;session:string;refs:Map<string,Link>
   data:Snapshot;fresh:()=>Promise<Snapshot>;current:()=>boolean
   ask:(message:string,lines:string[],action:string)=>Promise<boolean>
-  db:<T>(f:(registry:Registry)=>T)=>T
+  db:DirectoryGateway
 }
 type Send=<T>(input:unknown)=>Promise<T>
 const token=()=>randomBytes(16).toString("hex")
@@ -87,10 +87,10 @@ export function distributionHost(win:BrowserWindow,send:Send){
       return {extra:item.extra,source:item.source}
     }
     if(r.action==="resume"||r.action==="discard"){
-      const {draft,extra,source}=JSON.parse(c.db(db=>db.draft(r.id)))
+      const {draft,extra,source}=JSON.parse(await c.db.draft(data.revision,r.id))
       if(r.action==="discard"){
         if(!await c.ask("移除这份项目草稿？",[draft.slug,"不会删除已导出的文件。"],"移除草稿"))return cancelled
-        c.db(db=>db.discard(r.id))
+        await c.db.discard(data.revision,r.id)
         return {message:"已移除项目草稿。"}
       }
       authorized(source,data)
@@ -144,7 +144,7 @@ export function distributionHost(win:BrowserWindow,send:Send){
     const extras=readDraft(d)
     if(r.action==="retain"){
       const {kind,slug,version,body}=d
-      c.db(db=>db.retain(token(),kind,slug,version,JSON.stringify({draft:{kind,slug,version,body},...extras})))
+      await c.db.retain(data.revision,token(),kind,slug,version,JSON.stringify({draft:{kind,slug,version,body},...extras}))
       return {message:"已保留一份本项目草稿。未写入仓库或用户目录。"}
     }
     const {to,format}=r

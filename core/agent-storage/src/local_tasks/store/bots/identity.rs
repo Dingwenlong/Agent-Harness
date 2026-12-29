@@ -251,7 +251,7 @@ pub(super) fn plan(
             }
             check_text(&t.sample, 500)?;
             agent_proto::local_tasks::checklist(&t.sample)?;
-            let deps = trial::dependencies(&t.skills);
+            let deps = trial::dependencies(db, owner, ctx.project(), &t.skills)?;
             order::check_scope(db, owner, ctx.project(), &bot, &deps)?;
             let config = trial::resolve(
                 db,
@@ -350,6 +350,7 @@ pub(super) fn plan(
             Effect::Control(status)
         }
     };
+    learning::require_methods(db, &disclosure["config"])?;
     Ok(Plan {
         bot,
         target,

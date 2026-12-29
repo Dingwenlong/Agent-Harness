@@ -1,24 +1,144 @@
 use super::*;
 
+// Handoffs can be edited after a template was inspected. Reject personal
+// references again before Lite, including in a pasted/edited JSON field.
+pub(super) fn safe_handoff(text: &str) -> bool {
+    let mut plain = String::new();
+    for c in text.chars() {
+        match c {
+            '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
+                return false
+            }
+            '\u{ff01}'..='\u{ff5e}' => plain.push((c as u32 - 0xfee0) as u8 as char),
+            _ => plain.push(c),
+        }
+    }
+    plain.make_ascii_lowercase();
+    if plain.contains(['\\', '@', '<', '>'])
+        || plain
+            .as_bytes()
+            .windows(3)
+            .any(|w| w[0] == b'%' && w[1..].iter().all(u8::is_ascii_hexdigit))
+        || plain
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|s| s.len() >= 32)
+        || [
+            "-----begin ",
+            "bearer ",
+            "aiza",
+            "github_pat_",
+            "ghp_",
+            "gho_",
+            "ghs_",
+            "ghu_",
+            "ghr_",
+            "file:",
+        ]
+        .iter()
+        .any(|p| plain.contains(p))
+        || plain
+            .match_indices("sk-")
+            .any(|(i, _)| !plain[..i].ends_with(|c: char| c.is_ascii_alphanumeric()))
+        || plain.match_indices("akia").any(|(i, _)| {
+            plain[i + 4..]
+                .bytes()
+                .take_while(u8::is_ascii_alphanumeric)
+                .count()
+                >= 16
+        })
+    {
+        return false;
+    }
+    for (i, _) in plain.match_indices('/') {
+        let (left, right) = plain.split_at(i);
+        if !left.ends_with(char::is_alphanumeric)
+            || right[1..].starts_with('/')
+            || right[1..]
+                .split_whitespace()
+                .next()
+                .is_some_and(|word| word.contains('/'))
+        {
+            return false;
+        }
+    }
+    let folded: String = plain
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '_' | '-'))
+        .collect();
+    !folded.match_indices([':', '=']).any(|(idx, _)| {
+        [
+            "secret",
+            "token",
+            "apikey",
+            "cookie",
+            "password",
+            "privatekey",
+            "authorization",
+            "credential",
+            "projectid",
+            "projectgrant",
+            "spaceid",
+            "sessionid",
+            "binding",
+            "receipt",
+            "grant",
+            "凭据",
+            "憑證",
+            "密码",
+            "密碼",
+            "私钥",
+            "私鑰",
+            "密钥",
+            "金鑰",
+            "项目授权",
+            "專案授權",
+            "项目许可",
+            "專案許可",
+        ]
+        .iter()
+        .any(|pat| folded[..idx].ends_with(pat))
+    })
+}
+
 pub(super) fn plan(tx: &Transaction, d: &Domain, key: &str) -> Result<Value> {
     let r = d.request;
     let closing = MAINTENANCE.contains(&r.action.as_str());
     let memory = r.action.starts_with("memory.");
-    let kind = if memory { "memory" } else { "attribution" };
     let expected = r.expected.ok_or(INVALID)?;
-    let proof = if r.action == "learning.propose" {
+    let proof = if let Some(method) = &r.method {
+        method.plan(
+            tx,
+            d.owner,
+            &d.space,
+            r.recipient.as_deref(),
+            r.usage.as_deref().ok_or(INVALID)?,
+        )?
+    } else if r.action == "learning.propose" && r.kind.is_none() {
         evidence::preview(tx, d)?
     } else {
         json!({})
     };
     let target = if memory && expected == 0 {
         digest(&("memory.v1", &d.scope, key))
+    } else if expected == 0 && matches!(r.kind.as_deref(), Some("new_member" | "routine" | "role"))
+    {
+        digest(&("handoff.v1", &d.scope, &r.kind, key))
     } else if let Some(id) = &r.target {
         id.clone()
     } else {
         proof["target"].as_str().ok_or(INVALID)?.to_owned()
     };
     let old = d.head(&target)?.unwrap_or(Value::Null);
+    let kind = if memory {
+        "memory"
+    } else if closing {
+        old["kind"]
+            .as_str()
+            .filter(|k| matches!(*k, "new_member" | "routine" | "role" | "attribution"))
+            .ok_or(STALE)?
+    } else {
+        r.kind.as_deref().unwrap_or("attribution")
+    };
     if expected != old["revision"].as_i64().unwrap_or(0) || expected > 0 && old["kind"] != kind {
         return Err(STALE);
     }
@@ -52,6 +172,7 @@ pub(super) fn plan(tx: &Transaction, d: &Domain, key: &str) -> Result<Value> {
     };
     let usage = r.usage.as_deref().unwrap_or("note");
     if usage != "note"
+        && kind != "method"
         && !(usage == "detail"
             && r.source.is_some()
             && matches!(r.domain.as_str(), "session" | "project"))
@@ -60,13 +181,14 @@ pub(super) fn plan(tx: &Transaction, d: &Domain, key: &str) -> Result<Value> {
     }
     let content = if closing {
         "withdrawn"
-    } else if memory {
+    } else if memory || matches!(kind, "new_member" | "routine" | "role") {
         r.content.as_deref().ok_or(INVALID)?
     } else {
         proof["title"].as_str().ok_or(STALE)?
     };
     if content.trim().is_empty()
         || content.chars().count() > 512
+        || (matches!(kind, "new_member" | "routine" | "role") && !safe_handoff(content))
         || content
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
@@ -141,6 +263,16 @@ pub(super) fn record(d: &Domain, c: &Caller, i: &Intent, decision: &str, now: i6
        accepted_ms,memory_id,memory_rev,draft_json,policy_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
        params![o,s,r.domain,r.session,r.bot_id,p["binding_rev"].as_i64(),p["version"].as_i64(),c.registration,i.key,
          i.action,kind,id,rev,rev-1,i.request_digest,decision,result,now,memory,memory.map(|_|rev),raw.to_string(),d.policy]).map_err(db_error)?;
+    if let Some(method) = &r.method {
+        method.apply(
+            db,
+            o,
+            s,
+            r.recipient.as_deref(),
+            r.usage.as_deref().ok_or(INVALID)?,
+            decision,
+        )?;
+    }
     if kind == "attribution" && !closing {
         evidence::credit(d, p, rev)?;
     }

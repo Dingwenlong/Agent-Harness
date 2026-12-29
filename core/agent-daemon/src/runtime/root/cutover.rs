@@ -3,12 +3,12 @@
 use super::*;
 use agent_storage::local_tasks::store::{cloud, ctsk9::Migration};
 use std::cell::OnceCell;
-mod audit;
+pub(super) mod audit;
 
 pub(super) const MARKER_9: &str = "ctsk9.pending";
 pub(super) const MARKER_10: &str = "ctsk10.pending";
 pub(super) const MARKER_11: &str = "ctsk11.pending";
-pub(super) const MARKERS: [&str; 3] = [MARKER_9, MARKER_10, MARKER_11];
+pub(super) const MARKERS: [&str; 4] = [MARKER_9, MARKER_10, MARKER_11, directory_upgrade::MARKER];
 
 pub(super) fn require_no_other_marker(root: &Root, own: Option<&str>) -> Result<()> {
     for name in MARKERS {

@@ -1,10 +1,9 @@
 //! Acceptance rechecks the original work, including the frozen review
 //! methods. It does not spend a new lease or depend on who is on duty now.
 use super::*;
-use rusqlite::Transaction;
 
 pub(in crate::local_tasks::store) fn check(
-    db: &Transaction<'_>,
+    db: &Connection,
     owner: &str,
     d: &Draft,
     run: &str,
@@ -46,10 +45,13 @@ pub(in crate::local_tasks::store) fn check(
     let config = record::parse(&raw)?;
     if digest(&config) != seal
         || config["method_evidence"]
-            != digest(&methods(db, owner, &d.space, &config["dependencies"])?)
+            != digest(&methods(db, owner, &d.space, order::list(&config)?)?)
     {
         return Err(STALE);
     }
+    if config.get("methods").is_some() && !db.query_row("SELECT EXISTS(
+       SELECT 1 FROM assignment_method_current WHERE owner_id=? AND space_id=? AND task_id=? AND run_id=?)",
+       [owner,&d.space,&d.id,run],|r|r.get::<_,bool>(0)).map_err(db_error)? {return Err(STALE)}
     // A reservation or a queued unit is not a completed call. Compare the
     // actual per-key receipt and step with the independently verified output.
     let mut hash = entry["hash"].as_str().ok_or(DENIED)?.to_owned();

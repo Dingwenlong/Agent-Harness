@@ -18,7 +18,7 @@ type Memory={revision:number;mode:string;items:Entry[];summary:string;cache:stri
 type Skill={slug:string;version:number;name:string;digest:string;scripts:false}
 type Turn={memory:Memory;skill:(Skill&{body:string})|null}
 type Source={id:string;title:string}
-export type LearningScope={space:string;session:string;project:string;task?:Source;tab:"memory"|"learn";title?:string;personalNote?:string}
+export type LearningScope={space:string;session:string;project:string;task?:Source;tab:"memory"|"learn";title?:string;personalNote?:string;handoff?:"existing"|"new_member"|"routine"}
 export const canLearn=(t:TaskRow)=>t.state==="completed"&&t.outcome==="accepted"&&!!t.hash&&
   !t.invalidated&&!t.withdrawn&&!t.paused&&!t.parent
 
@@ -291,6 +291,7 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
   const [instruction,write]=useState(scope.personalNote??"")
   const [proposal,suggest]=useState<Reflection>()
   const [checks,setChecks]=useState<CheckId[]>([])
+  const [botMethods,allowMethods]=useState(false)
   const [correction,correct]=useState("")
   const [promptDrafts,setPromptDrafts]=useState<Record<string,string>>({})
   const [advancedOpen,setAdvancedOpen]=useState(false)
@@ -309,6 +310,10 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
   useEffect(()=>{
     let current=true
     wait(true);warn("");tell("")
+    allowMethods(false)
+    void window.harness.learning?.available().then(state=>{
+      if(current)allowMethods(!!state.handoff&&state.bots)
+    }).catch(()=>{})
     if(!scope.task){
       void call("learn",{op:"sources"}).then(({items}:{items:Source[]})=>{
         if(current){setTasks(items);pick(items[0]?.id)}
@@ -414,18 +419,21 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
     </p>)}
   </details>
 
+  const supported:CheckId[]=["order","coverage","duplicates"]
+  const checklist=Array.from(new Set([...(proposal?.checks??[]),...botMethods?supported:[]]))
   const skillDraftForm=source&&<form className="learning-card" onSubmit={e=>{
     e.preventDefault()
     if(valid)learn({op:"draft",task,...(name?{name}:{}),...(checks.length?{checks}:{})},"技能已发布。可从已保存的技能中加载。")
   }}>
     <strong>把满意的做法存成常用模板（技能）</strong>
     {source}
-    {proposal&&<div className="learning-checks">
-      <strong>复盘建议 · 额外核对项</strong>
-      <small>仅将勾选项加入这份模板草案。</small>
-      {proposal.checks.map(key=><label key={key}><input type="checkbox" checked={checks.includes(key)}
-        onChange={e=>setChecks(e.target.checked?proposal.checks.filter(k=>k===key||checks.includes(k)):checks.filter(k=>k!==key))}/>
-        {checkLabels[key]}</label>)}
+    {!!checklist.length&&<div className="learning-checks">
+      <strong>{botMethods?tr("lh.checklist"):"复盘建议 · 额外核对项"}</strong>
+      <small>{botMethods?tr("lh.checkHint"):"仅将勾选项加入这份模板草案。"}</small>
+      {checklist.map(key=><label key={key}><input type="checkbox" checked={checks.includes(key)}
+        disabled={!checks.includes(key)&&checks.length>=4}
+        onChange={e=>setChecks(e.target.checked?checklist.filter(k=>k===key||checks.includes(k)):checks.filter(k=>k!==key))}/>
+        {botMethods&&supported.includes(key)?tr("bm."+key):checkLabels[key]}</label>)}
     </div>}
     <label>模板名称<input className="field" value={title} maxLength={48} onChange={e=>rename(e.target.value)}
       placeholder="起个好记的名字（留空则自动起名）"/></label>
@@ -465,7 +473,7 @@ function LearningWorkbench({scope,mode,onBusy}:{scope:LearningScope;mode:"page"|
     </div>
     {error&&<p className="ct-ref-warning" role="alert">{error}</p>}
     {notice&&<p role="status">{notice}</p>}
-    {(tab==="memory"||scope.task)&&<LocalLearning space={space} session={session} task={scope.task?.id}/>}
+    <LocalLearning space={space} session={session} project={scope.project} task={task} handoffTo={scope.handoff}/>
     {!turn&&busy&&<p className="learning-muted">正在读取本机记忆与技能…</p>}
     {memory&&<fieldset disabled={busy}>
       {tab==="memory"?<>

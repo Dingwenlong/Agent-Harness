@@ -17,6 +17,7 @@ pub mod ctsk11;
 pub mod ctsk9;
 pub mod dispatch;
 pub mod events;
+pub mod gateway;
 pub mod history;
 pub mod learn;
 mod lifecycle;

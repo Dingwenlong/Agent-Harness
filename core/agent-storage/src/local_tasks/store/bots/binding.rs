@@ -134,10 +134,16 @@ impl Activation<'_> {
         }))
     }
 
-    fn independent_read(&self, path: &Path, now: i64) -> Result<Option<Step>> {
+    fn independent_read(
+        &self,
+        path: &Path,
+        now: i64,
+        hooks: Option<&gateway::Hooks>,
+    ) -> Result<Option<Step>> {
         let reader = events::Reader::open(path)
             .map_err(|_| UNAVAILABLE)?
             .into_connection();
+        gateway::bind(&reader, hooks)?;
         let tx = reader.unchecked_transaction().map_err(db_error)?;
         verify_member_schema(&tx).map_err(|_| UNAVAILABLE)?;
         self.step(&tx, now)
@@ -149,6 +155,7 @@ impl Activation<'_> {
         a: &ExecutionAuthority,
         start: i64,
         recover: bool,
+        hooks: Option<&gateway::Hooks>,
     ) -> Result<()> {
         let clock = Instant::now();
         let path = Path::new(db.path().ok_or(DENIED)?).to_owned();
@@ -156,7 +163,7 @@ impl Activation<'_> {
             a.check()?;
             let now = || start.saturating_add(clock.elapsed().as_millis() as i64);
             let read_id = nonce()?[..32].to_owned();
-            let observed = self.independent_read(&path, now());
+            let observed = self.independent_read(&path, now(), hooks);
             if recover && matches!(observed, Err(UNAVAILABLE)) {
                 return Err(UNAVAILABLE);
             }
@@ -327,7 +334,13 @@ impl Store {
             bot,
             change,
         }
-        .advance(&mut self.db, &a, now, recover)?;
+        .advance(
+            &mut self.db,
+            &a,
+            now,
+            recover,
+            self.workers.directory.as_ref(),
+        )?;
         let result = queries::binding(&self.db, &self.owner, ctx.project(), bot)?;
         if result["change_rev"] != change {
             return Err(STALE);

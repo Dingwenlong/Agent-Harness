@@ -45,7 +45,7 @@ async function coldDelete(){
     const tasks=async req=>{
       events.push(req.op)
       if(req.op==="profile.prepare")return {ready:true}
-      if(req.op==="task_space_v1")return {capability:req.op,capabilities:["extension_directory_v1","extension_distribution_v1"]}
+      if(req.op==="task_space_v1")return {capability:req.op,capabilities:["extension_directory_v1","extension_distribution_v1","directory_legacy_v1"]}
       assert.equal(req.op,"directory.board")
       assert.equal(req.space,one)
       return {library,revision:board2.revision}
@@ -56,7 +56,7 @@ async function coldDelete(){
       assert.equal(req.op,"delete_board")
       assert.equal(req.board,board2.id)
     }
-    const win={webContents:{on(){}},once(){}}
+    const win={webContents:{on(){}},once(){},isDestroyed:()=>false,contentView:{children:[]}}
     const bridge=registerProjectTasks(win,()=>{},tasks,studio)
     await bridge.deleteBoard(board2.id,board2.revision)
     assert.deepEqual(events,["profile.prepare","task_space_v1","state","directory.board","delete_board"])

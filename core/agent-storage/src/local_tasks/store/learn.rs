@@ -11,6 +11,7 @@ CREATE TABLE learned_selection (
 
 use agent_proto::local_tasks::hex;
 use serde::Deserialize;
+mod ancestry;
 mod package;
 mod publish;
 #[cfg(test)]
@@ -297,36 +298,17 @@ pub(super) fn verified_source(
     sid: &str,
     pinned: &Value,
 ) -> Result<(Value, bool)> {
-    let ctx = Context { owner, space, sid };
-    let mut key = pinned.clone();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut result = None;
-    while !key.is_null() {
-        let slug = key["slug"].as_str().ok_or(DENIED)?;
-        let version = key["version"].as_i64().ok_or(DENIED)?;
-        let hash = key["digest"].as_str().ok_or(DENIED)?;
-        if seen.len() >= 16 || !seen.insert((slug.to_owned(), version)) {
-            return Err(DENIED);
-        }
-        let (skill, active) = match get(db, ctx, slug, version, hash, "active") {
-            Err(STALE) => (get(db, ctx, slug, version, hash, "archived")?, false),
-            value => (value?, true),
-        };
-        if key["name"] != skill.name {
-            return Err(DENIED);
-        }
-        let source = Context {
-            sid: &skill.session,
-            ..ctx
-        };
-        let trace = trace::one(db, source, &skill.task)?;
-        key = trace.pinned.clone();
-        skill.verify_trace(db, source, trace)?;
-        skill.package(db, true, false)?;
-        // Only the directly used version is eligible for review suggestions.
-        result.get_or_insert_with(|| (skill.preview(false), active));
-    }
-    result.ok_or(DENIED)
+    ancestry::verify(db, Context { owner, space, sid }, pinned, false)
+}
+
+pub(super) fn bot_source(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    sid: &str,
+    pinned: &Value,
+) -> Result<(Value, bool)> {
+    ancestry::verify(db, Context { owner, space, sid }, pinned, true)
 }
 
 pub(super) fn reviewed_team(
@@ -347,6 +329,7 @@ fn active(
     hash: &str,
 ) -> Result<Snapshot> {
     let skill = get(db, ctx, slug, version, hash, "active")?;
+    ancestry::ordinary(db, ctx, slug, version, hash)?;
     skill.verify(db, ctx)?;
     skill.package(db, true, false)?;
     Ok(skill)
@@ -410,7 +393,21 @@ pub fn handle(
             {
                 return Err(DENIED);
             }
-            let result = publish::draft(&tx, ctx, &task, name, checks)?;
+            let mut result = publish::draft(&tx, ctx, &task, name, checks)?;
+            if bots::learning::installed(&tx)? {
+                let slug = result["slug"].as_str().ok_or(DENIED)?;
+                let prior:Option<(i64,String)>=tx.query_row(
+                    "SELECT version,package_hash FROM skills WHERE owner_id=? AND space_id=? AND slug=? AND state='active'",
+                    [owner,space,slug],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error)?;
+                if let Some((version, digest)) = prior {
+                    if let Ok(original) = active(&tx, ctx, slug, version, &digest) {
+                        result["previous"] =
+                            json!({"version":version,"digest":digest,"body":original.body});
+                    } else {
+                        result["previous_unavailable"] = json!(true);
+                    }
+                }
+            }
             let selected:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM learned_selection WHERE owner_id=? AND space_id=? AND session_id=? AND slug=?)",
                 params![owner,space,sid,result["slug"].as_str().ok_or(INVALID)?],|r|r.get(0)).map_err(db_error)?;
             if selected {

@@ -229,9 +229,7 @@ fn team(
 
 pub(super) fn extract(db: &Connection, ctx: Context<'_>, id: &str) -> Result<Trace> {
     let trace = one(db, ctx, id)?;
-    if !trace.pinned.is_null() {
-        verified_source(db, ctx.owner, ctx.space, ctx.sid, &trace.pinned)?;
-    }
+    ancestry::parents(db, ctx, &trace.pinned)?;
     Ok(trace)
 }
 
@@ -285,6 +283,15 @@ pub(super) fn one(db: &Connection, ctx: Context<'_>, id: &str) -> Result<Trace> 
         action = entry["action"].as_str().ok_or(DENIED)?.into();
         if entry["managed"] == 1 {
             let (d, execution, _) = lifecycle::current(db, owner, space, id)?;
+            if bots::learning::installed(db)? && bots::assignment::reserved(db, owner, space, id)? {
+                if !pinned.is_null() {
+                    return Err(DENIED);
+                }
+                pinned = ancestry::assigned(db, ctx, &execution)?;
+                if !pinned.is_null() {
+                    records.push(digest(&pinned));
+                }
+            }
             outcomes::validate(db, owner, &d)?;
             let text = |key: &str| entry[key].as_str().map(str::to_owned).ok_or(DENIED);
             context::verify_units(

@@ -4,11 +4,12 @@ import {lstatSync} from "node:fs"
 import type {Access,Category,DirectoryPage} from "../../shared/directory"
 import {type Candidate,check,hash} from "./directoryPackages"
 import type {PackageKind} from "../../shared/directory"
+import {text} from "../../shared/uiLocale"
 
 export type Layout={revision:number;cards:{key:string;digest:string;grant:number}[];folded:PackageKind[]}
 
-type Root={source:string;path:string;identity:string;label:string}
-type Grant={slot:string;key:string;source:string;kind:Category;parent:string|null;digest:string;access:Access;revision:number;stale:number}
+export type Root={source:string;path:string;identity:string;label:string}
+export type Grant={slot:string;key:string;source:string;kind:Category;parent:string|null;digest:string;access:Access;revision:number;stale:number}
 export type Entry={value:Candidate;blocked?:string;active?:Grant;replace?:boolean}
 const schema=`
   PRAGMA trusted_schema=OFF;
@@ -48,8 +49,12 @@ export function transaction<T>(dir:string,tag:string,space:string,fn:(db:Registr
   }
   const db=new DatabaseSync(path)
   try{
+    db.exec("PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=2000; BEGIN IMMEDIATE")
+    // Only negotiated legacy stores can create a directory. Refuse a
+    // replaced or migrated file before even attempting legacy DDL.
+    check(db.prepare("PRAGMA application_id").get()?.application_id===0&&
+      db.prepare("PRAGMA user_version").get()?.user_version===0,"ERR_SCOPE_INVALID")
     db.exec(schema)
-    db.exec("BEGIN IMMEDIATE")
     const result=fn(new Registry(db,hash([tag,space])))
     db.exec("COMMIT")
     return result
@@ -168,15 +173,7 @@ export class Registry {
     const usable=(g:Grant)=>!conflicts.has(g.key)&&seen.get(g.key)?.digest===g.digest
     const provider=(key:string)=>grants.some(g=>g.key===key&&!g.stale&&usable(g)&&g.kind==="plugins")
     for(const g of grants)if(!usable(g)||g.parent&&!provider(g.parent))this.suspend(g)
-    const entries:Entry[]=[]
-    for(const value of seen.values()){
-      const prior=grants.find(g=>g.slot===value.slot)
-      const active=prior?.key===value.key&&!prior.stale?prior:undefined
-      const blocked=conflicts.has(value.key)?"同一版本内容冲突，请发布新版本":
-        value.parent&&!provider(value.parent)?"请先启用提供此项的插件":undefined
-      entries.push({value,blocked,active,replace:!!prior&&!active})
-    }
-    return {entries,lost:grants.filter(g=>g.stale),...this.state(),log:this.history()}
+    return {...projection(seen,grants,conflicts),...this.state(),log:this.history(),drafts:this.drafts()}
   }
   enable(entry:Entry,access:Access){
     check(!entry.blocked&&this.state().discover,"ERR_APPROVAL_STALE")
@@ -198,4 +195,19 @@ export class Registry {
     check(snap&&typeof snap.body==="string"&&snap.seal===hash([v.digest,snap.body])&&snap.body===v.body,"ERR_APPROVAL_STALE")
     return snap.body
   }
+}
+
+export function projection(seen:Map<string,Candidate>,grants:Grant[],conflicts:Set<string>,requireParentRead=false){
+  const active=new Map(grants.filter(g=>!g.stale).map(g=>[g.key,g]))
+  const occupied=new Set(grants.map(g=>g.slot))
+  const entries:Entry[]=[]
+  for(const value of seen.values()){
+    const provider=value.parent&&active.get(value.parent)
+    const grant=active.get(value.key)
+    const blocked=conflicts.has(value.key)?"同一版本内容冲突，请发布新版本":
+      value.parent&&(!provider||provider.kind!=="plugins"||provider.source!==value.source)?"请先启用提供此项的插件":
+      requireParentRead&&provider&&provider.access!=="read"?text("dir.parentRead"):undefined
+    entries.push({value,blocked,active:grant,replace:occupied.has(value.slot)&&!grant})
+  }
+  return {entries,lost:grants.filter(g=>g.stale)}
 }

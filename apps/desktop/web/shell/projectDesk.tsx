@@ -77,7 +77,7 @@ function dispatchPaused(task:TaskRow,stage?:Execution["stage"]){
 function Delivery({task,project,back,review,save,revise,source,changed,run,resume,open,reuse,learn,center,origin}:{
   center?:boolean
   origin?:boolean
-  learn:(tab:LearningScope["tab"])=>void
+  learn:(tab:LearningScope["tab"],handoff?:LearningScope["handoff"])=>void
   changed:(task:TaskDetail)=>Promise<void>;run:(fn:()=>Promise<void>)=>Promise<void>;resume:()=>void;open:(task:TaskRow)=>void
   source?:number;reuse:(target:ReuseTarget)=>Promise<void>
   task:TaskDetail;project:string;back:()=>void;review:(accept:boolean)=>void;save:()=>void;revise:(text:string,separate?:boolean)=>Promise<void>
@@ -86,6 +86,18 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
   const selected=useRef<HTMLDetailsElement>(null)
   const markdownable=task.mode==="work"&&(!task.filename||/\.md$/i.test(task.filename))
   const version=[task.space,task.id,task.revision,task.hash].join("/")
+  const [handoff,eligible]=useState<{key:string;bots:boolean}>()
+  useEffect(()=>{
+    const api=window.harness.learning
+    if(!api||!canLearn(task))return
+    let current=true
+    void api.available().then(async mode=>{
+      if(!current||!mode.handoff)return
+      await api.read(task.space,{action:"learning.preview",domain:"project",task:task.id})
+      if(current)eligible({key:version,bots:mode.bots})
+    }).catch(()=>{if(current)eligible(undefined)})
+    return ()=>{current=false}
+  },[version])
   const [formattedFor,format]=useState<string>()
   const rich=markdownable&&formattedFor===version
   const [proofOpen,setProofOpen]=useState(source!==undefined)
@@ -156,6 +168,11 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
           <small>把步骤存成常用模板，以后做同类任务时一键套用。</small></div>
         <button className="ct-minor" onClick={()=>learn("memory")}>告诉 AI 怎么改进</button>
         <button className="outline" onClick={()=>learn("learn")}>存为常用模板</button>
+        {handoff?.key===version&&<>
+          {handoff.bots&&<button className="ct-minor" onClick={()=>learn("learn","existing")}>{tr("lh.existing")}</button>}
+          <button className="ct-minor" onClick={()=>learn("learn","new_member")}>{tr("lh.new_member")}</button>
+          <button className="ct-minor" onClick={()=>learn("learn","routine")}>{tr("lh.routine")}</button>
+        </>}
       </div>}
       <TaskActions key={task.id} stage={stage} task={task} changed={changed} run={run} resume={resume}/>
     </article>
@@ -851,9 +868,9 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
     setLearningPage({...scope,task:undefined})
     go("learning")
   }
-  async function openLearning(tab:LearningScope["tab"],task?:TaskDetail,title?:string){
+  async function openLearning(tab:LearningScope["tab"],task?:TaskDetail,title?:string,handoff?:LearningScope["handoff"]){
     const scope=await bindLearningScope(tab,task,title)
-    setLearning(scope)
+    setLearning({...scope,handoff})
   }
   const selection=useConversationSelection({space:id,session:thread.id,project:project?.name??"",turns:thread.turns,
     enabled:!!last&&!!draft.sent&&page==="home"&&!entry&&!settings,busy:busy||modal,run,fail,tell,
@@ -1059,6 +1076,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
         try{
           if(selected.model){sendingMember(true);showMemberReceipt(undefined)}
           const order=await desktop.bots.apply(id,{action:"assignment.request",bot_id:selected.bot_id,
+            ...selected.adopt?.length&&{adopt:selected.adopt},
             version:selected.version,expected:selected.expected,session:current.id,generation:current.generation,goal:draft.goal},
             selected.model?{session:current.id}:undefined)
           if((order as {status?:string})?.status!=="accepted")throw Error("ERR_BOT_UNKNOWN")
@@ -1433,7 +1451,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
               back={()=>go("tasks")} run={run} refresh={refresh} delivered={delivered}
               revise={text=>void revisePlan(text).catch(()=>fail("修改未保存，请重新打开会话。"))}/>}
             {page==="detail"&&detail&&<Delivery center={center} origin={!!origin.current} key={detail.space+"/"+detail.id} task={detail} source={sourceIndex} project={projectName(detail.space)} review={review} save={save}
-              learn={tab=>void run(()=>openLearning(tab,detail))}
+              learn={(tab,handoff)=>void run(()=>openLearning(tab,detail,undefined,handoff))}
               changed={taskChanged} run={run} open={open} resume={()=>void resumeSession(detail.space,detail.session)}
               reuse={reuse} revise={reviseProject} back={backFromDetail}/>}
           </div>}

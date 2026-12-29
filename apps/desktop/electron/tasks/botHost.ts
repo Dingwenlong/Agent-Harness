@@ -42,27 +42,42 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
   const models=ready&&has("task_center_bot_v1")&&has("assignment_read_v1")
   const readOnly=!ready&&!has("bot_maintenance_v1")
   const refs=new Map<string,{space:string|null,name:string,id:string,until:number}>()
+  const methodRefs=new Map<string,{recipient:string;version:string|number;digest:string;binding?:number}>()
   let generation=0
   function clear(){
     generation++
     refs.clear()
+    methodRefs.clear()
     invalidateLearning?.()
   }
   function lookup(space:string|null,name:string,id:unknown){
-    check(hex(id))
+    check(hex(id)||name.startsWith("method:")&&hex(id,64))
     const now=performance.now()
     for(const [token,entry] of refs){
-      if(now>=entry.until)refs.delete(token)
+      if(now>=entry.until){refs.delete(token);methodRefs.delete(token)}
       else if(entry.space===space&&entry.id===id&&entry.name===name)return token
     }
   }
   function issue(space:string|null,name:string,id:unknown){
-    check(hex(id))
+    check(hex(id)||name.startsWith("method:")&&hex(id,64))
     const prior=lookup(space,name,id)
     if(prior)return prior
     check(refs.size<4096)
     const key=fresh()
     refs.set(key,{space,name,id,until:performance.now()+120_000})
+    return key
+  }
+  // An unbound Workspace identity may receive a project-specific offer.
+  // It must never substitute for an active binding in a memory read.
+  function recipient(space:string,token:unknown){
+    check(ready&&hex(space)&&hex(token))
+    const entry=refs.get(token)
+    check(entry?.name==="bot_id"&&(entry.space===space||entry.space===null)&&performance.now()<entry.until)
+    return entry.id
+  }
+  function method(space:string,recipient:string,id:string,version:string|number,digest:string,binding?:number){
+    const key=issue(space,"method:"+recipient+":"+version+":"+digest+":"+(binding??"trial"),id)
+    methodRefs.set(key,{recipient,version,digest,binding})
     return key
   }
   function clean(space:string|null,row:unknown,depth=0):unknown{
@@ -80,6 +95,8 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
           const prior=lookup(null,k,v)
           if(prior)out[k==="bot_id"?"profile_ref":"draft_ref"]=prior
         }
+      }else if(k==="method_digests"&&space&&has("learning_read_v1")&&Array.isArray(v)&&v.length<=8&&v.every(d=>hex(d,64))){
+        out.method_digests=[...v]
       }else if(k==="model_member"&&space&&v===true&&hex((row as Fields).bot_id)){
         out.model_member=true
       }else if(k==="kind"&&models&&v==="bot_model"&&space&&hex((row as Fields).assignment_id)){
@@ -206,10 +223,31 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
     }
     if(action==="bot.revision.publish")check(space===null&&hex(request.space))
     for(const k of refFields)if(k in request)request[k]=take(k,request[k])
+    const methodRef=(key:unknown)=>{
+      check(space&&hex(key))
+      const source=methodRefs.get(key)
+      check(source&&source.recipient===request.bot_id)
+      check(action==="assignment.request"?source.binding!==undefined&&source.binding===request.expected:source.binding===undefined)
+      const slug=take("method:"+source.recipient+":"+source.version+":"+source.digest+":"+(source.binding??"trial"),key)
+      return {slug,version:source.version,digest:source.digest}
+    }
+    if("adopt" in request){
+      check(!model&&action==="assignment.request"&&Array.isArray(request.adopt)&&request.adopt.length<=8)
+      request.adopt=request.adopt.map(key=>{
+        const item=methodRef(key)
+        check(typeof item.version==="string")
+        return item.digest
+      })
+    }
     if("skills" in request){
       check(action==="bot.trial"&&Array.isArray(request.skills)&&request.skills.length<=8)
       request.skills=request.skills.map(skill=>{
         check(skill&&typeof skill==="object"&&Object.keys(skill).sort().join(",")==="digest,slug,version"&&hex(skill.digest,64))
+        if(methodRefs.has(skill.slug)){
+          const selected=methodRef(skill.slug)
+          check(selected.version===skill.version&&selected.digest===skill.digest)
+          return selected
+        }
         return {slug:take("slug",skill.slug),version:skill.version,digest:skill.digest}
       })
     }
@@ -222,6 +260,20 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
         throw error
       })
       check(current())
+      if(space&&request.action==="bot.binding.get"&&hex(request.bot_id)&&Array.isArray((row as Fields)?.skills)){
+        const {skills,...rest}=row as Fields
+        check(rest.bot_id===request.bot_id&&(skills as unknown[]).length<=8)
+        const member=request.bot_id
+        return {...clean(space,rest) as Fields,skills:(skills as Fields[]).map(entry=>{
+          if(typeof entry.version!=="string")return clean(space,entry)
+          const {name,slug,version,digest,body}=entry
+          check(ready&&has("learning_read_v1")&&hex(slug,64)&&hex(digest,64)&&typeof name==="string"&&
+            typeof body==="string"&&[...body].length<=8192)
+          const binding=(rest.binding as Fields)?.binding_rev
+          check(revision(binding)&&rest.available===true)
+          return {name,slug:method(space,member,slug,version,digest,binding),version,digest,checks:[],body}
+        })}
+      }
       return clean(space,row)
     }
     check((space===null?workspaceActions:projectActions).some(v=>v===action)&&
@@ -277,7 +329,7 @@ export function botHost(send:Rpc,workspace:string,features:string[],actions:stri
   return {
     invoke:(...args:Parameters<typeof invoke>)=>args[0]?mutation(()=>invoke(...args)):invoke(...args),
     recover:(...args:Parameters<typeof recover>)=>mutation(()=>recover(...args)),
-    clear,canModel,learningBot,learningGeneration:()=>generation,
+    clear,canModel,learningBot,recipient,method,learningGeneration:()=>generation,
     available:{enabled:ready,maintenance:has("bot_maintenance_v1"),...(readOnly&&{readOnly:true})}
   }
 }

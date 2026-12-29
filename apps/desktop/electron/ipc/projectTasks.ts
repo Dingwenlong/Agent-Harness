@@ -19,6 +19,8 @@ import {consoleReader,supportsConsole} from "../tasks/agentConsole"
 import {centerReader} from "../tasks/taskCenter"
 import {botHost} from "../tasks/botHost"
 import {learningHost} from "../tasks/learningHost"
+import {exchangeTemplate} from "../tasks/roleTemplate"
+import {methodDiff} from "../tasks/methodDiff"
 import {learningJournal} from "../security/learningPending"
 import {text as botText,uiLocale as botLanguage} from "../../shared/uiLocale"
 import {botJournal} from "../security/pendingOperation"
@@ -34,7 +36,7 @@ import {quoteBlock,type AttachmentRequest,type Execution,type ExecutionTarget,ty
 import {contextJournal,pendingJournal,type ContextJournal,type PendingJournal,type DPAPI,type Client} from "../security/pendingOperation"
 import {privateMarks} from "../security/privateMarks"
 import {directoryHost} from "../extensions/directoryHost"
-import {transaction as directoryTransaction} from "../extensions/directoryStore"
+import {directoryGateway,directoryMode,type DirectoryMode} from "../extensions/directoryGateway"
 
 import {watchPage,type Watermark} from "../tasks/consoleWatch"
 import type {Subscription} from "../runtime/daemonFrames"
@@ -221,6 +223,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   let canCenterBots=false,recipient=false,recipientEpoch=0
   let canObserve=false,canWatch=false,canDispatch=false,canCenter=false,disconnected=false
   let conversationTag="",directoryTag=""
+  let directoryAccess:DirectoryMode|undefined
   let canFind=false
   let canDistribute=false,deletingBoard=false
   let attached:{job:ProjectLoop;session:string}|undefined
@@ -233,7 +236,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     canWatch=canObserve&&has("agent_console_events_v1")
     conversationTag=has("conversation_read_v1")?tag:""
     canFind=has("conversation.find")
-    directoryTag=has("extension_directory_v1")?tag:""
+    directoryAccess=directoryMode(capabilities)
+    directoryTag=directoryAccess?tag:""
     canDistribute=!!directoryTag&&has("extension_distribution_v1")
     authority=!!execution&&has("execution_authority_v1")
     if(execution&&authority&&client_id&&registration_ref&&typeof pending_root==="string"&&isAbsolute(pending_root)){
@@ -259,9 +263,11 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     const op=(cmd as {op:string}).op
     const guarded=["task.control","task.mode.submit","plan.submit","dispatch.hold","dispatch.release","bot.prepare","bot.commit"].includes(op)
     const receiver=recipientEpoch
+    const removing=deletingBoard
     return (await ready())<T>(cmd,subscription,guarded?
       ()=>authority&&document===epoch&&session===sessionEpoch&&!disconnected&&!releasing&&
-        (!op.startsWith("bot.")||receiver===recipientEpoch):undefined)
+        (!op.startsWith("bot.")||receiver===recipientEpoch):op==="directory.gateway"?
+          ()=>live(document)&&session===sessionEpoch&&!disconnected&&removing===deletingBoard:undefined)
   }
   const notify=(snapshot:string,reset:boolean)=>{
     if(!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send("project-console-update",snapshot,reset)
@@ -457,6 +463,39 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   bind("learning-clear",false,async input=>{
     requireValid(input===undefined)
     learning?.clearView()
+  })
+  bind("learning-discard-teaching",false,async input=>{
+    requireValid(input===undefined)
+    learning?.discardTeaching()
+  })
+  bind("learning-teach",true,async(input,v)=>{
+    const session=sessionEpoch,receiver=recipientEpoch,language=botLanguage()
+    const current=()=>live(v)&&session===sessionEpoch&&receiver===recipientEpoch&&!releasing&&!disconnected&&
+      authority&&language===botLanguage()&&botProject===input.space
+    await ready()
+    requireValid(exact(input,["space","task","example"])&&valid(input.space)&&valid(input.task))
+    enterBotProject(input.space)
+    requireValid(learning&&current())
+    return learning.teach(input.space,input.task,input.example,current,body=>confirm(v,botText("lh.teach"),
+      botText("lh.sampleNote"),botText("lm.project",{id:input.space})+"\n\n"+body,botText("lh.verify"),botText("ll.cancel")))
+  })
+  bind("learning-template",true,async(input,v)=>{
+    const session=sessionEpoch,receiver=recipientEpoch,language=botLanguage()
+    const current=()=>live(v)&&session===sessionEpoch&&receiver===recipientEpoch&&!releasing&&!disconnected&&
+      authority&&language===botLanguage()&&botProject===input.space&&!!learning?.available.handoff
+    await ready()
+    requireValid(exact(input,["space","action","template"])&&valid(input.space)&&
+      (input.action==="export"||input.action==="import"&&input.template===undefined))
+    enterBotProject(input.space)
+    requireValid(current())
+    const exporting=input.action==="export"
+    const title=botText(exporting?"lh.export":"lh.import")
+    const filters=[{name:"JSON",extensions:["json"]}]
+    const path=exporting?(await dialog.showSaveDialog(win,{title,defaultPath:"role.json",filters})).filePath:
+      (await dialog.showOpenDialog(win,{title,properties:["openFile"],filters})).filePaths[0]
+    if(!path)return
+    return exchangeTemplate(path,exporting,input.template,(file,body)=>confirm(v,title,
+      botText(exporting?"lh.exportNote":"lh.importNote"),file+"\n\n"+body,title,botText("ll.cancel")),current)
   })
   for(const mode of ["read","apply","recover"] as const){
     bind("learning-"+mode,mode!=="read",async(input,v)=>{
@@ -726,8 +765,10 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
             /^[a-f0-9]{64}$/.test(draft.digest)&&draft.scripts===false&&typeof draft.body==="string"&&
             draft.body.length>0&&draft.body.length<=8000,"ERR_APPROVAL_STALE")
           const {slug,version,digest}=draft
-          const approved=await confirm(v,"Centaurus · 提炼技能","将此流程保存为本机技能并激活？",
-            draft.body+"\n\n只读版本 v"+version+" · 脚本已关闭\nSHA-256  "+digest,"确认发布")
+          const comparison=!learning?.available.handoff?"":draft.previous_unavailable===true?
+            botText("lh.unavailable")+"\n\n":draft.previous!==undefined?methodDiff(draft.body,version,draft.previous)+"\n\n":""
+          const approved=await confirm(v,"Centaurus · "+botText("lh.extract"),botText("lh.publishQuestion"),
+            comparison+draft.body+"\n\n"+botText("lh.readOnly",{version})+"\nSHA-256  "+digest,botText("lh.publish"),botText("ll.cancel"))
           requireValid(current(),"ERR_APPROVAL_STALE")
           const result=await sendLocal({op:approved?"approve":"cancel",slug,version,digest})
           return approved?result:{cancelled:true}
@@ -814,10 +855,10 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   const directory=directoryHost(win,send,confirm)
   bind("directory",false,async(input,v)=>{
     await ready()
-    if(!directoryTag)return null
+    if(!directoryTag||!directoryAccess)return null
     const session=sessionEpoch
     if(input?.op==="canvas"&&!canDistribute)return null
-    return directory(input,v,directoryTag,()=>live(v)&&!disconnected&&sessionEpoch===session&&!deletingBoard,canDistribute)
+    return directory(input,v,directoryTag,()=>live(v)&&!disconnected&&sessionEpoch===session&&!deletingBoard,canDistribute,directoryAccess)
   })
   bind("profile",true,ext.settings)
   bind("projection",false,ext.projection)
@@ -1329,18 +1370,19 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       try{
         const remove=()=>studio({op:"delete_board",board,revision})
         const dir=join(app.getPath("userData"),"project-tasks")
-        if(!await identity(join(dir,"extension-directory.sqlite3")))return await remove()
         await ready()
-        if(!canDistribute)return await remove()
+        requireValid(directoryAccess&&canDistribute&&!disconnected,"ERR_SCOPE_INVALID")
+        if(directoryAccess==="legacy"&&!await identity(join(dir,"extension-directory.sqlite3")))return await remove()
+        const document=epoch
         const state=await studio<import("../../shared/desktop").Snapshot>({op:"state"})
         const selected=state.boards.find(b=>b.id===board)
         requireValid(selected&&selected.revision===revision,"ERR_APPROVAL_STALE")
         const space=selected.space??(await list()).home
         const stamp=await send<{library:string}>({op:"directory.board",space,board})
-        const result=await remove()
-        // Studio can reuse the largest numeric ID after deleting an empty board.
-        directoryTransaction(dir,directoryTag,space,db=>db.forgetBoard(stamp.library,board))
-        return result
+        requireValid(/^[0-9a-f]{64}$/.test(stamp.library),"ERR_APPROVAL_STALE")
+        // DIR3 quarantines links before Studio can recycle this board ID.
+        return await directoryGateway(directoryAccess,send,dir,directoryTag,space,()=>!disconnected&&live(document))
+          .deleteBoard(stamp.library,board,remove)
       }finally{deletingBoard=false}
     },
     scope:async()=>{

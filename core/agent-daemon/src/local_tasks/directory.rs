@@ -311,6 +311,76 @@ pub(crate) fn read(
     distribution::handle(raw, profile, authorize)
 }
 
+#[cfg(any(feature = "runtime-isolation", test))]
+fn user_root(profile: &Path) -> Result<PathBuf> {
+    // Tests may only resolve a synthetic sibling of their isolated profile.
+    Ok(profile.parent().ok_or(BLOCK)?.join("home"))
+}
+
+#[cfg(not(any(feature = "runtime-isolation", test)))]
+fn user_root(_: &Path) -> Result<PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr::null_mut};
+    use windows_sys::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_Profile, SHGetKnownFolderPath},
+    };
+    // SAFETY: the shell returns a NUL-terminated path owned by the caller.
+    // Copy it once, then release the COM allocation even on failure.
+    unsafe {
+        let mut p = null_mut();
+        let result = SHGetKnownFolderPath(&FOLDERID_Profile, 0, null_mut(), &mut p);
+        if p.is_null() {
+            return Err(BLOCK);
+        }
+        if result < 0 {
+            CoTaskMemFree(p.cast());
+            return Err(BLOCK);
+        }
+        let mut n = 0;
+        while *p.add(n) != 0 {
+            n += 1;
+        }
+        let path = OsString::from_wide(std::slice::from_raw_parts(p, n));
+        CoTaskMemFree(p.cast());
+        Ok(PathBuf::from(path))
+    }
+}
+
+/// Internal callback on the pinned writer only. Never route these requests
+/// through the public IPC parser or acquire the task mutex recursively.
+pub(crate) fn gateway_source(profile: &Path, q: &Value) -> Result<Value> {
+    let mode = q["mode"].as_str().ok_or(INVALID)?;
+    let path = match mode {
+        "portable" => return agent_storage::studio::portable_directory(profile).map_err(|_| BLOCK),
+        "board" => {
+            return agent_storage::studio::directory_board(
+                profile,
+                q["board"].as_i64().ok_or(INVALID)?,
+            )
+            .map_err(|_| BLOCK)
+        }
+        "deleted" => {
+            return agent_storage::studio::directory_deleted(
+                profile,
+                q["board"].as_i64().ok_or(INVALID)?,
+            )
+            .map_err(|_| BLOCK)
+        }
+        "probe" | "project" => PathBuf::from(q["path"].as_str().ok_or(INVALID)?),
+        "user" => user_root(profile)?,
+        _ => return Err(INVALID),
+    };
+    let raw = path.to_str().ok_or(BLOCK)?;
+    let (_pins, identity) = root(raw)?;
+    match mode {
+        "probe" => return Ok(json!({"identity":identity})),
+        "project" if q["identity"] == identity => (),
+        "user" if q["source"] == agent_proto::digest(&("personal", &identity)) => (),
+        _ => return Err(CHANGED),
+    }
+    discover(&path, mode, &identity)
+}
+
 fn scan(raw: &str, authorize: impl Fn(&str) -> Result<()>) -> Result<Value> {
     if raw.len() > 32768 {
         return Err(INVALID);
@@ -330,17 +400,23 @@ fn scan(raw: &str, authorize: impl Fn(&str) -> Result<()>) -> Result<Value> {
     if input.identity.is_some_and(|expected| expected != id) {
         return Err(CHANGED);
     }
+    let result = discover(Path::new(&input.path), &input.mode, &id)?;
+    authorize(&input.space)?;
+    Ok(result)
+}
+
+fn discover(path: &Path, mode: &str, id: &str) -> Result<Value> {
     let mut rows = Vec::new();
     let mut issues = Vec::new();
     let mut budget = Budget::default();
     for kind in ["plugins", "skills", "tools"] {
-        let base = if kind == "skills" && input.mode == "project" {
+        let base = if kind == "skills" && mode == "project" {
             ".agents"
         } else {
             ".centaurus"
         };
         if let Err(e) = folder(
-            Path::new(&input.path),
+            path,
             &[base, kind],
             kind,
             &mut budget,
@@ -350,7 +426,6 @@ fn scan(raw: &str, authorize: impl Fn(&str) -> Result<()>) -> Result<Value> {
             issues.push(e);
         }
     }
-    authorize(&input.space)?;
     let result = json!({"identity":id,"packages":rows,"issues":issues});
     if result.to_string().len() > 2 * 1024 * 1024 {
         return Err(LIMIT);
@@ -436,6 +511,37 @@ mod tests {
             assert_eq!(rows.len(), 1);
             assert_eq!((limited.accepted, limited.read), before);
         }
+    }
+
+    #[test]
+    fn gateway_scan_verifies_root_identity_before_rechecking_files() {
+        let mut random = [0u8; 16];
+        getrandom::getrandom(&mut random).unwrap();
+        let dir = std::env::temp_dir().join(format!("directory-{:x}", u128::from_le_bytes(random)));
+        fs::create_dir(&dir).unwrap();
+        let profile = dir.join("profile");
+        let file = dir.join(".agents/skills/test/SKILL.md");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "# Test").unwrap();
+        let probe = gateway_source(&profile, &json!({"mode":"probe","path":dir})).unwrap();
+        let q = json!({"mode":"project","path":dir,"identity":probe["identity"]});
+        let first = gateway_source(&profile, &q).unwrap();
+        assert_eq!(first["packages"][0]["entries"]["SKILL.md"], "# Test");
+        fs::write(&file, "# Changed").unwrap();
+        let next = gateway_source(&profile, &q).unwrap();
+        assert_ne!(first["packages"][0]["hash"], next["packages"][0]["hash"]);
+        let mut rejected = q.clone();
+        rejected["identity"] = json!("f".repeat(64));
+        assert_eq!(gateway_source(&profile, &rejected), Err(CHANGED));
+        assert!(gateway_source(&profile, &json!({"mode":"deleted","board":1})).is_err());
+        assert!(!profile.exists());
+        fs::remove_file(file).unwrap();
+        assert!(gateway_source(&profile, &q).unwrap()["packages"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert_eq!(dir.parent(), Some(std::env::temp_dir().as_path()));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

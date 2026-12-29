@@ -14,5 +14,12 @@
 .ll-row{min-width:0;border-top:1px solid var(--edge);padding-top:9px;white-space:normal;overflow-wrap:anywhere}
 .ll-row strong,.ll-row small{display:block}
 .ll-row p{white-space:pre-wrap;line-height:1.6;margin:4px 0}
+.lh-handoff{display:grid;gap:7px;grid-template-columns:minmax(0,1fr)}
+.lh-handoff summary{cursor:pointer;color:var(--ink);padding-block:7px}
+.lh-handoff fieldset{min-width:0;border:none;margin:0;padding:0}
+.lh-handoff label{display:grid;gap:3px;font-size:var(--read-meta);margin:7px 0}
+.lh-handoff label.lh-check{grid-template-columns:auto 1fr;align-items:center;gap:8px}
+.lh-handoff input:not([type=checkbox]){min-width:0;font:inherit;border-radius:6px;border:1px solid var(--edge);padding:7px 10px;background:var(--paper);color:var(--ink)}
+.lh-handoff .ll-actions>span{flex:1 1 110px;overflow-wrap:anywhere}
 .ll-actions{justify-content:flex-end}
 .ll-panel textarea{resize:vertical;padding:10px 12px;min-height:64px;box-sizing:border-box;font:inherit;border:1px solid var(--edge);background:var(--paper);color:inherit;width:100%;border-radius:8px}

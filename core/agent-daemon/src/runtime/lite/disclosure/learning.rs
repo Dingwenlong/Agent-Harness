@@ -71,7 +71,9 @@ pub(super) fn freeze(
     a.check()?;
     let (action, kind, effect) = target(action).ok_or(DENIED)?;
     let closing = matches!(action, "memory.revoke" | "learning.withdraw");
-    let propose = action == "learning.propose";
+    let draft = matches!(d["kind"].as_str(), Some("new_member" | "routine" | "role"));
+    let method = d["kind"] == "method";
+    let propose = action == "learning.propose" && !draft && !method;
     let memory = kind == "LocalMemory";
     let owner_scope = d["space"].as_str().ok_or(DENIED)?;
     let project = &d["project"];
@@ -87,6 +89,54 @@ pub(super) fn freeze(
     let domain = d["domain"].as_str().ok_or(DENIED)?;
     let source = !d["source"].is_null();
     let proof = &d["proof"];
+    let (caption, effect) = if draft {
+        if memory
+            || domain != "project"
+            || d["usage"] != "note"
+            || source != (!closing && d["kind"] != "role")
+        {
+            return Err(DENIED);
+        }
+        let title = match d["kind"].as_str() {
+            Some("role") => "draft.role",
+            Some("routine") => "draft.routine",
+            _ => "draft.member",
+        };
+        if closing {
+            ("draft.withdraw", "draft.stopped")
+        } else {
+            (title, "draft.saved")
+        }
+    } else if method {
+        let m = &proof["method"];
+        let recipient = &proof["recipient"];
+        if memory
+            || closing
+            || expected != 0
+            || domain != "project"
+            || source
+            || proof["target"] != d["target"]
+            || proof["usage"] != d["usage"]
+            || proof["title"] != d["content"]
+            || !identifier(&proof["content_digest"], 64)
+            || !identifier(&m["digest"], 64)
+            || !match m["kind"].as_str() {
+                Some("directory") => identifier(&m["id"], 64) && m["version"].is_string(),
+                Some("skill") => identifier(&m["id"], 32) && positive(&m["version"]),
+                _ => false,
+            }
+            || if d["usage"] == "disable" {
+                !recipient.is_null()
+            } else {
+                !identifier(&recipient["bot_id"], 32) || !recipient["label"].is_string()
+            }
+        {
+            return Err(DENIED);
+        }
+        ("method.scope", "method.effect")
+    } else {
+        (action, effect)
+    };
     if !hex(key, 32)
         || !hex(digest, 64)
         || !identifier(&d["target"], 64)
@@ -99,7 +149,7 @@ pub(super) fn freeze(
         || d["network"] != false
         || d["fee"] != 0
         || d["action"] != action
-        || d["kind"] != if memory { "memory" } else { "attribution" }
+        || (!method && !draft && d["kind"] != if memory { "memory" } else { "attribution" })
         || d["revision"] != expected + 1
         || d["sources"] != i64::from(source || propose)
         || (closing
@@ -110,12 +160,12 @@ pub(super) fn freeze(
         || (closing || expected == 0) != d["previous"].is_null()
         || !d["content"].is_string()
         || (source
-            && (action != "memory.correct"
+            && ((!draft && action != "memory.correct")
                 || !identifier(&d["source"], 64)
                 || !positive(&d["source_rev"])
                 || !identifier(&d["source_digest"], 64)))
         || (!source && (!d["source_rev"].is_null() || !d["source_digest"].is_null()))
-        || (!propose && proof != &json!({}))
+        || (!propose && !method && proof != &json!({}))
         || (propose
             && (proof["target"] != d["target"]
                 || proof["title"] != d["content"]
@@ -189,6 +239,11 @@ pub(super) fn freeze(
         _ => return Err(DENIED),
     };
     let use_policy = match d["usage"].as_str() {
+        Some("private") if method => word("method.private")?,
+        Some("shared") if method => word("method.shared")?,
+        Some("remove") if method => word("method.remove")?,
+        Some("disable") if method => word("method.disable")?,
+        _ if method => return Err(DENIED),
         Some("note") if closing => word("none")?,
         Some("note") => word("learning.note")?,
         Some("detail") if source && matches!(domain, "project" | "session") => {
@@ -196,7 +251,7 @@ pub(super) fn freeze(
         }
         _ => return Err(DENIED),
     };
-    let evidence = if propose {
+    let evidence = if propose || method {
         bot::original(proof)?.into()
     } else {
         bot::fields(d, &["source", "source_rev", "source_digest"])?
@@ -204,7 +259,7 @@ pub(super) fn freeze(
     let values = [
         words("bot.caller", &[a.registration()])?,
         word("bot.personal")?,
-        word(action)?,
+        word(caption)?,
         scope,
         format!("{} · {owner_scope}", bot::original(&project["name"])?).into(),
         text(&d["target"])?,

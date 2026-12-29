@@ -15,6 +15,7 @@ pub(super) struct Pool {
     jobs: Vec<Job>,
     occupancy: Occupancy,
     pub(super) recall: Option<Arc<AtomicBool>>,
+    pub(super) directory: Option<gateway::Hooks>,
     #[cfg(test)]
     pub(super) ready: Option<std::sync::mpsc::Receiver<()>>,
     #[cfg(test)]
@@ -184,6 +185,7 @@ impl Pool {
                 if let Some(live) = &self.recall {
                     Store::bind_recall(&read, live.clone())?;
                 }
+                gateway::bind(&read, self.directory.as_ref())?;
             }
             _ => return Err(DENIED),
         }

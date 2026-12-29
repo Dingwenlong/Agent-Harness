@@ -74,14 +74,14 @@ impl Catalogue {
     }
 }
 
-pub(super) struct Configuration {
+pub(in crate::runtime::root) struct Configuration {
     pub path: PathBuf,
     _held: Vec<File>,
 }
 
 // Config::open may initialize missing directories. Audit must never cause
 // registration or key provisioning, even on a fresh CLI-only workspace.
-pub(super) fn configuration(test: Option<&Path>) -> Result<Configuration> {
+pub(in crate::runtime::root) fn configuration(test: Option<&Path>) -> Result<Configuration> {
     if let Some(test) = test {
         let path = Config::test_root(test)?.path;
         return Ok(Configuration {
@@ -223,7 +223,10 @@ mod tests {
     }
 }
 
-pub(super) fn for_target<const V: i64>(ledger: &Ledger, app: &Path) -> Result<String> {
+pub(in crate::runtime::root) fn for_target<const V: i64>(
+    ledger: &Ledger,
+    app: &Path,
+) -> Result<String> {
     if !matches!(V, 9 | 10 | 11) {
         return Err(RECOVER);
     }

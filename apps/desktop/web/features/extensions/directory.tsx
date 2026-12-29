@@ -1,4 +1,4 @@
-import {uiLocale} from "../../../shared/uiLocale"
+import {text,uiLocale} from "../../../shared/uiLocale"
 import {useEffect,useEffectEvent,useRef,useState} from "react"
 import {BookOpen,Boxes,ChevronDown,FolderPlus,History,Layers3,RefreshCw,Search,ShieldCheck,Wrench} from "lucide-react"
 import {categories,rights,type Category,type DirectoryInput,type DirectoryResult,type ResourceRow,type Editor,type Transfer} from "../../../shared/directory"
@@ -135,14 +135,18 @@ export function Directory({space,kind}:{space:string;kind:Category}){
       {page&&<span className="dir-project"><Layers3 size={15}/>{page.name}</span>}
       <button className="ct-minor" disabled={busy} onClick={()=>void act({op:"list"})}>
         <RefreshCw size={14}/>{busy?"核对中…":"刷新"}</button>
-      <button className="ct-minor" disabled={!page} aria-expanded={menu==="log"}
+      <button className="ct-minor" disabled={!page||page.pending} aria-expanded={menu==="log"}
         onClick={()=>toggle(menu==="log"?undefined:"log")}><History size={15}/>授权记录</button>
-      <button className="outline" disabled={!page} aria-expanded={menu==="roots"}
+      <button className="outline" disabled={!page||page.pending} aria-expanded={menu==="roots"}
         onClick={()=>toggle(menu==="roots"?undefined:"roots")}>管理目录</button>
     </div>
     <p>{guide[kind]}</p>
     {error&&<p role="alert">{error}</p>}
-    {page&&<>
+    {page?.pending&&<div className="dir-box dir-line">
+      <span className="grow">{text("dir.auditDetail")}</span>
+      <button className="outline" disabled={busy} onClick={()=>void act({op:"reconcile"})}>{text("dir.audit")}</button>
+    </div>}
+    {page&&!page.pending&&<>
       {menu==="roots"&&<div className="dir-box">
         <div className="dir-line">
           <strong className="grow">本项目的发现范围</strong>

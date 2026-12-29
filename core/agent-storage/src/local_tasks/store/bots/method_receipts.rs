@@ -30,7 +30,7 @@ impl Completion {
                     ordinal,unit_no,attempt_id,action,receipt_digest)
              SELECT h.owner_id,h.space_id,
                     substr(ctsk9_sha256(json_array('method.use.v1',h.run_id,m.ordinal)),1,32),
-                    h.task_id,h.run_id,h.assignment_id,m.ordinal,u.ordinal,x.attempt_id,'check',
+                    h.task_id,h.run_id,h.assignment_id,m.ordinal,u.ordinal,x.attempt_id,json_extract(r.value,'$.action'),
                     ctsk9_sha256(json_array(h.task_id,h.run_id,x.attempt_id,u.ordinal,
                        u.output_hash,u.evidence,h.method_digest,m.ordinal,r.value||''))
              FROM assignment_order h JOIN assignment_method m USING(owner_id,space_id,assignment_id)
@@ -38,7 +38,7 @@ impl Completion {
              JOIN tool_journal j ON j.execution_id=h.run_id
              JOIN task_units u USING(execution_id)
              JOIN json_each(j.result_json,'$.methods') r ON r.key=m.ordinal-1
-             WHERE h.run_id=? AND x.call_kind='tool' AND x.execution_key=h.run_id AND m.kind='skill'",
+             WHERE h.run_id=? AND x.call_kind='tool' AND x.execution_key=h.run_id",
             [run],
         ).map_err(db_error)?;
         if written != self.count {
@@ -46,6 +46,25 @@ impl Completion {
         }
         Ok(())
     }
+}
+
+// The original native decision pins each explicit use before any work begins.
+pub(super) fn selection(db: &Connection, run: &str) -> Result<Value> {
+    let raw: String = db
+        .query_row(
+            "SELECT json_extract(e.payload_json,'$.actions') FROM assignment a
+        JOIN bot_operation b USING(owner_id,space_id,bot_id,op_ref,request_digest)
+        JOIN feedback_events e USING(owner_id,space_id,task_id)
+        WHERE a.run_id=? AND e.event_type='method.selection' AND b.action='assignment.request'
+          AND e.event_id=ctsk9_sha256(json_array('method.selection.v1',a.task_id,a.assignment_id,
+             a.request_digest,b.decision_digest))",
+            [run],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(db_error)?
+        .ok_or(DENIED)?;
+    record::parse(&raw)
 }
 
 // Called only for a checklist. The worker seals the result after checking
@@ -62,9 +81,9 @@ pub(in crate::local_tasks::store) fn completion(
         .query_row(
             "SELECT h.owner_id,h.space_id,h.task_id,h.method_count,
                 (SELECT json_group_array(json_object('ordinal',m.ordinal,'digest',m.digest,
-                      'action','check') ORDER BY m.ordinal)
+                      'action',CASE m.kind WHEN 'skill' THEN 'check' ELSE 'view' END) ORDER BY m.ordinal)
                    FROM assignment_method m WHERE m.owner_id=h.owner_id AND m.space_id=h.space_id
-                    AND m.assignment_id=h.assignment_id AND m.kind='skill')
+                    AND m.assignment_id=h.assignment_id)
            FROM task_runs r JOIN assignment_order h USING(owner_id,space_id,task_id)
            WHERE r.execution_id=? AND h.run_id=r.execution_id AND h.method_count>0",
             [run],
@@ -76,9 +95,28 @@ pub(in crate::local_tasks::store) fn completion(
         return Ok(None);
     };
     let reference = digest(&(owner, space, task, "output", 1));
-    let methods = record::parse(&methods)?;
+    let mut methods = record::parse(&methods)?;
     if methods.as_array().map(Vec::len) != Some(count) {
         return Err(DENIED);
+    }
+    if methods
+        .as_array()
+        .ok_or(DENIED)?
+        .iter()
+        .any(|m| m["action"] == "view")
+    {
+        let actions = selection(db, run)?;
+        if actions.as_array().map(Vec::len) != Some(count) {
+            return Err(DENIED);
+        }
+        for (idx, m) in methods.as_array_mut().ok_or(DENIED)?.iter_mut().enumerate() {
+            if m["action"] == "check" && actions[idx] != "check"
+                || m["action"] == "view" && !matches!(actions[idx].as_str(), Some("view" | "adopt"))
+            {
+                return Err(DENIED);
+            }
+            m["action"] = actions[idx].clone();
+        }
     }
     let raw = json!({"output_ref":reference,"output_hash":hash,"methods":methods}).to_string();
     Ok(Some(Completion {
@@ -102,8 +140,9 @@ pub(in crate::local_tasks::store) fn verify(
     }
     let count: usize = db
         .query_row(
-            "SELECT count(*) FROM method_use WHERE run_id=? AND unit_no=1 AND action='check'",
-            [run],
+            "SELECT count(*) FROM method_use m JOIN json_each(?2,'$.methods') r ON r.key=m.ordinal-1
+             WHERE run_id=?1 AND unit_no=1 AND action=json_extract(r.value,'$.action')",
+            [run, raw],
             |r| r.get(0),
         )
         .map_err(db_error)?;

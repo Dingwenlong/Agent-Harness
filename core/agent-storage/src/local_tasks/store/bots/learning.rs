@@ -10,20 +10,32 @@ pub(in crate::local_tasks::store) fn detail_source(
     s: &str,
     sid: &str,
 ) -> Result<Option<(String, i64)>> {
-    if !db
+    if !enabled(db)? {
+        return Ok(None);
+    }
+    authorized_detail(db, o, s, sid)
+}
+
+fn enabled(db: &Connection) -> Result<bool> {
+    Ok(db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_function_list WHERE name='learning_recall')",
             [],
             |r| r.get::<_, bool>(0),
         )
         .map_err(db_error)?
-        || !db
+        && db
             .query_row("SELECT learning_recall()", [], |r| r.get::<_, bool>(0))
-            .map_err(db_error)?
-    {
-        return Ok(None);
+            .map_err(db_error)?)
+}
+
+// New method use requires a live B3 desktop. A v10 trial has no methods
+// field; the old execution key and maintenance paths remain available.
+pub(super) fn require_methods(db: &Connection, config: &Value) -> Result<()> {
+    if config["methods"].as_array().is_some_and(|m| !m.is_empty()) && !enabled(db)? {
+        return Err(DENIED);
     }
-    authorized_detail(db, o, s, sid)
+    Ok(())
 }
 
 // An explicitly enabled learning reader has its own read-only snapshot.
@@ -92,7 +104,7 @@ mod evidence;
 mod tests;
 mod write;
 
-pub const READ: &[&str] = &["memory.list", "learning.preview"];
+pub const READ: &[&str] = &["memory.list", "learning.preview", "learning.list"];
 pub const WRITE: &[&str] = &["memory.correct", "learning.propose"];
 pub const MAINTENANCE: &[&str] = &["memory.revoke", "learning.withdraw"];
 pub fn action(name: &str) -> bool {
@@ -117,6 +129,10 @@ struct Request {
     source: Option<String>,
     source_rev: Option<i64>,
     usage: Option<String>,
+    kind: Option<String>,
+    method: Option<method_scope::Key>,
+    recipient: Option<String>,
+    page: Option<u32>,
 }
 impl Request {
     fn parse(v: &Value) -> Result<Self> {
@@ -141,8 +157,54 @@ impl Request {
             || r.source.is_some() != r.source_rev.is_some()
             || r.source_rev.is_some_and(|n| n <= 0)
             || r.expected.is_some_and(|n| !(0..i64::MAX).contains(&n))
+            || r.page
+                .is_some_and(|n| r.action != "learning.list" || n > i32::MAX as u32)
         {
             return Err(INVALID);
+        }
+        if r.kind.is_some()
+            || r.recipient.is_some()
+            || r.method.is_some()
+            || r.action == "learning.list"
+        {
+            let valid = r.domain == "project"
+                && r.task.is_none()
+                && r.use_id.is_none()
+                && r.recipient.as_deref().is_none_or(valid_id)
+                && match (r.action.as_str(), r.kind.as_deref()) {
+                    ("learning.list", None) => {
+                        r.recipient.is_some()
+                            && r.method.is_none()
+                            && r.target.is_none()
+                            && r.source.is_none()
+                            && r.expected.is_none()
+                            && r.content.is_none()
+                            && r.usage.is_none()
+                    }
+                    ("learning.propose", Some("method")) => {
+                        r.method.is_some()
+                            && r.target.is_none()
+                            && r.expected == Some(0)
+                            && r.content.is_none()
+                            && r.source.is_none()
+                            && match r.usage.as_deref() {
+                                Some("private" | "shared" | "remove") => r.recipient.is_some(),
+                                Some("disable") => r.recipient.is_none(),
+                                _ => false,
+                            }
+                    }
+                    ("learning.propose", Some(k @ ("new_member" | "routine" | "role"))) => {
+                        r.method.is_none()
+                            && r.recipient.is_none()
+                            && r.content.is_some()
+                            && r.usage.is_none()
+                            && r.expected.is_some()
+                            && (r.expected == Some(0)) == r.target.is_none()
+                            && (k == "role") == r.source.is_none()
+                    }
+                    _ => false,
+                };
+            return valid.then_some(r).ok_or(INVALID);
         }
         let fields = match r.action.as_str() {
             "memory.list" => r.task.is_none(),
@@ -273,6 +335,7 @@ impl<'a> Domain<'a> {
         let mut q=self.db.prepare("SELECT d.target FROM learning_decision d WHERE d.owner_id=? AND d.space_id=?
           AND d.domain=? AND d.session_id IS ? AND d.bot_id IS ?
           AND d.action IN ('memory.correct','learning.propose')
+          AND d.kind<>'method'
           AND NOT EXISTS(SELECT 1 FROM learning_decision n WHERE n.owner_id=d.owner_id AND n.space_id=d.space_id
             AND n.target=d.target AND n.revision>d.revision)
           ORDER BY d.accepted_ms DESC,d.target LIMIT 64").map_err(db_error)?;
@@ -295,10 +358,18 @@ impl<'a> Domain<'a> {
             if redact {
                 items.push(json!({"target":key,"revision":d["revision"],"kind":d["kind"],"content":"","usage":"note"}));
             } else if let Some(body) = self.live(&d)? {
-                items.push(
-                    json!({"target":key,"revision":d["revision"],"kind":d["kind"],
-                    "content":body["content"],"usage":body["conditions"]}),
-                );
+                let mut item = json!({"target":key,"revision":d["revision"],"kind":d["kind"],
+                    "content":body["content"],"usage":body["conditions"]});
+                if matches!(d["kind"].as_str(), Some("new_member" | "routine" | "role")) {
+                    let source:Option<(String,i64)>=self.db.query_row(
+                        "SELECT source,source_rev FROM learning_input WHERE owner_id=? AND space_id=?
+                         AND target=? AND revision=? AND ordinal=1 AND purpose='evidence'",
+                        params![self.owner,self.space,key,d["revision"].as_i64()],|r|Ok((r.get(0)?,r.get(1)?)))
+                        .optional().map_err(db_error)?;
+                    item["source"] = json!(source.as_ref().map(|p| &p.0));
+                    item["source_rev"] = json!(source.as_ref().map(|p| p.1));
+                }
+                items.push(item);
             }
         }
         Ok(json!({"items":items}))
@@ -356,6 +427,7 @@ impl Store {
         let a = self.bot_authority(c)?;
         let reader =
             events::Reader::open(Path::new(self.db.path().ok_or(DENIED)?))?.into_connection();
+        gateway::bind(&reader, self.workers.directory.as_ref())?;
         let tx = reader.unchecked_transaction().map_err(db_error)?;
         c.scope(&tx, &self.owner)?;
         ctsk11::verify_schema11(&tx)?;
@@ -378,6 +450,13 @@ impl Store {
             let d = Domain::bind(tx, &self.owner, c, &r)?;
             match r.action.as_str() {
                 "memory.list" => d.list(!c.enabled),
+                "learning.list" => method_scope::catalog(
+                    tx,
+                    &self.owner,
+                    &d.space,
+                    r.recipient.as_deref().ok_or(INVALID)?,
+                    r.page.unwrap_or_default(),
+                ),
                 "learning.preview" => evidence::preview(tx, &d),
                 _ => Err(INVALID),
             }

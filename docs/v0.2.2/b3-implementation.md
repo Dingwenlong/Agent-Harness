@@ -1,6 +1,6 @@
 # V0.2.2 B3 实施记录
 
-**第一批已签核 · 本机可撤回闭环。** [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。本页记录在隔离资料根中验证的能力。B3 的 16 项主验仍需分批取证，[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
+**第一批已签核 · 第二批方法与交接待独立复核。** [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。第一批对应 `69d17e2`、`045a318`。本页记录在隔离资料根中验证的能力。B3 的 16 项主验仍需分批取证，[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
 
 ## 进入与退出
 
@@ -60,7 +60,55 @@ cargo build --offline --locked -p agent-daemon --bin agent-daemon --features run
 
 本轮定向回归通过。存储复跑学习、单角色历史、旧试跑、方法回执、只读快照和驾驶舱批查。守护复跑 Lite、切换盘点及恢复，另用 [Junction 夹具](../../core/agent-daemon/tests/junction.ps1)验证锁名与临时文件名下的真实目录联接。桌面复跑四个 B3 脚本、`botHost.mjs`、`runtimeAuthority.mjs`、`conversation.mjs`、`projectTasks.mjs`、`projections.mjs`、`learning.mjs` 和 `learningCutover.mjs`。其中 `projectTasks.mjs` 首轮第三次启动超时，单独复跑四次启动完整通过。默认 Release 守护与桌面配对校验、TypeScript、585 项矩阵、20 个校验器测试和 33 组原型检查通过。
 
+## 第二批方法与交接
+
+### 目录的离线切换
+
+[维护入口](../../core/agent-daemon/src/runtime/root/directory_upgrade.rs)要求独占原资料根、CTSK 11、登记与未决槽盘点通过且尚无目录协调单。以 `agent-daemon runtime migrate <动作> --profile-stdin` 运行，从标准输入读入一行资料根。隔离构建另传 `--test-app-root <独立配置目录>`。所有演练使用一次性资料，未对正式资料执行以下动作。
+
+| 动作 | 成功条件与结果 |
+| --- | --- |
+| `--init-dir3` | 仅限目录文件及其 SQLite 旁文件均不存在，创建并独立重开 DIR3。日常启动不建目录库 |
+| `--rehearse-dir3` | 校验 DIR2，独立备份并回读。安装 DIR3 后，持续独占同一个文件，在无后续写时原位还原并复核八张表，结果为 2 |
+| `--to-dir3` | 从已核实的 DIR2 升级。备份和切换凭据按实例保留在 `dir3-backups`，重开后结果为 3 |
+| `--verify-dir3` | 有 `dir3.pending` 时只核验原实例、工作区、配置、物理身份、备份与完整内容。仅匹配原状态或约定的目标状态才能结束维护。异常时保留标记，不跨重启强制覆盖 |
+
+[迁移器](../../core/agent-storage/src/local_tasks/store/gateway/migration.rs)直接使用签核的 [DIR3 DDL](ctsk11/dir3.sql) 和 [指纹](ctsk11/dir3.sha256) `291fe547282b42bacf5a8cbb0779d4f09d15b0b6e7de5937e09a60aa194722da`。CTSK 11 和 DIR3 的签核 SQL 均未修改。旧记录保留，迁移不签发成员权限。旧项目根的 32 位发现标识只可移除，重新选择目录并明确授权后才可用于新引用。
+
+### 授权变更与恢复
+
+1. [桌面协商](../../apps/desktop/electron/extensions/directoryGateway.ts)区分 8–10 的 `directory_legacy_v1` 与 11 的 `directory_gateway_v1`。新入口要求启用学习、受信连接和确认宿主可用。能力缺失或冲突、目录未独立升级、协议失败均不回落到 Electron 写库。目录授权沿用项目预览和原生确认，方法授权还需单独的 Lite 确认。首次登记版本前，[守护按来源重新扫描](../../core/agent-storage/src/local_tasks/store/gateway/source.rs)，不采纳无法复现的摘要。
+2. [三段提交](../../core/agent-storage/src/local_tasks/store/gateway/ledger.rs)先在内存副本求变更摘要，再由 CTSK 预留并阻断旧键和子项。DIR3 在一个事务中核对原修订、级联变更、保存原操作回执。第三段新开只读连接核对两侧顺序、结果摘要、原文、父许可和项目代次，再由 CTSK 按原预留开放。独立的权限收紧优先于迟到回读。
+3. 目录出现未决单时暂停使用。用户在扩展中心确认查账后，`reconcile` 只处理原单。目录未提交则结为中止，已提交且仍满足前提才允许核销。失权时追加隔离记录，按最新隔离单收尾，已撤的父子许可都需重新申请。查账不重发，单侧还原或目录实例不符时停止开放。
+4. [草稿与画布](../../core/agent-storage/src/local_tasks/store/gateway/ancillary.rs)经同一守护写入，独立核对草稿键、布局修订和画布所属库。删除画布先隔离，再凭原操作键和 Studio 删除事实清理。中途失联继续隔离。布局和草稿都不产生方法许可。
+
+### 成员交接与适用范围
+
+| 路径 | 可观察的结果 |
+| --- | --- |
+| BOT-49、WORK-06 | [按成员分配方法](../../core/agent-storage/src/local_tasks/store/bots/method_scope.rs)先核项目、版本和摘要。专属方法只给指定成员，共享逐人确认。可单独移除或整版停用。选择列表分页，每页至多 64 项、192 KiB。另从最近 64 条使用记录筛出可核履历，按任务分组并按方法顺序展示。分组号只在本次展示中有效。归档方法只保留获准的历史核对或撤权入口 |
+| BOT-20、21 | 从已验收成果或 `/learn` 进入。[差异与履历](../../apps/desktop/web/features/bots/methodPanel.tsx)显示职责、绑定与候选方法顺序。已有成员须独立试跑、批准版本、另行批准项目启用，沿用 B2 两次独立回读。查看目录说明、本人采用和本机检查器执行分别留证，单纯查看不计归因。撤权会阻断依赖该方法的后续使用及衍生技能 |
+| BOT-20、21 的延期部分 | [新成员和例行](../../apps/desktop/web/features/learning/handoff.tsx)绑定已核实的来源及修订。允许保存、修改和撤回，标明「草案 · 未启用」。没有身份、绑定、订阅、预算预占或任务。启用分别留给 B5、B4 |
+| BOT-22 | 演示只记录本窗口内核对验收任务及整组成果数的受控回执。支持暂停、删步、停止、选步和放弃，90 秒后清理。参数化后可起草岗位说明。补齐前提、成功证据、例外和失败处理并另行确认，才用两份本机合成成果核对参数。不会重放源动作或形成验收贡献 |
+| BOT-23 | [岗位模板](../../apps/desktop/electron/tasks/roleTemplate.ts)限定 `centaurus.role.v1` 的通用字段。读写前核对路径与实际内容，导出仅新建，导入按可见目录提示缺失、同名冲突、无权和待核。名称相符仍须核实版本并授权。导入不携带原成员标识和许可，不自动安装或启用 |
+
+### 第二批复验范围
+
+- [目录用例](../../core/agent-storage/src/local_tasks/store/gateway/tests.rs)用同一修订的两份申请交错提交。验证旧插件与两个子项立即受阻、原操作中断或重复、隔离后迟到回执、源内容改后还原、项目关闭再开启、单侧旧快照、布局冲突和画布隔离。并发由确定性事务交错复现，未同时操作两个真实桌面窗口。
+- [双成员用例](../../core/agent-storage/src/local_tasks/store/bots/learning/tests.rs)使用[产品共创原文](skills/product-co-creation/SKILL.md)，在隔离库分别授权、试跑、双回读、委托和验收。对照查看与采用，单方撤权不影响另一方，关闭目录后衍生方法也不可读。[多方法回执](../../core/agent-storage/src/local_tasks/store/learn/tests.rs)另验顺序、摘要、归档与缺失证据。
+- [桌面切换](../../apps/desktop/test/learningCutover.mjs)用独立应用配置从 8 逐级升级至 11，断言没有隐式建目录库。显式初始化后，经真实 Electron、预加载和守护核对目录导入、授权、读取、停用、同版内容变动、整组验收与切域。目录文件选择和确认使用隔离夹具，未替用户批准学习持久写入。[交接测试](../../apps/desktop/test/methodHandoff.mjs)与[目录协议测试](../../apps/desktop/test/directoryGateway.mjs)另用合成回执验证消息边界。
+
+本批复跑时，桌面隔离构建使用 `node build.mjs --learning --task-center --bots`。在上文的隔离环境运行 `node test/learningCutover.mjs`，另在桌面目录运行 `npm run test:b3` 的六个脚本。存储与守护的定向复跑命令如下。
+
+```text
+cargo test --offline --locked -p agent-storage --lib --features ctsk9-rehearsal -- gateway:: bots::learning::tests:: ctsk11_method_receipts_bind_the_checked_output_and_order
+cargo test --offline --locked -p agent-daemon --bin agent-daemon --features runtime-isolation -- dir3_cutover gateway_scan
+node --no-warnings docs/v0.2.2/ctsk11/legacy.mjs
+```
+
+网关六项、双成员用例、方法与学习存储回归、Lite 披露、目录原位演练和根扫描通过。旧端 13 条写语句、1 条预编译语句和 33 个表级写入均遭拒。桌面教学实测暂停、删步、合成样例和取消草案，取消后项目学习列表仍为空。首轮隔离桌面启动超时，单独复跑通过。默认入口复跑 `directory.mjs`、`distribution.mjs` 和 `botComposer.mjs`，最后一项的成员模型调用为模拟。默认 Release 守护、桌面构建校验、TypeScript、585 项回归矩阵、20 个校验器测试、33 组原型检查通过。
+
 ## 后续批次
 
-- **方法与交接。** 已有有序本机技能使用记录和空方法兼容测试。方法作用域由夹具预置。尚需真实目录协调网关、并发屏障与恢复、候选差异和换版、专属与共享、教学、导入导出及两类仅保存草案。DIR3 仍为已签核的隔离模式。未开放目录方法执行或模型任务正向提炼。
+- 目录说明仅供本机阅读与明确采用。未开放外部脚本执行或模型任务正向提炼。B3 整批仍需复核各编号和继承项。
 - **长会话与对照。** 11 的历史读写证明已接入，覆盖迁前来源、空清单、代次变化和撤权。尚需 CTX-07 更正写入口与本机定位、WORK-10 同等预算对照、性能与完整继承项。未执行正式用户库升级或真实渠道验收。

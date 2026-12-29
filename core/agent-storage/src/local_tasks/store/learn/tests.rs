@@ -957,6 +957,16 @@ fn ctsk11_method_receipts_bind_the_checked_output_and_order() {
         );
     }
     s.upgrade_test_v11().unwrap();
+    let first = local(&mut s, 720, true);
+    let candidate = call(
+        &mut s,
+        json!({"op":"draft","task":first,"name":"逐项核对","checks":["order"]}),
+    )
+    .unwrap();
+    assert_eq!(candidate["previous"]["digest"], skills[0]["digest"]);
+    assert_eq!(candidate["previous"]["version"], 1);
+    assert_ne!(candidate["previous"]["body"], candidate["body"]);
+    call(&mut s, cmd("cancel", &candidate)).unwrap();
     s.bind_authority(
         crate::local_tasks::authority::ExecutionAuthority::desktop(&digest(&"bot-fixture"), OWNER)
             .unwrap(),
@@ -982,23 +992,80 @@ fn ctsk11_method_receipts_bind_the_checked_output_and_order() {
         s.bot_prepare(&ctx, OTHER, &q, 1_890_000_000_000).err(),
         Some(DENIED)
     );
-    for (index, spec) in skills.iter().enumerate() {
-        s.db.execute(
-            "INSERT INTO method_scope(owner_id,space_id,kind,object_id,method_version,
-            digest,bot_id,decision_digest) VALUES(?,?,'skill',?,?,?,?,?)",
-            params![
-                OWNER,
-                space,
-                spec["slug"].as_str(),
-                spec["version"].as_i64(),
-                spec["digest"].as_str(),
-                if index == 0 { bot.as_str() } else { None },
-                digest(&spec)
-            ],
+    let live = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    s.enable_learning_recall(live.clone()).unwrap();
+    let other = bots::call(
+        &mut s,
+        None,
+        json!({"action":"bot.create","label":"复核助理"}),
+    )["bot_id"]
+        .clone();
+    let catalog = |s: &Store, who: &Value| {
+        s.learning_read(
+            &ctx,
+            &json!({"action":"learning.list","domain":"project","recipient":who}),
+        )
+        .unwrap()
+    };
+    let plan = |s: &Store, index: usize, who: &Value, usage: &str| {
+        let spec = &skills[index];
+        let mut req = json!({"action":"learning.propose","domain":"project","expected":0,"kind":"method",
+             "method":{"kind":"skill","id":spec["slug"],"version":spec["version"],"digest":spec["digest"]},"usage":usage});
+        if !who.is_null() {
+            req["recipient"] = who.clone();
+        }
+        let key = crate::local_tasks::authority::nonce().unwrap();
+        s.learning_prepare(&ctx, &key[..32], &req, 1_890_000_000_000)
+    };
+    let commit = |s: &mut Store, i: bots::Intent| {
+        s.learning_commit(&ctx, i, &digest(&"proof"), 1_890_000_000_001)
+    };
+    assert_eq!(catalog(&s, &bot)["methods"].as_array().unwrap().len(), 2);
+    let tail = s
+        .learning_read(
+            &ctx,
+            &json!({"action":"learning.list","domain":"project","recipient":bot,"page":1}),
         )
         .unwrap();
+    assert_eq!(tail["methods"].as_array().unwrap().len(), 1);
+    assert!(tail.get("next").is_none());
+    assert!(plan(&s, 0, &bot, "shared").is_ok());
+    let stale = plan(&s, 0, &other, "shared").unwrap();
+    for (index, usage) in ["private", "shared"].into_iter().enumerate() {
+        let intent = plan(&s, index, &bot, usage).unwrap();
+        commit(&mut s, intent).unwrap();
     }
+    assert!(commit(&mut s, stale).is_err());
+    let picker = catalog(&s, &other);
+    assert_eq!(picker["methods"].as_array().unwrap().len(), 1);
+    assert_eq!(picker["methods"][0]["granted"], false);
+    assert_eq!(picker["methods"][0]["scope"], "shared");
+    assert!(valid_id(
+        picker["methods"][0]["source_task"].as_str().unwrap()
+    ));
+    assert!(call(&mut s, cmd("load", &skills[0])).is_err());
+    let another = plan(&s, 1, &other, "shared").unwrap();
+    commit(&mut s, another).unwrap();
+    assert_eq!(catalog(&s, &other)["methods"][0]["granted"], true);
+    let remove = plan(&s, 1, &other, "remove").unwrap();
+    commit(&mut s, remove).unwrap();
+    assert!(plan(&s, 1, &other, "shared").is_err());
+    assert_eq!(catalog(&s, &other)["methods"][0]["disabled"], true);
+    assert!(catalog(&s, &other)["methods"][0]
+        .get("source_task")
+        .is_none());
     let trial = bots::call(&mut s, Some(&space), q)["target_id"].clone();
+    let detail = json!({"action":"bot.binding.get","bot_id":bot});
+    let row = s.bot_read(&ctx, &detail).unwrap();
+    assert_eq!(
+        row["trials"][0]["method_digests"],
+        json!([skills[0]["digest"], skills[1]["digest"]])
+    );
+    live.store(false, std::sync::atomic::Ordering::Release);
+    assert!(s.bot_read(&ctx, &detail).unwrap()["trials"][0]
+        .get("method_digests")
+        .is_none());
+    live.store(true, std::sync::atomic::Ordering::Release);
     bots::call(
         &mut s,
         None,
@@ -1078,6 +1145,43 @@ fn ctsk11_method_receipts_bind_the_checked_output_and_order() {
             }
         }
     }
+    let record = catalog(&s, &bot);
+    assert_eq!(record["history"].as_array().unwrap().len(), 2);
+    assert_eq!(record["history"][0]["digest"], skills[0]["digest"]);
+    assert_eq!(record["history"][1]["digest"], skills[1]["digest"]);
+    // The private check cannot be repackaged as a public workflow.
+    assert!(call(&mut s, json!({"op":"draft","task":task,"name":"禁止提升"})).is_err());
+    let next = call(
+        &mut s,
+        json!({"op":"draft","task":first,"name":"顺序核对","checks":["coverage"]}),
+    )
+    .unwrap();
+    assert_eq!(next["previous"]["digest"], skills[1]["digest"]);
+    call(&mut s, cmd("approve", &next)).unwrap();
+    let archived = catalog(&s, &bot);
+    let retired = archived["methods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["digest"] == skills[1]["digest"])
+        .unwrap();
+    assert_eq!(retired["retired"], true);
+    assert_eq!(retired["body"], "");
+    assert_eq!(s.bot_read(&ctx, &detail).unwrap()["available"], false);
+    let history = s
+        .learning_read(
+            &ctx,
+            &json!({"action":"learning.list","domain":"project","recipient":bot,"page":4}),
+        )
+        .unwrap();
+    assert_eq!(history["methods"], json!([]));
+    assert_eq!(history["history"].as_array().unwrap().len(), 2);
+    assert_eq!(history["history"][1]["digest"], skills[1]["digest"]);
+    assert_eq!(history["history"][1]["retired"], true);
+    let disable = plan(&s, 1, &Value::Null, "disable").unwrap();
+    commit(&mut s, disable).unwrap();
+    assert_eq!(s.bot_read(&ctx, &detail).unwrap()["available"], false);
+    assert!(catalog(&s, &bot)["history"].as_array().unwrap().is_empty());
     // Simulate loss of the inline receipt while preserving the result and
     // correct plaintext digest. This must not downgrade to an ordinary task.
     let tx = s.db.unchecked_transaction().unwrap();

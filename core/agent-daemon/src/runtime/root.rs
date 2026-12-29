@@ -20,6 +20,7 @@ const DB: &str = "tasks.sqlite3";
 const BIND: &str = "binding_mismatch";
 const LOCK: &str = "centaurus.lock";
 mod cutover;
+pub(super) mod directory_upgrade;
 #[cfg(test)]
 pub(crate) use cutover::migrate_9;
 #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
@@ -359,7 +360,9 @@ impl Ledger {
         if maintenance(root)? {
             return Err(RECOVER);
         }
-        Self::existing(root, None, Store::existing)
+        let mut ledger = Self::existing(root, None, Store::existing)?;
+        directory_upgrade::attach(&mut ledger)?;
+        Ok(ledger)
     }
     pub(super) fn open_v8(root: &Root) -> Result<Self> {
         if maintenance(root)? {

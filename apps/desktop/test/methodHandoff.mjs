@@ -1,0 +1,209 @@
+// Synthetic records only. Exercise the real Electron hosts and file checks.
+import assert from "node:assert/strict"
+import {createHash} from "node:crypto"
+import {mkdtemp,rm,readFile,writeFile} from "node:fs/promises"
+import {tmpdir} from "node:os"
+import {basename,dirname,join,resolve} from "node:path"
+import {build} from "esbuild"
+
+const bundle=await build({stdin:{resolveDir:process.cwd(),loader:"ts",contents:
+  ["learningHost","botHost","roleTemplate","methodDiff"].map(n=>'export * from "./electron/tasks/'+n+'"').join("\n")},
+  bundle:true,platform:"node",format:"esm",write:false})
+const {botHost,learningHost,exchangeTemplate,validateTemplate,methodDiff}=await import(
+  "data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].contents).toString("base64"))
+const sha=s=>createHash("sha256").update(s).digest("hex")
+const space="1".repeat(32),other="2".repeat(32),member="3".repeat(32),second="4".repeat(32)
+const source=sha("source"),target=sha("target"),task="5".repeat(32),use="6".repeat(32),method=sha("guide")
+const guide={kind:"directory",id:method,version:"1.0.0",digest:sha("one"),checks:[],name:"Guide",body:"Inspect scope",
+  scope:"shared",recipient:null,granted:true,disabled:false}
+const check={...guide,kind:"skill",id:"8".repeat(32),name:"Checklist",version:2,digest:sha("two"),checks:["coverage"]}
+const ops=[],prepared=[]
+let evidence=1
+const journal={workspace:sha("workspace"),registration_ref:sha("reg"),client_id:sha("client"),
+  list:()=>ops,record:p=>ops.push(p),clear:p=>assert.equal(ops.shift(),p)}
+const caps=["memory_read_v1","memory_decision_v1","learning_read_v1","learning_decision_v1","learning_maintenance_v1"]
+const actions=["operation.get","learning.status","memory.list","memory.correct","memory.revoke","learning.preview",
+  "learning.propose","learning.withdraw","learning.list"]
+const current=()=>true
+const digest=sha("request")
+const send=async m=>{
+  const q=m.request
+  if(m.op==="bot.read"){
+    if(q.action==="bot.list"||q.action==="bot.binding.list")return {items:[member,second].map(bot_id=>({bot_id}))}
+    if(q.action==="bot.binding.get")return {bot_id:member,available:true,binding:{binding_rev:2},skills:[
+      {name:guide.name,body:guide.body,digest:guide.digest,version:guide.version,slug:guide.id,private:"secret"}]}
+    if(q.action==="learning.list"){
+      assert.equal(m.space,space)
+      if(q.page===4)return {methods:[{...check,retired:true}],history:[{task,bot_id:q.recipient,ordinal:1,
+        action:"check",use_id:use,retired:true,name:check.name,version:check.version,digest:check.digest}]}
+      const row={task,bot_id:q.recipient,ordinal:1,action:"adopt",use_id:use,
+        name:guide.name,version:guide.version,digest:guide.digest}
+      return {methods:[{...check,source_task:task},guide],next:4,history:[row,
+        {...row,ordinal:2,action:"view",use_id:"7".repeat(32)},{...row,task:other,action:"view",use_id:"9".repeat(32)}]}
+    }
+    if(q.action==="memory.list")return {items:[
+      {kind:"new_member",target,revision:1,usage:"note",content:"draft",source,source_rev:2},
+      {kind:"attribution",target:source,revision:2,usage:"note",content:"confirmed"}]}
+    if(q.action==="learning.preview")return {target:source,root:task,evidence,use_id:q.use_id??null,title:"Synthetic",
+      count:3,kind:q.use_id?"method":"task",expected:q.use_id?0:2}
+  }
+  if(m.op==="bot.prepare"){prepared.push(q);return {intent_ref:"9".repeat(32),request_digest:digest,expires_ms:Date.now()+10000}}
+  if(m.op==="bot.commit")return {action:m.action,status:"accepted",request_digest:digest,target,accepted_ms:1,
+    revision:1,result_digest:sha("done"),bot_id:member,op_ref:sha("op"),target_id:"a".repeat(32)}
+  assert.fail("unexpected request")
+}
+const bots=botHost(send,journal.workspace,[...caps,"bot_trial_v1","bot_receipt_v1","bot_read_v1","assignment_request_v1"],
+  ["operation.get","bot.list","bot.binding.list","bot.trial","bot.binding.get","assignment.request"],journal,true)
+const learning=learningHost(send,caps,actions,journal,true,bots)
+const read=request=>learning.invoke(false,space,{domain:"project",...request},current)
+const apply=request=>learning.invoke(true,space,{domain:"project",action:"learning.propose",expected:0,...request},current)
+const roster=await bots.invoke(false,space,{action:"bot.binding.list"},current)
+const [recipient,another]=roster.items.map(r=>r.bot_id)
+const menu=()=>read({action:"learning.list",recipient})
+const grant=(token,usage,bot=recipient)=>apply({kind:"method",method:token,usage,recipient:bot})
+const first=await menu()
+await assert.rejects(read({action:"learning.list"}))
+await assert.rejects(read({action:"learning.list",recipient,page:-1}))
+assert.equal((await read({action:"learning.list",recipient,origin:task})).methods[0].fromTask,true)
+await assert.rejects(read({action:"learning.list",recipient,origin:space}))
+assert.equal(first.next,4)
+assert.equal(first.methods.length,2)
+assert.deepEqual(first.history.map(h=>h.group),[1,1,2])
+for(const raw of [member,task,use,method,check.id])assert(!JSON.stringify(first).includes(raw))
+const token=first.methods[1].token
+guide.scope="private";guide.recipient=second
+await assert.rejects(menu())
+guide.scope="shared";guide.recipient=null
+await assert.rejects(grant(token,"remove",another))
+await assert.rejects(grant(method,"remove"))
+await assert.rejects(grant(token,"private"))
+await assert.rejects(grant(token,"shared"))
+await assert.rejects(learning.invoke(false,other,{action:"learning.list",recipient,domain:"project"},current))
+guide.body="changed"
+await assert.rejects(grant(token,"disable"))
+guide.body="Inspect scope"
+assert.equal(prepared.length,0)
+await grant(token,"remove")
+assert.deepEqual(prepared.at(-1),{domain:"project",action:"learning.propose",expected:0,kind:"method",
+  method:{kind:"directory",id:method,version:guide.version,digest:guide.digest},usage:"remove",recipient:member})
+await assert.rejects(grant(token,"remove"))
+await grant((await menu()).methods[1].token,"disable")
+assert(!("recipient" in prepared.at(-1)))
+const retired=await read({action:"learning.list",recipient,page:first.next})
+assert.equal(retired.methods[0].retired,true)
+assert.equal(retired.methods[0].body,"")
+await assert.rejects(read({domain:"bot",bot_id:recipient,action:"learning.preview",use:retired.history[0].use}))
+await assert.rejects(grant(retired.methods[0].token,"shared"))
+await grant(retired.methods[0].token,"remove")
+assert.equal(prepared.at(-1).method.id,check.id)
+guide.scope="none";guide.granted=false
+for(const choice of ["private","shared"]){
+  await grant((await menu()).methods[1].token,choice)
+  assert.equal(prepared.at(-1).usage,choice)
+}
+guide.scope="shared";guide.granted=true
+const {methods,history}=await menu()
+const route={domain:"bot",bot_id:recipient}
+const preview={action:"learning.preview",use:history[0].use}
+await assert.rejects(read(preview))
+await assert.rejects(read({...preview,...route,bot_id:another}))
+const observed=await read({...preview,...route})
+await apply({...route,preview:observed.preview})
+assert.equal(prepared.at(-1).use_id,use)
+assert.equal(prepared.at(-1).task,task)
+const skills=methods.map(({slug,version,digest})=>({slug,version,digest}))
+const trial=bot_id=>bots.invoke(true,space,{action:"bot.trial",bot_id,skills},current)
+await assert.rejects(trial(another))
+await trial(recipient)
+assert.deepEqual(prepared.at(-1).skills.map(s=>s.slug),[check.id,method])
+const assignment=(token,expected=2)=>bots.invoke(true,space,
+  {action:"assignment.request",expected,bot_id:recipient,adopt:[token]},current)
+await assert.rejects(assignment(method))
+await assert.rejects(assignment(skills[1].slug))
+const bound=await bots.invoke(false,space,{action:"bot.binding.get",bot_id:recipient},current)
+assert(!JSON.stringify(bound).includes("secret"))
+await assert.rejects(assignment(bound.skills[0].slug,1))
+await assignment(bound.skills[0].slug)
+assert.deepEqual(prepared.at(-1).adopt,[guide.digest])
+
+const list=()=>read({action:"memory.list"})
+const [draft,item]=(await list()).items
+assert.notEqual(draft.source,source)
+assert.equal(draft.source,item.target)
+assert.equal((await read({action:"learning.preview",task})).source,item.target)
+const candidate={source:item.target,source_rev:2,kind:"new_member",content:"draft"}
+await assert.rejects(apply({...candidate,source_rev:1}))
+await assert.rejects(apply({...candidate,source}))
+await assert.rejects(apply({...candidate,kind:"role"}))
+await apply({...candidate,target:draft.target,expected:1})
+assert.equal(prepared.at(-1).target,target)
+assert.equal(prepared.at(-1).source,source)
+await apply({...candidate,kind:"routine",source:(await list()).items[1].target})
+assert.equal(prepared.at(-1).kind,"routine")
+await apply({kind:"role",content:"template draft"})
+assert.equal(prepared.at(-1).kind,"role")
+const capture=async()=>({kind:"count",slot:"Total",receipt:(await read({action:"learning.preview",task,step:"count"})).preview})
+const checks=["Inputs","Success","Exception","Failure"]
+const demo={steps:[await capture()],checks,verify:true}
+const teach=(example,verify=async()=>true)=>learning.teach(space,task,example,current,verify)
+const before=prepared.length
+await assert.rejects(teach({...demo,steps:[{...demo.steps[0],kind:"inspect"}]}))
+await assert.rejects(teach({...demo,checks:[...checks.slice(0,3),""]}))
+assert.match(await teach({...demo,checks:[...checks.slice(0,3),""],verify:false},assert.fail),/Total/)
+await assert.rejects(learning.teach(other,task,demo,current,assert.fail))
+await assert.rejects(learning.teach(space,other,demo,current,assert.fail))
+for(const content of ["password=demo","sk-1234567890","密钥：demo","C:\\secret","/tmp/private"]){
+  await assert.rejects(apply({kind:"role",content}))
+  await assert.rejects(teach({...demo,steps:[{...demo.steps[0],slot:content}]}))
+}
+assert.equal(await teach(demo,async()=>false),undefined)
+assert.equal(await teach(demo),"Total · 2")
+await assert.rejects(teach(demo,async()=>{evidence++;return true}))
+await assert.rejects(teach({...demo,verify:false},assert.fail))
+const refreshed={...demo,steps:[await capture()]}
+learning.discardTeaching()
+await assert.rejects(teach(refreshed,assert.fail))
+assert.equal(prepared.length,before)
+const maintenance=learningHost(send,caps,actions,journal,false,bots)
+const hidden=(await maintenance.invoke(false,space,{domain:"project",action:"memory.list"},current)).items[0]
+assert.equal(hidden.content,"")
+assert(!("source" in hidden))
+await maintenance.invoke(true,space,{domain:"project",action:"learning.withdraw",kind:"new_member",
+  target:hidden.target,expected:1},current)
+assert.deepEqual(prepared.at(-1),{action:"learning.withdraw",domain:"project",target,expected:1})
+const expired=(await menu()).methods[0].token
+bots.clear()
+await assert.rejects(grant(expired,"remove"))
+assert.equal(ops.length,0)
+
+const prior={version:1,body:"a\nb\nc",digest:sha("a\nb\nc")}
+assert.match(methodDiff("a\nd\nc",2,prior),/− b\n\+ d$/)
+assert.throws(()=>methodDiff("a",1,prior))
+assert.throws(()=>methodDiff("a",2,{...prior,digest:sha("changed")}))
+const template={format:"centaurus.role.v1",role:"Review",inputs:"Checklist",deliverable:"Notes",limits:"Local only",
+  methods:["Review order"],tools:["Unavailable tool"]}
+assert.deepEqual(validateTemplate(template),template)
+for(const extra of [{unexpected:1},{methods:["/tmp/file"]},{inputs:"C:\\secret"},{format:"v2"},
+  {limits:"sk-1234567890123456789"},{deliverable:"<script>"},{role:"alert(1)"},{inputs:"node file.js"}])
+    assert.throws(()=>validateTemplate({...template,...extra}))
+const root=await mkdtemp(join(tmpdir(),"centaurus-handoff-"))
+try{
+  const path=join(root,"role.json")
+  const approve=async(p,text)=>{assert.equal(p,path);assert.deepEqual(JSON.parse(text),template);return true}
+  const exchange=(write,confirm=approve)=>exchangeTemplate(path,write,template,confirm,current)
+  assert.equal(await exchange(true,async()=>false),undefined)
+  await assert.rejects(readFile(path))
+  assert.deepEqual(await exchange(true),template)
+  const saved=await readFile(path)
+  await assert.rejects(exchange(true))
+  assert.deepEqual(await exchange(false),template)
+  assert.deepEqual(await readFile(path),saved)
+  await assert.rejects(exchange(false,async()=>{await writeFile(path,'{"extra":"changed"}');return true}))
+  await writeFile(path,'{"role":"one","role":"two"}')
+  await assert.rejects(exchange(false,assert.fail))
+}finally{
+  assert.equal(dirname(root),resolve(tmpdir()))
+  assert.ok(basename(root).startsWith("centaurus-handoff-"))
+  await rm(root,{recursive:true,force:true})
+}
+console.log("B3 method grants, adoption, draft lifecycle, stale claims, proposal diff and role exchange passed")

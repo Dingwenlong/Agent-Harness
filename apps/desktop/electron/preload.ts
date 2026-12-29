@@ -126,6 +126,15 @@ function learningGesture(action:unknown){
 }
 const api: Desktop = {
   learning:{
+    discardTeaching:()=>ipcRenderer.invoke("project-learning-discard-teaching"),
+    teach:async(space,task,example)=>{
+      learningGesture(example?.verify?"teaching.verify":"teaching.draft")
+      return ipcRenderer.invoke("project-learning-teach",{space,task,example})
+    },
+    template:async(space,action,template)=>{
+      learningGesture("template."+action)
+      return ipcRenderer.invoke("project-learning-template",{space,action,template})
+    },
     available:()=>ipcRenderer.invoke("project-learning-available"),
     clear:()=>ipcRenderer.invoke("project-learning-clear"),
     read:(space,request)=>ipcRenderer.invoke("project-learning-read",{space,request}),

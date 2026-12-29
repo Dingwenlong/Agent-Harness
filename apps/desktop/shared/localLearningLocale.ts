@@ -1,4 +1,6 @@
+import {handoffLocale} from "./handoffLocale"
 export const localLearningLocale={
+  ...handoffLocale,
   "ll.title":["本机记忆","Local memory","本機記憶"],
   "ll.personal":["个人","Personal","個人"],
   "ll.project":["项目","Project","專案"],

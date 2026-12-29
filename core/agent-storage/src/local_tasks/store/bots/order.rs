@@ -23,21 +23,7 @@ pub(super) fn check_scope(
         // Do not disclose even a trial result to an unscoped recipient.
         // The signed bot_method_current view repeats this check at activation.
         for spec in deps.as_array().ok_or(DENIED)? {
-            let allowed: bool = db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM method_scope s WHERE s.owner_id=?1 AND s.space_id=?2
-                   AND s.kind='skill' AND s.object_id=?3 AND s.method_version=?4 AND s.digest=?5
-                   AND (s.bot_id IS NULL OR s.bot_id=?6)
-                   AND NOT EXISTS(SELECT 1 FROM method_disable d WHERE d.owner_id=s.owner_id
-                     AND d.space_id=s.space_id AND d.kind=s.kind AND d.object_id=s.object_id
-                     AND d.method_version=s.method_version AND d.digest=s.digest
-                     AND d.recipient IN ('',?6)))",
-                params![owner, space, spec["id"].as_str(), spec["version"].as_i64(),
-                    spec["digest"].as_str(), bot],
-                |r| r.get(0),
-            ).map_err(db_error)?;
-            if !allowed {
-                return Err(DENIED);
-            }
+            method_scope::Key::from_spec(spec)?.check(db, owner, space, bot)?;
         }
     }
     Ok(())
@@ -45,9 +31,8 @@ pub(super) fn check_scope(
 
 pub(super) fn configure(db: &Connection, mut config: Value) -> Result<Value> {
     if version(db)? == 11 {
-        // Directory grants require an independent readback. Until that path
-        // is available this writer only constructs explicit local methods.
         let methods = config["dependencies"].clone();
+        config["dependencies"] = integers(&methods)?;
         config["method_count"] = json!(methods.as_array().ok_or(DENIED)?.len());
         config["method_digest"] = json!(digest(&methods));
         config["methods"] = methods;
@@ -55,14 +40,26 @@ pub(super) fn configure(db: &Connection, mut config: Value) -> Result<Value> {
     Ok(config)
 }
 
-fn list(config: &Value) -> Result<&[Value]> {
+fn integers(methods: &Value) -> Result<Value> {
+    Ok(Value::Array(
+        methods
+            .as_array()
+            .ok_or(DENIED)?
+            .iter()
+            .filter(|item| item["kind"] == "skill")
+            .cloned()
+            .collect(),
+    ))
+}
+
+pub(super) fn list(config: &Value) -> Result<&Value> {
     // Only bot_trial_current can return a legacy config without methods.
     let local = &config["dependencies"];
     let methods = config.get("methods").unwrap_or(local);
-    if methods != local {
+    if &integers(methods)? != local {
         return Err(DENIED);
     }
-    methods.as_array().map(Vec::as_slice).ok_or(DENIED)
+    Ok(methods)
 }
 
 /// The signed DDL verifies the hash against the actual task at insertion.
@@ -87,7 +84,7 @@ pub(super) fn request(
     let space = ctx.project();
     let member = &d["member"];
     let config = &member["config"];
-    let methods = list(config)?;
+    let methods = list(config)?.as_array().ok_or(DENIED)?;
     let intent = d["intent_id"].as_str().ok_or(DENIED)?;
     let goal = d["input"].as_str().ok_or(DENIED)?;
     let (kind, task, run, assignment, acceptance, route) = if model {
@@ -177,7 +174,7 @@ pub(super) fn insert(
     if version(db)? == 10 {
         return Ok(());
     }
-    let methods = list(&d["member"]["config"])?;
+    let methods = list(&d["member"]["config"])?.as_array().ok_or(DENIED)?;
     db.execute(
         "INSERT INTO assignment_order VALUES(?,?,?,?,?,?,?)",
         params![

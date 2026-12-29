@@ -11,6 +11,7 @@ mod binding;
 mod identity;
 pub mod learning;
 pub(super) mod method_receipts;
+pub(super) mod method_scope;
 pub mod model_assignment;
 pub mod model_trial;
 mod order;
@@ -278,7 +279,27 @@ impl Store {
         let a = self.bot_authority(ctx)?;
         let tx = self.db.unchecked_transaction().map_err(db_error)?;
         ctx.scope(&tx, &self.owner)?;
-        let row = queries::read(&tx, &self.owner, ctx, request)?;
+        let mut row = queries::read(&tx, &self.owner, ctx, request)?;
+        if version(&tx)? == 11
+            && (!ctx.enabled
+                || !self
+                    .workers
+                    .recall
+                    .as_ref()
+                    .is_some_and(|gate| gate.load(std::sync::atomic::Ordering::Acquire)))
+        {
+            if let Some(obj) = row.as_object_mut() {
+                obj.remove("skills");
+                if let Some(items) = obj.get_mut("trials").and_then(Value::as_array_mut) {
+                    for trial in items {
+                        trial
+                            .as_object_mut()
+                            .ok_or(DENIED)?
+                            .remove("method_digests");
+                    }
+                }
+            }
+        }
         a.check()?;
         Ok(row)
     }

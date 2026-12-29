@@ -3,11 +3,39 @@ use super::*;
 #[test]
 fn learning_invalid_domain_is_rejected() {
     for request in [
+        json!({"action":"learning.list","domain":"project"}),
+        json!({"action":"learning.list","domain":"project","recipient":"a".repeat(32),"page":-1}),
+        json!({"action":"memory.list","domain":"project","page":0}),
         json!({"action":"memory.list","domain":"session"}),
         json!({"action":"memory.list","domain":"personal","bot_id":"x"}),
         json!({"action":"learning.propose","domain":"personal","task":"a".repeat(32),"expected":0}),
     ] {
         assert!(Request::parse(&request).is_err());
+    }
+}
+
+#[test]
+fn reject_private_references_in_handoff_edits() {
+    for s in [
+        r#"{"role":"API_KEY:example"}"#,
+        r#"D:\test\file"#,
+        "/home/person/note",
+        "密钥：示例",
+        "sk-example",
+        "token = example",
+        "会话 /tmp/file",
+        "%2Ftmp",
+        "\\\\a\\b",
+        "a".repeat(32).as_str(),
+    ] {
+        assert!(!write::safe_handoff(s), "{s}");
+    }
+    for s in [
+        "输入/输出",
+        "处理例外\n不得自动确认",
+        r#"{"role":"审阅","methods":[],"format":"centaurus.role.v1"}"#,
+    ] {
+        assert!(write::safe_handoff(s));
     }
 }
 
@@ -48,6 +76,229 @@ fn list(db: &Store, c: &Caller) -> Value {
     db.learning_read(c, &json!({"action":"memory.list","domain":"project"}))
         .unwrap()["items"]
         .clone()
+}
+
+#[test]
+fn directory_members_share_only_explicit_read_and_adoption() {
+    let dir = Managed::new();
+    let (mut s, c) = open(&dir, true);
+    let p = c.project();
+    let r = gateway::tests::example(&mut s, p);
+    s.enable_learning_recall(Arc::new(AtomicBool::new(true)))
+        .unwrap();
+    let h = digest(&r);
+    let skill = json!({"slug":r["key"],"version":r["version"],"digest":h});
+    let reference = json!({"kind":"directory","id":r["key"],"version":r["version"],"digest":h});
+    let mut members = vec![];
+    let mut published = None;
+    for i in 0..2 {
+        let bot = call(
+            &mut s,
+            None,
+            json!({"action":"bot.create","label":format!("共创助理{i}")}),
+        )["bot_id"]
+            .clone();
+        members.push(bot.clone());
+        let draft=call(&mut s,None,json!({"action":"bot.revision.save","bot_id":bot,"expected":0,
+            "base_version":0,"role":"核对范围","instructions":"整理范围和验收清单","deliverable":"交付清单",
+            "requirements":["检查适用性"]}))["target_id"].clone();
+        let request = json!({"action":"bot.trial","bot_id":bot,"draft_id":draft,"draft_rev":1,"expected":0,
+            "sample":"核对目标；复核范围","skills":[skill]});
+        assert!(s
+            .bot_prepare(&c, &nonce().unwrap()[..32], &request, NOW)
+            .is_err());
+        let q = json!({"action":"learning.list","domain":"project","recipient":bot});
+        let picker = s.learning_read(&c, &q).unwrap();
+        assert_eq!(picker["methods"][0]["granted"], false, "{picker}");
+        assert_eq!(picker["methods"][0]["digest"], h);
+        save(
+            &mut s,
+            &c,
+            json!({"action":"learning.propose","domain":"project","expected":0,
+            "kind":"method","method":reference,"usage":"shared","recipient":bot}),
+        );
+        let trial = call(&mut s, Some(p), request)["target_id"].clone();
+        call(
+            &mut s,
+            None,
+            json!({"action":"bot.revision.publish","bot_id":bot,
+             "space":p,"trial_id":trial,"expected":0}),
+        );
+        let enabled = call(
+            &mut s,
+            Some(p),
+            enable(bot.as_str().unwrap(), trial.as_str().unwrap(), 1, 0),
+        );
+        assert_eq!(enabled["binding"]["phase"], "verified");
+        let detail = s
+            .bot_read(&c, &json!({"action":"bot.binding.get","bot_id":bot}))
+            .unwrap();
+        assert_eq!(detail["skills"][0]["checks"], json!([]));
+        assert!(detail["skills"][0]["body"]
+            .as_str()
+            .unwrap()
+            .contains("范围"));
+        let sid = format!("{:032x}", i + 210);
+        let goal = "核实首版目标；检查交付范围；列出验收条件";
+        let generation = s
+            .write_session(
+                serde_json::from_value(json!({"space":p,"id":sid,"generation":0,
+             "goal":goal,"model":"auto","kind":"","sources":[],"message":null}))
+                .unwrap(),
+            )
+            .unwrap();
+        let mut job = json!({"action":"assignment.request","session":sid,"bot_id":bot,
+             "generation":generation,"version":1,"expected":1,"goal":goal,"adopt":[digest(&"wrong")]});
+        assert!(s
+            .bot_prepare(&c, &nonce().unwrap()[..32], &job, NOW)
+            .is_err());
+        job["adopt"] = if i == 1 { json!([h]) } else { json!([]) };
+        call(&mut s, Some(p), job);
+        s.workers.join().unwrap();
+        let task: String =
+            s.db.query_row(
+                "SELECT task_id FROM assignment WHERE bot_id=?",
+                [bot.as_str().unwrap()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let row = s.detail(p, &task).unwrap();
+        assert_eq!(row["state"], "completed", "{row}");
+        s.review(
+            p,
+            &task,
+            row["revision"].as_i64().unwrap(),
+            row["hash"].as_str().unwrap(),
+            true,
+        )
+        .unwrap();
+        let history = s.learning_read(&c, &q).unwrap();
+        assert_eq!(
+            history["history"][0]["action"],
+            if i == 1 { "adopt" } else { "view" },
+            "{history}"
+        );
+        let credit = s.learning_read(
+            &c,
+            &json!({"action":"learning.preview","domain":"bot","bot_id":bot,
+           "task":task,"use_id":history["history"][0]["use_id"]}),
+        );
+        assert_eq!(credit.is_ok(), i == 1, "{credit:?}");
+        let derivative = s.learning(
+            p,
+            &sid,
+            "learn",
+            json!({"op":"draft","task":task,"name":"范围确认","checks":["coverage"]}),
+        );
+        assert_eq!(derivative.is_ok(), i == 1, "{derivative:?}");
+        if let Ok(candidate) = derivative {
+            let mut key = json!({"op":"approve","slug":candidate["slug"],"version":candidate["version"],"digest":candidate["digest"]});
+            s.learning(p, &sid, "learn", key.clone()).unwrap();
+            key["op"] = json!("method");
+            s.learning(p, &sid, "learn", key.clone()).unwrap();
+            published = Some((sid, key));
+        }
+    }
+    save(
+        &mut s,
+        &c,
+        json!({"action":"learning.propose","domain":"project","expected":0,
+        "kind":"method","method":reference,"usage":"remove","recipient":members[0]}),
+    );
+    let live = |s: &Store, i: usize| live_config(&s.db, O, p, members[i].as_str().unwrap()).is_ok();
+    assert!(!live(&s, 0));
+    assert!(live(&s, 1));
+    let rev = s
+        .directory_gateway(p, &json!({"action":"state"}), NOW)
+        .unwrap()["revision"]
+        .clone();
+    s.directory_gateway(p,&json!({"action":"switch","on":false,"revision":rev,"operation":nonce().unwrap()[..32].to_owned()}),NOW).unwrap();
+    assert!(!live(&s, 1));
+    let (sid, key) = published.unwrap();
+    assert!(s.learning(p, &sid, "learn", key).is_err());
+    assert_eq!(
+        s.learning_read(
+            &c,
+            &json!({"action":"learning.list","domain":"project","recipient":members[1]})
+        )
+        .unwrap(),
+        json!({"methods":[],"history":[]})
+    );
+}
+
+#[test]
+fn handoffs_are_revisable_source_bound_and_never_dispatch() {
+    let dir = Managed::new();
+    let (mut db, c) = open(&dir, true);
+    let task = local(&mut db, 47);
+    let a = &task["artifacts"][0];
+    let root = save(
+        &mut db,
+        &c,
+        json!({"action":"learning.propose","domain":"project","task":a["task"],"expected":0}),
+    );
+    let counts = |db: &Store| {
+        db.db.query_row("SELECT json_array((SELECT count(*) FROM tasks),
+        (SELECT count(*) FROM bot_profile),(SELECT count(*) FROM bot_binding),(SELECT count(*) FROM approvals),
+        (SELECT count(*) FROM assignment),(SELECT count(*) FROM tool_journal),(SELECT count(*) FROM skills))",
+        [],|r|r.get::<_,String>(0)).unwrap()
+    };
+    let before = counts(&db);
+    let mut held = None;
+    for kind in ["new_member", "routine", "role"] {
+        let mut req = json!({"action":"learning.propose","domain":"project","kind":kind,"content":"检查交付","expected":0});
+        if kind != "role" {
+            assert!(Request::parse(&req).is_err());
+            req["source"] = root["target"].clone();
+            req["source_rev"] = json!(1);
+        }
+        let first = save(&mut db, &c, req.clone());
+        req["expected"] = json!(1);
+        req["target"] = first["target"].clone();
+        req["content"] = json!("检查交付与例外");
+        let stale = prepare(&db, &c, req.clone());
+        save(&mut db, &c, req.clone());
+        assert_eq!(
+            db.learning_commit(&c, stale, &nonce().unwrap(), NOW),
+            Err(STALE)
+        );
+        let items = list(&db, &c);
+        let item = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["target"] == req["target"])
+            .unwrap();
+        assert_eq!(item["kind"], kind);
+        assert_eq!(item["source"], req["source"]);
+        assert_eq!(item["source_rev"], req["source_rev"]);
+        assert_eq!(item["revision"], 2);
+        if kind == "role" {
+            save(
+                &mut db,
+                &c,
+                json!({"action":"learning.withdraw","domain":"project","target":req["target"],"expected":2}),
+            );
+        } else {
+            req["expected"] = json!(2);
+            held = Some(prepare(&db, &c, req));
+        }
+    }
+    assert_eq!(counts(&db), before);
+    assert_eq!(list(&db, &c).as_array().unwrap().len(), 3);
+    save(
+        &mut db,
+        &c,
+        json!({"action":"learning.withdraw","domain":"project","target":root["target"],"expected":1}),
+    );
+    assert!(db
+        .learning_commit(&c, held.unwrap(), &nonce().unwrap(), NOW)
+        .is_err());
+    assert_eq!(list(&db, &c), json!([]));
+    drop(db);
+    let (db, c) = open(&dir, false);
+    assert_eq!(list(&db, &c), json!([]));
+    assert_eq!(counts(&db), before);
 }
 fn local(db: &mut Store, n: i64) -> Value {
     let space = project_id(O);

@@ -68,6 +68,13 @@
 .bm-actions{margin-top:12px}
 .bm-controls{border-top:1px solid var(--stroke);padding-top:15px;margin-top:24px}
 .bm-controls summary{font-size:13px;color:var(--secondary);cursor:pointer}
+.bm-methods,.bm-compare{overflow-wrap:anywhere}
+.bm-methods summary,.bm-compare summary{font-weight:500;cursor:pointer;padding-block:9px;color:var(--ink)}
+.bm-methods details,.bm-compare{border-top:1px solid var(--stroke);padding:6px 0}
+.bm-methods pre,.bm-compare pre{max-height:230px;overflow:auto;white-space:pre-wrap;padding:10px;background:var(--sheet);font:inherit;user-select:text}
+.bm-methods small,.bm-compare small{font-size:12px;color:var(--secondary)}
+.bm-method-group{padding:10px 0;border-top:1px solid var(--stroke)}
+.bm-method-group .bm-actions{margin-top:5px}
 .bm-body .bm-record{width:100%;gap:10px;padding:12px 0;border:0;border-bottom:1px solid var(--stroke);border-radius:0}
 .bm-record span{flex:1;text-align:left}
 .bm-wait{display:flex;align-items:center;gap:10px;position:absolute;z-index:20;bottom:15px;left:50%;translate:-50% 0;background:var(--sheet);color:var(--secondary);box-shadow:var(--float);border-radius:18px;padding:6px 12px;font-size:13px}

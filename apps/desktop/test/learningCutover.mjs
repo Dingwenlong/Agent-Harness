@@ -2,7 +2,7 @@
 // Rust reader. Never grant a Lite authorization from this integration test.
 import assert from "node:assert/strict"
 import {spawnSync} from "node:child_process"
-import {mkdtemp,rm} from "node:fs/promises"
+import {mkdtemp,rm,mkdir,writeFile,stat} from "node:fs/promises"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {_electron} from "playwright-core"
@@ -22,6 +22,21 @@ try{
     assert.equal(result.status,0,"upgrade to "+schema+": "+result.stdout)
     assert.deepEqual(JSON.parse(result.stdout),{type:"verified",schema})
   }
+  // A task upgrade alone must not manufacture a directory registry.
+  const directoryFile=join(profile,"project-tasks","extension-directory.sqlite3")
+  await assert.rejects(stat(directoryFile),{code:"ENOENT"})
+  const init=spawnSync(isolated,["runtime","migrate","--init-dir3","--profile-stdin","--test-app-root",desktop.config],
+    {input:profile+"\n",windowsHide:true,encoding:"utf8",timeout:180000})
+  if(init.error)throw init.error
+  assert.equal(init.status,0,init.stdout)
+  assert.deepEqual(JSON.parse(init.stdout),{type:"verified",directory_schema:3})
+  assert((await stat(directoryFile)).isFile())
+  const home=join(temp,"home"),repo=join(temp,"repo")
+  const folder=join(repo,".agents","skills","review")
+  const body="---\nname: Review\nversion: 1.0.0\n---\n# Review\nVerify the sample."
+  await mkdir(home)
+  await mkdir(folder,{recursive:true})
+  await writeFile(join(folder,"SKILL.md"),body)
   app=await _electron.launch({executablePath:desktop.exe,args:["--user-data-dir="+profile,"--disable-gpu"],timeout:30000})
   const page=await app.firstWindow()
   const failures=[]
@@ -31,6 +46,37 @@ try{
   const button=name=>page.getByRole("button",{name,exact:true})
   await button("切换当前项目").waitFor()
   assert.equal(await app.evaluate(({app})=>app.getPath("userData")),profile)
+  // Only the native root picker and the existing extension confirmation
+  // dialogs are answered. Real IPC, Win32 scanning and both ledgers apply.
+  await app.evaluate(({app,dialog,BrowserWindow},{home,repo})=>{
+    app.setPath("home",home)
+    const win=BrowserWindow.getAllWindows()[0]
+    const prompts=["授权发现","确认授权","确认停用","确认授权"]
+    dialog.showOpenDialog=async owner=>({canceled:owner!==win,filePaths:[repo]})
+    dialog.showMessageBox=async(owner,options)=>({
+      response:owner===win&&options.cancelId===0&&options.defaultId===0&&options.buttons[1]===prompts.shift()?1:0
+    })
+  },{home,repo})
+  const space=await page.evaluate(async()=>(await window.harness.projects.list()).home)
+  const directory=(op,extra={})=>page.evaluate(input=>window.harness.projects.directory(input),{space,op,...extra})
+  assert.equal((await directory("list")).page.items.length,0)
+  const initial=(await directory("bind")).page.items
+  assert.equal(initial.length,1)
+  assert.equal(initial[0].access,undefined)
+  const enabled=(await directory("enable",{ref:initial[0].ref,access:"read"})).page
+  assert.equal(enabled.items[0].access,"read")
+  assert.doesNotMatch(JSON.stringify(enabled),/Verify the sample/)
+  const read=await directory("read",{ref:enabled.items[0].ref})
+  assert.equal(read.note,body)
+  const disabled=(await directory("disable",{ref:read.page.items[0].ref})).page
+  assert.equal(disabled.items[0].access,undefined)
+  await directory("enable",{ref:disabled.items[0].ref,access:"read"})
+  await writeFile(join(folder,"SKILL.md"),body+"\nChanged.")
+  const expired=(await directory("list")).page
+  assert.equal(expired.items[0].access,undefined)
+  assert.equal(expired.lost.length,1)
+  assert(expired.items[0].blocked)
+  console.log("Isolated DIR3 desktop import, read grant, explicit revoke and same-version content loss passed")
   const mode=await page.evaluate(()=>window.harness.learning.available())
   assert(mode.enabled&&mode.maintenance)
   // Synthetic local checklist approval uses the existing Electron prompts.
@@ -38,7 +84,7 @@ try{
   await app.evaluate(({dialog,BrowserWindow})=>{
     const win=BrowserWindow.getAllWindows()[0]
     win.focus()
-    const prompts=["确认执行","验收通过"]
+    const prompts=["确认执行","验收通过","验证样例"]
     dialog.showMessageBox=async(owner,options)=>({
       response:owner===win&&options.cancelId===0&&options.buttons[1]===prompts.shift()?1:0
     })
@@ -52,6 +98,36 @@ try{
   await button("核对整组依据").click()
   await button("记录为学习依据").waitFor()
   await panel.getByText(/整组计一次/).waitFor()
+  // Exercise receipt-bound teaching through the live bridge without ever
+  // approving a persistent draft or replaying an operation on the source.
+  const handoff=panel.locator(".lh-handoff")
+  await handoff.getByText("我演示一次",{exact:true}).click()
+  const demo=handoff.locator("details[open]")
+  const step=name=>demo.getByRole("button",{name,exact:true})
+  await step("开始演示").click()
+  await step("核对验收任务").click()
+  await step("暂停").click()
+  assert.equal(await step("核对整组成果数").count(),0)
+  await step("继续演示").click()
+  await step("删步").click()
+  await step("核对整组成果数").click()
+  await step("停止并整理").click()
+  await demo.getByRole("checkbox").check()
+  await demo.getByLabel("用通用参数描述这一步").fill("成果总数")
+  assert(await step("验证样例").isDisabled())
+  for(const [name,text] of [["适用前提","来源已核对"],["成功证据","数量一致"],["例外","空组"],["失败时如何处理","停止核对"]]){
+    await demo.getByLabel(name,{exact:true}).fill(text)
+  }
+  await step("验证样例").click()
+  await demo.getByText(/本机样例预览.*成果总数.*2/).waitFor()
+  await step("填入新草案").click()
+  const proposal=await handoff.locator("textarea[maxlength='512']").inputValue()
+  assert.match(proposal,/核对整组成果数.*成果总数/)
+  assert.doesNotMatch(proposal,/核对验收任务|整理发布清单|[a-f0-9]{32}/)
+  await handoff.getByRole("button",{name:"取消",exact:true}).click()
+  assert.deepEqual((await page.evaluate(space=>window.harness.learning.read(space,
+    {domain:"project",action:"memory.list"}),space)).items,[])
+  console.log("Isolated teaching pause, deletion, checked sample and draft cancellation passed")
   await panel.getByRole("button",{name:"个人",exact:true}).click()
   await panel.getByRole("textbox").waitFor()
   assert.equal(await button("记录为学习依据").count(),0)

@@ -20,6 +20,8 @@ struct Request {
     session: String,
     generation: i64,
     goal: String,
+    #[serde(default)]
+    adopt: Vec<String>,
 }
 
 struct Frozen {
@@ -56,6 +58,7 @@ fn stage(
     }
     let live = live_config(tx, owner, space, &r.bot_id)?;
     let config = &live["config"];
+    super::learning::require_methods(tx, config)?;
     if live["binding_rev"] != r.expected
         || live["version"] != r.version
         || config["route"] != json!({"channel":"local","meter":"local"})
@@ -64,9 +67,22 @@ fn stage(
     {
         return Err(STALE);
     }
-    let skill_methods = methods(tx, owner, space, &config["dependencies"])?;
+    let mut skill_methods = methods(tx, owner, space, order::list(config)?)?;
     if config["method_evidence"] != digest(&skill_methods) {
         return Err(STALE);
+    }
+    let mut adopt = r.adopt.iter().collect::<std::collections::BTreeSet<_>>();
+    if adopt.len() != r.adopt.len() || adopt.len() > 8 {
+        return Err(INVALID);
+    }
+    for item in skill_methods.as_array_mut().ok_or(DENIED)? {
+        if item["version"].is_string() {
+            let used = adopt.remove(&item["digest"].as_str().ok_or(DENIED)?.to_owned());
+            item["action"] = json!(if used { "adopt" } else { "view" });
+        }
+    }
+    if !adopt.is_empty() {
+        return Err(DENIED);
     }
     let (generation, raw) = sessions::head(tx, owner, space, &r.session)?;
     sessions::check_labels(tx, owner, space, &r.session)?;
@@ -288,6 +304,21 @@ impl Store {
         if n != 1 {
             return Err(STALE);
         }
+        if let Some(items) = f.disclosure["methods"]
+            .as_array()
+            .filter(|m| m.iter().any(|x| x["version"].is_string()))
+        {
+            let actions = Value::Array(
+                items
+                    .iter()
+                    .map(|x| x.get("action").cloned().unwrap_or(json!("check")))
+                    .collect(),
+            );
+            let id = digest(&("method.selection.v1", &d.id, &assignment, hash, decision));
+            tx.execute("INSERT INTO feedback_events(owner_id,space_id,task_id,event_id,event_type,payload_json,privacy_mode,scope_json)
+                SELECT owner_id,space_id,task_id,?4,'method.selection',?5,'local_only',scope_json FROM tasks
+                WHERE owner_id=?1 AND space_id=?2 AND task_id=?3",params![owner,d.space,d.id,id,json!({"actions":actions}).to_string()]).map_err(db_error)?;
+        }
         if tx.execute("INSERT INTO assignment_claim SELECT owner_id,space_id,assignment_id,1,?1,?2,?3,profile_epoch,
             binding_epoch,gate_revision FROM bot_claimable WHERE owner_id=?4 AND space_id=?5 AND assignment_id=?6
             AND generation=0 AND gate_revision=1",
@@ -336,6 +367,20 @@ pub(in crate::local_tasks::store) fn verify_methods(
     let wanted = items.iter().collect::<BTreeSet<_>>();
     let found = actual.iter().collect::<BTreeSet<_>>();
     for item in methods.as_array().ok_or(DENIED)? {
+        if item["version"].is_string() && item["body"].is_string() && item["checks"] == json!([]) {
+            let mode = match item["action"].as_str() {
+                Some("adopt") => "采用",
+                Some("view") | None => "查看",
+                _ => return Err(DENIED),
+            };
+            out.evidence.push_str(&format!(
+                " {mode}本机指导「{}」v{} · 不执行脚本 · SHA-256 {}。",
+                item["name"].as_str().ok_or(DENIED)?,
+                item["version"].as_str().ok_or(DENIED)?,
+                item["digest"].as_str().ok_or(DENIED)?
+            ));
+            continue;
+        }
         let checks = item["checks"]
             .as_array()
             .filter(|c| !c.is_empty())
@@ -404,13 +449,27 @@ pub(in crate::local_tasks::store) fn validate_step(
           AND o.kind='b2.assignment.v1' AND o.operation_key=a.task_id AND o.fingerprint=a.request_digest",
         [owner,&d.space,&d.id,run,&holder(authority)],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error)?.ok_or(STALE)?;
     let live = live_config(db, owner, &d.space, &bot)?;
+    super::learning::require_methods(db, &live["config"])?;
     let deps = record::parse(&deps)?;
     if live["config"]["dependencies"] != deps {
         return Err(STALE);
     }
-    let checks = methods(db, owner, &d.space, &deps)?;
+    let mut checks = methods(db, owner, &d.space, order::list(&live["config"])?)?;
     if digest(&checks) != live["config"]["method_evidence"] {
         return Err(STALE);
+    }
+    if checks
+        .as_array()
+        .ok_or(DENIED)?
+        .iter()
+        .any(|x| x["version"].is_string())
+    {
+        let actions = super::method_receipts::selection(db, run)?;
+        for (idx, item) in checks.as_array_mut().ok_or(DENIED)?.iter_mut().enumerate() {
+            if item["version"].is_string() {
+                item["action"] = actions[idx].clone();
+            }
+        }
     }
     Ok(Some(checks))
 }
