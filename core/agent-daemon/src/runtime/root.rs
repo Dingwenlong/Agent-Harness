@@ -26,7 +26,15 @@ pub(super) use cutover::audit_fixture;
 pub(crate) use cutover::migrate_9;
 pub(super) use cutover::{migrate_10_for, migrate_9_for, verify_10, verify_9};
 #[cfg(test)]
-pub(crate) fn with_bot_profile(mut exercise: impl FnMut(&Path, Ledger, i64)) {
+pub(crate) fn with_bot_profile(exercise: impl FnMut(&Path, Ledger, i64)) {
+    with_bot_profile_then(exercise, |_| {});
+}
+
+#[cfg(test)]
+pub(crate) fn with_bot_profile_then(
+    mut exercise: impl FnMut(&Path, Ledger, i64),
+    reopen: impl FnOnce(&Path),
+) {
     use super::tests::Temp;
     let profile = Temp::new();
     let app = Temp::new();
@@ -46,6 +54,9 @@ pub(crate) fn with_bot_profile(mut exercise: impl FnMut(&Path, Ledger, i64)) {
         let _lock = root.lock().unwrap();
         exercise(&root.path, Ledger::open(&root).unwrap(), version);
     }
+    // A second process may only open the disposable profile after the last
+    // store and the writer lock have both been dropped.
+    reopen(&root.path);
 }
 #[cfg(all(test, debug_assertions, feature = "runtime-isolation"))]
 pub(super) fn probe_fixture(root: &Root) -> Result<i64> {

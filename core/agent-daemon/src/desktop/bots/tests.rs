@@ -221,7 +221,7 @@ fn desktop_member_approval_replay_maintenance_and_connection_fences() {
         })
         .unwrap(),
     );
-    runtime::root::with_bot_profile(|root, ledger, version| {
+    let exercise = |root: &std::path::Path, ledger: runtime::Ledger, version: i64| {
         let mut t = Tasks::new(root, ledger.authority.clone());
         let owner = ledger.owner.clone();
         let home = &agent_proto::digest(&("task_space_v1", &owner, "home"))[..32];
@@ -410,5 +410,24 @@ fn desktop_member_approval_replay_maintenance_and_connection_fences() {
             ),
             Err(DENIED)
         );
+    };
+    runtime::root::with_bot_profile_then(exercise, |_profile| {
+        // Optional offline end-to-end check. Only the Rust fixture chooses
+        // the profile. Neither installed applications nor user data are used.
+        #[cfg(all(debug_assertions, feature = "runtime-isolation"))]
+        if let Some(packages) = std::env::var_os("CENTAURUS_B2_DESKTOP_PAIR") {
+            let desktop =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop");
+            let result = std::process::Command::new("node.exe")
+                .current_dir(desktop)
+                .arg("test/botHistory.mjs")
+                .arg("--isolated")
+                .arg(std::env::var_os("CENTAURUS_TEST_DAEMON").unwrap())
+                .arg(_profile)
+                .arg(packages)
+                .status()
+                .unwrap();
+            assert!(result.success(), "paired history check failed");
+        }
     });
 }

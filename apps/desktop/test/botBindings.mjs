@@ -8,6 +8,7 @@ import {pathToFileURL} from "node:url"
 import {build} from "esbuild"
 import {_electron} from "playwright-core"
 import {checkBotRoutes,routeFixture} from "./botRoutes.mjs"
+import {checkBotWindows} from "./botWindows.mjs"
 
 const root=await mkdtemp(join(tmpdir(),"centaurus-members-"))
 const profile=join(root,"profile")
@@ -379,10 +380,13 @@ try{
   assert.equal(await app.evaluate(({app})=>app.getPath("userData")),profile)
   const page=await app.firstWindow()
   const errors=[]
-  page.on("pageerror",err=>errors.push(err.message))
-  page.on("request",req=>{if(/^(https?|wss?):/.test(req.url()))errors.push(req.url())})
-  page.setDefaultTimeout(5000)
-  await page.goto(pathToFileURL(join(root,"index.html")).href)
+  async function open(window){
+    window.on("pageerror",err=>errors.push(err.message))
+    window.on("request",req=>{if(/^(https?|wss?):/.test(req.url()))errors.push(req.url())})
+    window.setDefaultTimeout(5000)
+    await window.goto(pathToFileURL(join(root,"index.html")).href)
+  }
+  await open(page)
   await check(page)
   await railCheck(page)
   await modelCheck(page)
@@ -403,6 +407,7 @@ try{
   await page.locator(".tc-refresh").click()
   await page.locator('.tc-empty[role="alert"]').waitFor()
   assert.equal(await detail.count(),0)
+  await checkBotWindows(app,page,open)
   assert.deepEqual(errors,[])
   console.log("BOT-06 renderer fixture passed · 3 languages, 4 widths, 6 tabs, selection, maintenance, project rail, scoped cockpit, disconnect")
 }finally{

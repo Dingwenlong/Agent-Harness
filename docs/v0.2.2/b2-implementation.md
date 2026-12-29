@@ -1,6 +1,6 @@
 # V0.2.2 B2 实施记录
 
-**B2 已接通成员传输，OpenAI API 已完成部分隔离实测，整体待复核。** [技术评审](b2-tech-review.md) `3aa58d8` 与 [CTSK 10 存储专项](ctsk10/README.md) `540372c`、`afecdfe` 已签核。`20e9d7c` 将项目模型路由与会话许可分离，新指纹 `c5ab3bb200241590b8fa78c05d4f768cc211bba140cd7192782fac63bf80722d` 待复核。本轮使用 Windows 合成项目、私有临时资料根和隔离应用配置，未升级正式资料库。下表仅记录已执行的路径，不改变[回归矩阵](../regression/v0.2.2.md)的签核状态。
+**B2 桌面隔离复验通过，OpenAI API 已完成部分隔离实测，整体待复核。** [技术评审](b2-tech-review.md) `3aa58d8` 与 [CTSK 10 存储专项](ctsk10/README.md) `540372c`、`afecdfe` 已签核。`20e9d7c` 将项目模型路由与会话许可分离，新指纹 `c5ab3bb200241590b8fa78c05d4f768cc211bba140cd7192782fac63bf80722d` 待复核。本轮使用 Windows 合成项目、私有临时资料根和隔离应用配置，未升级正式资料库。下表仅记录已执行的路径，不改变[回归矩阵](../regression/v0.2.2.md)的签核状态。
 
 ## 启用与退出
 
@@ -22,10 +22,10 @@
 | BOT-06 | [成员生命周期](../../core/agent-storage/src/local_tasks/store/bots/tests.rs)覆盖试跑、发布、两次回读、中断后条件恢复及撤权。三语[渲染夹具](../../apps/desktop/test/botBindings.mjs)核对四档宽度、六页签、选择、维护与断线 | 真实账户配置未验 |
 | BOT-07 | 同一成员跨项目须各自试跑，越域读与过期试跑拒绝 | 模型账户和素材重放待验 |
 | BOT-08 | [本机单根](../../core/agent-storage/src/local_tasks/store/bots/assignment/tests.rs)与[模型单根](../../core/agent-daemon/src/personal/ledger/tests/member.rs)核对分派、原单回执、拒绝重复执行和事务失败回滚。[项目技能](../../core/agent-storage/src/local_tasks/store/learn/tests.rs)核验实际输出顺序、覆盖和漏项 | OpenAI 合成单实测通过，成对桌面与提供方账单待验 |
-| BOT-09 | [试跑](../../core/agent-storage/src/local_tasks/store/bots/tests/models.rs)与[模型占用恢复](../../core/agent-daemon/src/personal/ledger/lane.rs)核对同属主试跑与正式推理互斥、跨项目恢复、未知用量、幂等结算及路由变化 | OpenAI 直连已有用量回执，供应商账单、套餐、其他 API 与拒收待验 |
+| BOT-09 | [试跑](../../core/agent-storage/src/local_tasks/store/bots/tests/models.rs)与[模型占用恢复](../../core/agent-daemon/src/personal/ledger/lane.rs)核对同属主试跑与正式推理互斥、跨项目恢复、未知用量、幂等结算及路由变化 | OpenAI 直连已有部分用量回执，供应商账单与拒收待验。套餐及其他 API 实机阻塞 |
 | BOT-10 | [接收方](../../apps/desktop/test/botRoutes.mjs)和 [主进程与预加载](../../apps/desktop/test/botHost.mjs)覆盖同名手选、文本中出现 @、过期手势、重开、切项目、迟到回包和断线 | 暂不交接附件和历史片段 |
 | BOT-11 | [对照测试](../../core/agent-storage/src/local_tasks/store/bots/tests/ordinary.rs)核对 0 与 100 个闲置成员下普通任务的交付、验收及画布增删，新增分派、认领、模型推理均为零 | 未单独量测系统线程和长期空闲定时器 |
-| BOT-12 | [双 WAL 连接竞争](../../core/agent-storage/src/local_tasks/store/bots/tests/revisions.rs)覆盖丢通知、别名、同名重建、旧挑战拒绝、同修订争抢和同键回执复用。已发布草稿冻结，旧稿不可改写发布基线。项目禁止降版，失败后仍可按条件恢复。桌面保存冲突后保留副本，重新核对同一成员后再处理 | 双窗口实机仍待验 |
+| BOT-12 | [双 WAL 连接竞争](../../core/agent-storage/src/local_tasks/store/bots/tests/revisions.rs)覆盖丢通知、别名、同名重建、旧挑战拒绝、同修订争抢和同键回执复用。已发布草稿冻结，旧稿不可改写发布基线。项目禁止降版，失败后仍可按条件恢复。桌面保存冲突后保留副本，重新核对同一成员后再处理 | 双窗口共享模拟登记已验，两个实机客户端直连同一写入方仍待验 |
 | BOT-13 | 两项目叠加成员与绑定暂停、两种顺序恢复，撤权后旧决定失效 | 例行触发随 B4 |
 | BOT-14 | 按原单查询、异摘要拒绝、断开后保留未决。[驾驶舱与 C2](../../core/agent-storage/src/local_tasks/store/tests/task_center_tests/model.rs)覆盖撤销联网授权后仍可核对原单、撤销内容权后隐藏，以及在途回复仅记账。OpenAI Sol 实测先暂停绑定并撤销会话联网许可，后处理真实回包，正文为空且拒绝二次结算 | 成对桌面中的在途解绑、归档待验 |
 | BOT-15 | 关闭入口拒绝本机新单，原登记可恢复，普通入口不能代领。隔离模型单暂停后继续不续旧租约，迟到结算无权发布 | 真实发送后及结算后中断待验 |
@@ -44,7 +44,29 @@
 7. [发送与结算](../../core/agent-daemon/src/personal/member/transport.rs)沿用套餐单次调用和 API 原轮次回执。认领后整单共用 120 秒，工具确认不延时。模型最多请求三次，最后一次只收答案。每轮只列冻结的纯工具并另行核对参数。API 在认领前及组包后复核[标准费率与单次预留](b2-channel-verification.md)，已知费用以微美元向上取整，作为本地预算核算值。供应商实扣须另验。完整终态有可核用量但正文或工具被拒时只保留计量，断流不补零。
 8. **上线前缺口**。本机未找到 Windows 沙盒启动入口，当前账户无权查看 Hyper-V 实例，未取得可隔离登录态的 Windows 实例。已在当前用户的独立临时资料根、应用配置与临时密钥槽中完成 OpenAI 直连专项的部分验证。[分渠道复验清单](b2-channel-verification.md)逐项保留待验。当前隔离桌面禁用真实渠道，不能切换到正式库代验。实机须在隔离环境用合成文本和低成本模型，逐渠道核对试跑、正式发送、用量与费用、取消、权限撤回、凭据更换、恢复与迟到结算。普通模型测试、SQL 夹具及合成应答均不计入真实渠道通过。
 
+## 桌面隔离复验
+
+2026-12-29 在 Windows 上复验 `d1e7ad5` 和 `0e43643`。本轮模型端只使用合成应答，真实模型请求数为 0。前次 OpenAI API 实测单独保留，ChatGPT 套餐、Claude、Gemini 与 DeepSeek 依[渠道表](b2-channel-verification.md)标记阻塞。未打开正式资料库，未修改默认开关。
+
+| 场景 | 证据与范围 |
+| --- | --- |
+| 主会话 | [主输入框委托](../../apps/desktop/test/botComposer.mjs)在新对话手选成员、发送、停止、按回车重试，进入已有任务对话后重新选择成员并从底部输入框提交。两次受理均保留草稿。[主会话](../../apps/desktop/web/shell/projectDesk.tsx)在输入框下显示「委托已受理」，结果和验收仍需进入对应渠道，未在对话中追加模型答案。核对本机原会话消息逐行不变，接收方、草稿和请求未跨会话复用，普通发送次数为零。窗口、预加载与本机草稿库真实运行，成员名单、执行与回执由测试模拟。 |
+| 导航与原单 | [空名单回退](../../apps/desktop/test/botCutover.mjs)验证同一 CTSK 8 → 9 → 10 库可读旧单。[带成员回退](../../apps/desktop/test/botHistory.mjs)用两份复核包的主进程、预加载和渲染资源，依次打开成员版、维护版、成员版。均保留唯一的「驾驶舱」入口。关闭 `--bots` 后可打开旧单，仍显示撤销项目授权入口，隐藏新建与恢复成员按钮。复验未执行撤销操作。重新打开后暂停状态及待验收原单保留。 |
+| 数据一致性 | [Rust 桌面宿主](../../core/agent-daemon/src/desktop/bots/tests.rs)在临时库内建立本机成员，试跑、发布、启用并完成一次真实本机委托，暂停后释放写锁才交给 Electron。每次关闭后以只读连接核对文件身份、完整性、外键和 14 张表的原行，含任务、成员、分派、计量和反馈，个人推理与 API 轮次均为零。 |
+| 双窗口冲突 | [两个 Electron 窗口](../../apps/desktop/test/botWindows.mjs)共享模拟登记，分别使用独立引用。在未收到通知的情况下同时保存 v7，只有一方写成 v8。另一方保留未提交稿，过期试跑不可发布，同名重建后不会把旧稿交给新成员。与 Rust 双连接用例分别记证。 |
+| 主进程及查账 | [IPC 测试](../../apps/desktop/test/memberChannel.mjs)使用正式注册函数和模拟个人执行端。试跑与正式委托均核对会话、引用、路由、在途互斥、停止后未决保留、错误摘要拒收、按原键核销迟到回执及零重发。 |
+
+界面标题沿用构建清单 `0.2.1-preview.1`，仅凭标题无法判断导航模式。默认兼容回归仍检查「任务记录」和「Agent 控制台」。开启 `--task-center` 后由「驾驶舱」统一呈现，`--bots` 独立控制成员能力。隔离桌面使用临时 Electron 配对、专用应用配置和 `runtime-isolation` 调试守护，两个真实模型入口均关闭。两份 Release 原包仅核对清单及文件摘要，各 13 项匹配。原包在独立登录环境的真实发送、审批、撤权与计费仍待验证。
+
 ## Windows 隔离回归
+
+本轮默认桌面 `npm test` 的 5 个前置和 43 个常规脚本通过。B1 4 个脚本、B2 主进程及界面、空名单回退、主会话和带成员回退分别通过。首次 B1 检查误用默认构建，改用 `node test/taskCenter.mjs --local-build` 在临时目录启用驾驶舱后通过。另用成员版在示例画布核对左栏，点击驾驶舱可进入原任务。已有会话的输入框名称为「继续对话」，首次用「任务目标」定位超时。改用底部输入框的实际名称后，新建与已有会话连续通过。Rust 定向通过 4 项桌面宿主、9 项成员传输与计量、4 项 Release 存储用例。DeepSeek 仅覆盖未定价型号在报价阶段被拒绝。未重跑 Rust 全工作区。
+
+复跑时先按[实机前置条件](b2-channel-verification.md#1-实机前置条件)第 2 步构建两份包，分别置于同一只读来源目录的 `members` 和 `maintenance` 子目录。准备仅当前用户可写的空临时目录，在测试进程内将 `TEMP` 与 `TMP` 指向该目录。构建 `cargo build --offline --locked -p agent-daemon --bin agent-daemon --features runtime-isolation`，把调试守护复制到该目录，`CENTAURUS_TEST_DAEMON` 指向这份副本的绝对路径。保持默认桌面构建供兼容回归使用。
+
+1. 在 `apps/desktop` 运行 `npm run test:b2`、`npm run test:b2:cutover`、`npm run test:b2:composer`。两个独立桌面命令使用上述调试构建，若另有编译进程，分别使用 `node test/botCutover.mjs` 和 `node test/botComposer.mjs` 读取固定副本。
+2. 仅对下条测试把 `CENTAURUS_B2_DESKTOP_PAIR` 设为两份包的父目录绝对路径。在仓库根执行 `cargo test --offline --locked -p agent-daemon --bin agent-daemon --features runtime-isolation -- desktop::bots::tests::desktop_member_approval_replay_maintenance_and_connection_fences --exact --test-threads=1 --nocapture`。必须核对三次独立桌面启动的通过记录。未指定包目录时只执行 Rust 宿主测试。
+3. 如需界面留证，可在测试进程将 `CENTAURUS_B2_DESKTOP_CAPTURE` 指向空输出目录。截图只含合成样本，不作为模型用量或供应商回执。
 
 ### 成员传输复核包
 

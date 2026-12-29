@@ -14,6 +14,7 @@
     "test:b1": "node test/centerProtocol.mjs && node test/taskCenter.mjs && node test/launch.mjs && node test/launchHost.mjs",
     "test:b2": "node test/botHost.mjs && node test/botBindings.mjs",
     "test:b2:cutover": "node test/botCutover.mjs --isolated ../../target/debug/agent-daemon.exe",
+    "test:b2:composer": "node test/botComposer.mjs --isolated ../../target/debug/agent-daemon.exe",
     "package:win": "node package-win.mjs",
     "package:personal": "node package-win.mjs --personal-output ../../target/release/agent-daemon.exe --lite --personal-local"
   },
