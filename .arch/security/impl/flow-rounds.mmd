@@ -1,0 +1,27 @@
+flowchart TB
+%% @title 两种多步执行路径
+%% @order 125
+%% @scope 执行约束 · 套餐计划与 API 工具
+%% @summary 套餐多步授权最多追加 6 次请求，限时 10 分钟。API 工具调用按独立范围核准，最后一轮不再提供工具。只有已授权的套餐多步计划可选择退出后继续。
+%% @source README.md
+%% @source docs/EXPERIENCE.md
+%% @source core/agent-kernel/src/orchestration.rs
+%% @source core/agent-kernel/src/tool_calling.rs
+%% @source core/agent-daemon/src/desktop/handoff.rs
+    Channel{"已核准渠道"}
+    Channel -->|ChatGPT 套餐| Plan["已采纳的项目计划"]
+    Plan -->|默认| Single["本机单步执行"]
+    Plan -->|另行授权多步| Redact["限定目标、动作与步骤统计"]
+    Redact --> Ask{"本轮选择"}
+    Ask -->|允许的本机动作| Run["执行并核对步骤结果"]
+    Run -->|时限与预算内| Redact
+    Ask -->|交付| Review["查看项目成果"]
+    Channel -->|独立 API Key| Scope["按本次范围给出工具"]
+    Scope --> Round{"模型返回"}
+    Round -->|工具请求| Guard["校验参数、策略与批准"]
+    Guard --> Tool["执行并核对可回传内容"]
+    Tool -->|受限结果进入下轮| Scope
+    Round -->|最终答复| Answer["保留文本候选"]
+    click Single href "../../task/flow.mmd" "本机任务"
+    click Answer href "../../task/impl/flow-verdict.mmd" "人工验收"
+    click Guard href "../flow.mmd" "外发规则"

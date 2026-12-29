@@ -1,0 +1,30 @@
+flowchart TB
+%% @title 驾驶舱如何定位原任务
+%% @order 40
+%% @scope V0.2.2 B1 · 构建开关默认关闭
+%% @summary 单一入口合并可核实的任务引用。计数以同一授权范围为准。未关联根任务的计划在「需关注」单列，列表行数与根任务数可能不同。
+%% @source docs/v0.2.2/b1-implementation.md
+%% @source docs/v0.2.2/task-center-contract.md
+%% @source apps/desktop/electron/tasks/taskCenter.ts
+%% @source core/agent-storage/src/local_tasks/store/center.rs
+%% @source core/agent-storage/src/local_tasks/store/center/roots.rs
+%% @source core/agent-storage/src/local_tasks/store/center/page.rs
+%% @source apps/desktop/web/features/tasks/taskCenter.tsx
+    Sources["获准项目任务"] --> Match{"根任务关联可靠？"}
+    Canvas["画布与历史投影"] --> Match
+    Match -->|有稳定关联| Root["按原根合并"]
+    Match -->|缺少关联| Origin["按原来源定位"]
+    Root --> Group["按事实归入唯一状态组"]
+    Group --> Attention["需关注"]
+    Group --> Review["待验收"]
+    Group --> Active["进行中"]
+    Group --> Done["已结束"]
+    Attention --> Details["返回原对象"]
+    Review --> Details
+    Active --> Details
+    Done --> Details
+    Origin --> Group
+    Plan["未关联的已保存计划"] -->|独立记录| Attention
+    Details --> Check["重新核对动作资格"]
+    click Root href "./domain.mmd" "任务身份"
+    click Check href "./task/impl/flow-verdict.mmd" "验收与核账"

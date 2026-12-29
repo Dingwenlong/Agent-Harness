@@ -1,0 +1,23 @@
+flowchart TB
+%% @title 从任务轨迹到技能版本
+%% @order 140
+%% @scope 本机技能 · /learn
+%% @summary 每次发布核对指定版本和冻结摘要。已发布、会话已加载与允许外发是独立决定。项目扩展目录里的静态技能另行管理。
+%% @source core/agent-storage/src/local_tasks/store/learn.rs
+%% @source core/agent-storage/src/local_tasks/store/learn/trace.rs
+%% @source core/agent-storage/src/local_tasks/store/learn/publish.rs
+%% @source core/agent-storage/src/local_tasks/store/learn/package.rs
+%% @source docs/v0.2/alpha.5.md
+    Task["核实当前尝试与验收来源"] --> Trace["提取步骤和核对项"]
+    Trace --> Draft["按名称与核对项生成草案"]
+    Draft --> Freeze["冻结版本与摘要"]
+    Freeze --> Decision{"核准该版本？"}
+    Decision -->|拒绝或过期| Pending["冻结版失效 · 取消发布任务"]
+    Decision -->|是| Publish["登记发布中"]
+    Publish --> Archive["回读只读归档"]
+    Archive --> Activate["激活指定版本"]
+    Activate -->|有旧版| Older["保留旧版归档"]
+    Activate --> Load["检索并加载到会话"]
+    Load --> Remove["卸载会话引用"]
+    click Task href "../../task/impl/flow-verdict.mmd" "来源验收"
+    click Load href "../flow.mmd" "会话复用"

@@ -1,0 +1,25 @@
+flowchart TB
+%% @title 核账还是验收
+%% @order 110
+%% @scope 裁决约束 · 两条任务路径
+%% @summary 先识别来源，再解释状态。未决效果不能交付。验收针对原任务和指定候选，修改过的版本必须重新验证。
+%% @source core/agent-storage/src/local_tasks/store/lifecycle.sql
+%% @source core/agent-storage/src/local_tasks/store/record.rs
+%% @source core/agent-storage/src/local_tasks/store/outcomes/review.rs
+%% @source core/agent-daemon/src/personal/ledger.rs
+    Origin{"任务来源"}
+    Origin -->|受管本机| Local{"存在未结效果？"}
+    Local -->|有| Check["needs_review · 先核账"]
+    Local -->|无且已完成| Complete["completed + pending"]
+    Origin -->|个人文本| Model["推理已完成"]
+    Model --> Needs["needs_review + pending"]
+    Complete --> Verify["核对整组版本与验收依据"]
+    Needs --> Verify
+    Verify --> Decide{"本人决定"}
+    Decide -->|通过| Yes["accepted · 保留指定版本"]
+    Decide -->|拒绝| No["rejected · 保留决定"]
+    Yes -.->|本机撤回| Undo["追加冲销 · 阻断复用"]
+    click Check href "./seq-dispatch.mmd" "查账"
+    click Yes href "../../memory/flow.mmd" "验收后复用"
+    classDef wait fill:#fff3d8,stroke:#bc8028,color:#7d4600
+    class Check wait

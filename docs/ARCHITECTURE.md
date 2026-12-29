@@ -4,6 +4,27 @@
 
 **当前**是 Electron 桌面宿主与 Rust `agent-daemon` 配合工作的本机系统。**目标**是一个可独立运行、可被多个客户端复用的 Rust Runtime。现有 daemon、私有通信与 Windows 后台交接是迁移起点。独立发行、内部 SDK、浏览器和外部接口各有放行条件。
 
+## 架构图谱
+
+从[系统全景](../.arch/context.mmd)开始。每张图用 `@scope` 标注范围，`@source` 给出仓库相对路径。首版在本地开发基线 `0336297` 核对，图谱分支以 `afecdfe` 为基础，不含并行开发中的 B2 实现。B2 单成员委托按契约展示，CTSK 10 仅列候选模式和隔离演练。开关、版本与验收状态以[能力与证据](CAPABILITY-MATRIX.md)及各批实施记录为准。
+
+| 想核对的问题 | 阅读路径 |
+|---|---|
+| 会话、画布和驾驶舱看到的是同一项工作吗？ | [项目对象与引用](../.arch/domain.mmd) → [驾驶舱归组](../.arch/flow-cockpit.mmd) → [从目标到验收](../.arch/flow-delivery.mmd) |
+| 哪个进程持有写入权？数据存在哪里？ | [两种宿主](../.arch/runtime/context.mmd) → [Rust 依赖](../.arch/runtime/impl/class-crates.mmd) → [任务与内容存储](../.arch/runtime/impl/flow-data.mmd) |
+| 中断后怎么处理？执行完成是否代表通过？ | [本机执行](../.arch/task/flow.mmd) → [状态和尝试](../.arch/task/impl/state-local.mmd) → [认领与重连](../.arch/task/impl/seq-dispatch.mmd) → [核账与验收](../.arch/task/impl/flow-verdict.mmd) |
+| 模型能收到什么？经验如何复用？ | [出站条件](../.arch/security/flow.mmd) → [套餐和 API 多步执行](../.arch/security/impl/flow-rounds.mmd) → [记忆来源](../.arch/memory/flow.mmd) → [技能发布](../.arch/memory/impl/flow-skill.mmd) |
+| 单成员如何接单？哪些仍在规划？ | [B2 本机清单](../.arch/bot/flow.mmd) → 以下均为设计：[B3–B6](../.arch/roadmap/flow-bots.mmd) → [多端六阶段](../.arch/roadmap/flow-clients.mmd) → [遥控与云任务](../.arch/roadmap/flow-cloud.mmd) |
+
+**维护方式。** 用支持 Mermaid 的编辑器打开 `.mmd`，也可直接读取文本。修改边界时保留未变化的节点 ID，复核上游跳转、失败分支和来源。评审意见可在图末以 `%% @review` 和 `%% @reply` 关联节点，任务授权和验收仍在原系统完成。`roadmap/` 存放已纳入设计的内容，临时方案在 `.arch/.evolve/` 隔离，不进入版本库。
+
+已安装 Codex 适配版 `arch-modeling` 时，可在仓库根目录运行以下命令。校验使用本机 Python、Playwright 和 Chromium。加上 `--html` 和新的输出文件路径可生成离线快照，快照不随图源自动更新。候选方案另加 `--proposal` 和方案标识。
+
+```powershell
+$codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+python -X utf8 -B "$codexHome/skills/arch-modeling/scripts/arch_diagram_check.py" --root .
+```
+
 ## 现行桌面
 
 ```mermaid

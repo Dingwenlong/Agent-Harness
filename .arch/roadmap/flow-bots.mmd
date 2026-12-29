@@ -1,0 +1,26 @@
+flowchart TB
+%% @title 从个人委托到团队交付
+%% @order 160
+%% @scope 设计 · V0.2.2 B3 至 B6
+%% @summary 箭头表示实施依赖。会话保持独立，授权范围内的资源变化只触发重新核对。交接不转授权限，独立复核保留自己的判断。
+%% @source docs/v0.2.2/README.md
+%% @source docs/v0.2.2/routine-contract.md
+%% @source docs/v0.2.2/designer-learning.md
+%% @source docs/v0.2.2/resource-change-contract.md
+%% @source docs/v0.2.2/work-quality.md
+    Plan(["规划 · B2 单成员委托之后"]) --> B3["B3 · 四域记忆与技能"]
+    B3 --> Reuse["项目隔离的经验与工作记录"]
+    Reuse --> B4["B4 · 例行工作"]
+    B4 --> Trigger["时间或资料变化触发待确认"]
+    Trigger -->|另批有限执行| Routine["按次核权、防重与预算"]
+    Routine --> B5["B5 · 共创与工作表现"]
+    B5 --> Chief["AI Chief 协调建议"]
+    B5 --> Designer["Bot Designer 生成草案"]
+    Chief --> B6["B6 · 同根协作"]
+    Designer -->|先确认并试跑| B6
+    B6 --> Handoff["串行交接与独立复核"]
+    Handoff --> Parallel["受控并行与冲突仲裁"]
+    click B3 href "../memory/flow.mmd" "当前学习能力"
+    click B6 href "./flow-clients.mmd" "后续多端设计"
+    classDef future fill:#f3efff,stroke:#9279bd,color:#493879
+    class B3,B4,B5,B6 future

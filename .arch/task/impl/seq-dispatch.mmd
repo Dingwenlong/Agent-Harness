@@ -1,0 +1,32 @@
+sequenceDiagram
+%% @title 认领、结算与重连
+%% @order 100
+%% @scope 执行协议 · 防止重复执行
+%% @summary 先提交认领，再产生效果。连接断开时只能按原键核对。回执可以证明操作结果，不能充当下一次执行许可。
+%% @source core/agent-storage/src/local_tasks/store/lifecycle.rs
+%% @source core/agent-storage/src/local_tasks/store/lifecycle.sql
+%% @source core/agent-storage/src/local_tasks/store/dispatch.rs
+%% @source docs/v0.2.1/runtime-contract.md
+    participant Client as 获准客户端
+    participant Host as Rust 宿主
+    participant Log as 任务与工具账本
+    participant Tool as 本机工具
+    Client->>Host: 提交已核准动作和操作键
+    Host->>Log: 复核身份、修订与批准
+    alt 已受理或资格不符
+        Log-->>Host: 原回执或拒绝
+        Host-->>Client: 不再派发
+    else 本次认领成功
+        Log-->>Host: 提交核销与已派发记录
+        Host->>Tool: 在事务外执行
+        alt 收到明确结果
+            Tool-->>Host: 输出或失败
+            Host->>Log: 结算本次尝试与证据
+        else 动作效果待确认
+            Client->>Host: 重新连接并查询原操作
+            Host->>Log: 读取原记录与已有回执
+            Log-->>Host: 可证结果或待核对
+        end
+        Host-->>Client: 当前可见事实
+    end
+    %% @see ./flow-verdict.mmd

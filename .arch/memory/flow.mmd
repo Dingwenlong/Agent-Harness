@@ -1,0 +1,24 @@
+flowchart TB
+%% @title 记忆与技能如何复用
+%% @order 130
+%% @scope 当前学习路径 · 以有效验收为依据
+%% @summary 摘要、推断和技能原文留在本机。退回只记录结果，不猜原因。推断只生成建议，用户明确设置的习惯优先。加载技能不会自动获得云端发送权限。
+%% @source core/agent-storage/src/local_tasks/store/memory.rs
+%% @source core/agent-storage/src/local_tasks/store/memory/evidence.rs
+%% @source core/agent-storage/src/local_tasks/store/memory/prompt.rs
+%% @source core/agent-storage/src/local_tasks/store/learn.rs
+%% @source core/agent-storage/src/local_tasks/store/learn/trace.rs
+%% @source docs/v0.2/alpha.6.md
+    Evidence["可核实验收记录"] -->|通过与退回| Summary["本机会话摘要"]
+    Evidence -->|有效样本| Habit["混合学习或深度辩证"]
+    Habit --> Suggested["推断建议"]
+    Suggested -->|本人确认| Confirmed["已确认偏好"]
+    Explicit["明确偏好"] -->|优先| Select["核对作用域、撤销与来源"]
+    Confirmed --> Select
+    Evidence -->|通过且有效| Skill["技能草案与版本审批"]
+    Skill -->|会话显式加载| Select
+    Select -->|允许本机使用| Context["本轮本机上下文"]
+    Manual["用户另写脱敏提示"] -->|授权当前会话| Cloud["经审阅的云端提示"]
+    Cloud --> Check["按本轮披露重新核权"]
+    click Skill href "./impl/flow-skill.mmd" "提炼与发布"
+    click Check href "../security/flow.mmd" "驻留与授权"
