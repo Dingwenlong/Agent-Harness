@@ -514,6 +514,7 @@ impl Store {
             return Err(DENIED);
         }
         Self::bind_recall(&self.db, live.clone())?;
+        self.workers.reader_state.lock().map_err(|_| DENIED)?.recall = Some(live.clone());
         self.workers.recall = Some(live);
         Ok(())
     }

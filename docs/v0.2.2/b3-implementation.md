@@ -121,7 +121,7 @@ node --no-warnings docs/v0.2.2/ctsk11/legacy.mjs
 | P1-5 回退 | 关闭学习或成员后，确认宿主可用时保留[脱敏方法清单与收紧](../../core/agent-storage/src/local_tasks/store/bots/method_scope/maintenance.rs)。目录维护仅允许状态与授权查阅、停用、移除、关闭发现、原单查账和画布删除协调。中断的启用在维护态查账时不得重新放行。[桌面切换](../../apps/desktop/test/learningCutover.mjs)在同一隔离库关闭两个开关后重新进入，核实撤权与画布删除 |
 | P1-6 并发与提交 | [目录网关](../../core/agent-storage/src/local_tasks/store/gateway.rs)与 Studio 共用有界工作队列，使用独立核验的非创建连接。每次 CTSK 或 DIR3 提交均复核执行端和 Lite，失败不发成功通知。[预取](../../core/agent-storage/src/local_tasks/store/gateway/snapshot.rs)在事务外按源读取，事务内检查实例、项目授权代次、预留水位、完整引用及正文摘要。激活回读和恢复按阶段重新取证。[网关测试](../../core/agent-storage/src/local_tasks/store/gateway/tests.rs)在扫描回调中以零等待另取写锁，另验失联、宿主失活、预留抢先及关停后重新开启 |
 | P2-1、2 目录 | [Windows 扫描](../../core/agent-daemon/src/local_tasks/directory.rs)覆盖隔离用户目录的规范盘符路径。项目根失联时[主进程](../../apps/desktop/electron/extensions/distributionHost.ts)拒绝保存包，不进入写入流程 |
-| P2-3、4 交接和履历 | [交接测试](../../apps/desktop/test/methodHandoff.mjs)与[渲染层用例](../../apps/desktop/test/localLearning.mjs)覆盖跨项目按任务所属项目核验和嵌套交接时的 119 秒刷新。履历按种类、标识、版本及摘要区分。溯源合并同一技能的四字段与五字段形式，仍复核名称，保留目录的完整授权引用 |
+| P2-3、4 交接和履历 | [主进程用例](../../apps/desktop/test/learningIpc.mjs)按任务所属项目核验跨项目资格。[渲染层用例](../../apps/desktop/test/localLearning.mjs)覆盖嵌套交接时的 119 秒刷新。履历按种类、标识、版本及摘要区分。溯源合并同一技能的四字段与五字段形式，仍复核名称，保留目录的完整授权引用 |
 
 **复跑记录。** 在首次存储与守护定向回归后，增加了目录衍生技能的普通任务用例。该用例先复现了提交或执行时丢失已核验方法的问题。修复后，预览、提交、推进、步骤认领和结算均通过。暂停等待不保留方法快照，恢复后重新取证。关闭召回时找不到已加载技能，重新开启须再次核验。
 
@@ -129,6 +129,26 @@ node --no-warnings docs/v0.2.2/ctsk11/legacy.mjs
 - 守护使用 `runtime-isolation`。首轮覆盖模型成员来源拒入、DIR3 原位恢复、用户与项目目录扫描及 Lite。另复跑原生清单、派发拒绝和断线、目录扫描及 Lite。模型测试使用隔离账本，无真实模型请求。
 - 桌面通过 `test:b3` 的六个脚本、`botBindings.mjs`、`runtimeLocale.mjs` 和隔离配对的 `learningCutover.mjs`。后者使用真实 Electron 和调试守护，未代为批准 Lite 学习写入。默认 Release 守护构建、桌面构建、`verify-build.mjs`、`tsc --noEmit` 通过。
 - 旧端拒写覆盖 13 条旧语句、1 条预编译语句和 33 个表级写入。585 项矩阵、20 个校验器测试及 33 组原型检查通过。当前为第二批定向回归，未开展第三批。
+
+### 第二批再次复验 · 目录取证与交接
+
+- **退回与个人复核。** 通过和退回都在写事务前准备该项目的目录证据。个人端在核实物理资料库后共享只读回调和实时召回开关。提示预览、派发、历史核验与结算在各自事务中复核。缺少快照时隐藏依赖项，跳过基于残缺样本的持久降级和摘要覆盖。已核实的撤权仍阻断使用。
+- **派发恢复。** 控制台整页快照、观察与非锚定详情按同一项目核验暂停任务和未认领的 R1 根。按键查询只准备目标所需的证据。配对清单即使早于桌面协商打开，也按当前召回开关验证读取、放行检查和接管预览。
+- **中断发布。** CTSK 11 桌面在成员协商后恢复发布。缺少快照时保留 `publishing` 及已消耗的原回执，待可核验时再完成。有效快照确认引用失效时仍封存失败。
+- **受控教学。** 教学与成员、角色模板共用计数锁。119 秒列表刷新不能卸载教学或清掉主进程引用。样例到期、用户取消和离开页面的清理独立生效。
+
+**性能边界。** 目录网关已由 `library` 处理，但 `ordinary` 仍同步等待 `Access::prepare`、`Access::learning` 和 `Access::recover_bindings` 的磁盘扫描。扫描期间不持有 `Tasks.inner` 或写事务，慢目录仍可能延后同一队列的后续命令。此轮未验证慢盘下的首屏 P95。
+
+**定向复验依据**
+
+| 场景 | 夹具和断言 |
+|---|---|
+| 同会话混合复核 | [双成员目录用例](../../core/agent-storage/src/local_tasks/store/bots/learning/tests.rs)在新会话中以两个目录衍生样本采纳偏好。退回第三项，再由独立个人连接复核合成套餐回执。分别在读取上下文前验证摘要有 3、4 条引用。个人连接和只读 WAL 仅返回批准的提示，关闭召回后隐藏，重新开启后恢复，读连接没有 CTSK 11 写函数。[个人账本](../../core/agent-daemon/src/personal/ledger/tests/ctsk10.rs)用第二个写连接核验预取发生在复核写事务之前。 |
+| 同项目两项中断 | [派发恢复用例](../../core/agent-storage/src/local_tasks/store/checklist/recovery/tests.rs)同时保留未认领和已暂停根，检查列表、观察、详情及配对读端的 `task_get`、`inspect_release`、`takeover_preview`，并验证错库拒绝、召回撤销及重协商。 |
+| 重启恢复 | [发布用例](../../core/agent-storage/src/local_tasks/store/learn/tests.rs)在发布意图提交后关闭并重开物理库。未协商和召回关闭时保留中间态，开启后核对技能、工具日志和审批记录，拒绝再次批准。 |
+| 教学与验证样例 | [渲染层](../../apps/desktop/test/localLearning.mjs)推进定时器并保持验证请求在途，覆盖重叠锁与独立到期。[隔离桌面](../../apps/desktop/test/learningCutover.mjs)提前触发父面板的 119 秒回调，随后仍可用原主进程引用完成样例核验并取消草稿。 |
+
+存储定向回归通过记忆、技能、目录 25 项及清单恢复、控制台、事件、派发 22 项。扩展后的同会话用例另用 `ctsk9-rehearsal` 复跑，计数不重复累加。守护进程 `runtime-isolation` 通过 7 项，含套餐及四家 API 的合成账本复核、目录扫描、原生清单、派发与 Lite。桌面通过 8 个脚本和隔离配对用例。默认 Release 守护构建、桌面构建、`verify-build.mjs` 和 `tsc --noEmit` 通过。本轮未变更 CTSK 11 或 DIR3 模式，未连接真实模型。
 
 ## 后续批次
 

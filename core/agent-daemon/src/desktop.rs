@@ -166,6 +166,18 @@ impl Tasks {
             .binding()
             .ok_or("ERR_SCOPE_INVALID")
     }
+    #[cfg(windows)]
+    pub(crate) fn personal_readers(
+        &self,
+    ) -> Result<agent_storage::local_tasks::store::gateway::ReaderBindings> {
+        self.authority.check()?;
+        Ok(self
+            .inner
+            .lock()
+            .map_err(|_| CLOSED)?
+            .store()?
+            .reader_bindings())
+    }
     pub fn call(&self, op: Value) -> Result<Value> {
         let input = serde_json::to_vec(&op).map_err(|_| CLOSED)?;
         self.inner
@@ -227,7 +239,7 @@ impl Tasks {
         ) {
             let v: Value = serde_json::from_str(body).map_err(|_| "ERR_INVALID_REQUEST")?;
             let project = match op.as_str() {
-                "task.review" if v["accept"] != false => v["space"].as_str(),
+                "task.review" => v["space"].as_str(),
                 "task.mode.preview" | "task.mode.submit" if !v["draft"]["generation"].is_null() => {
                     v["draft"]["space"].as_str()
                 }
@@ -246,10 +258,18 @@ impl Tasks {
             None
         };
         #[cfg(windows)]
-        let _dispatch = if matches!(
-            op.as_str(),
-            "dispatch.inspect" | "console.detail" | "session.execution"
-        ) {
+        let _console =
+            if matches!(op.as_str(), "console.snapshot" | "console.detail") {
+                let v: Value = serde_json::from_str(body).map_err(|_| "ERR_INVALID_REQUEST")?;
+                Some(self.prepare_console_methods(
+                    v["space"].as_str().ok_or("ERR_INVALID_REQUEST")?,
+                    None,
+                )?)
+            } else {
+                None
+            };
+        #[cfg(windows)]
+        let _dispatch = if matches!(op.as_str(), "dispatch.inspect" | "session.execution") {
             let v: Value = serde_json::from_str(body).map_err(|_| "ERR_INVALID_REQUEST")?;
             self.prepare_dispatch_methods(
                 v["space"].as_str().ok_or("ERR_INVALID_REQUEST")?,

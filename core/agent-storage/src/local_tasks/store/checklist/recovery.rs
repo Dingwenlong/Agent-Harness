@@ -295,7 +295,7 @@ fn release_result(mut row: Value, digest: &str) -> Value {
 impl reader::Reader {
     pub fn task_get(&self, space: &str, id: &str, takeover_op_key: Option<&str>) -> Result<Value> {
         let read = || {
-            self.read(space, |s, db, a| {
+            self.recovery_read(space, id, |s, db, a| {
                 snapshot(s, db, a, space, id, takeover_op_key).map(|x| x.row)
             })
         };
@@ -312,13 +312,13 @@ impl reader::Reader {
     }
 
     pub fn takeover_preview(&self, input: &Takeover) -> Result<Value> {
-        self.read(&input.space, |s, db, a| {
+        self.recovery_read(&input.space, &input.id, |s, db, a| {
             review_context(s, db, &input.space, &input.id, input.check(s, db, a)?.row)
         })
     }
 
     pub fn inspect_release(&self, space: &str, id: &str, op_key: &str) -> Result<Value> {
-        self.read(space, |s, db, a| {
+        self.recovery_read(space, id, |s, db, a| {
             let mut row = snapshot(s, db, a, space, id, None)?.row;
             let offer = s.restricted_offer(db, space, id, op_key)?;
             if row["control_epoch"] != offer.control_epoch()

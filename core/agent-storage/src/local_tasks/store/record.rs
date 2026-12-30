@@ -576,9 +576,9 @@ impl Store {
         accept: bool,
     ) -> Result<Value> {
         let owner = &self.owner;
-        let _resources = accept
-            .then(|| gateway::prefetch(&self.db, owner, space))
-            .transpose()?;
+        // Both decisions rebuild the session's evidence, including older
+        // accepted roots that may depend on directory-derived skills.
+        let _resources = gateway::prefetch(&self.db, owner, space)?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)

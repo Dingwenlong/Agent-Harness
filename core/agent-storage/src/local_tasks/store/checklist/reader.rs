@@ -18,6 +18,7 @@ pub struct Readers {
     workspace: String,
     executors: Executors,
     occupancy: workers::Occupancy,
+    bindings: gateway::ReaderBindings,
     count: Arc<AtomicUsize>,
 }
 
@@ -38,6 +39,7 @@ impl Store {
             workspace: a.workspace().into(),
             executors: self.executors,
             occupancy: self.workers.occupancy(),
+            bindings: self.reader_bindings(),
             count: Arc::default(),
         })
     }
@@ -86,6 +88,7 @@ impl Readers {
             .map_err(|_| "ERR_WORKERS_BUSY")?;
         let slot = Slot(self.count.clone());
         let db = events::Reader::open(&self.path)?.into_connection();
+        self.bindings.bind(&db)?;
         let store = Store {
             db,
             owner: self.owner.clone(),
@@ -211,6 +214,24 @@ impl Reader {
             Ok(Value::Array(list))
         })
     }
+
+    pub(super) fn recovery_read<T>(
+        &self,
+        space: &str,
+        id: &str,
+        query: impl FnOnce(&Store, &Connection, &ExecutionAuthority) -> Result<T>,
+    ) -> Result<T> {
+        let s = &self.store;
+        let a = s.authority.as_ref().ok_or(DENIED)?;
+        a.inspect(&a.key(&s.owner, space, "", "", ""))?;
+        let _resources = if self.version == 11 && s.needs_recovery_methods(space, Some(id))? {
+            Some(gateway::prefetch(&s.db, &s.owner, space)?)
+        } else {
+            None
+        };
+        self.read(space, query)
+    }
+
     pub(super) fn read<T>(
         &self,
         space: &str,

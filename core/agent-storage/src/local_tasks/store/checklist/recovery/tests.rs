@@ -10,6 +10,9 @@ fn submit(db: &mut Store, a: &ExecutionAuthority, space: &str, op: &str) -> (Pre
     (p, lease.unwrap())
 }
 fn takeover(r: &reader::Reader, space: &str, id: &str, op: &str) -> Takeover {
+    checked_takeover(r, space, id, op, &Value::Null)
+}
+fn checked_takeover(r: &reader::Reader, space: &str, id: &str, op: &str, turn: &Value) -> Takeover {
     let view = r.task_get(space, id, Some(op)).unwrap();
     assert_eq!(view["recovery_state"], "awaiting_takeover", "{view}");
     assert_eq!(view["allowed_actions"], json!(["task.takeover"]));
@@ -27,7 +30,7 @@ fn takeover(r: &reader::Reader, space: &str, id: &str, op: &str) -> Takeover {
     assert_eq!(preview["request_digest"], view["request_digest"]);
     assert_eq!(preview["policy_revision"], view["policy_revision"]);
     assert!(preview["required"].is_string());
-    assert!(preview["turn"].is_null());
+    assert_eq!(&preview["turn"], turn);
     assert!(hex(preview["context_digest"].as_str().unwrap(), 64));
     assert!(view.get("turn").is_none());
     assert_eq!(view["goal"], GOAL);
@@ -200,6 +203,152 @@ fn change_gate(db: &Store, a: &ExecutionAuthority, space: &str, id: &str, hold: 
         .unwrap();
     assert_eq!(prepared.restricted(), !hold);
     db.commit_dispatch(prepared).unwrap();
+}
+
+#[test]
+fn ctsk11_recovery_uses_current_methods_for_console_and_paired_readers() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let (_path, mut db, a, space) = fixture();
+    db.upgrade_test_v9().unwrap();
+    db.upgrade_test_v10().unwrap();
+    db.upgrade_test_v11().unwrap();
+    let observer = a.reconnect().unwrap();
+    // The protocol and even a reader may exist before desktop negotiation.
+    let pool = db.checklist_readers().unwrap();
+    let r = pool.open(&observer).unwrap();
+    let foreign = Connection::open_in_memory().unwrap();
+    foreign.execute_batch("PRAGMA user_version=11").unwrap();
+    assert!(db.reader_bindings().bind(&foreign).is_err());
+    let reference = gateway::tests::example(&mut db, &space);
+    let live = Arc::new(AtomicBool::new(true));
+    db.enable_learning_recall(live.clone()).unwrap();
+    let (evidence, lease) = submit(&mut db, &a, &space, "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
+    db.checklist_advance(&space, evidence.task_id(), &lease)
+        .unwrap();
+    db.checklist_drain().unwrap();
+    let row = db.detail(&space, evidence.task_id()).unwrap();
+    db.review(
+        &space,
+        evidence.task_id(),
+        row["revision"].as_i64().unwrap(),
+        row["hash"].as_str().unwrap(),
+        true,
+    )
+    .unwrap();
+    let caller = db.bot_caller(Some(space.clone()), true).unwrap();
+    let mut save = |input: Value| {
+        let now = 1_890_000_000_000;
+        let i = db
+            .learning_prepare(&caller, &nonce().unwrap()[..32], &input, now)
+            .unwrap();
+        db.learning_commit(&caller, i, &nonce().unwrap(), now)
+            .unwrap()
+    };
+    let source = save(
+        json!({"domain":"project","action":"learning.propose","expected":0,"task":evidence.task_id()}),
+    );
+    save(
+        json!({"domain":"project","action":"memory.correct","expected":0,"content":"补充核对依据",
+        "source":source["target"],"source_rev":1,"usage":"detail"}),
+    );
+
+    let (unheld, first_lease) = submit(&mut db, &a, &space, OP);
+    let first = unheld.task_id();
+    assert!(unheld.preview()["turn"]["learning"].is_string());
+    assert_eq!(
+        unheld.preview()["turn"]["preferences"],
+        json!(["详细说明步骤与依据"])
+    );
+    let (go1, wait1) = std::sync::mpsc::channel();
+    db.workers.ready = Some(wait1);
+    db.checklist_advance(&space, first, &first_lease).unwrap();
+    a.disconnect();
+    go1.send(()).unwrap();
+    db.checklist_drain().unwrap();
+
+    let issuer = observer.reconnect().unwrap();
+    db.bind_authority(issuer.clone());
+    let (held, second_lease) = submit(&mut db, &issuer, &space, TAKE);
+    let second = held.task_id();
+    let (go2, wait2) = std::sync::mpsc::channel();
+    db.workers.ready = Some(wait2);
+    db.checklist_advance(&space, second, &second_lease).unwrap();
+    change_gate(&db, &issuer, &space, second, true);
+    issuer.disconnect();
+    db.bind_authority(observer.clone());
+    go2.send(()).unwrap();
+    db.checklist_drain().unwrap();
+
+    for id in [first, second] {
+        assert!(db.release_method_access(&space, id).unwrap().is_some());
+    }
+    let page = {
+        let _ready = db.console_methods(&space, None).unwrap().prepare().unwrap();
+        db.console_snapshot(&space, console::all(), None).unwrap()
+    };
+    for (id, expected) in [(first, "awaiting_takeover"), (second, "paused")] {
+        let row = page["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == id)
+            .unwrap();
+        assert_eq!(row["stage"], expected);
+    }
+    let (watched, anchor) = {
+        let _ready = db.console_methods(&space, None).unwrap().prepare().unwrap();
+        db.console_watch(&space, console::all(), None).unwrap()
+    };
+    assert_eq!(watched["rows"], page["rows"]);
+    {
+        let _ready = db.console_methods(&space, None).unwrap().prepare().unwrap();
+        let row = db
+            .console_detail(&space, console::all(), console::first(&page), second)
+            .unwrap();
+        assert_eq!(row["dispatch"]["action"], "release");
+    }
+    {
+        let _ready = db
+            .console_methods(&space, Some(second))
+            .unwrap()
+            .prepare()
+            .unwrap();
+        let row = db.console_key_detail(&anchor.unwrap(), second).unwrap();
+        assert_eq!(row["dispatch"]["action"], "release");
+    }
+    // Real gate and independent WAL projection, with no inherited writer state.
+    let takeover = checked_takeover(&r, &space, first, TAKE, &unheld.preview()["turn"]);
+    assert_eq!(
+        r.task_get(&space, second, None).unwrap()["recovery_state"],
+        "paused"
+    );
+    let offer = r.inspect_release(&space, second, INTENT).unwrap();
+    assert_eq!(offer["turn"], held.preview()["turn"]);
+    r.recovery_read(&space, first, |s, db, _| {
+        gateway::directory_method(db, &s.owner, &space, &reference)?;
+        Ok(())
+    })
+    .unwrap();
+    live.store(false, Ordering::Release);
+    assert!(r.inspect_release(&space, second, INTENT).is_err());
+    assert!(r.takeover_preview(&takeover).is_err());
+    db.enable_learning_recall(Arc::new(AtomicBool::new(true)))
+        .unwrap();
+    r.takeover_preview(&takeover).unwrap();
+    let (_, won) = db.checklist_takeover(&takeover, || Ok(())).unwrap();
+    assert!(won.is_some());
+    db.release_checklist(
+        &space,
+        second,
+        INTENT,
+        offer["request_digest"].as_str().unwrap(),
+        offer["control_epoch"].as_u64().unwrap(),
+        || Ok(()),
+    )
+    .unwrap();
 }
 
 #[test]

@@ -519,12 +519,15 @@ fn serve(
                 }
                 let p: store::Project = request.params()?;
                 let owner = tasks.owner()?;
+                let methods = tasks.personal_readers()?;
                 if store.is_none() {
-                    let new = Store::unified(vault::Vault::open()?, &tasks.path, &owner)?;
+                    let mut new = Store::unified(vault::Vault::open()?, &tasks.path, &owner)?;
+                    new.bind_methods(methods.clone())?;
                     new.recover()?;
                     *store = Some(new);
                 }
                 let s = store.as_mut().ok_or(VAULT)?;
+                s.bind_methods(methods)?;
                 s.select_project(p)?;
                 opened = true;
                 Ok(json!({}))

@@ -103,6 +103,22 @@ try{
   await button("满意，收下结果").click()
   await button("告诉 AI 怎么改进").click()
   const panel=page.locator(".ll-panel")
+  // Fire only the renderer's parent expiry. Keep the real teaching timer,
+  // native prompts, main-process clock and receipt validation unchanged.
+  await page.evaluate(()=>{
+    const schedule=window.setTimeout
+    window.setTimeout=(fn,delay,...args)=>{
+      if(delay!==119000)return schedule(fn,delay,...args)
+      window.setTimeout=schedule
+      const timer=schedule(fn,delay,...args)
+      window.expireLearningPanel=()=>{
+        clearTimeout(timer)
+        delete window.expireLearningPanel
+        fn(...args)
+      }
+      return timer
+    }
+  })
   await panel.locator(".ll-head").click()
   await button("核对整组依据").click()
   await button("记录为学习依据").waitFor()
@@ -121,6 +137,8 @@ try{
   await step("删步").click()
   await step("核对整组成果数").click()
   await step("停止并整理").click()
+  await page.evaluate(()=>window.expireLearningPanel())
+  assert(await panel.locator(".ll-head").isDisabled())
   await demo.getByRole("checkbox").check()
   await demo.getByLabel("用通用参数描述这一步").fill("成果总数")
   assert(await step("验证样例").isDisabled())
@@ -136,7 +154,7 @@ try{
   await handoff.getByRole("button",{name:"取消",exact:true}).click()
   assert.deepEqual((await page.evaluate(space=>window.harness.learning.read(space,
     {domain:"project",action:"memory.list"}),space)).items,[])
-  console.log("Isolated teaching pause, deletion, checked sample and draft cancellation passed")
+  console.log("Isolated teaching pause, deletion, 119s panel expiry, checked sample and draft cancellation passed")
   await panel.getByRole("button",{name:"个人",exact:true}).click()
   await panel.getByRole("textbox").waitFor()
   assert.equal(await button("记录为学习依据").count(),0)

@@ -238,6 +238,10 @@ impl<'b> Run<'b> {
         now: i64,
         offer: Option<(&Member, (&str, u64))>,
     ) -> Result<()> {
+        let _resources = offer
+            .is_none()
+            .then(|| gateway::prefetch(db, self.owner, self.space))
+            .transpose()?;
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
@@ -432,6 +436,10 @@ impl<'b> Run<'b> {
         approval: Approval<'_>,
         member: Option<&Member>,
     ) -> Result<Challenge> {
+        let _resources = member
+            .is_none()
+            .then(|| gateway::prefetch(db, self.owner, self.space))
+            .transpose()?;
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
@@ -547,6 +555,9 @@ impl<'b> Run<'b> {
         if let Some(m) = member {
             self.matches(m)?;
         }
+        let _resources = (accept && member.is_none())
+            .then(|| gateway::prefetch(db, self.owner, self.space))
+            .transpose()?;
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
@@ -607,6 +618,10 @@ impl<'b> Run<'b> {
         if member.map(|m| m.key().run_ref) != ch.delegation {
             return Err(DENIED);
         }
+        let _resources = member
+            .is_none()
+            .then(|| gateway::prefetch(db, self.owner, self.space))
+            .transpose()?;
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;

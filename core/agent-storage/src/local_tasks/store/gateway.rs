@@ -15,13 +15,16 @@ use std::{
 
 mod migration;
 pub use migration::Offline;
+mod readers;
+pub use readers::ReaderBindings;
+pub(super) use readers::ReaderState;
 mod ancillary;
 mod ledger;
 mod registry;
 mod snapshot;
 mod source;
 pub use snapshot::Prepared;
-pub(super) use snapshot::{prefetch, Guard};
+pub(super) use snapshot::{prefetch, Guard, NO_SNAPSHOT};
 #[cfg(test)]
 pub(super) mod tests;
 
@@ -77,6 +80,7 @@ impl Store {
             source: Arc::new(source),
         };
         bind(&self.db, Some(&hooks))?;
+        self.workers.reader_state.lock().map_err(|_| DENIED)?.hooks = Some(hooks.clone());
         self.workers.directory = Some(hooks);
         Ok(())
     }
@@ -172,8 +176,12 @@ impl Access {
         enabled: bool,
         now: i64,
     ) -> Result<()> {
-        self.method_store(authority)?
-            .bot_recover_bindings(enabled, now)
+        // Both recovery passes can need fresh DIR3 evidence. Do not run
+        // either until the new desktop gate has been installed, or under
+        // the shared task-service mutex.
+        let mut store = self.method_store(authority)?;
+        store.resume_verified_desktop()?;
+        store.bot_recover_bindings(enabled, now)
     }
 
     pub fn enable_binding(

@@ -244,6 +244,12 @@ pub(super) fn complete(
         skill.package(&tx, true, true)
     };
     if let Err(e) = install() {
+        // The desktop may be in maintenance, or its proof may have expired
+        // during the second read. Leave the consumed intent pending. Missing
+        // or changed entries in a verified snapshot still invalidate below.
+        if e == gateway::NO_SNAPSHOT {
+            return Err(e);
+        }
         // Corrupt or stale bytes can never be activated by reopening. Keep
         // the former active version and the consumed receipt for inspection.
         one(tx.execute(
@@ -321,6 +327,9 @@ pub(super) fn recover(db: &mut Connection, owner: &str) -> Result<()> {
             sid: &sid,
         };
         if let Err(e) = complete(db, ctx, &slug, v, &hash) {
+            if e == gateway::NO_SNAPSHOT {
+                continue;
+            }
             if db.query_row("SELECT EXISTS(SELECT 1 FROM skills WHERE owner_id=? AND space_id=? AND slug=? AND version=? AND state='publishing')",
                 params![owner,space,slug,v],|r|r.get::<_,bool>(0)).map_err(db_error)?{return Err(e)}
         }

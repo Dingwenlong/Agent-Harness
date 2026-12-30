@@ -2,7 +2,7 @@
 //! credentials and a physical binding only. It never creates a new CTPA file.
 use super::*;
 use crate::personal::{deadline, ledger, vault, Native};
-use agent_storage::local_tasks::store::cloud;
+use agent_storage::local_tasks::store::{cloud, gateway::ReaderBindings};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::{
@@ -18,6 +18,7 @@ pub(in crate::personal) struct Project {
 }
 
 pub(super) struct Authority {
+    methods: Option<ReaderBindings>,
     path: PathBuf,
     owner: String,
     file: String,
@@ -45,6 +46,9 @@ impl Authority {
         let db = cloud::connection(&self.path, &self.owner)?;
         if !self.binding(index).bound(&db)? {
             return Err(UNBOUND);
+        }
+        if let Some(methods) = &self.methods {
+            methods.bind(&db)?;
         }
         Ok(db)
     }
@@ -89,6 +93,7 @@ impl Store {
             )
             .map_err(|_| UNBOUND)?;
         let a = Authority {
+            methods: None,
             path: path.into(),
             owner: owner.into(),
             file,
@@ -121,6 +126,11 @@ impl Store {
         self.project = Some(a);
         Ok(())
     }
+    pub(in crate::personal) fn bind_methods(&mut self, methods: ReaderBindings) -> Result<()> {
+        let a = self.project.as_mut().ok_or(UNBOUND)?;
+        a.methods = Some(methods);
+        Ok(())
+    }
     pub(in crate::personal) fn select_project(&mut self, p: Project) -> Result<()> {
         let a = self.project.as_mut().ok_or(UNBOUND)?;
         let db = a.open(&self.index)?;
@@ -139,6 +149,13 @@ impl Store {
         &self,
         read: impl FnOnce(&Connection, &ledger::Scope) -> Result<R>,
     ) -> Result<R> {
+        self.snapshot_for(false, read)
+    }
+    pub(in crate::personal) fn snapshot_for<R>(
+        &self,
+        methods: bool,
+        read: impl FnOnce(&Connection, &ledger::Scope) -> Result<R>,
+    ) -> Result<R> {
         let a = self.project.as_ref().ok_or(UNBOUND)?;
         if self.sealed
             || self.index.clearing
@@ -148,8 +165,11 @@ impl Store {
         {
             return Err(UNBOUND);
         }
+        let hooks = if methods { a.methods.as_ref() } else { None };
         a.binding(&self.index)
-            .snapshot(&a.path, |db| read(db, &a.scope(&self.index)))
+            .method_snapshot(&a.path, &a.selected.0, hooks, |db| {
+                read(db, &a.scope(&self.index))
+            })
     }
     // The network worker gets just enough information to re-read its
     // reservation. Never move the vault or a writable connection to it.
@@ -171,6 +191,7 @@ impl Store {
             self.index.core.clone(),
         );
         let (key, request) = (task.to_owned(), digest.to_owned());
+        let methods = a.methods.clone();
         Ok(move || {
             let (_pin, current) = vault::project_file(&path)?;
             if current != file {
@@ -183,7 +204,7 @@ impl Store {
                 file: &file,
                 old: old.as_deref(),
             };
-            binding.snapshot(&path,|db|{
+            binding.method_snapshot(&path,&space,methods.as_ref(),|db|{
                 let running:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM history_attempts
                     JOIN personal_inference USING(owner_id,space_id,task_id,request_digest)
                     WHERE owner_id=? AND space_id=? AND task_id=? AND request_digest=? AND status='running')",

@@ -406,6 +406,80 @@ fn closed_permissions_stale_confirmation_and_attachments_fail_closed() {
     assert!(call(&mut db, cmd("load", &fourth)).is_err());
 }
 
+// Reuse the two-member integration fixture's approved directory adoption.
+// Interrupt the real publication between consuming approval and installation.
+pub(in crate::local_tasks::store) fn recover_directory_publication(
+    store: &mut Store,
+    space: &str,
+    sid: &str,
+    draft: &Value,
+) {
+    use std::sync::atomic::Ordering;
+    let ctx = Context {
+        owner: OWNER,
+        space,
+        sid,
+    };
+    let key = {
+        let _resources = gateway::prefetch(&store.db, OWNER, space).unwrap();
+        let tx = store.db.transaction().unwrap();
+        let skill = get(
+            &tx,
+            ctx,
+            draft["slug"].as_str().unwrap(),
+            draft["version"].as_i64().unwrap(),
+            draft["digest"].as_str().unwrap(),
+            "frozen",
+        )
+        .unwrap();
+        publish::claim(&tx, ctx, &skill).unwrap();
+        tx.commit().unwrap();
+        skill.operation()
+    };
+    let check = |s: &Store, expected: &str| {
+        let actual: String =
+            s.db.query_row(
+                "SELECT s.state||'/'||j.state||'/'||a.state FROM skills s
+             JOIN tool_journal j ON j.execution_id=s.publish_id JOIN approvals a USING(execution_id)
+             WHERE s.publish_id=?",
+                [&key],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(actual, expected);
+    };
+    const PENDING: &str = "publishing/dispatched/consumed";
+    check(store, PENDING);
+    let path = PathBuf::from(store.db.path().unwrap());
+    std::mem::replace(&mut store.db, Connection::open_in_memory().unwrap())
+        .close()
+        .unwrap();
+    let mut reopened = Store::existing(&path, OWNER, store.executors).unwrap();
+    // Even if called early by an independent opener, absence of the gate
+    // cannot prove a loss of authority or justify a terminal failure.
+    reopened.resume_verified_desktop().unwrap();
+    check(&reopened, PENDING);
+    store.db = reopened.db;
+    let recall = store.workers.recall.clone().unwrap();
+    recall.store(false, Ordering::Release);
+    gateway::bind(&store.db, store.workers.directory.as_ref()).unwrap();
+    store.enable_learning_recall(recall.clone()).unwrap();
+    let access = store.directory_access().unwrap().unwrap();
+    let authority = store.authority.as_ref().unwrap();
+    access
+        .recover_bindings(authority, true, 1_890_000_000_000)
+        .unwrap();
+    check(store, PENDING);
+    recall.store(true, Ordering::Release);
+    access
+        .recover_bindings(authority, true, 1_890_000_000_001)
+        .unwrap();
+    check(store, "active/completed/consumed");
+    assert!(store
+        .learning(space, sid, "learn", cmd("approve", draft))
+        .is_err());
+}
+
 #[test]
 fn consumed_approval_recovers_from_durable_intent_only() {
     let profile = Profile::new();
@@ -458,10 +532,20 @@ fn team_answer(step: Option<u64>) -> &'static str {
 // reservation, approval and completion API for each of the two tool calls.
 fn inference(db: &mut Connection, id: &str, plan: Option<Value>, accepted: bool) {
     let space = project_id(OWNER);
-    let sid = session(OWNER, &space);
-    let permit = cloud::permit(db, OWNER, &space, &sid).unwrap();
-    if !cloud::allowed(db, OWNER, &space, &sid, &permit).unwrap() {
-        cloud::grant(db, OWNER, &space, &sid, &permit).unwrap();
+    inference_in_session(db, &session(OWNER, &space), id, plan, accepted)
+}
+
+pub(in crate::local_tasks::store) fn inference_in_session(
+    db: &mut Connection,
+    sid: &str,
+    id: &str,
+    plan: Option<Value>,
+    accepted: bool,
+) {
+    let space = project_id(OWNER);
+    let permit = cloud::permit(db, OWNER, &space, sid).unwrap();
+    if !cloud::allowed(db, OWNER, &space, sid, &permit).unwrap() {
+        cloud::grant(db, OWNER, &space, sid, &permit).unwrap();
     }
     let request = digest(&(OWNER, &space, id));
     let msg = digest(&(OWNER, id, "input"));
@@ -519,7 +603,7 @@ fn inference(db: &mut Connection, id: &str, plan: Option<Value>, accepted: bool)
     )
     .unwrap();
     if api {
-        api_rounds(db, id, &space, &sid, &permit);
+        api_rounds(db, id, &space, sid, &permit);
         budget["attempts"][id]["rounds"] = json!(3);
     }
     let answer = team_answer(budget["team"]["step"].as_u64());

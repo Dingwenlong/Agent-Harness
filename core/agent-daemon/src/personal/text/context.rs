@@ -104,9 +104,18 @@ fn snapshot<R>(
     blank: Option<&str>,
     read: impl FnOnce(&Connection, &Target) -> Result<R>,
 ) -> Result<R> {
+    snapshot_for(s, ui, blank, false, read)
+}
+fn snapshot_for<R>(
+    s: &Store,
+    ui: &Native,
+    blank: Option<&str>,
+    methods: bool,
+    read: impl FnOnce(&Connection, &Target) -> Result<R>,
+) -> Result<R> {
     connected(ui)?;
     let auth = s.history_identity()?;
-    s.snapshot(|db, scope| {
+    s.snapshot_for(methods, |db, scope| {
         let t = target_for(scope, ui, &auth, blank)?;
         if !supported(db)? {
             return Err(STALE);
@@ -432,7 +441,7 @@ impl Runtime {
                 if !ordinary_text(&submit.text) || self.run.is_some() {
                     return Err(STALE);
                 }
-                let frozen = snapshot(s, ui, None, |db, t| {
+                let frozen = snapshot_for(s, ui, None, true, |db, t| {
                     let permit = cloud::permit(db, t.owner, t.space, t.session)?;
                     let (labels, stamp) =
                         memory::remote_projection(db, t.owner, t.space, t.session)?;

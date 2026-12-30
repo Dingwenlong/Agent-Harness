@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useRef,useState} from "react"
+import {useCallback,useEffect,useLayoutEffect,useRef,useState} from "react"
 import {BookOpenCheck,ChevronRight,RefreshCw} from "lucide-react"
 import type {LearningApi,LearningItem,LearningPreview,MethodAuthorizations} from "../../../shared/learning"
 import {text as tr} from "../../../shared/uiLocale"
@@ -37,15 +37,15 @@ export function LocalLearning(props:Props){
       </div>}
       <LocalScope key={JSON.stringify([props.space,props.session,props.bot,props.task,domain])}
         {...props} domain={domain} api={api} enabled={mode.enabled} lookupOnly={!!mode.lookupOnly}
-        handoff={!!mode.handoff} authorizations={!!mode.authorizations} bots={mode.bots} offline={offline} lock={lock}/>
+        handoff={!!mode.handoff} authorizations={!!mode.authorizations} bots={mode.bots} offline={offline} inFlight={inFlight} lock={lock}/>
     </>}
   </section>
 }
 
-function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled,lookupOnly,handoff,authorizations,bots,offline,lock}:Props&{
+function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled,lookupOnly,handoff,authorizations,bots,offline,inFlight,lock}:Props&{
   handoff:boolean;bots:boolean
   authorizations:boolean
-  api:LearningApi;domain:Domain;enabled:boolean;lookupOnly:boolean;offline:boolean;lock:(value:boolean)=>void
+  api:LearningApi;domain:Domain;enabled:boolean;lookupOnly:boolean;offline:boolean;inFlight:boolean;lock:(value:boolean)=>void
 }){
   const owner=domain==="personal"?null:space
   const scope={domain,...domain==="session"&&{session},...bot&&{bot_id:bot}}
@@ -59,9 +59,17 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
   const [loaded,mark]=useState<"empty"|"ready"|"restricted">("empty")
   const generation=useRef(0)
   const writing=useRef(false)
-  const nested=useRef(false)
-  const childLock=(value:boolean)=>{nested.current=value;lock(value||writing.current)}
+  // Each child releases only its own hold, including on an interrupted unmount.
+  const nested=useRef(0)
+  const childLock=useCallback(()=>{
+    nested.current++
+    lock(true)
+    return ()=>{nested.current--;lock(nested.current>0||writing.current)}
+  },[lock])
   const refresh=()=>reload(n=>n+1)
+  // onClose runs before the roster releases its own hold. Do not discard
+  // another open demonstration or an outstanding import when it closes.
+  const afterRoster=()=>{if(nested.current===1)refresh()}
   const clear=()=>{list([]);show(undefined);pick(undefined);edit("");mark("empty")}
   useLayoutEffect(()=>{
     const seq=++generation.current
@@ -76,7 +84,7 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
     }).catch(()=>{if(seq===generation.current){mark("restricted");tell("error")}})
       .finally(()=>{if(seq===generation.current)setBusy(false)})
     const expiry=setTimeout(()=>{
-      // Never destroy an open roster or an import/export in progress.
+      // Never destroy an open roster, template exchange or teaching session.
       // Expired selections still fail the independent host check on use.
       if(!lookupOnly&&generation.current===seq&&!writing.current&&!nested.current){clear();tell("error");generation.current++}
     },119000)
@@ -104,7 +112,7 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
       clear()
       tell(String(e).includes("ERR_LEARNING_UNKNOWN")?"pending":"error")
     }).finally(()=>{
-      writing.current=false;lock(false)
+      writing.current=false;lock(nested.current>0)
       if(seq===generation.current)setBusy(false)
     })
   }
@@ -114,7 +122,7 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
   return <fieldset className="ll-body" disabled={offline||busy} aria-busy={busy}>
     <div className="ll-tools">
       <small>{tr(lookupOnly?"ll.lookupOnly":enabled?"ll.hint":"ll.locked")}</small>
-      <button type="button" title={tr("ll.reload")} aria-label={tr("ll.reload")} onClick={()=>{tell("");refresh()}}><RefreshCw size={14}/></button>
+      <button type="button" disabled={inFlight} title={tr("ll.reload")} aria-label={tr("ll.reload")} onClick={()=>{tell("");refresh()}}><RefreshCw size={14}/></button>
       <button type="button" data-learning-action="recover" onClick={()=>act("recover")}>{tr("ll.recover")}</button>
     </div>
     {message&&<small role="status">{tr("ll."+message)}</small>}
@@ -129,7 +137,7 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
       revoke={(authorization,usage)=>act("learning.propose",{kind:"method",expected:0,authorization,usage})}/>}
     {domain==="project"&&loaded==="ready"&&!offline&&<Handoff space={space} task={task} project={project} entries={entries}
       handoffTo={handoffTo} matching={preview?.source}
-      enabled={enabled&&handoff} bots={bots} act={act} lock={childLock} refresh={refresh}/>}
+      enabled={enabled&&handoff} bots={bots} act={act} lock={childLock} refresh={afterRoster}/>}
     {entries.filter(item=>item.kind==="memory"||item.kind==="attribution").map((item,index)=>{
       const fromTask=item.kind==="attribution"
       const revoke=fromTask?"learning.withdraw":"memory.revoke"

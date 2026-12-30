@@ -462,6 +462,12 @@ impl Store {
             return Err(INVALID);
         }
         let owner = &self.owner;
+        let _resources = self
+            .workers
+            .directory
+            .as_ref()
+            .map(|_| gateway::prefetch(&self.db, owner, space))
+            .transpose()?;
         let live = self.console_lifetimes(space);
         let active = self.workers.live_keys();
         let db = self.db.unchecked_transaction().map_err(db_error)?;

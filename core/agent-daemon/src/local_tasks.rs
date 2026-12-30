@@ -465,7 +465,11 @@ impl Service {
                     }
                     let store = ledger.store.as_mut().ok_or(INVALID)?;
                     store.bind_authority(ledger.authority.clone());
-                    store.resume_verified_desktop()?;
+                    // CTSK 11 may need a live Lite gate and a directory
+                    // reader. Channel::negotiate also runs on reattachment.
+                    if store.schema_version()? != 11 {
+                        store.resume_verified_desktop()?;
+                    }
                     self.db = ledger.store.take();
                     return Ok(capabilities());
                 }

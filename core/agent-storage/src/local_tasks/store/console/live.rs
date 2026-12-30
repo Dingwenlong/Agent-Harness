@@ -10,6 +10,10 @@ pub struct Anchor {
 }
 
 impl Anchor {
+    pub fn space(&self) -> &str {
+        &self.watch.space
+    }
+
     pub fn matches(&self, space: &str, filter: &Filter, cursor: &Cursor) -> bool {
         space == self.watch.space
             && self.filter == *filter
@@ -159,6 +163,12 @@ impl Store {
         if !w.ids.iter().any(|k| k == id) || self.owner != w.owner {
             return Err(DENIED);
         }
+        let _resources = self
+            .workers
+            .directory
+            .as_ref()
+            .map(|_| gateway::prefetch(&self.db, &self.owner, &w.space))
+            .transpose()?;
         let active = self.workers.live_keys();
         let db = self.db.unchecked_transaction().map_err(db_error)?;
         if w.check(&db)? != w.mark {
@@ -183,6 +193,12 @@ impl Store {
         if after != w.mark.head || self.owner != w.owner || !w.tracks(self) {
             return Err(CHANGED);
         }
+        let _resources = self
+            .workers
+            .directory
+            .as_ref()
+            .map(|_| gateway::prefetch(&self.db, &self.owner, &w.space))
+            .transpose()?;
         let active = self.workers.live_keys();
         let db = self.db.unchecked_transaction().map_err(db_error)?;
         let (next, changes) = w.changes(&db, after)?;

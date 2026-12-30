@@ -9,22 +9,58 @@ pub(super) mod model;
 mod recovery;
 pub use challenge::{project_scope, DispatchFailure, Prepared};
 
-// Only a paused local root with a frozen turn can need directory evidence
-// to expose release. Never discover packages on a console list/event read.
+// A full projection revalidates every unclaimed R1 root, including those
+// whose gate is already open. Scope a keyed lookup only to its own task.
+pub struct ConsoleMethods {
+    owner: String,
+    space: String,
+    access: Option<gateway::Access>,
+}
+impl ConsoleMethods {
+    pub fn prepare(self) -> Result<gateway::Prepared> {
+        match self.access {
+            Some(access) => access.prepare(&self.space),
+            None => gateway::Prepared::empty(self.owner, self.space),
+        }
+    }
+}
 pub struct ReleaseResources {
     _guard: gateway::Guard,
 }
 impl Store {
+    pub(super) fn needs_recovery_methods(&self, space: &str, id: Option<&str>) -> Result<bool> {
+        // Preserve an indexed equality lookup on keyed reads. Only a full
+        // projection can depend on a different task's annotated stage.
+        let key = if id.is_some() { "AND g.task_id=?3" } else { "" };
+        let sql = format!(
+            "SELECT EXISTS(SELECT 1 FROM dispatch_gates g
+             JOIN tasks t USING(owner_id,space_id,task_id)
+             JOIN execution_routes e ON e.execution_id=g.run_id
+             WHERE g.owner_id=?1 AND g.space_id=?2 {key}
+             AND g.kind='local' AND t.state IN ('running','queued') AND t.outcome='pending'
+             AND (g.held=1 OR EXISTS(SELECT 1 FROM task_operations o WHERE o.owner_id=g.owner_id
+                AND o.operation_key=g.task_id AND o.space_id=g.space_id AND o.kind='r1.submit.v1'))
+             AND json_type(e.route,'$.turn')='object')"
+        );
+        let args = [self.owner.as_str(), space].into_iter().chain(id);
+        self.db
+            .prepare_cached(&sql)
+            .map_err(db_error)?
+            .query_row(rusqlite::params_from_iter(args), |r| r.get(0))
+            .map_err(db_error)
+    }
+    pub fn console_methods(&self, space: &str, anchored: Option<&str>) -> Result<ConsoleMethods> {
+        Ok(ConsoleMethods {
+            owner: self.owner.clone(),
+            space: space.into(),
+            access: self.recovery_access(space, anchored)?,
+        })
+    }
     pub fn release_method_access(&self, space: &str, id: &str) -> Result<Option<gateway::Access>> {
-        if self.workers.directory.is_none() {
-            return Ok(None);
-        }
-        let needed: bool = self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM dispatch_gates g JOIN execution_routes e ON e.execution_id=g.run_id
-             WHERE g.owner_id=? AND g.space_id=? AND g.task_id=? AND g.kind='local' AND g.held=1
-             AND json_type(e.route,'$.turn')='object')",
-            [&self.owner,space,id], |r|r.get(0)).map_err(db_error)?;
-        if needed {
+        self.recovery_access(space, Some(id))
+    }
+    fn recovery_access(&self, space: &str, id: Option<&str>) -> Result<Option<gateway::Access>> {
+        if self.workers.directory.is_some() && self.needs_recovery_methods(space, id)? {
             self.method_access(space)
         } else {
             Ok(None)

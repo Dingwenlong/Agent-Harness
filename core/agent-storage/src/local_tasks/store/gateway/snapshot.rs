@@ -3,6 +3,10 @@
 use super::*;
 use std::{cell::RefCell, collections::HashMap, marker::PhantomData, rc::Rc};
 
+// A missing read capability cannot establish that a previously approved
+// directory reference was revoked. Fail the read without retiring its owner.
+pub(in crate::local_tasks::store) const NO_SNAPSHOT: &str = "ERR_DIRECTORY_CONTEXT_UNAVAILABLE";
+
 struct Snapshot {
     owner: String,
     space: String,
@@ -29,6 +33,19 @@ pub struct Prepared(PhantomData<Rc<()>>);
 impl Drop for Prepared {
     fn drop(&mut self) {
         NEXT.set(None);
+    }
+}
+impl Prepared {
+    // Preserve an explicit negative preflight across the service lock too.
+    // A newly arriving task must not trigger fallback I/O while it is held.
+    pub(in crate::local_tasks::store) fn empty(owner: String, space: String) -> Result<Self> {
+        ensure(NEXT.with_borrow(Option::is_none))?;
+        NEXT.set(Some(Preparation {
+            owner,
+            space,
+            snapshot: None,
+        }));
+        Ok(Self(PhantomData))
     }
 }
 impl Access {
@@ -125,8 +142,8 @@ pub(super) fn checked(
     reference: &Value,
 ) -> Result<(String, String)> {
     CURRENT.with_borrow(|current| {
-        let snap = current.as_ref().ok_or(DENIED)?;
-        ensure(snap.owner == owner && snap.space == space && recalling(db) && pin(db)? == snap.pins)?;
+        let snap = current.as_ref().filter(|_| recalling(db)).ok_or(NO_SNAPSHOT)?;
+        ensure(snap.owner == owner && snap.space == space && pin(db)? == snap.pins)?;
         transition::authorize(db, owner, space)?;
         let (enabled, generation) = transition::gate(db, owner, space)?;
         ensure(enabled && reference["generation"] == generation)?;

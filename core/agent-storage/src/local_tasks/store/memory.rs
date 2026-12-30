@@ -681,10 +681,18 @@ impl<'a> MemoryPort<'a> {
         }
         Ok(items)
     }
-    fn build_turn_context(&self, request: &Request, samples: &[Sample]) -> Result<Value> {
+    fn build_turn_context(
+        &self,
+        request: &Request,
+        samples: &[Sample],
+        complete: bool,
+    ) -> Result<Value> {
         let mut entries = self.entries()?;
+        if !complete {
+            entries.retain(|e| e.explicit || e.supported(samples));
+        }
         entries.sort_by_key(|e| (!e.explicit, e.quality != "active", e.id.clone()));
-        let summary = self.summarize(samples)?;
+        let summary = self.summarize(samples, complete)?;
         let mut items = self.search_memory(&entries, samples, request)?;
         let personal = self.personal_defaults(&entries)?;
         let mut local = entries
@@ -692,7 +700,9 @@ impl<'a> MemoryPort<'a> {
             .filter(|e| e.active())
             .map(|e| e.value.label().to_string())
             .collect::<Vec<_>>();
-        let note = self.note()?;
+        let note = self
+            .note()?
+            .filter(|n| complete || n.explicit || n.supported(samples));
         if let Some(n) = note.as_ref() {
             if n.active() && n.confirmed {
                 local.push(n.text.clone());
@@ -805,10 +815,10 @@ pub fn record_review(db: &Connection, owner: &str, space: &str, sid: &str, id: &
         Err(_) => return Ok(()),
     };
     port.cloud_review(id)?;
-    let samples = port.samples()?;
-    if samples.iter().any(|s| s.id == id) {
+    let (samples, complete) = port.checked_samples()?;
+    if complete && samples.iter().any(|s| s.id == id) {
         port.refresh(&samples, Some(id), false, new_root)?;
-        port.summarize(&samples)?;
+        port.summarize(&samples, true)?;
     }
     Ok(())
 }
@@ -828,7 +838,7 @@ pub fn handle(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error)?;
     let port = MemoryPort::bind(&tx, owner, space, sid)?;
-    let mut samples = port.samples()?;
+    let (mut samples, mut complete) = port.checked_samples()?;
     let changed_mode = match &command {
         Request::Mode { mode, .. } => !bots::learning::installed(&tx)? || *mode != port.mode()?,
         _ => false,
@@ -841,7 +851,7 @@ pub fn handle(
             | Request::Correct { .. }
             | Request::SkillFeedback { .. }
     ) {
-        samples = port.samples()?;
+        (samples, complete) = port.checked_samples()?;
     }
     let feedback = match &command {
         Request::Feedback { task, .. }
@@ -849,8 +859,10 @@ pub fn handle(
         | Request::Correct { task, .. } => Some(task.as_str()),
         _ => None,
     };
-    port.refresh(&samples, feedback, changed_mode, false)?;
-    let result = port.build_turn_context(&command, &samples)?;
+    if complete {
+        port.refresh(&samples, feedback, changed_mode, false)?;
+    }
+    let result = port.build_turn_context(&command, &samples, complete)?;
     tx.commit().map_err(db_error)?;
     Ok(result)
 }
@@ -1039,6 +1051,12 @@ pub(super) fn clear_skill_prompt(
     MemoryPort::bind(db, owner, space, sid)?.revoke_prompt(Target::Skill)
 }
 
+/// Scope directory evidence to this synchronous operation. Outer callers
+/// open their own transaction after this call, never across network I/O.
+pub fn prepare_evidence(db: &Connection, owner: &str, space: &str) -> Result<impl Drop> {
+    gateway::prefetch(db, owner, space)
+}
+
 /// Use one snapshot for both the disclosed text and the non-exportable approval
 /// fingerprint. Equal text approved a second time must invalidate the old send.
 pub fn remote_projection(
@@ -1055,6 +1073,7 @@ pub fn remote_projection(
         Ok((labels, binding))
     };
     if db.is_autocommit() {
+        let _resources = prepare_evidence(db, owner, space)?;
         let tx = db.unchecked_transaction().map_err(db_error)?;
         read(&tx)
     } else {

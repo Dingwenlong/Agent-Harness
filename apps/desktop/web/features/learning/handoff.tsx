@@ -6,17 +6,19 @@ import {BotMembers} from "../bots/botMembers"
 
 type Act=(action:string,fields?:Record<string,unknown>)=>void
 type Draft={kind:DraftKind;content:string;item?:LearningItem;source?:LearningItem}
+type Lock=()=>()=>void
 
 export function Handoff({space,project,task,enabled,bots,entries,act,lock,refresh,handoffTo,matching}:{
   handoffTo?:"existing"|"new_member"|"routine";matching?:string
   space:string;project?:string;task?:string;enabled:boolean;bots:boolean;entries:LearningItem[]
-  act:Act;lock:(value:boolean)=>void;refresh:()=>void
+  act:Act;lock:Lock;refresh:()=>void
 }){
   const sources=entries.filter(row=>row.kind==="attribution"&&(!handoffTo||matching===row.target))
   const [draft,edit]=useState<Draft|undefined>(()=>handoffTo&&handoffTo!=="existing"&&sources.length&&
       !entries.some(row=>row.kind===handoffTo&&row.source===matching)?
     {kind:handoffTo,source:sources[0],content:""}:undefined)
   const [roster,open]=useState(false)
+  useLayoutEffect(()=>roster?lock():undefined,[roster,lock])
   const drafts=entries.filter(row=>row.kind!=="memory"&&row.kind!=="attribution"&&
     (!handoffTo||handoffTo===row.kind&&row.source===matching))
   const source=draft?.source?.target??draft?.item?.source
@@ -27,8 +29,8 @@ export function Handoff({space,project,task,enabled,bots,entries,act,lock,refres
     <strong>{tr("lh.title")}</strong>
     <small>{tr("lh.hint")}</small>
     {enabled&&bots&&project&&(!handoffTo||handoffTo==="existing")&&<>
-      <button type="button" onClick={()=>{lock(true);open(true)}}>{tr("lh.existing")}</button>
-      {roster&&<BotMembers space={space} name={project} origin={task} onClose={()=>{open(false);lock(false);refresh()}}/>}
+      <button type="button" onClick={()=>open(true)}>{tr("lh.existing")}</button>
+      {roster&&<BotMembers space={space} name={project} origin={task} onClose={()=>{open(false);refresh()}}/>}
     </>}
     {enabled&&<>
       {!sources.length&&handoffTo!=="existing"&&<small>{tr("lh.requireSource")}</small>}
@@ -38,7 +40,7 @@ export function Handoff({space,project,task,enabled,bots,entries,act,lock,refres
           onClick={()=>edit({kind,source,content:""})}>{tr("lh."+kind)}</button>)}
       </div>)}
       {!handoffTo&&<RoleTemplate space={space} lock={lock} draft={role}/>}
-      {!handoffTo&&task&&<Teach space={space} project={project} task={task} draft={role}/>}
+      {!handoffTo&&task&&<Teach space={space} project={project} task={task} draft={role} lock={lock}/>}
     </>}
     {drafts.map(item=><div key={item.target} className="ll-row">
       <small>{tr("lh."+item.kind)} · v{item.revision} · {tr("lh.inactive")}</small>
@@ -81,11 +83,12 @@ function compareNeeds(template:Template,page?:DirectoryPage){
   }
   return {methods:template.methods.map(name=>assess(name,"skills")),tools:template.tools.map(name=>assess(name,"tools"))}
 }
-function RoleTemplate({space,draft,lock}:{space:string;draft:(content:string)=>void;lock:(value:boolean)=>void}){
+function RoleTemplate({space,draft,lock}:{space:string;draft:(content:string)=>void;lock:Lock}){
   const [form,set]=useState(blank)
   const [gaps,compare]=useState<ReturnType<typeof compareNeeds>>()
   const [status,tell]=useState("")
   const [working,wait]=useState(false)
+  useLayoutEffect(()=>working?lock():undefined,[working,lock])
   const mounted=useRef(false)
   useLayoutEffect(()=>{mounted.current=true;return ()=>{mounted.current=false}},[])
   useLayoutEffect(()=>{
@@ -96,7 +99,7 @@ function RoleTemplate({space,draft,lock}:{space:string;draft:(content:string)=>v
   const valid=fields.every(k=>form[k].trim())&&JSON.stringify(form).length<=512
   async function exchange(action:"import"|"export"){
     if(working)return
-    tell("");wait(true);lock(true)
+    tell("");wait(true)
     try{
       const value=await window.harness.learning!.template(space,action,action==="export"?form:undefined)
       if(!value||!mounted.current)return
@@ -109,7 +112,7 @@ function RoleTemplate({space,draft,lock}:{space:string;draft:(content:string)=>v
       }
       tell(action==="import"?"imported":"exported")
     }catch{if(mounted.current)tell("invalid")}
-    finally{wait(false);lock(false)}
+    finally{if(mounted.current)wait(false)}
   }
   return <details>
     <summary>{tr("lh.template")}</summary>
@@ -136,7 +139,7 @@ function RoleTemplate({space,draft,lock}:{space:string;draft:(content:string)=>v
 // Capture only successful local reads started inside this isolated teaching
 // view. Never record user input, artifact content, raw task IDs or approvals.
 type Step=TeachingStep&{include:boolean}
-function Teach({space,project,task,draft}:{space:string;project?:string;task:string;draft:(content:string)=>void}){
+function Teach({space,project,task,draft,lock}:{space:string;project?:string;task:string;draft:(content:string)=>void;lock:Lock}){
   const [mode,start]=useState<"intro"|"active"|"paused"|"stopped">("intro")
   const [steps,update]=useState<Step[]>([])
   const [note,tell]=useState("")
@@ -147,9 +150,13 @@ function Teach({space,project,task,draft}:{space:string;project?:string;task:str
   const clear=()=>{nonce.current++;start("intro");update([]);tell("");plan([]);wait(false)}
   useLayoutEffect(()=>{
     if(!running)return
+    const release=lock()
     const timer=setTimeout(clear,90_000)
-    return ()=>{nonce.current++;clearTimeout(timer);void window.harness.learning!.discardTeaching().catch(()=>{})}
-  },[running])
+    return ()=>{
+      nonce.current++;clearTimeout(timer);release()
+      void window.harness.learning!.discardTeaching().catch(()=>{})
+    }
+  },[running,lock])
   const capture=async(kind:Step["kind"])=>{
     if(mode!=="active"||busy||steps.length>=8)return
     const seq=++nonce.current

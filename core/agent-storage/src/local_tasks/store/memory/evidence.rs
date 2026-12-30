@@ -125,6 +125,13 @@ impl MemoryPort<'_> {
     // The rolling context is bounded independently of total archive size.
     // Re-read eligibility on every turn. Cached IDs carry no authorization.
     pub fn samples(&self) -> Result<Vec<Sample>> {
+        Ok(self.checked_samples()?.0)
+    }
+
+    // Unavailable negotiation or a missing snapshot must suppress use, but
+    // cannot serve as durable evidence that a previously valid source was lost.
+    pub(super) fn checked_samples(&self) -> Result<(Vec<Sample>, bool)> {
+        let mut complete = true;
         let mut q=self.db.prepare("SELECT t.task_id,coalesce(json_extract(t.budget_json,'$.team.root'),t.root_task_id),
               f.event_id,t.outcome,json_extract(f.payload_json,'$.hash'),f.event_type,
               (SELECT json_extract(v.payload_json,'$.positive') FROM feedback_events v
@@ -204,6 +211,10 @@ impl MemoryPort<'_> {
                             skill = Some(info.clone());
                             skill_active = *active;
                         }
+                        Err(e) if *e == gateway::NO_SNAPSHOT => {
+                            complete = false;
+                            continue;
+                        }
                         Err(_) => continue,
                     }
                 }
@@ -274,9 +285,9 @@ impl MemoryPort<'_> {
                 });
             }
         }
-        Ok(samples)
+        Ok((samples, complete))
     }
-    pub fn summarize(&self, samples: &[Sample]) -> Result<String> {
+    pub fn summarize(&self, samples: &[Sample], persist: bool) -> Result<String> {
         let recent = samples.iter().take(8).collect::<Vec<_>>();
         let accepted = recent.iter().filter(|s| s.accepted).count();
         let mut text = if recent.is_empty() {
@@ -336,6 +347,9 @@ impl MemoryPort<'_> {
                 };
                 text.push_str(&format!("\n本机复核「{}」有 {pro} 项支持、{contra} 项明确反对、{other} 项采用其他形式，{assessment}。",topic.label()));
             }
+        }
+        if !persist {
+            return Ok(text);
         }
         let refs = recent
             .iter()

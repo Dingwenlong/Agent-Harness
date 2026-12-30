@@ -14,6 +14,7 @@ use std::{
 pub(super) struct Pool {
     jobs: Vec<Job>,
     occupancy: Occupancy,
+    pub(super) reader_state: Arc<Mutex<gateway::ReaderState>>,
     pub(super) recall: Option<Arc<AtomicBool>>,
     pub(super) directory: Option<gateway::Hooks>,
     #[cfg(test)]

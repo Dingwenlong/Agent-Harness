@@ -18,9 +18,42 @@ fn isolated(mut exercise: impl FnMut(&mut Store, &mut Connection, &Scope, &str))
     });
 }
 
+fn reject_after_directory_preflight(db: &mut Connection, scope: &Scope, task: &str) {
+    use rusqlite::{functions::FunctionFlags, OpenFlags};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    // Only a probe before BEGIN IMMEDIATE can acquire the independent writer.
+    // Preserve the production schema including the empty temp catalog.
+    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DIRECTONLY;
+    let path = db.path().unwrap().to_owned();
+    let unlocked = Arc::new(AtomicBool::new(false));
+    let probe = unlocked.clone();
+    db.create_scalar_function("learning_recall", 0, flags, move |_| {
+        let other = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        other.busy_timeout(std::time::Duration::ZERO)?;
+        other.execute_batch("BEGIN IMMEDIATE; ROLLBACK;")?;
+        probe.store(true, Ordering::Release);
+        Ok(false) // Unavailable recall cannot block the rejection.
+    })
+    .unwrap();
+    review(db, scope, task, false).unwrap();
+    assert!(unlocked.load(Ordering::Acquire));
+    assert!(db
+        .query_row(
+            "SELECT outcome='rejected' FROM tasks WHERE task_id=?",
+            [task],
+            |r| r.get::<_, bool>(0),
+        )
+        .unwrap());
+    db.remove_function("learning_recall", 0).unwrap();
+}
+
 #[test]
 fn ordinary_subscription_and_four_api_ledgers_preserve_metering() {
-    isolated(|_, db, scope, permit| {
+    isolated(|store, db, scope, permit| {
         let (space, session) = scope.project.as_ref().unwrap();
         for (account, provider) in [
             ("ChatGPT 0001", "openai"),
@@ -149,6 +182,9 @@ fn ordinary_subscription_and_four_api_ledgers_preserve_metering() {
                     .unwrap()
                     .is_none()
             );
+            if store.schema_version() == Ok(11) {
+                reject_after_directory_preflight(db, scope, &task);
+            }
         }
     });
 }

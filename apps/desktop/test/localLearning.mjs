@@ -37,6 +37,7 @@ async function launch(){
         discardTeaching:async()=>{window.calls.push({action:"discard"})},
         teach:async(owner,task,example)=>{
           window.calls.push({action:"teaching",owner,task,example})
+          if(example.verify&&window.delayVerify)await new Promise(resolve=>{window.finishVerify=resolve})
           return example.verify?"test sample":example.steps.map(s=>s.slot).join(" ")
         },
         read:async(owner,q)=>{
@@ -217,6 +218,7 @@ async function check(page){
   assert.equal(await page.locator(".ll-tabs button:disabled").count(),0)
   await head.click()
   assert.equal(await editor.count(),0)
+  await page.clock.install()
   for(const [lang,title] of [["en","Local memory"],["zh-TW","本機記憶"],["zh-CN","本机记忆"]]){
     await page.evaluate(lang=>window.mount(lang,undefined,true,false,true),lang)
     await page.getByRole("button",{name:title}).click()
@@ -258,7 +260,12 @@ async function check(page){
   const teach=page.locator(".lh-handoff details").filter({hasText:"我演示一次"})
   await teach.locator("summary").click()
   const beforeDemo=(await calls("learning.preview")).length
+  // Begin a minute after the panel opens. Its 119s timeout will fire
+  // while verification is pending, within teaching's own 90s validity.
+  await page.clock.fastForward(60000)
   await buttons("开始演示").click()
+  assert.ok(await head.isDisabled())
+  assert.ok(await page.locator(".ll-tools button").first().isDisabled())
   await buttons("核对验收任务").click()
   await buttons("暂停").click()
   assert.equal(await buttons("核对验收任务").count(),0)
@@ -273,11 +280,23 @@ async function check(page){
   assert.ok(await buttons("验证样例").isDisabled())
   assert.ok(await buttons("填入新草案").isEnabled())
   await teach.getByLabel("失败时如何处理").fill("暂停并报告")
+  const discarded=(await calls("discard")).length
+  const cleared=(await calls("clear")).length
+  await page.evaluate(()=>{window.delayVerify=true})
   await buttons("验证样例").click()
+  await page.waitForFunction(()=>!!window.finishVerify)
+  await page.clock.fastForward(60000)
+  assert.ok(await head.isDisabled())
+  assert.ok(await buttons("验证样例").isDisabled())
+  assert.equal((await calls("discard")).length,discarded)
+  assert.equal((await calls("clear")).length,cleared)
+  await page.evaluate(()=>{window.delayVerify=false;window.finishVerify()})
   await teach.getByText(/test sample/).waitFor()
   await teach.getByLabel("失败时如何处理").fill("暂停并报告。")
   assert.equal(await teach.getByText(/test sample/).count(),0)
   await buttons("填入新草案").click()
+  assert.equal((await calls("discard")).length,discarded+1)
+  assert.ok(await head.isEnabled())
   assert.deepEqual((await last("teaching")).example.steps,[{kind:"count",receipt:proof,slot:"核对交付数量"}])
   await buttons("核对并保存草案").click()
   await ready()
@@ -292,6 +311,13 @@ async function check(page){
   await buttons("放弃演示").click()
   assert.equal(await buttons("删步").count(),0)
   assert.equal(await teach.getByText("synthetic evidence").count(),0)
+  assert.ok(await head.isEnabled())
+  await buttons("开始演示").click()
+  await buttons("核对验收任务").click()
+  await page.clock.fastForward(90001)
+  await buttons("开始演示").waitFor()
+  assert.ok(await head.isEnabled())
+  assert.equal((await calls("discard")).length,discarded+3)
   await page.evaluate(()=>{
     window.harness.learning.template=async()=>({format:"centaurus.role.v1",role:"review",
       inputs:"list",deliverable:"report",limits:"local",methods:[],tools:["gap"]})
@@ -315,7 +341,6 @@ async function check(page){
   assert.equal(JSON.parse((await last("learning.propose")).content).role,"review")
 
   // Parent expiry cannot dismiss the nested roster or an outstanding native import.
-  await page.clock.install()
   await page.evaluate(()=>window.mount("zh-CN",undefined,true,false,true))
   await head.click()
   await ready()
@@ -339,6 +364,43 @@ async function check(page){
   await page.evaluate(()=>window.finishImport())
   await page.waitForFunction(()=>document.querySelector(".lh-handoff input")?.value==="still active")
   assert.ok(await head.isEnabled())
+  await page.evaluate(()=>{
+    window.harness.learning.template=async()=>{throw Error("template unavailable")}
+  })
+  await buttons("导入预览").click()
+  await page.getByText(/请核对格式和路径/).waitFor()
+  assert.ok(await head.isEnabled())
+  // A late template reply must release only its own hold on navigation.
+  await page.evaluate(()=>{
+    delete window.finishImport
+    window.harness.learning.template=async()=>new Promise(resolve=>{window.finishImport=()=>resolve(null)})
+  })
+  await buttons("导入预览").click()
+  await page.waitForFunction(()=>!!window.finishImport)
+  await buttons("交给已有成员").click()
+  await roster.waitFor()
+  await page.evaluate(()=>window.finishImport())
+  await page.waitForFunction(()=>!document.querySelector(".lh-handoff fieldset").disabled)
+  assert.ok(await roster.isVisible())
+  assert.ok(await head.isDisabled())
+  await roster.locator(".bm-header button").last().click()
+  await ready()
+  assert.ok(await head.isEnabled())
+
+  // Closing the roster first must not refresh away a still-live teaching receipt.
+  const beforeClose=(await calls("discard")).length
+  await teach.locator("summary").click()
+  await buttons("开始演示").click()
+  await buttons("核对验收任务").click()
+  await buttons("暂停").click()
+  await buttons("交给已有成员").click()
+  await roster.locator(".bm-header button").last().click()
+  assert.ok(await head.isDisabled())
+  assert.ok(await buttons("继续演示").isVisible())
+  assert.equal((await calls("discard")).length,beforeClose)
+  await page.evaluate(()=>window.lost())
+  await page.waitForFunction(()=>!document.querySelector(".lh-handoff"))
+  assert.equal((await calls("discard")).length,beforeClose+1)
 
   // Both product switches off. Project owners can still revoke existing
   // grants without opening the member selector or getting any method text.
@@ -460,7 +522,7 @@ try{
   await page.goto(pathToFileURL(join(root,"index.html")).href,{timeout:30000})
   await check(page)
   assert.deepEqual(errors,[])
-  console.log("B3 renderer: scopes, cancellation, recovery, handoff expiry, method and directory maintenance, disconnect, 3 locales and 4 widths passed")
+  console.log("B3 renderer: scopes, cancellation, recovery, overlapping handoffs, teaching expiry, method and directory maintenance, disconnect, 3 locales and 4 widths passed")
 }finally{
   await app?.close()
   assert.equal(dirname(root),resolve(tmpdir()))

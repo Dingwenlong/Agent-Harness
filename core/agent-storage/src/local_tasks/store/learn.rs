@@ -15,7 +15,7 @@ mod ancestry;
 mod package;
 mod publish;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 mod trace;
 
 #[derive(Clone, Copy)]

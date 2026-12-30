@@ -262,6 +262,8 @@ impl Bridge {
                 cursor,
                 watch,
             } => {
+                #[cfg(windows)]
+                let _resources = tasks.prepare_console_methods(&space, None)?;
                 let service = tasks.inner.lock().map_err(|_| CLOSED)?;
                 let db = service.store()?;
                 if !watch {
@@ -303,7 +305,8 @@ impl Bridge {
                 anchor,
             } => {
                 #[cfg(windows)]
-                let _resources = tasks.prepare_dispatch_methods(&space, &id)?;
+                let _resources =
+                    tasks.prepare_console_methods(&space, anchor.as_ref().map(|_| id.as_str()))?;
                 let service = tasks.inner.lock().map_err(|_| CLOSED)?;
                 let db = service.store()?;
                 let Some(key) = anchor else {
@@ -346,6 +349,8 @@ impl Bridge {
                 if p.subscription.is_none() || after != head.to_string() {
                     return Err(STALE);
                 }
+                #[cfg(windows)]
+                let _resources = tasks.prepare_console_methods(view.space(), None)?;
                 tasks
                     .inner
                     .lock()

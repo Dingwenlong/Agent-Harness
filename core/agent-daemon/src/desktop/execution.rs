@@ -150,6 +150,24 @@ pub(super) fn presentation(data: &Value, action: &str) -> String {
 }
 impl Tasks {
     #[cfg(windows)]
+    pub(super) fn prepare_console_methods(
+        &self,
+        space: &str,
+        anchored: Option<&str>,
+    ) -> Result<agent_storage::local_tasks::store::gateway::Prepared> {
+        self.authority.check()?;
+        let plan = self
+            .inner
+            .lock()
+            .map_err(|_| CLOSED)?
+            .store()?
+            .console_methods(space, anchored)?;
+        let resources = plan.prepare()?;
+        self.authority.check()?;
+        Ok(resources)
+    }
+
+    #[cfg(windows)]
     pub(super) fn prepare_dispatch_methods(
         &self,
         space: &str,

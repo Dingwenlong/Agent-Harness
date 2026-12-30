@@ -253,11 +253,7 @@ fn directory_members_share_only_explicit_read_and_adoption() {
         assert_eq!(derivative.is_ok(), i == 1, "{derivative:?}");
         if let Ok(candidate) = derivative {
             let mut key = json!({"op":"approve","slug":candidate["slug"],"version":candidate["version"],"digest":candidate["digest"]});
-            s.directory_access()
-                .unwrap()
-                .unwrap()
-                .learning(s.authority.as_ref().unwrap(), p, &sid, "learn", key.clone())
-                .unwrap();
+            learn::tests::recover_directory_publication(&mut s, p, &sid, &candidate);
             key["op"] = json!("method");
             s.learning(p, &sid, "learn", key.clone()).unwrap();
             let mut load = key.clone();
@@ -274,6 +270,13 @@ fn directory_members_share_only_explicit_read_and_adoption() {
             assert!(learn::loaded(&s.db, O, p, &sid).unwrap().is_none());
             recall.store(true, Ordering::Release);
             assert!(learn::loaded(&s.db, O, p, &sid).unwrap().is_some());
+            save(
+                &mut s,
+                &c,
+                json!({"action":"memory.revoke","domain":"project",
+                    "target":preferences[0],"expected":1}),
+            );
+            check_directory_evidence(&mut s, p, &key, &recall);
             published = Some((sid, key));
         }
     }
@@ -381,11 +384,121 @@ fn handoffs_are_revisable_source_bound_and_never_dispatch() {
     assert_eq!(list(&db, &c), json!([]));
     assert_eq!(counts(&db), before);
 }
+// Use a fresh session so every preference vote depends on the published
+// directory-derived skill, with no learned project inputs or unrelated roots.
+fn check_directory_evidence(s: &mut Store, p: &str, key: &Value, recall: &AtomicBool) {
+    let sid = format!("{:032x}", 314);
+    s.write_session(
+        serde_json::from_value(json!({"space":p,"id":sid,
+        "generation":0,"goal":"草稿","model":"auto","kind":"","sources":[],"message":null}))
+        .unwrap(),
+    )
+    .unwrap();
+    let permit = cloud::permit(&s.db, O, p, &sid).unwrap();
+    cloud::grant(&mut s.db, O, p, &sid, &permit).unwrap();
+    let mut load = key.clone();
+    load["op"] = json!("load");
+    s.learning(p, &sid, "learn", load).unwrap();
+    for n in 95..97 {
+        let done = local_review(s, n, &sid, true);
+        assert_eq!(done["routing"]["turn"]["skill"]["digest"], key["digest"]);
+        assert!(done["routing"]["turn"]["learning"].is_null());
+    }
+    let mem = |s: &mut Store, query| s.learning(p, &sid, "memory", query).unwrap();
+    let ctx = |s: &mut Store| mem(s, json!({"action":"context"}));
+    let before = ctx(s);
+    assert_eq!(before["items"][0]["count"], 2);
+    let active = mem(
+        s,
+        json!({"action":"adopt_reference","id":before["items"][0]["id"],
+        "revision":before["revision"]}),
+    );
+    assert_eq!(active["local"].as_array().unwrap().len(), 1);
+    local_review(s, 97, &sid, false);
+    // Check the write made by review itself, before a context read can
+    // refresh it. Skipping the write on a missing snapshot also fails here.
+    let count = |db: &Connection| {
+        db.query_row(
+            "SELECT json_array_length(body_json,'$.refs') FROM session_summaries
+         WHERE owner_id=? AND space_id=? AND session_id=? AND invalidated_at_ms IS NULL",
+            [O, p, &sid],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(count(&s.db), 3);
+    let after = ctx(s);
+    assert_eq!(after["local"], active["local"], "{after}");
+    // Repeat on an independent personal connection, using the same accepted
+    // sources and the typed subscription receipt used by the ledger.
+    let path = std::path::PathBuf::from(s.db.path().unwrap());
+    let hooks = s.reader_bindings();
+    let mut personal = cloud::connection(&path, O).unwrap();
+    let binding = cloud::Binding {
+        owner: O,
+        profile: &"b".repeat(32),
+        init: "fixture",
+        file: &ctsk11::writer(&personal).unwrap(),
+        old: None,
+    };
+    binding.migrate(&mut personal, None).unwrap();
+    hooks.bind(&personal).unwrap();
+    let task = format!("{:032x}", 98);
+    learn::tests::inference_in_session(&mut personal, &sid, &task, Some(json!({})), true);
+    {
+        let _guard = memory::prepare_evidence(&personal, O, p).unwrap();
+        let tx = personal
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        memory::record_review(&tx, O, p, &sid, &task).unwrap();
+        tx.commit().unwrap();
+    }
+    assert_eq!(count(&personal), 4);
+    let after = ctx(s);
+    assert_eq!(after["local"], active["local"]);
+    let text = "按日期整理材料，再核对是否遗漏必填项";
+    let draft = mem(
+        s,
+        json!({"action":"draft_prompt","target":"skill","text":text,
+        "source":after["prompts"]["skill"]["source"],"revision":after["revision"]}),
+    );
+    mem(
+        s,
+        json!({"action":"approve_prompt","target":"skill","draft":draft["prompts"]["skill"]["id"],
+        "revision":draft["revision"]}),
+    );
+    let read = |db: &Connection| memory::remote_projection(db, O, p, &sid).unwrap();
+    let authorized = read(&s.db);
+    assert_eq!(authorized.0, vec![format!("技能提示：{text}")]);
+    let projected = || {
+        binding
+            .method_snapshot(&path, p, Some(&hooks), |tx| {
+                assert!(tx
+                    .query_row("SELECT ctsk11_writer()", [], |r| r.get::<_, i64>(0))
+                    .is_err());
+                Ok(read(tx))
+            })
+            .unwrap()
+    };
+    assert_eq!(read(&personal), authorized);
+    assert_eq!(projected(), authorized);
+    recall.store(false, Ordering::Release);
+    assert!(projected().0.is_empty());
+    assert!(ctx(s)["local"].as_array().unwrap().is_empty());
+    assert_eq!(count(&personal), 4);
+    recall.store(true, Ordering::Release);
+    assert_eq!(projected(), authorized);
+    assert_eq!(ctx(s)["local"], active["local"]);
+}
+
 fn local(db: &mut Store, n: i64) -> Value {
+    local_review(db, n, &session(O, &project_id(O)), true)
+}
+
+fn local_review(db: &mut Store, n: i64, sid: &str, accept: bool) -> Value {
     let space = project_id(O);
-    let sid = session(O, &space);
     let id = format!("{n:032x}");
-    let generation = sessions::head(&db.db, O, &space, &sid).unwrap().0;
+    let generation = sessions::head(&db.db, O, &space, sid).unwrap().0;
     let goal = "准备独立复核清单";
     let next=db.write_session(serde_json::from_value(json!({"space":space,"id":sid,"generation":generation,
         "goal":"","model":"auto","kind":"","sources":[],"message":{"goal":goal,"response":"本机清单","edit":false}})).unwrap()).unwrap();
@@ -423,7 +536,7 @@ fn local(db: &mut Store, n: i64) -> Value {
         &id,
         done["revision"].as_i64().unwrap(),
         done["hash"].as_str().unwrap(),
-        true,
+        accept,
     )
     .unwrap();
     db.detail(&space, &id).unwrap()

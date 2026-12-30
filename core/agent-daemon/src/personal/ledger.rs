@@ -42,6 +42,17 @@ pub(super) struct Scope {
     pub config: u64,
 }
 
+impl Scope {
+    fn prepare_evidence(&self, db: &Connection) -> Result<Option<impl Drop>> {
+        self.project
+            .as_ref()
+            .map(|(space, _)| {
+                agent_storage::local_tasks::store::memory::prepare_evidence(db, &self.owner, space)
+            })
+            .transpose()
+    }
+}
+
 pub(super) struct Claim<'a> {
     pub id: &'a str,
     pub text: &'a str,
@@ -385,6 +396,9 @@ fn dispatch_inner(
         text: prompt_hash.as_deref().unwrap_or(c.text),
         ..*c
     };
+    let _evidence = (preferences.is_some() || reuse.is_some())
+        .then(|| s.prepare_evidence(db))
+        .transpose()?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;
@@ -847,6 +861,20 @@ fn finish_guarded(
         ) => {}
         _ => return Err(DENIED),
     }
+    // History settlement repeats the original grant and prompt check.
+    let _evidence = (member.is_none()
+        && state == "completed"
+        && s.project.is_some()
+        && db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE owner_id=? AND task_id=? AND space_id=?
+            AND json_type(budget_json,'$.history_v1') IS NOT NULL)",
+                params![s.owner, id, s.project.as_ref().map(|p| &p.0)],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(storage)?)
+    .then(|| s.prepare_evidence(db))
+    .transpose()?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;
@@ -1255,6 +1283,7 @@ pub(super) fn check_decision(db: &mut Connection, s: &Scope, id: &str, word: &st
 }
 
 pub(super) fn review(db: &mut Connection, s: &Scope, id: &str, accept: bool) -> Result<()> {
+    let _evidence = s.prepare_evidence(db)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;

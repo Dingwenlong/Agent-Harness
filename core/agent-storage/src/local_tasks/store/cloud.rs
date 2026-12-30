@@ -266,6 +266,34 @@ impl Binding<'_> {
             read(tx)
         })
     }
+    /// Authorization and discovery are deliberately separate. Recheck the
+    /// binding in the final WAL view before comparing any approved prompts.
+    pub fn method_snapshot<R>(
+        &self,
+        path: &Path,
+        space: &str,
+        hooks: Option<&gateway::ReaderBindings>,
+        read: impl FnOnce(&Connection) -> Result<R>,
+    ) -> Result<R> {
+        let Some(hooks) = hooks else {
+            return self.snapshot(path, read);
+        };
+        let reader = events::Reader::open(path)?;
+        let verify = |tx: &Connection, pinned| {
+            check_owners(tx, self.owner, pinned)?;
+            if !self.bound(tx)? {
+                return Err(DENIED);
+            }
+            Ok(())
+        };
+        reader.snapshot(verify)?;
+        hooks.bind(reader.connection())?;
+        let _resources = memory::prepare_evidence(reader.connection(), self.owner, space)?;
+        reader.snapshot(|tx, pinned| {
+            verify(tx, pinned)?;
+            read(tx)
+        })
+    }
     pub fn bound(&self, db: &Connection) -> Result<bool> {
         let existing:Option<bool>=db.query_row("SELECT owner_id=? AND profile_id=? AND init_id=? AND target_file=? AND old_file IS ? FROM model_origin WHERE singleton=1",
             params![self.owner,self.profile,self.init,self.file,self.old],|r|r.get(0)).optional().map_err(db_error)?;

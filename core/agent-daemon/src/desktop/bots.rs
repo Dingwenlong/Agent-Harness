@@ -223,7 +223,14 @@ impl Channel {
                 // A read-only connection must not reconcile pending pointers.
                 // A failed storage/commit check disables writes for this connection.
                 let deferred = if self.ui.is_some() && learning_workspace.is_some() {
-                    db.directory_access()?
+                    let access = db.directory_access()?;
+                    if access.is_none() {
+                        // No DIR attached: finish ordinary publications only.
+                        // Directory-dependent intents stay pending until a
+                        // verified reader and a live recall gate are present.
+                        db.resume_verified_desktop()?;
+                    }
+                    access
                 } else {
                     None
                 };

@@ -214,6 +214,7 @@ fn delivery(s: &Store) -> Result<Value> {
     let (account, model) = target(s)?;
     let (space, sid) = s.selected()?;
     s.with_core(|db, c| {
+        let _resources = memory::prepare_evidence(db, &c.owner, space)?;
         let tx = db.transaction().map_err(|_| VAULT)?;
         let permit = cloud::permit(&tx, &c.owner, space, sid)?;
         let granted = cloud::allowed(&tx, &c.owner, space, sid, &permit)?;
@@ -578,7 +579,7 @@ impl Runtime {
             Ok(Err(e)) => (None, Some(e.code), e.usage, e.response_info),
             Err(mpsc::TryRecvError::Empty) if !expired => {
                 if !stopped && run.history_check.is_some_and(|next| Instant::now() >= next) {
-                    let live = s.snapshot(|db, scope| {
+                    let live = s.snapshot_for(true, |db, scope| {
                         let (space, _) = scope.project.as_ref().ok_or(STALE)?;
                         agent_storage::local_tasks::store::history::live(
                             db,
