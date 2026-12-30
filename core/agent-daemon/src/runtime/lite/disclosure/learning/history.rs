@@ -53,9 +53,7 @@ fn message<'a>(
         || position < 1
         || version < 1
         || epoch < 1
-        || original.trim().is_empty()
-        || original.contains('\0')
-        || original.encode_utf16().count() > 4096
+        || !agent_proto::local_tasks::correction_body(original)
         || agent_proto::sha256(original.as_bytes()) != hash
     {
         return Err(DENIED);

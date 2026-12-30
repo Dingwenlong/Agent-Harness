@@ -1,6 +1,6 @@
 # V0.2.2 B3 实施记录
 
-**第一批与第二批方法及交接已签核，第三批长会话更正与预算对照待独立复核。** [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。第一批对应 `69d17e2`、`045a318`。本页记录在隔离资料根中验证的能力。B3 的 16 项主验仍需分批取证，[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
+**第一批与第二批方法及交接已签核，第三批长会话更正与预算对照已修订，待独立复验。** [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。第一批对应 `69d17e2`、`045a318`。本页记录在隔离资料根中验证的能力。B3 的 16 项主验仍需分批取证，[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
 
 ## 进入与退出
 
@@ -173,13 +173,35 @@ node --no-warnings docs/v0.2.2/ctsk11/legacy.mjs
 
 [等预算对照与复跑命令](work-comparison.md)单列记忆开关、技能开关、技能版本、模型版本和上下文粒度。每组 7 个合成根，关键样本每侧重复 5 次，合计 75 对、150 次执行。保留失败和消耗，样本、授权、预算或结算不完整时不作收益推断。真实后续任务观察为 0，模拟计量不计入渠道实测。
 
-### 第三批定向复验
+### 第三批初验
 
 - Release 存储回归 30 项通过。复跑命令为 `cargo test --release --offline --locked -p agent-daemon -p agent-storage --lib -- history::tests:: history::assembly::ranked --test-threads=3`。单搜数字允许多个完整命中，完整词优先于前缀。组合查询另验名称、版本和数字必须同时匹配。
 - 默认 Release 守护构建、桌面默认构建、`verify-build.mjs` 和 `tsc --noEmit` 通过。冻结 SQL 与第二批一致。
 - `runtime-isolation` 下 `runtime::lite::disclosure::learning` 与 `desktop::bots::tests::desktop_learning_lite` 共 6 项通过。原生确认仅使用测试宿主。桌面 `test:b3` 的 8 个脚本、`test:b2` 的 2 个脚本及 `runtimeLocale.mjs` 三语 855 键通过。
-- `learningCutover.mjs` 在隔离桌面验证从 CTSK 8 迁到 11、建立 DIR3、打开更正页和关闭双开关回接。`planCatalog.mjs --isolated` 验证切换接收方后拒用旧预览及定位引用。首轮重开会话后等待回执原文超时，随后三次通过，含最后一次按原源码重新构建。未更改读取重试或失权处理。该脚本使用模拟回包。
+- `learningCutover.mjs` 在隔离桌面验证从 CTSK 8 迁到 11、建立 DIR3、打开更正页和关闭双开关回接。`planCatalog.mjs --isolated` 验证切换接收方后拒用旧预览及定位引用。初验首次重开会话时等待回执原文超时，随后三次通过。复核时定位到读取竞态，修订见下。该脚本使用模拟回包。
 - [逐次数据](work-comparison.tsv)共 75 对，两侧按执行序号互相定位。跨进程复算通过，逐对核验工具次数、解析次数、用量、耗时和模拟费用差值。
+
+### 第三批复核修订
+
+相对 `c42969a` 收口两项 P1 和六项 P2，沿用冻结表、视图及指纹。
+
+| 复核项 | 行为与复验依据 |
+|---|---|
+| P1-1 成员任务 | [本机可见性](../../core/agent-storage/src/local_tasks/store/checklist/history/source.rs)先排除成员委派。普通找回、列举及更正两端都不能使用该轮。保留普通清单正例，同时覆盖成员暂停、[方法失权](../../core/agent-storage/src/local_tasks/store/bots/learning/tests.rs)和[关闭成员入口](../../core/agent-daemon/src/desktop/bots/tests.rs)。 |
+| P1-2 披露 | [存储与 Lite](../../core/agent-proto/src/local_tasks.rs)和[主进程](../../apps/desktop/electron/tasks/learningHost.ts)允许 LF、Tab，拒绝其余 C0/C1、DEL、双向控制符及行段分隔符。含 CRLF 的原文照常保存，更正页在分页前跳过该项，不替换换行或改写摘要。仅含空白或 BOM 的正文不占名额。查询、伪造短引用、维护撤销和匹配摘要的原生披露分别验证。 |
+| P2-1、2 读取与确认 | [桌面时序测试](../../apps/desktop/test/localLearning.mjs)在重开时占用模型通道，再让预览与读取重叠。新会话重新核权，原文仅对通道忙退避重试至多五次，失权立即清空。更正确认跨过 110 秒仍等本次结果，分别验证成功、取消和未决。不会重发写请求。 |
+| P2-3 范围 | 按用途检查上游。跨会话的每个上游与新终点都须允许项目复用。同会话 B → C 单独可用，加入另一会话 A → B 后，若 C 仅供本会话，拒绝新提交与之前准备的旧意图。 |
+| P2-4、5、6 排序 | 更正请求与未更正回复独立匹配、排除和去重。普通检索允许回复单独命中，查询最新决定时不提升它。本机按角色分页，只置顶请求。裸版本号和带 v 的版本均核对相邻产品名，覆盖 `Atlas 2.1` 与 `AI v2.1`。 |
+
+[模型目录脚本](../../apps/desktop/test/planCatalog.mjs)直接启动时遇到的启航遮挡另有原因。Windows 开发入口只打开已初始化的任务库。先用带 `runtime-isolation` 的调试守护初始化空白临时资料和独立配置，再由 Release 守护启动开发窗口。传入 `--isolated` 时仍用成对夹具。未修改产品首启权限或延长点击超时。
+
+**修订复跑。** 初次修订的 37 项 Release 存储回归通过。随后补齐纯 BOM 正文判空。再跑时 Windows 拒绝启动测试程序，重试后测试进程中断，未把该次退出计为通过。默认 Release 守护重新构建完成，桌面默认构建、TypeScript 和 `verify-build.mjs` 核验通过。
+
+- 最终修订的 8 项存储定向测试在调试构建全部通过。覆盖成员委派、方法失权、按角色分页、异常字符与维护撤销、两级跨会话、问答分开计分及产品版本边界。
+- `runtime-isolation` 守护与 Lite 9 项通过。包括将成员委派执行至完成，再用只开启学习的通道读同一项目。能读普通清单，不能读委派正文。复跑命令为 `cargo test --offline --locked -p agent-daemon --bin agent-daemon --features runtime-isolation -- runtime::lite::disclosure::learning desktop::bots::tests::desktop_learning_lite desktop_member_approval_replay_maintenance_and_connection_fences --test-threads=2`。
+- 桌面 `test:b3` 8 组、`test:b2` 2 组和 `runtimeLocale.mjs` 通过。`planCatalog.mjs` 的 Windows 直接启动与隔离配对两条路径通过，均使用合成回包。`learningCutover.mjs` 一次随窗口关闭中断，独立重跑通过 CTSK 8 → 11、DIR3、更正入口与关闭双开关后的维护回接。
+- WORK-10 权限受限运行、跨进程复算通过，重跑 150 行与存档在除 `us`、`B-A_us` 以外的全部列一致。未用合成计量代替真实渠道验收。
+- 585 项矩阵、20 项校验器测试、33 组原型、三份记录的本地链接及 `ctsk11/legacy.mjs` 通过。CTSK 11 和 DIR3 的 SQL 与指纹相对 `f7785a6` 无差异。
 
 ## 后续验收
 

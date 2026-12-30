@@ -206,6 +206,18 @@ const historyWrite={action:"history.correct",domain:"project",expected:0,source_
   await assert.rejects(learningHost(service,caps,all,journal,true).invoke(false,space,historyList,current))
   const read=(page=0,host=h)=>host.invoke(false,space,{...historyList,page},current).then(x=>x.items[0])
   const write=(q,scope=space)=>h.invoke(true,scope,q,current)
+  for(const sep of ["\r\n","\r","\x01","\x0b","\x7f","\x85","\x9f","\u061c","\u200e","\u200f","\u2028","\u202e","\u2066","\u2069"]){
+    const text="first"+sep+"second"
+    first=anchor
+    await assert.rejects(h.invoke(false,space,{...historyList,query:text},current),/ERR_LEARNING_CHANGED/)
+    first={...anchor,text}
+    await assert.rejects(read(),/ERR_LEARNING_CHANGED/)
+  }
+  first={...anchor,text:"\ufeff"}
+  await assert.rejects(read(),/ERR_LEARNING_CHANGED/)
+  first={...anchor,text:"one\ntwo\tthree"}
+  assert.equal((await read()).text,first.text)
+  first=anchor
   const old=await read(),next=await read(1)
   assert.equal(old.session,next.session)
   assert.equal(old.audience,next.audience)

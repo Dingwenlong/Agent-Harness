@@ -1,6 +1,7 @@
 //! Explicit message corrections are separate from feedback and learning votes.
 //! Resolve every opaque key from current authority, including on the second read.
 use super::*;
+use agent_proto::local_tasks::{correction_body, disclosure_chars};
 
 pub(super) fn validate(r: &Request, value: &Value) -> Result<()> {
     let fields: &[&str] = match r.action.as_str() {
@@ -8,7 +9,7 @@ pub(super) fn validate(r: &Request, value: &Value) -> Result<()> {
             if r.page.unwrap_or(0) <= 1_000_000
                 && r.query
                     .as_ref()
-                    .is_none_or(|q| q.chars().count() <= 128 && !q.contains('\0')) =>
+                    .is_none_or(|q| q.chars().count() <= 128 && disclosure_chars(q)) =>
         {
             &["query", "page"]
         }
@@ -60,6 +61,9 @@ fn handle(o: &str, s: &str, recipient: &str, raw: &str) -> String {
     digest(&("history.message.v1", o, s, recipient, raw))
 }
 impl Message {
+    fn shares_scope(&self, other: &Self) -> bool {
+        self.session == other.session || (self.scope == "project" && other.scope == "project")
+    }
     fn key(&self, d: &Domain) -> String {
         handle(d.owner, &d.space, &self.recipient, &self.raw)
     }
@@ -67,10 +71,7 @@ impl Message {
         self.residence == "local_only"
     }
     fn readable(&self, d: &Domain) -> Result<bool> {
-        if self.text.trim().is_empty()
-            || self.text.contains('\0')
-            || self.text.encode_utf16().count() > 4096
-        {
+        if !correction_body(&self.text) {
             return Ok(false);
         }
         if !self.local() {
@@ -226,7 +227,7 @@ fn check_incoming(d: &Domain, old: &Message, new: &Message) -> Result<()> {
         d.db.prepare_cached(
             "SELECT original,max(depth+(replacement=?5))
         FROM history_paths WHERE owner_id=?1 AND space_id=?2 AND recipient=?3 AND residence=?4
-        AND replacement IN (?5,?6) GROUP BY original LIMIT 256",
+        AND replacement IN (?5,?6) AND purpose=?7 GROUP BY original LIMIT 256",
         )
         .map_err(db_error)?;
     let rows = stmt
@@ -237,7 +238,8 @@ fn check_incoming(d: &Domain, old: &Message, new: &Message) -> Result<()> {
                 old.recipient,
                 old.residence,
                 old.raw,
-                new.raw
+                new.raw,
+                old.purpose
             ],
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
         )
@@ -253,7 +255,7 @@ fn check_incoming(d: &Domain, old: &Message, new: &Message) -> Result<()> {
             return Err(DENIED);
         }
         let prior = resolve(d, &handle(d.owner, &d.space, &old.recipient, &raw))?;
-        if prior.scope != "project" && prior.session != new.session {
+        if !prior.shares_scope(new) {
             return Err(DENIED);
         }
     }
@@ -283,7 +285,7 @@ pub(super) fn plan(d: &Domain) -> Result<Value> {
         || old.residence != new.residence
         || old.purpose != new.purpose
         || old.recipient != new.recipient
-        || (old.session != new.session && (old.scope != "project" || new.scope != "project"))
+        || !old.shares_scope(&new)
     {
         return Err(DENIED);
     }

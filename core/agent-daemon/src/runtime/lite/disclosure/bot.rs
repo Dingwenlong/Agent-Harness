@@ -47,8 +47,8 @@ pub(super) fn target(action: &str) -> Option<(&'static str, &'static str, &'stat
 pub(super) fn original(value: &Value) -> Result<String> {
     // JSON quotes control characters; never let original text fake a heading.
     let raw = serde_json::to_string(value).map_err(|_| DENIED)?;
-    if raw.chars().any(|c| matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}')) {
-        return Err(DENIED)
+    if !agent_proto::local_tasks::disclosure_chars(&raw) {
+        return Err(DENIED);
     }
     Ok(raw)
 }

@@ -69,7 +69,10 @@ async function launch(){
           window.calls.push({owner,...q})
           if(window.answer==="cancel")throw Error("ERR_LEARNING_CANCELLED")
           if(window.answer==="unknown")throw Error("ERR_LEARNING_UNKNOWN")
-          if(window.answer==="delay")await new Promise(resolve=>{window.finishWrite=resolve})
+          if(window.answer==="delay")await new Promise((resolve,reject)=>{
+            window.finishWrite=resolve
+            window.rejectWrite=code=>reject(Error(code))
+          })
           return {status:"accepted",revision:3}
         },
       }
@@ -89,6 +92,42 @@ async function launch(){
       window.mode={enabled:mode==="edit",maintenance:true,corrections:mode}
       flushSync(()=>app.render(<HistoryPicker key={++generation} space={space} session={session}
         read={async()=>({availability:"available",items:[]})} changed={()=>window.calls.push({action:"refresh"})}/>))
+    }
+    window.openReceipt=async()=>{
+      applyLocale("en")
+      const state=window.receipt={busy:false,preparing:false,modelReads:0,prepares:0,reads:0}
+      window.harness.homeChat=async q=>{
+        if(q.action==="prepare"){
+          state.prepares++
+          if(state.busy)return {error:"ERR_PLAN_BUSY"}
+          if(state.hold){
+            state.hold=false
+            state.preparing=true
+            await new Promise(resolve=>{state.finish=resolve})
+            state.preparing=false
+          }
+          return {delivery:{ticket:String(state.prepares),history:{items:[]}}}
+        }
+        if(q.op!=="sources")throw Error("unexpected context call")
+        state.reads++
+        if(state.busy||state.preparing)return {error:"ERR_PLAN_BUSY"}
+        if(state.denied)return {error:"ERR_SCOPE_INVALID"}
+        return {items:[{ref:"one",role:"user",position:1,version:1,session:"local",text:"39 px",selection:"project"}]}
+      }
+      const {useHomeChat}=await import("./web/features/chat/homeChat")
+      const {ContextReceipt}=await import("./web/features/chat/messageContext")
+      function Conversation({current}){
+        React.useEffect(()=>{
+          if(current===session&&++state.modelReads===2)state.busy=true
+        },[current])
+        const {context,refresh,preparing}=useHomeChat(space,current,{selected:{slug:"fixture"},config_revision:1},current===session,"",1)
+        state.refresh=refresh
+        return <div id="receipt" aria-busy={preparing}>
+          {context.available&&<ContextReceipt space={space} session={current} turn={{position:2,version:1}}/>}
+        </div>
+      }
+      state.mount=home=>flushSync(()=>app.render(<Conversation current={home?session:task}/>))
+      state.mount(true)
     }
     window.openDirectory=async locale=>{
       const {Directory}=await import("./web/features/extensions/directory")
@@ -565,6 +604,36 @@ async function checkCorrections(page){
     await page.keyboard.press("Escape")
     await page.locator(".history-corrections").waitFor({state:"detached"})
   }
+  const status=page.locator(".history-corrections [role=status]").first()
+  for(const outcome of ["accepted","cancelled","unknown"]){
+    await mount("en","edit")
+    await choose()
+    await page.locator(".history-corrections>.row:last-child button").click()
+    await choose()
+    await page.clock.fastForward(100_000)
+    const before=await page.evaluate(()=>{
+      window.answer="delay"
+      window.finishWrite=undefined
+      return window.calls.filter(q=>q.action==="refresh").length
+    })
+    await button("history.correct").click()
+    await page.waitForFunction(()=>!!window.finishWrite)
+    await page.clock.fastForward(15_000)
+    assert(await button("history.correct").isDisabled())
+    assert(await button("recover").isDisabled())
+    assert.equal(await page.locator(".hc-review p").count(),2)
+    await page.evaluate(result=>{
+      if(result==="accepted")window.finishWrite()
+      else window.rejectWrite(result==="cancelled"?"ERR_LEARNING_CANCELLED":"ERR_LEARNING_UNKNOWN")
+    },outcome)
+    await page.locator(".hc-review").waitFor({state:"detached"})
+    assert.equal(await status.innerText(),outcome==="accepted"?"Operation verified.":
+      outcome==="cancelled"?"Selection expired. Search again.":"Check the last operation before continuing.")
+    assert.equal(await page.evaluate(()=>window.calls.filter(q=>q.action==="refresh").length),
+      before+Number(outcome!=="cancelled"))
+    await page.keyboard.press("Escape")
+    await page.locator(".history-corrections").waitFor({state:"detached"})
+  }
   await mount("en","withdraw")
   await choose()
   assert.equal(await button("history.correct").count(),0)
@@ -573,6 +642,65 @@ async function checkCorrections(page){
     expected:1,target:"1".repeat(32)})
   await page.evaluate(()=>window.lost())
   await page.locator(".history-corrections").waitFor({state:"detached"})
+}
+
+async function checkReceipts(page){
+  await page.evaluate(()=>window.openReceipt())
+  const button=page.locator(".ctx-source-link")
+  const reader=page.locator(".history-reader")
+  const reads=()=>page.evaluate(()=>window.receipt.reads)
+  await button.waitFor()
+  await page.evaluate(()=>window.receipt.mount(false))
+  await button.waitFor({state:"detached"})
+  // This session was already eligible. Do not reuse the prior handshake
+  // while the fresh prepare is blocked on initial model discovery.
+  await page.evaluate(()=>window.receipt.mount(true))
+  await page.waitForFunction(()=>window.receipt.busy&&window.receipt.prepares>=2)
+  assert.equal(await button.count(),0)
+  await page.evaluate(()=>{window.receipt.busy=false})
+  await page.clock.fastForward(150)
+  await button.waitFor()
+
+  // An ordinary re-prepare can race a click even after successful reopen.
+  await page.evaluate(()=>{window.receipt.hold=true;window.receipt.refresh()})
+  await page.waitForFunction(()=>window.receipt.preparing)
+  await button.click()
+  await page.waitForFunction(()=>window.receipt.reads>=1)
+  assert.equal(await reader.locator("[role=status]").count(),0)
+  await page.evaluate(()=>window.receipt.finish())
+  await page.clock.fastForward(2000)
+  const original=reader.locator(".history-selection p")
+  assert.equal(await original.innerText(),"39 px")
+  assert((await reads())>=2)
+  await page.locator('#receipt[aria-busy="false"]').waitFor()
+  const prepares=await page.evaluate(()=>window.receipt.prepares)
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")))
+  await page.clock.fastForward(500)
+  assert.equal(await page.evaluate(()=>window.receipt.prepares),prepares)
+
+  // Never retry a lost scope. The polling read must clear the old body.
+  const before=await reads()
+  await page.evaluate(()=>{window.receipt.denied=true})
+  await page.clock.fastForward(5000)
+  await reader.locator("[role=alert]").waitFor()
+  assert.equal(await original.count(),0)
+  await page.clock.fastForward(10_000)
+  assert.equal(await reads(),before+1)
+  await page.keyboard.press("Escape")
+  await reader.waitFor({state:"detached"})
+
+  await page.evaluate(()=>{window.receipt.busy=true})
+  await button.click()
+  await page.clock.runFor(3500)
+  assert.match(await reader.locator("[role=alert]").innerText(),/another request/)
+  assert.equal(await reads(),before+7,"bounded busy retries")
+  await page.keyboard.press("Escape")
+  await button.click()
+  await page.evaluate(()=>window.lost())
+  await reader.waitFor({state:"detached"})
+  const disconnected=await reads()
+  await page.clock.fastForward(5000)
+  assert.equal(await reads(),disconnected)
 }
 
 let app
@@ -587,8 +715,9 @@ try{
   try{
     await check(page)
     await checkCorrections(page)
+    await checkReceipts(page)
   }finally{assert.deepEqual(errors,[])}
-  console.log("B3 renderer: scopes, cancellation, recovery, overlapping handoffs, teaching expiry, method and directory maintenance, disconnect, 3 locales and 4 widths passed")
+  console.log("B3 renderer: scopes, cancellation, recovery, overlapping handoffs, teaching expiry, method and directory maintenance, correction expiry, receipt retries, disconnect, 3 locales and 4 widths passed")
 }finally{
   await app?.close()
   assert.equal(dirname(root),resolve(tmpdir()))

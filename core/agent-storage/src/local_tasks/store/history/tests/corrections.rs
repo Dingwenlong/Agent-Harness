@@ -105,6 +105,100 @@ fn local_cas_receipt_and_maintenance_do_not_reinstate_or_learn() {
 }
 
 #[test]
+fn unsafe_history_never_displaces_a_readable_pair_or_blocks_maintenance() {
+    let (_dir, mut s, c, caller) = open();
+    let first = "第一行\n第二行\t核对";
+    local(&mut s, &c, first);
+    local(&mut s, &c, "安全替代");
+    let rows = items(&s, &caller);
+    let r = request(&rows, first, "安全替代");
+    let i = s
+        .learning_prepare(&caller, &"a".repeat(32), &r, NOW)
+        .unwrap();
+    s.learning_commit(&caller, i, &digest(&"confirmed"), NOW)
+        .unwrap();
+
+    // Simulate ordinary saved turns. These bytes must not be silently
+    // rewritten, take a page slot or invalidate all other disclosures.
+    for ch in [
+        "\r\n", "\r", "\x01", "\x0b", "\x1f", "\x7f", "\u{85}", "\u{9f}", "\u{61c}", "\u{200e}",
+        "\u{200f}", "\u{2028}", "\u{2029}", "\u{202e}", "\u{2066}", "\u{2069}",
+    ] {
+        let goal = format!("候选{ch}原文");
+        local(&mut s, &c, &goal);
+        assert!(s
+            .learning_read(
+                &caller,
+                &json!({"action":"history.list","domain":"project","query":goal})
+            )
+            .is_err());
+    }
+    local(&mut s, &c, "\u{feff}");
+    assert_eq!(items(&s, &caller).len(), 2);
+    let forged:String=s.db.query_row("SELECT ctsk9_sha256(json_array('history.message.v1',owner_id,space_id,recipient,anchor))
+        FROM history_local_anchor WHERE owner_id=? AND space_id=? AND json_extract(anchor,'$[1]')=3",
+        params![OWNER,c.space],|row|row.get(0)).unwrap();
+    let invalid = json!({"action":"history.correct","domain":"project","target":r["source"],
+        "source":forged,"expected":0,"source_rev":0});
+    assert!(s
+        .learning_prepare(&caller, &"b".repeat(32), &invalid, NOW)
+        .is_err());
+    let maintenance = Caller {
+        enabled: false,
+        ..caller
+    };
+    let rows = items(&s, &maintenance);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["text"], first);
+    let undo = json!({"action":"history.withdraw","domain":"project","target":rows[0]["target"],"expected":1});
+    let i = s
+        .learning_prepare(&maintenance, &"c".repeat(32), &undo, NOW)
+        .unwrap();
+    assert_eq!(
+        s.learning_commit(&maintenance, i, &digest(&"confirmed"), NOW)
+            .unwrap()["revision"],
+        2
+    );
+    assert!(items(&s, &maintenance).is_empty());
+}
+
+#[test]
+fn incoming_project_link_cannot_end_at_another_sessions_private_turn() {
+    let (_dir, mut s, a, caller) = open();
+    let b = Case::new(&mut s.db, Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
+    b.policy(&s.db, "none", "session");
+    complete(&s.db, &b, "首次记录", "C");
+    b.policy(&s.db, "none", "project");
+    complete(&s.db, &b, "再次记录", "B");
+    a.policy(&s.db, "none", "project");
+    complete(&s.db, &a, "项目记录", "A");
+    let rows = items(&s, &caller);
+    let bc = request(&rows, "B", "C");
+    // This direct same-session choice is legal in isolation.
+    let pending = s
+        .learning_prepare(&caller, &"a".repeat(32), &bc, NOW)
+        .unwrap();
+    assert_eq!(pending.disclosure["proof"]["new_scope"], "session");
+    let ab = request(&rows, "A", "B");
+    let first = s
+        .learning_prepare(&caller, &"b".repeat(32), &ab, NOW)
+        .unwrap();
+    let proof = digest(&"confirmed");
+    s.learning_commit(&caller, first, &proof, NOW).unwrap();
+    assert!(s.learning_commit(&caller, pending, &proof, NOW).is_err());
+    assert!(matches!(
+        s.learning_prepare(&caller, &"c".repeat(32), &bc, NOW),
+        Err(DENIED)
+    ));
+    assert_eq!(
+        s.db.query_row("SELECT count(*) FROM history_corrections", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
 fn real_history_writer_invalidates_cloud_proof_and_rejects_scope_mixing() {
     let (_dir, mut s, c, caller) = open();
     local(&mut s, &c, "周一");

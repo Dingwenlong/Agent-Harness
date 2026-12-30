@@ -576,6 +576,10 @@ fn ctsk11_history_proof_changes_on_same_wire_after_correction() {
 }
 
 fn correct_answer(db: &Connection, c: &Case, old: &str, current: &str) {
+    correct_answer_to(db, c, old, current, "assistant");
+}
+
+fn correct_answer_to(db: &Connection, c: &Case, old: &str, current: &str, role: &str) {
     // A synthetic confirmed decision, not a public API for creating one.
     assert_eq!(
         db.execute(
@@ -586,9 +590,9 @@ fn correct_answer(db: &Connection, c: &Case, old: &str, current: &str) {
             ctsk9_sha256(json_array('ctsk11.correction',a.owner_id,a.space_id,
               a.residence,a.purpose,a.recipient,a.anchor,b.anchor,0,'replace',?3,'fixture'))
          FROM history_cloud_anchor a JOIN history_cloud_anchor b
-           USING(owner_id,space_id,residence,purpose,recipient,role)
-         WHERE a.task_id=?1 AND b.task_id=?2 AND a.role='assistant'",
-            params![old, current, c.target().registration],
+           USING(owner_id,space_id,residence,purpose,recipient)
+         WHERE a.task_id=?1 AND b.task_id=?2 AND a.role='assistant' AND b.role=?4",
+            params![old, current, c.target().registration, role],
         )
         .unwrap(),
         1

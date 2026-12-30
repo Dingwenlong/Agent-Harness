@@ -218,6 +218,39 @@ fn correction(action: &str, local: bool) -> Value {
 }
 
 #[test]
+fn history_corrections_validate_raw_characters_even_with_matching_digests() {
+    let actor = ExecutionAuthority::desktop(TARGET, KEY).unwrap();
+    for action in ["history.correct", "history.withdraw"] {
+        let mut data = correction(action, true);
+        let mut tuple: Value =
+            serde_json::from_str(data["proof"]["original"].as_str().unwrap()).unwrap();
+        for separator in [
+            "\n", "\t", "\r\n", "\r", "\x01", "\x0b", "\x7f", "\u{85}", "\u{9f}", "\u{061c}",
+            "\u{200e}", "\u{200f}", "\u{2028}", "\u{202e}", "\u{2066}", "\u{2069}",
+        ] {
+            let body = format!("first{separator}second");
+            tuple[4] = json!(agent_proto::sha256(body.as_bytes()));
+            let raw = tuple.to_string();
+            data["previous"] = json!(body);
+            data["target"] = json!(agent_proto::digest(&(
+                "history.message.v1",
+                KEY,
+                SPACE,
+                "",
+                &raw
+            )));
+            data["proof"]["original"] = json!(raw);
+            assert_eq!(
+                intent(&actor, &data, action, Some(SPACE)).is_ok(),
+                matches!(separator, "\n" | "\t"),
+                "{action} {separator:?}"
+            );
+        }
+    }
+    assert!(bot::original(&json!({"note":"a\u{0085}b"})).is_err());
+}
+
+#[test]
 fn history_corrections_disclose_both_anchors_and_consequences_in_all_languages() {
     let actor = ExecutionAuthority::desktop(TARGET, KEY).unwrap();
     let ui = Lite::automated().unwrap();

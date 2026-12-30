@@ -43,6 +43,41 @@ struct Topic {
     decision: bool,
 }
 
+// A corrected goal stands on its own. Its ordinary reply may match a
+// different query, but neither role supplies terms for the other one.
+// Ordinary answers still use their question for context.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Evidence {
+    Goal,
+    Reply,
+    Pair,
+}
+
+impl Evidence {
+    fn role(self) -> usize {
+        usize::from(self != Self::Goal)
+    }
+
+    fn fields<T>(self, [goal, reply]: [Option<T>; 2]) -> [Option<T>; 2] {
+        match self {
+            Self::Goal => [goal, None],
+            Self::Reply => [None, reply],
+            Self::Pair => [goal, reply],
+        }
+    }
+}
+
+fn version_token(word: &str) -> bool {
+    if let Some(version) = word.strip_prefix('v') {
+        return version.starts_with(|c: char| c.is_ascii_digit());
+    }
+    word.split_once('.').is_some_and(|(major, minor)| {
+        !major.is_empty()
+            && major.bytes().all(|b| b.is_ascii_digit())
+            && minor.starts_with(|c: char| c.is_ascii_digit())
+    })
+}
+
 impl Topic {
     fn new(query: &str) -> Self {
         let decision = contains(query, DECISIONS);
@@ -81,10 +116,14 @@ impl Topic {
         // identifier. A competing product with the same version and number
         // must not become a fallback when the named product is missing.
         for (name, version) in super::words(&subject).zip(super::words(&subject).skip(1)) {
-            if version
-                .strip_prefix('v')
-                .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
-                && words.contains(name)
+            let short_name = name.len() == 2
+                && name.bytes().all(|b| b.is_ascii_alphabetic())
+                && !matches!(
+                    name,
+                    "an" | "as" | "at" | "by" | "in" | "is" | "of" | "on" | "to"
+                );
+            if version_token(version)
+                && (short_name || words.contains(name))
                 && !matches!(name, "version" | "check" | "find" | "release")
             {
                 identifiers.insert(name.to_owned());
@@ -134,16 +173,26 @@ impl Topic {
         found
     }
 
-    fn score(&self, body: [Option<&str>; 2], fixed: [bool; 2]) -> Option<(bool, usize, usize)> {
-        // Do not silently infer a corrected question from its answer or
-        // promote an answer merely because its question was corrected.
-        let role = if fixed[0] && !fixed[1] { 0 } else { 1 };
-        body[role]?;
-        let corrected = fixed[role];
+    fn score(&self, body: [Option<&str>; 2], fixed: [bool; 2]) -> Option<(bool, usize, Evidence)> {
+        if fixed == [true, false] {
+            return self
+                .score_role(body, Evidence::Goal, true)
+                .or_else(|| self.score_role(body, Evidence::Reply, false));
+        }
+        self.score_role(body, Evidence::Pair, fixed[1])
+    }
+
+    fn score_role(
+        &self,
+        body: [Option<&str>; 2],
+        evidence: Evidence,
+        corrected: bool,
+    ) -> Option<(bool, usize, Evidence)> {
+        body[evidence.role()]?;
         if self.decision && !corrected {
             return None;
         }
-        let found = self.matches([body[0], if role == 1 { body[1] } else { None }]);
+        let found = self.matches(evidence.fields(body));
         if !self
             .identifiers
             .iter()
@@ -163,7 +212,7 @@ impl Topic {
                     )
             });
         (strong || (self.decision && (self.words.is_empty() || found.len() == self.words.len())))
-            .then_some((corrected, found.len(), role))
+            .then_some((corrected, found.len(), evidence))
     }
 }
 
@@ -179,8 +228,9 @@ pub(super) fn select(reader: &mut Reader, assembly: &mut Assembly, query: &str) 
     let mut excluded = HashSet::new();
     reader.ranked(
         |body, fixed| topic.score(body, fixed),
-        |(corrected, _, role), pair| {
+        |(corrected, _, evidence), pair| {
             matched = true;
+            let pair = evidence.fields(pair);
             let terms = topic.matches(pair.each_ref().map(|s| s.as_ref().map(Piece::text)));
             if pair
                 .iter()
@@ -195,7 +245,7 @@ pub(super) fn select(reader: &mut Reader, assembly: &mut Assembly, query: &str) 
             if !excluded.is_disjoint(&terms) {
                 return true;
             }
-            let Some(piece) = &pair[role] else {
+            let Some(piece) = &pair[evidence.role()] else {
                 return true;
             };
             if let Some((fixed, keys, prior)) = chosen
@@ -247,6 +297,44 @@ pub(super) fn select(reader: &mut Reader, assembly: &mut Assembly, query: &str) 
     // Do not fill an exact lookup with the latest unrelated answer. Fresh
     // requests containing numbers are still allowed without any history.
     Ok(matched || !topic.identifiers.is_empty() || !topic.names.is_empty())
+}
+
+#[test]
+fn corrected_goal_does_not_mask_the_answer() {
+    let body = [Some("Atlas 方案"), Some("Sparrow 通知")];
+    let fixed = [true, false];
+    assert_eq!(
+        Topic::new("atlas sparrow").score(body, fixed),
+        Some((true, 1, Evidence::Goal))
+    );
+    assert_eq!(
+        Topic::new("sparrow").score(body, fixed),
+        Some((false, 1, Evidence::Reply))
+    );
+    assert!(Topic::new("sparrow 最新决定").score(body, fixed).is_none());
+    assert!(Topic::new("sparrow")
+        .score([body[0], None], fixed)
+        .is_none());
+}
+
+#[test]
+fn short_product_and_bare_version_stay_together() {
+    for name in ["atlas", "ai"] {
+        for version in ["2.1", "v2.1"] {
+            let query = Topic::new(&format!("请查 {name} {version}"));
+            let other = format!("Other {version}");
+            let actual = format!("已采用 {version}");
+            assert!(query.score([None, Some(&other)], [false; 2]).is_none());
+            assert!(query
+                .score([Some(name), Some(&actual)], [false; 2])
+                .is_some());
+        }
+    }
+    for q in ["check 2.1", "upgrade to v2.1"] {
+        assert!(Topic::new(q)
+            .score([None, Some("Other 2.1 v2.1")], [false; 2])
+            .is_some());
+    }
 }
 
 #[test]

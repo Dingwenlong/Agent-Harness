@@ -93,6 +93,11 @@ pub(super) fn visible(
         return Ok(None);
     }
     if let Some(id) = &task {
+        // A member's assignment is never an ordinary conversation source,
+        // even when the local checklist has a valid completion receipt.
+        if bots::assignment::reserved(db, owner, space, id)? {
+            return Ok(None);
+        }
         let valid:bool=db.query_row(
             "SELECT EXISTS(SELECT 1 FROM tasks t JOIN task_runs r USING(owner_id,space_id,task_id,session_id)
              JOIN tool_journal j USING(owner_id,space_id,task_id,session_id,execution_id)

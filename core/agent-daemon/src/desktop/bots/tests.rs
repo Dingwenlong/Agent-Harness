@@ -461,6 +461,105 @@ fn missing_confirm_host_preserves_authorized_reads_and_receipts_only() {
     });
 }
 
+fn checklist_assignment(ch: &mut Channel, t: &Tasks, ui: &Lite, home: &str, bot: &Value) -> Value {
+    ui.set_locale("en");
+    let draft = submit(
+        ch,
+        t,
+        json!({"action":"bot.revision.save","bot_id":bot,"base_version":0,"expected":0,
+        "role":"清单","instructions":"保留顺序。","deliverable":"清单","requirements":["核实条目"]}),
+        None,
+    );
+    ui.set_locale("zh-TW");
+    let trial = submit(
+        ch,
+        t,
+        json!({"action":"bot.trial","bot_id":bot,"draft_id":draft["target_id"],
+        "draft_rev":1,"expected":0,"sample":"打开清单；核实条目"}),
+        Some(home),
+    );
+    let published = submit(
+        ch,
+        t,
+        json!({"action":"bot.revision.publish","space":home,"bot_id":bot,"trial_id":trial["target_id"],"expected":0}),
+        None,
+    );
+    assert_eq!(published["bot_id"], *bot);
+    ui.set_locale("zh-CN");
+    let active = submit(
+        ch,
+        t,
+        json!({"action":"bot.binding.enable","version":1,"bot_id":bot,"trial_id":trial["target_id"],"expected":0}),
+        Some(home),
+    );
+    assert_eq!(active["binding"]["status"], "verified");
+
+    let sid = &nonce().unwrap()[..32];
+    let goal = "核对库存；检查送货单";
+    let draft = json!({"space":home,"id":sid,"generation":0,"goal":goal,
+        "model":"auto","kind":"","sources":[],"message":null});
+    let generation = store(t, Some(home), true, |db, _| {
+        db.write_session(serde_json::from_value(draft).unwrap())
+    })
+    .unwrap();
+    json!({"action":"assignment.request","bot_id":bot,"version":1,"expected":1,
+        "session":sid,"generation":generation,"goal":goal})
+}
+
+#[test]
+fn desktop_learning_lite_member_history_stays_private_with_bots_off() {
+    let mut exercised = false;
+    runtime::root::with_learning_profile(|root, ledger, version| {
+        if version != 11 {
+            return;
+        }
+        let mut t = Tasks::new(root, ledger.authority.clone());
+        let owner = ledger.owner.clone();
+        let home = &agent_proto::digest(&("task_space_v1", &owner, "home"))[..32];
+        t.inner.lock().unwrap().attach(ledger);
+        let base = t
+            .call(json!({"op":"task_space_v1","create":false,"owner":owner}))
+            .unwrap();
+        let ui = Arc::new(Lite::automated().unwrap());
+        let mut ch = Channel::new(Some(ui.clone()));
+        ch.negotiate(&mut t, true, false, &mut base.clone());
+        assert!(t.center_bots);
+        let bot = &submit(
+            &mut ch,
+            &t,
+            json!({"action":"bot.create","label":"清单助理"}),
+            None,
+        )["bot_id"];
+        let request = checklist_assignment(&mut ch, &t, &ui, home, bot);
+        submit(&mut ch, &t, request.clone(), Some(home));
+        store(&t, Some(home), true, |db, _| db.checklist_drain()).unwrap();
+        let list = json!({"op":"bot.read","space":home,"request":{"action":"assignment.list","bot_id":bot}});
+        assert_eq!(
+            rpc(&mut ch, &t, list).unwrap()["items"][0]["state"],
+            "completed"
+        );
+        drop(ch);
+
+        // Same workspace, learning on but no member capability. Ordinary
+        // local history must still work, ruling out an empty, disabled list.
+        let mut reader = Channel::new(Some(ui));
+        let mut hello = base;
+        reader.negotiate(&mut t, false, true, &mut hello);
+        assert!(!t.center_bots);
+        assert!(hello["learning_actions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("history.correct")));
+        accepted_checklist(&t, home, false);
+        let history = json!({"op":"bot.read","space":home,"request":{"action":"history.list","domain":"project"}});
+        let rows = rpc(&mut reader, &t, history).unwrap();
+        assert_eq!(rows["items"].as_array().unwrap().len(), 1);
+        assert_eq!(rows["items"][0]["text"], "核实场地；准备清单");
+        exercised = true;
+    });
+    assert!(exercised);
+}
+
 #[test]
 fn desktop_member_approval_replay_maintenance_and_connection_fences() {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -564,48 +663,7 @@ fn desktop_member_approval_replay_maintenance_and_connection_fences() {
         assert_eq!(COUNT.load(Ordering::SeqCst), 2);
         let ui = Arc::new(Lite::automated().unwrap());
         ch.ui = Some(ui.clone());
-        ui.set_locale("en");
-        let draft = submit(
-            &mut ch,
-            &t,
-            json!({"action":"bot.revision.save","bot_id":bot,"base_version":0,"expected":0,
-            "role":"清单","instructions":"保留顺序。","deliverable":"清单","requirements":["核实条目"]}),
-            None,
-        );
-        ui.set_locale("zh-TW");
-        let trial = submit(
-            &mut ch,
-            &t,
-            json!({"action":"bot.trial","bot_id":bot,"draft_id":draft["target_id"],
-            "draft_rev":1,"expected":0,"sample":"打开清单；核实条目"}),
-            Some(home),
-        );
-        let published = submit(
-            &mut ch,
-            &t,
-            json!({"action":"bot.revision.publish","space":home,"bot_id":bot,"trial_id":trial["target_id"],"expected":0}),
-            None,
-        );
-        assert_eq!(published["bot_id"], *bot);
-        ui.set_locale("zh-CN");
-        let active = submit(
-            &mut ch,
-            &t,
-            json!({"action":"bot.binding.enable","version":1,"bot_id":bot,"trial_id":trial["target_id"],"expected":0}),
-            Some(home),
-        );
-        assert_eq!(active["binding"]["status"], "verified");
-
-        let sid = &nonce().unwrap()[..32];
-        let goal = "核对库存；检查送货单";
-        let draft = json!({"space":home,"id":sid,"generation":0,"goal":goal,
-            "model":"auto","kind":"","sources":[],"message":null});
-        let generation = store(&t, Some(home), true, |db, _| {
-            db.write_session(serde_json::from_value(draft).unwrap())
-        })
-        .unwrap();
-        let assignment = json!({"action":"assignment.request","bot_id":bot,"version":1,"expected":1,
-            "session":sid,"generation":generation,"goal":goal});
+        let assignment = checklist_assignment(&mut ch, &t, &ui, home, bot);
         let delegated = prepare(&mut ch, &t, assignment.clone(), Some(home)).unwrap();
         let original = rpc(&mut ch, &t, delegated.clone()).unwrap();
         assert_eq!(original["status"], "accepted", "{original}");

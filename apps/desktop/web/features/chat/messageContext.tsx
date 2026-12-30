@@ -26,22 +26,37 @@ export function ContextReceipt({space,session,turn}:{space:string;session:string
   return <>
     <button className="ct-minor ctx-source-link" type="button" aria-haspopup="dialog"
       onClick={()=>show(true)}>{tr("ctx.receipt")}</button>
-    {visible&&createPortal(<ReceiptReader request={{action:"context",op:"sources",space,session,position,version}}
+    {visible&&createPortal(<ReceiptReader key={JSON.stringify([space,session,position,version])}
+      request={{action:"context",op:"sources",space,session,position,version}}
       close={()=>show(false)}/>,document.body)}
   </>
 }
 
 function ReceiptReader({request,close}:{request:SourceRequest;close:()=>void}){
   const [items,display]=useState<HistorySource[]>()
+  const [error,report]=useState("")
   const {space,session,position,version}=request
   useEffect(()=>{
     let live=true,timer:ReturnType<typeof setTimeout>
     const hide=()=>{live=false;display(undefined);close()}
-    async function read(){
+    async function read(attempt=0){
+      if(!live)return
       const reply=await lookup(request).catch(()=>null)
       if(!live)return
-      display(reply?.items??[])
-      if(reply?.items?.length)timer=setTimeout(read,5000)
+      // Model discovery and preview share this channel on session reopen.
+      // Only retry a busy read. Loss of authority must clear the text now.
+      if(reply?.error==="ERR_PLAN_BUSY"&&attempt<5){
+        display(undefined)
+        timer=setTimeout(()=>void read(attempt+1),100*2**attempt)
+        return
+      }
+      if(reply?.error||!reply?.items){
+        display(undefined)
+        report(reply?.error||"ERR_HISTORY_UNAVAILABLE")
+        return
+      }
+      display(reply.items)
+      if(reply.items.length)timer=setTimeout(()=>void read(),5000)
     }
     const off=window.harness.projects.console.onDisconnect(hide)
     window.addEventListener("blur",hide)
@@ -49,7 +64,8 @@ function ReceiptReader({request,close}:{request:SourceRequest;close:()=>void}){
     return ()=>{live=false;off();clearTimeout(timer);window.removeEventListener("blur",hide)}
   },[space,session,position,version])
   return <Sheet title={tr("ctx.receipt")} close={close}>
-    <section className="history-reader" aria-busy={!items}>
+    <section className="history-reader" aria-busy={!items&&!error}>
+      {error&&<p role="alert">{status(error)}</p>}
       {items&&!items.length&&<p role="status">{tr("ctx.noSources")}</p>}
       {items?.map(item=><article key={item.ref} className="history-selection">
         <strong>{tr("history."+item.role)} · {item.session} · {item.position} · v{item.version}</strong>

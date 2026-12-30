@@ -8,7 +8,7 @@ import {tmpdir} from "node:os"
 import {join,resolve} from "node:path"
 import {build} from "esbuild"
 import {_electron} from "playwright-core"
-import {isolated,pairedDesktop} from "./runtimeFixture.mjs"
+import {initializeDesktopProfile,isolated,pairedDesktop} from "./runtimeFixture.mjs"
 
 function mockLease(app,receive,daemon){
   const state=app.planFixture??={rev:7,reads:0,selected:undefined,models:[],calls:[],prompts:[],confirm:true}
@@ -238,6 +238,9 @@ try{
     const release=join(root,"target","release")
     await mkdir(release,{recursive:true})
     const bin=process.platform==="win32"?"agent-daemon.exe":"agent-daemon"
+    // Windows desktop stdio opens existing ledgers only. Seed this empty
+    // profile with the isolated debug daemon, then test the release binary.
+    if(process.platform==="win32")await initializeDesktopProfile(root,profile,resolve("../../target/debug",bin))
     await copyFile(resolve("../../target/release",bin),join(release,bin))
     await mkdir(dir,{recursive:true})
     await cp("dist",join(dir,"dist"),{recursive:true})

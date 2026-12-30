@@ -298,6 +298,31 @@ fn directory_members_share_only_explicit_read_and_adoption() {
         .clone();
     s.directory_gateway(p,&json!({"action":"switch","on":false,"revision":rev,"operation":nonce().unwrap()[..32].to_owned()}),NOW).unwrap();
     assert!(!live(&s, 1));
+    // Neither member's completed checklist becomes an ordinary conversation
+    // after its method has been revoked or the directory is offline.
+    let term = "核实首版目标";
+    let messages = s
+        .learning_read(
+            &c,
+            &json!({
+                "action":"history.list","domain":"project","query":term
+            }),
+        )
+        .unwrap();
+    assert_eq!(messages["items"], json!([]));
+    let reader = s
+        .checklist_readers()
+        .unwrap()
+        .open(s.authority.as_ref().unwrap())
+        .unwrap();
+    let query = serde_json::from_value(json!({
+        "project_ref":p,"mode":"search","query":term,"limit":20
+    }))
+    .unwrap();
+    let results = checklist::history::History::default()
+        .find(&reader, query)
+        .unwrap();
+    assert_eq!(results["items"], json!([]));
     let (sid, key) = published.unwrap();
     assert!(s.learning(p, &sid, "learn", key).is_err());
     assert_eq!(

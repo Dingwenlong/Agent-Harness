@@ -245,9 +245,9 @@ impl History {
         };
         // The cursor refers to the last inspected role, not a count or an
         // offset. Include that turn once more if it has another role.
-        // Sorting by the effective target does not remove older originals.
-        // Include the sort key in the cursor so paging never promotes an
-        // already inspected result merely because its timestamp is older.
+        // A local correction promotes only the goal. Split that turn into
+        // two visits: its goal in the priority pass and its unverified
+        // response in chronological order. Keep ordinary turns together.
         let corrected = if db
             .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .map_err(db_error)?
@@ -261,14 +261,16 @@ impl History {
         };
         let mut select=db.prepare(&format!("WITH matches AS (
            SELECT h.touched,t.session_id,t.position,t.version,
-             (t.session_id,t.position,t.version) IN ({corrected}) AS priority
+             (t.session_id,t.position,t.version) IN ({corrected}) AS promoted
            FROM visible_sessions h JOIN session_turns t USING(owner_id,space_id,session_id)
            WHERE h.owner_id=?1 AND h.space_id=?2 AND h.archived=0
            AND t.version=(SELECT max(v.version) FROM session_turns v
              WHERE v.owner_id=t.owner_id AND v.space_id=t.space_id AND v.session_id=t.session_id AND v.position=t.position)
            )
-           SELECT touched,session_id,position,version,priority FROM matches
-           WHERE (?3 IS NULL OR (priority,touched,session_id,position,version)<=(?3,?4,?5,?6,?7))
+           SELECT touched,session_id,position,version,priority,promoted FROM matches
+           CROSS JOIN (SELECT 1 AS priority UNION ALL SELECT 0)
+           WHERE (priority=0 OR promoted)
+             AND (?3 IS NULL OR (priority,touched,session_id,position,version)<=(?3,?4,?5,?6,?7))
            ORDER BY priority DESC,touched DESC,session_id DESC,position DESC,version DESC LIMIT 256")).map_err(db_error)?;
         let mut rows = select
             .query(params![
@@ -301,6 +303,7 @@ impl History {
                 last = Some(p);
                 continue;
             };
+            let promoted: bool = r.get(5).map_err(db_error)?;
             let first = start
                 .as_ref()
                 .filter(|s| {
@@ -310,8 +313,9 @@ impl History {
                         && s.position == p.position
                         && s.version == p.version
                 })
-                .map_or(0, |s| s.role + 1);
-            for role in first..2 {
+                .map_or(usize::from(promoted && p.priority == 0), |s| s.role + 1);
+            let end = if p.priority == 1 { 1 } else { 2 };
+            for role in first..end {
                 p.role = role;
                 if let Some((mut item, range)) = turn.fragment(db, owner, space, role, term)? {
                     let n = serde_json::to_vec(&item).map_err(|_| HIDDEN)?.len() + 100;

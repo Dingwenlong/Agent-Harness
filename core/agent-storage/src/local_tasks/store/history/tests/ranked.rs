@@ -58,6 +58,52 @@ fn exact_identifiers_precede_the_verified_window_and_recent_turns() {
 }
 
 #[test]
+fn corrected_goal_selection_does_not_merge_reply_terms() {
+    let (_path, mut store, c) = fixture();
+    store.upgrade_test_v10().unwrap();
+    store.upgrade_test_v11().unwrap();
+    let db = &mut store.db;
+    c.policy(db, "project", "project");
+    let old = independent(db, &c, "会议", "原安排");
+    let current = independent(db, &c, "Atlas 更正稿", "Lumen 提到 Sparrow。");
+    let separate = independent(db, &c, "另一场", "Sparrow 已批准。");
+    independent(db, &c, "Other 2.1", "Other v2.1 可用。");
+    correct_answer_to(db, &c, &old, &current, "user");
+    let other = Case::new(db, Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
+    let p = other.draft(db, "请查 Lumen");
+    let found = prepare(db, &p, &Options::default()).unwrap();
+    assert_eq!(found.parts.len(), 1);
+    assert_eq!(found.parts[0][1], current);
+    assert_eq!(found.parts[0][2], "assistant");
+    let p = other.draft(db, "Lumen 最新决定");
+    assert!(matches!(prepare(db, &p, &Options::default()), Err(CHOOSE)));
+
+    // Sparrow appears in the unselected answer, not the confirmed goal.
+    // Its independent record must survive both choosing and excluding Atlas.
+    let p = other.draft(db, "请查 Atlas Sparrow");
+    let chosen = prepare(db, &p, &Options::default()).unwrap();
+    assert_eq!(chosen.parts.len(), 2);
+    assert_eq!(chosen.parts[0][1], current);
+    assert_eq!(chosen.parts[0][2], "user");
+    assert_eq!(chosen.parts[1][1], separate);
+    let excluded = Options {
+        excluded: vec![id(db, &other, "Atlas 更正稿")],
+        ..Default::default()
+    };
+    let remaining = prepare(db, &p, &excluded).unwrap();
+    assert_eq!(remaining.parts.len(), 1);
+    assert_eq!(remaining.parts[0][1], separate);
+
+    for q in ["请查 Atlas 2.1", "请查 AI v2.1"] {
+        let p = other.draft(db, q);
+        assert!(prepare(db, &p, &Options::default())
+            .unwrap()
+            .parts
+            .is_empty());
+    }
+}
+
+#[test]
 fn confirmed_decision_overrides_fake_text_and_invalidates_inflight_proof() {
     let (_path, mut store, c) = fixture();
     store.upgrade_test_v10().unwrap();

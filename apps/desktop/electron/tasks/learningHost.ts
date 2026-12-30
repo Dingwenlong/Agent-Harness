@@ -19,6 +19,8 @@ const isDraft=(v:unknown):v is typeof draftKinds[number]=>draftKinds.some(k=>k==
 const proof=(v:Fields)=>createHash("sha256").update(JSON.stringify(v)).digest("hex")
 const text=(s:unknown,max:number):s is string=>typeof s==="string"&&s.length<=max*2&&[...s].length<=max&&
   !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(s)
+// Match the storage/Lite disclosure policy without changing the bytes bound by the anchor.
+const historyText=(s:unknown,max:number):s is string=>text(s,max)&&!/[\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(s)
 function check(condition:unknown):asserts condition{if(!condition)throw Error("ERR_LEARNING_CHANGED")}
 
 export function learningHost(send:Rpc,features:string[],actions:string[],journal:LearningJournal,
@@ -135,14 +137,14 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
       if(action==="history.list"){
         exact("query","page")
         const {query="",page=0}=input
-        check(corrections&&domain==="project"&&text(query,128)&&revision(page,0)&&page<=1_000_000)
+        check(corrections&&domain==="project"&&historyText(query,128)&&revision(page,0)&&page<=1_000_000)
         const {items,next}=await read({...request,query,page})
         check(Array.isArray(items)&&items.length<=12&&(next==null||next===page+1&&next<=1_000_000))
         // Let the picker compare scopes across pages without disclosing or accepting durable IDs.
         const alias=(field:string,value:string)=>createHmac("sha256",groups).update(JSON.stringify([scope,field,value])).digest("hex").slice(0,32)
         return {next:next??undefined,items:items.map((row:Fields)=>{
           const {target,position,version,role,text:body,residence,revision:rev,state,replacement,selectable,audience,session:id,scope:range}=row
-          check(hex(target,64)&&revision(position,0)&&revision(version)&&text(body,4096)&&body.length>0&&body.length<=4096&&
+          check(hex(target,64)&&revision(position,0)&&revision(version)&&historyText(body,4096)&&body.trim().length>0&&body.length<=4096&&
             (role==="goal"||role==="response")&&(range==="project"||range==="session")&&
             (residence==="cloud"||residence==="local"&&role==="goal"&&range==="session")&&
             (hex(id)||hex(id,64))&&hex(audience,64)&&revision(rev,0)&&typeof selectable==="boolean"&&

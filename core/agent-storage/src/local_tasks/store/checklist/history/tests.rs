@@ -31,6 +31,83 @@ fn locate(space: &str, item: &Value) -> Query {
 }
 
 #[test]
+fn member_assignments_are_not_ordinary_history() {
+    let (_path, mut db, a, space) = fixture();
+    db.upgrade_test_v9().unwrap();
+    db.upgrade_test_v10().unwrap();
+    db.upgrade_test_v11().unwrap();
+    let bot = bots::seed(&mut db, &space);
+    let sid = "1234567890abcdef1234567890abcdef";
+    let goal = "核实库存；整理物料";
+    let generation = db
+        .write_session(
+            serde_json::from_value(json!({
+                "space":space,"id":sid,"generation":0,"goal":goal,
+                "model":"auto","kind":"","sources":[],"message":null
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    bots::call(
+        &mut db,
+        Some(&space),
+        json!({
+            "action":"assignment.request","session":sid,"bot_id":bot,
+            "generation":generation,"version":1,"expected":1,"goal":goal
+        }),
+    );
+    db.workers.join().unwrap();
+    // Prove this completed assignment otherwise passes the frozen SQL view.
+    let anchor: String = db.db.query_row(
+        "SELECT h.anchor FROM history_local_anchor h JOIN assignment_origin a
+         ON a.owner_id=h.owner_id AND a.space_id=h.space_id AND a.task_id=json_extract(h.anchor,'$[5]')
+         WHERE h.owner_id=? AND h.space_id=? AND h.session_id=?",
+        params![OWNER,space,sid], |r|r.get(0)
+    ).unwrap();
+    let member = digest(&("history.message.v1", OWNER, &space, "", &anchor));
+    let g = sessions::head(&db.db, OWNER, &space, sid).unwrap().0;
+    append(&mut db, &space, sid, g, "普通请求", "已停止生成。", false);
+    db.enable_learning_recall(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+        true,
+    )))
+    .unwrap();
+    let caller = db.bot_caller(Some(space.clone()), true).unwrap();
+    let reader = db.checklist_readers().unwrap().open(&a).unwrap();
+    let check = |db: &Store| {
+        let list = History::default()
+            .find(&reader, query(&space, "search"))
+            .unwrap();
+        assert_eq!(list["items"].as_array().unwrap().len(), 1);
+        assert_eq!(list["items"][0]["text"], "普通请求");
+        let result = db
+            .learning_read(
+                &caller,
+                &json!({"action":"history.list","domain":"project"}),
+            )
+            .unwrap();
+        assert_eq!(result["items"].as_array().unwrap().len(), 1);
+        let ordinary = &result["items"][0];
+        assert_eq!(ordinary["text"], "普通请求");
+        let target = ordinary["target"].as_str().unwrap();
+        for (old, new) in [(member.as_str(), target), (target, member.as_str())] {
+            let request = json!({"action":"history.correct","domain":"project","target":old,
+                "expected":0,"source":new,"source_rev":0});
+            assert!(db
+                .learning_prepare(&caller, OP, &request, 1_890_000_000_000)
+                .is_err());
+        }
+    };
+    check(&db);
+    // Learning remains on while the member is paused in maintenance mode.
+    let off = db.bot_caller(Some(space.clone()), false).unwrap();
+    let pause = json!({"action":"bot.binding.pause","bot_id":bot,"expected":1});
+    let now = 1_890_000_005_000;
+    let intent = db.bot_prepare(&off, OP, &pause, now).unwrap();
+    db.bot_commit(&off, intent, &nonce().unwrap(), now).unwrap();
+    check(&db);
+}
+
+#[test]
 fn local_correction_ranks_first_without_hiding_originals_or_breaking_paging() {
     let (_path, mut db, a, space) = fixture();
     let session = "1234567890abcdef1234567890abcdef";
@@ -75,6 +152,25 @@ fn local_correction_ranks_first_without_hiding_originals_or_breaking_paging() {
         let item = &result["items"][0];
         assert_eq!(item["text"], expected);
         assert_eq!(h.find(&r, locate(&space, item)).unwrap()["items"][0], *item);
+        cursor = result["cursor"].as_str().map(str::to_owned);
+    }
+    assert_eq!(cursor, None);
+    // An unbound answer from the promoted goal's turn keeps its original
+    // order, even across one-item pages and a cursor between roles.
+    for expected in ["核准场次", "原始场次", "three", "更正场次", "two", "one"] {
+        let result = h
+            .find(
+                &r,
+                Query {
+                    cursor,
+                    limit: 1,
+                    ..query(&space, "search")
+                },
+            )
+            .unwrap();
+        let item = &result["items"][0];
+        assert_eq!(item["text"], expected);
+        assert_eq!(item["provenance"], "unverified");
         cursor = result["cursor"].as_str().map(str::to_owned);
     }
     assert_eq!(cursor, None);

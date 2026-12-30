@@ -38,6 +38,9 @@ export function useHomeChat(space:string,session:string,plan:PlanModels|undefine
   const model=plan?.selected?.slug,config=plan?.config_revision
   const identity=JSON.stringify([space,session,model,config])
   useEffect(()=>{choose({})},[space,session,model,config])
+  // On return to the same session, wait for its fresh history handshake.
+  // Editing the current draft can keep the existing receipt link in place.
+  useEffect(()=>{allow("")},[identity,enabled])
   const key=enabled&&model&&config&&!pending?JSON.stringify([space,session,model,config,nonce,generation,body,choices]):undefined
   useEffect(()=>{
     prepare(undefined)
@@ -72,7 +75,7 @@ export function useHomeChat(space:string,session:string,plan:PlanModels|undefine
     if(!ready?.delivery?.history)return
     // A foreground return may follow a change in another client. A native
     // permission window performs its own status re-read on completion.
-    const focus=()=>{if(!document.querySelector(".ctx-reader"))refresh()}
+    const focus=()=>{if(!document.querySelector(".ctx-reader,.history-reader"))refresh()}
     window.addEventListener("focus",focus)
     return ()=>window.removeEventListener("focus",focus)
   },[ready?.delivery?.ticket])

@@ -22,6 +22,7 @@ export function Corrections({space,mode,changed,back}:Props){
   const [notice,tell]=useState("")
   const generation=useRef(0)
   const expiry=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
+  const submitting=useRef(false)
   const search=useRef<HTMLInputElement>(null),review=useRef<HTMLElement>(null)
   function clear(){
     generation.current++
@@ -38,7 +39,12 @@ export function Corrections({space,mode,changed,back}:Props){
     wait(true);tell(message)
     // A new search may keep the original selected on another page.
     // Never extend its lifetime by navigating or repeating that search.
-    expiry.current??=setTimeout(()=>reset("hc.expired"),110_000)
+    expiry.current??=setTimeout(()=>{
+      // The native challenge owns its own lifetime. Let it settle, but don't
+      // renew a selection if the user cancels after its original deadline.
+      expiry.current=undefined
+      if(!submitting.current)reset("hc.expired")
+    },110_000)
     try{
       const result=await api.read(space,{action:"history.list",domain:"project",query:term.trim(),page:index})
       if(generation.current!==epoch)return
@@ -59,22 +65,28 @@ export function Corrections({space,mode,changed,back}:Props){
     else search.current?.focus()
   },[old,next])
   async function submit(action:Action){
-    if(busy||action!=="recover"&&!old||action==="history.correct"&&!next)return
+    if(busy||submitting.current||action!=="recover"&&!old||action==="history.correct"&&!next)return
     const epoch=++generation.current
+    submitting.current=true
     wait(true);tell("")
     try{
       const result=action==="recover"?await api.recover(space):
         (await api.apply(space,{domain:"project",action,target:old!.target,expected:old!.revision,
           ...action==="history.correct"&&{source:next!.target,source_rev:next!.revision}})).status
+      submitting.current=false
       if(generation.current!==epoch)return
       if(result==="pending"){reset("ll.pending");return}
       if(result!=="none")changed?.()
       reset("")
       await read(0,result==="none"?"ll.nothing":result==="cleared"?"ll.cleared":"ll.done")
     }catch(error){
+      submitting.current=false
       if(generation.current!==epoch)return
       const code=String(error)
-      if(code.includes("ERR_LEARNING_CANCELLED")){tell("hc.cancelled");wait(false)}
+      if(code.includes("ERR_LEARNING_CANCELLED")){
+        if(!expiry.current)reset("hc.expired")
+        else{tell("hc.cancelled");wait(false)}
+      }
       else{
         if(action!=="recover")changed?.()
         reset(code.includes("ERR_LEARNING_UNKNOWN")?"ll.pending":"ll.error")

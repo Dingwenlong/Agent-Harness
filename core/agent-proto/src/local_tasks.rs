@@ -93,6 +93,23 @@ pub struct ToolPlan {
     pub items: Vec<String>,
 }
 
+/// Corrections bind the original text, including its line endings.
+/// Do not normalize a disallowed character before hashing or presenting it.
+pub fn disclosure_chars(s: &str) -> bool {
+    !s.chars().any(|c| {
+        (c.is_control() && !matches!(c, '\n' | '\t'))
+            || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    })
+}
+
+/// The desktop measures in UTF-16 and String.trim also treats a BOM as
+/// whitespace. A blank item must not invalidate an otherwise usable page.
+pub fn correction_body(s: &str) -> bool {
+    s.encode_utf16().count() <= 4096
+        && disclosure_chars(s)
+        && s.chars().any(|c| !c.is_whitespace() && c != '\u{feff}')
+}
+
 fn plain(s: &str, max: usize, multiline: bool) -> bool {
     // Block formatting controls as well as ordinary control characters.
     !s.is_empty() && s == s.trim() && s.chars().count() <= max
