@@ -1,4 +1,7 @@
 //! Production review, selection and approval paths, on an isolated CTSK 11.
+mod drift;
+mod prior;
+mod recall;
 use super::*;
 use crate::local_tasks::authority::{nonce, ExecutionAuthority};
 use std::sync::{
@@ -287,6 +290,64 @@ fn workflow_shared_approval_loses_exact_witness_and_candidate_regression_is_bloc
 }
 
 #[test]
+fn workflow_legacy_shared_method_keeps_card_and_only_allows_tightening() {
+    let (_p, mut db, c, skill, _live) = fixture();
+    let space = project_id(OWNER);
+    local(&mut db, 820, true);
+    local_goal(&mut db, 821, true, "核实；核实；整理");
+    let create = |db: &mut Store, label: &str| {
+        bots::call(db, None, json!({"action":"bot.create","label":label}))["bot_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let current = create(&mut db, "本次核准");
+    let old = create(&mut db, "存量共享");
+    let method = json!({"kind":"skill","id":skill["slug"],"version":1,"digest":skill["digest"]});
+    let grant = |bot: &str, usage: &str| {
+        json!({"action":"learning.propose","domain":"project","expected":0,"kind":"method",
+            "method":method,"usage":usage,"recipient":bot})
+    };
+    submit(&mut db, &c, grant(&current, "shared"));
+    let key = bots::method_scope::Key::from_spec(&method).unwrap();
+    // Recreate the old shape under the original constraints. The second
+    // recipient has a grant, but no promotion evidence of their own.
+    let target = digest(&("method.decision.v1", OWNER, &space, &key, &old, "shared"));
+    let inserted = db.db.execute(
+        "INSERT INTO learning_decision(owner_id,space_id,domain,registration,op_key,action,kind,
+         target,revision,expected,request_digest,decision_digest,result_digest,accepted_ms,draft_json,policy_revision)
+         SELECT owner_id,space_id,domain,registration,?1,action,kind,?2,revision,expected,
+         request_digest,decision_digest,ctsk9_sha256(json_array(domain,kind,?2,revision,action,
+            request_digest,decision_digest,json_remove(draft_json,'$.restrictions') || '')),
+         accepted_ms,json_remove(draft_json,'$.restrictions'),policy_revision
+         FROM learning_decision WHERE kind='method' AND action='learning.propose'",
+        rusqlite::params![&nonce().unwrap()[..32], target],
+    ).unwrap();
+    assert_eq!(inserted, 1);
+    let card = |db: &Store, bot: &str| {
+        db.learning_read(
+            &c,
+            &json!({"action":"learning.list","domain":"project","recipient":bot}),
+        )
+        .unwrap()["methods"][0]
+            .clone()
+    };
+    let row = card(&db, &old);
+    assert_eq!(row["gate"], "eligible");
+    assert_eq!(row["granted"], true);
+    assert_eq!(row["retired"], true);
+    assert_eq!(row["body"], "");
+    assert_eq!(row["checks"], json!([]));
+    assert!(row.get("promotion").is_none() && row.get("source_task").is_none());
+    assert_eq!(key.check(&db.db, OWNER, &space, &old), Err(DENIED));
+    assert!(prepare(&db, &c, &grant(&old, "shared")).is_err());
+    submit(&mut db, &c, grant(&old, "remove"));
+    assert_eq!(card(&db, &old)["disabled"], true);
+    key.check(&db.db, OWNER, &space, &current).unwrap();
+    assert_ne!(card(&db, &current)["retired"], true);
+}
+
+#[test]
 fn workflow_promotion_retraction_blocks_member_review_and_derived_memory() {
     let (_p, mut db, c, skill, _live) = fixture();
     let space = project_id(OWNER);
@@ -359,6 +420,19 @@ fn workflow_promotion_retraction_blocks_member_review_and_derived_memory() {
             .clone()
     };
     assert_eq!(items(&db).as_array().unwrap().len(), 2);
+    let catalog = |db: &Store, page: i64| {
+        db.learning_read(
+            &c,
+            &json!({"action":"learning.list","domain":"project","recipient":bot,"page":page}),
+        )
+        .unwrap()
+    };
+    let before = catalog(&db, 0);
+    assert!(before["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|h| h["task"] == task));
     let row = db.detail(&space, &witness).unwrap();
     let a = &row["artifacts"][0];
     db.outcomes(
@@ -366,6 +440,19 @@ fn workflow_promotion_retraction_blocks_member_review_and_derived_memory() {
         "version":a["version"],"hash":a["hash"],"decision":a["decision"]}),
     )
     .unwrap();
+    let after = catalog(&db, 0);
+    let card = &after["methods"][0];
+    assert_eq!(card["gate"], "eligible");
+    assert_eq!(card["retired"], true);
+    assert_eq!(card["body"], "");
+    assert_eq!(card["checks"], json!([]));
+    assert!(card.get("promotion").is_none() && card.get("source_task").is_none());
+    let mut expected = before["history"].clone();
+    for row in expected.as_array_mut().unwrap() {
+        row["retired"] = json!(true);
+    }
+    assert_eq!(after["history"], expected);
+    assert_eq!(catalog(&db, 1)["history"], expected);
     assert!(legacy::accept(&mut db, &space, &pending).is_err());
     assert!(db.learning_read(&c, &preview).is_err());
     assert_eq!(items(&db), json!([]));

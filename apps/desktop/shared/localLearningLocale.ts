@@ -29,6 +29,7 @@ export const localLearningLocale={
   "ll.bot":["当前成员","This Bot","目前成員"],
   "ll.hint":["仅保存在本机，不会发送给模型。","Saved on this device. Never sent to a model.","僅儲存在本機，不會傳送給模型。"],
   "ll.placeholder":["写下要记住的内容…","What should be remembered?","寫下要記住的內容…"],
+  "ll.noteFormat":["请输入 1 至 512 个字符，不能只含空白或包含方向控制符等特殊字符。","Enter 1–512 characters. Avoid blank notes, direction markers and unsupported control characters.","請輸入 1 至 512 個字元，不能只含空白或包含方向控制符等特殊字元。"],
   "ll.review":["核对并保存","Review and save","核對並儲存"],
   "ll.edit":["修改","Edit","修改"],
   "ll.cancel":["取消","Cancel","取消"],

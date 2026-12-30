@@ -6,12 +6,12 @@
 
 ## 16 项主验
 
-**上轮 4 项缺口分开处置。** BOT-17 有迁库建议，尚未实施。WORK-07–09 已接入本机路径，待独立复核。下表同时记录另外 10 项联合补验的断言层级和边界。已签核的 WORK-10、CTX-07 保持原范围。
+**本轮复核**　`04149c0`、`0be0625` 已通过，BOT-17 按已签核的路径②延期。`6ca1db2` 的 WORK-07–09 已补 [1 项 P1 与 4 项 P2 回归](work08-09-verification.md#独立复核修订)，等待快速复验。下表同时记录另外 10 项联合补验的断言层级和边界。已签核的 WORK-10、CTX-07 保持原范围。
 
 | 编号 | 分批证据及可核对入口 | 整批判定与复验动作 |
 |---|---|---|
 | BOT-16 | [作用域及竞争写入](../../core/agent-storage/src/local_tasks/store/bots/learning/tests.rs)覆盖个人与项目键碰撞、会话归档和维护撤销。[学习接口](../../apps/desktop/test/learningIpc.mjs)核对可见字段。[四域界面](../../apps/desktop/web/features/learning/localLearning.tsx)区分个人、项目、会话和项目内成员。普通会话偏好和备注不会随成员委派带走。 | [四域联合](work07-verification.md)通过。同名项目、成员换版与切换会话时复核原始说明和可见项，项目乙的完整列表保持原样。 |
-| BOT-17 | [交接写入](../../core/agent-storage/src/local_tasks/store/bots/learning/write.rs)限制私有引用，草案依赖有效来源。[岗位模板](../../apps/desktop/electron/tasks/roleTemplate.ts)只传通用字段。 | **待决策**。[短评审](bot17-review.md)建议跨项目派生外键和撤源闭包交 CTSK 12 专项。现有模板交换不产生这类派生权，不能抵扣本项。 |
+| BOT-17 | [交接写入](../../core/agent-storage/src/local_tasks/store/bots/learning/write.rs)限制私有引用，草案依赖有效来源。[岗位模板](../../apps/desktop/electron/tasks/roleTemplate.ts)只传通用字段。 | **延期，未通过**。[短评审](bot17-review.md)已确认跨项目派生外键和撤源闭包交 CTSK 12 专项。现有模板交换不产生这类派生权，不能抵扣本项。 |
 | BOT-18 | [偏好测试](../../core/agent-storage/src/local_tasks/store/memory/tests.rs)检查独立根、显式要求与反对票。[水位夹具](ctsk11/learning_tests.py)覆盖迁前封存及第 48 至 50 根，按 `review_seen` 和 `review_pair` 去重。 | [切换与水位](work07-verification.md)按桌面调用的存储入口核对。混合模式前 48 根零配对，深度模式只消费第 49、50 根一次。未以桌面点击重复 50 次。 |
 | BOT-19 | [抑制与恢复](../../core/agent-storage/src/local_tasks/store/memory/tests.rs)拒绝恢复未采纳项和替换旧证据。[技能回归](../../core/agent-storage/src/local_tasks/store/learn/tests.rs)核对两级撤回，[学习回归](../../core/agent-storage/src/local_tasks/store/bots/learning/tests.rs)覆盖重启。 | [两端重启与倒序事件](work07-verification.md)通过。第二条独立连接持原审核引用，撤源后补同类根仍不能代替已失效证据。另有[成员推广](work08-09-verification.md)的两级撤源反例。不同于真实双窗同时编辑。 |
 | BOT-20 | [整组依据](../../core/agent-storage/src/local_tasks/store/bots/learning/evidence.rs)重验成果与验收事件。[交接草案](../../apps/desktop/web/features/learning/handoff.tsx)可改可撤，[协议回归](../../apps/desktop/test/methodHandoff.mjs)核对请求。已有成员独立批准，新成员和例行只留草案。 | [双成果交接](work07-verification.md)通过。整组审核、保存、专属授权及双回读后再撤源，旧批准失效。只核对草案，无新任务或授权。没有伪造可部分验收的状态。 |
@@ -39,4 +39,4 @@
 | CTX-01–06、CTX-08 前置及三语 | [普通历史](../../apps/desktop/test/context.mjs)、[预览](../../apps/desktop/test/planCatalog.mjs)、[会话](../../apps/desktop/test/botComposer.mjs)、[路由](../../apps/desktop/test/botRoutes.mjs)、[学习](../../apps/desktop/test/learning.mjs)、[成果](../../apps/desktop/test/outcomes.mjs)、[语言](../../apps/desktop/test/runtimeLocale.mjs) | 启用包 `botComposer`、`learningCutover`，默认包 `projectRouting`、`directory`、`distribution`、`learning`、`outcomes`、`planCatalog` 共 8 组通过。三语、四种宽度、L3 切域迟到、119 秒嵌套确认与普通会话禁入成员路径另验。复用前批历史与更正原证，模型回包为模拟。 |
 | 性能与回退 | [综合验证记录](b3-verification.md) | [千根分段重测](b3-performance.md)两轮各 8 组通过。性能批次驾驶舱最高 P95 为 125.47 ms，合并工作树为 297.98 ms，合并后原控制台最高 57.35 ms。首次旧编辑被拒、补读成功。首屏不含开库和 Electron 绘制。慢盘 `ordinary` 原有两组 P95 为 98.25、87.69 ms。[成对演练](b3-pair-review.md)已补成员未结回执，维护端禁止新增，迟到结算 5 个合成 Token、2 微美元，未交付、未重复计费。 |
 
-**待复核**　BOT-17 的 CTSK 12 边界、BOT-24 未开放部分及上述联合场景仍需单列。并发写重开距 300 ms 门槛仅 2.02 ms，持续跟踪读端收尾长尾。B3 的功能开关回退与 [B2 真实渠道和成对 Release](b2-channel-verification.md)分别签核。
+**后续补验**　BOT-24 仍需固定旧版与当前版并行、可选缺失提示和动态缩容。另需双窗竞争同一学习修订，并排查并发写重开时 `center_verify` 的长尾。已有 297.98 ms 距 300 ms 门槛仅 2.02 ms。B3 的功能开关回退与 [B2 真实渠道和成对 Release](b2-channel-verification.md)分别签核。

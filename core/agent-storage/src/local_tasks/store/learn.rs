@@ -228,11 +228,22 @@ fn get(
     hash: &str,
     state: &str,
 ) -> Result<Snapshot> {
+    Ok(qualified(db, ctx, slug, version, hash, state)?.0)
+}
+
+fn qualified(
+    db: &Connection,
+    ctx: Context<'_>,
+    slug: &str,
+    version: i64,
+    hash: &str,
+    state: &str,
+) -> Result<(Snapshot, bool)> {
     if !valid_id(slug) || version < 1 || !hex(hash, 64) {
         return Err(INVALID);
     }
-    let (raw,execution,archive):(String,String,Option<String>)=db.query_row(
-        "SELECT j.request_json,j.execution_id,s.archive_ref FROM skills s
+    let (raw,execution,archive,quality,rev):(String,String,Option<String>,String,i64)=db.query_row(
+        "SELECT j.request_json,j.execution_id,s.archive_ref,s.quality_state,s.quality_revision FROM skills s
          JOIN approvals a USING(owner_id,space_id,approval_id)
          JOIN tool_journal j USING(owner_id,space_id,execution_id)
          WHERE s.owner_id=? AND s.space_id=? AND s.slug=? AND s.version=? AND s.package_hash=? AND s.state=?
@@ -244,7 +255,7 @@ fn get(
              OR (s.state='publishing' AND a.state='consumed' AND j.state='dispatched' AND s.publish_id=j.execution_id)
              OR (s.state IN ('active','archived') AND s.quality_state!='quarantined' AND a.state='consumed'
                    AND j.state='completed' AND j.result_hash=s.package_hash AND s.publish_id=j.execution_id))",
-        params![ctx.owner,ctx.space,slug,version,hash,state],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+        params![ctx.owner,ctx.space,slug,version,hash,state],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))
     ).optional().map_err(db_error)?.ok_or(STALE)?;
     let snapshot: Snapshot = serde_json::from_str(&raw).map_err(|_| DENIED)?;
     if snapshot.slug != slug
@@ -257,7 +268,19 @@ fn get(
     {
         return Err(DENIED);
     }
-    Ok(snapshot)
+    let quality = bots::learning::workflow::effective(
+        db,
+        ctx.owner,
+        ctx.space,
+        slug,
+        version,
+        hash,
+        (&quality, rev),
+    )?;
+    if quality == "quarantined" {
+        return Err(STALE);
+    }
+    Ok((snapshot, quality == "downranked"))
 }
 
 // Verify the exact workflow versions used upstream. An archived version is
@@ -340,11 +363,21 @@ fn active(
     version: i64,
     hash: &str,
 ) -> Result<Snapshot> {
-    let skill = get(db, ctx, slug, version, hash, "active")?;
+    Ok(ranked(db, ctx, slug, version, hash)?.0)
+}
+
+fn ranked(
+    db: &Connection,
+    ctx: Context<'_>,
+    slug: &str,
+    version: i64,
+    hash: &str,
+) -> Result<(Snapshot, bool)> {
+    let (skill, downranked) = qualified(db, ctx, slug, version, hash, "active")?;
     ancestry::ordinary(db, ctx, slug, version, hash)?;
     skill.verify(db, ctx)?;
     skill.package(db, true, false)?;
-    Ok(skill)
+    Ok((skill, downranked))
 }
 
 fn search(db: &Connection, ctx: Context<'_>, query: &str) -> Result<Value> {
@@ -365,17 +398,19 @@ fn search(db: &Connection, ctx: Context<'_>, query: &str) -> Result<Value> {
         .query([ctx.owner, ctx.space, query.trim()])
         .map_err(db_error)?;
     let mut items = Vec::new();
+    let mut downranked = Vec::new();
     while let Some(row) = rows.next().map_err(db_error)? {
-        if let Ok(skill) = active(
+        if let Ok((skill, demote)) = ranked(
             db,
             ctx,
             &row.get::<_, String>(0).map_err(db_error)?,
             row.get(1).map_err(db_error)?,
             &row.get::<_, String>(2).map_err(db_error)?,
         ) {
-            items.push(skill.preview(false));
+            (if demote { &mut downranked } else { &mut items }).push(skill.preview(false));
         }
     }
+    items.append(&mut downranked);
     Ok(json!({"items":items}))
 }
 
@@ -547,5 +582,14 @@ pub(super) fn sources(db: &Connection, owner: &str, space: &str, sid: &str) -> R
     Ok(json!({"items":items}))
 }
 pub fn recover(db: &mut Connection, owner: &str) -> Result<()> {
+    if bots::learning::installed(db)? {
+        // Repair pre-fix drift before admitting desktop work, not when a
+        // read-only view or an auxiliary method connection opens.
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        bots::learning::workflow::reconcile(&tx, owner, None)?;
+        tx.commit().map_err(db_error)?;
+    }
     publish::recover(db, owner)
 }

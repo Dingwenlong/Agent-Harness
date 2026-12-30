@@ -110,6 +110,14 @@ pub fn correction_body(s: &str) -> bool {
         && s.chars().any(|c| !c.is_whitespace() && c != '\u{feff}')
 }
 
+/// A local memory is limited to 512 Unicode scalar values, including spaces.
+/// Preserve its exact bytes through disclosure, storage and layered retrieval.
+pub fn memory_body(s: &str) -> bool {
+    s.chars().count() <= 512
+        && disclosure_chars(s)
+        && s.chars().any(|c| !c.is_whitespace() && c != '\u{feff}')
+}
+
 fn plain(s: &str, max: usize, multiline: bool) -> bool {
     // Block formatting controls as well as ordinary control characters.
     !s.is_empty() && s == s.trim() && s.chars().count() <= max

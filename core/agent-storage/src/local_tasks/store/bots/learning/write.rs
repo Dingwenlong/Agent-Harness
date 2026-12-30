@@ -192,13 +192,16 @@ pub(super) fn plan(tx: &Transaction, d: &Domain, key: &str) -> Result<Value> {
     } else {
         proof["title"].as_str().ok_or(STALE)?
     };
-    if content.trim().is_empty()
-        || content.chars().count() > 512
-        || (matches!(kind, "new_member" | "routine" | "role") && !safe_handoff(content))
-        || content
-            .chars()
-            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
-    {
+    let valid = if memory {
+        agent_proto::local_tasks::memory_body(content)
+    } else {
+        !content.trim().is_empty()
+            && content.chars().count() <= 512
+            && !content
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+    };
+    if !valid || (matches!(kind, "new_member" | "routine" | "role") && !safe_handoff(content)) {
         return Err(INVALID);
     }
     let binding = if closing { &old } else { &d.binding };

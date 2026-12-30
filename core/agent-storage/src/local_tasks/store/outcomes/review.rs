@@ -159,5 +159,6 @@ pub(super) fn withdraw(db: &Connection, owner: &str, value: &Value, expected: i6
         WHERE owner_id=? AND space_id=? AND task_id=? AND revision=? AND acceptance_revision=? AND evaluation_revision=?
             AND state='completed' AND outcome='accepted'",
         params![next,evaluation.to_string(),owner,space,task,revision,attempt,expected]).map_err(db_error)?!=1{return Err(STALE)}
+    bots::learning::workflow::reconcile(db, owner, Some(space))?;
     event(db, owner, space, Some(task), "task.review.retract", receipt)
 }

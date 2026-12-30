@@ -313,12 +313,8 @@ impl Channel {
         if write {
             caps.push(json!("history_correction_v1"));
             if !enabled {
-                actions.extend([
-                    "memory.list",
-                    "learning.authorizations",
-                    "learning.propose",
-                    "history.list",
-                ]);
+                actions.extend_from_slice(learning::MAINTENANCE_READ);
+                actions.push("learning.propose");
             }
             actions.extend_from_slice(learning::MAINTENANCE);
         }
@@ -422,6 +418,9 @@ impl Directory {
 impl Channel {
     fn learning_access(&self, request: &Value) -> Result<bool> {
         let enabled = self.learning.ok_or(DENIED)?;
+        if !enabled && request["kind"] == "workflow" {
+            return Err(DENIED);
+        }
         // A project or session cannot stand in for a disabled member by
         // supplying a method-use reference. This also applies to withdrawals.
         if self.enabled != Some(true)
@@ -480,6 +479,12 @@ impl Channel {
                 let name = action(&request)?;
                 if learning::READ.contains(&name.as_str()) || name == "learning.status" {
                     let allowed = self.learning_access(&request)?;
+                    if !allowed
+                        && name != "learning.status"
+                        && !learning::MAINTENANCE_READ.contains(&name.as_str())
+                    {
+                        return Err(DENIED);
+                    }
                     let _prepared = tasks.prepare_methods(space.as_deref().filter(|_| {
                         allowed
                             && !matches!(

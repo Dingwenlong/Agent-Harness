@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from "react"
 import {BookOpenCheck,ChevronRight,RefreshCw} from "lucide-react"
-import type {LearningApi,LearningItem,LearningPreview,MemoryExplanation,MethodAuthorizations} from "../../../shared/learning"
+import {memoryBody,type LearningApi,type LearningItem,type LearningPreview,type MemoryExplanation,type MethodAuthorizations} from "../../../shared/learning"
 import {text as tr} from "../../../shared/uiLocale"
 import "./localLearning.css"
 import {Handoff} from "./handoff"
@@ -52,6 +52,7 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
   const scope={domain,...domain==="session"&&{session},...bot&&{bot_id:bot}}
   const [entries,list]=useState<LearningItem[]>([])
   const [draft,edit]=useState("")
+  const validDraft=memoryBody(draft)
   const [selected,pick]=useState<LearningItem>()
   const [preview,show]=useState<LearningPreview>()
   const [detail,inspect]=useState<{target:string;level:number;data:MemoryExplanation}>()
@@ -180,10 +181,12 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
       </div>
     })}
     {enabled&&<>
-      <textarea maxLength={512} rows={2} value={draft} placeholder={tr("ll.placeholder")} aria-label={tr("ll.title")} onChange={e=>edit(e.target.value)}/>
+      <textarea rows={2} value={draft} placeholder={tr("ll.placeholder")} aria-label={tr("ll.title")}
+        aria-invalid={!!draft&&!validDraft} onChange={e=>edit(e.target.value)}/>
+      {draft&&!validDraft&&<small role="status">{tr("ll.noteFormat")}</small>}
       <div className="ll-actions">
         {selected&&<button type="button" onClick={()=>{edit("");pick(undefined)}}>{tr("ll.cancel")}</button>}
-        <button type="button" disabled={!draft.trim()} data-learning-action="memory.correct" onClick={()=>save()}>{tr("ll.review")}</button>
+        <button type="button" disabled={!validDraft} data-learning-action="memory.correct" onClick={()=>save()}>{tr("ll.review")}</button>
       </div>
     </>}
   </fieldset>

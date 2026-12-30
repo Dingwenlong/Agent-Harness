@@ -101,6 +101,8 @@ fn work07_local_layers_use_only_live_evidence_at_the_requested_depth() {
     let disabled = db.bot_caller(c.space.clone(), false).unwrap();
     assert!(db.learning_read(&disabled, &query(&note, 0)).is_err());
     active.store(false, Ordering::Release);
+    let request = Request::parse(&query(&note, 0)).unwrap();
+    assert!(matches!(Domain::bind(&db.db, O, &c, &request), Err(DENIED)));
     assert_eq!(read(&db, 0), Err(DENIED));
     active.store(true, Ordering::Release);
     read(&db, 2).unwrap();
@@ -152,6 +154,17 @@ fn work07_reserves_required_frames_before_optional_and_charges_utf8() {
     let many = read(&q).unwrap();
     assert_eq!(many["coverage"], json!([4, 2, 1, 1]));
     assert_eq!(many["frames"][3]["index"], 3);
+    assert!(many["frames"][0]["body"]["hint"]
+        .as_str()
+        .unwrap()
+        .contains("「3」"));
+    let mut stale = q.clone();
+    stale["budget"]["items"][0]["revision"] = json!(2);
+    assert_eq!(read(&stale), Err(STALE));
+    stale["budget"]["items"][3]["revision"] = json!(2);
+    assert_eq!(read(&stale), Err(REQUIRED));
+    stale["budget"]["items"].as_array_mut().unwrap().reverse();
+    assert_eq!(read(&stale), Err(REQUIRED));
     q["budget"]["items"][0]["required"] = json!(true);
     assert_eq!(read(&q), Err(REQUIRED));
     q["budget"]["items"][0]["required"] = json!(false);
@@ -187,6 +200,38 @@ fn work07_reserves_required_frames_before_optional_and_charges_utf8() {
     assert_eq!(read(&q), Err(INVALID));
     first["budget"]["items"][0]["target"] = json!("0".repeat(32));
     assert_eq!(read(&first), Err(INVALID));
+}
+
+#[test]
+fn work07_memory_correct_preserves_only_disclosable_notes() {
+    let dir = Managed::new();
+    let (mut db, c) = open(&dir, true);
+    db.enable_learning_recall(Arc::new(AtomicBool::new(true)))
+        .unwrap();
+    let correct = |content: &str| json!({"action":"memory.correct","domain":"project","expected":0,"content":content});
+    let body = "记录\n\t🐱".to_owned() + &"文".repeat(507);
+    assert_eq!(body.chars().count(), 512);
+    let note = save(&mut db, &c, correct(&body));
+    for bad in [
+        "a\u{061c}b",
+        "a\u{200f}b",
+        "a\u{202e}b",
+        "a\u{2066}b",
+        "\u{feff}",
+        "a\r\nb",
+        "a\u{0085}b",
+        &(body.clone() + "x"),
+    ] {
+        let mut edit = correct(bad);
+        edit["expected"] = json!(1);
+        edit["target"] = note["target"].clone();
+        assert!(matches!(
+            db.learning_prepare(&c, &nonce().unwrap()[..32], &edit, NOW),
+            Err(INVALID)
+        ));
+    }
+    let read = db.learning_read(&c, &query(&note, 3)).unwrap();
+    assert_eq!(read["frames"][3]["body"]["original"], body);
 }
 
 #[test]

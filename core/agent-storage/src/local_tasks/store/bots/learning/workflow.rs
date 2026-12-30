@@ -2,7 +2,10 @@
 //! learning_credit. Neither the caller nor the UI supplies the skill identity.
 use super::*;
 mod promotion;
+mod quality;
 pub(in super::super) use promotion::gate;
+use quality::stricter;
+pub(in crate::local_tasks::store) use quality::{effective, reconcile};
 use std::collections::BTreeMap;
 
 pub(super) fn validate(r: &Request) -> bool {
@@ -39,7 +42,8 @@ pub(super) fn validate(r: &Request) -> bool {
 // ordinary one, or attribute a policy, network or execution failure to a skill.
 const ROOTS:&str="SELECT r.task_id,r.seq,t.goal,r.event_id,r.evidence_digest,k.slug,k.version,k.package_hash,
         k.quality_state,k.quality_revision,json_extract(j.request_json,'$.name'),json_extract(j.request_json,'$.policy'),
-        r.session_id,json_extract(f.payload_json,'$.hash'),t.evidence_json,k.state
+        r.session_id,json_extract(f.payload_json,'$.hash'),t.evidence_json,k.state,
+        (json_extract(e.route,'$.executor') IS 'tool' AND json_extract(e.route,'$.units[0].unit') IS 'checklist') AS checklist_run
     FROM review_live r JOIN tasks t USING(owner_id,space_id,task_id,session_id)
     JOIN task_runs x USING(owner_id,space_id,task_id,session_id)
     JOIN execution_routes e ON e.execution_id=x.execution_id
@@ -51,6 +55,7 @@ const ROOTS:&str="SELECT r.task_id,r.seq,t.goal,r.event_id,r.evidence_digest,k.s
     WHERE r.owner_id=?1 AND r.space_id=?2 AND w.writer='core' AND r.root_id=r.task_id
       AND r.acceptance_revision=1 AND x.attempt=1 AND t.evaluation_revision=1
       AND json_extract(t.grant_json,'$.action')='checklist' AND json_type(e.route,'$.turn.learning') IS NULL
+      AND (r.outcome='rejected' OR checklist_run)
       AND j.tool_name='skill.publish' AND j.state='completed' AND j.result_hash=k.package_hash
       AND json_extract(j.request_json,'$.name')=json_extract(e.route,'$.turn.skill.name')
       AND k.state IN ('active','archived')
@@ -58,6 +63,12 @@ const ROOTS:&str="SELECT r.task_id,r.seq,t.goal,r.event_id,r.evidence_digest,k.s
       AND NOT EXISTS(SELECT 1 FROM assignment_origin a WHERE a.owner_id=r.owner_id AND a.space_id=r.space_id AND a.task_id=r.task_id)
       AND NOT EXISTS(SELECT 1 FROM task_operations p WHERE p.owner_id=r.owner_id AND p.space_id=r.space_id AND p.task_id=r.task_id AND p.kind='b2.assignment.v1')
       AND NOT EXISTS(SELECT 1 FROM unsettled_roots u WHERE u.owner_id=r.owner_id AND u.space_id=r.space_id AND u.task_id=r.task_id)";
+
+#[derive(Clone, Copy)]
+struct Access {
+    changed: bool,
+    allowed: bool,
+}
 
 struct Review {
     task: String,
@@ -76,6 +87,7 @@ struct Review {
     output: String,
     facts: String,
     active: bool,
+    checklist: bool,
 }
 impl Review {
     fn read(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
@@ -83,17 +95,10 @@ impl Review {
                 .map(|c|if c.is_control()||matches!(c,'\u{061c}'|'\u{200e}'|'\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}'){' '}else{c}).collect(),
             event:r.get(3)?,evidence:r.get(4)?,slug:r.get(5)?,v:r.get(6)?,hash:r.get(7)?,
             state:r.get(8)?,rev:r.get(9)?,name:r.get(10)?,policy:r.get(11)?,sid:r.get(12)?,
-            output:r.get(13)?,facts:r.get(14)?,active:r.get::<_,String>(15)?=="active"})
+            output:r.get(13)?,facts:r.get(14)?,active:r.get::<_,String>(15)?=="active",checklist:r.get(16)?})
     }
     fn id(&self, d: &Domain) -> String {
-        digest(&(
-            "workflow.method.v1",
-            d.owner,
-            &d.space,
-            &self.slug,
-            self.v,
-            &self.hash,
-        ))
+        quality::method_id(d.owner, &d.space, &self.slug, self.v, &self.hash)
     }
     fn target(&self, d: &Domain) -> String {
         digest(&("workflow.verdict.v1", self.id(d), &self.task))
@@ -126,20 +131,36 @@ impl Review {
             },
         )
     }
-    fn changed(&self, d: &Domain) -> Result<bool> {
-        Ok(!self.active
-            || self.policy != digest(&(d.policy, transition::gate(d.db, d.owner, &d.space)?.1)))
+    fn status(&self, d: &Domain) -> Result<Status> {
+        Status::load(
+            d.db,
+            d.owner,
+            &d.space,
+            (&self.slug, self.v, &self.hash),
+            (&self.state, self.rev),
+            Inspection::Attribution,
+        )
     }
-    fn allowed(&self, d: &Domain) -> Result<bool> {
-        if self.changed(d)? || self.state == "quarantined" {
-            return Ok(false);
+    fn access(&self, d: &Domain, quality: &str) -> Result<Access> {
+        let changed = !self.checklist
+            || !self.active
+            || self.policy != digest(&(d.policy, transition::gate(d.db, d.owner, &d.space)?.1));
+        if changed || quality == "quarantined" {
+            return Ok(Access {
+                changed,
+                allowed: false,
+            });
         }
         let pinned = json!({"slug":self.slug,"version":self.v,"digest":self.hash,"name":self.name});
-        match learn::can_restrict(d.db, d.owner, &d.space, &self.sid, &pinned) {
-            Ok(active) => Ok(active),
-            Err(DENIED | STALE) => Ok(false),
-            Err(err) => Err(err),
-        }
+        let allowed = match learn::can_restrict(d.db, d.owner, &d.space, &self.sid, &pinned) {
+            Ok(active) => active,
+            Err(DENIED | STALE) => false,
+            Err(err) => return Err(err),
+        };
+        Ok(Access {
+            changed: !allowed,
+            allowed,
+        })
     }
 }
 
@@ -234,10 +255,20 @@ fn workflow_never_interprets_free_text_or_member_receipts_as_failure_reasons() {
         }
     }
 }
+enum Inspection {
+    Attribution,
+    Floor,
+}
 impl Status {
-    fn load(d: &Domain, r: &Review) -> Result<Self> {
-        let (db, o, s) = (d.db, d.owner, d.space.as_str());
-        let method = r.id(d);
+    fn load(
+        db: &Connection,
+        o: &str,
+        s: &str,
+        (slug, v, h): (&str, i64, &str),
+        (state, rev): (&str, i64),
+        inspection: Inspection,
+    ) -> Result<Self> {
+        let method = quality::method_id(o, s, slug, v, h);
         let mut q=db.prepare_cached("SELECT d.target,d.action,d.accepted_ms,json_extract(d.draft_json,'$.conditions'),
             json_extract(d.draft_json,'$.content'),json_extract(f.payload_json,'$.seq'),
             json_extract(f.payload_json,'$.baseline'),json_extract(f.payload_json,'$.revision'),
@@ -257,7 +288,7 @@ impl Status {
         let mut rows = q.query(params![o, s, method]).map_err(db_error)?;
         let mut judgments = BTreeMap::new();
         let mut stamp = 0i64;
-        let mut baseline = r.state.clone();
+        let mut baseline = state.to_owned();
         while let Some(row) = rows.next().map_err(db_error)? {
             let target: String = row.get(0).map_err(db_error)?;
             let action: String = row.get(1).map_err(db_error)?;
@@ -283,16 +314,33 @@ impl Status {
             }
             // A change by any other quality writer establishes a new floor.
             stamp = row.get(9).map_err(db_error)?;
-            if row.get::<_, i64>(7).map_err(db_error)? == r.rev
-                && row.get::<_, String>(8).map_err(db_error)? == r.state
+            if row.get::<_, i64>(7).map_err(db_error)? == rev
+                && row.get::<_, String>(8).map_err(db_error)? == state
             {
                 baseline = row.get(6).map_err(db_error)?;
             }
         }
+        if rev > 0 && stamp > 0 {
+            if let Some(floor) = quality::reconciled_floor(db, o, s, &method, rev, state)? {
+                baseline = floor;
+            }
+        }
+        // Neither zero nor one non-veto judgment can impose a floor, at
+        // any success watermark. Don't re-open unrelated evidence while
+        // loading a skill or reconciling an archive in that case.
+        if matches!(inspection, Inspection::Floor)
+            && judgments.len() < 2
+            && !judgments.values().any(|j| j.kind == "veto")
+        {
+            return Ok(Self {
+                judgments,
+                success: 0,
+                baseline,
+                stamp: String::new(),
+            });
+        }
         let mut latest=db.prepare_cached(&format!("{ROOTS} AND r.outcome='accepted' AND k.slug=?3 AND k.version=?4 AND k.package_hash=?5 ORDER BY r.seq DESC")).map_err(db_error)?;
-        let mut rows = latest
-            .query(params![o, s, r.slug, r.v, r.hash])
-            .map_err(db_error)?;
+        let mut rows = latest.query(params![o, s, slug, v, h]).map_err(db_error)?;
         let mut success = 0;
         while let Some(row) = rows.next().map_err(db_error)? {
             match evidence::group(db, o, s, &row.get::<_, String>(0).map_err(db_error)?) {
@@ -306,7 +354,7 @@ impl Status {
         }
         // Archive and restoration can swap the independent roots without
         // changing their count, or the latest learning decision's rowid.
-        let stamp = digest(&(stamp, &judgments));
+        let stamp = digest(&(stamp, success, &judgments));
         Ok(Self {
             judgments,
             success,
@@ -368,6 +416,7 @@ pub(super) fn list(d: &Domain) -> Result<Value> {
         .query_map(params![d.owner, d.space, page], Review::read)
         .map_err(db_error)?;
     let mut cache = BTreeMap::new();
+    let mut access = BTreeMap::new();
     let mut items = vec![];
     let mut out = json!({});
     for (i, row) in rows.enumerate() {
@@ -389,21 +438,25 @@ pub(super) fn list(d: &Domain) -> Result<Value> {
             Err(DENIED | STALE) => continue,
             Err(e) => return Err(e),
         }
-        let (status, gate, allowed) = match cache.entry(r.id(d)) {
+        let (status, gate) = match cache.entry(r.id(d)) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => entry.insert((
-                Status::load(d, &r)?,
+                r.status(d)?,
                 gate(d.db, d.owner, &d.space, &r.slug, r.v, &r.hash)?,
-                r.allowed(d)?,
             )),
         };
-        if !live && !*allowed {
+        let state = stricter(&r.state, status.quality());
+        let key = (r.id(d), r.sid.clone(), r.policy.clone(), r.checklist);
+        let Access { changed, allowed } = *match access.entry(key) {
+            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::btree_map::Entry::Vacant(e) => e.insert(r.access(d, state)?),
+        };
+        if !live && !allowed {
             continue;
         }
         let verdict = status.judgments.get(&target);
-        let changed = r.changed(d)? || (!*allowed && r.state != "quarantined");
         let mut item = json!({"task":r.task,"name":r.name,"version":r.v,"title":r.title,"revision":head.map_or(json!(0),|h|h["revision"].clone()),
-            "state":r.state,"failures":status.failures(),"scenarios":gate.scenarios,"candidate":!changed&&status.candidate(&target,now),
+            "state":state,"failures":status.failures(),"scenarios":gate.scenarios,"candidate":!changed&&status.candidate(&target,now),
             "gate":if changed{"blocked"}else{gate.status},"changed":changed,"checks":["order","coverage","duplicates"],
             "stamp":digest(&(&r.event,&status.stamp,d.policy,r.rev))});
         if let Some(j) = verdict {
@@ -441,11 +494,15 @@ pub(super) fn plan(d: &Domain) -> Result<Value> {
             != old
                 .as_ref()
                 .is_some_and(|row| row["action"] == "learning.propose")
-        || (!closing && !r.allowed(d)?)
     {
         return Err(STALE);
     }
-    let mut status = Status::load(d, &r)?;
+    let mut status = r.status(d)?;
+    let before = stricter(&r.state, status.quality());
+    let access = r.access(d, before)?;
+    if !closing && !access.allowed {
+        return Err(STALE);
+    }
     let verdict = if closing {
         status.judgments.remove(&target).ok_or(STALE)?
     } else {
@@ -460,12 +517,17 @@ pub(super) fn plan(d: &Domain) -> Result<Value> {
         }
         j
     };
-    let after = status.quality();
+    // Only a deliberate withdrawal can relax an existing restriction.
+    let after = if closing {
+        status.quality()
+    } else {
+        stricter(before, status.quality())
+    };
     let proof = json!({"workflow":true,"target":target,"method_id":r.id(d),"slug":r.slug,"version":r.v,
         "digest":r.hash,"name":r.name,"title":r.title,"task":r.task,"event":r.event,"seq":r.seq,"evidence":r.evidence,
         "step":"checklist","reason":verdict.reason,"verdict":verdict.kind,"success":status.success,"failures":status.failures(),
         "before":r.state,"after":after,"baseline":status.baseline,"quality_revision":r.rev,
-        "stamp":status.stamp,"changed":r.changed(d)?,"policy":r.policy});
+        "stamp":status.stamp,"changed":access.changed,"policy":r.policy});
     Ok(
         json!({"action":req.action,"domain":"project","space":d.space,"project":d.project,"bot_id":null,
       "bot_label":null,"session":null,"session_generation":null,"binding_rev":null,"version":null,

@@ -106,7 +106,7 @@ mod evidence;
 mod layers;
 #[cfg(test)]
 mod tests;
-pub(super) mod workflow;
+pub(in crate::local_tasks::store) mod workflow;
 mod write;
 
 pub const READ: &[&str] = &[
@@ -119,6 +119,7 @@ pub const READ: &[&str] = &[
 ];
 pub const WRITE: &[&str] = &["memory.correct", "learning.propose", "history.correct"];
 pub const MAINTENANCE: &[&str] = &["memory.revoke", "learning.withdraw", "history.withdraw"];
+pub const MAINTENANCE_READ: &[&str] = &["memory.list", "learning.authorizations", "history.list"];
 pub fn action(name: &str) -> bool {
     WRITE.contains(&name) || MAINTENANCE.contains(&name)
 }
@@ -152,6 +153,17 @@ struct Request {
     budget: Option<layers::Budget>,
 }
 impl Request {
+    // Recheck the same document gate at binding and immediately before commit.
+    // A workflow withdrawal can reinstate a skill, unlike a maintenance revoke.
+    fn requires_recall(&self) -> bool {
+        self.kind.as_deref() == Some("workflow")
+            || (self.method.is_some() && !self.method_tightening())
+            || matches!(
+                self.action.as_str(),
+                "learning.list" | "memory.explain" | "history.list" | "history.correct"
+            )
+    }
+
     fn method_tightening(&self) -> bool {
         self.action == "learning.propose"
             && self.kind.as_deref() == Some("method")
@@ -300,19 +312,14 @@ impl<'a> Domain<'a> {
         // Undoing a veto can restore a method. Never treat it like a
         // maintenance revocation or let a stale document relax a ban.
         let maintenance = MAINTENANCE.contains(&r.action.as_str()) && !workflow
-            || (!c.enabled && matches!(r.action.as_str(), "memory.list" | "history.list"))
+            || (!c.enabled && MAINTENANCE_READ.contains(&r.action.as_str()))
             || r.action == "learning.authorizations"
             || r.method_tightening();
         if !installed(db)?
             || !hex(&c.registration, 64)
             || !hex(&c.workspace, 64)
             || (!maintenance && !c.enabled)
-            || (!maintenance
-                && (workflow
-                    || r.method.is_some()
-                    || r.action == "learning.list"
-                    || r.action.starts_with("history."))
-                && !enabled(db)?)
+            || (!maintenance && r.requires_recall() && !enabled(db)?)
             || (r.domain == "personal") != c.space.is_none()
         {
             return Err(DENIED);
@@ -742,10 +749,7 @@ impl Store {
             if !live() || Instant::now() >= intent.until {
                 return Err(STALE);
             }
-            if (request.method.is_some() && !request.method_tightening()
-                || request.action == "history.correct")
-                && !enabled(&tx)?
-            {
+            if request.requires_recall() && !enabled(&tx)? {
                 return Err(DENIED);
             }
             tx.commit().map_err(|_| "ERR_LEARNING_UNKNOWN")

@@ -271,6 +271,23 @@ const historyWrite={action:"history.correct",domain:"project",expected:0,source_
   const denied=[...cases.extra]
   for(const [a,b] of cases.forbidden)
     for(let cp=a.codePointAt(0);cp<=b.codePointAt(0);cp++)denied.push(String.fromCodePoint(cp))
+  const noteLimit=cases.pair.repeat(512)
+  const before=calls.length
+  for(const content of [...denied.map(sep=>"first"+sep+"second"),...cases.blank,noteLimit+"x","\ud800","\udfff"]){
+    await reject(space,{...correct,content},true)
+  }
+  assert.equal(calls.length,before)
+  for(const content of [...cases.allowed,noteLimit]){
+    await invoke(space,{...correct,content},true)
+    assert.equal(prepared().request.content,content)
+  }
+  const off=learningHost(rpc,caps,[...actions,"memory.explain"],journal,false)
+  const [{target:handle}]=(await off.invoke(false,space,project,current)).items
+  assert.equal(off.available.layers,undefined)
+  const reads=calls.length
+  await assert.rejects(off.invoke(false,space,{action:"memory.explain",domain:"project",
+    target:handle,expected:2,level:0},current),/ERR_LEARNING_CHANGED/)
+  assert.equal(calls.length,reads)
   for(const sep of denied){
     const text="first"+sep+"second"
     first=anchor

@@ -125,10 +125,13 @@ impl Key {
         proof: &str,
     ) -> Result<()> {
         let target = self.target(o, s, bot, "shared");
-        let recorded:String=db.query_row("SELECT json_extract(draft_json,'$.restrictions') FROM learning_decision
+        let recorded:Option<String>=db.query_row("SELECT CASE WHEN json_type(draft_json,'$.restrictions')='text'
+            THEN json_extract(draft_json,'$.restrictions') END FROM learning_decision
             WHERE owner_id=? AND space_id=? AND target=? AND revision=1 AND kind='method' AND action='learning.propose'",
-            params![o,s,target],|r|r.get(0)).optional().map_err(db_error)?.ok_or(DENIED)?;
-        (recorded == proof).then_some(()).ok_or(DENIED)
+            params![o,s,target],|r|r.get(0)).optional().map_err(db_error)?.flatten();
+        (recorded.as_deref() == Some(proof))
+            .then_some(())
+            .ok_or(DENIED)
     }
     fn card(&self, db: &Connection, o: &str, s: &str, bot: &str) -> Result<Value> {
         let (scope, recipient, granted, disabled) = self.permissions(db, o, s, bot)?;
@@ -192,11 +195,25 @@ impl Key {
             )?;
             row["gate"] = json!(gate.status);
             row["quality_revision"] = json!(gate.revision);
+            if scope == "shared" && granted {
+                // The original grant remains retractable even when its exact
+                // witnesses are gone. Keep source and recipient checks above
+                // strict, and never issue a fresh promotion for an old grant.
+                match gate
+                    .require()
+                    .and_then(|p| self.verify_promotion(db, o, s, bot, p))
+                {
+                    Err(DENIED) => {
+                        row["retired"] = json!(true);
+                        row["body"] = json!("");
+                        row["checks"] = json!([]);
+                        return Ok(row);
+                    }
+                    result => result?,
+                }
+            }
             if gate.status == "eligible" {
                 row["promotion"] = json!(gate.require()?);
-            }
-            if scope == "shared" && granted {
-                self.verify_promotion(db, o, s, bot, gate.require()?)?;
             }
         }
         if let Some(source) = source.filter(|t| !disabled && valid_id(t)) {
@@ -383,6 +400,7 @@ fn history(
             .ok_or(DENIED)?;
         let ordinal = r.get::<_, usize>(2).map_err(db_error)?;
         let mut selected = None;
+        let mut retired = r.get::<_, bool>(6).map_err(db_error)?;
         for (i, spec) in specs.iter().enumerate() {
             let key = Key::from_spec(spec)?;
             // Use the full identity, including the typed version. Equal
@@ -409,13 +427,16 @@ fn history(
                             _ => Value::Null,
                         },
                     };
-                    e.insert(json!({"granted":view["granted"],"name":view["name"],"id":view["id"],"version":view["version"]}))
+                    e.insert(json!({"granted":view["granted"],"retired":view["retired"],
+                        "name":view["name"],"id":view["id"],"version":view["version"]}))
                 }
             };
             if m["granted"] != true || m["id"] != key.id || m["version"] != key.version {
                 selected = None;
                 break;
             }
+            // Losing one proof retires every use in the same ordered set.
+            retired |= m["retired"] == true;
             if i + 1 == ordinal {
                 selected = Some(
                     json!({"name":m["name"],"version":m["version"],"digest":key.digest,
@@ -427,7 +448,7 @@ fn history(
             if projections::readable(db, o, s, &task).is_ok()
                 && outcomes::readable(db, o, s, &task).is_ok()
             {
-                if r.get::<_, bool>(6).map_err(db_error)? {
+                if retired {
                     row["retired"] = json!(true);
                 }
                 history.push(row);

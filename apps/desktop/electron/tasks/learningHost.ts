@@ -1,6 +1,6 @@
 import {createHash,createHmac,randomBytes} from "node:crypto"
 import type {MethodCheck,WorkflowItem,WorkflowPage} from "../../shared/learning"
-import {canReplace,type CorrectionAnchor,type CorrectionMode,type CorrectionPage} from "../../shared/learning"
+import {canReplace,memoryBody,type CorrectionAnchor,type CorrectionMode,type CorrectionPage} from "../../shared/learning"
 import {learningPending,type LearningJournal} from "../security/learningPending"
 import {draftKinds,type LearningItem,type LearningPreview,type MethodAuthorizations,type MethodList,type TeachingStep} from "../../shared/learning"
 import {validateDraft,prepareExample,runExample} from "./roleTemplate"
@@ -222,19 +222,20 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
             check(methodFields(m)&&hex(digest,64)&&(kind==="skill"&&hex(id)&&revision(version)||
               kind==="directory"&&hex(id,64)&&text(version,128))&&text(body,8192)&&
               (permission==="private"&&m.recipient===recipient||(permission==="shared"||permission==="none")&&m.recipient===null)&&
-              typeof granted==="boolean"&&typeof disabled==="boolean"&&Array.isArray(checks)&&
+              typeof granted==="boolean"&&typeof disabled==="boolean"&&(m.retired===undefined||typeof m.retired==="boolean")&&Array.isArray(checks)&&
               !(granted&&(disabled||permission==="none"))&&checks.every(s=>["order","coverage","duplicates"].includes(s)))
             const token=issue({scope,kind:"method",target:recipient,revision:0,page,proof:proof(m),method:{kind,id,version,digest}})
             const retired=m.retired===true
-            const slug=granted&&!disabled&&!retired?bots.method(space,recipient,id,version,digest):token
-            return {token,slug,name:String(name),version,digest,checks,body:retired||disabled?"":body,scope:permission,granted,disabled,retired,
+            const restricted=retired||disabled
+            const slug=granted&&!restricted?bots.method(space,recipient,id,version,digest):token
+            return {token,slug,name:String(name),version,digest,checks:restricted?[]:checks,body:restricted?"":body,scope:permission,granted,disabled,retired,
               ...kind==="skill"&&workflowGate(m.gate)&&{gate:m.gate},
-              ...input.origin!==undefined&&kind==="skill"&&m.source_task===input.origin&&{fromTask:true}}
+              ...!restricted&&input.origin!==undefined&&kind==="skill"&&m.source_task===input.origin&&{fromTask:true}}
           }),
           history:history.map((h:Fields)=>{
             const {task,use_id,name,version,ordinal,action}=h
             check(methodFields(h)&&hex(task)&&hex(use_id)&&h.bot_id===recipient&&revision(ordinal)&&ordinal<=8&&
-              (action==="check"||action==="view"||action==="adopt"))
+              (h.retired===undefined||typeof h.retired==="boolean")&&(action==="check"||action==="view"||action==="adopt"))
             const boundBot=JSON.stringify([space,{domain:"bot",bot_id:recipient},botEpoch,input.recipient,undefined])
             const retired=h.retired===true
             const use=retired||action==="view"?randomBytes(16).toString("hex"):
@@ -359,7 +360,8 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
       request.task=old.target
     }else if(action==="memory.correct"){
       exact("expected","content","usage","target","source","source_rev")
-      check(enabled&&text(content,512)&&content.trim()&&(usage===undefined||usage==="note"||usage==="detail"))
+      check(enabled&&memoryBody(content)&&
+        (usage===undefined||usage==="note"||usage==="detail"))
       request.content=content
       if(expected>0)request.target=take(input.target,"memory",expected).target
       else check(!Object.hasOwn(input,"target"))

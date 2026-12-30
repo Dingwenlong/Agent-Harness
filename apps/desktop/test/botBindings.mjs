@@ -40,8 +40,14 @@ async function fixture(){
         read:async(owner,q)=>{
           if(owner!==space)throw Error("scope")
           if(q.action==="learning.list"&&q.recipient===projectId&&q.page===64)
-            return {methods:[{...skills[0],token:"archived",scope:"shared",granted:true,disabled:false,retired:true}],
-              history:[{name:"Older",version:1,group:1,ordinal:1,action:"check",use:"retired",retired:true}]}
+            return {methods:[{...skills[0],token:"archived",scope:"shared",granted:true,disabled:false,retired:true},
+              {...skills[1],token:"unproven",scope:"shared",granted:true,disabled:false,retired:true,gate:"eligible"},
+              {...skills[1],name:"Withdrawn",version:2,token:"withdrawn",scope:"shared",granted:true,disabled:false,retired:true,gate:"examples"}],
+              history:[{name:"Older",version:1,group:1,ordinal:1,action:"check",use:"retired",retired:true},
+                {name:"Legacy",version:1,group:2,ordinal:1,action:"check",use:"unproven",retired:true}]}
+          if(q.action==="learning.list"&&q.recipient===projectId&&window.expired)
+            return {next:64,methods:[{...skills[0],token:"expired",scope:"shared",granted:true,disabled:false,retired:true,gate:"blocked"}],
+              history:[{name:"Expired",version:1,group:1,ordinal:1,action:"adopt",use:"expired",retired:true}]}
           if(q.action==="learning.list"&&q.recipient===projectId)
             return {next:64,methods:[{...guide,token:"method",scope:"shared",granted:true,disabled:false}],
               history:[{name:"Guide",version:"1.0.0",group:1,ordinal:2,action:"adopt",use:"trace"},
@@ -313,11 +319,30 @@ async function check(page){
   await methods.getByText("记录为学习依据").click()
   await page.waitForFunction(()=>window.decisions.length===2)
   assert.equal(await page.evaluate(()=>window.decisions[1].preview),"proof")
-  await methods.getByText("下一页方法").click()
-  await methods.getByText(/已归档/).click()
-  await methods.getByText("方法履历").click()
+  await methods.getByText("核对整组依据").click()
+  await methods.getByText("记录为学习依据").waitFor()
+  await page.evaluate(()=>{window.expired=true})
+  await dialog.locator('button[aria-label="刷新"]').click()
+  await methods.getByText(/1\. Expired/).waitFor()
+  assert.equal(await methods.getByText("记录为学习依据").count(),0)
   assert.equal(await methods.getByText("核对整组依据").count(),0)
-  await methods.getByText("移除此成员的授权").click()
+  await page.evaluate(()=>{delete window.expired})
+  await methods.getByText("下一页方法").click()
+  const lost=methods.locator("details").filter({hasText:"原共享依据无效"})
+  await lost.first().locator("summary").click()
+  assert.equal(await lost.count(),2)
+  assert.equal(await lost.getByText("共享给此成员").count(),0)
+  assert.equal(await lost.getByText(/符合共享条件/).count(),0)
+  assert.equal(await lost.first().getByText("撤回共享版本").isVisible(),true)
+  assert.equal(await lost.first().getByText("移除此成员的授权").isVisible(),true)
+  await lost.last().locator("summary").click()
+  await lost.last().getByText(/两个不同场景/).waitFor()
+  await methods.getByText("方法履历").click()
+  await methods.getByText(/1\. Legacy/).waitFor()
+  assert.equal(await methods.getByText("核对整组依据").count(),0)
+  const archived=methods.locator("details").filter({hasText:"已归档"})
+  await archived.locator("summary").click()
+  await archived.getByText("移除此成员的授权").click()
   await page.waitForFunction(()=>window.decisions.length===3)
   assert.equal(await page.evaluate(()=>window.decisions[2].method),"archived")
   await methods.locator(".bm-primary").click()

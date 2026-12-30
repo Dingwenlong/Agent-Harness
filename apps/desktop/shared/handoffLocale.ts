@@ -43,6 +43,7 @@ export const handoffLocale={
   "lh.firstMethods":["返回首批方法","First methods","返回首批方法"],
   "lh.unavailable":["当前无权核对前版，无法显示差异。","No access to the previous version. Changes cannot be compared.","目前無權核對前版，無法顯示差異。"],
   "lh.retired":["已归档 · 仅可核对或撤权","Archived · Review or revoke only","已封存 · 僅供核對或撤權"],
+  "lh.proofLost":["原共享依据无效 · 仅可核对或撤权","Sharing evidence no longer valid · Review or revoke only","原共用依據無效 · 僅供核對或撤權"],
   "lh.checklist":["清单核对项","Checklist checks","清單核對項目"],
   "lh.checkHint":["普通模板可不勾选。供 Bot 试跑时，至少勾选一项，且只可选择顺序、覆盖或重复项。","Templates can have no checks. Bot trials require at least one check and support only order, coverage and duplicates.","一般範本可不勾選。供 Bot 試跑時，至少勾選一項，且僅能選擇順序、涵蓋範圍或重複項目。"],
   "lh.capture":["只记录本窗口内的验收核对步骤，用于起草岗位说明。临时记录 90 秒后清除，不录制屏幕、输入或审批，不重放操作。","Only acceptance checks in this window are recorded to draft instructions. Steps expire in 90 seconds. No screen, input or approval capture. No replay.","僅記錄本視窗內的驗收核對步驟，用於起草職務說明。暫存紀錄 90 秒後清除，不錄製螢幕、輸入或核准，不重播操作。"],

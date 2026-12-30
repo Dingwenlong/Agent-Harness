@@ -158,9 +158,13 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
         let mut ch = Channel::new(Some(Arc::new(Lite::automated_cancel().unwrap())));
         ch.negotiate(&mut t, false, true, &mut hello);
         let correct = json!({"action":"memory.correct","domain":"personal","expected":0,"content":"Keep headings"});
+        let mut explain = json!({"op":"bot.read","request":{"action":"memory.explain","domain":"personal",
+            "budget":{"purpose":"local_review","total":16384,"execution":2048,"output":1024,
+                "layers":[1024,0,0,0],"items":[{"target":"e".repeat(64),"revision":2,"required":true}]}}});
         if version != 11 {
             assert!(hello.get("learning_actions").is_none());
             assert_eq!(prepare(&mut ch, &t, correct, None), Err(DENIED));
+            assert_eq!(rpc(&mut ch, &t, explain), Err(DENIED));
             return;
         }
         exercised = true;
@@ -168,6 +172,7 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
         let acl = json!({"op":"bot.read","space":home,"request":{
             "action":"learning.authorizations","domain":"project"}});
         let actions = hello["learning_actions"].as_array().unwrap();
+        assert!(actions.contains(&json!("memory.explain")));
         assert!(hello["capabilities"]
             .as_array()
             .unwrap()
@@ -278,6 +283,11 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
             None,
         );
         assert_eq!(amended["revision"], 2);
+        explain["request"]["budget"]["items"][0]["target"] = saved["target"].clone();
+        assert_eq!(
+            rpc(&mut ch, &t, explain.clone()).unwrap()["frames"][0]["body"]["hint"],
+            "保留小标题"
+        );
         submit(
             &mut ch,
             &t,
@@ -294,6 +304,7 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
         assert!(!ui.activate_recall(&recall));
         accepted_checklist(&t, home, false);
         assert_eq!(rpc(&mut ch, &t, list.clone()), Err(DENIED));
+        assert_eq!(rpc(&mut ch, &t, explain.clone()), Err(DENIED));
         let preview = json!({"op":"bot.read","space":home,"request":{
             "action":"learning.preview","domain":"project","task":task}});
         assert_eq!(rpc(&mut ch, &t, preview), Err(DENIED));
@@ -315,6 +326,7 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
         );
         assert_eq!(rpc(&mut readonly, &t, query.clone()).unwrap(), saved);
         assert_eq!(rpc(&mut readonly, &t, list.clone()), Err(DENIED));
+        assert_eq!(rpc(&mut readonly, &t, explain.clone()), Err(DENIED));
         assert_eq!(
             prepare(&mut readonly, &t, correct.clone(), None),
             Err(DENIED)
@@ -325,6 +337,21 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
         off.negotiate(&mut t, false, false, &mut resume);
         let actions = resume["learning_actions"].as_array().unwrap();
         assert!(!actions.contains(&json!("history.correct")));
+        assert!(!actions.contains(&json!("memory.explain")));
+        assert_eq!(rpc(&mut off, &t, explain.clone()), Err(DENIED));
+        // A forbidden action is rejected even before opening a Store reader
+        // or validating a malformed budget, which would return another code.
+        explain["request"]["budget"] = Value::Null;
+        assert_eq!(rpc(&mut off, &t, explain), Err(DENIED));
+        assert_eq!(
+            rpc(
+                &mut off,
+                &t,
+                json!({"op":"bot.read","space":home,"request":{
+                "action":"learning.preview","domain":"project","task":task}})
+            ),
+            Err(DENIED)
+        );
         assert_eq!(prepare(&mut off, &t, replace, Some(home)), Err(DENIED));
         let previous = rpc(&mut off, &t, history.clone()).unwrap();
         assert_eq!(previous["items"].as_array().unwrap().len(), 1);

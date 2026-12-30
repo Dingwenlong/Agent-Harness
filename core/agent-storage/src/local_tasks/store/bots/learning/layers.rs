@@ -1,7 +1,7 @@
 //! Explicit, local-only recall. Rebuild the authorized set even when the last
 //! baseline matches: a digest is not proof of possession or continuing access.
 use super::*;
-use agent_proto::local_tasks::disclosure_chars;
+use agent_proto::local_tasks::{disclosure_chars, memory_body};
 
 const REQUIRED: &str = "required_context_unavailable";
 const CAPS: [usize; 4] = [1024, 2048, 2048, 8192];
@@ -68,7 +68,7 @@ impl Source {
         }
         let body = d.live(&head)?.ok_or(missing)?;
         let content = body["content"].as_str().ok_or(missing)?;
-        if !visible(content) || content.chars().count() > 512 {
+        if !memory_body(content) {
             return Err(missing);
         }
         let usage = body["conditions"].as_str().ok_or(missing)?;
@@ -183,12 +183,17 @@ pub(super) fn explain(d: &Domain, c: &Caller) -> Result<Value> {
     }
     let b = d.request.budget.as_ref().ok_or(INVALID)?;
     // Check all heads and the entire upstream graph before revealing even a
-    // coverage count. A stale optional reference invalidates this selection.
-    let sources = b
-        .items
-        .iter()
-        .map(|i| Source::bind(d, i))
-        .collect::<Result<Vec<_>>>()?;
+    // coverage count. Required misses take precedence over stale optional
+    // references, but frame indices and the baseline retain request order.
+    let mut sources = Vec::with_capacity(b.items.len());
+    for required in [true, false] {
+        for (index, item) in b.items.iter().enumerate() {
+            if item.required == required {
+                sources.push((index, Source::bind(d, item)?));
+            }
+        }
+    }
+    sources.sort_unstable_by_key(|(index, _)| *index);
     // The JSON array itself is mandatory even when every optional frame
     // is omitted. Reserve its brackets from L0 and the total up front.
     const BRACKETS: usize = "[]".len();
@@ -213,7 +218,7 @@ pub(super) fn explain(d: &Domain, c: &Caller) -> Result<Value> {
                 }
                 let available = (*limit).min(CAPS[level]) - bytes[level];
                 if counts[level] < COUNTS[level] && available.min(remaining) > 0 {
-                    let body = match sources[index].payload(d, level) {
+                    let body = match sources[index].1.payload(d, level) {
                         Err(REQUIRED) if !required => continue,
                         v => v?,
                     };
@@ -235,7 +240,7 @@ pub(super) fn explain(d: &Domain, c: &Caller) -> Result<Value> {
             }
         }
     }
-    let revisions = sources.iter().map(|s| &s.result).collect::<Vec<_>>();
+    let revisions = sources.iter().map(|(_, s)| &s.result).collect::<Vec<_>>();
     let baseline = digest(&(
         "memory.local.v1",
         &c.workspace,

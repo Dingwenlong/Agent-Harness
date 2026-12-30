@@ -230,6 +230,18 @@ async function check(page){
   // Cancel and retry must keep the same draft, selection and revision.
   await page.getByRole("button",{name:"修改"}).click()
   assert.equal(await editor.inputValue(),"session memory")
+  const noteLimit="🐱".repeat(512)
+  for(const bad of ["a\u202eb","a\u0085b","\ufeff",noteLimit+"x"]){
+    await editor.fill(bad)
+    assert.equal(await editor.inputValue(),bad)
+    assert.equal(await issue("memory.correct").last().isDisabled(),true)
+    assert.equal(await editor.getAttribute("aria-invalid"),"true")
+    assert.match(await status.textContent(),/512/)
+  }
+  await editor.fill(noteLimit)
+  assert.equal(await editor.inputValue(),noteLimit)
+  assert.equal(await issue("memory.correct").last().isEnabled(),true)
+  assert.equal((await calls("memory.correct")).length,0)
   await editor.fill(" revised text ")
   await answer("cancel")
   await issue("memory.correct").last().click()

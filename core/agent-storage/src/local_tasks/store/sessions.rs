@@ -614,6 +614,7 @@ impl Store {
             AND generation=?5 AND archived<>?4 AND EXISTS(SELECT 1 FROM visible_sessions
                 WHERE owner_id=?1 AND space_id=?2 AND session_id=?3)",
             params![self.owner,space,id,archived,generation]).map_err(db_error)?!=1{return Err(STALE)}
+        bots::learning::workflow::reconcile(&db, &self.owner, Some(space))?;
         db.commit().map_err(db_error)?;
         Ok(json!(generation + 1))
     }

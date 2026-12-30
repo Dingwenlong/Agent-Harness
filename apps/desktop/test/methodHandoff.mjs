@@ -44,7 +44,7 @@ const send=async m=>{
     if(q.action==="learning.list"){
       assert.equal(m.space,space)
       if(q.kind==="workflow")return {items:[workflow]}
-      if(q.page===4)return {methods:[{...check,retired:true}],history:[{task,bot_id:q.recipient,ordinal:1,
+      if(q.page===4||q.page===5)return {methods:[{...check,retired:true,...q.page===5&&{gate:"eligible",source_task:task}}],history:[{task,bot_id:q.recipient,ordinal:1,
         action:"check",use_id:use,retired:true,name:check.name,version:check.version,digest:check.digest}]}
       const row={task,bot_id:q.recipient,ordinal:1,action:"adopt",use_id:use,
         name:guide.name,version:guide.version,digest:guide.digest}
@@ -106,6 +106,26 @@ await assert.rejects(read({domain:"bot",bot_id:recipient,action:"learning.previe
 await assert.rejects(grant(retired.methods[0].token,"shared"))
 await grant(retired.methods[0].token,"remove")
 assert.equal(prepared.at(-1).method.id,check.id)
+// Legacy grant, no matching proof. Even a newly eligible gate cannot make
+// the old grant usable or disclose stale source / checks to the renderer.
+const missingProof=()=>read({action:"learning.list",recipient,page:5,origin:task})
+const old=await missingProof()
+const [card]=old.methods
+assert.equal(card.gate,"eligible")
+assert.equal(card.retired,true)
+assert.equal(card.body,"")
+assert.deepEqual(card.checks,[])
+assert(!("fromTask" in card))
+assert.equal(card.slug,card.token)
+const oldSkill={slug:card.slug,version:card.version,digest:card.digest}
+await assert.rejects(bots.invoke(true,space,{action:"bot.trial",bot_id:recipient,skills:[oldSkill]},current))
+await assert.rejects(read({domain:"bot",bot_id:recipient,action:"learning.preview",use:old.history[0].use}))
+await assert.rejects(grant(card.token,"shared"))
+await grant(card.token,"remove")
+assert.equal(prepared.at(-1).recipient,member)
+await grant((await missingProof()).methods[0].token,"disable")
+assert.equal(prepared.at(-1).usage,"disable")
+assert(!("recipient" in prepared.at(-1)))
 guide.scope="none";guide.granted=false
 for(const choice of ["private","shared"]){
   await grant((await menu()).methods[1].token,choice)

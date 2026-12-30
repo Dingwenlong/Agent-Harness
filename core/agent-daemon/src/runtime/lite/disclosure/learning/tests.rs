@@ -183,8 +183,18 @@ fn reject_swapped_targets_wrong_project_or_nonlocal_risk() {
     }
     let mut d = sample("memory.correct", "personal");
     assert!(intent(&actor, &d, "memory.correct", Some(SPACE)).is_err());
-    d["content"] = json!("fake\u{202E}label");
-    assert!(intent(&actor, &d, "memory.correct", None).is_err());
+    for bad in [
+        "fake\u{202E}label",
+        "a\r\nb",
+        "a\u{0085}b",
+        " \u{feff}",
+        &"🐱".repeat(513),
+    ] {
+        d["content"] = json!(bad);
+        assert!(intent(&actor, &d, "memory.correct", None).is_err());
+    }
+    d["content"] = json!("🐱".repeat(512));
+    assert!(intent(&actor, &d, "memory.correct", None).is_ok());
     for action in ["memory.revoke", "learning.withdraw"] {
         for (domain, key, value) in [
             ("bot", "bot_label", json!("stale name")),

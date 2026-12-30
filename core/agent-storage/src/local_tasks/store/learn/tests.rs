@@ -72,16 +72,28 @@ fn local_goal(db: &mut Store, n: usize, accept: bool, goal: &str) -> String {
     local_in_session(db, n, accept, goal, &session(OWNER, &space))
 }
 fn local_in_session(db: &mut Store, n: usize, accept: bool, goal: &str, sid: &str) -> String {
+    local_with_route(db, n, accept, goal, sid, |_| {})
+}
+
+fn local_with_route(
+    db: &mut Store,
+    n: usize,
+    accept: bool,
+    goal: &str,
+    sid: &str,
+    route: impl FnOnce(&mut Draft),
+) -> String {
     let space = project_id(OWNER);
     let id = format!("{n:032x}");
     let generation = sessions::head(&db.db, OWNER, &space, sid).unwrap().0;
     let next=db.write_session(serde_json::from_value(json!({"space":space,"id":sid,"generation":generation,
         "goal":"","model":"auto","kind":"","sources":[],"message":{"goal":goal,"response":"私有回复","edit":false}})).unwrap()).unwrap();
-    let d: Draft = serde_json::from_value(
+    let mut d: Draft = serde_json::from_value(
         json!({"id":id,"space":space,"session":sid,"generation":next,
         "revision":1,"mode":"work","action":"checklist","goal":goal,"sources":[]}),
     )
     .unwrap();
+    route(&mut d);
     let preview = db.preview(&d).unwrap();
     let queued = db.submit(&d, preview["digest"].as_str().unwrap()).unwrap();
     let done = db

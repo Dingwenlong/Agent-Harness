@@ -3,6 +3,15 @@ export function isLearnCommand(input:unknown):boolean{
   return typeof input==="string"&&/^[\s\u0085]*\/learn(?:[\s\u0085]|$)/i.test(input)
 }
 
+/** Match agent_proto::local_tasks::memory_body. Count scalar values, not UTF-16 code units. */
+export function visibleMemoryText(v:unknown):v is string{
+  return typeof v==="string"&&!!v.trim()&&
+    !/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]/u.test(v)
+}
+export function memoryBody(v:unknown):v is string{
+  return typeof v==="string"&&v.length<=1024&&visibleMemoryText(v)&&[...v].length<=512
+}
+
 /** Targets and previews are document-local selections. No persistent IDs or source receipts cross this bridge. */
 export type LearningItem={
   target:string;revision:number;kind:"memory"|"attribution"|DraftKind;content:string;usage:"note"|"detail"

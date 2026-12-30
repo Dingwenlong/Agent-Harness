@@ -1,10 +1,7 @@
-import type {MemoryExplanation} from "../../shared/learning"
+import {visibleMemoryText as visible,type MemoryExplanation} from "../../shared/learning"
 
 type Fields=Record<string,unknown>
 function check(ok:unknown):asserts ok{if(!ok)throw Error("ERR_LEARNING_CHANGED")}
-function visible(v:unknown):v is string{
-  return typeof v==="string"&&!!v.trim()&&!/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(v)
-}
 const positive=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>0
 
 // Only the host constructs a budget. No free-form destination, extra target,

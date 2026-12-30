@@ -231,6 +231,10 @@ pub(super) fn freeze(
                 || d.get("bot_label") != Some(&Value::Null)))
         || (closing || expected == 0) != d["previous"].is_null()
         || !d["content"].is_string()
+        || (action == "memory.correct"
+            && !d["content"]
+                .as_str()
+                .is_some_and(agent_proto::local_tasks::memory_body))
         || (source
             && ((!draft && action != "memory.correct")
                 || !identifier(&d["source"], 64)

@@ -2,6 +2,12 @@
 
 范围为 [WORK-07](acceptance.md) 和 [B3 评审](b3-tech-review.md) 第四节。在合成项目中验证，未开网络、未动正式资料。CTSK 11 / DIR3 冻结定义与默认开关不变。
 
+## 独立复核修订
+
+[守护进程](../../core/agent-daemon/src/desktop/bots.rs)在取得存储连接前按维护读名单拒绝 `memory.explain`，存储层也校验学习开关。分层取证先绑定全部必需项，再核对可选项，按原始次序分配预算和返回序号。失效的可选项排在失效的必需项前面时，仍报告 `required_context_unavailable`。只有可选项失效时仍按过期处理。见[分层反例](../../core/agent-storage/src/local_tasks/store/bots/learning/tests/layers.rs)。
+
+`memory.correct`、原生披露和取证共用 [memory_body](../../core/agent-proto/src/local_tasks.rs)。[桌面校验](../../apps/desktop/shared/learning.ts)与其对齐，按 Unicode 码点计数，最多 512 个，允许换行 LF 和制表符。拒绝仅空白或 BOM、CR、其他控制符、双向控制及行段分隔符。界面保留无效草稿并显示三语提示。旧数据不自动改写，取证继续拒绝不合规内容。关联回归见[本轮自检](work08-09-verification.md#独立复核修订)。
+
 ## 本机分层读取
 
 从「本机记忆」选择一条当前可见的笔记或归因，依次点击「查看提示」「展开方法」「条件与反例」「核对原始依据」。[主进程](../../apps/desktop/electron/tasks/learningHost.ts)只接受当前面板签发的短引用、修订和层数。主进程把本次明确选择作为必需项，固定用途为本机核对。没有启用学习、未协商到 `memory.explain` 或进入维护态时，不出现取证入口。

@@ -1,4 +1,4 @@
-import {useRef,useState} from "react"
+import {useLayoutEffect,useRef,useState} from "react"
 import type {LearningPreview,Method,MethodList} from "../../../shared/learning"
 import {text as tr} from "../../../shared/uiLocale"
 
@@ -51,6 +51,8 @@ export function MethodPanel({catalog,space,bot,hold,reload,setup}:{
   const api=window.harness.learning!
   const [notice,tell]=useState("")
   const [review,setReview]=useState<LearningPreview>()
+  // A same-page refresh can retire an entire ordered use without changing Bot or page.
+  useLayoutEffect(()=>setReview(undefined),[catalog])
   const lock=useRef(false)
   const profile={domain:"bot",bot_id:bot}
   const groups=new Map<number,MethodList["history"]>()
@@ -87,10 +89,11 @@ export function MethodPanel({catalog,space,bot,hold,reload,setup}:{
     <p>{tr("lh.limit")}</p>
     {!catalog.methods.length&&<p>{tr("lh.empty")}</p>}
     {catalog.methods.map(m=><details key={m.token}>
-      <summary>{label(m)} · {tr("lh.scope."+m.scope)} · {tr(m.retired?"lh.retired":m.disabled?"lh.removed":m.granted?"lh.granted":"lh.denied")}</summary>
+      <summary>{label(m)} · {tr("lh.scope."+m.scope)} · {tr(m.retired?(m.gate?"lh.proofLost":"lh.retired"):
+        m.disabled?"lh.removed":m.granted?"lh.granted":"lh.denied")}</summary>
       <small>SHA-256 {m.digest}</small>
-      {m.gate&&<small>{tr("wf."+m.gate)}</small>}
-      {m.body&&<pre>{m.body}</pre>}
+      {m.gate&&!(m.retired&&m.gate==="eligible")&&<small>{tr("wf."+m.gate)}</small>}
+      {!m.retired&&!m.disabled&&m.body&&<pre>{m.body}</pre>}
       <div className="bm-actions">
         {!m.retired&&!m.disabled&&m.scope==="none"&&offer(m,"private")}
         {!m.retired&&!m.disabled&&!m.granted&&m.scope!=="private"&&(!m.gate||m.gate==="eligible")&&offer(m,"shared")}
