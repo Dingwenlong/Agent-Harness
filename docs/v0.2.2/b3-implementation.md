@@ -1,6 +1,6 @@
 # V0.2.2 B3 实施记录
 
-**第一批已签核 · 第二批方法与交接已修订，待独立复验。** [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。第一批对应 `69d17e2`、`045a318`。本页记录在隔离资料根中验证的能力。B3 的 16 项主验仍需分批取证，[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
+**第一批与第二批方法及交接已签核，第三批长会话更正与预算对照获准启动。** [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。第一批对应 `69d17e2`、`045a318`。本页记录在隔离资料根中验证的能力。B3 的 16 项主验仍需分批取证，[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
 
 ## 进入与退出
 
@@ -61,6 +61,8 @@ cargo build --offline --locked -p agent-daemon --bin agent-daemon --features run
 本轮定向回归通过。存储复跑学习、单角色历史、旧试跑、方法回执、只读快照和驾驶舱批查。守护复跑 Lite、切换盘点及恢复，另用 [Junction 夹具](../../core/agent-daemon/tests/junction.ps1)验证锁名与临时文件名下的真实目录联接。桌面复跑四个 B3 脚本、`botHost.mjs`、`runtimeAuthority.mjs`、`conversation.mjs`、`projectTasks.mjs`、`projections.mjs`、`learning.mjs` 和 `learningCutover.mjs`。其中 `projectTasks.mjs` 首轮第三次启动超时，单独复跑四次启动完整通过。默认 Release 守护与桌面配对校验、TypeScript、585 项矩阵、20 个校验器测试和 33 组原型检查通过。
 
 ## 第二批方法与交接
+
+**独立复核已签核。** 第二批对应 `044b971`、`f5747da`、`475e205`，范围为隔离资料根下的方法与交接、目录授权协调和再次复验。慢盘下 `ordinary` 同步预取的 P95 留到 B3 整批验收。
 
 ### 目录的离线切换
 
