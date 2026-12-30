@@ -131,89 +131,101 @@ fn fixture_with(
     test: impl Fn(&mut Store, &mut Connection, &mut Example),
 ) {
     profiles::each(|_, store, db, scope, authority, permit| {
-        let (space, sid) = scope.project.clone().unwrap();
-        let generation: i64 = db
-            .query_row(
-                "SELECT generation FROM visible_sessions WHERE session_id=?",
-                [&sid],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let saved = store
-            .write_session(
-                serde_json::from_value(
-                    json!({"space":space,"id":sid,"generation":generation,"goal":GOAL,
-            "model":"auto","kind":"","sources":[],"message":null}),
-                )
-                .unwrap(),
-            )
-            .unwrap();
-        let bot = operation(store, None, json!({"action":"bot.create","label":"Editor"}))["bot_id"]
-            .clone();
-        let draft = operation(
-            store,
-            None,
-            json!({"action":"bot.revision.save","bot_id":bot,"expected":0,
-            "base_version":0,"model":true,"tools":tools,"role":"Editor","instructions":"Check spelling.",
-            "deliverable":"Text","requirements":["Brief review"]}),
-        );
-        let label = if api { "Claude" } else { "ChatGPT 1234" };
-        let route = json!({"channel":"model","model":"offline","config_revision":3,"account":digest(&label),
-            "auth_method":if api{"api_key"}else{"chatgpt_oauth"},"provider":if api{"anthropic"}else{"openai"},
-            "billing":if api{"api_project"}else{"chatgpt_plan"},"meter":if api{"rounds"}else{"single"}});
-        let ctx = store.bot_caller(Some(space.clone()), true).unwrap();
-        let cap = api.then_some(("USD", 100));
-        let key = id().unwrap();
-        let probe = json!({"action":"bot.trial","bot_id":bot,"draft_id":draft["target_id"],"draft_rev":1,"expected":0});
-        let intent = store
-            .bot_model_trial_prepare(&ctx, &key, &probe, &sid, &route, label, cap, timestamp())
-            .unwrap();
-        let trial_id = intent.disclosure["trial_id"].clone();
-        let proof = check_presentation(&authority, &space, &intent);
-        let call = store
-            .bot_model_trial_claim(&ctx, intent, &proof, &route, label, cap, timestamp())
-            .unwrap()
-            .unwrap();
-        check_consumed(db, "bot.trial", &key, &proof);
-        assert!(store
-            .bot_model_trial_finish(
-                &call,
-                model_trial::TrialEnd::Completed(call.sample()),
-                model_trial::Usage {
-                    input: Some(8),
-                    output: Some(2),
-                    cost_micros: api.then_some(1)
-                },
-                Some(&route),
-                timestamp()
-            )
-            .unwrap());
-        operation(
-            store,
-            None,
-            json!({"action":"bot.revision.publish","bot_id":bot,"space":space,"trial_id":trial_id,"expected":0}),
-        );
-        operation(
-            store,
-            Some(&space),
-            json!({"action":"bot.binding.enable","bot_id":bot,"trial_id":trial_id,"version":1,"expected":0}),
-        );
-        let body = json!({"action":"assignment.request","session":sid,"bot_id":bot,"generation":saved,
-            "version":1,"expected":1,"goal":GOAL});
-        test(
-            store,
-            db,
-            &mut Example {
-                scope,
-                authority,
-                ctx,
-                body,
-                route,
-                label: label.into(),
-                permit,
-            },
-        );
+        let mut e = activate(api, tools, store, db, scope, authority, permit);
+        test(store, db, &mut e);
     });
+}
+
+#[cfg(all(test, feature = "runtime-isolation"))]
+mod pair;
+
+fn activate(
+    api: bool,
+    tools: &[&str],
+    store: &mut Store,
+    db: &Connection,
+    scope: Scope,
+    authority: ExecutionAuthority,
+    permit: String,
+) -> Example {
+    let (space, sid) = scope.project.clone().unwrap();
+    let generation: i64 = db
+        .query_row(
+            "SELECT generation FROM visible_sessions WHERE session_id=?",
+            [&sid],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let saved = store
+        .write_session(
+            serde_json::from_value(
+                json!({"space":space,"id":sid,"generation":generation,"goal":GOAL,
+        "model":"auto","kind":"","sources":[],"message":null}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let bot =
+        operation(store, None, json!({"action":"bot.create","label":"Editor"}))["bot_id"].clone();
+    let draft = operation(
+        store,
+        None,
+        json!({"action":"bot.revision.save","bot_id":bot,"expected":0,
+        "base_version":0,"model":true,"tools":tools,"role":"Editor","instructions":"Check spelling.",
+        "deliverable":"Text","requirements":["Brief review"]}),
+    );
+    let label = if api { "Claude" } else { "ChatGPT 1234" };
+    let route = json!({"channel":"model","model":"offline","config_revision":3,"account":digest(&label),
+        "auth_method":if api{"api_key"}else{"chatgpt_oauth"},"provider":if api{"anthropic"}else{"openai"},
+        "billing":if api{"api_project"}else{"chatgpt_plan"},"meter":if api{"rounds"}else{"single"}});
+    let ctx = store.bot_caller(Some(space.clone()), true).unwrap();
+    let cap = api.then_some(("USD", 100));
+    let key = id().unwrap();
+    let probe = json!({"action":"bot.trial","bot_id":bot,"draft_id":draft["target_id"],"draft_rev":1,"expected":0});
+    let intent = store
+        .bot_model_trial_prepare(&ctx, &key, &probe, &sid, &route, label, cap, timestamp())
+        .unwrap();
+    let trial_id = intent.disclosure["trial_id"].clone();
+    let proof = check_presentation(&authority, &space, &intent);
+    let call = store
+        .bot_model_trial_claim(&ctx, intent, &proof, &route, label, cap, timestamp())
+        .unwrap()
+        .unwrap();
+    check_consumed(db, "bot.trial", &key, &proof);
+    assert!(store
+        .bot_model_trial_finish(
+            &call,
+            model_trial::TrialEnd::Completed(call.sample()),
+            model_trial::Usage {
+                input: Some(8),
+                output: Some(2),
+                cost_micros: api.then_some(1)
+            },
+            Some(&route),
+            timestamp()
+        )
+        .unwrap());
+    operation(
+        store,
+        None,
+        json!({"action":"bot.revision.publish","bot_id":bot,"space":space,"trial_id":trial_id,"expected":0}),
+    );
+    operation(
+        store,
+        Some(&space),
+        json!({"action":"bot.binding.enable","bot_id":bot,"trial_id":trial_id,"version":1,"expected":0}),
+    );
+    let body = json!({"action":"assignment.request","session":sid,"bot_id":bot,"generation":saved,
+        "version":1,"expected":1,"goal":GOAL});
+    Example {
+        scope,
+        authority,
+        ctx,
+        body,
+        route,
+        label: label.into(),
+        permit,
+    }
 }
 
 // The internal Lite test responder approves the exact intent handed to the

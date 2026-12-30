@@ -149,6 +149,22 @@ await fixture({size:1,bots:true},async session=>{
       assert.deepEqual(saved(),drafts)
       assert.deepEqual(history(),previous)
       await capture("conversation-receipt")
+
+      // BOT-21: the reserved command cannot reach an already selected
+      // model member, the ordinary composer, or a new local task.
+      // The previous receipt invalidated its recipient. Select it again
+      // so we exercise the command guard with a live member selection.
+      await choice.getByRole("button",{name:"重新选择成员",exact:true}).click()
+      await page.getByRole("button",{name:"在会话中 @ 此成员"}).click()
+      const command="/learn 核对输入顺序"
+      await reply.fill(command)
+      await choice.getByText("@清单助理 · v2",{exact:true}).waitFor()
+      await send.click()
+      await page.getByText(/请先取消成员选择，再在原会话使用/).first().waitFor()
+      assert.equal(await reply.inputValue(),command)
+      assert.deepEqual(await trace(),next)
+      assert.deepEqual(history(),previous)
+      assert.deepEqual(await calls(),[])
     }finally{db.close()}
   },true)
 })

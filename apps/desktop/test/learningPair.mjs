@@ -1,5 +1,6 @@
 // Paired feature builds, two real renderer processes and a single private
 // CTSK 11 / DIR3. Requires the runtime-isolation debug daemon and installed desktop dependencies.
+import {createInterface} from "node:readline"
 import assert from "node:assert/strict"
 import {spawnSync} from "node:child_process"
 import {copyFile,cp,mkdir,mkdtemp,readFile,realpath,rm,symlink,unlink,writeFile} from "node:fs/promises"
@@ -8,11 +9,15 @@ import {basename,dirname,join} from "node:path"
 import {DatabaseSync} from "node:sqlite"
 import {build} from "esbuild"
 import {_electron} from "playwright-core"
-import {isolated,pairedDesktop} from "./runtimeFixture.mjs"
+import {initializeFixture,isolated,pairedDesktop} from "./runtimeFixture.mjs"
 
 assert(process.platform==="win32"&&isolated)
+const inspectSessions=process.argv.includes("--session-probe")
+const memberMode=process.argv.includes("--member-pair")
+assert(!(memberMode&&inspectSessions))
 const root=await mkdtemp(join(tmpdir(),"centaurus-b3-pair-"))
-const profile=join(root,"profile"),home=join(root,"home")
+let profile=join(root,"profile")
+const home=join(root,"home")
 const failures=[]
 let app
 async function compile(enabled){
@@ -24,17 +29,30 @@ async function compile(enabled){
   await copyFile(isolated,join(target,"release","agent-daemon.exe"))
   const flags=enabled?["--task-center","--bots","--learning"]:["--task-center"]
   const modules=join(cwd,"node_modules")
-  await symlink(join(process.cwd(),"node_modules"),modules,"junction")
+  if(memberMode){
+    // The nested Rust driver may run without junction creation rights.
+    // Only the app's locked dependency closure and bundled compilers are
+    // needed here. The build driver resolves esbuild at its own location.
+    const {packages}=JSON.parse(await readFile("package-lock.json","utf8"))
+    const needed=new Set([...Object.keys(packages[""].dependencies),"typescript",
+      "@jitl/quickjs-wasmfile-release-sync","quickjs-emscripten-core"])
+    for(const dependency of needed){
+      assert.match(dependency,/^(?:@[a-z0-9-]+\/)?[a-z0-9-]+$/)
+      const key="node_modules/"+dependency
+      for(const child of Object.keys(packages[key].dependencies??{}))needed.add(child)
+      await cp(key,join(modules,dependency),{recursive:true})
+    }
+  }else await symlink(join(process.cwd(),"node_modules"),modules,"junction")
   try{
     const compiled=spawnSync(process.execPath,[join(process.cwd(),"build.mjs"),...flags],{
       cwd,windowsHide:true,encoding:"utf8",timeout:90000,
       env:{...process.env,CARGO_TARGET_DIR:target}})
     if(compiled.error)throw compiled.error
     assert.equal(compiled.status,0,compiled.stderr)
-  }finally{await unlink(modules)}
+  }finally{if(!memberMode)await unlink(modules)}
   return cwd
 }
-// Only this third package substitutes a test main. Both feature builds run
+// The duo and session probe use separate test mains. Both feature builds run
 // unmodified product main and preload, using the private daemon's exact hash.
 async function pack(name,cwd){
   const base=await mkdtemp(join(root,name+"-")),previous=process.cwd()
@@ -44,6 +62,12 @@ async function pack(name,cwd){
     pair=await pairedDesktop(base,profile,name!=="enabled")
   }finally{process.chdir(previous)}
   const dist=join(pair.app,"dist")
+  if(name==="probe"){
+    await mkdir(join(root,"session-probe"))
+    const main=join(dist,"main.cjs")
+    const observer=await readFile("test/learningPairProbe.cjs","utf8")
+    await writeFile(main,'"use strict";\n'+observer+"\n"+await readFile(main,"utf8"))
+  }
   if(name==="duo"){
     await writeFile(join(dist,"pair.html"),'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'">')
     await build({entryPoints:["test/learningPairMain.mjs"],bundle:true,platform:"node",target:"node22",
@@ -54,7 +78,7 @@ async function pack(name,cwd){
   const manifest=JSON.parse(await readFile(join(dirname(pair.app),"personal-preview.json"),"utf8"))
   const info=JSON.parse(await readFile(join(dist,"build-info.json"),"utf8"))
   assert.equal(manifest.daemon,info.daemonSha256)
-  return {...pair,manifest,enabled:name==="enabled"}
+  return {...pair,manifest,enabled:["enabled","member","probe"].includes(name)}
 }
 const open=async pair=>{
   app=await _electron.launch({executablePath:pair.exe,env:{...process.env,CENTAURUS_PAIR_ROOT:root},
@@ -66,7 +90,8 @@ const open=async pair=>{
     page.on("pageerror",e=>failures.push(e.message))
   })
 }
-async function product(pair,prompts,roots=[]){
+const readyRail="#left-navigation .session-line"
+async function product(pair,prompts,roots=[],early=false){
   await open(pair)
   const page=await app.firstWindow()
   page.setDefaultTimeout(45000)
@@ -74,14 +99,18 @@ async function product(pair,prompts,roots=[]){
     app.setPath("home",home)
     const win=BrowserWindow.getAllWindows()[0]
     app.pairPrompts=prompts
+    app.pairQuestions=0
     dialog.showOpenDialog=async owner=>({canceled:owner!==win||!roots.length,filePaths:[roots.shift()]})
-    dialog.showMessageBox=async(owner,options)=>({
-      response:owner===win&&options.cancelId===0&&options.buttons[1]===prompts[0]&&prompts.shift()?1:0
-    })
+    dialog.showMessageBox=async(owner,options)=>{
+      app.pairQuestions++
+      return {response:owner===win&&options.cancelId===0&&options.buttons[1]===prompts[0]&&prompts.shift()?1:0}
+    }
   },{home,roots,prompts})
-  // Let the real shell finish its initial project/session read before a
-  // directory mutation changes the project revision. Both builds start here.
+  // The navigation button is mounted before a saved session has opened.
+  // Only the dedicated probe deliberately enters before the rail is ready.
   await page.getByRole("button",{name:"新对话",exact:true}).first().waitFor()
+  if(early)return page
+  await page.locator(readyRail).first().waitFor()
   if(pair.enabled)await page.getByLabel("任务目标",{exact:true}).waitFor()
   await page.evaluate(()=>window.harness.projects.list())
   return page
@@ -106,6 +135,68 @@ const directory=(page,space,op,extra={})=>page.evaluate(input=>window.harness.pr
 const permissions=page=>page.items.filter(i=>i.access).map(i=>i.kind).sort()
 const mode=page=>page.evaluate(()=>window.harness.learning.available())
 const prompt="整理发布清单；核对标题；检查内容"
+
+// Only run the probe on the disposable copy. Its browser storage starts
+// empty even though the shared project now has one genuine conversation.
+async function sessionProbe(shell,space){
+  const trace=()=>app.evaluate(({app})=>app.pairTrace)
+  const resume=()=>app.evaluate(({app})=>app.resumePairSession())
+  const read=async page=>{
+    const listed=(await directory(page,space,"list")).page
+    const skill=listed.items.find(i=>i.kind==="skills"&&i.access==="read")
+    assert.equal(skill.provider,"质量检查 · 1.0")
+    const {page:verified,note}=await directory(page,space,"read",{ref:skill.ref})
+    assert.match(note,/Verify the sample/)
+    const row=verified.items.find(i=>i.kind==="skills"&&i.access==="read")
+    return {ref:row.ref,revision:row.revision}
+  }
+  const rejectOld=async(page,old)=>{
+    // No prompt or write is allowed for the cross-session handle.
+    await assert.rejects(directory(page,space,"enable",{ref:old.ref,access:"index"}),/确认已失效/)
+    assert.equal(await app.evaluate(({app})=>app.pairQuestions),0)
+    const current=await read(page)
+    assert.equal(current.revision,old.revision)
+    assert.notEqual(current.ref,old.ref)
+  }
+  const fresh=await product(shell,[])
+  const conversation=fresh.getByRole("button",{name:"打开会话 · "+prompt,exact:true}).first()
+  await conversation.waitFor()
+  const blank=await read(fresh)
+  const first=await trace()
+  assert(first.lists>0&&first.opens===0&&first.releases===0)
+  await resume()
+  await conversation.click()
+  await fresh.locator(".ct-task-card").waitFor()
+  await fresh.waitForFunction(space=>!!JSON.parse(localStorage.getItem("centaurus.projectRail.v1."+space))?.session,space)
+  await rejectOld(fresh,blank)
+  assert.equal((await trace()).finished,1)
+  await close()
+
+  // The old navigation-only wait returns while the shell is restoring.
+  // Let a test call obtain a ref in this interval, then finish the real open.
+  const restored=await product(shell,[],[],true)
+  await app.evaluate(({app})=>new Promise((resolve,reject)=>{
+    const until=Date.now()+10000
+    const poll=()=>{
+      if(app.pairTrace.opens===1)return resolve(true)
+      if(Date.now()>=until)return reject(Error("no saved-session restore"))
+      setTimeout(poll,25)
+    }
+    poll()
+  }))
+  assert.equal(await restored.locator(readyRail).count(),0)
+  assert.equal(await restored.getByLabel("任务目标",{exact:true}).count(),0)
+  const early=await read(restored)
+  assert.equal((await trace()).finished,0)
+  await resume()
+  await restored.locator(readyRail).first().waitFor()
+  await restored.locator(".ct-task-card").waitFor()
+  const done=await trace()
+  assert(done.opens===1&&done.finished===1&&done.releases===0)
+  await rejectOld(restored,early)
+  await close()
+  console.log("Session probe: no startup open on blank rail, one on restore, two stale refs rejected, new reads intact")
+}
 
 // Check durable effects only after every daemon has closed. A losing renderer
 // must leave neither a reservation nor a positive authority in either file.
@@ -144,17 +235,146 @@ function verify(winner,loser,task){
   }finally{ledger.close();dir.close()}
 }
 
-try{
-  await mkdir(home)
-  const active=await compile(true),fallback=await compile(false)
-  const on=await pack("enabled",active),off=await pack("maintenance",fallback),duo=await pack("duo",active)
-  for(const key of ["daemon","desktop","preload","web","html"])assert.equal(on.manifest[key],off.manifest[key])
-  assert.notEqual(on.manifest.main,off.manifest.main)
-  assert.deepEqual(on.manifest.text_files,off.manifest.text_files)
-  console.log("B3 pairing SHA-256 prefixes",...[
-    on.manifest.main,off.manifest.main,on.manifest.daemon,on.manifest.desktop,on.manifest.preload,
-    on.manifest.web,on.manifest.html
-  ].map(hash=>hash.slice(0,12)))
+// Only the ignored Rust ledger test drives this branch. It lends us a
+// newly migrated, private profile and metadata for its synthetic lost reply.
+// Neither pack is allowed to initiate a provider request or settle this run.
+async function memberPair(on,off){
+  const lines=createInterface({input:process.stdin,crlfDelay:Infinity})
+  const stream=lines[Symbol.asyncIterator]()
+  try{
+    const meta=JSON.parse((await stream.next()).value)
+    assert.match(meta.profile,/^r11-[a-f0-9]{32}$/)
+    profile=join(tmpdir(),meta.profile)
+    assert.equal(await realpath(profile),join(await realpath(tmpdir()),meta.profile))
+    for(const key of ["op_key","space","subject"])assert.match(meta[key],/^[a-f0-9]{32}$/)
+    for(const key of [meta.workspace,meta.client.client_id,meta.client.registration_ref,meta.request_digest])
+      assert.match(key,/^[a-f0-9]{64}$/)
+    // Check isolation on a second empty scratch root. A migration recovery
+    // command would require a fence and an idle ledger, neither exists here.
+    await initializeFixture(root,join(root,"isolation-check"))
+    // The driver never accepts an arbitrary profile path. Before the first
+    // launch also match the private pipe's operation against the offline row.
+    const ledger=new DatabaseSync(join(profile,"project-tasks","tasks.sqlite3"),{readOnly:true})
+    try{
+      assert.equal(ledger.prepare("PRAGMA user_version").get().user_version,11)
+      const matching=ledger.prepare(`SELECT count(*) AS n FROM assignment a
+        JOIN bot_operation o USING(owner_id,space_id,bot_id,op_ref,request_digest)
+        JOIN api_rounds r USING(owner_id,space_id,task_id)
+        WHERE a.kind='bot_model' AND json_extract(a.route,'$.model')='offline'
+          AND o.action='assignment.request' AND r.state='claimed'
+          AND a.space_id=? AND a.bot_id=? AND o.op_key=? AND o.request_digest=?`)
+      assert.equal(matching.get(meta.space,meta.subject,meta.op_key,meta.request_digest).n,1)
+    }finally{ledger.close()}
+    const journalFile=join(root,"member-journal.cjs")
+    await build({entryPoints:["electron/security/pendingOperation.ts"],bundle:true,
+      platform:"node",target:"node22",outfile:journalFile})
+    async function visit(pair,phase){
+      const page=await product(pair,[])
+      const flags=await mode(page)
+      assert.equal(flags.enabled,pair.enabled)
+      assert.equal(flags.bots,pair.enabled)
+      assert(flags.maintenance)
+      const space=await page.evaluate(async()=>(await window.harness.projects.list()).home)
+      assert.equal(space,meta.space)
+      const {items}=await page.evaluate(s=>window.harness.bots.read(s,{action:"bot.binding.list"}),space)
+      assert.equal(items.length,1)
+      assert.equal(items[0].label,"Editor")
+      const rows=await page.evaluate(({space,bot_id})=>window.harness.bots.read(space,
+        {action:"assignment.list",bot_id}),{space,bot_id:items[0].bot_id})
+      if(pair.enabled){
+        assert.equal(rows.items.length,1)
+        assert.equal(rows.items[0].kind,"bot_model")
+        assert.equal(rows.items[0].state,"running")
+      }else{
+        // Maintenance omits live model rows. Its operation.get can still
+        // recover the original accepted request without sending it again.
+        assert.deepEqual(rows.items,[])
+        await assert.rejects(page.evaluate(()=>window.harness.bots.apply(null,{action:"bot.create",label:"Sample"})))
+        const journal=record=>app.evaluate(({safeStorage},{meta,record,journalFile,config})=>{
+          const {botJournal,botScope}=process.getBuiltinModule("node:module").createRequire(journalFile)(journalFile)
+          const {client,workspace,space,op_key,request_digest,subject}=meta
+          const slots=botJournal(config,client,safeStorage,workspace)
+          if(record){
+            if(slots.list().length)throw Error("unexpected pending operation")
+            slots.record({...client,...botScope(client,workspace,space),
+              op_key,request_digest,subject,action:"assignment.request",created_at:Date.now()})
+          }
+          return slots.list().length
+        },{meta,record,journalFile,config:pair.config})
+        assert.equal(await journal(true),1)
+        assert.equal(await page.evaluate(s=>window.harness.bots.recover(s),space),"accepted")
+        assert.equal(await journal(false),0)
+      }
+      assert.equal(await app.evaluate(({app})=>app.pairQuestions),0)
+      await close()
+      console.log("Member %s: %s",phase,pair.enabled?"one running model row":"accepted lookup, slot cleared, creation denied")
+    }
+    await visit(on,"pending")
+    await visit(off,"pending")
+    console.log("B3-MEMBER-PENDING")
+    assert.equal((await stream.next()).value,"settled")
+    await visit(off,"settled")
+    assert.deepEqual(failures,[])
+    console.log("B3-MEMBER-SETTLED")
+  }finally{lines.close()}
+}
+
+async function discardAndRestart(on,space,task){
+  const slot="Disposable count example"
+  const start=async prompts=>{
+    const page=await product(on,prompts,[],true)
+    await page.locator(readyRail).first().waitFor()
+    await page.getByRole("button",{name:"打开会话 · "+prompt,exact:true}).first().click()
+    await page.locator(".ct-task-card").first().waitFor()
+    await page.bringToFront()
+    return page
+  }
+  // A disposable test control exercises the shipped gesture, preload and IPC.
+  // It contains neither a task execution action nor a synthetic approval token.
+  const example=async(page,receipt)=>{
+    await page.evaluate(({space,task,receipt,slot})=>{
+      const button=document.createElement("button")
+      button.dataset.learningAction="teaching.verify"
+      button.id="pair-count"
+      button.textContent="Verify count"
+      button.style.cssText="position:fixed;left:80px;top:180px;z-index:99999"
+      button.onclick=async()=>{
+        try{
+          const value=await window.harness.learning.teach(space,task,{verify:true,
+            steps:[{kind:"count",slot,receipt}],checks:["Inputs","Evidence","Exception","Stop"]})
+          button.dataset.outcome=value??"cancelled"
+        }catch{button.dataset.outcome="denied"}
+      }
+      document.body.append(button)
+    },{space,task,receipt,slot})
+    await page.locator("#pair-count").click()
+    return page.locator("#pair-count[data-outcome]").evaluate(el=>{el.remove();return el.dataset.outcome})
+  }
+  const page=await start(["验证样例"])
+  const receipt=await page.evaluate(async({space,task})=>(await window.harness.learning.read(space,
+    {domain:"project",action:"learning.preview",task,step:"count"})).preview,{space,task})
+  assert.match(receipt,/^[a-f0-9]{32}$/)
+  assert.equal(await example(page,receipt),slot+" · 2")
+  await page.evaluate(()=>window.harness.learning.discardTeaching())
+  assert.equal(await example(page,receipt),"denied")
+  await close()
+  const reopened=await start([])
+  assert.equal(await example(reopened,receipt),"denied")
+  assert.equal(await app.evaluate(({app})=>app.pairQuestions),0)
+  await close()
+  const path=join(profile,"project-tasks","tasks.sqlite3")
+  const db=new DatabaseSync(path,{readOnly:true})
+  try{assert.equal(db.prepare("SELECT count(*) AS n FROM learning_decision").get().n,0)}
+  finally{db.close()}
+  for(const file of [path,path+"-wal"]){
+    const bytes=await readFile(file).catch(err=>{if(file!==path&&err.code==="ENOENT")return Buffer.alloc(0);throw err})
+    for(const marker of [slot,receipt])assert.ok(!bytes.includes(Buffer.from(marker)))
+  }
+  console.log("Teaching: sample only, discarded receipt denied before and after restart, zero persisted decisions")
+}
+
+async function directoryPair(on,off,active){
+  const duo=await pack("duo",active)
   for(const flag of ["--to-9","--to-10","--to-11","--init-dir3"]){
     const result=spawnSync(isolated,["runtime","migrate",flag,"--profile-stdin","--test-app-root",on.config],
       {input:profile+"\n",windowsHide:true,encoding:"utf8",timeout:300000})
@@ -165,7 +385,11 @@ try{
       {type:"verified",schema:Number(flag.slice(5))})
   }
 
-  const page=await product(on,["授权发现","授权发现","确认授权","确认授权","确认授权","确认执行"],
+  // In probe mode trace startup on the empty profile before any session
+  // exists. Keep the ordinary enabled and maintenance packages unmodified.
+  const probe=inspectSessions?await pack("probe",active):undefined
+  const approvals=["授权发现","授权发现","确认授权","确认授权","确认授权"]
+  let page=await product(probe??on,probe?approvals:[...approvals,"确认执行"],
     [await plugin("1.0"),await plugin("2.0")])
   const state=await mode(page)
   assert(state.enabled&&state.maintenance&&state.bots&&state.corrections==="edit")
@@ -174,22 +398,36 @@ try{
   await directory(page,space,"bind")
   let listed=(await directory(page,space,"bind")).page
   assert.equal(listed.items.length,6)
-  // Resolve each selection against a fresh page and the exact parent version.
-  // Never reuse a child ref across a change of grant or retry a failed write.
+  // Normal runs resolve against a fresh page. The probe uses the last
+  // response just as the original run did. Neither mode retries a write.
   const enabled=[]
   for(const kind of ["plugins","skills","tools"]){
-    listed=(await directory(page,space,"list")).page
+    if(!probe)listed=(await directory(page,space,"list")).page
     assert.deepEqual(permissions(listed),enabled)
     const rows=listed.items.filter(i=>i.kind===kind&&!i.blocked&&
       (kind==="plugins"?i.version==="1.0":i.provider==="质量检查 · 1.0"))
     assert.equal(rows.length,1,kind)
     const [row]=rows
     assert(!row.access)
-    listed=(await directory(page,space,"enable",{ref:row.ref,access:"read"})).page
+    try{
+      listed=(await directory(page,space,"enable",{ref:row.ref,access:"read"})).page
+    }catch(error){
+      const phase=await app.evaluate(({app})=>({questions:app.pairQuestions,trace:app.pairTrace}))
+      console.error("v1 grant rejected",kind,phase)
+      throw error
+    }
     enabled.push(kind)
     assert.deepEqual(permissions(listed),enabled)
     assert.equal(listed.items.find(i=>i.kind===kind&&i.access)?.digest,row.digest)
     console.log("Verified v1 read grant",kind)
+  }
+  if(probe){
+    const first=await app.evaluate(({app})=>app.pairTrace)
+    assert(first.lists>0&&first.opens===0&&first.releases===0)
+    console.log("v1 startup IPC counts",first)
+    await close()
+    page=await product(on,["确认执行"])
+    assert.deepEqual(permissions((await directory(page,space,"list")).page),enabled)
   }
   // Leave one existing local checklist awaiting acceptance at cutover.
   await page.getByLabel("任务目标",{exact:true}).fill(prompt)
@@ -198,6 +436,7 @@ try{
   await close()
   console.log("Enabled package: parent, skill, tool granted and local checklist awaiting acceptance")
 
+  if(probe)await sessionProbe(probe,space)
   await open(duo)
   const ready=await app.evaluate(({app})=>new Promise(resolve=>{
     const until=Date.now()+45000
@@ -278,7 +517,27 @@ try{
   await close()
 
   assert.deepEqual(failures,[])
-  verify(winner,loser,old[0].id)
+  // BOT-22. Reopen the accepted delivery, verify only the synthetic sample,
+  // discard, then require rejection both in-process and in a new process.
+  const task=old[0].id
+  await discardAndRestart(on,space,task)
+  assert.deepEqual(failures,[])
+  verify(winner,loser,task)
+}
+
+try{
+  await mkdir(home)
+  const active=await compile(true),fallback=await compile(false)
+  const on=await pack(memberMode?"member":"enabled",active),off=await pack("maintenance",fallback)
+  for(const key of ["daemon","desktop","preload","web","html"])assert.equal(on.manifest[key],off.manifest[key])
+  assert.notEqual(on.manifest.main,off.manifest.main)
+  assert.deepEqual(on.manifest.text_files,off.manifest.text_files)
+  console.log("B3 pairing SHA-256 prefixes",...[
+    on.manifest.main,off.manifest.main,on.manifest.daemon,on.manifest.desktop,on.manifest.preload,
+    on.manifest.web,on.manifest.html
+  ].map(hash=>hash.slice(0,12)))
+  if(memberMode)await memberPair(on,off)
+  else await directoryPair(on,off,active)
 }finally{
   try{await app?.close()}finally{
     assert.equal(dirname(await realpath(root)),await realpath(tmpdir()))
