@@ -361,10 +361,17 @@ impl<'a> Domain<'a> {
         let id = d["target"].as_str().ok_or(INVALID)?;
         let draft: Value =
             serde_json::from_str(d["body"].as_str().ok_or(DENIED)?).map_err(|_| DENIED)?;
-        if d["policy"]!=self.policy||draft["scope"]!=self.seal() ||
-          self.db.query_row("SELECT EXISTS(SELECT 1 FROM learning_blocked WHERE owner_id=? AND space_id=? AND target=? AND revision=?)",
-            params![self.owner,self.space,id,rev],|r|r.get::<_,bool>(0)).map_err(db_error)? {
-            return Ok(None)
+        // Reuse the compiled recursive view, never its rows. Each item binds
+        // its own scope and revision and still revalidates its evidence.
+        if d["policy"] != self.policy
+            || draft["scope"] != self.seal()
+            || self.db.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM learning_blocked WHERE owner_id=? AND space_id=? AND target=? AND revision=?)",
+            ).map_err(db_error)?
+            .query_row(params![self.owner, self.space, id, rev], |r| r.get::<_, bool>(0))
+            .map_err(db_error)?
+        {
+            return Ok(None);
         }
         if !evidence::still_readable(self, id, rev)? {
             return Ok(None);

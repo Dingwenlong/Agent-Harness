@@ -3,6 +3,7 @@
 //! actions exercise the native controls on a private, inactive Win32 desktop.
 use super::*;
 use std::sync::atomic::AtomicUsize;
+mod ordinary;
 
 #[test]
 fn member_lease_requires_opt_in_and_tracks_the_pending_digest() {

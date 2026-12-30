@@ -79,6 +79,43 @@ fn list(db: &Store, c: &Caller) -> Value {
 }
 
 #[test]
+fn memory_list_rechecks_each_dependency_after_revoke() {
+    let dir = Managed::new();
+    let (mut db, c) = open(&dir, true);
+    db.enable_learning_recall(Arc::new(AtomicBool::new(true)))
+        .unwrap();
+    let row = local(&mut db, 17);
+    let source = save(
+        &mut db,
+        &c,
+        json!({"action":"learning.propose","domain":"project",
+        "task":row["artifacts"][0]["task"],"expected":0}),
+    );
+    save(
+        &mut db,
+        &c,
+        json!({"action":"memory.correct","domain":"project","expected":0,
+        "source":source["target"],"source_rev":1,"content":"仅依赖该成果","usage":"detail"}),
+    );
+    let other = save(
+        &mut db,
+        &c,
+        json!({"action":"memory.correct","domain":"project",
+        "expected":0,"content":"独立的笔记"}),
+    );
+    assert_eq!(list(&db, &c).as_array().unwrap().len(), 3);
+    save(
+        &mut db,
+        &c,
+        json!({"action":"learning.withdraw","domain":"project",
+        "expected":1,"target":source["target"]}),
+    );
+    let visible = list(&db, &c);
+    assert_eq!(visible.as_array().unwrap().len(), 1);
+    assert_eq!(visible[0]["target"], other["target"]);
+}
+
+#[test]
 fn directory_members_share_only_explicit_read_and_adoption() {
     let dir = Managed::new();
     let (mut s, c) = open(&dir, true);

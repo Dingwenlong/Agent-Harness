@@ -398,7 +398,22 @@ pub(crate) fn gateway_source(profile: &Path, q: &Value) -> Result<Value> {
         "user" if q["source"] == agent_proto::digest(&("personal", &identity)) => (),
         _ => return Err(CHANGED),
     }
-    discover(&path, mode, &identity)
+    #[cfg(test)]
+    let start = std::time::Instant::now();
+    let rows = discover(&path, mode, &identity);
+    #[cfg(test)]
+    if mode == "project" && rows.is_ok() {
+        DISCOVERY.with(|m| {
+            let (n, us) = m.get();
+            m.set((n + 1, us + start.elapsed().as_micros()));
+        });
+    }
+    rows
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static DISCOVERY: std::cell::Cell<(usize, u128)> = const { std::cell::Cell::new((0, 0)) };
 }
 
 fn scan(raw: &str, authorize: impl Fn(&str) -> Result<()>) -> Result<Value> {

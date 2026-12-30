@@ -1,4 +1,5 @@
 use super::*;
+mod b3_bench;
 mod model;
 use std::sync::{
     atomic::{AtomicBool, Ordering},

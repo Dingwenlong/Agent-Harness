@@ -267,6 +267,8 @@ impl Reader {
                 | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
         .map_err(db_error)?;
+        #[cfg(test)]
+        let db = crate::local_tasks::store::center::meter::reader(db);
         db.busy_timeout(Duration::from_millis(100))
             .map_err(db_error)?;
         db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")

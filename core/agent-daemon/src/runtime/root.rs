@@ -47,6 +47,25 @@ pub(crate) fn with_learning_profile(exercise: impl FnMut(&Path, Ledger, i64)) {
 }
 
 #[cfg(test)]
+pub(crate) fn with_directory_profile(exercise: impl FnOnce(&Path, Ledger, &Path)) {
+    with_profile(
+        11,
+        |_, _, _| {},
+        |path| {
+            let root = Root::resolve(path).unwrap();
+            let app = super::tests::Temp::new();
+            let source = super::tests::Temp::new();
+            assert_eq!(
+                directory_upgrade::run(&root, Some(&app.0), "--init-dir3"),
+                Ok(3)
+            );
+            let _lock = root.lock().unwrap();
+            exercise(&root.path, Ledger::open(&root).unwrap(), &source.0);
+        },
+    );
+}
+
+#[cfg(test)]
 fn with_profile(
     target: i64,
     mut exercise: impl FnMut(&Path, Ledger, i64),

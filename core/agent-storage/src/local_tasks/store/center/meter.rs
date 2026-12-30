@@ -12,8 +12,21 @@ pub(in crate::local_tasks::store) struct Counts {
 }
 
 thread_local! {
+    static MONITOR: Cell<bool> = const { Cell::new(false) };
     static COUNTS: Cell<Option<[Counts; 2]>> = const { Cell::new(None) };
     static STAGES: RefCell<Option<(Instant,Vec<(&'static str,u128)>)>> = const { RefCell::new(None) };
+}
+
+pub(in crate::local_tasks::store) fn monitor(db: &mut Connection) {
+    MONITOR.set(true);
+    db.trace(Some(|sql| count(sql, 0)));
+}
+
+pub(in crate::local_tasks::store) fn reader(mut db: Connection) -> Connection {
+    if MONITOR.get() {
+        db.trace(Some(|sql| count(sql, 0)));
+    }
+    db
 }
 
 pub(super) fn mark(name: &'static str) {
