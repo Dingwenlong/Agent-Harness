@@ -96,19 +96,213 @@ fn fixture() -> (checklist::tests::Managed, Store, String) {
     store.upgrade_test_v9().unwrap();
     store.upgrade_test_v10().unwrap();
     store.upgrade_test_v11().unwrap();
+    store
+        .enable_learning_recall(Arc::new(AtomicBool::new(true)))
+        .unwrap();
     (dir, store, project_id(OWNER))
+}
+fn read_method(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    reference: &Value,
+) -> Result<(String, String)> {
+    let _resources = prefetch(db, owner, space)?;
+    directory_method(db, owner, space, reference)
 }
 #[test]
 fn method_requires_both_ledgers_and_live_source() {
     let (_dir, mut s, p) = fixture();
     let r = example(&mut s, &p);
-    let (_, body) = directory_method(&s.db, OWNER, &p, &r).unwrap();
+    let (_, body) = read_method(&s.db, OWNER, &p, &r).unwrap();
     assert!(body.contains("愿景草案"));
     let db = migration::open(&path(&s), true).unwrap();
     assert!(db.execute_batch("DELETE FROM grants").is_err());
     write(&s, &p, json!({"action":"switch","on":false}));
     write(&s, &p, json!({"action":"switch","on":true}));
-    assert!(directory_method(&s.db, OWNER, &p, &r).is_err());
+    assert!(read_method(&s.db, OWNER, &p, &r).is_err());
+}
+
+#[test]
+fn method_snapshot_scans_before_write_and_rechecks_the_reservation_in_transaction() {
+    use std::sync::atomic::AtomicUsize;
+    let (_dir, mut s, p) = fixture();
+    let r = example(&mut s, &p);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    let hooks = s.workers.directory.as_ref().unwrap().clone();
+    let path = s.db.path().unwrap().to_owned();
+    s.attach_directory(
+        move || (hooks.pin)(),
+        move |q| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            // A real competing writer must be able to start during discovery.
+            let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+            db.busy_timeout(std::time::Duration::ZERO).unwrap();
+            db.execute_batch("BEGIN IMMEDIATE;ROLLBACK").unwrap();
+            (hooks.source)(q)
+        },
+    )
+    .unwrap();
+    s.enable_learning_recall(Arc::new(AtomicBool::new(true)))
+        .unwrap();
+    let verify = || {
+        let tx = Transaction::new_unchecked(&s.db, TransactionBehavior::Immediate).unwrap();
+        directory_method(&tx, OWNER, &p, &r)
+    };
+    assert!(verify().is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let prepared = s.method_access(&p).unwrap().unwrap().prepare(&p).unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let resources = prefetch(&s.db, OWNER, &p).unwrap();
+    assert!(verify().unwrap().1.contains("愿景草案"));
+    {
+        let tx = Transaction::new_unchecked(&s.db, TransactionBehavior::Immediate).unwrap();
+        tx.execute_batch(
+            "UPDATE submission_gates SET enabled=0,generation=generation+1;
+            UPDATE submission_gates SET enabled=1,generation=generation+1",
+        )
+        .unwrap();
+        assert!(directory_method(&tx, OWNER, &p, &r).is_err());
+        tx.rollback().unwrap();
+    }
+    let nested = prefetch(&s.db, OWNER, &p).unwrap();
+    assert!(verify().is_ok());
+    drop(nested);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let disable = request(&s, &p, json!({"action":"disable","key":r["key"]}));
+    let g = Gateway::new(&s.db, OWNER, &p).unwrap();
+    let c = g
+        .prepare(&g.open(false).unwrap(), &disable, &state(&s, &p), 101)
+        .unwrap()
+        .unwrap();
+    g.reserve(&c).unwrap();
+    assert!(verify().is_err());
+    drop(resources);
+    drop(prepared);
+    assert!(verify().is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn directory_disconnect_during_discovery_and_lite_loss_before_board_commit_are_fenced() {
+    let (_dir, mut s, p) = fixture();
+    install(&mut s, vec![]);
+    let actor = ExecutionAuthority::desktop(&digest(&"workspace"), OWNER).unwrap();
+    let lost = actor.clone();
+    let live = Arc::new(AtomicBool::new(true));
+    let ui = live.clone();
+    let hooks = s.workers.directory.as_ref().unwrap().clone();
+    s.attach_directory(
+        move || (hooks.pin)(),
+        move |q| {
+            match field(q, "mode")? {
+                "probe" => lost.disconnect(),
+                "board" => ui.store(false, Ordering::Release),
+                _ => (),
+            }
+            (hooks.source)(q)
+        },
+    )
+    .unwrap();
+    s.enable_learning_recall(Arc::new(AtomicBool::new(true)))
+        .unwrap();
+    let access = s.directory_access().unwrap().unwrap();
+    let before = state(&s, &p);
+    let v = request(
+        &s,
+        &p,
+        json!({"action":"bind","path":"fixture","source":digest(&"source"),
+        "identity":digest(&"root"),"label":"Example"}),
+    );
+    assert!(access.request(&actor, &|| true, false, &p, &v, 1).is_err());
+    assert!(actor.check().is_err());
+    assert_eq!(before, state(&s, &p));
+    assert!(s.directory_offline_ready().unwrap());
+    let next = actor.reconnect().unwrap();
+    let v = request(
+        &s,
+        &p,
+        json!({"action":"board.begin","board":1,"library":digest(&"library")}),
+    );
+    assert!(access
+        .request(&next, &|| live.load(Ordering::Acquire), true, &p, &v, 2)
+        .is_err());
+    assert!(!live.load(Ordering::Acquire));
+    let dir = migration::open(&path(&s), false).unwrap();
+    assert_eq!(
+        dir.query_row("SELECT count(*) FROM dir3_quarantine", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn maintenance_never_reopens_an_interrupted_enable_and_can_shrink_and_delete_board() {
+    let (_dir, mut s, p) = fixture();
+    let (pkg, items) = plugin("1");
+    install(&mut s, vec![pkg]);
+    bind_root(&s, &p);
+    inspect(&s, &p, items.clone());
+    let enable = request(&s, &p, enable(&items[0]));
+    let recall = Arc::new(AtomicBool::new(true));
+    s.enable_learning_recall(recall.clone()).unwrap();
+    let actor = ExecutionAuthority::desktop(&digest(&"workspace"), OWNER).unwrap();
+    let ui = AtomicBool::new(true);
+    let live = || ui.load(Ordering::Acquire);
+    let mut g = Gateway::new(&s.db, OWNER, &p).unwrap();
+    g.permit = Some(Permit {
+        authority: &actor,
+        live: &live,
+        maintenance: false,
+    });
+    let c = g
+        .prepare(&g.open(false).unwrap(), &enable, &state(&s, &p), 100)
+        .unwrap()
+        .unwrap();
+    let o = g.reserve(&c).unwrap();
+    ui.store(false, Ordering::Release);
+    assert!(g.apply(&o, &c).is_err());
+    ui.store(true, Ordering::Release);
+    g.apply(&o, &c).unwrap();
+    recall.store(false, Ordering::Release);
+    assert!(g.finish(&o).is_err());
+    assert_eq!(g.pending().unwrap(), vec![o]);
+    let access = s.directory_access().unwrap().unwrap();
+    let maintain = |v: &Value| access.request(&actor, &live, true, &p, v, 101);
+    let state = || maintain(&json!({"action":"state"})).unwrap();
+    maintain(&json!({"action":"reconcile","operation":state()["pending"]})).unwrap();
+    assert!(g.pending().unwrap().is_empty());
+    assert!(g.live(field(&items[0], "key").unwrap()).is_err());
+    let info = maintain(&json!({"action":"audit","revision":state()["revision"]})).unwrap();
+    assert_eq!(info["grants"].as_array().unwrap().len(), 1);
+    assert_eq!(info["drafts"], json!([]));
+    for forbidden in [
+        enable,
+        json!({"action":"bind"}),
+        json!({"action":"inspect"}),
+        json!({"action":"switch","on":true}),
+        json!({"action":"snapshot"}),
+    ] {
+        assert_eq!(maintain(&forbidden), Err(DENIED));
+    }
+    for action in [
+        json!({"action":"disable","key":items[0]["key"]}),
+        json!({"action":"remove","source":digest(&"source")}),
+        json!({"action":"switch","on":false}),
+    ] {
+        maintain(&request(&s, &p, action)).unwrap();
+    }
+    assert_eq!(state()["discover"], false);
+    let mut del = request(
+        &s,
+        &p,
+        json!({"action":"board.begin","library":digest(&"library"),"board":1}),
+    );
+    maintain(&del).unwrap();
+    del["action"] = json!("board.finish");
+    maintain(&del).unwrap();
 }
 
 fn plugin(v: &str) -> (Value, Vec<Value>) {
@@ -175,7 +369,7 @@ fn plugin_switch_barriers_late_readback_and_explicit_recovery() {
     }
     assert_eq!(eligible().len(), 2);
     for r in &refs {
-        assert!(directory_method(&s.db, OWNER, &p, r).is_err());
+        assert!(read_method(&s.db, OWNER, &p, r).is_err());
     }
     let change = request(&s, &p, enable(&b[0]));
     let (next, c) = reserve(&change);
@@ -299,13 +493,13 @@ fn changed_source_during_readback_requires_fresh_grant_even_after_restore() {
     write(&s, &p, enable(&items[0]));
     write(&s, &p, enable(&items[1]));
     let r = g.live(field(&items[1], "key").unwrap()).unwrap();
-    directory_method(&s.db, OWNER, &p, &r).unwrap();
+    read_method(&s.db, OWNER, &p, &r).unwrap();
     s.db.execute_batch(
         "UPDATE submission_gates SET enabled=0,generation=generation+1;
         UPDATE submission_gates SET enabled=1,generation=generation+1",
     )
     .unwrap();
-    assert!(directory_method(&s.db, OWNER, &p, &r).is_err());
+    assert!(read_method(&s.db, OWNER, &p, &r).is_err());
     let before = state(&s, &p);
     // Neither an old authority snapshot nor a file with the right shape
     // but a different instance is sufficient after a one-sided restore.
@@ -318,5 +512,5 @@ fn changed_source_during_readback_requires_fresh_grant_even_after_restore() {
     );
     assert_ne!(state(&s, &p), before);
     assert!(g.observe(&saved, None).is_err());
-    assert!(directory_method(&s.db, OWNER, &p, &r).is_err());
+    assert!(read_method(&s.db, OWNER, &p, &r).is_err());
 }

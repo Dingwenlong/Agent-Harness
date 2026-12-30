@@ -9,6 +9,39 @@ pub(super) mod model;
 mod recovery;
 pub use challenge::{project_scope, DispatchFailure, Prepared};
 
+// Only a paused local root with a frozen turn can need directory evidence
+// to expose release. Never discover packages on a console list/event read.
+pub struct ReleaseResources {
+    _guard: gateway::Guard,
+}
+impl Store {
+    pub fn release_method_access(&self, space: &str, id: &str) -> Result<Option<gateway::Access>> {
+        if self.workers.directory.is_none() {
+            return Ok(None);
+        }
+        let needed: bool = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM dispatch_gates g JOIN execution_routes e ON e.execution_id=g.run_id
+             WHERE g.owner_id=? AND g.space_id=? AND g.task_id=? AND g.kind='local' AND g.held=1
+             AND json_type(e.route,'$.turn')='object')",
+            [&self.owner,space,id], |r|r.get(0)).map_err(db_error)?;
+        if needed {
+            self.method_access(space)
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn release_resources(
+        &self,
+        space: &str,
+        _prepared: gateway::Prepared,
+    ) -> Result<ReleaseResources> {
+        Ok(ReleaseResources {
+            _guard: gateway::prefetch(&self.db, &self.owner, space)?,
+        })
+    }
+}
+
 pub fn task_run_key(attempt: i64, execution_id: &str) -> String {
     format!("{attempt}:{execution_id}")
 }

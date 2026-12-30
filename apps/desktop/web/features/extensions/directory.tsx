@@ -88,6 +88,7 @@ export function Directory({space,kind}:{space:string;kind:Category}){
   const items=page?.items.filter(r=>r.kind===kind&&(source==="all"||source===r.origin||source==="on"&&r.access)
     &&match(r.name,r.slug,r.label,r.provider??"",r.version))??[]
   const learned=page&&kind==="skills"&&["all","learned"].includes(source)?page.learned.filter(r=>match(r.name)):[]
+  const grants=page?.lost.filter(r=>!page.maintenance||r.kind===kind)??[]
   function entry(r:ResourceRow){
     const key=[r.label,r.slug,r.provider,r.digest].join("/")
     const Icon=kind==="plugins"?Boxes:kind==="skills"?BookOpen:Wrench
@@ -127,20 +128,20 @@ export function Directory({space,kind}:{space:string;kind:Category}){
     </li>
   }
   if(result===null)return <p>此版本未提供项目扩展目录，仍可使用原有入口。</p>
-  return <section className="project-directory" aria-label="项目扩展目录" aria-busy={busy}>
+  return <section className="project-directory" aria-label={text("dir.project")} aria-busy={busy}>
     <div className="dir-line dir-title">
-      <h2>{categories[kind]}</h2>
-      {page&&<span className="bundle-count">{items.length+learned.length}</span>}
+      <h2>{text("dir."+kind)}</h2>
+      {page&&<span className="bundle-count">{page.maintenance?grants.length:items.length+learned.length}</span>}
       <div className="grow"/>
       {page&&<span className="dir-project"><Layers3 size={15}/>{page.name}</span>}
       <button className="ct-minor" disabled={busy} onClick={()=>void act({op:"list"})}>
-        <RefreshCw size={14}/>{busy?"核对中…":"刷新"}</button>
-      <button className="ct-minor" disabled={!page||page.pending} aria-expanded={menu==="log"}
-        onClick={()=>toggle(menu==="log"?undefined:"log")}><History size={15}/>授权记录</button>
+        <RefreshCw size={14}/>{text(busy?"dir.checking":"common.refresh")}</button>
+      {!page?.maintenance&&<button className="ct-minor" disabled={!page||page.pending} aria-expanded={menu==="log"}
+        onClick={()=>toggle(menu==="log"?undefined:"log")}><History size={15}/>授权记录</button>}
       <button className="outline" disabled={!page||page.pending} aria-expanded={menu==="roots"}
-        onClick={()=>toggle(menu==="roots"?undefined:"roots")}>管理目录</button>
+        onClick={()=>toggle(menu==="roots"?undefined:"roots")}>{text("dir.manage")}</button>
     </div>
-    <p>{guide[kind]}</p>
+    <p>{page?.maintenance?text("dir.maintenance"):guide[kind]}</p>
     {error&&<p role="alert">{error}</p>}
     {page?.pending&&<div className="dir-box dir-line">
       <span className="grow">{text("dir.auditDetail")}</span>
@@ -149,19 +150,19 @@ export function Directory({space,kind}:{space:string;kind:Category}){
     {page&&!page.pending&&<>
       {menu==="roots"&&<div className="dir-box">
         <div className="dir-line">
-          <strong className="grow">本项目的发现范围</strong>
-          <button className="ct-minor" disabled={busy||!page.discover&&!page.enabled}
-            onClick={()=>void act({op:page.discover?"stop":"start"})}>{page.discover?"关闭发现":"恢复发现"}</button>
-          <button className="outline" disabled={busy||!page.discover||!page.enabled||page.roots.length>=8}
-            onClick={()=>void act({op:"bind"})}><FolderPlus size={15}/>添加项目目录</button>
+          <strong className="grow">{text("dir.scope")}</strong>
+          {(!page.maintenance||page.discover)&&<button className="ct-minor" disabled={busy||!page.discover&&!page.enabled}
+            onClick={()=>void act({op:page.discover?"stop":"start"})}>{page.discover?text("dir.stop"):"恢复发现"}</button>}
+          {!page.maintenance&&<button className="outline" disabled={busy||!page.discover||!page.enabled||page.roots.length>=8}
+            onClick={()=>void act({op:"bind"})}><FolderPlus size={15}/>添加项目目录</button>}
         </div>
-        <p>用户目录从 ~/.centaurus 发现。项目只检查选定目录下的 .agents/skills、.centaurus/plugins 和 .centaurus/tools。</p>
+        {!page.maintenance&&<p>用户目录从 ~/.centaurus 发现。项目只检查选定目录下的 .agents/skills、.centaurus/plugins 和 .centaurus/tools。</p>}
         {page.roots.map(r=><div key={r.ref} className="dir-line">
           <span className="grow">{r.label}{r.lost?" · 无法核验":""}</span>
-          <button className="ct-minor" disabled={busy} onClick={()=>void act({op:"remove",ref:r.ref})}>撤销发现</button>
+          <button className="ct-minor" disabled={busy} onClick={()=>void act({op:"remove",ref:r.ref})}>{text("dir.remove")}</button>
         </div>)}
       </div>}
-      {menu==="log"&&<div className="dir-box dir-log">
+      {menu==="log"&&!page.maintenance&&<div className="dir-box dir-log">
         <strong>项目目录 · 最近 30 条记录</strong>
         {!page.log.length&&<p>暂无授权记录</p>}
         {page.log.map(r=><div key={r.revision} className="dir-line">
@@ -173,13 +174,14 @@ export function Directory({space,kind}:{space:string;kind:Category}){
       {page.distribution&&page.enabled&&page.discover&&kind!=="plugins"&&
         <Distribution key={kind} {...{kind,page,editor,edit,busy,renewing,transfer}}/>}
       {result?.message&&<p role="status">{result.message}</p>}
-      {!page.enabled&&<p>当前项目已停止新提交，仍可撤销许可。</p>}
+      {!page.enabled&&!page.maintenance&&<p>当前项目已停止新提交，仍可撤销许可。</p>}
       {page.issues.map(s=><p className="dir-alert" key={s}>{s}</p>)}
-      {page.lost.map(r=><div className="dir-line dir-alert" key={r.ref}>
-        <span className="grow">{categories[r.kind]} · {r.digest.slice(0,12)} · 许可待复核，已阻止使用</span>
-        <button className="ct-minor" disabled={busy} onClick={()=>void act({op:"disable",ref:r.ref})}>撤销许可</button>
+      {grants.map(r=><div className={page.maintenance?"dir-line":"dir-line dir-alert"} key={r.ref}>
+        <span className="grow" title={r.digest}>{text("dir."+r.kind)} · {r.digest.slice(0,12)} · {page.maintenance&&r.access?
+          text("dir."+r.access)+" · #"+r.revision:"许可待复核，已阻止使用"}</span>
+        <button className="ct-minor" disabled={busy} onClick={()=>void act({op:"disable",ref:r.ref})}>{text("dir.revoke")}</button>
       </div>)}
-      {!page.discover?<p>已关闭发现。可在「管理目录」中恢复。</p>:<>
+      {page.maintenance?!grants.length&&<p>{text("dir.none")}</p>:!page.discover?<p>已关闭发现。可在「管理目录」中恢复。</p>:<>
         <div className="dir-line dir-search">
           <label className="grow"><Search size={15}/><input placeholder="搜索名称、来源或版本" aria-label="搜索项目扩展" maxLength={80}
             value={query} onChange={e=>search(e.target.value)}/></label>

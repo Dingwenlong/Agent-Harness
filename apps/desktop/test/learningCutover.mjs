@@ -2,9 +2,10 @@
 // Rust reader. Never grant a Lite authorization from this integration test.
 import assert from "node:assert/strict"
 import {spawnSync} from "node:child_process"
-import {mkdtemp,rm,mkdir,writeFile,stat} from "node:fs/promises"
+import {mkdtemp,rm,mkdir,writeFile,stat,unlink} from "node:fs/promises"
 import {tmpdir} from "node:os"
-import {join} from "node:path"
+import {dirname,join} from "node:path"
+import {build} from "esbuild"
 import {_electron} from "playwright-core"
 import {isolated,pairedDesktop} from "./runtimeFixture.mjs"
 
@@ -37,7 +38,9 @@ try{
   await mkdir(home)
   await mkdir(folder,{recursive:true})
   await writeFile(join(folder,"SKILL.md"),body)
-  app=await _electron.launch({executablePath:desktop.exe,args:["--user-data-dir="+profile,"--disable-gpu"],timeout:30000})
+  const launch=()=>_electron.launch({executablePath:desktop.exe,args:["--user-data-dir="+profile,"--disable-gpu",
+    "--disable-background-networking","--host-resolver-rules=MAP * ~NOTFOUND","--window-position=-2600,0"],timeout:60000})
+  app=await launch()
   const page=await app.firstWindow()
   const failures=[]
   page.on("request",req=>{if(/^(https?|wss?):/.test(req.url()))failures.push("unexpected outbound request")})
@@ -51,7 +54,7 @@ try{
   await app.evaluate(({app,dialog,BrowserWindow},{home,repo})=>{
     app.setPath("home",home)
     const win=BrowserWindow.getAllWindows()[0]
-    const prompts=["授权发现","确认授权","确认停用","确认授权"]
+    const prompts=["授权发现","确认授权","确认停用","确认授权","确认授权"]
     dialog.showOpenDialog=async owner=>({canceled:owner!==win,filePaths:[repo]})
     dialog.showMessageBox=async(owner,options)=>({
       response:owner===win&&options.cancelId===0&&options.defaultId===0&&options.buttons[1]===prompts.shift()?1:0
@@ -76,6 +79,12 @@ try{
   assert.equal(expired.items[0].access,undefined)
   assert.equal(expired.lost.length,1)
   assert(expired.items[0].blocked)
+  const userFolder=join(home,".centaurus","skills","guide")
+  await mkdir(userFolder,{recursive:true})
+  await writeFile(join(userFolder,"SKILL.md"),body.replaceAll("Review","Guide"))
+  const guide=(await directory("list")).page.items.find(i=>i.slug==="guide")
+  assert(guide&&!guide.blocked)
+  assert((await directory("enable",{ref:guide.ref,access:"read"})).page.items.some(i=>i.slug==="guide"&&i.access==="read"))
   console.log("Isolated DIR3 desktop import, read grant, explicit revoke and same-version content loss passed")
   const mode=await page.evaluate(()=>window.harness.learning.available())
   assert(mode.enabled&&mode.maintenance)
@@ -136,6 +145,49 @@ try{
   assert.deepEqual(await page.evaluate(()=>window.harness.learning.read(null,{domain:"personal",action:"memory.list"})),{items:[]})
   assert.deepEqual(failures,[])
   console.log("Isolated CTSK 11 learning panel, reviewed evidence, scope change and untrusted write refusal passed")
+  await app.close()
+  app=undefined
+  // Rebuild only the paired scratch main process with both features off,
+  // retaining the same owner, registry, user package and original grants.
+  await build({entryPoints:["electron/main.ts"],bundle:true,platform:"node",target:"node22",external:["electron"],
+    outfile:join(desktop.app,"dist","main.cjs"),
+    define:{__TASK_CENTER__:"true",__BOTS__:"false",__LEARNING__:"false",__LAUNCH__:"false"}})
+  await unlink(join(dirname(desktop.app),"personal-preview.json"))
+  await desktop.seal()
+  app=await launch()
+  const off=await app.firstWindow()
+  off.setDefaultTimeout(45000)
+  off.on("pageerror",e=>failures.push(e.message))
+  await off.evaluate(()=>window.harness.projects.list())
+  const maintenance=await off.evaluate(()=>window.harness.learning.available())
+  assert(maintenance.authorizations&&!maintenance.enabled&&!maintenance.bots)
+  assert.deepEqual(await off.evaluate(space=>window.harness.learning.read(space,
+    {action:"learning.authorizations",domain:"project",page:0}),space),{items:[]})
+  const manage=(op,extra={})=>off.evaluate(input=>window.harness.projects.directory(input),{space,op,...extra})
+  const audit=(await manage("list")).page
+  assert(audit.maintenance&&!audit.items.length&&audit.lost.length===2)
+  assert.doesNotMatch(JSON.stringify(audit),/Verify the sample/)
+  await assert.rejects(manage("bind"))
+  await assert.rejects(manage("start"))
+  await app.evaluate(({dialog,BrowserWindow})=>{
+    const win=BrowserWindow.getAllWindows()[0]
+    dialog.showMessageBox=async(owner,options)=>({
+      response:owner===win&&options.cancelId===0&&options.buttons[1]==="确认停用"?1:0
+    })
+  })
+  const latest=audit.lost.reduce((a,b)=>a.revision>b.revision?a:b)
+  assert.equal((await manage("disable",{ref:latest.ref})).page.lost.length,1)
+  await off.evaluate(async space=>{
+    const cmd=window.harness.command
+    await cmd({op:"board",name:"保留画布",space})
+    await cmd({op:"board",name:"删除测试",space})
+    const b=(await cmd({op:"state"})).boards.find(x=>x.name==="删除测试")
+    await cmd({op:"delete_board",board:b.id,revision:b.revision})
+    const after=(await cmd({op:"state"})).boards
+    if(after.some(x=>x.id===b.id)||!after.some(x=>x.name==="保留画布"))throw Error("board mismatch")
+  },space)
+  assert.deepEqual(failures,[])
+  console.log("Isolated CTSK 11 fallback without learning or bots retained revocation and board deletion")
 }finally{
   try{await app?.close()}finally{await rm(temp,{recursive:true,force:true,maxRetries:5,retryDelay:250})}
 }

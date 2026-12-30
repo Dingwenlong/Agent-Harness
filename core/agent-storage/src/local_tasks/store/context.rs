@@ -343,6 +343,12 @@ pub(super) fn turn(db: &Connection, owner: &str, d: &Draft) -> Result<Option<Val
     if d.generation.is_none() {
         return Ok(None);
     }
+    // Standalone previews and submit prechecks have already prefetched the
+    // directory. Verify both inferred evidence and selection in one snapshot.
+    let _snapshot = db
+        .is_autocommit()
+        .then(|| db.unchecked_transaction().map_err(db_error))
+        .transpose()?;
     let (local, learning) = memory::local_turn(
         db,
         owner,
@@ -369,6 +375,21 @@ pub(super) fn resolve(
     owner: &str,
     d: &Draft,
 ) -> Result<Value> {
+    let mut route = base_route(executors, db, owner, d)?;
+    if let Some(context) = turn(db, owner, d)? {
+        route["turn"] = context;
+    }
+    Ok(route)
+}
+
+// Member assignments receive only their explicitly approved methods.
+// Never collect the ordinary session's notes, preferences or loaded skill.
+pub(super) fn base_route(
+    executors: Executors,
+    db: &Connection,
+    owner: &str,
+    d: &Draft,
+) -> Result<Value> {
     let (revision, policy) = profile(db, owner, &d.space)?;
     // The preview.8 compatibility path has no step journal. It can run
     // only the original deterministic tools with the initial profile.
@@ -378,9 +399,6 @@ pub(super) fn resolve(
         return Err(DENIED);
     }
     let mut route = build(executors, d, &policy, revision)?;
-    if let Some(context) = turn(db, owner, d)? {
-        route["turn"] = context;
-    }
     if !d.knowledge.is_empty() {
         if d.generation.is_none()
             || d.mode != "work"
@@ -400,6 +418,14 @@ pub(super) fn resolve(
     Ok(route)
 }
 
+fn execution_route(executors: Executors, db: &Connection, owner: &str, d: &Draft) -> Result<Value> {
+    if bots::assignment::reserved(db, owner, &d.space, &d.id)? {
+        base_route(executors, db, owner, d)
+    } else {
+        resolve(executors, db, owner, d)
+    }
+}
+
 pub(super) fn freeze(
     executors: Executors,
     db: &Connection,
@@ -408,7 +434,7 @@ pub(super) fn freeze(
     execution: &str,
 ) -> Result<()> {
     let (_, settings) = profile(db, owner, &d.space)?;
-    let route = resolve(executors, db, owner, d)?;
+    let route = execution_route(executors, db, owner, d)?;
     let mut rules = json!(settings);
     if checklist::original(db, owner, d, execution)? {
         rules["r1_context_digest"] = json!(checklist::dependencies(executors, db, owner, d)?);
@@ -453,7 +479,7 @@ pub(super) fn pinned(
     if checklist::original(db, owner, d, execution)? {
         checklist::revalidate(executors, db, owner, d, execution)?;
     }
-    let route = resolve(executors, db, owner, d)?;
+    let route = execution_route(executors, db, owner, d)?;
     let stored = db
         .query_row(
             "SELECT fingerprint FROM execution_routes WHERE execution_id=?",

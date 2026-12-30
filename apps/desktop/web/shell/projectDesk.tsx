@@ -74,7 +74,8 @@ function dispatchPaused(task:TaskRow,stage?:Execution["stage"]){
   return (task.state==="queued"||task.state==="running")&&(stage==="paused"||stage==="pausing")
 }
 
-function Delivery({task,project,back,review,save,revise,source,changed,run,resume,open,reuse,learn,center,origin}:{
+function Delivery({task,project,sessionKey,back,review,save,revise,source,changed,run,resume,open,reuse,learn,center,origin}:{
+  sessionKey:string
   center?:boolean
   origin?:boolean
   learn:(tab:LearningScope["tab"],handoff?:LearningScope["handoff"])=>void
@@ -87,17 +88,18 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
   const markdownable=task.mode==="work"&&(!task.filename||/\.md$/i.test(task.filename))
   const version=[task.space,task.id,task.revision,task.hash].join("/")
   const [handoff,eligible]=useState<{key:string;bots:boolean}>()
+  const handoffKey=version+"/"+sessionKey
   useEffect(()=>{
     const api=window.harness.learning
     if(!api||!canLearn(task))return
     let current=true
     void api.available().then(async mode=>{
       if(!current||!mode.handoff)return
-      await api.read(task.space,{action:"learning.preview",domain:"project",task:task.id})
-      if(current)eligible({key:version,bots:mode.bots})
+      const allowed=await api.eligible(task.space,task.id)
+      if(current)eligible(allowed?{key:handoffKey,bots:mode.bots}:undefined)
     }).catch(()=>{if(current)eligible(undefined)})
     return ()=>{current=false}
-  },[version])
+  },[handoffKey])
   const [formattedFor,format]=useState<string>()
   const rich=markdownable&&formattedFor===version
   const [proofOpen,setProofOpen]=useState(source!==undefined)
@@ -168,7 +170,7 @@ function Delivery({task,project,back,review,save,revise,source,changed,run,resum
           <small>把步骤存成常用模板，以后做同类任务时一键套用。</small></div>
         <button className="ct-minor" onClick={()=>learn("memory")}>告诉 AI 怎么改进</button>
         <button className="outline" onClick={()=>learn("learn")}>存为常用模板</button>
-        {handoff?.key===version&&<>
+        {handoff?.key===handoffKey&&<>
           {handoff.bots&&<button className="ct-minor" onClick={()=>learn("learn","existing")}>{tr("lh.existing")}</button>}
           <button className="ct-minor" onClick={()=>learn("learn","new_member")}>{tr("lh.new_member")}</button>
           <button className="ct-minor" onClick={()=>learn("learn","routine")}>{tr("lh.routine")}</button>
@@ -1450,7 +1452,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
                 canObserve?close=><AgentConsole project={project} projects={[project]} close={close}/>:undefined}
               back={()=>go("tasks")} run={run} refresh={refresh} delivered={delivered}
               revise={text=>void revisePlan(text).catch(()=>fail("修改未保存，请重新打开会话。"))}/>}
-            {page==="detail"&&detail&&<Delivery center={center} origin={!!origin.current} key={detail.space+"/"+detail.id} task={detail} source={sourceIndex} project={projectName(detail.space)} review={review} save={save}
+            {page==="detail"&&detail&&<Delivery sessionKey={thread.space+":"+thread.id} center={center} origin={!!origin.current} key={detail.space+"/"+detail.id} task={detail} source={sourceIndex} project={projectName(detail.space)} review={review} save={save}
               learn={(tab,handoff)=>void run(()=>openLearning(tab,detail,undefined,handoff))}
               changed={taskChanged} run={run} open={open} resume={()=>void resumeSession(detail.space,detail.session)}
               reuse={reuse} revise={reviseProject} back={backFromDetail}/>}

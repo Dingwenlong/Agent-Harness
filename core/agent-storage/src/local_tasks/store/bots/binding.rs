@@ -1,6 +1,7 @@
 //! Only the accepting operation can move its pointer. Each phase reopens the
 //! actual database, then checks the snapshot again under the writer lock.
 use super::*;
+use std::sync::{atomic::AtomicBool, Arc};
 
 fn resolve(
     db: &Connection,
@@ -51,6 +52,7 @@ pub(in crate::local_tasks::store) fn live_config(
         return Err(DENIED);
     }
     let config = pointer_config(db, owner, space, bot)?;
+    learning::require_methods(db, &config)?;
     Ok(
         json!({"binding_rev":b["binding_rev"],"version":b["version"],"profile_epoch":p["control_epoch"],
         "binding_epoch":b["control_epoch"],"grant_epoch":b["grant_epoch"],
@@ -63,6 +65,7 @@ struct Step {
     stage: i64,
     previous: Option<i64>,
     seal: Option<String>,
+    uses_methods: bool,
 }
 
 struct Activation<'a> {
@@ -70,6 +73,7 @@ struct Activation<'a> {
     ctx: &'a Caller,
     bot: &'a str,
     change: i64,
+    recall: Option<&'a Arc<AtomicBool>>,
 }
 
 impl Activation<'_> {
@@ -79,6 +83,7 @@ impl Activation<'_> {
             ctx,
             bot,
             change,
+            ..
         } = *self;
         let space = ctx.project();
         ctx.scope(db, owner)?;
@@ -115,10 +120,16 @@ impl Activation<'_> {
             _ => b["binding_rev"].as_i64().ok_or(STALE)?,
         };
         let p = queries::profile(db, owner, bot)?;
+        let mut uses_methods = false;
         let seal = if ctx.enabled && p["status"] == "active" && p["control_epoch"] == profile_epoch
         {
             match resolve(db, owner, space, bot, rev) {
-                Ok(t) if t.expires > now && t.profile_epoch == profile_epoch => {
+                Ok(t)
+                    if t.expires > now
+                        && t.profile_epoch == profile_epoch
+                        && learning::require_methods(db, &t.config).is_ok() =>
+                {
+                    uses_methods = learning::uses_methods(&t.config);
                     Some(digest(&t.config))
                 }
                 Err(UNAVAILABLE) => return Err(UNAVAILABLE),
@@ -131,6 +142,7 @@ impl Activation<'_> {
             stage,
             previous,
             seal,
+            uses_methods,
         }))
     }
 
@@ -144,6 +156,9 @@ impl Activation<'_> {
             .map_err(|_| UNAVAILABLE)?
             .into_connection();
         gateway::bind(&reader, hooks)?;
+        if let Some(live) = self.recall {
+            Store::bind_recall(&reader, live.clone())?;
+        }
         let tx = reader.unchecked_transaction().map_err(db_error)?;
         verify_member_schema(&tx).map_err(|_| UNAVAILABLE)?;
         self.step(&tx, now)
@@ -163,6 +178,7 @@ impl Activation<'_> {
             a.check()?;
             let now = || start.saturating_add(clock.elapsed().as_millis() as i64);
             let read_id = nonce()?[..32].to_owned();
+            let _resources = gateway::prefetch(db, self.owner, self.ctx.project())?;
             let observed = self.independent_read(&path, now(), hooks);
             if recover && matches!(observed, Err(UNAVAILABLE)) {
                 return Err(UNAVAILABLE);
@@ -178,6 +194,7 @@ impl Activation<'_> {
                 stage,
                 previous,
                 ref seal,
+                uses_methods,
             } = step;
             // A lost acknowledgement of either new-version read is a failure.
             // Recovery can only reapply and check a previously verified pointer.
@@ -224,7 +241,14 @@ impl Activation<'_> {
                 }
                 _ => db_error(err),
             })?;
-            a.commit_if_current(|| tx.commit().map_err(|_| "ERR_BOT_UNKNOWN"))?;
+            a.commit_if_current(|| {
+                // A Lite shutdown between either read and COMMIT may only
+                // leave a fenced pointer or record a failed activation.
+                if ok && uses_methods && !learning::enabled(&tx)? {
+                    return Err(DENIED);
+                }
+                tx.commit().map_err(|_| "ERR_BOT_UNKNOWN")
+            })?;
             if phase == "verified" || phase == "failed" && (previous.is_none() || stage >= 3) {
                 return Ok(());
             }
@@ -333,6 +357,7 @@ impl Store {
             ctx,
             bot,
             change,
+            recall: self.workers.recall.as_ref(),
         }
         .advance(
             &mut self.db,

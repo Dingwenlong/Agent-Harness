@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 const ACTION: &str = "assignment.request";
 #[cfg(test)]
 mod tests;
-const MARKER: &str = "b2.assignment.v1";
+pub(in crate::local_tasks::store) const MARKER: &str = "b2.assignment.v1";
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -147,8 +147,8 @@ fn stage(
     record::authorize(tx, owner, &d, None)?;
     sessions::pending(tx, owner, &d)?;
     outcomes::validate(tx, owner, &d)?;
-    let route = context::resolve(executors, tx, owner, &d)?;
-    if !route["turn"]["skill"].is_null() || route["maxModelCalls"] != 0 {
+    let route = context::base_route(executors, tx, owner, &d)?;
+    if route.get("turn").is_some() || route["maxModelCalls"] != 0 {
         return Err(DENIED);
     }
     let preview = record::preview_digest(owner, &d, &prompt, None);
@@ -196,6 +196,7 @@ impl Store {
         now: i64,
     ) -> Result<Intent> {
         let a = self.bot_authority(ctx)?;
+        let _resources = gateway::prefetch(&self.db, &self.owner, ctx.project())?;
         let tx = self.db.unchecked_transaction().map_err(db_error)?;
         let disclosure = stage(self.executors, &tx, &self.owner, ctx, request)?.disclosure;
         let request_digest = order::request(&tx, &self.owner, ctx, key, &disclosure)?.0;
@@ -225,6 +226,7 @@ impl Store {
         let a = self.bot_authority(ctx)?;
         let owner = &self.owner;
         let hash = &p.request_digest;
+        let _resources = gateway::prefetch(&self.db, owner, ctx.project())?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)

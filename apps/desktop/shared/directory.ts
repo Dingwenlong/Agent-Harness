@@ -28,12 +28,13 @@ export type ResourceRow={
   access?:Access;revision?:number;blocked?:string;replace?:boolean
 }
 export type DirectoryPage={
+  maintenance?:boolean
   pending?:boolean
   distribution?:boolean
   drafts?:{id:string;kind:PackageKind;slug:string;version:string}[]
   canvas?:CanvasPage
   name:string;enabled:boolean;discover:boolean;roots:{ref:string;label:string;lost:boolean}[]
-  items:ResourceRow[];issues:string[];lost:{ref:string;kind:Category;digest:string}[]
+  items:ResourceRow[];issues:string[];lost:{ref:string;kind:Category;digest:string;access?:Access;revision?:number}[]
   learned:{name:string;version:number;digest:string;ref?:string}[]
   log:{at:number;action:string;kind:Category|"root"|"directory";digest:string;revision:number}[]
 }

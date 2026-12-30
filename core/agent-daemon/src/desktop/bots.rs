@@ -113,6 +113,31 @@ pub(crate) struct MemberFlight {
 }
 
 impl Tasks {
+    pub(crate) fn method_access(
+        &self,
+        space: &str,
+    ) -> Result<Option<agent_storage::local_tasks::store::gateway::Access>> {
+        self.authority.check()?;
+        self.inner
+            .lock()
+            .map_err(|_| CLOSED)?
+            .store()?
+            .method_access(space)
+    }
+
+    // Only the short identity lookup takes the service mutex. Package and
+    // Studio reads run on a separate, pinned query-only connection.
+    pub(super) fn prepare_methods(
+        &self,
+        space: Option<&str>,
+    ) -> Result<Option<agent_storage::local_tasks::store::gateway::Prepared>> {
+        let Some(space) = space else { return Ok(None) };
+        let access = self.method_access(space)?;
+        let prepared = access.map(|a| a.prepare(space)).transpose()?;
+        self.authority.check()?;
+        Ok(prepared)
+    }
+
     pub(crate) fn reserve_member(
         &self,
         ctx: &Caller,
@@ -167,28 +192,65 @@ impl Channel {
         }
     }
 
-    pub(super) fn negotiate(&mut self, tasks: &mut Tasks, enabled: bool, hello: &mut Value) {
-        if self.enabled.is_some() {
+    pub(super) fn negotiate(
+        &mut self,
+        tasks: &mut Tasks,
+        enabled: bool,
+        learning: bool,
+        hello: &mut Value,
+    ) {
+        if self.enabled.is_some() || !hello["capabilities"].is_array() {
             return;
         }
         self.ui = self.ui.take().filter(|ui| ui.bot_available());
-        let Ok((workspace, recovery_failed)) = store(tasks, None, enabled, |db, caller| {
-            // A read-only connection must not reconcile pending pointers.
-            // A failed storage/commit check disables writes for this connection.
-            let recovery_failed = self.ui.is_some()
-                && runtime::now()
-                    .and_then(|now| db.bot_recover_bindings(enabled, now))
-                    .is_err();
-            if db.bot_caller(None, enabled)? != caller {
-                return Err(DENIED);
-            }
-            let workspace =
-                agent_proto::digest(&("bot-workspace-v1", &caller.workspace, db.owner()));
-            Ok((workspace, recovery_failed))
-        }) else {
+        let Ok((workspace, learning_workspace, recovery_failed, deferred)) =
+            store(tasks, None, enabled, |db, caller| {
+                // Recovery checks the old pointer against this document's gate.
+                // Replace any previous gate even on a maintenance-only handshake.
+                let learning_workspace = if db.learning_available()? {
+                    db.enable_learning_recall(self.recall.clone())?;
+                    if let Some(ui) = self.ui.as_ref().filter(|_| learning) {
+                        ui.activate_recall(&self.recall);
+                    }
+                    Some(agent_proto::digest(&(
+                        "learning-workspace-v1",
+                        &caller.workspace,
+                        db.owner(),
+                    )))
+                } else {
+                    None
+                };
+                // A read-only connection must not reconcile pending pointers.
+                // A failed storage/commit check disables writes for this connection.
+                let deferred = if self.ui.is_some() && learning_workspace.is_some() {
+                    db.directory_access()?
+                } else {
+                    None
+                };
+                let recovery_failed = deferred.is_none()
+                    && self.ui.is_some()
+                    && runtime::now()
+                        .and_then(|now| db.bot_recover_bindings(enabled, now))
+                        .is_err();
+                if db.bot_caller(None, enabled)? != caller {
+                    return Err(DENIED);
+                }
+                let workspace =
+                    agent_proto::digest(&("bot-workspace-v1", &caller.workspace, db.owner()));
+                Ok((workspace, learning_workspace, recovery_failed, deferred))
+            })
+        else {
+            self.recall.store(false, Ordering::Release);
             return;
         };
+        let recovery_failed = recovery_failed
+            || deferred.is_some_and(|access| {
+                runtime::now()
+                    .and_then(|now| access.recover_bindings(&tasks.authority, enabled, now))
+                    .is_err()
+            });
         if recovery_failed {
+            self.recall.store(false, Ordering::Release);
             self.ui = None;
             hello["bot_recovery"] = json!("unavailable");
         }
@@ -226,48 +288,24 @@ impl Channel {
         hello["bot_actions"] = json!(actions);
         self.enabled = Some(enabled);
         tasks.center_bots = enabled;
+        if let Some(workspace) = learning_workspace {
+            self.advertise_learning(workspace, hello);
+        }
     }
 
-    pub(super) fn negotiate_learning(&mut self, tasks: &Tasks, requested: bool, hello: &mut Value) {
-        if self.learning.is_some() || self.enabled.is_none() {
-            return;
-        }
-        let enabled = requested && self.ui.as_ref().is_some_and(|ui| ui.bot_available());
-        let Ok(workspace) = store(tasks, None, enabled, |db, c| {
-            if !db.learning_available()? {
-                return Err(DENIED);
-            }
-            if enabled {
-                db.enable_learning_recall(self.recall.clone())?;
-            }
-            Ok(agent_proto::digest(&(
-                "learning-workspace-v1",
-                &c.workspace,
-                db.owner(),
-            )))
-        }) else {
-            return;
-        };
+    fn advertise_learning(&mut self, workspace: String, hello: &mut Value) {
         let Some(caps) = hello["capabilities"].as_array_mut() else {
             return;
         };
-        // SQL readers now have the still-closed gate. Only a live confirmer
-        // can open it, and that same confirmer owns revocation on shutdown.
-        let write = self.ui.as_ref().is_some_and(|ui| {
-            if requested {
-                enabled && ui.activate_recall(&self.recall)
-            } else {
-                ui.bot_available()
-            }
-        });
-        let enabled = write && requested;
+        let write = self.ui.as_ref().is_some_and(|ui| ui.bot_available());
+        let enabled = write && self.recall.load(Ordering::Acquire);
         let mut actions = vec!["operation.get", "learning.status"];
         // The authenticated ledger can still answer an original receipt
         // if the native confirmation host was unavailable at startup.
         caps.push(json!("learning_maintenance_v1"));
         if write {
             if !enabled {
-                actions.push("memory.list");
+                actions.extend(["memory.list", "learning.authorizations", "learning.propose"]);
             }
             actions.extend_from_slice(learning::MAINTENANCE);
         }
@@ -277,11 +315,15 @@ impl Channel {
                 "learning_read_v1",
                 "memory_decision_v1",
                 "learning_decision_v1",
-                "directory_gateway_v1",
             ] {
                 caps.push(json!(cap));
             }
-            actions.extend_from_slice(learning::READ);
+            actions.extend(
+                learning::READ
+                    .iter()
+                    .copied()
+                    .filter(|action| *action != "learning.list" || self.enabled == Some(true)),
+            );
             actions.extend_from_slice(learning::WRITE);
         }
         hello["learning_workspace"] = json!(workspace);
@@ -289,7 +331,44 @@ impl Channel {
         self.learning = Some(enabled);
     }
 
-    pub(super) fn directory(&self, tasks: &Tasks, raw: &str) -> Result<Value> {
+    pub(super) fn directory(&self, tasks: &Tasks, hello: &mut Value) -> Option<Directory> {
+        let maintenance = !self.learning?;
+        let ui = self.ui.as_ref().filter(|ui| ui.bot_available())?.clone();
+        let caps = hello["capabilities"].as_array_mut()?;
+        let access = tasks
+            .inner
+            .lock()
+            .ok()?
+            .store()
+            .ok()?
+            .directory_access()
+            .ok()?;
+        let Some(access) = access else {
+            caps.push(json!("directory_absent_v1"));
+            return None;
+        };
+        caps.push(json!(if maintenance {
+            "directory_maintenance_v1"
+        } else {
+            "directory_gateway_v1"
+        }));
+        Some(Directory {
+            access,
+            ui,
+            maintenance,
+            recall: self.recall.clone(),
+        })
+    }
+}
+
+pub(super) struct Directory {
+    access: agent_storage::local_tasks::store::gateway::Access,
+    ui: Arc<Lite>,
+    maintenance: bool,
+    recall: Arc<AtomicBool>,
+}
+impl Directory {
+    pub(super) fn request(&self, caller: &ExecutionAuthority, raw: &str) -> Result<Value> {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Request {
@@ -298,28 +377,36 @@ impl Channel {
             input: Value,
         }
         let req: Request = serde_json::from_str(raw).map_err(|_| DENIED)?;
-        if req.op != "directory.gateway"
-            || self.learning != Some(true)
-            || !self.recall.load(Ordering::Acquire)
-            || !self.ui.as_ref().is_some_and(|ui| ui.bot_available())
-        {
+        if req.op != "directory.gateway" {
             return Err(DENIED);
         }
-        tasks.authority.check()?;
-        let result = tasks
-            .inner
-            .lock()
-            .map_err(|_| CLOSED)?
-            .store_mut()?
-            .directory_gateway(&req.space, &req.input, runtime::now()?);
-        agent_storage::local_tasks::store::events::notify();
-        tasks.authority.check()?;
-        if !self.recall.load(Ordering::Acquire) {
-            return Err(DENIED);
+        let live =
+            || self.ui.bot_available() && (self.maintenance || self.recall.load(Ordering::Acquire));
+        let result = self.access.request(
+            caller,
+            &live,
+            self.maintenance,
+            &req.space,
+            &req.input,
+            runtime::now()?,
+        )?;
+        if !matches!(
+            req.input["action"].as_str(),
+            Some("state" | "audit" | "snapshot" | "layout" | "draft")
+        ) {
+            caller.commit_if_current(|| {
+                if !live() {
+                    return Err(DENIED);
+                }
+                events::notify();
+                Ok(())
+            })?;
         }
-        result
+        Ok(result)
     }
+}
 
+impl Channel {
     fn learning_access(&self, request: &Value) -> Result<bool> {
         let enabled = self.learning.ok_or(DENIED)?;
         // A project or session cannot stand in for a disabled member by
@@ -328,7 +415,7 @@ impl Channel {
             && (request["domain"] == "bot"
                 || request.get("use_id").is_some()
                 || request["action"] == "learning.list"
-                || request["kind"] == "method")
+                || request["kind"] == "method" && !learning::method_tightening(request))
         {
             return Err(DENIED);
         }
@@ -379,6 +466,13 @@ impl Channel {
                 let name = action(&request)?;
                 if learning::READ.contains(&name.as_str()) || name == "learning.status" {
                     let allowed = self.learning_access(&request)?;
+                    let _prepared = tasks.prepare_methods(space.as_deref().filter(|_| {
+                        allowed
+                            && !matches!(
+                                name.as_str(),
+                                "learning.status" | "learning.authorizations"
+                            )
+                    }))?;
                     let row = store(tasks, space.as_deref(), allowed, |db, c| {
                         db.learning_read(&c, &request)
                     })?;
@@ -388,6 +482,7 @@ impl Channel {
                 if !READ.contains(&name.as_str()) {
                     return Err(DENIED);
                 }
+                let _prepared = tasks.prepare_methods(space.as_deref())?;
                 store(tasks, space.as_deref(), enabled, |db, c| {
                     db.bot_read(&c, &request)
                 })?
@@ -458,6 +553,7 @@ impl Channel {
                 };
                 if !(MAINTENANCE.contains(&action.as_str())
                     || learning::MAINTENANCE.contains(&action.as_str())
+                    || learning::method_tightening(&request)
                     || enabled
                         && (CREATE.contains(&action.as_str())
                             || learning::WRITE.contains(&action.as_str())))
@@ -478,6 +574,17 @@ impl Channel {
                 {
                     return Err(BUSY);
                 }
+                let project = if action == "bot.revision.publish" {
+                    request["space"].as_str()
+                } else {
+                    space.as_deref()
+                };
+                let _prepared = tasks.prepare_methods(project.filter(|_| {
+                    enabled
+                        && !learning::method_tightening(&request)
+                        && !learning::MAINTENANCE.contains(&action.as_str())
+                        && !MAINTENANCE.contains(&action.as_str())
+                }))?;
                 let (intent, caller) = store(tasks, space.as_deref(), enabled, |db, c| {
                     if is_learning {
                         let intent = db.learning_prepare(&c, &op_key, &request, runtime::now()?)?;
@@ -667,23 +774,59 @@ fn decide(ui: &Lite, tasks: &Tasks, p: Reservation, live: &Arc<AtomicBool>) -> R
     let hash = p.intent.request_digest.clone();
     let key = p.intent.key.clone();
     let action = p.intent.action.clone();
-    let outcome = store(
-        tasks,
-        p.caller.space.as_deref(),
-        p.caller.enabled,
-        |db, caller| {
-            if caller != p.caller {
-                return Err(STALE);
-            }
+    let project = if action == "bot.revision.publish" {
+        p.intent.disclosure["project"]["space"].as_str()
+    } else {
+        p.caller.space.as_deref()
+    };
+    let detached = if answer.is_ok() && action == "bot.binding.enable" {
+        project
+            .ok_or(INVALID)
+            .and_then(|space| tasks.method_access(space))
+    } else {
+        Ok(None)
+    };
+    let prepared = tasks.prepare_methods(project.filter(|_| {
+        answer.is_ok()
+            && action != "bot.binding.enable"
+            && p.caller.enabled
+            && !matches!(
+                p.intent.disclosure["usage"].as_str(),
+                Some("disable" | "remove")
+            )
+            && !learning::MAINTENANCE.contains(&action.as_str())
+            && !MAINTENANCE.contains(&action.as_str())
+    }));
+    let outcome = prepared.and_then(|_scope| {
+        if let Some(access) = detached? {
             let proof =
-                answer?.consume_bot(&tasks.authority, caller.space.as_deref(), &p.intent)?;
-            if learning::action(&p.intent.action) {
-                db.learning_commit(&caller, p.intent, &proof, runtime::now()?)
-            } else {
-                db.bot_commit(&caller, p.intent, &proof, runtime::now()?)
-            }
-        },
-    );
+                answer?.consume_bot(&tasks.authority, p.caller.space.as_deref(), &p.intent)?;
+            return access.enable_binding(
+                &tasks.authority,
+                &p.caller,
+                p.intent,
+                &proof,
+                runtime::now()?,
+            );
+        }
+        store(
+            tasks,
+            p.caller.space.as_deref(),
+            p.caller.enabled,
+            |db, caller| {
+                if caller != p.caller {
+                    return Err(STALE);
+                }
+                let proof =
+                    answer?.consume_bot(&tasks.authority, caller.space.as_deref(), &p.intent)?;
+                if learning::action(&p.intent.action) {
+                    db.learning_commit(&caller, p.intent, &proof, runtime::now()?)
+                } else {
+                    db.bot_commit(&caller, p.intent, &proof, runtime::now()?)
+                }
+            },
+        )
+    });
     // Only this reservation could submit this key. Unknown commit results
     // retain their journal slot unless a durable receipt proves acceptance.
     match outcome {

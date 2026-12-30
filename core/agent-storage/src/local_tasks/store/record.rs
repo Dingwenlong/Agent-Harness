@@ -430,6 +430,10 @@ impl Store {
         authorize(&self.db, &self.owner, d, None)?;
         sessions::pending(&self.db, &self.owner, d)?;
         outcomes::validate(&self.db, &self.owner, d)?;
+        let _resources = d
+            .generation
+            .map(|_| gateway::prefetch(&self.db, &self.owner, &d.space))
+            .transpose()?;
         let routing = context::resolve(self.executors, &self.db, &self.owner, d)?;
         let base = preview_digest(&self.owner, d, &prompt, None);
         let challenge = context::challenge(
@@ -455,6 +459,12 @@ impl Store {
         let prompt = criterion(d)?;
         authorize(&self.db, owner, d, None)?;
         let binding = preview_digest(owner, d, &prompt, None);
+        // The preliminary challenge and the admission transaction must
+        // validate the same detached package bytes against their own WAL view.
+        let _resources = d
+            .generation
+            .map(|_| gateway::prefetch(&self.db, owner, &d.space))
+            .transpose()?;
         if let Some(old) = previous(&self.db, owner, d, &binding)? {
             return if expected
                 == context::challenge(
@@ -566,6 +576,9 @@ impl Store {
         accept: bool,
     ) -> Result<Value> {
         let owner = &self.owner;
+        let _resources = accept
+            .then(|| gateway::prefetch(&self.db, owner, space))
+            .transpose()?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)

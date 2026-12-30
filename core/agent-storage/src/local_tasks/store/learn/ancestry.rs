@@ -102,12 +102,19 @@ impl Graph {
         depth: usize,
         member: bool,
     ) -> Result<(usize, Value, bool)> {
-        let id = digest(key);
+        // A turn pins four fields; a method preview also includes "scripts".
+        // Count that diamond once, without dropping any directory grant data.
+        let directory = key["kind"] == "directory";
+        let id = if directory {
+            digest(&("directory", key))
+        } else {
+            digest(&("skill", &key["slug"], &key["version"], &key["digest"]))
+        };
         if depth > 16 || self.stack.contains(&id) {
             return Err(DENIED);
         }
         if let Some((height, item, active)) = self.checked.get(&id) {
-            if depth + height - 1 > 16 {
+            if depth + height - 1 > 16 || (!directory && key["name"] != item["name"]) {
                 return Err(DENIED);
             }
             return Ok((*height, item.clone(), *active));
@@ -116,7 +123,7 @@ impl Graph {
             return Err(DENIED);
         }
         self.stack.insert(id.clone());
-        let result = if key["kind"] == "directory" {
+        let result = if directory {
             gateway::directory_method(db, ctx.owner, ctx.space, &key["ref"])?;
             (1, Value::Null, true)
         } else {
@@ -144,7 +151,11 @@ impl Graph {
             (height, skill.preview(false), active)
         };
         self.stack.remove(&id);
-        self.checked.insert(id, result.clone());
+        // A member root skips ordinary(). Never let that privilege seed a
+        // cache hit for an ordinary edge, even if a graph is later reused.
+        if !member {
+            self.checked.insert(id, result.clone());
+        }
         Ok(result)
     }
     fn edges(
@@ -187,4 +198,18 @@ pub(super) fn verify(
 
 pub(super) fn parents(db: &Connection, ctx: Context<'_>, pinned: &Value) -> Result<()> {
     Graph::default().edges(db, ctx, pinned, 2).map(|_| ())
+}
+
+#[cfg(test)]
+pub(super) fn check_shared_node(db: &Connection, ctx: Context<'_>, turn: &Value) {
+    let mut graph = Graph::default();
+    graph.visit(db, ctx, turn, 1, true).unwrap();
+    assert!(graph.checked.is_empty());
+    let (_, mut preview, _) = graph.visit(db, ctx, turn, 2, false).unwrap();
+    assert_eq!(preview["scripts"], false);
+    assert!(turn.get("scripts").is_none());
+    graph.visit(db, ctx, &preview, 3, false).unwrap();
+    assert_eq!(graph.checked.len(), 1);
+    preview["name"] = json!("冒用名称");
+    assert_eq!(graph.visit(db, ctx, &preview, 3, false), Err(DENIED));
 }

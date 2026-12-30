@@ -14,6 +14,31 @@ use agent_storage::local_tasks::store::{self, Store};
 
 const INVALID: &str = "ERR_INVALID_REQUEST";
 
+#[cfg(windows)]
+pub(crate) fn detached_learning(
+    tasks: &crate::desktop::Tasks,
+    body: &str,
+) -> Result<Option<Value>> {
+    if body.len() > 8 * 1024 * 1024 {
+        return Err(INVALID);
+    }
+    let Request::Learning {
+        space,
+        session,
+        kind,
+        input,
+    } = serde_json::from_str(body).map_err(|_| INVALID)?
+    else {
+        return Err(INVALID);
+    };
+    let Some(access) = tasks.method_access(&space)? else {
+        return Ok(None);
+    };
+    let row = access.learning(&tasks.authority, &space, &session, &kind, input)?;
+    store::events::notify();
+    Ok(Some(row))
+}
+
 pub(crate) fn capabilities() -> Value {
     json!({"capability":"task_space_v1","capabilities":["agent_console_read_v1","conversation_read_v1"]})
 }

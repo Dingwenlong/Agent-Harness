@@ -32,6 +32,14 @@ struct Request {
     identity: Option<String>,
 }
 
+pub(crate) fn is_gateway(raw: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Op<'a> {
+        op: &'a str,
+    }
+    serde_json::from_str::<Op>(raw).is_ok_and(|v| v.op == "directory.gateway")
+}
+
 pub(crate) fn matches(raw: &str) -> bool {
     #[derive(Deserialize)]
     struct Op<'a> {
@@ -42,6 +50,7 @@ pub(crate) fn matches(raw: &str) -> bool {
             matches!(
                 v.op,
                 "directory.scan"
+                    | "directory.gateway"
                     | "directory.portable"
                     | "directory.board"
                     | "directory.package"
@@ -314,7 +323,18 @@ pub(crate) fn read(
 #[cfg(any(feature = "runtime-isolation", test))]
 fn user_root(profile: &Path) -> Result<PathBuf> {
     // Tests may only resolve a synthetic sibling of their isolated profile.
-    Ok(profile.parent().ok_or(BLOCK)?.join("home"))
+    let home = profile.parent().ok_or(BLOCK)?.join("home");
+    // Root::resolve canonicalizes the private profile. Only unwrap a trusted
+    // local drive here; root() must still reject verbatim paths from IPC.
+    if matches!(home.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::VerbatimDisk(_)))
+    {
+        return Ok(home
+            .to_str()
+            .and_then(|p| p.strip_prefix(r"\\?\"))
+            .ok_or(BLOCK)?
+            .into());
+    }
+    Ok(home)
 }
 
 #[cfg(not(any(feature = "runtime-isolation", test)))]
@@ -540,6 +560,26 @@ mod tests {
             .as_array()
             .unwrap()
             .is_empty());
+        assert_eq!(dir.parent(), Some(std::env::temp_dir().as_path()));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn gateway_scan_uses_isolated_home_for_canonical_profile() {
+        let mut bytes = [0; 16];
+        getrandom::getrandom(&mut bytes).unwrap();
+        let dir = std::env::temp_dir().join(format!("home-{:x}", u128::from_le_bytes(bytes)));
+        fs::create_dir(&dir).unwrap();
+        let home = dir.join("home");
+        let file = home.join(".centaurus/skills/test/SKILL.md");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "# Isolated").unwrap();
+        let profile = dir.canonicalize().unwrap().join("profile");
+        let probe = gateway_source(&profile, &json!({"mode":"probe","path":home})).unwrap();
+        let source = agent_proto::digest(&("personal", &probe["identity"]));
+        let reply = gateway_source(&profile, &json!({"mode":"user","source":source})).unwrap();
+        assert_eq!(reply["packages"][0]["entries"]["SKILL.md"], "# Isolated");
+        assert!(!profile.exists());
         assert_eq!(dir.parent(), Some(std::env::temp_dir().as_path()));
         fs::remove_dir_all(dir).unwrap();
     }

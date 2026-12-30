@@ -16,7 +16,7 @@ pub(in crate::local_tasks::store) fn detail_source(
     authorized_detail(db, o, s, sid)
 }
 
-fn enabled(db: &Connection) -> Result<bool> {
+pub(super) fn enabled(db: &Connection) -> Result<bool> {
     Ok(db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_function_list WHERE name='learning_recall')",
@@ -31,15 +31,17 @@ fn enabled(db: &Connection) -> Result<bool> {
 
 // New method use requires a live B3 desktop. A v10 trial has no methods
 // field; the old execution key and maintenance paths remain available.
+pub(super) fn uses_methods(config: &Value) -> bool {
+    config["methods"].as_array().is_some_and(|m| !m.is_empty())
+}
 pub(super) fn require_methods(db: &Connection, config: &Value) -> Result<()> {
-    if config["methods"].as_array().is_some_and(|m| !m.is_empty()) && !enabled(db)? {
+    if uses_methods(config) && !enabled(db)? {
         return Err(DENIED);
     }
     Ok(())
 }
 
-// An explicitly enabled learning reader has its own read-only snapshot.
-// Never install the task execution switch on a preview/receipt connection.
+// This read-only snapshot cannot initiate task execution.
 fn authorized_detail(
     db: &Connection,
     o: &str,
@@ -104,11 +106,19 @@ mod evidence;
 mod tests;
 mod write;
 
-pub const READ: &[&str] = &["memory.list", "learning.preview", "learning.list"];
+pub const READ: &[&str] = &[
+    "memory.list",
+    "learning.preview",
+    "learning.list",
+    "learning.authorizations",
+];
 pub const WRITE: &[&str] = &["memory.correct", "learning.propose"];
 pub const MAINTENANCE: &[&str] = &["memory.revoke", "learning.withdraw"];
 pub fn action(name: &str) -> bool {
     WRITE.contains(&name) || MAINTENANCE.contains(&name)
+}
+pub fn method_tightening(v: &Value) -> bool {
+    Request::parse(v).is_ok_and(|r| r.method_tightening())
 }
 pub(in crate::local_tasks::store) fn installed(db: &Connection) -> Result<bool> {
     Ok(version(db)? == 11)
@@ -135,6 +145,12 @@ struct Request {
     page: Option<u32>,
 }
 impl Request {
+    fn method_tightening(&self) -> bool {
+        self.action == "learning.propose"
+            && self.kind.as_deref() == Some("method")
+            && matches!(self.usage.as_deref(), Some("remove" | "disable"))
+    }
+
     fn parse(v: &Value) -> Result<Self> {
         if v.as_object().is_none_or(|o| o.values().any(Value::is_null)) {
             return Err(INVALID);
@@ -157,23 +173,30 @@ impl Request {
             || r.source.is_some() != r.source_rev.is_some()
             || r.source_rev.is_some_and(|n| n <= 0)
             || r.expected.is_some_and(|n| !(0..i64::MAX).contains(&n))
-            || r.page
-                .is_some_and(|n| r.action != "learning.list" || n > i32::MAX as u32)
+            || r.page.is_some_and(|n| {
+                !matches!(
+                    r.action.as_str(),
+                    "learning.list" | "learning.authorizations"
+                ) || n > i32::MAX as u32
+            })
         {
             return Err(INVALID);
         }
         if r.kind.is_some()
             || r.recipient.is_some()
             || r.method.is_some()
-            || r.action == "learning.list"
+            || matches!(
+                r.action.as_str(),
+                "learning.list" | "learning.authorizations"
+            )
         {
             let valid = r.domain == "project"
                 && r.task.is_none()
                 && r.use_id.is_none()
                 && r.recipient.as_deref().is_none_or(valid_id)
                 && match (r.action.as_str(), r.kind.as_deref()) {
-                    ("learning.list", None) => {
-                        r.recipient.is_some()
+                    ("learning.list" | "learning.authorizations", None) => {
+                        (r.recipient.is_some() == (r.action == "learning.list"))
                             && r.method.is_none()
                             && r.target.is_none()
                             && r.source.is_none()
@@ -250,12 +273,17 @@ impl<'a> Domain<'a> {
     fn bind(db: &'a Connection, owner: &'a str, c: &Caller, r: &'a Request) -> Result<Self> {
         // Maintenance lists disclose only the revocation handles, even if a
         // session is archived or the project/member has since been paused.
-        let maintenance =
-            MAINTENANCE.contains(&r.action.as_str()) || (!c.enabled && r.action == "memory.list");
+        let maintenance = MAINTENANCE.contains(&r.action.as_str())
+            || (!c.enabled && r.action == "memory.list")
+            || r.action == "learning.authorizations"
+            || r.method_tightening();
         if !installed(db)?
             || !hex(&c.registration, 64)
             || !hex(&c.workspace, 64)
             || (!maintenance && !c.enabled)
+            || (!maintenance
+                && (r.method.is_some() || r.action == "learning.list")
+                && !enabled(db)?)
             || (r.domain == "personal") != c.space.is_none()
         {
             return Err(DENIED);
@@ -428,6 +456,9 @@ impl Store {
         let reader =
             events::Reader::open(Path::new(self.db.path().ok_or(DENIED)?))?.into_connection();
         gateway::bind(&reader, self.workers.directory.as_ref())?;
+        if let Some(live) = self.workers.recall.as_ref().filter(|_| c.enabled) {
+            Self::bind_recall(&reader, live.clone())?;
+        }
         let tx = reader.unchecked_transaction().map_err(db_error)?;
         c.scope(&tx, &self.owner)?;
         ctsk11::verify_schema11(&tx)?;
@@ -446,10 +477,22 @@ impl Store {
             });
         }
         let r = Request::parse(v)?;
+        let _resources = c
+            .space
+            .as_deref()
+            .filter(|_| c.enabled && r.action != "learning.authorizations")
+            .map(|space| gateway::prefetch(&self.db, &self.owner, space))
+            .transpose()?;
         self.learning_reader(c, |tx| {
             let d = Domain::bind(tx, &self.owner, c, &r)?;
             match r.action.as_str() {
                 "memory.list" => d.list(!c.enabled),
+                "learning.authorizations" => method_scope::authorizations(
+                    tx,
+                    &self.owner,
+                    &d.space,
+                    r.page.unwrap_or_default(),
+                ),
                 "learning.list" => method_scope::catalog(
                     tx,
                     &self.owner,
@@ -505,6 +548,14 @@ impl Store {
             return Err(INVALID);
         }
         let authority = self.bot_authority(c)?;
+        let _resources = c
+            .space
+            .as_deref()
+            .filter(|_| {
+                c.enabled && !r.method_tightening() && !MAINTENANCE.contains(&r.action.as_str())
+            })
+            .map(|space| gateway::prefetch(&self.db, &self.owner, space))
+            .transpose()?;
         let disclosure = self.learning_reader(c, |tx| {
             let d = Domain::bind(tx, &self.owner, c, &r)?;
             write::plan(tx, &d, key)
@@ -539,6 +590,16 @@ impl Store {
     ) -> Result<Value> {
         let auth = self.bot_authority(c)?;
         let owner = &self.owner;
+        let _resources = c
+            .space
+            .as_deref()
+            .filter(|_| {
+                c.enabled
+                    && !method_tightening(&intent.request)
+                    && !MAINTENANCE.contains(&intent.action.as_str())
+            })
+            .map(|space| gateway::prefetch(&self.db, owner, space))
+            .transpose()?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -591,7 +652,12 @@ impl Store {
         if row.is_null() {
             return Err(DENIED);
         }
-        auth.commit_if_current(|| tx.commit().map_err(|_| "ERR_LEARNING_UNKNOWN"))?;
+        auth.commit_if_current(|| {
+            if request.method.is_some() && !request.method_tightening() && !enabled(&tx)? {
+                return Err(DENIED);
+            }
+            tx.commit().map_err(|_| "ERR_LEARNING_UNKNOWN")
+        })?;
         Ok(row)
     }
 }

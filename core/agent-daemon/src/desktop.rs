@@ -214,6 +214,50 @@ impl Tasks {
             }
             return Err("ERR_POLICY_DENIED");
         }
+        #[cfg(windows)]
+        if op == "session.learning" {
+            if let Some(row) = local_tasks::detached_learning(self, body)? {
+                return Ok(row);
+            }
+        }
+        #[cfg(windows)]
+        let _prepared = if matches!(
+            op.as_str(),
+            "task.review" | "task.mode.preview" | "task.mode.submit" | "task.control"
+        ) {
+            let v: Value = serde_json::from_str(body).map_err(|_| "ERR_INVALID_REQUEST")?;
+            let project = match op.as_str() {
+                "task.review" if v["accept"] != false => v["space"].as_str(),
+                "task.mode.preview" | "task.mode.submit" if !v["draft"]["generation"].is_null() => {
+                    v["draft"]["space"].as_str()
+                }
+                "task.control"
+                    if matches!(
+                        v["input"]["action"].as_str(),
+                        Some("advance" | "amend" | "renew" | "correct")
+                    ) =>
+                {
+                    v["input"]["space"].as_str()
+                }
+                _ => None,
+            };
+            self.prepare_methods(project)?
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        let _dispatch = if matches!(
+            op.as_str(),
+            "dispatch.inspect" | "console.detail" | "session.execution"
+        ) {
+            let v: Value = serde_json::from_str(body).map_err(|_| "ERR_INVALID_REQUEST")?;
+            self.prepare_dispatch_methods(
+                v["space"].as_str().ok_or("ERR_INVALID_REQUEST")?,
+                v["id"].as_str().ok_or("ERR_INVALID_REQUEST")?,
+            )?
+        } else {
+            None
+        };
         self.inner
             .lock()
             .map_err(|_| CLOSED)?
@@ -469,6 +513,10 @@ fn connection(
     let ready = bound.clone();
     let catalog = tasks.clone();
     #[cfg(windows)]
+    let directory = Arc::new(std::sync::OnceLock::<bots::Directory>::new());
+    #[cfg(windows)]
+    let gateway = directory.clone();
+    #[cfg(windows)]
     let profile = root.to_owned();
     let library = thread::spawn(move || {
         let mut studio = None;
@@ -477,17 +525,26 @@ fn connection(
             // the I/O queue with Studio, never its public command parser.
             #[cfg(windows)]
             if f.lane == "tasks" {
-                let result = local_tasks::directory::read(f.payload.get(), &profile, |space| {
-                    if !ready.load(std::sync::atomic::Ordering::Acquire) {
-                        return Err("ERR_SCOPE_INVALID");
-                    }
-                    catalog
-                        .inner
-                        .lock()
-                        .map_err(|_| CLOSED)?
-                        .store()?
-                        .directory_scope(space)
-                });
+                let result = if local_tasks::directory::is_gateway(f.payload.get()) {
+                    gateway
+                        .get()
+                        .zip(f.caller.as_ref())
+                        .filter(|_| ready.load(std::sync::atomic::Ordering::Acquire))
+                        .ok_or("ERR_POLICY_DENIED")
+                        .and_then(|(d, caller)| d.request(caller, f.payload.get()))
+                } else {
+                    local_tasks::directory::read(f.payload.get(), &profile, |space| {
+                        if !ready.load(std::sync::atomic::Ordering::Acquire) {
+                            return Err("ERR_SCOPE_INVALID");
+                        }
+                        catalog
+                            .inner
+                            .lock()
+                            .map_err(|_| CLOSED)?
+                            .store()?
+                            .directory_scope(space)
+                    })
+                };
                 let reply = match result {
                     Ok(value) => json!({"ok":value}),
                     Err(code) => json!({"error":code}),
@@ -552,21 +609,6 @@ fn connection(
             #[cfg(windows)]
             let body = normalized.as_deref().unwrap_or(body);
             #[cfg(windows)]
-            if !rebind && head.as_ref().is_some_and(|h| h.op == "directory.gateway") {
-                let reply = match members
-                    .as_ref()
-                    .ok_or("ERR_POLICY_DENIED")
-                    .and_then(|m| m.directory(&core, body))
-                {
-                    Ok(value) => json!({"ok":value}),
-                    Err(code) => json!({"error":code}),
-                };
-                if sink.reply(&f.lane, &f.id, reply).is_err() {
-                    break;
-                }
-                continue;
-            }
-            #[cfg(windows)]
             if !rebind
                 && head
                     .as_ref()
@@ -608,8 +650,12 @@ fn connection(
                 if v["capability"] == "task_space_v1" {
                     #[cfg(windows)]
                     if let (Some(hello), Some(members)) = (hello, members.as_mut()) {
-                        members.negotiate(&mut core, hello.bots, v);
-                        members.negotiate_learning(&core, hello.learning, v);
+                        members.negotiate(&mut core, hello.bots, hello.learning, v);
+                        if !rebind {
+                            if let Some(access) = members.directory(&core, v) {
+                                let _ = directory.set(access);
+                            }
+                        }
                     }
                     if let Some(caps) = v["capabilities"].as_array_mut() {
                         caps.push(json!("agent_console_events_v1"));

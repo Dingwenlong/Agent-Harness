@@ -227,6 +227,7 @@ pub(super) fn complete(
     let Context { owner, space, .. } = ctx;
     // A second connection may concurrently recover the same intent. Serialize
     // only the bounded local file installation and pointer CAS, never the UI.
+    let _resources = gateway::prefetch(db, owner, space)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error)?;

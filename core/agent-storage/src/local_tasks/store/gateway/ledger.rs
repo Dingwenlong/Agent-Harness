@@ -196,7 +196,7 @@ impl Gateway<'_> {
         )?;
         self.verify()?;
         let order = self.pending()?.pop().ok_or(STALE)?;
-        lock.commit().map_err(db_error)?;
+        self.commit(lock)?;
         Ok(order)
     }
     pub(super) fn apply(&self, o: &Order, c: &Change) -> Result<()> {
@@ -214,7 +214,7 @@ impl Gateway<'_> {
             )
             .map_err(db_error)?;
         self.verify()?;
-        change.commit().map_err(db_error)
+        self.commit(change)
     }
     fn settle(&self, o: &Order, status: &str, fence: i64, seq: i64, head: &str) -> Result<()> {
         self.tasks
@@ -268,7 +268,7 @@ impl Gateway<'_> {
         }
         self.verify()?;
         self.settle(o, "applied", o.epoch, seq, &head)?;
-        lock.commit().map_err(db_error)
+        self.commit(lock)
     }
     pub(super) fn quarantine(&self, original: &Order) -> Result<()> {
         let lock = tx(self.tasks)?;
@@ -288,7 +288,7 @@ impl Gateway<'_> {
             &original.previous,
         )?;
         self.verify()?;
-        lock.commit().map_err(db_error)
+        self.commit(lock)
     }
     pub(super) fn reconcile(&self, key: &str) -> Result<()> {
         let orders = self.pending()?;
@@ -300,6 +300,12 @@ impl Gateway<'_> {
         let dir = self.open(false)?;
         let (committed, seq, head) = self.observe(&dir, prior)?;
         if committed && !held {
+            if self.maintenance() && fence.action == "enable" {
+                // Account for an existing DIR receipt without reopening its grant.
+                self.quarantine(fence)?;
+                let key = self.pending()?.pop().ok_or(STALE)?.operation;
+                return self.reconcile(&key);
+            }
             // Recheck the exact source; never mint a replacement reservation.
             return self.finish(prior.ok_or(STALE)?);
         }
@@ -318,6 +324,6 @@ impl Gateway<'_> {
         if held {
             self.settle(fence, "quarantined", fence.epoch, seq, &head)?;
         }
-        lock.commit().map_err(db_error)
+        self.commit(lock)
     }
 }

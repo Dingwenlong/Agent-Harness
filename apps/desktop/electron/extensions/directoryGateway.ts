@@ -10,6 +10,7 @@ type State={roots:Root[];discover:boolean;revision:number;pending?:string}
 type Inspection={grants:Grant[];conflicts:string[];log:DirectoryPage["log"];drafts:NonNullable<DirectoryPage["drafts"]>;revision:number}
 type Read=
   |{action:"state"}
+  |{action:"audit";revision:number}
   |{action:"reconcile";operation:string}
   |{action:"snapshot";revision:number;key:string;digest:string}
   |{action:"draft";revision:number;id:string}
@@ -31,32 +32,32 @@ const stale="ERR_APPROVAL_STALE"
 const item=({slot,key,source,kind,digest,slug,version,parent}:Candidate):Item=>
   ({slot,key,source,kind,digest,slug,version,parent:parent??null})
 
-export type DirectoryMode="legacy"|"managed"
+export type DirectoryMode="legacy"|"managed"|"maintenance"|"absent"
 export function directoryMode(capabilities?:string[]):DirectoryMode|undefined{
   if(!capabilities?.includes("extension_directory_v1"))return
   const managed=capabilities.includes("directory_gateway_v1")
   const legacy=capabilities.includes("directory_legacy_v1")
-  if(managed===legacy||legacy&&capabilities.includes("learning_maintenance_v1"))return
-  return managed?"managed":"legacy"
+  const maintenance=capabilities.includes("directory_maintenance_v1")
+  const absent=capabilities.includes("directory_absent_v1")
+  if([managed,legacy,maintenance,absent].filter(Boolean).length!==1||legacy&&capabilities.includes("learning_maintenance_v1"))return
+  return managed?"managed":maintenance?"maintenance":absent?"absent":"legacy"
 }
 
 const revisionOK=(n:number)=>Number.isSafeInteger(n)&&n>=0
 const operationOK=(s:string)=>typeof s==="string"&&/^[0-9a-f]{32}$/.test(s)
-function validateGrant(g:Grant,seen:Map<string,Candidate>,conflicts:Set<string>){
+function validateGrant(g:Grant){
   check(sealed(g.key)&&sealed(g.digest)&&revisionOK(g.revision)&&g.revision>0&&
     ["plugins","tools","skills"].includes(g.kind)&&["index","read"].includes(g.access)&&
     (g.stale===0||g.stale===1),stale)
-  if(!g.stale){
-    const v=seen.get(g.key)
-    check(v&&v.slot===g.slot&&v.kind===g.kind&&v.source===g.source&&(v.parent??null)===g.parent&&
-      v.digest===g.digest&&!conflicts.has(g.key),stale)
-  }
 }
 
 export function directoryGateway(mode:DirectoryMode,send:Send,dir:string,tag:string,space:string,current:()=>boolean){
-  const managed=mode==="managed"
+  const maintenance=mode==="maintenance"
+  const managed=mode==="managed"||maintenance
   const request=async<T>(input:Intent)=>{
     check(managed&&current(),stale)
+    if(maintenance)check(["state","audit","reconcile","remove","disable","board.begin","board.finish"].includes(input.action)||
+      input.action==="switch"&&!input.on,stale)
     const reply=await send<T>({op:"directory.gateway",space,input})
     check(current()&&reply,stale)
     return reply
@@ -84,13 +85,25 @@ export function directoryGateway(mode:DirectoryMode,send:Send,dir:string,tag:str
     async inspect(initial:State,items:Candidate[]){
       if(!managed)return local(db=>db.inspect(items),initial.revision)
       const seen=new Map(items.map(row=>[row.key,row]))
-      const result=await request<Inspection>({action:"inspect",items:items.map(item),
+      const result=await request<Inspection>(maintenance?{action:"audit",revision:initial.revision}:{action:"inspect",items:items.map(item),
         revision:initial.revision,operation:operationKey()})
       const {grants,conflicts,revision,log,drafts}=result
       check(Array.isArray(grants)&&Array.isArray(conflicts)&&Array.isArray(log)&&Array.isArray(drafts)&&
         revisionOK(revision)&&revision>=initial.revision,stale)
       const invalid=new Set(conflicts)
-      for(const g of grants)validateGrant(g,seen,invalid)
+      for(const g of grants){
+        validateGrant(g)
+        if(!maintenance&&!g.stale){
+          const v=seen.get(g.key)
+          check(v&&v.slot===g.slot&&v.kind===g.kind&&v.source===g.source&&(v.parent??null)===g.parent&&
+            v.digest===g.digest&&!invalid.has(g.key),stale)
+        }
+      }
+      if(maintenance){
+        check(!items.length&&!conflicts.length&&!log.length&&!drafts.length&&revision===initial.revision,stale)
+        // No package discovery, content, or activation references in maintenance.
+        return {...initial,entries:[],lost:grants,log:[],drafts:[]}
+      }
       return {...initial,...projection(seen,grants,invalid,true),revision,
         log:log.map(({at,action,kind,digest,revision})=>({at,action,kind,digest,revision})),
         drafts:drafts.map(({id,kind,slug,version})=>({id,kind,slug,version}))}
@@ -142,6 +155,7 @@ export function directoryGateway(mode:DirectoryMode,send:Send,dir:string,tag:str
     },
     async deleteBoard<T>(library:string,board:number,remove:()=>Promise<T>){
       if(!managed){
+        check(mode==="legacy"&&current(),stale)
         const result=await remove()
         local(db=>db.forgetBoard(library,board))
         return result

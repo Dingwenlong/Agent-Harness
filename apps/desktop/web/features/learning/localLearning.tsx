@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState} from "react"
 import {BookOpenCheck,ChevronRight,RefreshCw} from "lucide-react"
-import type {LearningApi,LearningItem,LearningPreview} from "../../../shared/learning"
+import type {LearningApi,LearningItem,LearningPreview,MethodAuthorizations} from "../../../shared/learning"
 import {text as tr} from "../../../shared/uiLocale"
 import "./localLearning.css"
 import {Handoff} from "./handoff"
@@ -37,13 +37,14 @@ export function LocalLearning(props:Props){
       </div>}
       <LocalScope key={JSON.stringify([props.space,props.session,props.bot,props.task,domain])}
         {...props} domain={domain} api={api} enabled={mode.enabled} lookupOnly={!!mode.lookupOnly}
-        handoff={!!mode.handoff} bots={mode.bots} offline={offline} lock={lock}/>
+        handoff={!!mode.handoff} authorizations={!!mode.authorizations} bots={mode.bots} offline={offline} lock={lock}/>
     </>}
   </section>
 }
 
-function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled,lookupOnly,handoff,bots,offline,lock}:Props&{
+function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled,lookupOnly,handoff,authorizations,bots,offline,lock}:Props&{
   handoff:boolean;bots:boolean
+  authorizations:boolean
   api:LearningApi;domain:Domain;enabled:boolean;lookupOnly:boolean;offline:boolean;lock:(value:boolean)=>void
 }){
   const owner=domain==="personal"?null:space
@@ -55,11 +56,13 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
   const [message,tell]=useState("")
   const [busy,setBusy]=useState(false)
   const [revision,reload]=useState(0)
-  const [present,showDrafts]=useState(false)
+  const [loaded,mark]=useState<"empty"|"ready"|"restricted">("empty")
   const generation=useRef(0)
   const writing=useRef(false)
+  const nested=useRef(false)
+  const childLock=(value:boolean)=>{nested.current=value;lock(value||writing.current)}
   const refresh=()=>reload(n=>n+1)
-  const clear=()=>{list([]);show(undefined);pick(undefined);edit("");showDrafts(false)}
+  const clear=()=>{list([]);show(undefined);pick(undefined);edit("");mark("empty")}
   useLayoutEffect(()=>{
     const seq=++generation.current
     clear()
@@ -69,11 +72,13 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
     else void api.read(owner,{...scope,action:"memory.list"}).then(async result=>{
       if(seq!==generation.current)return
       const proof=handoffTo&&domain==="project"&&task&&handoff?await api.read(space,{...scope,action:"learning.preview",task}):undefined
-      if(seq===generation.current){list(result.items);showDrafts(true);show(proof)}
-    }).catch(()=>{if(seq===generation.current)tell("error")})
+      if(seq===generation.current){list(result.items);mark("ready");show(proof)}
+    }).catch(()=>{if(seq===generation.current){mark("restricted");tell("error")}})
       .finally(()=>{if(seq===generation.current)setBusy(false)})
     const expiry=setTimeout(()=>{
-      if(!lookupOnly&&generation.current===seq&&!writing.current){clear();tell("error");generation.current++}
+      // Never destroy an open roster or an import/export in progress.
+      // Expired selections still fail the independent host check on use.
+      if(!lookupOnly&&generation.current===seq&&!writing.current&&!nested.current){clear();tell("error");generation.current++}
     },119000)
     return ()=>{
       clearTimeout(expiry)
@@ -82,7 +87,7 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
     }
   },[revision,offline])
   function act(action:string,fields:Record<string,unknown>={}){
-    if(busy||offline||writing.current)return
+    if(busy||offline||writing.current||nested.current)return
     const seq=generation.current
     tell("");setBusy(true);writing.current=true;lock(true)
     const work=action==="recover"?api.recover(owner):
@@ -119,9 +124,12 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
           onClick={()=>act("learning.propose",{preview:preview.preview,expected:preview.expected})}>{tr("ll.accept")}</button>}</>:
         <button type="button" onClick={()=>act("learning.preview")}>{tr("ll.approve")}</button>}
     </div>}
-    {domain==="project"&&present&&!offline&&<Handoff space={space} task={task} project={project} entries={entries}
+    {/* A project may disallow content reads and still permit revocation. */}
+    {domain==="project"&&authorizations&&loaded!=="empty"&&!offline&&!handoffTo&&<MethodAccess api={api} space={space}
+      revoke={(authorization,usage)=>act("learning.propose",{kind:"method",expected:0,authorization,usage})}/>}
+    {domain==="project"&&loaded==="ready"&&!offline&&<Handoff space={space} task={task} project={project} entries={entries}
       handoffTo={handoffTo} matching={preview?.source}
-      enabled={enabled&&handoff} bots={bots} act={act} lock={lock} refresh={refresh}/>}
+      enabled={enabled&&handoff} bots={bots} act={act} lock={childLock} refresh={refresh}/>}
     {entries.filter(item=>item.kind==="memory"||item.kind==="attribution").map((item,index)=>{
       const fromTask=item.kind==="attribution"
       const revoke=fromTask?"learning.withdraw":"memory.revoke"
@@ -144,4 +152,34 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
       </div>
     </>}
   </fieldset>
+}
+
+function MethodAccess({api,space,revoke}:{
+  api:LearningApi;space:string;revoke:(token:string,usage:"remove"|"disable")=>void
+}){
+  const [page,select]=useState<number>()
+  const [data,show]=useState<MethodAuthorizations|null>()
+  useLayoutEffect(()=>{
+    show(undefined)
+    if(page===undefined)return
+    let current=true
+    void api.read(space,{action:"learning.authorizations",domain:"project",page})
+      .then(result=>{if(current)show(result)}).catch(()=>{if(current)show(null)})
+    return ()=>{current=false}
+  },[api,space,page])
+  return <details className="ll-row lh-handoff" onToggle={e=>select(e.currentTarget.open?0:undefined)}>
+    <summary>{tr("lh.scope")}</summary>
+    <small>{tr("lh.accessHint")}</small>
+    {data===null&&<small role="alert">{tr("ll.error")}</small>}
+    {data&&!data.items.length&&<small>{tr("lh.noAccess")}</small>}
+    {data?.items.map(row=><div className="ll-actions" key={row.token}>
+      <span>{row.name} · v{row.version} · {tr("lh.scope."+row.usage)}{row.label&&" · "+row.label}</span>
+      <button type="button" data-learning-action="learning.propose" onClick={()=>revoke(row.token,row.label?"remove":"disable")}>
+        {tr(row.label?"lh.remove":"lh.disable")}</button>
+    </div>)}
+    <div className="ll-actions">
+      {!!page&&<button type="button" onClick={()=>select(0)}>{tr("lh.firstPage")}</button>}
+      {data?.next!==undefined&&<button type="button" onClick={()=>select(data.next)}>{tr("lh.nextPage")}</button>}
+    </div>
+  </details>
 }

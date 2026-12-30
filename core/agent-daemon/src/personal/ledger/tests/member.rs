@@ -359,6 +359,42 @@ fn single_claim_and_receipt_are_atomic_and_cannot_be_replayed() {
 }
 
 #[test]
+fn accepted_member_answers_are_never_ordinary_skill_sources() {
+    for api in [false, true] {
+        fixture(api, |store, db, e| {
+            let p = e.prepare(db, ID).unwrap();
+            let (_, key, member) = e.dispatch(db, &p).unwrap().unwrap();
+            if api {
+                let run = e.run(p.task());
+                run.member(&member)
+                    .claim(db, 1, &digest(&"wire"), &e.route, ("USD", 8), timestamp())
+                    .unwrap();
+                let usage =
+                    json!({"input":3,"output":1,"total":4,"currency":"USD","cost_micros":8});
+                run.member(&member)
+                    .returned(db, 1, "answer", &usage)
+                    .unwrap();
+            }
+            assert!(e.finish(db, p.task(), &member).unwrap());
+            e.authority.release_key(&key);
+            review(db, &e.scope, p.task(), true).unwrap();
+            assert_eq!(count(db, "tasks WHERE outcome='accepted'"), 1);
+            let (space, sid) = e.scope.project.as_ref().unwrap();
+            assert_eq!(
+                store
+                    .learning(space, sid, "learn", json!({"op":"sources"}))
+                    .unwrap(),
+                json!({"items":[]})
+            );
+            assert_eq!(
+                store.learning(space, sid, "learn", json!({"op":"draft","task":p.task()})),
+                Err("ERR_SCOPE_INVALID")
+            );
+        });
+    }
+}
+
+#[test]
 fn api_round_is_held_by_this_connection_and_cannot_dispatch_tools() {
     fixture(true, |_, db, e| {
         let (p, proof) = e.approved(db, ID).unwrap();

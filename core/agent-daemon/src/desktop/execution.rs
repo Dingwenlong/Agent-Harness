@@ -149,6 +149,32 @@ pub(super) fn presentation(data: &Value, action: &str) -> String {
     agent_proto::sha256(&bytes)
 }
 impl Tasks {
+    #[cfg(windows)]
+    pub(super) fn prepare_dispatch_methods(
+        &self,
+        space: &str,
+        id: &str,
+    ) -> Result<Option<agent_storage::local_tasks::store::dispatch::ReleaseResources>> {
+        self.authority.check()?;
+        let access = self
+            .inner
+            .lock()
+            .map_err(|_| CLOSED)?
+            .store()?
+            .release_method_access(space, id)?;
+        let Some(access) = access else {
+            return Ok(None);
+        };
+        let prepared = access.prepare(space)?;
+        self.authority.check()?;
+        self.inner
+            .lock()
+            .map_err(|_| CLOSED)?
+            .store()?
+            .release_resources(space, prepared)
+            .map(Some)
+    }
+
     pub(super) fn disconnect(&self) {
         self.authority.disconnect();
         if let Ok(mut map) = self.challenges.lock() {
@@ -216,6 +242,15 @@ impl Tasks {
             return rejected();
         }
         let cmd = p.prepared.command();
+        #[cfg(windows)]
+        let _resources = if hold {
+            None
+        } else {
+            match self.prepare_dispatch_methods(&cmd.space_id, &cmd.task_id) {
+                Ok(scope) => scope,
+                Err(_) => return rejected(),
+            }
+        };
         let mut service = self.inner.lock().map_err(|_| CLOSED)?;
         let db = service.store_mut()?;
         db.bind_authority(self.authority.clone());
@@ -252,6 +287,12 @@ impl Tasks {
                 explanation_version: 1,
             } => {
                 let is_hold = hold(&action)?;
+                #[cfg(windows)]
+                let _resources = if is_hold {
+                    None
+                } else {
+                    self.prepare_dispatch_methods(&space, &id)?
+                };
                 let cmd = Command {
                     space_id: space,
                     task_id: id,

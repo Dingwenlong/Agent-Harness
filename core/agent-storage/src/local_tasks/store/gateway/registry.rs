@@ -27,7 +27,7 @@ pub(super) fn count(db: &Connection, s: &str) -> Result<i64> {
     )
     .map_err(db_error)
 }
-fn grants(db: &Connection, s: &str) -> Result<Vec<Value>> {
+pub(super) fn grants(db: &Connection, s: &str) -> Result<Vec<Value>> {
     values(db,"SELECT json_object('slot',slot,'key',key,'kind',kind,'source',source,'parent',parent,'digest',digest,'access',access,'revision',revision,'stale',stale)
         FROM grants WHERE scope=? ORDER BY key",[s])
 }

@@ -370,7 +370,13 @@ pub(super) fn queue_bound(
     submission: (&str, &str),
 ) -> Result<()> {
     transition::enabled(db, owner, &d.space)?;
-    let route = context::resolve(executors, db, owner, d)?;
+    // The operation marker is inserted below. After that, freeze and
+    // execution must recover this choice from the persisted origin.
+    let route = if submission.0 == bots::assignment::MARKER {
+        context::base_route(executors, db, owner, d)?
+    } else {
+        context::resolve(executors, db, owner, d)?
+    };
     let model_limit = route["maxModelCalls"].as_i64().ok_or(INVALID)? * LIMIT;
     let (input, local) = source(owner, &d.space, &d.id, None, attempt);
     let (mut position, mut version) = sessions::latest(db, owner, &d.space, &d.session)?;
@@ -723,6 +729,9 @@ impl Store {
         }
         let owner = &self.owner;
         let key = [owner, &c.space, &c.id];
+        let _resources = matches!(c.action.as_str(), "advance" | "amend" | "renew" | "correct")
+            .then(|| gateway::prefetch(&self.db, owner, &c.space))
+            .transpose()?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)

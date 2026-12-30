@@ -198,7 +198,7 @@ impl Gateway<'_> {
             _ => return Err(INVALID),
         }
         self.verify()?;
-        db.commit().map_err(db_error)?;
+        self.commit(db)?;
         Ok(json!({"ok":true}))
     }
 }

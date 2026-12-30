@@ -351,6 +351,7 @@ impl Store {
         control_epoch: u64,
         consume: impl FnOnce() -> Result<()>,
     ) -> Result<Value> {
+        let _resources = gateway::prefetch(&self.db, &self.owner, space)?;
         let offer = {
             let tx = self.db.unchecked_transaction().map_err(db_error)?;
             let prior = self.restricted_receipt(&tx, space, op_key, digest)?;
@@ -383,6 +384,7 @@ impl Store {
         let owner = &self.owner;
         let space = &input.space;
         input.verify(a, owner)?;
+        let _resources = gateway::prefetch(&self.db, owner, space)?;
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)
             .map_err(db_error)?;
         transition::authorize(&tx, owner, space)?;
@@ -425,6 +427,7 @@ impl Store {
         let a = self.authority.as_ref().ok_or(DENIED)?;
         let owner = &self.owner;
         let worker = self.workers.reserve(&self.db)?;
+        let _resources = gateway::prefetch(&self.db, owner, space)?;
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)
             .map_err(db_error)?;
         let (d, run, _) = reader::visible(&tx, owner, space, id)?;

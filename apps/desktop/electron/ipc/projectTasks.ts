@@ -238,7 +238,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     canFind=has("conversation.find")
     directoryAccess=directoryMode(capabilities)
     directoryTag=directoryAccess?tag:""
-    canDistribute=!!directoryTag&&has("extension_distribution_v1")
+    canDistribute=!!directoryTag&&(directoryAccess==="legacy"||directoryAccess==="managed")&&has("extension_distribution_v1")
     authority=!!execution&&has("execution_authority_v1")
     if(execution&&authority&&client_id&&registration_ref&&typeof pending_root==="string"&&isAbsolute(pending_root)){
       if(has("agent_dispatch_gate_v1")&&has("dispatch_challenge_v1")){
@@ -459,6 +459,16 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     requireValid(input===undefined)
     await ready()
     return !disconnected&&learning?learning.available:{enabled:false,maintenance:false,bots:false}
+  })
+  // A task detail may belong to a different project than the open composer.
+  // Return eligibility only. Opening the editor still binds the task session.
+  bind("learning-eligible",false,async(input,v)=>{
+    const session=sessionEpoch,receiver=recipientEpoch,language=botLanguage()
+    const current=()=>live(v)&&session===sessionEpoch&&receiver===recipientEpoch&&!releasing&&!disconnected&&
+      authority&&language===botLanguage()
+    await ready()
+    requireValid(exact(input,["space","task"])&&learning&&current())
+    return learning.eligible(input.space,input.task,current)
   })
   bind("learning-clear",false,async input=>{
     requireValid(input===undefined)
@@ -855,7 +865,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   const directory=directoryHost(win,send,confirm)
   bind("directory",false,async(input,v)=>{
     await ready()
-    if(!directoryTag||!directoryAccess)return null
+    if(!directoryTag||!directoryAccess||directoryAccess==="absent")return null
     const session=sessionEpoch
     if(input?.op==="canvas"&&!canDistribute)return null
     return directory(input,v,directoryTag,()=>live(v)&&!disconnected&&sessionEpoch===session&&!deletingBoard,canDistribute,directoryAccess)
@@ -1371,8 +1381,16 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
         const remove=()=>studio({op:"delete_board",board,revision})
         const dir=join(app.getPath("userData"),"project-tasks")
         await ready()
-        requireValid(directoryAccess&&canDistribute&&!disconnected,"ERR_SCOPE_INVALID")
-        if(directoryAccess==="legacy"&&!await identity(join(dir,"extension-directory.sqlite3")))return await remove()
+        requireValid(directoryAccess&&(canDistribute||directoryAccess==="maintenance"||directoryAccess==="absent")&&!disconnected,"ERR_SCOPE_INVALID")
+        const index=join(dir,"extension-directory.sqlite3")
+        if(directoryAccess==="absent"){
+          // Recheck at deletion, not just at the daemon handshake. An index
+          // that appeared since startup must be reopened with a coordinator.
+          for(const ext of ["-journal","-shm","-wal",""])requireValid(!await existing(index+ext),"ERR_SCOPE_INVALID")
+          requireValid(!disconnected,"ERR_SCOPE_INVALID")
+          return await remove()
+        }
+        if(directoryAccess==="legacy"&&!await identity(index))return await remove()
         const document=epoch
         const state=await studio<import("../../shared/desktop").Snapshot>({op:"state"})
         const selected=state.boards.find(b=>b.id===board)

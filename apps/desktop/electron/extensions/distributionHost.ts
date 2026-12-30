@@ -10,6 +10,7 @@ import type {Link} from "./directoryCanvas"
 type Source=Link&{revision:number}
 type Extras={extra:Files;source?:Source}
 type Snapshot=Awaited<ReturnType<DirectoryGateway["inspect"]>>&{
+  lostRoots:Set<string>
   paths:Map<string,string>
   methods:Map<string,{name:string;version:number;slug:string;digest:string}>
 }
@@ -156,7 +157,7 @@ export function distributionHost(win:BrowserWindow,send:Send){
     if(to==="project"){
       const selected=refs.get(r.root)
       const project=data.roots.find(x=>x.source===selected?.key)
-      check(project&&selected?.digest==="",stale)
+      check(project&&selected?.digest===""&&!data.lostRoots.has(project.source),stale)
       root=project.path;identity=project.identity
     }else if(to==="user")root=app.getPath("home")
     else if(to==="custom"){
@@ -197,7 +198,12 @@ export function distributionHost(win:BrowserWindow,send:Send){
       "不执行、安装、启用、提交 Git、推送或外发。"]
     if(!await c.ask("确认新建"+(to==="plugin"?"插件草案":isTool?"小工具包":"技能包")+"？",lines,"确认写入"))return cancelled
     if(plugin)check(hash(await capture(sourcePath))===hash(plugin),stale)
-    authorized(extras.source,await c.fresh())
+    const reviewed=await c.fresh()
+    authorized(extras.source,reviewed)
+    if(to==="project"){
+      const source=refs.get(r.root)?.key
+      check(source&&!reviewed.lostRoots.has(source)&&reviewed.roots.some(p=>p.source===source&&p.path===root&&p.identity===identity),stale)
+    }
     check(c.current(),stale)
     const result=await send<{published:boolean}>({op:"directory.publish",space,target,stamp:probe.stamp,files})
     check(result.published,stale)

@@ -1,5 +1,6 @@
 use super::*;
 use std::{fs, path::PathBuf};
+mod legacy;
 const OWNER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
@@ -319,6 +320,16 @@ fn approved_workflow_loads_on_demand_and_new_version_never_replaces_pinned_conte
     let used = db.detail(&project_id(OWNER), &id2).unwrap();
     assert_eq!(used["routing"]["turn"]["skill"]["digest"], draft["digest"]);
     assert!(used["routing"]["turn"]["skill"].get("body").is_none());
+    let space = project_id(OWNER);
+    ancestry::check_shared_node(
+        &db.db,
+        Context {
+            owner: OWNER,
+            space: &space,
+            sid: &session(OWNER, &space),
+        },
+        &used["routing"]["turn"]["skill"],
+    );
     let next = call(&mut db, json!({"op":"draft","task":id2,"name":"进度清单"})).unwrap();
     assert_eq!(next["version"], 2);
     assert_eq!(selected(&db).unwrap(), Some(draft.clone()));

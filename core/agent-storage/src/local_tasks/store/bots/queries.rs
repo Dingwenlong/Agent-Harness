@@ -161,7 +161,8 @@ fn detail(db: &Connection, owner: &str, space: &str, bot: &str) -> Result<Value>
             item["gaps"]=serde_json::from_str(item["gaps"].as_str().ok_or(DENIED)?).map_err(|_|DENIED)?;
             let id=item["trial_id"].as_str().ok_or(DENIED)?;
             let current=if row["status"]=="active" && fresh_trial(db, owner, space, id)? {
-                trial::verified(db,owner,space,bot,id).ok().filter(|t|t.profile_epoch==row["control_epoch"] && t.binding_epoch==state["control_epoch"])
+                trial::verified(db,owner,space,bot,id).ok().filter(|t|t.profile_epoch==row["control_epoch"]
+                    && t.binding_epoch==state["control_epoch"] && learning::require_methods(db,&t.config).is_ok())
             }else{None};
             item["current"]=json!(current.is_some());
             if let Some(deps)=current.as_ref().and_then(|t|t.config["methods"].as_array()){

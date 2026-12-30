@@ -823,6 +823,7 @@ pub fn handle(
     request: Value,
 ) -> Result<Value> {
     let command: Request = serde_json::from_value(request).map_err(|_| INVALID)?;
+    let _resources = gateway::prefetch(db, owner, space)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_error)?;

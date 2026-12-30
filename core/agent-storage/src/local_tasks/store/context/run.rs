@@ -15,14 +15,14 @@ fn claim(
     n: usize,
     input: &str,
     permit: Option<&workers::Permit>,
-) -> Result<Option<Value>> {
-    let tx = workers::claim(db, key, stop, permit)?;
+) -> Result<(Value, Option<Value>)> {
+    let (tx, _resources) = workers::claim(db, key, stop, permit, owner, d)?;
     let methods = bots::assignment::validate_step(&tx, owner, d, key, permit)?;
     transition::enabled(&tx, owner, &d.space)?;
     record::authorize(&tx, owner, d, None)?;
     outcomes::validate(&tx, owner, d)?;
     projections::readable(&tx, owner, &d.space, &d.id)?;
-    pinned(executors, &tx, owner, d, key)?;
+    let route = pinned(executors, &tx, owner, d, key)?;
     let charged=tx.execute("UPDATE task_units AS u SET state='running',input_hash=?3,used=max_calls
         WHERE execution_id=?1 AND ordinal=?2 AND state='queued' AND used=0
           AND (dependency IS NULL OR EXISTS(SELECT 1 FROM task_units x WHERE x.execution_id=?1
@@ -55,7 +55,7 @@ fn claim(
         tx.commit().map_err(db_error)?;
     }
     events::notify();
-    Ok(methods)
+    Ok((route, methods))
 }
 fn complete(
     db: &Connection,
@@ -111,9 +111,8 @@ pub(in crate::local_tasks::store) fn execute(
     stop: &Stop,
     permit: Option<&workers::Permit>,
 ) -> Result<Output> {
-    let route = pinned(executors, db, owner, d, key)?;
     let initial = digest(d);
-    let methods = claim(executors, db, stop, owner, d, key, 1, &initial, permit)?;
+    let (route, methods) = claim(executors, db, stop, owner, d, key, 1, &initial, permit)?;
     let mut out = match d.executor.as_deref().unwrap_or("tool") {
         "tool" | "inspect" | "poster" | "skill" => (executors.produce)(d, None)?,
         "checked_patch" => {

@@ -1,13 +1,13 @@
 import {createHash,randomBytes} from "node:crypto"
 import {learningPending,type LearningJournal} from "../security/learningPending"
-import {draftKinds,type LearningItem,type LearningPreview,type MethodList,type TeachingStep} from "../../shared/learning"
+import {draftKinds,type LearningItem,type LearningPreview,type MethodAuthorizations,type MethodList,type TeachingStep} from "../../shared/learning"
 import {validateDraft,prepareExample,runExample} from "./roleTemplate"
 import type {botHost} from "./botHost"
 
 type Fields=Record<string,unknown>
 type Rpc=<T>(cmd:unknown)=>Promise<T>
 type Space=string|null
-type Selection={scope:string;kind:LearningItem["kind"]|"preview"|"use"|"method"|"teaching";target:string;revision:number;until:number;proof?:string
+type Selection={scope:string;kind:LearningItem["kind"]|"preview"|"use"|"method"|"authorization"|"teaching";target:string;revision:number;until:number;proof?:string
   page?:number;step?:TeachingStep["kind"]
   method?:{kind:"skill"|"directory";id:string;version:string|number;digest:string};use?:string}
 type Current=()=>boolean
@@ -26,7 +26,8 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
   const maintenance=receipts&&has("memory.list","memory.revoke","learning.withdraw")
   const enabled=requested&&maintenance&&has("learning.preview","memory.correct","learning.propose")&&
     ["memory_read_v1","memory_decision_v1","learning_read_v1","learning_decision_v1"].every(k=>features.includes(k))
-  const handoff=enabled&&has("learning.list")
+  const authorizations=maintenance&&has("learning.authorizations","learning.propose")
+  const handoff=enabled&&(has("learning.list")||authorizations)
   const pending=learningPending(journal,send)
   const refs=new Map<string,Selection>()
   let generation=0,view=0
@@ -54,6 +55,13 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
     const key=randomBytes(16).toString("hex")
     refs.set(key,{...selection,until:now+(selection.step?90_000:120_000)})
     return key
+  }
+  async function eligible(space:string,task:string,live:Current){
+    check(handoff&&hex(space)&&hex(task)&&live())
+    const row=await send<Fields>({op:"bot.read",space,request:{domain:"project",action:"learning.preview",task}})
+    check(live()&&row?.root===task&&row.kind==="task"&&hex(row.target,64)&&revision(row.count)&&
+      revision(row.expected,0)&&text(row.title,80))
+    return true
   }
   async function invoke(write:boolean,space:Space,input:Fields,live:Current){
     check(maintenance&&live()&&(space===null||hex(space))&&input&&typeof input==="object"&&!Array.isArray(input))
@@ -111,7 +119,33 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
       return {recipient,methods,history,next:next??undefined,page}
     }
     const methodFields=(v:Fields)=>text(v.name,256)&&hex(v.digest,64)&&(revision(v.version)||text(v.version,128))
+    const accessList=async(page:unknown=0)=>{
+      check(authorizations&&domain==="project"&&space&&revision(page,0)&&page<=2147483647)
+      const {items,next}=await read({...route,action:"learning.authorizations",...page>0&&{page}})
+      check(Array.isArray(items)&&items.length<=64&&(next==null||revision(next,page+1)&&next<=2147483647))
+      return {items:items as Fields[],next:next??undefined,page}
+    }
     if(!write){
+      if(action==="learning.authorizations"){
+        exact("page")
+        const {items,next,page}=await accessList(input.page)
+        return {
+          ...next!==undefined&&{next},
+          items:items.map(row=>{
+            const {method,name,recipient,label,usage}=row
+            check(method&&typeof method==="object"&&text(name,256)&&name&&(usage==="private"||usage==="shared"))
+            const {kind,id,version,digest}=method as Fields
+            check(hex(digest,64)&&name==="#"+digest.slice(0,12)&&
+              (kind==="skill"&&hex(id)&&revision(version)||kind==="directory"&&hex(id,64)&&text(version,128)))
+            // No member or method handles from this route can be used for a
+            // grant. The missing recipient denotes the single shared version.
+            check(recipient===undefined?usage==="shared"&&label===undefined:hex(recipient)&&text(label,256)&&!!label)
+            const token=issue({scope,kind:"authorization",target:typeof recipient==="string"?recipient:"",revision:0,page,proof:proof(row),
+              method:{kind,id,version,digest}})
+            return {token,name,version,usage,...recipient!==undefined&&{label:String(label)}}
+          })
+        } satisfies MethodAuthorizations
+      }
       if(action==="learning.list"){
         exact("recipient","origin","page")
         if(input.origin!==undefined){
@@ -189,7 +223,14 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
     const {expected,content,usage,source,source_rev}=input
     check(revision(expected,0))
     request.expected=expected
-    if(action==="learning.propose"&&input.kind==="method"){
+    if(action==="learning.propose"&&input.kind==="method"&&Object.hasOwn(input,"authorization")){
+      exact("expected","kind","authorization","usage")
+      const selected=take(input.authorization,"authorization",0)
+      check(expected===0&&usage===(selected.target?"remove":"disable"))
+      const {items}=await accessList(selected.page)
+      check(items.some(row=>proof(row)===selected.proof))
+      Object.assign(request,{kind:"method",method:selected.method,usage,...selected.target&&{recipient:selected.target}})
+    }else if(action==="learning.propose"&&input.kind==="method"){
       exact("expected","kind","method","usage","recipient")
       check(expected===0&&(usage==="private"||usage==="shared"||usage==="remove"||usage==="disable"))
       const selected=take(input.method,"method",0)
@@ -283,6 +324,7 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
     await recheck()
     return runExample(steps)
   }
-  return {invoke,recover,teach,discardTeaching,clear,clearView,available:{enabled,maintenance,bots:!!bots?.available.enabled,
+  return {invoke,recover,eligible,teach,discardTeaching,clear,clearView,available:{enabled,maintenance,bots:!!bots?.available.enabled,
+    ...authorizations&&{authorizations:true},
     ...handoff&&{handoff:true},...receipts&&!maintenance&&{lookupOnly:true}}}
 }

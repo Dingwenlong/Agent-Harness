@@ -9,7 +9,7 @@ import {boardStamp,canvasRows,type BoardStamp} from "./directoryCanvas"
 import {distributionHost,validateTransfer} from "./distributionHost"
 
 type Send=<T>(input:unknown)=>Promise<T>
-type Confirm=(v:number,title:string,message:string,body:string,action:string)=>Promise<boolean>
+type Confirm=(v:number,title:string,message:string,body:string,action:string,cancel?:string)=>Promise<boolean>
 type Scope={space:string;session:string;name:string;enabled:boolean;generation:number;revision:number}
 type Ref={key:string;digest:string}
 type View={space:string;revision:number;current:()=>boolean;stamp:string;expires:number;refs:Map<string,Ref>;canvas?:BoardStamp;pending?:string}
@@ -17,7 +17,6 @@ const token=()=>randomBytes(16).toString("hex")
 const valid=(v:unknown)=>typeof v==="string"&&/^[a-f0-9]{32}$/.test(v)
 const stale="ERR_APPROVAL_STALE"
 const blocked="拒绝了无法核验的路径、清单或内容"
-const local="仅限本机。本次不会安装、运行代码、联网或向模型发送内容。"
 const safeTitle=(s:string)=>s.replace(/[\p{Cc}\p{Cf}]/gu,"").slice(0,60)
 
 function validate(input:DirectoryInput){
@@ -50,6 +49,8 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
     locked=true
     try{
       const {space,op}=input
+      const maintenance=mode==="maintenance"
+      check(mode!=="absent"&&(!maintenance||["list","reconcile","remove","stop","disable"].includes(op)),stale)
       if(op==="canvas"||op==="transfer")check(distribution)
       const dir=join(app.getPath("userData"),"project-tasks")
       const db=directoryGateway(mode,send,dir,tag,space,current)
@@ -74,8 +75,9 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
       const ref="ref" in input?history?.refs.get(input.ref):undefined
       if("ref" in input)check(ref,stale)
       const ask=async(message:string,lines:string[],accept:string)=>{
-        const yes=await confirm(v,op==="transfer"?"扩展中心 · 保存与导出":"扩展中心 · 项目授权",
-          message,[project,...lines,...op==="transfer"?[]:[local]].join("\n"),accept)
+        const copy=(key:string)=>text(key,{},maintenance||["remove","stop","disable","reconcile"].includes(op)?undefined:"zh-CN")
+        const yes=await confirm(v,op==="transfer"?"扩展中心 · 保存与导出":copy("dir.confirmTitle"),
+          message,[project,...lines,...op==="transfer"?[]:[copy("dir.confirmLocal")]].join("\n"),accept,copy("common.cancel"))
         await verify()
         check(history&&history.expires>performance.now(),stale)
         return yes
@@ -84,7 +86,7 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
         check(op==="list"||op==="reconcile",stale)
         if(op==="list"||!await ask(text("dir.auditTitle"),[text("dir.auditDetail")],text("dir.audit"))){
           last={space,stamp,current,revision:initial.revision,expires:performance.now()+120000,refs:new Map(),pending:initial.pending}
-          return {page:{pending:true,name:target.name,enabled:false,discover:false,roots:[],items:[],lost:[],issues:[],log:[],learned:[]}}
+          return {page:{pending:true,maintenance,name:target.name,enabled:false,discover:false,roots:[],items:[],lost:[],issues:[],log:[],learned:[]}}
         }
         await db.reconcile(initial.pending)
       }else check(op!=="reconcile",stale)
@@ -115,7 +117,7 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
             issues.add(label+" · 来源无法核验")
           }
         }
-        if(initial.discover){
+        if(initial.discover&&!maintenance){
           await scan(app.getPath("home"))
           for(const root of initial.roots){
             // DIR2 stored short source IDs. Do not alias their grants into a
@@ -154,11 +156,11 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
           return id
         }
         const page:DirectoryPage={
-          name:target.name,enabled:target.enabled,discover:data.discover,issues:data.issues,log:data.log,
-          distribution,drafts:distribution&&op!=="canvas"&&target.enabled?data.drafts:undefined,
+          maintenance,name:target.name,enabled:target.enabled&&!maintenance,discover:data.discover,issues:data.issues,log:data.log,
+          distribution:distribution&&!maintenance,drafts:distribution&&!maintenance&&op!=="canvas"&&target.enabled?data.drafts:undefined,
           learned:data.learned.map(m=>({...m,ref:distribution?issue(m.digest,m.digest):undefined})),
           roots:data.roots.map(r=>({ref:issue(r.source),label:r.label,lost:data.lostRoots.has(r.source)})),
-          lost:data.lost.map(g=>({ref:issue(g.key,g.digest),kind:g.kind,digest:g.digest})),
+          lost:data.lost.map(g=>({ref:issue(g.key,g.digest),kind:g.kind,digest:g.digest,...maintenance&&{access:g.access,revision:g.revision}})),
           items:data.entries.map(({value,blocked,active,replace})=>{
             const {kind,slug,name,origin,label,version,digest,provider,requirements,effects}=value
             return {ref:issue(value.key,digest),kind,slug,name,origin,label,version,digest,provider,requirements,effects,
@@ -221,25 +223,25 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
       }else if(op==="remove"){
         const root=initial.roots.find(r=>r.source===ref!.key)
         check(root,stale)
-        if(!await ask("撤销此目录的发现授权？",[root.path,"同时撤销此来源及其附带项的项目许可，保留审计和原文件。"],"撤销发现"))
+        if(!await ask(text("dir.confirmRemove"),[root.path,text("dir.removeEffect")],text("dir.remove")))
           return present(await collect())
         await db.change(initial.revision,{action:"remove",source:root.source})
       }else if(op==="stop"||op==="start"){
         const on=op==="start"
         check(!on||target.enabled)
-        const action=on?"恢复发现":"关闭发现"
-        if(!await ask(action+"？",[on?"已暂停的许可仍需逐项确认。":"暂停本项目的目录许可。旧画布和内置能力不受影响。"],action))
+        if(!await ask(on?"恢复发现？":text("dir.confirmStop"),[on?"已暂停的许可仍需逐项确认。":text("dir.stopEffect")],on?"恢复发现":text("dir.stop")))
           return present(await collect())
         await db.change(initial.revision,{action:"switch",on})
       }else{
         const data=await collect(initial)
         const row=data.entries.find(e=>e.value.key===ref!.key&&e.value.digest===ref!.digest)
         const lost=data.lost.find(g=>g.key===ref!.key&&g.digest===ref!.digest)
-        const title=row?categories[row.value.kind]+" · "+row.value.name+" ("+row.value.slug+") · "+row.value.version:"失效许可"
+        const title=row?categories[row.value.kind]+" · "+row.value.name+" ("+row.value.slug+") · "+row.value.version:
+          maintenance&&lost?[text("dir."+lost.kind),text("dir."+lost.access),"#"+lost.revision].join(" · "):"失效许可"
         if(op==="disable"){
           check(row?.active||lost,stale)
-          if(!await ask("停用本项目中的扩展？",[title,row?.value.label??"来源待复核",ref!.digest,
-            "附带项一并停用，保留原文件与历史。"],"确认停用"))return present(await collect())
+          if(!await ask(text("dir.confirmDisable"),[title,maintenance?text("dir.noScan"):row?.value.label??"来源待复核",ref!.digest,
+            text("dir.disableEffect")],text("dir.disable")))return present(await collect())
           // Discovery can suspend a lost source before the prompt. Only
           // accept the revision we presented, never a later concurrent edit.
           await db.change(data.revision,{action:"disable",key:ref!.key})
@@ -264,7 +266,7 @@ export function directoryHost(win:BrowserWindow,send:Send,confirm:Confirm){
           await db.enable(data.revision,exact,level)
         }
       }
-      return present(await collect(),"项目授权已更新。")
+      return present(await collect(),text("dir.updated"))
     }finally{locked=false}
   }
 }

@@ -30,6 +30,7 @@ async function launch(){
     window.calls=[]
     window.harness={
       projects:{console:{onDisconnect(fn){subscriptions.add(fn);return ()=>subscriptions.delete(fn)}}},
+      bots:{available:async()=>({enabled:true}),read:async()=>({items:[]})},
       learning:{
         available:async()=>window.mode,
         clear:async()=>{window.calls.push({action:"clear"})},
@@ -45,6 +46,12 @@ async function launch(){
             await new Promise(resolve=>{window.finish=resolve})
           }
           if(q.action==="learning.preview")return {title:"synthetic evidence",count:2,kind:"task",expected:0,preview:"6".repeat(32)}
+          if(q.action==="learning.authorizations"){
+            const method={name:"#123456abcdef",version:"1.0",usage:"shared"}
+            return q.page===64?{items:[{...method,token:"8".repeat(32)}]}:
+              {items:[{...method,label:"Alex",token:"7".repeat(32)}],next:64}
+          }
+          if(window.mode.authorizations&&q.action==="memory.list")throw Error("project content unavailable")
           const item=(id,kind,revision)=>({target:id.repeat(32),revision,kind,usage:"note",
             content:window.mode.enabled?q.domain+" "+kind:""})
           return {items:[item("4","memory",2),...(owner?[item("5","attribution",1)]:[])]}
@@ -60,13 +67,34 @@ async function launch(){
       }
     }
     let generation=0
-    window.mount=(locale="zh-CN",bot,enabled=true,lookupOnly=false,handoff=false)=>{
+    window.mount=(locale="zh-CN",bot,enabled=true,lookupOnly=false,handoff=false,authorizations=false)=>{
       applyLocale(locale)
       window.answer=""
-      window.mode={enabled,maintenance:!lookupOnly,bots:true,lookupOnly,handoff}
-      flushSync(()=>app.render(<LocalLearning key={++generation} space={space} session={session} task={task} bot={bot}/>))
+      window.mode={enabled,maintenance:!lookupOnly,bots:!authorizations,lookupOnly,handoff,authorizations}
+      flushSync(()=>app.render(<LocalLearning key={++generation} space={space} project="Alpha" session={session} task={task} bot={bot}/>))
     }
     window.mount()
+    window.openDirectory=async locale=>{
+      const {Directory}=await import("./web/features/extensions/directory")
+      applyLocale(locale)
+      const item={ref:"grant",kind:"skills",access:"read",revision:2,digest:"a".repeat(64)}
+      const page={maintenance:true,pending:true,enabled:false,discover:true,name:"Alpha",
+        roots:[{ref:"source",label:"Original",lost:false}],items:[],lost:[item],issues:[],log:[],learned:[]}
+      window.directoryCalls=[]
+      window.harness.projects.directory=async request=>{
+        window.directoryCalls.push(request)
+        switch(request.op){
+          case "list":break
+          case "reconcile":page.pending=false;break
+          case "disable":page.lost=[];break
+          case "remove":page.roots=[];break
+          case "stop":page.discover=false;break
+          default:throw Error("unexpected operation")
+        }
+        return {page:structuredClone(page)}
+      }
+      flushSync(()=>app.render(<Directory key={++generation} space={space} kind="skills"/>))
+    }
     window.openLearn=async()=>{
       const {LearningPage}=await import("./web/features/learning/projectLearning")
       applyLocale("zh-CN")
@@ -286,6 +314,51 @@ async function check(page){
   await ready()
   assert.equal(JSON.parse((await last("learning.propose")).content).role,"review")
 
+  // Parent expiry cannot dismiss the nested roster or an outstanding native import.
+  await page.clock.install()
+  await page.evaluate(()=>window.mount("zh-CN",undefined,true,false,true))
+  await head.click()
+  await ready()
+  await buttons("交给已有成员").click()
+  const roster=page.locator("dialog.bm-dialog[open]")
+  await roster.waitFor()
+  await page.clock.fastForward(119001)
+  assert.ok(await roster.isVisible())
+  assert.ok(await head.isDisabled())
+  await roster.locator(".bm-header button").last().click()
+  await ready()
+  await page.evaluate(()=>{
+    window.harness.learning.template=async()=>new Promise(resolve=>{window.finishImport=()=>resolve({
+      format:"centaurus.role.v1",role:"still active",inputs:"x",deliverable:"y",limits:"z",methods:[],tools:[]})})
+  })
+  await page.locator(".lh-handoff summary").filter({hasText:"岗位模板"}).click()
+  await buttons("导入预览").click()
+  await page.waitForFunction(()=>!!window.finishImport)
+  await page.clock.fastForward(119001)
+  assert.ok(await head.isDisabled())
+  await page.evaluate(()=>window.finishImport())
+  await page.waitForFunction(()=>document.querySelector(".lh-handoff input")?.value==="still active")
+  assert.ok(await head.isEnabled())
+
+  // Both product switches off. Project owners can still revoke existing
+  // grants without opening the member selector or getting any method text.
+  await page.evaluate(()=>window.mount("zh-CN",undefined,false,false,false,true))
+  await head.click()
+  await ready()
+  const access=page.locator("summary").filter({hasText:"本项目方法授权"})
+  await access.click()
+  await buttons("移除此成员的授权").click()
+  await ready()
+  const reduced={owner:space,domain:"project",action:"learning.propose",kind:"method",expected:0}
+  assert.deepEqual(await last("learning.propose"),{...reduced,authorization:member,usage:"remove"})
+  await access.click()
+  await buttons("下一页").click()
+  await buttons("撤回共享版本").click()
+  await ready()
+  assert.deepEqual(await last("learning.propose"),{...reduced,authorization:"8".repeat(32),usage:"disable"})
+  assert.equal(await buttons("交给已有成员").count(),0)
+  assert.equal(await editor.count(),0)
+
   // With learning disabled, only tracking and revocation are available.
   await page.evaluate(()=>window.mount("en",undefined,false))
   await head.click()
@@ -350,6 +423,30 @@ async function check(page){
   await choices.nth(0).check()
   await buttons("保存为模板").click()
   assert.deepEqual((await last("skill.draft")).checks,["order","duplicates"])
+
+  // The maintenance directory is a real clickable path, with no package
+  // search, positive grant, draft, or local-content reading controls.
+  for(const [locale,title,revoke,manage,remove,stop] of [
+    ["zh-CN","核对原单","撤销许可","管理目录","撤销发现","关闭发现"],
+    ["en","Check original receipt","Revoke permission","Manage directories","Remove directory","Turn off discovery"],
+    ["zh-TW","核對原單","撤銷授權","管理目錄","撤銷探索","關閉探索"]]){
+    await page.evaluate(locale=>window.openDirectory(locale),locale)
+    await buttons(title).click()
+    const dir=page.locator(".project-directory")
+    await dir.getByText(/aaaaaaaaaaaa/).waitFor()
+    assert.equal(await dir.locator("input,textarea,select").count(),0)
+    assert.equal(await buttons("添加项目目录").count(),0)
+    await buttons(revoke).click()
+    await buttons(manage).click()
+    await dir.getByText("Original").waitFor()
+    assert.equal(await buttons("添加项目目录").count(),0)
+    await buttons(remove).click()
+    await buttons(stop).click()
+    await buttons(stop).waitFor({state:"detached"})
+    assert.equal(await buttons("恢复发现").count(),0)
+    assert.deepEqual(await page.evaluate(()=>window.directoryCalls.filter(c=>c.op!=="list")),[
+      {space,op:"reconcile"},{space,op:"disable",ref:"grant"},{space,op:"remove",ref:"source"},{space,op:"stop"}])
+  }
 }
 
 let app
@@ -360,10 +457,10 @@ try{
   page.setDefaultTimeout(5000)
   const errors=[]
   page.on("pageerror",error=>errors.push(error.message))
-  await page.goto(pathToFileURL(join(root,"index.html")).href)
+  await page.goto(pathToFileURL(join(root,"index.html")).href,{timeout:30000})
   await check(page)
   assert.deepEqual(errors,[])
-  console.log("B3 local learning renderer: scope changes, cancellation, evidence, recovery, maintenance, disconnect, 3 locales and 4 widths passed")
+  console.log("B3 renderer: scopes, cancellation, recovery, handoff expiry, method and directory maintenance, disconnect, 3 locales and 4 widths passed")
 }finally{
   await app?.close()
   assert.equal(dirname(root),resolve(tmpdir()))

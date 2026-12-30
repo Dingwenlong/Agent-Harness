@@ -48,11 +48,16 @@ async function service(req){
     if(req.bots)caps.push("bot_read_v1","bot_receipt_v1","assignment_request_v1","bot_maintenance_v1","bot_binding_v1","bot_manage_v1")
     return {capability:req.op,client_id:sha("client"),registration_ref:sha("registration"),pending_root:root,capabilities:caps,
       ...req.bots&&{bot_workspace:sha("bot workspace"),bot_actions:["operation.get","bot.list","bot.binding.list",...mutations]},
-      learning_workspace:sha("workspace"),learning_actions:allowed?[...actions,"learning.preview","learning.propose","memory.correct"]:actions}
+      learning_workspace:sha("workspace"),learning_actions:allowed?[...actions,"learning.preview","learning.propose","memory.correct","learning.authorizations"]:actions}
   }
   if(req.op==="session.open")return {...req,draft:{goal:"",kind:"",sources:[],model:"auto"}}
   if(req.op==="bot.read"){
     if(req.request.action.startsWith("bot."))return {items:[{bot_id:botId}]}
+    if(req.request.action==="learning.preview"){
+      assert.equal(req.space,"9".repeat(32))
+      assert.deepEqual(req.request,{domain:"project",action:"learning.preview",task:owner})
+      return {root:owner,kind:"task",title:"another project",target,count:1,expected:1}
+    }
     if(req.request.action==="learning.status"){reads++;return {revision:3,digest:sha("state")}}
     return {items:[{target,kind:"memory",revision:1,content:"sample",usage:"note"}]}
   }
@@ -96,7 +101,7 @@ try{
   await writeFile(join(profile,"binding"),sha(owner+":"+dev+"-"+ino))
   const a=await start(true)
   assert.deepEqual(hellos[0],{op:"task_space_v1",owner,create:false,learning:true})
-  assert.deepEqual(await a.call("learning-available"),{enabled:true,maintenance:true,bots:false})
+  assert.deepEqual(await a.call("learning-available"),{enabled:true,maintenance:true,bots:false,handoff:true,authorizations:true})
   const listProject={space,request:{domain:"project",action:"memory.list"}}
   const original=await a.call("learning-read",listProject)
   for(const channel of ["learning-read","learning-apply"]){
@@ -124,6 +129,11 @@ try{
   }
   assert.deepEqual(a.prompts,[])
   const {items:[row]}=await a.call("learning-read",read)
+  const another={space:"9".repeat(32),task:owner}
+  assert.equal(await a.call("learning-eligible",another),true,"foreign task detail receives eligibility only")
+  await assert.rejects(a.call("learning-eligible",{...another,step:"count"}),/ERR_LEARNING_CHANGED/)
+  await assert.rejects(a.call("learning-read",{space:another.space,request:{action:"learning.preview",domain:"project",task:owner}}))
+  assert.equal((await a.call("learning-read",read)).items[0].target,row.target,"no change to active session or selections")
   assert.equal(row.content,"sample")
   assert.notEqual(row.target,target)
   await open(owner)
@@ -138,6 +148,7 @@ try{
   await a.close()
   assert.equal((await a.call("learning-available")).enabled,false)
   const b=await start(false)
+  await assert.rejects(b.call("learning-eligible",another),/ERR_LEARNING_CHANGED/)
   assert.deepEqual(hellos[1],{op:"task_space_v1",owner,create:false})
   assert.deepEqual(await b.call("learning-available"),{enabled:false,maintenance:true,bots:false})
   await b.call("open-session",{ref:{space,id:session},before:null})

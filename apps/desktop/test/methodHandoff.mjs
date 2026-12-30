@@ -19,6 +19,9 @@ const guide={kind:"directory",id:method,version:"1.0.0",digest:sha("one"),checks
 const check={...guide,kind:"skill",id:"8".repeat(32),name:"Checklist",version:2,digest:sha("two"),checks:["coverage"]}
 const ops=[],prepared=[]
 let evidence=1
+const key={kind:guide.kind,id:guide.id,version:guide.version,digest:guide.digest}
+const permission={method:key,name:"#"+key.digest.slice(0,12),usage:"shared"}
+let grantLabel="Alice"
 const journal={workspace:sha("workspace"),registration_ref:sha("reg"),client_id:sha("client"),
   list:()=>ops,record:p=>ops.push(p),clear:p=>assert.equal(ops.shift(),p)}
 const caps=["memory_read_v1","memory_decision_v1","learning_read_v1","learning_decision_v1","learning_maintenance_v1"]
@@ -30,6 +33,10 @@ const send=async m=>{
   const q=m.request
   if(m.op==="bot.read"){
     if(q.action==="bot.list"||q.action==="bot.binding.list")return {items:[member,second].map(bot_id=>({bot_id}))}
+    if(q.action==="learning.authorizations"){
+      assert.equal(m.space,space)
+      return q.page===64?{items:[permission]}:{items:[{...permission,recipient:member,label:grantLabel,body:"redacted"}],next:64}
+    }
     if(q.action==="bot.binding.get")return {bot_id:member,available:true,binding:{binding_rev:2},skills:[
       {name:guide.name,body:guide.body,digest:guide.digest,version:guide.version,slug:guide.id,private:"secret"}]}
     if(q.action==="learning.list"){
@@ -171,6 +178,35 @@ assert(!("source" in hidden))
 await maintenance.invoke(true,space,{domain:"project",action:"learning.withdraw",kind:"new_member",
   target:hidden.target,expected:1},current)
 assert.deepEqual(prepared.at(-1),{action:"learning.withdraw",domain:"project",target,expected:1})
+// No Bot chooser, method body, or reusable member handles needed to revoke.
+for(const requested of [false,true]){
+  const only=learningHost(send,requested?caps:["learning_maintenance_v1"],
+    [...actions.filter(a=>a!=="learning.list"),"learning.authorizations"],journal,requested)
+  assert.equal(only.available.bots,false)
+  assert.equal(only.available.authorizations,true)
+  const access=(page=0)=>only.invoke(false,space,{domain:"project",action:"learning.authorizations",page},current)
+  const change=(authorization,usage,extra={},project=space)=>only.invoke(true,project,
+    {action:"learning.propose",domain:"project",kind:"method",authorization,expected:0,usage,...extra},current)
+  const first=await access()
+  const token=first.items[0].token
+  assert.equal(first.next,64)
+  assert.doesNotMatch(JSON.stringify(first),new RegExp([key.digest,key.id,member,"redacted"].join("|")))
+  await assert.rejects(access(-1))
+  for(const choice of ["private","shared","disable"])await assert.rejects(change(token,choice))
+  await assert.rejects(change(token,"remove",{recipient:second}))
+  await assert.rejects(change(token,"remove",{},other))
+  grantLabel="Bob"
+  await assert.rejects(change(token,"remove"))
+  grantLabel="Alice"
+  await change(token,"remove")
+  const expected={action:"learning.propose",domain:"project",kind:"method",expected:0,method:key}
+  assert.deepEqual(prepared.at(-1),{...expected,usage:"remove",recipient:member})
+  await assert.rejects(change(token,"remove"))
+  const version=(await access(first.next)).items[0].token
+  await assert.rejects(change(version,"remove"))
+  await change(version,"disable")
+  assert.deepEqual(prepared.at(-1),{...expected,usage:"disable"})
+}
 const expired=(await menu()).methods[0].token
 bots.clear()
 await assert.rejects(grant(expired,"remove"))

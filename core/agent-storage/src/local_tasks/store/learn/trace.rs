@@ -253,13 +253,19 @@ pub(super) fn one(db: &Connection, ctx: Context<'_>, id: &str) -> Result<Trace> 
     let mut tools = Vec::<String>::new();
     let mut records = Vec::<String>::new();
     let local = kind == "local_only";
+    // Ordinary publication cannot represent a model member's delivery
+    // proof or a CTSK 10 member's untracked method dependencies.
+    let member = bots::assignment::reserved(db, owner, space, id)?;
+    if member && (!local || !bots::learning::installed(db)?) {
+        return Err(DENIED);
+    }
     let mut action = String::from("answer");
     let mut revisions = None;
     let mut pinned = Value::Null;
     if local {
         let entry = lifecycle::detail(db, owner, space, id)?;
         // This publisher cannot preserve a B3 dependency on a local memory.
-        if !entry["routing"]["turn"]["learning"].is_null() {
+        if !entry["routing"]["turn"]["learning"].is_null() || (member && entry["managed"] != 1) {
             return Err(DENIED);
         }
         pinned = entry["routing"]["turn"]["skill"].clone();
@@ -283,7 +289,7 @@ pub(super) fn one(db: &Connection, ctx: Context<'_>, id: &str) -> Result<Trace> 
         action = entry["action"].as_str().ok_or(DENIED)?.into();
         if entry["managed"] == 1 {
             let (d, execution, _) = lifecycle::current(db, owner, space, id)?;
-            if bots::learning::installed(db)? && bots::assignment::reserved(db, owner, space, id)? {
+            if member {
                 if !pinned.is_null() {
                     return Err(DENIED);
                 }

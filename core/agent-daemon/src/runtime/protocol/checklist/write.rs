@@ -114,16 +114,19 @@ impl Session<'_> {
         }
         let until = Instant::now() + Duration::from_secs(120);
         let intent = random(16)?;
-        let p = self.state.work.write(&self.actor, |db| {
-            db.prepare_checklist(
-                &self.actor,
-                &space,
-                input.session.as_deref(),
-                &input.text,
-                &op,
-                &intent,
-            )
-        })?;
+        let p = self
+            .state
+            .work
+            .write_with_methods(&self.actor, &space, |db| {
+                db.prepare_checklist(
+                    &self.actor,
+                    &space,
+                    input.session.as_deref(),
+                    &input.text,
+                    &op,
+                    &intent,
+                )
+            })?;
         let key = random(16)?;
         let preview = public_preview(&p, &key);
         self.view.intent = Some(Intent {
@@ -302,14 +305,15 @@ impl Session<'_> {
             *commit_possible = true;
             Ok(())
         };
-        let (receipt, lease) = work.write(a, |db| match (&request, &intent) {
-            (Request::New { .. }, Some(p)) => db.submit_checklist(a, p, consume),
-            (Request::Unhold { id, control_epoch }, None) => db
-                .release_checklist(space, id, key, digest, *control_epoch, consume)
-                .map(|v| (v, None)),
-            (Request::Resume(t), None) => db.checklist_takeover(t, consume),
-            _ => Err(DENIED),
-        })?;
+        let (receipt, lease) =
+            work.write_with_methods(a, space, |db| match (&request, &intent) {
+                (Request::New { .. }, Some(p)) => db.submit_checklist(a, p, consume),
+                (Request::Unhold { id, control_epoch }, None) => db
+                    .release_checklist(space, id, key, digest, *control_epoch, consume)
+                    .map(|v| (v, None)),
+                (Request::Resume(t), None) => db.checklist_takeover(t, consume),
+                _ => Err(DENIED),
+            })?;
         // A transaction-level replay can return an existing receipt without
         // consuming the seal. Later projection failures must not reject it.
         *commit_possible = true;
@@ -333,7 +337,8 @@ impl Session<'_> {
             let id = reply["task_id"].as_str().ok_or(DENIED)?;
             // Execution failure must never undo or obscure durable acceptance.
             // This second transaction has its own claim and checks the lease.
-            let advanced = work.write(a, |db| db.checklist_advance(space, id, &lease));
+            let advanced =
+                work.write_with_methods(a, space, |db| db.checklist_advance(space, id, &lease));
             self.view
                 .leases
                 .insert(lease.run_ref.clone(), lease.control_epoch);

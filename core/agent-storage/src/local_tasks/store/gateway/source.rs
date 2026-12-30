@@ -256,6 +256,21 @@ fn match_row(rows: impl Iterator<Item = Result<Vec<Value>>>, item: &Value) -> Re
 }
 
 impl Gateway<'_> {
+    // A method snapshot can contain many skills under the same root. Keep
+    // one scan per physical query for this snapshot only. Mutating gateway
+    // commands must always rescan at the independent readback.
+    fn scan_once(&self, query: Value) -> Result<Option<Value>> {
+        if self.permit.is_some() || !self.cache_sources {
+            return read(self.tasks, query);
+        }
+        let key = query.to_string();
+        if let Some(hit) = self.scans.borrow().get(&key) {
+            return Ok(hit.clone());
+        }
+        let result = read(self.tasks, query)?;
+        self.scans.borrow_mut().insert(key, result.clone());
+        Ok(result)
+    }
     pub(super) fn resolve(&self, dir: &Connection, item: &Value) -> Result<(String, String)> {
         let (root, records) = self.records(dir, field(item, "source")?)?;
         Ok((root, matching(records.iter(), item)?))
@@ -318,19 +333,17 @@ impl Gateway<'_> {
             .optional()
             .map_err(db_error)?;
         let (data, root) = if let Some((path, identity)) = project {
-            let reply = read(
-                self.tasks,
-                json!({"mode":"project","path":path,"identity":identity}),
-            )?
-            .ok_or(DENIED)?;
+            let reply = self
+                .scan_once(json!({"mode":"project","path":path,"identity":identity}))?
+                .ok_or(DENIED)?;
             ensure(reply["identity"] == identity)?;
             (reply, identity)
-        } else if let Some(reply) = read(self.tasks, json!({"mode":"user","source":source}))? {
+        } else if let Some(reply) = self.scan_once(json!({"mode":"user","source":source}))? {
             let identity = field(&reply, "identity")?.to_owned();
             ensure(digest(&("personal", &identity)) == source)?;
             (reply, identity)
         } else {
-            let reply = read(self.tasks, json!({"mode":"portable"}))?.ok_or(DENIED)?;
+            let reply = self.scan_once(json!({"mode":"portable"}))?.ok_or(DENIED)?;
             let library = field(&reply, "library")?.to_owned();
             ensure(hex(&library, 64))?;
             let rows = reply["rows"].as_array().ok_or(DENIED)?;

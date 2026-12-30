@@ -52,6 +52,24 @@ impl Work {
         db.bind_authority(actor.clone());
         call(db)
     }
+    fn write_with_methods<T>(
+        &self,
+        actor: &ExecutionAuthority,
+        space: &str,
+        call: impl FnOnce(&mut Store) -> Result<T>,
+    ) -> Result<T> {
+        actor.inspect(&actor.key(&self.owner, space, "", "", ""))?;
+        let access = self
+            .service
+            .lock()
+            .map_err(|_| DENIED)?
+            .checklist()?
+            .method_access(space)?;
+        // Never retain the service lock over package reads or reuse the
+        // preview snapshot across the native decision and step admission.
+        let _prepared = access.map(|a| a.prepare(space)).transpose()?;
+        self.write(actor, call)
+    }
     pub(super) fn drain(&self) -> Result<()> {
         let mut service = self.service.lock().map_err(|_| DENIED)?;
         if let Ok(db) = service.checklist() {

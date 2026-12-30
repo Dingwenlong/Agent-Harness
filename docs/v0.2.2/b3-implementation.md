@@ -1,6 +1,6 @@
 # V0.2.2 B3 实施记录
 
-**第一批已签核 · 第二批方法与交接待独立复核。** [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。第一批对应 `69d17e2`、`045a318`。本页记录在隔离资料根中验证的能力。B3 的 16 项主验仍需分批取证，[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
+**第一批已签核 · 第二批方法与交接已修订，待独立复验。** [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。第一批对应 `69d17e2`、`045a318`。本页记录在隔离资料根中验证的能力。B3 的 16 项主验仍需分批取证，[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
 
 ## 进入与退出
 
@@ -77,7 +77,7 @@ cargo build --offline --locked -p agent-daemon --bin agent-daemon --features run
 
 ### 授权变更与恢复
 
-1. [桌面协商](../../apps/desktop/electron/extensions/directoryGateway.ts)区分 8–10 的 `directory_legacy_v1` 与 11 的 `directory_gateway_v1`。新入口要求启用学习、受信连接和确认宿主可用。能力缺失或冲突、目录未独立升级、协议失败均不回落到 Electron 写库。目录授权沿用项目预览和原生确认，方法授权还需单独的 Lite 确认。首次登记版本前，[守护按来源重新扫描](../../core/agent-storage/src/local_tasks/store/gateway/source.rs)，不采纳无法复现的摘要。
+1. [桌面协商](../../apps/desktop/electron/extensions/directoryGateway.ts)区分 8–10 的 `directory_legacy_v1` 与 11 的完整入口 `directory_gateway_v1`、维护入口 `directory_maintenance_v1`。完整入口要求启用学习、受信连接和确认宿主可用。未建目录库时，只有 `directory_absent_v1` 加删除前再次核实目录库不存在，才可略过画布协调。能力缺失或冲突、目录未独立升级、协议失败均不回落到 Electron 写库。目录授权沿用项目预览和原生确认，方法授权还需单独的 Lite 确认。首次登记版本前，[守护按来源重新扫描](../../core/agent-storage/src/local_tasks/store/gateway/source.rs)，不采纳无法复现的摘要。
 2. [三段提交](../../core/agent-storage/src/local_tasks/store/gateway/ledger.rs)先在内存副本求变更摘要，再由 CTSK 预留并阻断旧键和子项。DIR3 在一个事务中核对原修订、级联变更、保存原操作回执。第三段新开只读连接核对两侧顺序、结果摘要、原文、父许可和项目代次，再由 CTSK 按原预留开放。独立的权限收紧优先于迟到回读。
 3. 目录出现未决单时暂停使用。用户在扩展中心确认查账后，`reconcile` 只处理原单。目录未提交则结为中止，已提交且仍满足前提才允许核销。失权时追加隔离记录，按最新隔离单收尾，已撤的父子许可都需重新申请。查账不重发，单侧还原或目录实例不符时停止开放。
 4. [草稿与画布](../../core/agent-storage/src/local_tasks/store/gateway/ancillary.rs)经同一守护写入，独立核对草稿键、布局修订和画布所属库。删除画布先隔离，再凭原操作键和 Studio 删除事实清理。中途失联继续隔离。布局和草稿都不产生方法许可。
@@ -107,6 +107,28 @@ node --no-warnings docs/v0.2.2/ctsk11/legacy.mjs
 ```
 
 网关六项、双成员用例、方法与学习存储回归、Lite 披露、目录原位演练和根扫描通过。旧端 13 条写语句、1 条预编译语句和 33 个表级写入均遭拒。桌面教学实测暂停、删步、合成样例和取消草案，取消后项目学习列表仍为空。首轮隔离桌面启动超时，单独复跑通过。默认入口复跑 `directory.mjs`、`distribution.mjs` 和 `botComposer.mjs`，最后一项的成员模型调用为模拟。默认 Release 守护、桌面构建校验、TypeScript、585 项回归矩阵、20 个校验器测试、33 组原型检查通过。
+
+### 第二批独立复核修订
+
+复验基线为 `044b971`。所有升级、切换与中断用例均在一次性资料根中运行。保留已签核的 CTSK 11 与 DIR3 模式及默认构建开关。
+
+| 事项 | 实施与复验入口 |
+| --- | --- |
+| P1-1 旧绑定 | [跨版测试](../../core/agent-storage/src/local_tasks/store/learn/tests/legacy.rs)从 10 的旧试跑、绑定及本机委派升级到 11，旧绑定继续产生新委派。分别全局停用、移除成员、转为他人专属。新旧任务的验收、溯源和提炼都按当前方法资格复核，旧配置缺少 `methods` 也不例外 |
+| P1-2 来源隔离 | [模型成员用例](../../core/agent-daemon/src/personal/ledger/tests/member.rs)拒绝已验收的成员回答进入普通模型提炼。10 的本机成员任务尚无方法证据，同样拒入。11 的本机委派需逐项复核采用与检查回执 |
+| P1-3 本机委派 | [双成员用例](../../core/agent-storage/src/local_tasks/store/bots/learning/tests.rs)预置项目与会话详细度、会话备注。普通对话仍能读，委派路由排除普通会话学习来源。只读说明不计采用，明确采用才可派生 |
+| P1-4 召回关闭 | [激活与恢复](../../core/agent-storage/src/local_tasks/store/bots/tests/maintenance.rs)覆盖第一次或第二次回读前失活、重启关闭学习和重新核权。查询、独立连接和最终提交共用召回资格。失权时旧试跑不显示为有效，方法绑定不可用，不扫描源文件恢复指针 |
+| P1-5 回退 | 关闭学习或成员后，确认宿主可用时保留[脱敏方法清单与收紧](../../core/agent-storage/src/local_tasks/store/bots/method_scope/maintenance.rs)。目录维护仅允许状态与授权查阅、停用、移除、关闭发现、原单查账和画布删除协调。中断的启用在维护态查账时不得重新放行。[桌面切换](../../apps/desktop/test/learningCutover.mjs)在同一隔离库关闭两个开关后重新进入，核实撤权与画布删除 |
+| P1-6 并发与提交 | [目录网关](../../core/agent-storage/src/local_tasks/store/gateway.rs)与 Studio 共用有界工作队列，使用独立核验的非创建连接。每次 CTSK 或 DIR3 提交均复核执行端和 Lite，失败不发成功通知。[预取](../../core/agent-storage/src/local_tasks/store/gateway/snapshot.rs)在事务外按源读取，事务内检查实例、项目授权代次、预留水位、完整引用及正文摘要。激活回读和恢复按阶段重新取证。[网关测试](../../core/agent-storage/src/local_tasks/store/gateway/tests.rs)在扫描回调中以零等待另取写锁，另验失联、宿主失活、预留抢先及关停后重新开启 |
+| P2-1、2 目录 | [Windows 扫描](../../core/agent-daemon/src/local_tasks/directory.rs)覆盖隔离用户目录的规范盘符路径。项目根失联时[主进程](../../apps/desktop/electron/extensions/distributionHost.ts)拒绝保存包，不进入写入流程 |
+| P2-3、4 交接和履历 | [交接测试](../../apps/desktop/test/methodHandoff.mjs)与[渲染层用例](../../apps/desktop/test/localLearning.mjs)覆盖跨项目按任务所属项目核验和嵌套交接时的 119 秒刷新。履历按种类、标识、版本及摘要区分。溯源合并同一技能的四字段与五字段形式，仍复核名称，保留目录的完整授权引用 |
+
+**复跑记录。** 在首次存储与守护定向回归后，增加了目录衍生技能的普通任务用例。该用例先复现了提交或执行时丢失已核验方法的问题。修复后，预览、提交、推进、步骤认领和结算均通过。暂停等待不保留方法快照，恢复后重新取证。关闭召回时找不到已加载技能，重新开启须再次核验。
+
+- 存储使用 `ctsk9-rehearsal` 夹具。首轮 39 项覆盖迁前旧试跑、三种权限收紧、技能与方法来源、目录和维护。扩展后 35 项复跑双成员、方法回执、维护、目录、独立清单与派发控制。两轮有重叠，不加总。
+- 守护使用 `runtime-isolation`。首轮覆盖模型成员来源拒入、DIR3 原位恢复、用户与项目目录扫描及 Lite。另复跑原生清单、派发拒绝和断线、目录扫描及 Lite。模型测试使用隔离账本，无真实模型请求。
+- 桌面通过 `test:b3` 的六个脚本、`botBindings.mjs`、`runtimeLocale.mjs` 和隔离配对的 `learningCutover.mjs`。后者使用真实 Electron 和调试守护，未代为批准 Lite 学习写入。默认 Release 守护构建、桌面构建、`verify-build.mjs`、`tsc --noEmit` 通过。
+- 旧端拒写覆盖 13 条旧语句、1 条预编译语句和 33 个表级写入。585 项矩阵、20 个校验器测试及 33 组原型检查通过。当前为第二批定向回归，未开展第三批。
 
 ## 后续批次
 

@@ -1,6 +1,7 @@
 //! Sole desktop directory writer. The negative authority lives in CTSK.
 //! No SQL, filesystem location of either database, or grant from a renderer.
 use super::*;
+use crate::local_tasks::authority::ExecutionAuthority;
 use agent_proto::local_tasks::hex;
 use rusqlite::{functions::FunctionFlags, Transaction};
 use std::{
@@ -17,7 +18,10 @@ pub use migration::Offline;
 mod ancillary;
 mod ledger;
 mod registry;
+mod snapshot;
 mod source;
+pub use snapshot::Prepared;
+pub(super) use snapshot::{prefetch, Guard};
 #[cfg(test)]
 pub(super) mod tests;
 
@@ -76,7 +80,36 @@ impl Store {
         self.workers.directory = Some(hooks);
         Ok(())
     }
-    pub fn directory_gateway(&self, space: &str, input: &Value, now: i64) -> Result<Value> {
+    // Capture only identity and callbacks under the service mutex. The I/O
+    // lane opens and verifies its own non-creating connection.
+    pub fn directory_access(&self) -> Result<Option<Access>> {
+        ensure(self.schema_version()? == 11)?;
+        let Some(hooks) = self.workers.directory.clone() else {
+            return Ok(None);
+        };
+        Ok(Some(Access {
+            path: self
+                .db
+                .path()
+                .filter(|p| !p.is_empty())
+                .ok_or(DENIED)?
+                .into(),
+            file: ctsk11::writer(&self.db)?,
+            owner: self.owner.clone(),
+            hooks,
+            recall: self.workers.recall.clone(),
+            executors: self.executors,
+        }))
+    }
+    pub fn method_access(&self, space: &str) -> Result<Option<Access>> {
+        if self.workers.directory.is_none() || !recalling(&self.db) {
+            return Ok(None);
+        }
+        transition::authorize(&self.db, &self.owner, space)?;
+        self.directory_access()
+    }
+    #[cfg(test)]
+    pub(super) fn directory_gateway(&self, space: &str, input: &Value, now: i64) -> Result<Value> {
         ensure(self.schema_version()? == 11 && self.db.is_autocommit())?;
         transition::authorize(&self.db, &self.owner, space)?;
         let g = Gateway::new(&self.db, &self.owner, space)?;
@@ -84,6 +117,127 @@ impl Store {
         g.verify()?;
         Ok(result)
     }
+}
+
+pub struct Access {
+    executors: Executors,
+    path: PathBuf,
+    file: String,
+    owner: String,
+    hooks: Hooks,
+    recall: Option<Arc<AtomicBool>>,
+}
+
+impl Access {
+    fn open(&self) -> Result<Connection> {
+        let db = Connection::open_with_flags(
+            &self.path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(db_error)?;
+        db.execute_batch(
+            "PRAGMA trusted_schema=OFF; PRAGMA recursive_triggers=ON;
+            PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY;",
+        )
+        .map_err(db_error)?;
+        let tx = db.unchecked_transaction().map_err(db_error)?;
+        ensure(ctsk10::physical(&tx)? == self.file)?;
+        ctsk11::verify_schema11(&tx)?;
+        ctsk11::register(&tx)?;
+        ensure(ctsk11::writer(&tx)? == self.file)?;
+        if let Some(live) = &self.recall {
+            Store::bind_recall(&tx, live.clone())?;
+        }
+        bind(&tx, Some(&self.hooks))?;
+        tx.rollback().map_err(db_error)?;
+        Ok(db)
+    }
+
+    // Keep this store private. It is only for synchronous method checks and
+    // publication, never for dispatching work on a second worker registry.
+    fn method_store(&self, authority: &ExecutionAuthority) -> Result<Store> {
+        authority.check()?;
+        let mut store = Store::from_verified(self.open()?, &self.owner, self.executors);
+        store.workers.recall = self.recall.clone();
+        store.workers.directory = Some(self.hooks.clone());
+        store.bind_authority(authority.clone());
+        Ok(store)
+    }
+
+    pub fn recover_bindings(
+        &self,
+        authority: &ExecutionAuthority,
+        enabled: bool,
+        now: i64,
+    ) -> Result<()> {
+        self.method_store(authority)?
+            .bot_recover_bindings(enabled, now)
+    }
+
+    pub fn enable_binding(
+        &self,
+        authority: &ExecutionAuthority,
+        ctx: &bots::Caller,
+        intent: bots::Intent,
+        proof: &str,
+        now: i64,
+    ) -> Result<Value> {
+        ensure(intent.action == "bot.binding.enable")?;
+        let mut store = self.method_store(authority)?;
+        ensure(&store.bot_caller(ctx.space.clone(), ctx.enabled)? == ctx)?;
+        store.bot_commit(ctx, intent, proof, now)
+    }
+
+    pub fn learning(
+        &self,
+        authority: &ExecutionAuthority,
+        space: &str,
+        sid: &str,
+        kind: &str,
+        input: Value,
+    ) -> Result<Value> {
+        let mut store = self.method_store(authority)?;
+        transition::authorize(&store.db, &self.owner, space)?;
+        let result = store.learning(space, sid, kind, input)?;
+        authority.check()?;
+        Ok(result)
+    }
+
+    pub fn request(
+        &self,
+        authority: &ExecutionAuthority,
+        live: &dyn Fn() -> bool,
+        maintenance: bool,
+        space: &str,
+        input: &Value,
+        now: i64,
+    ) -> Result<Value> {
+        authority.check()?;
+        if !live() {
+            return Err(DENIED);
+        }
+        let db = self.open()?;
+        transition::authorize(&db, &self.owner, space)?;
+        let mut g = Gateway::new(&db, &self.owner, space)?;
+        g.permit = Some(Permit {
+            authority,
+            live,
+            maintenance,
+        });
+        g.check()?;
+        let reply = g.handle(input, now)?;
+        g.verify()?;
+        g.check()?;
+        Ok(reply)
+    }
+}
+
+struct Permit<'a> {
+    authority: &'a ExecutionAuthority,
+    live: &'a dyn Fn() -> bool,
+    maintenance: bool,
 }
 #[derive(Clone)]
 pub(super) struct Hooks {
@@ -118,6 +272,9 @@ impl Drop for Writer {
     }
 }
 struct Gateway<'a> {
+    cache_sources: bool,
+    scans: std::cell::RefCell<std::collections::HashMap<String, Option<Value>>>,
+    permit: Option<Permit<'a>>,
     tasks: &'a Connection,
     owner: &'a str,
     space: &'a str,
@@ -140,6 +297,9 @@ impl<'a> Gateway<'a> {
         let db = migration::open(&path, false)?;
         let instance = migration::verify(&db, &binding, &identity)?;
         let g = Self {
+            cache_sources: false,
+            scans: Default::default(),
+            permit: None,
             tasks,
             owner,
             space,
@@ -160,6 +320,31 @@ impl<'a> Gateway<'a> {
         let (path, binding, identity) = pin(self.tasks)?;
         ensure(self.path == path && self.binding == binding && self.identity == identity)
     }
+    fn maintenance(&self) -> bool {
+        self.permit.as_ref().is_some_and(|p| p.maintenance)
+    }
+    fn check(&self) -> Result<()> {
+        let p = self.permit.as_ref().ok_or(DENIED)?;
+        p.authority.check()?;
+        if !(p.live)() || (!p.maintenance && !recalling(self.tasks)) {
+            return Err(DENIED);
+        }
+        Ok(())
+    }
+    fn commit(&self, tx: Transaction<'_>) -> Result<()> {
+        #[cfg(test)]
+        if self.permit.is_none() {
+            return tx.commit().map_err(db_error);
+        }
+        self.check()?;
+        let p = self.permit.as_ref().ok_or(DENIED)?;
+        p.authority.commit_if_current(|| {
+            if !(p.live)() || (!p.maintenance && !recalling(self.tasks)) {
+                return Err(DENIED);
+            }
+            tx.commit().map_err(db_error)
+        })
+    }
     fn open(&self, write: bool) -> Result<Connection> {
         self.verify()?;
         let db = migration::open(&self.path, write)?;
@@ -175,6 +360,21 @@ impl<'a> Gateway<'a> {
     }
     fn handle(&self, v: &Value, now: i64) -> Result<Value> {
         let action = field(v, "action")?;
+        if self.maintenance()
+            && !matches!(
+                action,
+                "state"
+                    | "audit"
+                    | "reconcile"
+                    | "disable"
+                    | "remove"
+                    | "board.begin"
+                    | "board.finish"
+            )
+            && !(action == "switch" && v["on"] == false)
+        {
+            return Err(DENIED);
+        }
         let read = self.open(false)?;
         let state = registry::state(&read, &self.scope)?;
         let pending = self.pending()?;
@@ -219,6 +419,13 @@ impl<'a> Gateway<'a> {
         }
         self.observe(&read, None)?;
         ensure(state["revision"] == revision)?;
+        if action == "audit" {
+            exact(v, &["action", "revision"])?;
+            return Ok(
+                json!({"revision":revision,"grants":registry::grants(&read,&self.scope)?,
+                "conflicts":[],"log":[],"drafts":[]}),
+            );
+        }
         if action == "snapshot" {
             exact(v, &["action", "revision", "key", "digest"])?;
             let key = field(v, "key")?;
@@ -278,16 +485,10 @@ pub(super) fn directory_method(
     space: &str,
     reference: &Value,
 ) -> Result<(String, String)> {
-    let g = Gateway::new(db, owner, space)?;
-    let key = field(reference, "key")?;
-    let read = g.open(false)?;
-    ensure(g.pending()?.is_empty())?;
-    g.observe(&read, None)?;
-    let ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM directory_eligible WHERE owner_id=? AND space_id=? AND grant_key=? AND ref_json=?)",
-        params![owner,space,key,reference.to_string()],|r|r.get(0)).map_err(db_error)?;
-    ensure(ok)?;
-    let (actual, body) = g.snapshot(&read, key)?;
-    ensure(&actual == reference)?;
-    g.verify()?;
-    Ok((source::title(&body), body))
+    snapshot::checked(db, owner, space, reference)
+}
+
+fn recalling(db: &Connection) -> bool {
+    db.query_row("SELECT learning_recall()", [], |r| r.get(0))
+        .unwrap_or(false)
 }

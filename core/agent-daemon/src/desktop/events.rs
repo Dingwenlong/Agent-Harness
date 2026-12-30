@@ -282,6 +282,8 @@ impl Bridge {
                 records,
                 watch,
             } => {
+                #[cfg(windows)]
+                let _resources = tasks.prepare_dispatch_methods(&space, &id)?;
                 let (row, observed) = tasks
                     .inner
                     .lock()
@@ -300,6 +302,8 @@ impl Bridge {
                 id,
                 anchor,
             } => {
+                #[cfg(windows)]
+                let _resources = tasks.prepare_dispatch_methods(&space, &id)?;
                 let service = tasks.inner.lock().map_err(|_| CLOSED)?;
                 let db = service.store()?;
                 let Some(key) = anchor else {

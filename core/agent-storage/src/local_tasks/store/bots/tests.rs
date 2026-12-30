@@ -1,6 +1,7 @@
 use super::super::checklist::tests::Managed;
 use super::*;
 
+mod maintenance;
 mod models;
 mod ordinary;
 mod revisions;
@@ -313,6 +314,7 @@ fn maintenance_layers_and_resumption_never_restore_revoked_grants() {
 fn interrupted(s: &mut Store, ctx: &Caller, r: &Value, stage_one: bool) -> i64 {
     let key = &nonce().unwrap()[..32];
     let issued = s.bot_prepare(ctx, key, r, NOW + 5000).unwrap();
+    let _resources = gateway::prefetch(&s.db, OWNER, ctx.project()).unwrap();
     let tx =
         s.db.transaction_with_behavior(TransactionBehavior::Immediate)
             .unwrap();

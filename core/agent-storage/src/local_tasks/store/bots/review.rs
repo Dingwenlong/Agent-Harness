@@ -42,6 +42,20 @@ pub(in crate::local_tasks::store) fn check(
         params![owner,d.space,d.id,d.session,run],
         |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
     ).optional().map_err(db_error)?.ok_or(DENIED)?;
+    // A sealed CTSK 10 trial has no "methods" field. On 11 recheck
+    // current grants before reading even the original integer methods.
+    if version(db)? == 11
+        && !db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM assignment_method_current
+                  WHERE owner_id=? AND space_id=? AND task_id=? AND run_id=?)",
+                [owner, &d.space, &d.id, run],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(db_error)?
+    {
+        return Err(STALE);
+    }
     let config = record::parse(&raw)?;
     if digest(&config) != seal
         || config["method_evidence"]
@@ -49,9 +63,6 @@ pub(in crate::local_tasks::store) fn check(
     {
         return Err(STALE);
     }
-    if config.get("methods").is_some() && !db.query_row("SELECT EXISTS(
-       SELECT 1 FROM assignment_method_current WHERE owner_id=? AND space_id=? AND task_id=? AND run_id=?)",
-       [owner,&d.space,&d.id,run],|r|r.get::<_,bool>(0)).map_err(db_error)? {return Err(STALE)}
     // A reservation or a queued unit is not a completed call. Compare the
     // actual per-key receipt and step with the independently verified output.
     let mut hash = entry["hash"].as_str().ok_or(DENIED)?.to_owned();

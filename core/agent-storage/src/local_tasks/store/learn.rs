@@ -381,6 +381,7 @@ pub fn handle(
     } else {
         TransactionBehavior::Immediate
     };
+    let _resources = gateway::prefetch(db, owner, space)?;
     let tx = db.transaction_with_behavior(behavior).map_err(db_error)?;
     ctx.authorize(&tx)?;
     let result = match action {
@@ -483,6 +484,10 @@ pub fn handle(
 /// Return only a still-authorized, content-verified local projection. Do not
 /// interpret selection as evidence of successful use, or a model send grant.
 pub fn loaded(db: &Connection, owner: &str, space: &str, sid: &str) -> Result<Option<Value>> {
+    let _resources = db
+        .is_autocommit()
+        .then(|| gateway::prefetch(db, owner, space))
+        .transpose()?;
     let ctx = Context { owner, space, sid };
     // During task resolution the caller's transaction is the snapshot.
     // Standalone turn reads still need a consistent selection + source view.
@@ -507,6 +512,7 @@ pub fn loaded(db: &Connection, owner: &str, space: &str, sid: &str) -> Result<Op
 }
 
 pub(super) fn sources(db: &Connection, owner: &str, space: &str, sid: &str) -> Result<Value> {
+    let _resources = gateway::prefetch(db, owner, space)?;
     let snapshot = db.unchecked_transaction().map_err(db_error)?;
     let ctx = Context { owner, space, sid };
     ctx.authorize(&snapshot)?;

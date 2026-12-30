@@ -17,6 +17,9 @@ pub(super) fn dependencies(db: &Connection, o: &str, s: &str, skills: &[Skill]) 
     if skills.len() > 8 {
         return Err(INVALID);
     }
+    if !skills.is_empty() && learning::installed(db)? && !learning::enabled(db)? {
+        return Err(DENIED);
+    }
     skills
         .iter()
         .map(|k| method_scope::Key::resolve(db, o, s, &k.slug, &k.version, &k.digest))
@@ -153,6 +156,9 @@ pub(super) fn verified(
             [owner,space,bot,trial],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)))
             .optional().map_err(db_error)?.ok_or(STALE)?;
     let frozen: Value = serde_json::from_str(&raw).map_err(|_| DENIED)?;
+    // Check the signed method set before resolving any directory or skill.
+    // A migration-sealed B2 trial has no methods field.
+    learning::require_methods(db, &frozen)?;
     let mut config = if frozen["route"]["channel"] == "model" {
         model_trial::resolve(db, owner, space, bot, &draft, rev, &frozen)?
     } else {

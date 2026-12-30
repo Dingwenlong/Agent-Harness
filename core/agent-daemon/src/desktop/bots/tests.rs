@@ -51,7 +51,7 @@ fn with_member_channel(
         });
         let mut off = Channel::new(Some(lite.clone()));
         let mut disabled = hello.clone();
-        off.negotiate(&mut t, false, &mut disabled);
+        off.negotiate(&mut t, false, false, &mut disabled);
         assert!(t.member_lite.get().is_none());
         assert!(!disabled["capabilities"]
             .as_array()
@@ -59,7 +59,7 @@ fn with_member_channel(
             .contains(&json!("bot_model_v1")));
         let mut ch = Channel::new(Some(lite));
         let mut enabled = hello;
-        ch.negotiate(&mut t, true, &mut enabled);
+        ch.negotiate(&mut t, true, false, &mut enabled);
         assert!(enabled["capabilities"]
             .as_array()
             .unwrap()
@@ -155,8 +155,7 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
             .unwrap();
         let mut hello = base.clone();
         let mut ch = Channel::new(Some(Arc::new(Lite::automated_cancel().unwrap())));
-        ch.negotiate(&mut t, false, &mut hello);
-        ch.negotiate_learning(&t, true, &mut hello);
+        ch.negotiate(&mut t, false, true, &mut hello);
         let correct = json!({"action":"memory.correct","domain":"personal","expected":0,"content":"Keep headings"});
         if version != 11 {
             assert!(hello.get("learning_actions").is_none());
@@ -165,6 +164,12 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
         }
         exercised = true;
         assert!(!t.center_bots);
+        let acl = json!({"op":"bot.read","space":home,"request":{
+            "action":"learning.authorizations","domain":"project"}});
+        let actions = hello["learning_actions"].as_array().unwrap();
+        assert!(!actions.contains(&json!("learning.list")));
+        assert!(actions.contains(&json!("learning.authorizations")));
+        assert_eq!(rpc(&mut ch, &t, acl.clone()).unwrap(), json!({"items":[]}));
         let scoped = json!({"action":"memory.correct","domain":"bot","bot_id":"a".repeat(32),"expected":0,"content":"Local only"});
         assert_eq!(prepare(&mut ch, &t, scoped, Some(home)), Err(DENIED));
         for action in ["memory.revoke", "learning.withdraw"] {
@@ -218,8 +223,7 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
         let ui = Arc::new(Lite::automated().unwrap());
         let mut ch = Channel::new(Some(ui.clone()));
         let mut renewed = base.clone();
-        ch.negotiate(&mut t, false, &mut renewed);
-        ch.negotiate_learning(&t, true, &mut renewed);
+        ch.negotiate(&mut t, false, true, &mut renewed);
         ui.set_locale("en");
         let mut query = prepare(&mut ch, &t, correct.clone(), None).unwrap();
         let saved = rpc(&mut ch, &t, query.clone()).unwrap();
@@ -273,8 +277,8 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
 
         let mut readonly = Channel::new(None);
         let mut no_ui = base.clone();
-        readonly.negotiate(&mut t, false, &mut no_ui);
-        readonly.negotiate_learning(&t, true, &mut no_ui);
+        readonly.negotiate(&mut t, false, true, &mut no_ui);
+        assert_eq!(rpc(&mut readonly, &t, acl.clone()), Err(DENIED));
         assert_eq!(
             no_ui["learning_actions"],
             json!(["operation.get", "learning.status"])
@@ -288,8 +292,12 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
         drop(readonly);
         let mut off = Channel::new(Some(Arc::new(Lite::automated().unwrap())));
         let mut resume = base;
-        off.negotiate(&mut t, false, &mut resume);
-        off.negotiate_learning(&t, false, &mut resume);
+        off.negotiate(&mut t, false, false, &mut resume);
+        let actions = resume["learning_actions"].as_array().unwrap();
+        assert!(!actions.contains(&json!("learning.list")));
+        assert!(actions.contains(&json!("learning.authorizations")));
+        assert!(actions.contains(&json!("learning.propose")));
+        assert_eq!(rpc(&mut off, &t, acl).unwrap(), json!({"items":[]}));
         let caps = resume["capabilities"].as_array().unwrap();
         assert!(caps.contains(&json!("learning_maintenance_v1")));
         assert!(!caps.contains(&json!("memory_decision_v1")));
@@ -351,7 +359,7 @@ fn missing_confirm_host_preserves_authorized_reads_and_receipts_only() {
             .call(json!({"op":"task_space_v1","create":false,"owner":owner}))
             .unwrap();
         let mut reader = Channel::new(None);
-        reader.negotiate(&mut t, true, &mut hello);
+        reader.negotiate(&mut t, true, false, &mut hello);
         if version != 10 {
             assert!(hello.get("bot_actions").is_none());
             assert_eq!(rpc(&mut reader, &t, list), Err(DENIED));
@@ -373,7 +381,7 @@ fn missing_confirm_host_preserves_authorized_reads_and_receipts_only() {
         // Produce a real receipt on a different connection with a live Lite.
         let mut writer = Channel::new(Some(Arc::new(Lite::spawn(|_| true).unwrap())));
         let mut writer_hello = local_tasks::capabilities();
-        writer.negotiate(&mut t, true, &mut writer_hello);
+        writer.negotiate(&mut t, true, false, &mut writer_hello);
         assert_eq!(hello["bot_workspace"], writer_hello["bot_workspace"]);
         let create = json!({"action":"bot.create","label":"项目助理"});
         let mut ticket = prepare(&mut writer, &t, create.clone(), None).unwrap();
@@ -384,7 +392,7 @@ fn missing_confirm_host_preserves_authorized_reads_and_receipts_only() {
         t.authority = t.authority.reconnect().unwrap();
         let mut reader = Channel::new(None);
         let mut resumed = local_tasks::capabilities();
-        reader.negotiate(&mut t, false, &mut resumed);
+        reader.negotiate(&mut t, false, false, &mut resumed);
         assert_eq!(resumed, hello);
         assert!(!t.center_bots);
         assert_eq!(
@@ -442,7 +450,7 @@ fn desktop_member_approval_replay_maintenance_and_connection_fences() {
             .call(json!({"op":"task_space_v1","create":false,"owner":owner}))
             .unwrap();
         let mut ch = Channel::new(Some(ui.clone()));
-        ch.negotiate(&mut t, true, &mut hello);
+        ch.negotiate(&mut t, true, false, &mut hello);
         assert_eq!(t.center_bots, version == 10);
         let list = json!({"op":"bot.read","request":{"action":"bot.list"}});
         if version != 10 {
@@ -579,7 +587,7 @@ fn desktop_member_approval_replay_maintenance_and_connection_fences() {
         drop(ch);
         let mut ch = Channel::new(Some(ui.clone()));
         let mut maintenance = local_tasks::capabilities();
-        ch.negotiate(&mut t, false, &mut maintenance);
+        ch.negotiate(&mut t, false, false, &mut maintenance);
         assert!(!t.center_bots);
         assert_eq!(maintenance["bot_workspace"], hello["bot_workspace"]);
         assert!(maintenance["bot_actions"]

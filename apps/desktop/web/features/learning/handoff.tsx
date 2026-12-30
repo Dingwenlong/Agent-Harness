@@ -27,8 +27,8 @@ export function Handoff({space,project,task,enabled,bots,entries,act,lock,refres
     <strong>{tr("lh.title")}</strong>
     <small>{tr("lh.hint")}</small>
     {enabled&&bots&&project&&(!handoffTo||handoffTo==="existing")&&<>
-      <button type="button" onClick={()=>open(true)}>{tr("lh.existing")}</button>
-      {roster&&<BotMembers space={space} name={project} origin={task} onClose={()=>{open(false);refresh()}}/>}
+      <button type="button" onClick={()=>{lock(true);open(true)}}>{tr("lh.existing")}</button>
+      {roster&&<BotMembers space={space} name={project} origin={task} onClose={()=>{open(false);lock(false);refresh()}}/>}
     </>}
     {enabled&&<>
       {!sources.length&&handoffTo!=="existing"&&<small>{tr("lh.requireSource")}</small>}

@@ -266,6 +266,7 @@ impl Store {
             Some(s) => s.to_owned(),
             None => nonce()?[..32].to_owned(),
         };
+        let _resources = gateway::prefetch(&self.db, owner, space)?;
         let staged = staged_preview(&mut self.db, |tx| {
             transition::enabled(tx, owner, space)?;
             let (binding, generation) = bind_session(tx, owner, space, &sid, session.is_none())?;
@@ -309,6 +310,7 @@ impl Store {
         if digest != p.digest || id != p.draft.id {
             return Err(CONFLICT);
         }
+        let _resources = gateway::prefetch(&self.db, owner, space)?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)

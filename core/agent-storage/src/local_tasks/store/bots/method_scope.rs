@@ -1,6 +1,8 @@
 //! A project's immutable scope is only the ceiling. Each recipient needs
 //! their own native approval; the denials in the signed views always win.
 use super::*;
+mod maintenance;
+pub(super) use maintenance::authorizations;
 
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -167,6 +169,9 @@ impl Key {
         usage: &str,
     ) -> Result<Value> {
         let bot = recipient.unwrap_or_default();
+        if matches!(usage, "remove" | "disable") {
+            return self.restriction(db, o, s, recipient, usage);
+        }
         let card = self.card(db, o, s, bot)?;
         let profile = recipient.map(|b| queries::profile(db, o, b)).transpose()?;
         if card["disabled"] == true
@@ -179,8 +184,6 @@ impl Key {
                                 && card["scope"] == "shared"
                                 && card["granted"] == false)
                 }
-                "remove" => card["granted"] == true,
-                "disable" => card["scope"] == "shared",
                 _ => false,
             }
         {
@@ -306,6 +309,8 @@ fn history(
     recipient: &str,
     methods: &[Value],
 ) -> Result<Vec<Value>> {
+    use std::collections::btree_map::Entry;
+
     let mut history = vec![];
     let mut checked = std::collections::BTreeMap::new();
     let mut q = db
@@ -333,20 +338,33 @@ fn history(
         let mut selected = None;
         for (i, spec) in specs.iter().enumerate() {
             let key = Key::from_spec(spec)?;
-            if !checked.contains_key(&key.digest) {
-                let view = match methods.iter().find(|m| {
-                    m["digest"] == key.digest && m["id"] == key.id && m["version"] == key.version
-                }) {
-                    Some(v) => v.clone(),
-                    None => match key.card(db, o, s, recipient) {
-                        Ok(v) => v,
-                        Err(UNAVAILABLE) => return Err(UNAVAILABLE),
-                        _ => Value::Null,
-                    },
-                };
-                checked.insert(key.digest.clone(), json!({"granted":view["granted"],"name":view["name"],"id":view["id"],"version":view["version"]}));
-            }
-            let m = &checked[&key.digest];
+            // Use the full identity, including the typed version. Equal
+            // content alone does not imply equal recipient grants.
+            let identity = (
+                key.kind.clone(),
+                key.id.clone(),
+                key.version.to_string(),
+                key.digest.clone(),
+            );
+            let m = match checked.entry(identity) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => {
+                    let view = match methods.iter().find(|m| {
+                        m["kind"] == key.kind
+                            && m["digest"] == key.digest
+                            && m["id"] == key.id
+                            && m["version"] == key.version
+                    }) {
+                        Some(v) => v.clone(),
+                        None => match key.card(db, o, s, recipient) {
+                            Ok(v) => v,
+                            Err(UNAVAILABLE) => return Err(UNAVAILABLE),
+                            _ => Value::Null,
+                        },
+                    };
+                    e.insert(json!({"granted":view["granted"],"name":view["name"],"id":view["id"],"version":view["version"]}))
+                }
+            };
             if m["granted"] != true || m["id"] != key.id || m["version"] != key.version {
                 selected = None;
                 break;

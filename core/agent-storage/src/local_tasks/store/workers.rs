@@ -231,7 +231,7 @@ impl Pool {
                 if matches!(result, Err(RELEASED)) {
                     return Ok(());
                 }
-                let tx = gate(&db, &key, &cancel)?;
+                let (tx, _resources) = wait_gate(&db, &key, &cancel, None, Some((&owner, &d)))?;
                 let revision: i64 = tx
                     .query_row(
                         "SELECT revision FROM tasks WHERE owner_id=? AND space_id=? AND task_id=?",
@@ -368,15 +368,25 @@ pub(super) fn claim<'a>(
     key: &str,
     stop: &AtomicBool,
     permit: Option<&Permit>,
-) -> Result<rusqlite::Transaction<'a>> {
+    owner: &str,
+    d: &Draft,
+) -> Result<(rusqlite::Transaction<'a>, Option<gateway::Guard>)> {
     let mut stamp = 0;
     loop {
-        let tx = wait_gate(db, key, stop, permit)?;
+        let (tx, resources) = wait_gate(db, key, stop, permit, Some((owner, d)))?;
         match dispatch::ready(&tx, key) {
-            Ok(()) => return Ok(tx),
+            Ok(()) => return Ok((tx, resources)),
             Err(dispatch::HELD) => {
                 drop(tx);
-                stamp = events::wait(stamp, Duration::from_millis(250));
+                drop(resources);
+                while !stop.load(Ordering::Acquire)
+                    && dispatch::ready(db, key) == Err(dispatch::HELD)
+                {
+                    if let Some(p) = permit {
+                        p.check()?;
+                    }
+                    stamp = events::wait(stamp, Duration::from_millis(250));
+                }
             }
             Err(e) => return Err(e),
         }
@@ -389,14 +399,50 @@ pub(super) fn gate<'a>(
     key: &str,
     stop: &AtomicBool,
 ) -> Result<rusqlite::Transaction<'a>> {
-    wait_gate(db, key, stop, None)
+    wait_gate(db, key, stop, None, None).map(|(tx, _)| tx)
 }
+
+// Only the immutable route or an assignment with dependencies can need
+// package evidence. A false result never grants access to a directory.
+fn needs_methods(db: &Connection, key: &str, owner: &str, d: &Draft) -> Result<bool> {
+    if !db
+        .query_row("SELECT learning_recall()", [], |r| r.get::<_, bool>(0))
+        .unwrap_or(false)
+    {
+        return Ok(false);
+    }
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM execution_routes WHERE execution_id=?1 AND json_type(route,'$.turn')='object')
+            OR EXISTS(SELECT 1 FROM assignment_order WHERE owner_id=?2 AND space_id=?3
+                AND task_id=?4 AND run_id=?1 AND method_count>0)",
+        [key,owner,&d.space,&d.id], |r|r.get(0)).map_err(db_error)
+}
+
 fn wait_gate<'a>(
     db: &'a Connection,
     key: &str,
     stop: &AtomicBool,
     permit: Option<&Permit>,
-) -> Result<rusqlite::Transaction<'a>> {
+    scope: Option<(&str, &Draft)>,
+) -> Result<(rusqlite::Transaction<'a>, Option<gateway::Guard>)> {
+    let scope = match scope {
+        Some((owner, d)) if needs_methods(db, key, owner, d)? => Some((owner, d)),
+        _ => None,
+    };
+    let held = |conn: &Connection| -> Result<bool> {
+        conn.query_row(
+            "SELECT json_extract(t.grant_json,'$.hold') IS NOT NULL FROM tasks t
+             JOIN task_runs r USING(owner_id,space_id,task_id)
+             JOIN tool_journal j ON j.execution_id=r.execution_id
+             WHERE r.execution_id=? AND t.acceptance_revision=r.attempt AND t.state='running'
+             AND t.outcome='pending' AND j.state='dispatched'",
+            [key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(db_error)?
+        .ok_or(STALE)
+    };
     loop {
         if let Some(p) = permit {
             p.check()?;
@@ -404,25 +450,20 @@ fn wait_gate<'a>(
         if stop.load(Ordering::Acquire) {
             return Err(STALE);
         }
+        if scope.is_some() && held(db)? {
+            thread::sleep(Duration::from_millis(75));
+            continue;
+        }
+        let resources = scope
+            .map(|(owner, d)| gateway::prefetch(db, owner, &d.space))
+            .transpose()?;
         let tx = rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate)
             .map_err(db_error)?;
-        let held: bool = tx
-            .query_row(
-                "SELECT json_extract(t.grant_json,'$.hold') IS NOT NULL FROM tasks t
-             JOIN task_runs r USING(owner_id,space_id,task_id)
-             JOIN tool_journal j ON j.execution_id=r.execution_id
-             WHERE r.execution_id=? AND t.acceptance_revision=r.attempt AND t.state='running'
-             AND t.outcome='pending' AND j.state='dispatched'",
-                [key],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(db_error)?
-            .ok_or(STALE)?;
-        if !held {
-            return Ok(tx);
+        if !held(&tx)? {
+            return Ok((tx, resources));
         }
         drop(tx);
+        drop(resources);
         thread::sleep(Duration::from_millis(75));
     }
 }

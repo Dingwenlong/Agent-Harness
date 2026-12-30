@@ -84,8 +84,41 @@ fn directory_members_share_only_explicit_read_and_adoption() {
     let (mut s, c) = open(&dir, true);
     let p = c.project();
     let r = gateway::tests::example(&mut s, p);
-    s.enable_learning_recall(Arc::new(AtomicBool::new(true)))
+    let recall = Arc::new(AtomicBool::new(true));
+    s.enable_learning_recall(recall.clone()).unwrap();
+    let home = session(O, p);
+    let project = local(&mut s, 92);
+    let specific = local(&mut s, 93);
+    let mut preferences = vec![];
+    for (source, scope) in [
+        (project, json!({"domain":"project"})),
+        (specific, json!({"domain":"session","session":home})),
+    ] {
+        let mut proposal = scope.clone();
+        proposal["action"] = json!("learning.propose");
+        proposal["task"] = source["artifacts"][0]["task"].clone();
+        proposal["expected"] = json!(0);
+        let attribution = save(&mut s, &c, proposal);
+        let mut detail = scope;
+        detail["action"] = json!("memory.correct");
+        detail["content"] = json!("补充核对依据");
+        detail["usage"] = json!("detail");
+        detail["expected"] = json!(0);
+        detail["source"] = attribution["target"].clone();
+        detail["source_rev"] = json!(1);
+        preferences.push(save(&mut s, &c, detail)["target"].clone());
+    }
+    let note = "仅在普通会话中列出适用范围";
+    let state = s
+        .learning(p, &home, "memory", json!({"action":"context"}))
         .unwrap();
+    s.learning(
+        p,
+        &home,
+        "memory",
+        json!({"action":"note","text":note,"revision":state["revision"]}),
+    )
+    .unwrap();
     let h = digest(&r);
     let skill = json!({"slug":r["key"],"version":r["version"],"digest":h});
     let reference = json!({"kind":"directory","id":r["key"],"version":r["version"],"digest":h});
@@ -138,11 +171,15 @@ fn directory_members_share_only_explicit_read_and_adoption() {
             .as_str()
             .unwrap()
             .contains("范围"));
-        let sid = format!("{:032x}", i + 210);
+        let (sid, previous) = if i == 0 {
+            (format!("{:032x}", i + 210), 0)
+        } else {
+            (home.clone(), sessions::head(&s.db, O, p, &home).unwrap().0)
+        };
         let goal = "核实首版目标；检查交付范围；列出验收条件";
         let generation = s
             .write_session(
-                serde_json::from_value(json!({"space":p,"id":sid,"generation":0,
+                serde_json::from_value(json!({"space":p,"id":sid,"generation":previous,
              "goal":goal,"model":"auto","kind":"","sources":[],"message":null}))
                 .unwrap(),
             )
@@ -153,6 +190,14 @@ fn directory_members_share_only_explicit_read_and_adoption() {
             .bot_prepare(&c, &nonce().unwrap()[..32], &job, NOW)
             .is_err());
         job["adopt"] = if i == 1 { json!([h]) } else { json!([]) };
+        let (labels, learning) = memory::local_turn(&s.db, O, p, &sid, true).unwrap();
+        assert_eq!(learning, Some(digest(&(&preferences[i], 1))));
+        assert_eq!(labels.iter().any(|s| s == note), i == 1);
+        let preview = s
+            .bot_prepare(&c, &nonce().unwrap()[..32], &job, NOW)
+            .unwrap();
+        assert!(preview.disclosure["route"].get("turn").is_none());
+        assert!(!preview.disclosure.to_string().contains(note));
         call(&mut s, Some(p), job);
         s.workers.join().unwrap();
         let task: String =
@@ -164,6 +209,7 @@ fn directory_members_share_only_explicit_read_and_adoption() {
             .unwrap();
         let row = s.detail(p, &task).unwrap();
         assert_eq!(row["state"], "completed", "{row}");
+        assert!(row["routing"].get("turn").is_none());
         s.review(
             p,
             &task,
@@ -184,6 +230,20 @@ fn directory_members_share_only_explicit_read_and_adoption() {
            "task":task,"use_id":history["history"][0]["use_id"]}),
         );
         assert_eq!(credit.is_ok(), i == 1, "{credit:?}");
+        if i == 1 {
+            save(
+                &mut s,
+                &c,
+                json!({"action":"memory.revoke","domain":"session","session":sid,
+                    "target":preferences[i],"expected":1}),
+            );
+            s.learning_read(
+                &c,
+                &json!({"action":"learning.preview","domain":"bot","bot_id":bot,
+                    "task":task,"use_id":history["history"][0]["use_id"]}),
+            )
+            .unwrap();
+        }
         let derivative = s.learning(
             p,
             &sid,
@@ -193,9 +253,27 @@ fn directory_members_share_only_explicit_read_and_adoption() {
         assert_eq!(derivative.is_ok(), i == 1, "{derivative:?}");
         if let Ok(candidate) = derivative {
             let mut key = json!({"op":"approve","slug":candidate["slug"],"version":candidate["version"],"digest":candidate["digest"]});
-            s.learning(p, &sid, "learn", key.clone()).unwrap();
+            s.directory_access()
+                .unwrap()
+                .unwrap()
+                .learning(s.authority.as_ref().unwrap(), p, &sid, "learn", key.clone())
+                .unwrap();
             key["op"] = json!("method");
             s.learning(p, &sid, "learn", key.clone()).unwrap();
+            let mut load = key.clone();
+            load["op"] = json!("load");
+            s.learning(p, &sid, "learn", load).unwrap();
+            // Exercise the ordinary preview, admission, advance, unit claim
+            // and settlement paths using a skill derived from DIR3 evidence.
+            let ordinary = local(&mut s, 94);
+            assert_eq!(
+                ordinary["routing"]["turn"]["skill"]["digest"],
+                key["digest"]
+            );
+            recall.store(false, Ordering::Release);
+            assert!(learn::loaded(&s.db, O, p, &sid).unwrap().is_none());
+            recall.store(true, Ordering::Release);
+            assert!(learn::loaded(&s.db, O, p, &sid).unwrap().is_some());
             published = Some((sid, key));
         }
     }
@@ -205,7 +283,10 @@ fn directory_members_share_only_explicit_read_and_adoption() {
         json!({"action":"learning.propose","domain":"project","expected":0,
         "kind":"method","method":reference,"usage":"remove","recipient":members[0]}),
     );
-    let live = |s: &Store, i: usize| live_config(&s.db, O, p, members[i].as_str().unwrap()).is_ok();
+    let live = |s: &Store, i: usize| {
+        let _resources = gateway::prefetch(&s.db, O, p).unwrap();
+        live_config(&s.db, O, p, members[i].as_str().unwrap()).is_ok()
+    };
     assert!(!live(&s, 0));
     assert!(live(&s, 1));
     let rev = s

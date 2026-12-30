@@ -136,6 +136,7 @@ const api: Desktop = {
       return ipcRenderer.invoke("project-learning-template",{space,action,template})
     },
     available:()=>ipcRenderer.invoke("project-learning-available"),
+    eligible:(space,task)=>ipcRenderer.invoke("project-learning-eligible",{space,task}),
     clear:()=>ipcRenderer.invoke("project-learning-clear"),
     read:(space,request)=>ipcRenderer.invoke("project-learning-read",{space,request}),
     recover:async space=>{

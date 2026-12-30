@@ -277,17 +277,15 @@ impl Store {
 
     pub fn bot_read(&self, ctx: &Caller, request: &Value) -> Result<Value> {
         let a = self.bot_authority(ctx)?;
+        let _resources = gateway::prefetch(&self.db, &self.owner, ctx.project())?;
         let tx = self.db.unchecked_transaction().map_err(db_error)?;
         ctx.scope(&tx, &self.owner)?;
+        let recall = version(&tx)? == 11 && learning::enabled(&tx)?;
         let mut row = queries::read(&tx, &self.owner, ctx, request)?;
-        if version(&tx)? == 11
-            && (!ctx.enabled
-                || !self
-                    .workers
-                    .recall
-                    .as_ref()
-                    .is_some_and(|gate| gate.load(std::sync::atomic::Ordering::Acquire)))
-        {
+        if recall && !learning::enabled(&tx)? {
+            return Err(DENIED);
+        }
+        if version(&tx)? == 11 && (!ctx.enabled || !recall) {
             if let Some(obj) = row.as_object_mut() {
                 obj.remove("skills");
                 if let Some(items) = obj.get_mut("trials").and_then(Value::as_array_mut) {
@@ -327,6 +325,24 @@ impl Store {
         if action == "assignment.request" {
             return self.assignment_prepare(ctx, key, request, now);
         }
+        // Publication is a workspace operation whose trial belongs to an
+        // explicitly selected project. Check that project before discovery.
+        let project = if action == "bot.revision.publish" {
+            let space = request["space"]
+                .as_str()
+                .filter(|v| valid_id(v))
+                .ok_or(INVALID)?;
+            transition::authorize(&self.db, &self.owner, space)?;
+            space
+        } else {
+            ctx.project()
+        };
+        let _resources = (!matches!(
+            action,
+            "bot.pause" | "bot.binding.pause" | "bot.binding.revoke"
+        ))
+        .then(|| gateway::prefetch(&self.db, &self.owner, project))
+        .transpose()?;
         let tx = self.db.unchecked_transaction().map_err(db_error)?;
         ctx.check(&tx, &self.owner, action, true)?;
         let plan = identity::plan(&tx, &self.owner, ctx, key, request, now)?;
@@ -371,6 +387,13 @@ impl Store {
         }
         let a = self.bot_authority(ctx)?;
         let owner = &self.owner;
+        let resources = ctx
+            .space
+            .as_deref()
+            .or_else(|| intent.disclosure["project"]["space"].as_str())
+            .filter(|_| learning::uses_methods(&intent.disclosure["config"]))
+            .map(|space| gateway::prefetch(&self.db, owner, space))
+            .transpose()?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -432,7 +455,11 @@ impl Store {
             &intent.key,
             &intent.request_digest,
         )?;
-        a.commit_if_current(|| tx.commit().map_err(|_| "ERR_BOT_UNKNOWN"))?;
+        a.commit_if_current(|| {
+            learning::require_methods(&tx, &intent.disclosure["config"])?;
+            tx.commit().map_err(|_| "ERR_BOT_UNKNOWN")
+        })?;
+        drop(resources);
         if let Some(change) = enable {
             result["binding"] = self
                 .finish_binding(ctx, &plan.bot, change, now)
