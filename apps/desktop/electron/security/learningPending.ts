@@ -2,7 +2,7 @@ import {createHash,randomBytes} from "node:crypto"
 import {isAbsolute} from "node:path"
 import {journal,type Client,type DPAPI,type Operation} from "./pendingOperation"
 
-const actions=["memory.correct","memory.revoke","learning.propose","learning.withdraw"] as const
+const actions=["memory.correct","memory.revoke","learning.propose","learning.withdraw","history.correct","history.withdraw"] as const
 export type LearningAction=typeof actions[number]
 export type LearningOperation=Operation<LearningAction>
 export type LearningJournal=ReturnType<typeof learningJournal>
@@ -79,7 +79,8 @@ export function learningPending(slots:LearningJournal,send:Rpc){
   async function submit(space:Space,input:Fields,current:Current,bound:Current=current){
     const request={...input}, {action,domain}=request
     check(validAction(action)&&(domain==="personal"||domain==="project"||domain==="session"||domain==="bot")&&
-      (domain==="personal")===(space===null)&&(space!==null||action.startsWith("memory.")),changed)
+      (domain==="personal")===(space===null)&&(space!==null||action.startsWith("memory."))&&
+      (!action.startsWith("history.")||domain==="project"),changed)
     return exclusive(space,current,async prior=>{
       // A late terminal receipt consumes this gesture. A retry must come
       // from an explicit new review after the caller refreshes its state.

@@ -170,3 +170,170 @@ fn local_handoff_and_grant_require_their_own_presentation() {
     data["proof"]["recipient"] = Value::Null;
     assert!(intent(&actor, &data, action, Some(SPACE)).is_err());
 }
+
+fn correction(action: &str, local: bool) -> Value {
+    let recipient = if local { "" } else { TARGET };
+    let task = (!local).then_some(KEY);
+    let scope = if local { "session" } else { "project" };
+    let old = json!([
+        SESSION,
+        4,
+        1,
+        "goal",
+        agent_proto::sha256(CONTENT.as_bytes()),
+        task,
+        1
+    ])
+    .to_string();
+    let body = format!("{}\nupdated {{}}", "字".repeat(4000));
+    let new = json!([
+        if local { SESSION } else { KEY },
+        7,
+        1,
+        if local { "goal" } else { "response" },
+        agent_proto::sha256(body.as_bytes()),
+        task,
+        if local { 1 } else { 3 }
+    ])
+    .to_string();
+    let handle =
+        |raw: &str| agent_proto::digest(&("history.message.v1", KEY, SPACE, recipient, raw));
+    let withdraw = action == "history.withdraw";
+    let prior = if withdraw {
+        Some(handle(&new))
+    } else if local {
+        None
+    } else {
+        Some(handle("older"))
+    };
+    let expected = i64::from(prior.is_some());
+    json!({"action":action,"kind":"history","domain":"project","space":SPACE,
+        "project":{"space":SPACE,"name":"Example","gate":[true,1]},
+        "target":handle(&old),"source":handle(&new),"expected":expected,"revision":expected+1,
+        "policy":2,"network":false,"fee":0,"sources":2,"seal":TARGET,"previous":CONTENT,"content":body,
+        "proof":{"original":old,"replacement":new,"recipient":recipient,
+            "residence":if local {"local_only"} else {"sync_to_platform"},
+            "purpose":if local {"lookup"} else {"reference"},
+            "old_scope":scope,"new_scope":scope,"source_rev":0,"prior":prior}})
+}
+
+#[test]
+fn history_corrections_disclose_both_anchors_and_consequences_in_all_languages() {
+    let actor = ExecutionAuthority::desktop(TARGET, KEY).unwrap();
+    let ui = Lite::automated().unwrap();
+    for (action, effect) in [
+        ("history.correct", "history.replace"),
+        ("history.withdraw", "history.stop"),
+    ] {
+        for local in [true, false] {
+            let data = correction(action, local);
+            for (index, lang) in LOCALES.iter().enumerate() {
+                ui.set_locale(lang);
+                let frozen = intent(&actor, &data, action, Some(SPACE)).unwrap();
+                assert_eq!(frozen.request.target, "HistoryCorrection");
+                assert_eq!(
+                    frozen.request.target_digest,
+                    binding("HistoryCorrection", KEY, &data)
+                );
+                let receipt = ui
+                    .request(
+                        frozen,
+                        Arc::new(AtomicBool::new(true)),
+                        Instant::now() + Duration::from_secs(4),
+                    )
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(4))
+                    .unwrap();
+                let manifest = &receipt.challenge.manifest;
+                assert_eq!(manifest.effective_locale, *lang);
+                assert!(!manifest.fallback);
+                assert_eq!(manifest.required, HISTORY_FIELDS);
+                let shown = receipt.intent.render(manifest).unwrap();
+                for key in [
+                    action,
+                    effect,
+                    "history.user",
+                    if local {
+                        "history.local"
+                    } else {
+                        "history.assistant"
+                    },
+                    if local {
+                        "learning.session"
+                    } else {
+                        "learning.project"
+                    },
+                ] {
+                    assert!(shown.contains(&word(key).unwrap().0[index]), "{key}");
+                }
+                for key in ["target", "source", "previous", "content"] {
+                    assert!(shown.contains(&data[key].to_string()), "{key}");
+                }
+                assert!(
+                    shown.contains("Example") && shown.contains(SPACE) && shown.contains(SESSION)
+                );
+                assert!(shown.contains(&format!("{} → {}", data["expected"], data["revision"])));
+                assert_eq!(
+                    shown.contains(&words("history.cloud", &[TARGET]).unwrap().0[index]),
+                    !local
+                );
+                if let Some(prior) = data["proof"]["prior"].as_str() {
+                    assert!(shown.contains(prior));
+                }
+                assert!(receipt.valid());
+                assert!(!receipt.approved());
+            }
+        }
+    }
+}
+
+#[test]
+fn history_corrections_reject_swapped_text_invalid_roles_and_scope_changes() {
+    let actor = ExecutionAuthority::desktop(TARGET, KEY).unwrap();
+    let action = "history.correct";
+    let local = correction(action, true);
+    for (field, value) in [
+        ("previous", json!("edited")),
+        ("content", json!("changed")),
+        ("network", json!(true)),
+        ("source", local["target"].clone()),
+        ("sources", json!(1)),
+        ("revision", json!(2)),
+        ("session", json!(SESSION)),
+        ("domain", json!("session")),
+        ("kind", json!("memory")),
+    ] {
+        let mut bad = local.clone();
+        bad[field] = value;
+        assert!(
+            intent(&actor, &bad, action, Some(SPACE)).is_err(),
+            "{field}"
+        );
+    }
+    let raw = local["proof"]["replacement"].as_str().unwrap();
+    for (field, value) in [
+        ("replacement", json!(raw.replace("goal", "response"))),
+        ("replacement", json!(raw.replace(SESSION, KEY))),
+        ("recipient", json!(TARGET)),
+        ("purpose", json!("reference")),
+        ("old_scope", json!("project")),
+        ("prior", json!(TARGET)),
+        ("source_rev", json!(1)),
+        ("other", json!(null)),
+    ] {
+        let mut bad = local.clone();
+        bad["proof"][field] = value;
+        assert!(
+            intent(&actor, &bad, action, Some(SPACE)).is_err(),
+            "{field}"
+        );
+    }
+    assert!(intent(&actor, &local, action, None).is_err());
+    assert!(intent(&actor, &local, action, Some(KEY)).is_err());
+    let mut crossed = correction(action, false);
+    crossed["proof"]["new_scope"] = json!("session");
+    assert!(intent(&actor, &crossed, action, Some(SPACE)).is_err());
+    let mut withdraw = correction("history.withdraw", false);
+    withdraw["proof"]["prior"] = json!(TARGET);
+    assert!(intent(&actor, &withdraw, "history.withdraw", Some(SPACE)).is_err());
+}

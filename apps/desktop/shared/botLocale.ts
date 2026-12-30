@@ -8,6 +8,8 @@ export const botLocale={
   "lm.memory.revoke":["撤销记忆","Revoke memory","撤銷記憶"],
   "lm.learning.propose":["记录学习依据","Record learning evidence","記錄學習依據"],
   "lm.learning.withdraw":["撤回学习依据","Withdraw learning evidence","撤回學習依據"],
+  "lm.history.correct":["更正历史消息","Correct a past message","更正歷史訊息"],
+  "lm.history.withdraw":["撤销历史更正","Withdraw a correction","撤銷歷史更正"],
   "bm.execution":["执行方式","Execution mode","執行方式"],
   "bm.device":["本机清单","Local checklist","本機清單"],
   "bm.network":["联网模型 · 需确认","Online model · Review required","連線模型 · 需確認"],

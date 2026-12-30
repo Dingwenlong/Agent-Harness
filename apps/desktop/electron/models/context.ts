@@ -30,7 +30,8 @@ export function manualRequired(body:string,options:HistoryOptions){
 export function historyController(journal:()=>ContextJournal|undefined,approve:Approve){
   // Only short-lived locators cross IPC. Never cache original texts in the host.
   const refs=new Map<string,{scope:string;source:string;session:string;position:number;until:number}>()
-  const reset=()=>refs.clear()
+  let generation=0
+  const reset=()=>{generation++;refs.clear()}
   function sources(items:any[],scope:string,preview:boolean):HistorySource[]{
     ensure(Array.isArray(items)&&items.length<=64)
     const now=performance.now()
@@ -84,11 +85,13 @@ export function historyController(journal:()=>ContextJournal|undefined,approve:A
     if(await current()&&result?.status!=="unknown"&&result?.status!=="running")settle(store,pending,result)
   }
   async function find(host:Host,input:Search|Extract<ChatRequest,{op:"sources"}>,current?:ProjectScope){
+    const epoch=generation
     if(input.op==="sources"){
       const {space,session,position,version}=input
       ensure(exact(input,"action,op,position,session,space,version")&&current?.space===space&&current?.session===session&&
         Number.isSafeInteger(position)&&position>0&&Number.isSafeInteger(version)&&version>0)
       const result=await host.rpc("text.context",{action:"sources",position,version})
+      ensure(epoch===generation,stale)
       return sources(result.items,scopeRef(space,session),true)
     }
     ensure(hex(input.space,32)&&hex(input.session,32)&&
@@ -111,9 +114,11 @@ export function historyController(journal:()=>ContextJournal|undefined,approve:A
     ensure(exact(input,"action,blank,op,query,session,space")&&
       typeof input.query==="string"&&!input.query.includes("\0")&&Buffer.byteLength(input.query)<=512)
     const result=await host.rpc("text.context",{action:"find",space,query:input.query,...blank?{blank:true}:{}})
+    ensure(epoch===generation,stale)
     return sources(result.items,scope,false)
   }
   async function prepare(host:Host,d:any,input:Request){
+    const epoch=generation
     const {space,session,body="",options={}}=input
     ensure(validOptions(options)&&typeof body==="string"&&Buffer.byteLength(body)<=16384)
     if(!d.history||chatKind(body)!=="text"){
@@ -124,6 +129,7 @@ export function historyController(journal:()=>ContextJournal|undefined,approve:A
     ensure(store)
     const self=store
     const state=await host.rpc("text.context",{action:"status"})
+    ensure(epoch===generation,stale)
     const {registration,policy,granted}=state
     ensure(state.supported===true&&registration===self.registration_ref&&granted===d.granted&&
       hex(state.recipient)&&range(policy?.read)&&range(policy?.future)&&hex(policy.revision))
@@ -134,7 +140,7 @@ export function historyController(journal:()=>ContextJournal|undefined,approve:A
     const history:HistoryPreview={account:d.account,model:d.model,read:policy.read,future:policy.future,items:[],
       project:policy.project==="project"||policy.projectFuture==="project",pending:list().length>0}
     const validUntil=performance.now()+120_000
-    function live(){return performance.now()<validUntil&&journal()===self}
+    function live(){return epoch===generation&&performance.now()<validUntil&&journal()===self}
     function locate(ref:string){
       const row=refs.get(ref)
       ensure(row&&row.scope===scope_ref&&performance.now()<row.until)
@@ -155,7 +161,7 @@ export function historyController(journal:()=>ContextJournal|undefined,approve:A
 
     async function resolve(op:ContextOperation,interactive=false,permit?:()=>Promise<boolean>){
       let result=await lookup(host,op)
-      if(interactive)ensure(live()&&await permit?.(),stale)
+      if(interactive)ensure(live()&&await permit?.()&&live(),stale)
       if(result?.status==="unknown"&&interactive){
         const now=await host.rpc("text.context",{action:"status"})
         ensure(equal(now,state)&&await permit?.(),stale)
@@ -172,7 +178,7 @@ export function historyController(journal:()=>ContextJournal|undefined,approve:A
       return settle(self,op,result)
     }
     async function control(input:any,permit:()=>Promise<boolean>){
-      ensure(live()&&await permit(),stale)
+      ensure(live()&&await permit()&&live(),stale)
       const {op,choice}=input
       ensure(exact(input,op==="policy"?"action,choice,op,ticket":"action,op,ticket"))
       if(op==="recover"){
@@ -184,13 +190,13 @@ export function historyController(journal:()=>ContextJournal|undefined,approve:A
       ensure(op==="grant"&&!granted||op==="policy"&&granted&&exact(choice,"future,read")&&
         (range(choice.read)&&range(choice.future)||choice.read==="disable_project"&&choice.future==="none"))
       if(!await approve({...info,choice}))return {cancelled:true}
-      ensure(live()&&await permit(),stale)
+      ensure(live()&&await permit()&&live(),stale)
       // A native dialog may outlive an account switch or a policy change
       // from another client. Check both projections before recording a write.
       ensure(equal(await host.rpc("text.delivery",{}),d)&&
-        equal(await host.rpc("text.context",{action:"status"}),state)&&live()&&await permit(),stale)
+        equal(await host.rpc("text.context",{action:"status"}),state)&&live()&&await permit()&&live(),stale)
       let consumed=false
-      const valid=async()=>live()&&await permit()
+      const valid=async()=>live()&&await permit()&&live()
       const check=(name:string,expected:object)=>(kind:string,details:object)=>{
         if(consumed)return false
         consumed=true
@@ -225,6 +231,7 @@ export function historyController(journal:()=>ContextJournal|undefined,approve:A
           const {mode,manual=[],excluded=[]}=options
           const args={...mode?{mode}:{},manual:manual.map(locate),excluded:excluded.map(locate)}
           const preview=await host.rpc("text.context",{action:"preview",id:key,text:body,options:args})
+          ensure(live(),stale)
           const {enabled,preview_ref,op_digest,request_digest,bytes,automatic_bytes,items}=preview
           ensure(typeof enabled==="boolean"&&Array.isArray(items)&&range(preview.read)&&preview.future===policy.future)
           ensure(!manualRequired(body,options)||items.length>0||!manual.length&&!refersToHistory(body),"ERR_HISTORY_CHOOSE")

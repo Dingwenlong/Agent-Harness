@@ -13,6 +13,7 @@ export type MemberChannel={
 }
 export type PlanCopy = {origin:string; goal:string; answer:string}
 export type ProjectBridge = {
+  onContextReset?:(reset:()=>void)=>void
   bindMember?:(channel:MemberChannel)=>void
   recipient?:(enabled:boolean)=>void
   contextJournal?:()=>import("../security/pendingOperation").ContextJournal|undefined

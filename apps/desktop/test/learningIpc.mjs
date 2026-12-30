@@ -33,7 +33,7 @@ const storage={isEncryptionAvailable:()=>true,encryptString:raw=>{
   encrypted.set(token.toString("hex"),raw)
   return token
 },decryptString:token=>encrypted.get(token.toString("hex"))}
-let disposition="accepted",lookup="unknown",commits=0,reads=0
+let disposition="accepted",lookup="unknown",commits=0,reads=0,corrections=false
 const hellos=[]
 const mutations=["bot.pause","bot.archive","bot.binding.pause","bot.binding.revoke","bot.binding.enable"]
 const botId="c".repeat(32)
@@ -44,14 +44,22 @@ async function service(req){
     assert.equal(req.owner,owner)
     const allowed=req.learning===true
     const caps=[...capabilities]
+    if(corrections)caps.push("history_correction_v1")
     if(allowed)caps.push("memory_read_v1","memory_decision_v1","learning_read_v1","learning_decision_v1")
     if(req.bots)caps.push("bot_read_v1","bot_receipt_v1","assignment_request_v1","bot_maintenance_v1","bot_binding_v1","bot_manage_v1")
     return {capability:req.op,client_id:sha("client"),registration_ref:sha("registration"),pending_root:root,capabilities:caps,
       ...req.bots&&{bot_workspace:sha("bot workspace"),bot_actions:["operation.get","bot.list","bot.binding.list",...mutations]},
-      learning_workspace:sha("workspace"),learning_actions:allowed?[...actions,"learning.preview","learning.propose","memory.correct","learning.authorizations"]:actions}
+      learning_workspace:sha("workspace"),learning_actions:[...actions,
+        ...allowed?["learning.preview","learning.propose","memory.correct","learning.authorizations"]:[],
+        ...corrections?["history.list","history.withdraw",...allowed?["history.correct"]:[]]:[]]}
   }
   if(req.op==="session.open")return {...req,draft:{goal:"",kind:"",sources:[],model:"auto"}}
   if(req.op==="bot.read"){
+    if(req.request.action==="history.list"){
+      const message={target,session,position:1,version:2,role:"goal",text:"private original",residence:"local",
+        revision:0,state:"current",scope:"session",audience:sha(""),selectable:true}
+      return {items:[message,{...message,target:sha("next"),position:2,text:"private replacement"}]}
+    }
     if(req.request.action.startsWith("bot."))return {items:[{bot_id:botId}]}
     if(req.request.action==="learning.preview"){
       assert.equal(req.space,"9".repeat(32))
@@ -68,7 +76,8 @@ async function service(req){
     if(disposition==="lost")throw Error("untrusted failure details")
     return {status:"accepted",request_digest:digest,target,result_digest:sha("result"),accepted_ms:3,revision:2}
   }
-  if(req.op==="operation.get")return {status:lookup,request_digest:digest}
+  if(req.op==="operation.get")return {status:lookup,request_digest:digest,
+    ...lookup==="accepted"&&{target,result_digest:sha("accepted"),accepted_ms:3,revision:1}}
   assert.fail(req.op)
 }
 
@@ -86,7 +95,7 @@ async function start(enabled,members=false){
     undefined,{storage,releaseRuns:async()=>{}})
   await bridge.ensureLedger()
   const call=(name,payload)=>channels.get("project-"+name)(payload)
-  return {call,applyLocale,prompts,close:async()=>{
+  return {bridge,call,applyLocale,prompts,close:async()=>{
     disconnected.resolve()
     await new Promise(r=>setImmediate(r))
   }}
@@ -196,6 +205,35 @@ try{
   }
   assert.equal(commits,2)
   await c.close()
+  corrections=true
+  const d=await start(true)
+  const listHistory={space,request:{domain:"project",action:"history.list"}}
+  assert.equal((await d.call("learning-available")).corrections,"edit")
+  const correct=async()=>{
+    const {items:[old,next]}=await d.call("learning-read",listHistory)
+    return {space,request:{domain:"project",action:"history.correct",target:old.target,expected:old.revision,
+      source:next.target,source_rev:next.revision}}
+  }
+  const retired=await correct()
+  d.bridge.recipient(true)
+  await assert.rejects(d.call("learning-read",listHistory),/ERR_LEARNING_CHANGED/)
+  d.bridge.recipient(false)
+  await assert.rejects(d.call("learning-apply",retired),/ERR_LEARNING_CHANGED/)
+  let invalidated=0
+  d.bridge.onContextReset(()=>{invalidated++})
+  disposition="lost"
+  await assert.rejects(d.call("learning-apply",await correct()),/ERR_LEARNING_UNKNOWN/)
+  assert.equal(invalidated,1)
+  assert.equal(commits,3)
+  for(const raw of encrypted.values())assert(!raw.includes("private original")&&!raw.includes("private replacement"))
+  await d.close()
+  const e=await start(false)
+  assert.equal((await e.call("learning-available")).corrections,"withdraw")
+  lookup="accepted"
+  assert.equal(await e.call("learning-recover",space),"accepted")
+  assert.equal(await e.call("learning-recover",space),"none")
+  assert.equal(commits,3,"lookup cannot resubmit the correction")
+  await e.close()
   console.log("B3 isolated desktop: opt-in handshake, session switch, restart lookup, three-language recovery and maintenance passed")
 }finally{
   await rm(root,{recursive:true,force:true})

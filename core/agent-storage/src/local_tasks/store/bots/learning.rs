@@ -101,19 +101,21 @@ fn authorized_detail(
     }
     Ok(None)
 }
+mod corrections;
 mod evidence;
 #[cfg(test)]
 mod tests;
 mod write;
 
 pub const READ: &[&str] = &[
+    "history.list",
     "memory.list",
     "learning.preview",
     "learning.list",
     "learning.authorizations",
 ];
-pub const WRITE: &[&str] = &["memory.correct", "learning.propose"];
-pub const MAINTENANCE: &[&str] = &["memory.revoke", "learning.withdraw"];
+pub const WRITE: &[&str] = &["memory.correct", "learning.propose", "history.correct"];
+pub const MAINTENANCE: &[&str] = &["memory.revoke", "learning.withdraw", "history.withdraw"];
 pub fn action(name: &str) -> bool {
     WRITE.contains(&name) || MAINTENANCE.contains(&name)
 }
@@ -143,6 +145,7 @@ struct Request {
     method: Option<method_scope::Key>,
     recipient: Option<String>,
     page: Option<u32>,
+    query: Option<String>,
 }
 impl Request {
     fn method_tightening(&self) -> bool {
@@ -156,6 +159,13 @@ impl Request {
             return Err(INVALID);
         }
         let r: Self = serde_json::from_value(v.clone()).map_err(|_| INVALID)?;
+        if r.action.starts_with("history.") {
+            corrections::validate(&r, v)?;
+            return Ok(r);
+        }
+        if r.query.is_some() {
+            return Err(INVALID);
+        }
         if !matches!(
             r.domain.as_str(),
             "personal" | "project" | "session" | "bot"
@@ -274,7 +284,7 @@ impl<'a> Domain<'a> {
         // Maintenance lists disclose only the revocation handles, even if a
         // session is archived or the project/member has since been paused.
         let maintenance = MAINTENANCE.contains(&r.action.as_str())
-            || (!c.enabled && r.action == "memory.list")
+            || (!c.enabled && matches!(r.action.as_str(), "memory.list" | "history.list"))
             || r.action == "learning.authorizations"
             || r.method_tightening();
         if !installed(db)?
@@ -282,7 +292,9 @@ impl<'a> Domain<'a> {
             || !hex(&c.workspace, 64)
             || (!maintenance && !c.enabled)
             || (!maintenance
-                && (r.method.is_some() || r.action == "learning.list")
+                && (r.method.is_some()
+                    || r.action == "learning.list"
+                    || r.action.starts_with("history."))
                 && !enabled(db)?)
             || (r.domain == "personal") != c.space.is_none()
         {
@@ -427,6 +439,9 @@ fn lookup(
         }
         None => home(db, o)?,
     };
+    if action_name.starts_with("history.") {
+        return corrections::lookup(db, o, c, action_name, key, hash);
+    }
     // Personal and Home share a physical primary key. Detect a collision even
     // if the caller supplies the other scope's exact receipt digest.
     let row=db.query_row("SELECT request_digest,target,revision,result_digest,accepted_ms,domain='personal' FROM learning_decision
@@ -473,19 +488,31 @@ impl Store {
                 let (rev,last):(i64,String)=tx.query_row("SELECT count(*),coalesce(max(printf('%020d',rowid)||result_digest),'')
                     FROM learning_decision WHERE owner_id=? AND space_id=? AND (domain='personal')=?",
                     params![self.owner,s,c.space.is_none()], |r|Ok((r.get(0)?,r.get(1)?))).map_err(db_error)?;
-                Ok(json!({"revision":rev,"digest":digest(&(&c.workspace,&c.registration,&s,rev,last,transition::gate(tx,&self.owner,&s)?))}))
+                let (extra,head) = if c.space.is_some() {
+                    tx.query_row("SELECT count(*),coalesce(max(printf('%020d',rowid)||decision_digest),'')
+                        FROM history_corrections WHERE owner_id=? AND space_id=?",
+                        params![self.owner,s], |r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).map_err(db_error)?
+                } else { (0,String::new()) };
+                Ok(json!({"revision":rev+extra,"digest":digest(&(&c.workspace,&c.registration,&s,rev,last,extra,head,transition::gate(tx,&self.owner,&s)?))}))
             });
         }
         let r = Request::parse(v)?;
         let _resources = c
             .space
             .as_deref()
-            .filter(|_| c.enabled && r.action != "learning.authorizations")
+            .filter(|_| {
+                c.enabled
+                    && !matches!(
+                        r.action.as_str(),
+                        "learning.authorizations" | "history.list"
+                    )
+            })
             .map(|space| gateway::prefetch(&self.db, &self.owner, space))
             .transpose()?;
         self.learning_reader(c, |tx| {
             let d = Domain::bind(tx, &self.owner, c, &r)?;
             match r.action.as_str() {
+                "history.list" => corrections::list(&d, !c.enabled),
                 "memory.list" => d.list(!c.enabled),
                 "learning.authorizations" => method_scope::authorizations(
                     tx,
@@ -553,7 +580,10 @@ impl Store {
             .space
             .as_deref()
             .filter(|_| {
-                c.enabled && !r.method_tightening() && !MAINTENANCE.contains(&r.action.as_str())
+                c.enabled
+                    && !r.action.starts_with("history.")
+                    && !r.method_tightening()
+                    && !MAINTENANCE.contains(&r.action.as_str())
             })
             .map(|space| gateway::prefetch(&self.db, &self.owner, space))
             .transpose()?;
@@ -596,6 +626,7 @@ impl Store {
             .as_deref()
             .filter(|_| {
                 c.enabled
+                    && !intent.action.starts_with("history.")
                     && !method_tightening(&intent.request)
                     && !MAINTENANCE.contains(&intent.action.as_str())
             })
@@ -654,7 +685,10 @@ impl Store {
             return Err(DENIED);
         }
         auth.commit_if_current(|| {
-            if request.method.is_some() && !request.method_tightening() && !enabled(&tx)? {
+            if (request.method.is_some() && !request.method_tightening()
+                || request.action == "history.correct")
+                && !enabled(&tx)?
+            {
                 return Err(DENIED);
             }
             tx.commit().map_err(|_| "ERR_LEARNING_UNKNOWN")

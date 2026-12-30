@@ -167,6 +167,13 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
         let acl = json!({"op":"bot.read","space":home,"request":{
             "action":"learning.authorizations","domain":"project"}});
         let actions = hello["learning_actions"].as_array().unwrap();
+        assert!(hello["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("history_correction_v1")));
+        for name in ["history.list", "history.correct", "history.withdraw"] {
+            assert!(actions.contains(&json!(name)));
+        }
         assert!(!actions.contains(&json!("learning.list")));
         assert!(actions.contains(&json!("learning.authorizations")));
         assert_eq!(rpc(&mut ch, &t, acl.clone()).unwrap(), json!({"items":[]}));
@@ -225,6 +232,28 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
         let mut renewed = base.clone();
         ch.negotiate(&mut t, false, true, &mut renewed);
         ui.set_locale("en");
+        // Exercise the real task host, without a bot or a signed-in model.
+        let sid = &nonce().unwrap()[..32];
+        store(&t, Some(home), true, |db,_| {
+            let mut generation=json!(0);
+            for goal in ["scene-10","scene-11"] {
+                generation=db.write_session(serde_json::from_value(json!({
+                    "space":home,"id":sid,"generation":generation,"goal":"","model":"auto","kind":"","sources":[],
+                    "message":{"goal":goal,"response":"ack","edit":false}
+                })).unwrap())?;
+            }
+            Ok(())
+        }).unwrap();
+        let history = json!({"op":"bot.read","space":home,"request":{
+            "action":"history.list","domain":"project","query":"scene-"}});
+        let rows = rpc(&mut ch, &t, history.clone()).unwrap();
+        let old = &rows["items"][1];
+        assert_eq!(old["text"], "scene-10");
+        let replace = json!({"action":"history.correct","domain":"project","expected":0,
+            "target":old["target"],"source":rows["items"][0]["target"],"source_rev":0});
+        let receipt = submit(&mut ch, &t, replace.clone(), Some(home));
+        assert_eq!(receipt["target"], old["target"]);
+        assert_eq!(receipt["revision"], 1);
         let mut query = prepare(&mut ch, &t, correct.clone(), None).unwrap();
         let saved = rpc(&mut ch, &t, query.clone()).unwrap();
         assert_eq!(saved["status"], "accepted", "{saved}");
@@ -294,6 +323,19 @@ fn desktop_learning_lite_three_languages_and_maintenance_only() {
         let mut resume = base;
         off.negotiate(&mut t, false, false, &mut resume);
         let actions = resume["learning_actions"].as_array().unwrap();
+        assert!(!actions.contains(&json!("history.correct")));
+        assert_eq!(prepare(&mut off, &t, replace, Some(home)), Err(DENIED));
+        let previous = rpc(&mut off, &t, history.clone()).unwrap();
+        assert_eq!(previous["items"].as_array().unwrap().len(), 1);
+        assert_eq!(previous["items"][0]["state"], "replaced");
+        submit(
+            &mut off,
+            &t,
+            json!({"action":"history.withdraw","target":old["target"],
+            "domain":"project","expected":1}),
+            Some(home),
+        );
+        assert_eq!(rpc(&mut off, &t, history).unwrap()["items"], json!([]));
         assert!(!actions.contains(&json!("learning.list")));
         assert!(actions.contains(&json!("learning.authorizations")));
         assert!(actions.contains(&json!("learning.propose")));

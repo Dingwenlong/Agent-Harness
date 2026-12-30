@@ -13,6 +13,31 @@ const TTL: Duration = Duration::from_secs(120);
 const MAX_PROOFS: usize = 128;
 const PAGE_BYTES: usize = 60 * 1024;
 
+/// Recheck original access independently of the current correction head.
+/// A superseded local goal can still be inspected or corrected again.
+pub(in crate::local_tasks::store) fn correction_goal(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    session: &str,
+    position: i64,
+    version: i64,
+) -> Result<Option<String>> {
+    let anchored: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM history_local_anchor
+           WHERE owner_id=?1 AND space_id=?2 AND session_id=?3
+             AND json_extract(anchor,'$[1]')=?4 AND json_extract(anchor,'$[2]')=?5)",
+            params![owner, space, session, position, version],
+            |r| r.get(0),
+        )
+        .map_err(db_error)?;
+    if !anchored {
+        return Ok(None);
+    }
+    Ok(source::visible(db, owner, space, session, position, version)?.map(source::Turn::into_goal))
+}
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Query {
@@ -27,6 +52,7 @@ pub struct Query {
 
 #[derive(Clone)]
 struct Position {
+    priority: i64,
     touched: i64,
     session: String,
     position: i64,
@@ -219,17 +245,36 @@ impl History {
         };
         // The cursor refers to the last inspected role, not a count or an
         // offset. Include that turn once more if it has another role.
-        let mut select=db.prepare("SELECT h.touched,t.session_id,t.position,t.version
+        // Sorting by the effective target does not remove older originals.
+        // Include the sort key in the cursor so paging never promotes an
+        // already inspected result merely because its timestamp is older.
+        let corrected = if db
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .map_err(db_error)?
+            == 11
+        {
+            "SELECT c.session_id,json_extract(c.anchor,'$[1]'),json_extract(c.anchor,'$[2]')
+             FROM history_local_choice c JOIN history_heads d USING(owner_id,space_id,residence,purpose,recipient)
+             WHERE c.owner_id=?1 AND c.space_id=?2 AND d.decision='replace' AND d.replacement=c.anchor"
+        } else {
+            "SELECT NULL,NULL,NULL WHERE 0"
+        };
+        let mut select=db.prepare(&format!("WITH matches AS (
+           SELECT h.touched,t.session_id,t.position,t.version,
+             (t.session_id,t.position,t.version) IN ({corrected}) AS priority
            FROM visible_sessions h JOIN session_turns t USING(owner_id,space_id,session_id)
            WHERE h.owner_id=?1 AND h.space_id=?2 AND h.archived=0
-           AND (?3 IS NULL OR (h.touched,t.session_id,t.position,t.version)<=(?3,?4,?5,?6))
            AND t.version=(SELECT max(v.version) FROM session_turns v
              WHERE v.owner_id=t.owner_id AND v.space_id=t.space_id AND v.session_id=t.session_id AND v.position=t.position)
-           ORDER BY h.touched DESC,t.session_id DESC,t.position DESC,t.version DESC LIMIT 256").map_err(db_error)?;
+           )
+           SELECT touched,session_id,position,version,priority FROM matches
+           WHERE (?3 IS NULL OR (priority,touched,session_id,position,version)<=(?3,?4,?5,?6,?7))
+           ORDER BY priority DESC,touched DESC,session_id DESC,position DESC,version DESC LIMIT 256")).map_err(db_error)?;
         let mut rows = select
             .query(params![
                 owner,
                 space,
+                start.as_ref().map(|s| s.priority),
                 start.as_ref().map(|s| s.touched),
                 start.as_ref().map(|s| &s.session),
                 start.as_ref().map(|s| s.position),
@@ -243,6 +288,7 @@ impl History {
         while let Some(r) = rows.next().map_err(db_error)? {
             scanned += 1;
             let mut p = Position {
+                priority: r.get(4).map_err(db_error)?,
                 touched: r.get(0).map_err(db_error)?,
                 session: r.get(1).map_err(db_error)?,
                 position: r.get(2).map_err(db_error)?,
@@ -258,7 +304,8 @@ impl History {
             let first = start
                 .as_ref()
                 .filter(|s| {
-                    s.touched == p.touched
+                    s.priority == p.priority
+                        && s.touched == p.touched
                         && s.session == p.session
                         && s.position == p.position
                         && s.version == p.version

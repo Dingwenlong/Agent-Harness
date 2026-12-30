@@ -9,6 +9,10 @@
 .history-reader .history-item p{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .history-reader .history-selection{border:1px solid var(--line);border-radius:10px;padding:12px}
 .history-selection p{max-height:26vh;overflow:auto;user-select:text}
+.history-corrections .row{flex-wrap:wrap;gap:8px}
+.history-corrections .hc-review{display:grid;gap:8px;min-width:0}
+.history-corrections .history-selection p{max-height:17vh}
+.history-corrections button{white-space:normal;overflow-wrap:anywhere}
 .session-status .history-open+div{display:inline-flex;vertical-align:middle}
 @media(max-width:1050px){.history-open span{display:none}}
 .ctx-line,.ctx-reader .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

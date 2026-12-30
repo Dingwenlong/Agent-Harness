@@ -524,11 +524,17 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
   type Turn={bound:ReturnType<typeof attach>;ticket:string;sent:HomeRequest;running:boolean;accepted?:boolean;context?:ActiveHistory}
   let homeTurn:Turn|undefined
   let recipient=false,recipientGeneration=0
+  function discardPreview(){
+    recipientGeneration++
+    homeReady=undefined
+    offered=undefined
+    history.reset()
+  }
+  projects.onContextReset?.(discardPreview)
   handle("personal-recipient",async enabled=>{
     if(typeof enabled!=="boolean")return false
-    recipientGeneration++
+    discardPreview()
     recipient=enabled
-    homeReady=undefined
     projects.recipient?.(enabled)
     return true
   })
@@ -560,7 +566,8 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     const {action,ticket}=input
     const receiver=recipientGeneration
     const ordinary=()=>!recipient&&receiver===recipientGeneration
-    if((action==="prepare"||action==="send")&&!ordinary())return {error:"ERR_POLICY_CHANGED"}
+    const personal=action==="prepare"||action==="send"||action==="context"
+    if(personal&&!ordinary())return {error:"ERR_POLICY_CHANGED"}
     if((action==="prepare"||action==="send")&&isLearnCommand(input.body))return {error:"ERR_INVALID_REQUEST"}
     const keys=Object.keys(input).sort().join(",")
     if(action==="prepare"?!(keys==="action,config,model,session,space"||
@@ -576,7 +583,7 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
     const doc=generation
     const turn=homeTurn
     const current=async(bound:ReturnType<typeof attach>)=>sameScope(await projects.scope())&&
-      !!leaseScope&&doc===generation&&bound===channel&&bound.live()&&!text.owner()
+      !!leaseScope&&doc===generation&&bound===channel&&bound.live()&&!text.owner()&&(!personal||ordinary())
     if(action==="save"){
       if(!turn||turn.ticket!==ticket||!turn.accepted||turn.bound!==channel||!foreground())return {error:"ERR_POLICY_CHANGED"}
       return work(win,turn.sent.kind==="plan"?"saveProject":"save",{id:turn.sent.id},"work",true)
@@ -587,16 +594,18 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
         if(!foreground())throw "ERR_POLICY_CHANGED"
         if(input.op==="find"||input.op==="locate"||input.op==="sources"){
           const scope=await projects.scope()
+          if(!ordinary())throw "ERR_POLICY_CHANGED"
           const bound=await connected(doc,scope)
+          if(!ordinary()||!sameScope(scope))throw "ERR_POLICY_CHANGED"
           const items=await history.find(bound,input,scope)
-          if(!foreground()||!sameScope(await projects.scope())||doc!==generation||!bound.live())throw "ERR_POLICY_CHANGED"
+          if(!sameScope(await projects.scope())||!foreground()||doc!==generation||!ordinary()||bound!==channel||!bound.live())throw "ERR_POLICY_CHANGED"
           return {items}
         }
         const ready=homeReady
         if(!ready?.context||ticket!==ready.offer.preview.ticket)throw "ERR_POLICY_CHANGED"
         homeReady=undefined
         const {bound,offer,context}=ready
-        if(!await current(bound)||!offer.match(await bound.rpc("text.delivery")))throw "ERR_POLICY_CHANGED"
+        if(!await current(bound)||!offer.match(await bound.rpc("text.delivery"))||!ordinary())throw "ERR_POLICY_CHANGED"
         const result=await context.control(input,async()=>await current(bound)&&foreground())
         if(!await current(bound))throw "ERR_POLICY_CHANGED"
         return result
@@ -606,12 +615,14 @@ export function registerPersonal(win:BrowserWindow,handle:Register,studio:Worksp
         const scope=await projects.scope()
         if(!scope||scope.space!==input.space||scope.session!==input.session)throw "ERR_SCOPE_INVALID"
         const bound=await connected(doc,scope)
+        if(!ordinary())throw "ERR_POLICY_CHANGED"
         const state=await bound.rpc("text.status")
-        if(state.model!==input.model||state.config!==input.config)throw "ERR_POLICY_CHANGED"
+        if(!ordinary()||state.model!==input.model||state.config!==input.config)throw "ERR_POLICY_CHANGED"
         const delivery=await bound.rpc("text.delivery").catch(async(error:unknown)=>{
           if(error==="ERR_PROJECT_RULE")await history.reconcileBlocked(bound,scope,()=>current(bound))
           throw error
         })
+        if(!ordinary())throw "ERR_POLICY_CHANGED"
         const offer=homeOffer(delivery,state)
         const context=await history.prepare(bound,delivery,input)
         if(!await current(bound)||!ordinary()||offer.preview.session!==scope.session.slice(0,8))throw "ERR_POLICY_CHANGED"

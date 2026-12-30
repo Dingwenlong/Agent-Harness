@@ -1,6 +1,6 @@
 # V0.2.2 B3 实施记录
 
-**第一批与第二批方法及交接已签核，第三批长会话更正与预算对照获准启动。** [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。第一批对应 `69d17e2`、`045a318`。本页记录在隔离资料根中验证的能力。B3 的 16 项主验仍需分批取证，[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
+**第一批与第二批方法及交接已签核，第三批长会话更正与预算对照待独立复核。** [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。第一批对应 `69d17e2`、`045a318`。本页记录在隔离资料根中验证的能力。B3 的 16 项主验仍需分批取证，[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
 
 ## 进入与退出
 
@@ -152,7 +152,36 @@ node --no-warnings docs/v0.2.2/ctsk11/legacy.mjs
 
 存储定向回归通过记忆、技能、目录 25 项及清单恢复、控制台、事件、派发 22 项。扩展后的同会话用例另用 `ctsk9-rehearsal` 复跑，计数不重复累加。守护进程 `runtime-isolation` 通过 7 项，含套餐及四家 API 的合成账本复核、目录扫描、原生清单、派发与 Lite。桌面通过 8 个脚本和隔离配对用例。默认 Release 守护构建、桌面构建、`verify-build.mjs` 和 `tsc --noEmit` 通过。本轮未变更 CTSK 11 或 DIR3 模式，未连接真实模型。
 
-## 后续批次
+## 第三批长会话更正与预算对照
+
+第二批签核记录为 `34fa139`。第三批沿用冻结的 CTSK 11 与 DIR3。默认建库仍为 CTSK 8，两个构建开关 `--learning`、`--bots` 默认关闭。
+
+### CTX-07 验证路径
+
+1. **找回原文。** 在普通对话的「找回历史」中打开[更正历史](../../apps/desktop/web/features/chat/corrections.tsx)。本机路径不要求 ChatGPT 账号或启用成员。输入关键词后分页核对，选择旧原文和替代原文。每页至多 12 条，每端须有完整、非空且不超过 4096 个 UTF-16 单元的可披露正文。超长消息不截断作更正。成员收件模式、跨项目、跨受众、跨驻留、仅限本会话却跨会话的组合均不得提交。普通正文里的「更正」不赋予决定权。
+2. **本人确认。** [守护进程](../../core/agent-daemon/src/desktop/bots.rs)协商 `history_correction_v1`。只读 `history.list` 由主进程转换为窗口内短引用。[Lite](../../core/agent-daemon/src/runtime/lite/disclosure/learning/history.rs)单列两端原文、角色、轮次、版本、原关系、接收范围和修订。取消不追加记录。实际写入仅走项目域 `history.correct` 或 `history.withdraw`，沿用 `pending-learning-v1` 和 `operation.get`。个人执行端仅重验历史。
+3. **写入与撤销。** [同一任务事务](../../core/agent-storage/src/local_tasks/store/bots/learning/corrections.rs)重查两端、原头修订及上游。确认期间本项目任何更正变化都会要求重新核对。原件保持不变，`history_corrections` 追加决定，本机审计只记绑定回执，不复制正文。关闭学习后仅列双方仍可读的可撤关系。撤销保留原文和否决历史，不自动恢复旧结论，不写记忆、技能或联网许可。
+4. **查用分离。** [本机检索](../../core/agent-storage/src/local_tasks/store/checklist/history.rs)允许回看有权原件。本机更正只引用能核实的请求，不将本机回复当作可信答案。[云端候选](../../core/agent-storage/src/local_tasks/store/history/source.rs)另核接收方、复用许可、来源清单和全部依赖。[关键词筛选](../../core/agent-storage/src/local_tasks/store/history/assembly/ranked.rs)先核名称、版本和数字再限定候选，更正优先，冲突要求手选。「上一条」仍只认真实尾轮。没有启用联网索引或语义服务。
+
+| 层次 | 隔离复核依据 |
+|---|---|
+| 检索与撤权 | [长会话样本](../../core/agent-storage/src/local_tasks/store/history/tests/ranked.rs)覆盖第 66 轮回找首条、前缀相似版本与数字、伪更正、在途失效及两级引用撤权重开。[本机样本](../../core/agent-storage/src/local_tasks/store/checklist/history/tests.rs)核置顶、翻页、原文回看及原件变更。 |
+| 决定与查账 | [写入回归](../../core/agent-storage/src/local_tasks/store/history/tests/corrections.rs)核同键查账、摘要冲突、维护撤销、双端范围隔离、并发改指及原文编辑。即使外发文本相同，决定变化也使旧审批摘要失效。 |
+| 桌面与原生端 | [桌面隔离](../../apps/desktop/test/learningCutover.mjs)从 8 顺序迁至 11，检查本机入口、拒绝非法目标和关开关回接。[原生测试](../../core/agent-daemon/src/desktop/bots/tests.rs)在测试专用确认宿主走提交、查读和撤销。[三语披露](../../core/agent-daemon/src/runtime/lite/disclosure/learning/tests.rs)覆盖原文、角色和范围被调换。 |
+
+### WORK-10 对照范围
+
+[等预算对照与复跑命令](work-comparison.md)单列记忆开关、技能开关、技能版本、模型版本和上下文粒度。每组 7 个合成根，关键样本每侧重复 5 次，合计 75 对、150 次执行。保留失败和消耗，样本、授权、预算或结算不完整时不作收益推断。真实后续任务观察为 0，模拟计量不计入渠道实测。
+
+### 第三批定向复验
+
+- Release 存储回归 30 项通过。复跑命令为 `cargo test --release --offline --locked -p agent-daemon -p agent-storage --lib -- history::tests:: history::assembly::ranked --test-threads=3`。单搜数字允许多个完整命中，完整词优先于前缀。组合查询另验名称、版本和数字必须同时匹配。
+- 默认 Release 守护构建、桌面默认构建、`verify-build.mjs` 和 `tsc --noEmit` 通过。冻结 SQL 与第二批一致。
+- `runtime-isolation` 下 `runtime::lite::disclosure::learning` 与 `desktop::bots::tests::desktop_learning_lite` 共 6 项通过。原生确认仅使用测试宿主。桌面 `test:b3` 的 8 个脚本、`test:b2` 的 2 个脚本及 `runtimeLocale.mjs` 三语 855 键通过。
+- `learningCutover.mjs` 在隔离桌面验证从 CTSK 8 迁到 11、建立 DIR3、打开更正页和关闭双开关回接。`planCatalog.mjs --isolated` 验证切换接收方后拒用旧预览及定位引用。首轮重开会话后等待回执原文超时，随后三次通过，含最后一次按原源码重新构建。未更改读取重试或失权处理。该脚本使用模拟回包。
+- [逐次数据](work-comparison.tsv)共 75 对，两侧按执行序号互相定位。跨进程复算通过，逐对核验工具次数、解析次数、用量、耗时和模拟费用差值。
+
+## 后续验收
 
 - 目录说明仅供本机阅读与明确采用。未开放外部脚本执行或模型任务正向提炼。B3 整批仍需复核各编号和继承项。
-- **长会话与对照。** 11 的历史读写证明已接入，覆盖迁前来源、空清单、代次变化和撤权。尚需 CTX-07 更正写入口与本机定位、WORK-10 同等预算对照、性能与完整继承项。未执行正式用户库升级或真实渠道验收。
+- 慢盘下 `ordinary` 同步预取 P95 留到 B3 整批验收。B2 真实渠道、供应商账单和成对 Release 仍按原清单单列。本轮未操作正式用户库或发起真实模型请求。

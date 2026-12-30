@@ -2,6 +2,7 @@
 //! the serialized envelope, including escaping, role tags and delimiters.
 use super::*;
 use source::{Piece, Reader};
+mod ranked;
 
 const MAX: usize = 16 * 1024;
 const AUTOMATIC: usize = 8 * 1024;
@@ -117,10 +118,14 @@ fn previous(q: &str) -> bool {
 
 // Never use 'touched' as evidence of actual message time. Topic terms are
 // ASCII words (including exact versions) and meaningful CJK pairs.
+pub(super) fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-')
+        .map(|word| word.trim_matches(&['.', '-'][..]))
+        .filter(|word| !word.is_empty())
+}
 fn terms(text: &str) -> HashSet<String> {
     let mut result = HashSet::new();
-    for term in text.split(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-') {
-        let term = term.trim_matches(&['.', '-'][..]);
+    for term in words(text) {
         if term.len() >= 3
             && !matches!(
                 term,
@@ -348,20 +353,26 @@ pub fn prepare(db: &Connection, plan: &Plan, options: &Options) -> Result<Frozen
         }
         assembly.push(&pair, true)?;
     } else if mode != "none" {
-        for offset in 0..4 {
-            let pair = match reader.recent(pos - offset, "recent") {
-                Ok(p) => p,
-                Err(MISSING | REVISED | UNVERIFIED | ABSENT) => break,
-                Err(e) => return Err(e),
-            };
-            if pair.iter().any(|p| options.excluded.contains(&p.id)) {
-                continue;
-            }
-            if !assembly.push(&pair, false)? {
-                break;
+        let corrected = proof::required(db)?;
+        let matched = corrected
+            && options.manual.is_empty()
+            && ranked::select(&mut reader, &mut assembly, &q)?;
+        if !matched {
+            for offset in 0..4 {
+                let pair = match reader.recent(pos - offset, "recent") {
+                    Ok(p) => p,
+                    Err(MISSING | REVISED | UNVERIFIED | ABSENT) => break,
+                    Err(e) => return Err(e),
+                };
+                if pair.iter().any(|p| options.excluded.contains(&p.id)) {
+                    continue;
+                }
+                if !assembly.push(&pair, false)? {
+                    break;
+                }
             }
         }
-        if mode == "project" && options.manual.is_empty() {
+        if !corrected && mode == "project" && options.manual.is_empty() {
             project(&mut reader, &mut assembly, &q)?;
         }
         if assembly.accepted.is_empty()

@@ -175,3 +175,24 @@ learning.policy	项目规则修订	Project rule revision	專案規則修訂
 learning.save	只保存本机记忆，不外发、不发布技能，不更改授权。	Saves memory locally. Sends nothing externally, publishes no skills and changes no permissions.	只儲存本機記憶，不對外傳送、不發佈技能，不變更授權。
 learning.attribute	仅记录这一组的学习依据，不自动采纳为偏好、发布技能或授予权限。	Records learning evidence for this task only. Does not adopt preferences, publish skills or grant permissions.	僅記錄本組的學習依據，不自動採納為偏好、發佈技能或授予權限。
 learning.stop	停止复用此项及依赖它的内容。保留原记录和任务验收结果。	Stops reuse of this item and its dependants. Keeps the original record and task review.	停止重複使用此項及依賴它的內容。保留原記錄和任務驗收結果。
+history.correct	更正历史参考	Correct a history reference	更正歷史參考
+history.withdraw	撤销历史更正	Withdraw a history correction	撤銷歷史更正
+history.audience	用途与接收范围	Use and recipient scope	用途與接收範圍
+history.local	仅供本机查找，无外部接收方。	Local lookup only. No external recipient.	僅供本機查找，無外部接收方。
+history.cloud	仅限已授权的 ChatGPT 套餐历史参考 · OpenAI 接收方标识 {}	Authorized ChatGPT plan history references only · OpenAI recipient ID {}	僅限已授權的 ChatGPT 方案歷史參考 · OpenAI 接收方識別碼 {}
+history.original	原消息位置与范围	Original message location and scope	原訊息位置與範圍
+history.old_text	原消息全文	Full original message	原訊息全文
+history.old_id	原消息标识	Original message ID	原訊息識別碼
+history.prior	当前替代消息标识	Current replacement ID	目前替代訊息識別碼
+history.withdrawn	已撤销，原消息未恢复参考。	Withdrawn. The original remains excluded.	已撤銷，原訊息未恢復參考。
+history.replacement	替代消息位置与范围	Replacement location and scope	替代訊息位置與範圍
+history.new_text	替代消息全文	Full replacement message	替代訊息全文
+history.new_id	替代消息标识	Replacement message ID	替代訊息識別碼
+history.source_rev	替代消息的更正修订	Replacement correction revision	替代訊息的更正修訂
+history.location	会话 {} · 第 {} 轮 · 版本 {} ·	Conversation {} · Turn {} · Version {} ·	對話 {} · 第 {} 輪 · 版本 {} ·
+history.user	用户输入 ·	User input ·	使用者輸入 ·
+history.assistant	模型回复 ·	Model reply ·	模型回覆 ·
+history.task	· 任务 {} · 来源代次 {}	· Task {} · Source generation {}	· 任務 {} · 來源代次 {}
+history.unbound	· 未关联任务	· No linked task	· 未連結任務
+history.replace	仅更改今后的参考关系，保留两条原文。此次操作不授权、不外发。以后撤销也不会恢复对原消息的参考。	Changes only future references. Both texts are preserved. This grants no access and sends nothing. Withdrawing later will not restore the original reference.	僅變更日後的參考關係，保留兩則原文。此次操作不授權、不對外傳送。日後撤銷也不會恢復對原訊息的參考。
+history.stop	仅撤销此参考关系，保留两条原文。原消息不会恢复参考。此次操作不授权、不外发。	Withdraws only this reference. Both texts are preserved. The original remains excluded. This grants no access and sends nothing.	僅撤銷此參考關係，保留兩則原文。原訊息不會恢復參考。此次操作不授權、不對外傳送。

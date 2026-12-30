@@ -1032,7 +1032,7 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
   const pendingChat=chat.pending
   // Changing recipients invalidates the previous destination's selection.
   // The stored draft itself stays with its original project and session.
-  useEffect(()=>{if(member.pick)chat.context.choose({})},[member.pick])
+  useEffect(()=>{if(member.locked)chat.context.choose({})},[member.locked])
   const inConversation=!!draft.sent||!!pendingChat
   const pageTitle=settings?labels.settings:viewingCenter?tr("center.title"):page==="home"&&inConversation?tr("nav.chat"):page==="plan"?tr("nav.plan"):labels[page]
   // A saved draft can be empty again. Check its session preferences before allowing a fresh start elsewhere.
@@ -1134,8 +1134,9 @@ export function ProjectDesk({studio,runtimeReview,coldStart,initialRoute}:Props)
   const preferences=project&&<>
     {usingPlan&&!chatBlock&&!pendingChat&&<ContextPicker key={"context:"+draftKey} context={chat.context}
       recovered={()=>void run(async()=>{await sessions.open({space:id,id:thread.id});sessions.refresh(id)})}/>}
-    <HistoryPicker key={"history:"+draftKey} session={learningBound?thread.id:undefined}
-      read={query=>api.history({space:id,query})}/>
+    {!member.locked&&<HistoryPicker key={"history:"+draftKey} session={learningBound?thread.id:undefined}
+      space={id} changed={()=>{chat.context.choose({});chat.refresh()}}
+      read={query=>api.history({space:id,query})}/>}
     <LearningEntry key={draftKey} space={id} session={thread.id} bound={learningBound} preview={preview}
       ensureSession={ensureLearningSession} openManager={tab=>void run(()=>openLearningPage(tab))}/>
   </>

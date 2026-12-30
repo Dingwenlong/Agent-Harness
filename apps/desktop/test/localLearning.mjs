@@ -47,6 +47,13 @@ async function launch(){
             await new Promise(resolve=>{window.finish=resolve})
           }
           if(q.action==="learning.preview")return {title:"synthetic evidence",count:2,kind:"task",expected:0,preview:"6".repeat(32)}
+          if(q.action==="history.list"){
+            const first={target:"1".repeat(32),identity:"i",text:"old content",role:"goal",version:1,position:1,
+              session:"s",audience:"a",revision:0,state:"current",residence:"local",scope:"session",selectable:true}
+            if(!window.mode.enabled)return {items:[{...first,state:"replaced",revision:1,replacement:"j",selectable:false}]}
+            if(!q.page)return {items:[first,{...first,session:"other",identity:"other",target:"3".repeat(32)}],next:1}
+            return {items:[{...first,target:"2".repeat(32),identity:"j",position:2,text:"new content"}]}
+          }
           if(q.action==="learning.authorizations"){
             const method={name:"#123456abcdef",version:"1.0",usage:"shared"}
             return q.page===64?{items:[{...method,token:"8".repeat(32)}]}:
@@ -75,6 +82,14 @@ async function launch(){
       flushSync(()=>app.render(<LocalLearning key={++generation} space={space} project="Alpha" session={session} task={task} bot={bot}/>))
     }
     window.mount()
+    window.openHistory=async(language,mode)=>{
+      const {HistoryPicker}=await import("./web/features/chat/historyPicker")
+      applyLocale(language)
+      window.answer=""
+      window.mode={enabled:mode==="edit",maintenance:true,corrections:mode}
+      flushSync(()=>app.render(<HistoryPicker key={++generation} space={space} session={session}
+        read={async()=>({availability:"available",items:[]})} changed={()=>window.calls.push({action:"refresh"})}/>))
+    }
     window.openDirectory=async locale=>{
       const {Directory}=await import("./web/features/extensions/directory")
       applyLocale(locale)
@@ -511,6 +526,55 @@ async function check(page){
   }
 }
 
+async function checkCorrections(page){
+  const mount=async(lang,mode)=>{
+    await page.evaluate(([l,m])=>window.openHistory(l,m),[lang,mode])
+    await page.locator(".history-open").click()
+    await page.locator(".history-correct").click()
+    await page.locator(".history-item button").first().waitFor()
+  }
+  const button=action=>page.locator('[data-learning-action="'+action+'"]')
+  const last=action=>page.evaluate(k=>window.calls.filter(q=>q.action===k).at(-1),action)
+  const choose=()=>page.locator(".history-item button").first().click()
+  for(const [lang,title] of [["zh-CN","更正历史"],["en","Corrections"],["zh-TW","更正歷史"]]){
+    await mount(lang,"edit")
+    assert.equal(await page.locator("dialog h2").innerText(),title)
+    await choose()
+    assert.equal(await page.locator(".history-item").count(),0,"different local sessions cannot be paired")
+    await page.locator(".history-corrections>.row:last-child button").click()
+    await choose()
+    assert.deepEqual(await page.locator(".hc-review p").allTextContents(),["old content","new content"])
+    for(const width of [1440,1024,390,320]){
+      await page.setViewportSize({width,height:760})
+      assert(await page.locator(".history-corrections").evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+    }
+    await page.evaluate(()=>{window.answer="cancel"})
+    const refreshes=()=>page.evaluate(()=>window.calls.filter(c=>c.action==="refresh").length)
+    const before=await refreshes()
+    await button("history.correct").focus()
+    await page.keyboard.press("Enter")
+    await page.locator(".history-corrections [role=status]").waitFor()
+    assert.equal(await page.locator(".hc-review p").count(),2)
+    assert.equal(await refreshes(),before)
+    await page.evaluate(()=>{window.answer=""})
+    await button("history.correct").click()
+    await page.locator(".hc-review").waitFor({state:"detached"})
+    assert.equal(await refreshes(),before+1)
+    assert.deepEqual(await last("history.correct"),{action:"history.correct",owner:space,domain:"project",
+      expected:0,source_rev:0,target:"1".repeat(32),source:"2".repeat(32)})
+    await page.keyboard.press("Escape")
+    await page.locator(".history-corrections").waitFor({state:"detached"})
+  }
+  await mount("en","withdraw")
+  await choose()
+  assert.equal(await button("history.correct").count(),0)
+  await button("history.withdraw").click()
+  assert.deepEqual(await last("history.withdraw"),{action:"history.withdraw",owner:space,domain:"project",
+    expected:1,target:"1".repeat(32)})
+  await page.evaluate(()=>window.lost())
+  await page.locator(".history-corrections").waitFor({state:"detached"})
+}
+
 let app
 try{
   app=await launch()
@@ -520,8 +584,10 @@ try{
   const errors=[]
   page.on("pageerror",error=>errors.push(error.message))
   await page.goto(pathToFileURL(join(root,"index.html")).href,{timeout:30000})
-  await check(page)
-  assert.deepEqual(errors,[])
+  try{
+    await check(page)
+    await checkCorrections(page)
+  }finally{assert.deepEqual(errors,[])}
   console.log("B3 renderer: scopes, cancellation, recovery, overlapping handoffs, teaching expiry, method and directory maintenance, disconnect, 3 locales and 4 widths passed")
 }finally{
   await app?.close()

@@ -246,7 +246,11 @@ impl<'a> Reader<'a> {
         } else {
             [true, true]
         };
-        Ok([false, true].map(|assistant| {
+        Ok(self.for_roles(turn, roles, how))
+    }
+
+    fn for_roles(&self, turn: Rc<Turn>, roles: [bool; 2], how: &'static str) -> [Option<Piece>; 2] {
+        [false, true].map(|assistant| {
             if !roles[usize::from(assistant)] {
                 return None;
             }
@@ -266,7 +270,7 @@ impl<'a> Reader<'a> {
                 assistant,
                 how,
             })
-        }))
+        })
     }
 
     pub fn piece(&mut self, task: &str, role: &str, how: &'static str) -> Result<Piece> {
@@ -336,6 +340,87 @@ impl<'a> Reader<'a> {
         }
         let [user, assistant] = self.pieces(&id, how)?;
         Ok([user.ok_or(ABSENT)?, assistant.ok_or(ABSENT)?])
+    }
+
+    /// CTSK 11. Rank matching, selectable roles *before* taking 64 verified
+    /// turns. Retain opaque task IDs and scores only, never a second corpus.
+    /// The two roles may have independent correction decisions.
+    pub fn ranked<K: Ord>(
+        &self,
+        mut score: impl FnMut([Option<&str>; 2], [bool; 2]) -> Option<K>,
+        mut visit: impl FnMut(K, [Option<Piece>; 2]) -> bool,
+    ) -> Result<()> {
+        if self.read == "none" {
+            return Ok(());
+        }
+        let t = self.t;
+        let mut q = self
+            .db
+            .prepare_cached(
+                "SELECT e.task_id,
+             max(e.goal) FILTER (WHERE e.role='user'),
+             max(e.response) FILTER (WHERE e.role='assistant'),
+             max(e.role='user' AND json_array_length(e.chain,'$[2]')>0),
+             max(e.role='assistant' AND json_array_length(e.chain,'$[2]')>0),e.source_epoch
+             FROM history_eligible e JOIN personal_inference i USING(owner_id,space_id,task_id)
+             WHERE e.owner_id=?1 AND e.space_id=?2 AND e.recipient=?3
+               AND (e.session_id=?4 OR (?5 AND e.future_scope='project'))
+               AND (NOT ?6 OR e.future_scope='project')
+             GROUP BY e.task_id ORDER BY i.created_at_ms DESC,i.rowid DESC",
+            )
+            .map_err(db_error)?;
+        let mut rows = q
+            .query(params![
+                t.owner,
+                t.space,
+                self.recipient,
+                t.session,
+                self.read == "project",
+                self.future == "project"
+            ])
+            .map_err(db_error)?;
+        let mut ordered = Vec::new();
+        while let Some(row) = rows.next().map_err(db_error)? {
+            let body = |column| {
+                row.get_ref(column)
+                    .map_err(db_error)?
+                    .as_str_or_null()
+                    .map_err(|_| ABSENT)
+            };
+            let fixed = [row.get(3).map_err(db_error)?, row.get(4).map_err(db_error)?];
+            let body = [body(1)?, body(2)?];
+            if let Some(key) = score(body, fixed) {
+                ordered.push((
+                    key,
+                    row.get::<_, String>(0).map_err(db_error)?,
+                    row.get::<_, i64>(5).map_err(db_error)?,
+                    body.map(|s| s.is_some()),
+                ));
+            }
+        }
+        ordered.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut accepted = 0;
+        for (key, task, epoch, roles) in ordered {
+            // Separate graph budget for each match, then re-verify the
+            // selected union on the assembly reader. The role mask already
+            // came from history_eligible in this same read transaction.
+            let mut reader = Self::new(self.db, t, self.read, self.future);
+            match reader.walk(&task, 1) {
+                Ok((turn, _)) => {
+                    if turn.epoch != epoch {
+                        return Err(ABSENT);
+                    }
+                    let pair = reader.for_roles(turn, roles, "manual");
+                    accepted += 1;
+                    if !visit(key, pair) || accepted == 64 {
+                        break;
+                    }
+                }
+                Err(ABSENT) => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 
     // Stream in stable receipt order. Only a fully verified graph takes a
@@ -424,6 +509,63 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// The caller resolves the exact anchor in history_anchor. Reconstruct its
+/// authenticated target and check the original graph, including superseded
+/// sources, independently of which side is currently selectable.
+pub(in crate::local_tasks::store) fn correction_readable(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    recipient: &str,
+    raw: &str,
+) -> Result<bool> {
+    let mut query = db
+        .prepare_cached(
+            "SELECT a.session_id,a.account_ref,a.auth_epoch,o.registration_id,
+                a.read_scope,a.future_scope,a.task_id
+         FROM history_attempts a JOIN history_operations o USING(owner_id,space_id,op_ref)
+         WHERE a.owner_id=?1 AND a.space_id=?2 AND a.recipient=?3
+           AND a.task_id=json_extract(?4,'$[5]') AND a.future_scope IN ('session','project')
+           AND o.action='send' AND o.request_digest=a.request_digest AND o.result_ref=a.task_id",
+        )
+        .map_err(db_error)?;
+    let mut rows = query
+        .query([owner, space, recipient, raw])
+        .map_err(db_error)?;
+    let Some(row) = rows.next().map_err(db_error)? else {
+        return Ok(false);
+    };
+    let s = |idx| {
+        row.get_ref(idx)
+            .map_err(db_error)?
+            .as_str()
+            .map_err(|_| DENIED)
+    };
+    let t = Target {
+        owner,
+        space,
+        session: s(0)?,
+        account_ref: s(1)?,
+        auth_epoch: row.get(2).map_err(db_error)?,
+        registration: s(3)?,
+    };
+    if t.recipient() != recipient {
+        return Ok(false);
+    }
+    // An independently authored source can be shared even if the original
+    // writer opted out of reading prior messages for that request.
+    let read = match s(4)? {
+        "none" | "session" => "session",
+        "project" => "project",
+        _ => return Ok(false),
+    };
+    match Reader::new(db, t, read, s(5)?).walk(s(6)?, 1) {
+        Ok(_) => Ok(true),
+        Err(ABSENT) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 pub fn find(db: &Connection, t: &Target, query: &str) -> Result<Value> {
     if query.len() > 1024 || query.contains('\0') {
         return Err(INVALID);
@@ -432,7 +574,7 @@ pub fn find(db: &Connection, t: &Target, query: &str) -> Result<Value> {
     let reader = Reader::new(db, *t, g.read()?, "none");
     let mut items = Vec::new();
     let mut bytes = 0;
-    reader.candidates(query.trim(), false, |_, pieces| {
+    let mut emit = |pieces: [Option<Piece>; 2]| {
         for p in pieces.into_iter().flatten() {
             let item = p.preview();
             let len = item.to_string().len();
@@ -445,7 +587,35 @@ pub fn find(db: &Connection, t: &Target, query: &str) -> Result<Value> {
             }
         }
         true
-    })?;
+    };
+    if proof::required(db)? {
+        let needle = query.trim().to_lowercase();
+        reader.ranked(
+            |body, fixed| {
+                let rank = |role: usize| {
+                    let text = body[role]?.to_lowercase();
+                    text.contains(&needle).then(|| {
+                        let exact = needle.is_empty()
+                            || !needle.is_ascii()
+                            || super::assembly::words(&text).any(|word| word == needle);
+                        (exact, fixed[role])
+                    })
+                };
+                let (user, assistant) = (rank(0), rank(1));
+                Some((user.max(assistant)?, assistant > user))
+            },
+            |(_, answer_first), pair| {
+                let mut matched =
+                    pair.map(|p| p.filter(|p| p.text().to_lowercase().contains(&needle)));
+                if answer_first {
+                    matched.reverse();
+                }
+                emit(matched)
+            },
+        )?;
+    } else {
+        reader.candidates(query.trim(), false, |_, pieces| emit(pieces))?;
+    }
     Ok(json!({"items":items}))
 }
 

@@ -1,5 +1,7 @@
 use super::*;
 use checklist::tests::Managed;
+mod corrections;
+mod ranked;
 const OWNER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 struct Case {

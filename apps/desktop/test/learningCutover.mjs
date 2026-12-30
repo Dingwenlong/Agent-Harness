@@ -88,6 +88,15 @@ try{
   console.log("Isolated DIR3 desktop import, read grant, explicit revoke and same-version content loss passed")
   const mode=await page.evaluate(()=>window.harness.learning.available())
   assert(mode.enabled&&mode.maintenance)
+  assert.equal(mode.corrections,"edit")
+  // This needs neither a model account nor a selected Bot. Enter through
+  // the ordinary local reader, without synthesizing a native approval.
+  await page.locator(".history-open").click()
+  await page.locator(".history-correct").click()
+  await page.locator('.history-corrections[aria-busy="false"] [role="status"]').waitFor()
+  assert.equal(await page.locator(".history-corrections .history-item").count(),0)
+  await page.keyboard.press("Escape")
+  await page.locator(".history-corrections").waitFor({state:"detached"})
   // Synthetic local checklist approval uses the existing Electron prompts.
   // No writes to the new learning journal are simulated.
   await app.evaluate(({dialog,BrowserWindow})=>{
@@ -101,6 +110,16 @@ try{
   await page.getByLabel("任务目标",{exact:true}).fill("整理发布清单；核对标题；检查内容")
   await button("发送").click()
   await button("满意，收下结果").click()
+  await button("告诉 AI 怎么改进").waitFor()
+  const local=await page.evaluate(space=>window.harness.learning.read(space,
+    {domain:"project",action:"history.list",query:"整理发布清单",page:0}),space)
+  assert.equal(local.items.length,1)
+  const [old]=local.items
+  assert.equal(old.text,"整理发布清单；核对标题；检查内容")
+  assert(old.selectable&&old.revision===0&&old.residence==="local"&&old.scope==="session"&&old.role==="goal")
+  assert.equal(old.target.length,32)
+  await assert.rejects(page.evaluate(({space,old})=>window.harness.learning.apply(space,
+    {domain:"project",action:"history.correct",target:old.target,expected:0,source:old.target,source_rev:0}),{space,old}))
   await button("告诉 AI 怎么改进").click()
   const panel=page.locator(".ll-panel")
   // Fire only the renderer's parent expiry. Keep the real teaching timer,
@@ -179,6 +198,9 @@ try{
   await off.evaluate(()=>window.harness.projects.list())
   const maintenance=await off.evaluate(()=>window.harness.learning.available())
   assert(maintenance.authorizations&&!maintenance.enabled&&!maintenance.bots)
+  assert.equal(maintenance.corrections,"withdraw")
+  assert.deepEqual((await off.evaluate(space=>window.harness.learning.read(space,
+    {action:"history.list",domain:"project"}),space)).items,[])
   assert.deepEqual(await off.evaluate(space=>window.harness.learning.read(space,
     {action:"learning.authorizations",domain:"project",page:0}),space),{items:[]})
   const manage=(op,extra={})=>off.evaluate(input=>window.harness.projects.directory(input),{space,op,...extra})

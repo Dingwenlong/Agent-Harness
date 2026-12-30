@@ -1,4 +1,5 @@
-import {createHash,randomBytes} from "node:crypto"
+import {createHash,createHmac,randomBytes} from "node:crypto"
+import {canReplace,type CorrectionAnchor,type CorrectionMode,type CorrectionPage} from "../../shared/learning"
 import {learningPending,type LearningJournal} from "../security/learningPending"
 import {draftKinds,type LearningItem,type LearningPreview,type MethodAuthorizations,type MethodList,type TeachingStep} from "../../shared/learning"
 import {validateDraft,prepareExample,runExample} from "./roleTemplate"
@@ -7,7 +8,8 @@ import type {botHost} from "./botHost"
 type Fields=Record<string,unknown>
 type Rpc=<T>(cmd:unknown)=>Promise<T>
 type Space=string|null
-type Selection={scope:string;kind:LearningItem["kind"]|"preview"|"use"|"method"|"authorization"|"teaching";target:string;revision:number;until:number;proof?:string
+type Selection={scope:string;kind:LearningItem["kind"]|"preview"|"use"|"method"|"authorization"|"teaching"|"correction";target:string;revision:number;until:number;proof?:string
+  anchor?:CorrectionAnchor;replacement?:string
   page?:number;step?:TeachingStep["kind"]
   method?:{kind:"skill"|"directory";id:string;version:string|number;digest:string};use?:string}
 type Current=()=>boolean
@@ -28,10 +30,13 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
     ["memory_read_v1","memory_decision_v1","learning_read_v1","learning_decision_v1"].every(k=>features.includes(k))
   const authorizations=maintenance&&has("learning.authorizations","learning.propose")
   const handoff=enabled&&(has("learning.list")||authorizations)
+  const corrections:CorrectionMode|undefined=maintenance&&features.includes("history_correction_v1")&&has("history.list","history.withdraw")?
+    enabled&&has("history.correct")?"edit":"withdraw":undefined
   const pending=learningPending(journal,send)
   const refs=new Map<string,Selection>()
   let generation=0,view=0
   let teaching=0
+  let groups=randomBytes(32)
   function discardTeaching(){
     teaching++
     for(const [key,r] of refs)if(r.kind==="teaching")refs.delete(key)
@@ -39,6 +44,7 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
   function clearView(){
     view++
     refs.clear()
+    groups=randomBytes(32)
   }
   function clear(){
     generation++
@@ -126,6 +132,29 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
       return {items:items as Fields[],next:next??undefined,page}
     }
     if(!write){
+      if(action==="history.list"){
+        exact("query","page")
+        const {query="",page=0}=input
+        check(corrections&&domain==="project"&&text(query,128)&&revision(page,0)&&page<=1_000_000)
+        const {items,next}=await read({...request,query,page})
+        check(Array.isArray(items)&&items.length<=12&&(next==null||next===page+1&&next<=1_000_000))
+        // Let the picker compare scopes across pages without disclosing or accepting durable IDs.
+        const alias=(field:string,value:string)=>createHmac("sha256",groups).update(JSON.stringify([scope,field,value])).digest("hex").slice(0,32)
+        return {next:next??undefined,items:items.map((row:Fields)=>{
+          const {target,position,version,role,text:body,residence,revision:rev,state,replacement,selectable,audience,session:id,scope:range}=row
+          check(hex(target,64)&&revision(position,0)&&revision(version)&&text(body,4096)&&body.length>0&&body.length<=4096&&
+            (role==="goal"||role==="response")&&(range==="project"||range==="session")&&
+            (residence==="cloud"||residence==="local"&&role==="goal"&&range==="session")&&
+            (hex(id)||hex(id,64))&&hex(audience,64)&&revision(rev,0)&&typeof selectable==="boolean"&&
+            (state==="current"||state==="withdrawn"||state==="replaced")&&
+            (state==="replaced"?hex(replacement,64)&&rev>0:(state==="current"||state==="withdrawn")&&replacement==null&&corrections==="edit"))
+          const anchor:CorrectionAnchor={target,position,version,role,residence,revision:rev,state,selectable,
+            audience:alias("audience",audience),session:alias("session",id),scope:range}
+          const key=issue({scope,kind:"correction",target,revision:rev,proof:proof(row),anchor,replacement:replacement as string|undefined})
+          return {...anchor,target:key,text:body,identity:alias("identity",target),
+            ...typeof replacement==="string"&&{replacement:alias("identity",replacement)}}
+        })} satisfies CorrectionPage
+      }
       if(action==="learning.authorizations"){
         exact("page")
         const {items,next,page}=await accessList(input.page)
@@ -223,7 +252,18 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
     const {expected,content,usage,source,source_rev}=input
     check(revision(expected,0))
     request.expected=expected
-    if(action==="learning.propose"&&input.kind==="method"&&Object.hasOwn(input,"authorization")){
+    if(action==="history.correct"||action==="history.withdraw"){
+      const replace=action==="history.correct"
+      exact("target","expected",...(replace?["source","source_rev"]:[]))
+      const old=take(input.target,"correction",expected)
+      check(corrections&&domain==="project"&&old.anchor)
+      request.target=old.target
+      if(replace){
+        const next=take(source,"correction",source_rev)
+        check(corrections==="edit"&&next.anchor&&canReplace(old.anchor,next.anchor)&&old.replacement!==next.target)
+        Object.assign(request,{source:next.target,source_rev})
+      }else check(old.anchor.state==="replaced")
+    }else if(action==="learning.propose"&&input.kind==="method"&&Object.hasOwn(input,"authorization")){
       exact("expected","kind","authorization","usage")
       const selected=take(input.authorization,"authorization",0)
       check(expected===0&&usage===(selected.target?"remove":"disable"))
@@ -325,6 +365,7 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
     return runExample(steps)
   }
   return {invoke,recover,eligible,teach,discardTeaching,clear,clearView,available:{enabled,maintenance,bots:!!bots?.available.enabled,
+    ...corrections&&{corrections},
     ...authorizations&&{authorizations:true},
     ...handoff&&{handoff:true},...receipts&&!maintenance&&{lookupOnly:true}}}
 }

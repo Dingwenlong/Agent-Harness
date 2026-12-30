@@ -102,6 +102,9 @@ pub(super) fn safe_handoff(text: &str) -> bool {
 
 pub(super) fn plan(tx: &Transaction, d: &Domain, key: &str) -> Result<Value> {
     let r = d.request;
+    if r.action.starts_with("history.") {
+        return corrections::plan(d);
+    }
     let closing = MAINTENANCE.contains(&r.action.as_str());
     let memory = r.action.starts_with("memory.");
     let expected = r.expected.ok_or(INVALID)?;
@@ -215,6 +218,9 @@ pub(super) fn plan(tx: &Transaction, d: &Domain, key: &str) -> Result<Value> {
 }
 
 pub(super) fn record(d: &Domain, c: &Caller, i: &Intent, decision: &str, now: i64) -> Result<()> {
+    if i.action.starts_with("history.") {
+        return corrections::record(d, c, i, decision, now);
+    }
     let (db, o, s, r) = (d.db, d.owner, d.space.as_str(), d.request);
     let p = &i.disclosure;
     let id = p["target"].as_str().ok_or(INVALID)?;

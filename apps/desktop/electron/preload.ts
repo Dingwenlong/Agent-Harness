@@ -138,13 +138,15 @@ const api: Desktop = {
     available:()=>ipcRenderer.invoke("project-learning-available"),
     eligible:(space,task)=>ipcRenderer.invoke("project-learning-eligible",{space,task}),
     clear:()=>ipcRenderer.invoke("project-learning-clear"),
-    read:(space,request)=>ipcRenderer.invoke("project-learning-read",{space,request}),
+    read:(space,request)=>recipient&&request?.action==="history.list"?Promise.reject(Error("ERR_LEARNING_CHANGED")):
+      ipcRenderer.invoke("project-learning-read",{space,request}),
     recover:async space=>{
       learningGesture("recover")
       return ipcRenderer.invoke("project-learning-recover",space)
     },
     apply:async(space,request)=>{
       learningGesture(request?.action)
+      if(recipient&&typeof request.action==="string"&&request.action.startsWith("history."))throw Error("ERR_LEARNING_CHANGED")
       return ipcRenderer.invoke("project-learning-apply",{space,request})
     },
   },
@@ -192,7 +194,8 @@ const api: Desktop = {
     return ()=>ipcRenderer.removeListener("runtime-closed",clear)
   },
   homeChat: request=>!request||!["prepare","poll","stop","review","save","context"].includes(request.action)
-    ?Promise.resolve({error:"ERR_INVALID_REQUEST"}):ipcRenderer.invoke("personal-chat",request),
+    ?Promise.resolve({error:"ERR_INVALID_REQUEST"}):recipient&&(request.action==="context"||request.action==="prepare")?
+      Promise.resolve({error:"ERR_POLICY_CHANGED"}):ipcRenderer.invoke("personal-chat",request),
   claimChat:(ticket,body,fields)=>{
     if(recipient)return
     const generation=receiver

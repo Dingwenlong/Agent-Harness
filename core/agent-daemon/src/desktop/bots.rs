@@ -311,8 +311,14 @@ impl Channel {
         // if the native confirmation host was unavailable at startup.
         caps.push(json!("learning_maintenance_v1"));
         if write {
+            caps.push(json!("history_correction_v1"));
             if !enabled {
-                actions.extend(["memory.list", "learning.authorizations", "learning.propose"]);
+                actions.extend([
+                    "memory.list",
+                    "learning.authorizations",
+                    "learning.propose",
+                    "history.list",
+                ]);
             }
             actions.extend_from_slice(learning::MAINTENANCE);
         }
@@ -477,7 +483,7 @@ impl Channel {
                         allowed
                             && !matches!(
                                 name.as_str(),
-                                "learning.status" | "learning.authorizations"
+                                "learning.status" | "learning.authorizations" | "history.list"
                             )
                     }))?;
                     let row = store(tasks, space.as_deref(), allowed, |db, c| {
@@ -588,6 +594,7 @@ impl Channel {
                 };
                 let _prepared = tasks.prepare_methods(project.filter(|_| {
                     enabled
+                        && !action.starts_with("history.")
                         && !learning::method_tightening(&request)
                         && !learning::MAINTENANCE.contains(&action.as_str())
                         && !MAINTENANCE.contains(&action.as_str())
@@ -801,6 +808,7 @@ fn decide(ui: &Lite, tasks: &Tasks, p: Reservation, live: &Arc<AtomicBool>) -> R
                 p.intent.disclosure["usage"].as_str(),
                 Some("disable" | "remove")
             )
+            && !action.starts_with("history.")
             && !learning::MAINTENANCE.contains(&action.as_str())
             && !MAINTENANCE.contains(&action.as_str())
     }));

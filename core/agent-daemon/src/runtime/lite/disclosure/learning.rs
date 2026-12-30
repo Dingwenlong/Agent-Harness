@@ -3,6 +3,8 @@
 use super::*;
 use agent_proto::local_tasks::hex;
 use agent_storage::local_tasks::authority::ExecutionAuthority;
+mod history;
+pub(super) use history::HISTORY_FIELDS;
 #[cfg(test)]
 mod tests;
 
@@ -35,6 +37,8 @@ pub(super) fn target(action: &str) -> Option<(&'static str, &'static str, &'stat
         "memory.revoke" => ("memory.revoke", "LocalMemory", "learning.stop"),
         "learning.propose" => ("learning.propose", "LearningCredit", "learning.attribute"),
         "learning.withdraw" => ("learning.withdraw", "LearningCredit", "learning.stop"),
+        "history.correct" => ("history.correct", "HistoryCorrection", "history.replace"),
+        "history.withdraw" => ("history.withdraw", "HistoryCorrection", "history.stop"),
         _ => return None,
     })
 }
@@ -87,6 +91,43 @@ pub(super) fn freeze(
         .min(a.expires_at());
     let current = now()?;
     let domain = d["domain"].as_str().ok_or(DENIED)?;
+    if !hex(key, 32)
+        || !hex(digest, 64)
+        || !identifier(&d["target"], 64)
+        || !identifier(&d["seal"], 64)
+        || expires_at <= current
+        || expires_at - current > MAX_AGE
+        || !hex(owner_scope, 32)
+        || project["space"] != owner_scope
+        || !project["name"].is_string()
+        || d["network"] != false
+        || d["fee"] != 0
+        || d["action"] != action
+        || d["revision"] != expected + 1
+        || (domain == "personal") != space.is_none()
+        || space.is_some_and(|s| s != owner_scope)
+    {
+        return Err(DENIED);
+    }
+    let request = Request {
+        action,
+        target: kind,
+        project: space.map(str::to_owned),
+        policy,
+        control: Some(expected as u64),
+        instance_epoch: a.instance_epoch().into(),
+        connection_id: a.connection_id().into(),
+        registration_or_application: a.registration().into(),
+        subject_ref: a.client_id(),
+        workspace_ref: a.workspace().into(),
+        operation_digest: digest.into(),
+        auth_epoch: 1,
+        target_digest: binding(kind, key, d),
+        input_digest: agent_proto::digest(d),
+    };
+    if kind == "HistoryCorrection" {
+        return history::freeze(request, d, effect, expires_at);
+    }
     let source = !d["source"].is_null();
     let proof = &d["proof"];
     let (caption, effect) = if draft {
@@ -137,20 +178,7 @@ pub(super) fn freeze(
     } else {
         (action, effect)
     };
-    if !hex(key, 32)
-        || !hex(digest, 64)
-        || !identifier(&d["target"], 64)
-        || !identifier(&d["seal"], 64)
-        || expires_at <= current
-        || expires_at - current > MAX_AGE
-        || !hex(owner_scope, 32)
-        || project["space"] != owner_scope
-        || !project["name"].is_string()
-        || d["network"] != false
-        || d["fee"] != 0
-        || d["action"] != action
-        || (!method && !draft && d["kind"] != if memory { "memory" } else { "attribution" })
-        || d["revision"] != expected + 1
+    if (!method && !draft && d["kind"] != if memory { "memory" } else { "attribution" })
         || d["sources"] != i64::from(source || propose)
         || (closing
             && (expected == 0
@@ -174,8 +202,6 @@ pub(super) fn freeze(
                 || !identifier(&proof["root"], 32)
                 || !identifier(&proof["evidence"], 64)
                 || !identifier(&proof["group"], 64)))
-        || (domain == "personal") != space.is_none()
-        || space.is_some_and(|s| s != owner_scope)
         || (domain != "bot"
             && ["bot_id", "bot_label", "binding_rev", "version"]
                 .iter()
@@ -282,21 +308,5 @@ pub(super) fn freeze(
         word(effect)?,
         utc(expires_at)?.into(),
     ];
-    let request = Request {
-        action,
-        target: kind,
-        project: space.map(str::to_owned),
-        policy,
-        control: Some(expected as u64),
-        instance_epoch: a.instance_epoch().into(),
-        connection_id: a.connection_id().into(),
-        registration_or_application: a.registration().into(),
-        subject_ref: a.client_id(),
-        workspace_ref: a.workspace().into(),
-        operation_digest: digest.into(),
-        auth_epoch: 1,
-        target_digest: binding(kind, key, d),
-        input_digest: agent_proto::digest(d),
-    };
     bot::freeze_rows(request, FIELDS, values, expires_at, "learning.value.v1")
 }

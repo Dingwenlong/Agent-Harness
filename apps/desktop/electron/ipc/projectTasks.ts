@@ -365,16 +365,18 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   const confirmedPlans=new Set<string>()
   let active:SessionKey|undefined
   let sessionEpoch=0
+  let resetContext:(()=>void)|undefined
   const currentScope=()=>active?{space:active.space,session:active.id}:undefined
   // A blank draft may have a project before the first session.save.
   function enterBotProject(space:string){
     requireValid(valid(space)&&(!active||active.space===space))
-    if(botProject&&botProject!==space){bots?.clear();learning?.clear()}
+    if(botProject&&botProject!==space){bots?.clear();learning?.clear();resetContext?.()}
     botProject=space
   }
   function invalidate(){
     runningMember?.cancel.abort()
     sessionEpoch++
+    resetContext?.()
     // Shared by disconnect, session release/open, archive and navigation.
     botProject=undefined
     bots?.clear()
@@ -518,13 +520,26 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       const space=mode==="recover"?input:input?.space
       if(space!==null)enterBotProject(space)
       if(mode==="recover"){
-        return learning.recover(space,current,(action,scope,state,hash)=>confirm(v,botText("lm.recovery"),
+        const status=await learning.recover(space,current,(action,scope,state,hash)=>confirm(v,botText("lm.recovery"),
           botText("bm.clearQuestion"),[botText("lm."+action),scope==="Workspace"?botText("lm.personal"):botText("lm.project",{id:scope}),
             botText("lm.snapshot"),state,"SHA-256 "+hash,"",botText("bm.clearWarning")].join("\n"),
           botText("bm.clearLocal"),botText("bm.keepSlot")))
+        if(status==="accepted"||status==="cleared")resetContext?.()
+        return status
       }
       const {request}=input
       if(request?.domain==="session")requireValid(same(space,request.session))
+      if(typeof request?.action==="string"&&request.action.startsWith("history.")){
+        requireValid(!recipient&&space!==null&&request.domain==="project")
+        // The personal execution channel can only read the correction head.
+        // Retire any offered preview even if a commit reply was lost.
+        let cancelled=false
+        try{return await learning.invoke(mode==="apply",space,request,current)}
+        catch(error){
+          cancelled=error instanceof Error&&error.message==="ERR_LEARNING_CANCELLED"
+          throw error
+        }finally{if(!cancelled&&mode==="apply"&&current())resetContext?.()}
+      }
       return learning.invoke(mode==="apply",space,request,current)
     })
   }
@@ -690,9 +705,10 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   }
   const same=(space:string,id:string)=>active?.space===space&&active.id===id
   bind("history",false,async(input,v)=>{
+    const receiver=recipientEpoch
     await ready()
     const scope=active,bound=sessionEpoch
-    const current=()=>live(v)&&!disconnected&&scope===active&&bound===sessionEpoch
+    const current=()=>live(v)&&!disconnected&&scope===active&&bound===sessionEpoch&&!recipient&&receiver===recipientEpoch
     requireValid(history&&canFind&&current()&&exact(input,["space","query"])&&
       (!scope||input.space===scope.space),"ERR_SCOPE_INVALID")
     const query=historyQuery(input.space,input.query,scope?.id)
@@ -1372,6 +1388,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   // window can initiate a copy. It cannot supply a project or task key.
   return {
     list,
+    onContextReset:(reset:()=>void)=>{resetContext=reset},
     recipient:(enabled:boolean)=>{runningMember?.cancel.abort();recipient=enabled;recipientEpoch++;learning?.clear()},
     bindMember:channel=>{requireValid(!memberChannel);memberChannel=channel},
     deleteBoard:async(board:number,revision:number)=>{

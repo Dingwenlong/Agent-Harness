@@ -29,6 +29,74 @@ fn locate(space: &str, item: &Value) -> Query {
         ..query(space, "search")
     }
 }
+
+#[test]
+fn local_correction_ranks_first_without_hiding_originals_or_breaking_paging() {
+    let (_path, mut db, a, space) = fixture();
+    let session = "1234567890abcdef1234567890abcdef";
+    let g = append(&mut db, &space, session, 0, "核准场次", "one", false);
+    let g = append(&mut db, &space, session, g, "更正场次", "two", false);
+    let g = append(&mut db, &space, session, g, "原始场次", "three", false);
+    db.upgrade_test_v9().unwrap();
+    db.upgrade_test_v10().unwrap();
+    db.upgrade_test_v11().unwrap();
+    assert_eq!(db.db.execute(
+        "INSERT INTO history_corrections(owner_id,space_id,residence,purpose,recipient,
+            original,replacement,revision,previous,decision,registration_id,op_key,decision_digest)
+         SELECT a.owner_id,a.space_id,a.residence,a.purpose,a.recipient,
+            a.anchor,b.anchor,1,0,'replace','primary','fixture',
+            ctsk9_sha256(json_array('ctsk11.correction',a.owner_id,a.space_id,
+              a.residence,a.purpose,a.recipient,a.anchor,b.anchor,0,'replace','primary','fixture'))
+         FROM history_local_anchor a JOIN history_local_anchor b
+           USING(owner_id,space_id,residence,purpose,recipient,session_id)
+         WHERE a.session_id=?1 AND json_extract(a.anchor,'$[1]')=3 AND json_extract(b.anchor,'$[1]')=1",
+         [session]).unwrap(), 1);
+    assert_eq!(
+        correction_goal(&db.db, OWNER, &space, session, 3, 1)
+            .unwrap()
+            .as_deref(),
+        Some("原始场次")
+    );
+    let r = db.checklist_readers().unwrap().open(&a).unwrap();
+    let mut h = History::default();
+    let mut cursor = None;
+    for expected in ["核准场次", "原始场次", "更正场次"] {
+        let result = h
+            .find(
+                &r,
+                Query {
+                    query: Some("场次".to_string()),
+                    cursor,
+                    limit: 1,
+                    ..query(&space, "search")
+                },
+            )
+            .unwrap();
+        let item = &result["items"][0];
+        assert_eq!(item["text"], expected);
+        assert_eq!(h.find(&r, locate(&space, item)).unwrap()["items"][0], *item);
+        cursor = result["cursor"].as_str().map(str::to_owned);
+    }
+    assert_eq!(cursor, None);
+    // Editing an upstream original invalidates the prior correction, even
+    // though the replacement's own message remains independently readable.
+    append(&mut db, &space, session, g, "已修改", "edited", true);
+    assert_eq!(
+        correction_goal(&db.db, OWNER, &space, session, 3, 1).unwrap(),
+        None
+    );
+    let hits = h
+        .find(
+            &r,
+            Query {
+                query: Some("场次".to_string()),
+                ..query(&space, "search")
+            },
+        )
+        .unwrap();
+    assert_eq!(hits["items"][0]["text"], "更正场次");
+    assert_eq!(hits["items"][1]["text"], "核准场次");
+}
 #[test]
 fn previous_requires_explicit_session_and_never_backfills_an_older_pair() {
     let (_path, mut db, a, space) = fixture();

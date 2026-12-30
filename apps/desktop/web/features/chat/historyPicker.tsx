@@ -3,23 +3,28 @@ import {createPortal} from "react-dom"
 import {History,Search} from "lucide-react"
 import {text as tr} from "../../../shared/uiLocale"
 import type {HistoryItem,HistoryPage,HistoryQuery,HistoryRead} from "../../../shared/history"
+import type {CorrectionMode} from "../../../shared/learning"
+import {Corrections} from "./corrections"
 import {Sheet} from "../../shell/centaurus"
 import "./historyPicker.css"
 
 // Neither the conversation composer nor its selection/quote handlers receive
 // a message. Keep this reader in a separate modal and discard state on close.
-export function HistoryPicker({read,session}:{read:HistoryRead;session?:string}){
+type Picker={read:HistoryRead;session?:string;space?:string;changed?:()=>void}
+export function HistoryPicker({read,session,space,changed}:Picker){
   const [open,show]=useState(false)
   return <>
     <button className="meta-pill history-open" type="button" onClick={()=>show(true)}
       aria-haspopup="dialog" aria-label={tr("history.title")} title={tr("history.title")}>
       <History size={14}/><span>{tr("history.title")}</span>
     </button>
-    {open&&createPortal(<Viewer read={read} session={session} close={()=>show(false)}/>,document.body)}
+    {open&&createPortal(<Viewer read={read} session={session} space={space} changed={changed} close={()=>show(false)}/>,document.body)}
   </>
 }
 
-function Viewer({read,session,close}:{read:HistoryRead;session?:string;close:()=>void}){
+function Viewer({read,session,space,changed,close}:Picker&{close:()=>void}){
+  const [mode,allow]=useState<CorrectionMode>()
+  const [correct,switchView]=useState(false)
   const [term,edit]=useState("")
   const [page,display]=useState<HistoryPage>()
   const [selected,select]=useState<HistoryItem>()
@@ -35,8 +40,10 @@ function Viewer({read,session,close}:{read:HistoryRead;session?:string;close:()=
     wait(false)
   }
   useEffect(()=>{
+    let live=true
+    if(space)void window.harness.learning?.available().then(r=>{if(live)allow(r.corrections)}).catch(()=>{})
     const off=window.harness.projects.console.onDisconnect(()=>{clear();close()})
-    return ()=>{off();generation.current++;clearTimeout(expires.current)}
+    return ()=>{live=false;off();generation.current++;clearTimeout(expires.current)}
   },[])
   function dismiss(){
     clear()
@@ -77,6 +84,9 @@ function Viewer({read,session,close}:{read:HistoryRead;session?:string;close:()=
     }finally{if(generation.current===expected)wait(false)}
   }
   const search=(cursor?:string)=>void run({mode:"search",query:term.trim(),...(cursor?{cursor}:{})})
+  if(correct&&mode&&space)return <Sheet title={tr("hc.open")} close={dismiss}>
+    <Corrections space={space} mode={mode} changed={changed} back={()=>switchView(false)}/>
+  </Sheet>
   return <Sheet title={tr("history.title")} close={dismiss}>
     <section className="history-reader" aria-busy={busy}>
       <p>{tr("history.private")}</p>
@@ -87,6 +97,10 @@ function Viewer({read,session,close}:{read:HistoryRead;session?:string;close:()=
         <button type="submit" className="primary" disabled={busy} aria-label={tr("history.search")}><Search size={15}/></button>
       </form>
       <div className="row">
+        {mode&&<button type="button" className="outline history-correct" disabled={busy} onClick={()=>{
+          clear();say("");edit("");switchView(true)
+          void read({mode:"only_this"}).catch(()=>{})
+        }}>{tr("hc.open")}</button>}
         {session&&<button type="button" className="outline history-previous" disabled={busy}
           onClick={()=>void run({mode:"previous",session})}>{tr("history.previous")}</button>}
         <button type="button" className="outline history-only" disabled={busy} onClick={dismiss}>{tr("history.only")}</button>

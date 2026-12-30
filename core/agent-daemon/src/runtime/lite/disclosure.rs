@@ -445,6 +445,8 @@ impl Disclosure {
             SCHEMA
         } else if bot::target(self.request.action).is_some() {
             bot::FIELDS
+        } else if matches!(self.request.action, "history.correct" | "history.withdraw") {
+            learning::HISTORY_FIELDS
         } else if learning::target(self.request.action).is_some() {
             learning::FIELDS
         } else if bot_model::owns(self.request.action) {

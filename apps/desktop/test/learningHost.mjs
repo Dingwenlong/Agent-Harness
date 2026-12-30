@@ -185,15 +185,77 @@ await maintenance.invoke(true,space,{...revoke,target:list.items[0].target},curr
 assert.equal(prepared().request.target,target)
 assert.equal(operations.length,0)
 
+const historyList={action:"history.list",domain:"project"}
+const historyWrite={action:"history.correct",domain:"project",expected:0,source_rev:0}
+{
+  const anchor={target,session,position:1,version:1,role:"goal",text:"old",residence:"local",scope:"session",
+    revision:0,state:"current",selectable:true,audience:hash,hidden:true}
+  let first=anchor,second={...anchor,target:source,position:2,text:"new"}
+  const service=async m=>{
+    if(m.request?.action==="history.list"){
+      assert.equal(m.op,"bot.read")
+      return m.request.page?{items:[second]}:{items:[first],next:1}
+    }
+    return rpc(m)
+  }
+  const all=[...actions,"history.list","history.correct","history.withdraw"]
+  const features=[...caps,"history_correction_v1"]
+  const init=edit=>learningHost(service,features,all,journal,edit)
+  const h=init(true)
+  assert.equal(h.available.corrections,"edit")
+  await assert.rejects(learningHost(service,caps,all,journal,true).invoke(false,space,historyList,current))
+  const read=(page=0,host=h)=>host.invoke(false,space,{...historyList,page},current).then(x=>x.items[0])
+  const write=(q,scope=space)=>h.invoke(true,scope,q,current)
+  const old=await read(),next=await read(1)
+  assert.equal(old.session,next.session)
+  assert.equal(old.audience,next.audience)
+  for(const id of [target,source,hash,session,"hidden"])assert(!JSON.stringify([old,next]).includes(id))
+  for(const bad of [{page:-1},{query:"x".repeat(129)},{target},{domain:"session",session}]){
+    await assert.rejects(h.invoke(false,space,{...historyList,...bad},current))
+  }
+  const request={...historyWrite,target:old.target,source:next.target}
+  for(const bad of [{source:old.target},{source},{target},{expected:1},{source_rev:1},{text:"forged"}])
+    await assert.rejects(write({...request,...bad}))
+  await assert.rejects(write(request,other))
+  for(const override of [{session:other},{audience:source},{selectable:false},{residence:"cloud"}]){
+    second={...anchor,target:source,...override}
+    await assert.rejects(write({...request,source:(await read(1)).target}))
+  }
+  await write(request)
+  assert.deepEqual(prepared().request,{...historyWrite,target,source})
+  await assert.rejects(write(request))
+  first={...anchor,residence:"cloud",scope:"project"}
+  second={...first,target:source,session:other,role:"response"}
+  const pair=async()=>({...request,target:(await read()).target,source:(await read(1)).target})
+  const expiring=await pair()
+  advance(120001)
+  await assert.rejects(write(expiring))
+  const closing=await pair()
+  h.clearView()
+  await assert.rejects(write(closing))
+  await write(await pair())
+  const m=init(false)
+  assert.equal(m.available.corrections,"withdraw")
+  await assert.rejects(read(0,m))
+  first={...first,state:"replaced",replacement:source,revision:1}
+  const item=await read(0,m)
+  assert(!JSON.stringify(item).includes(source))
+  const undo={...historyList,action:"history.withdraw",target:item.target,expected:1}
+  await assert.rejects(m.invoke(true,space,{...undo,source_rev:0},current))
+  await assert.rejects(m.invoke(true,space,{...undo,action:"history.correct"},current))
+  await m.invoke(true,space,undo,current)
+  assert.deepEqual(prepared().request,{...undo,target})
+  assert.equal(operations.length,0)
+}
 const preload=await build({entryPoints:["electron/preload.ts"],bundle:true,write:false,platform:"node",format:"cjs",external:["electron"]})
-let api,capture,focused=true
+let api,capture,desktop,focused=true
 const callsIPC=[]
 class Element{}
 const ipcRenderer={on(){},invoke:async(name,args)=>{callsIPC.push([name,args]);return true}}
 runInNewContext(preload.outputFiles[0].text,{require:name=>{assert.equal(name,"electron");return {ipcRenderer,
-  contextBridge:{exposeInMainWorld:(_,v)=>api=v.learning}}},Element,crypto,setTimeout,
+  contextBridge:{exposeInMainWorld:(_,v)=>{desktop=v;api=v.learning}}}},Element,crypto,setTimeout,
   window:{addEventListener:(name,fn)=>{if(name==="click"&&fn.name==="captureLearning")capture=fn}},
-  document:{hasFocus:()=>focused},performance})
+  document:{hasFocus:()=>focused,querySelectorAll:()=>[]},performance})
 const click=(action,trusted=true,visible=true)=>capture({isTrusted:trusted,target:Object.assign(new Element(),{
   closest:()=>({dataset:{learningAction:action},getClientRects:()=>visible?[1]:[],closest:()=>null})})})
 const send=()=>api.apply(space,correct)
@@ -231,4 +293,16 @@ click("teaching.verify")
 await api.teach(space,task,{verify:true})
 assert.equal(callsIPC.at(-1)[0],"project-learning-teach")
 await assert.rejects(api.teach(space,task,{verify:true}))
-console.log("B3 learning host and preload: scopes, redaction, proof drift, revocation and one-shot gestures passed")
+click("history.correct",false)
+await assert.rejects(api.apply(space,historyWrite))
+click("history.correct")
+await api.apply(space,historyWrite)
+await assert.rejects(api.apply(space,historyWrite))
+await desktop.recipient(true)
+const count=callsIPC.length
+click("history.correct")
+await assert.rejects(api.apply(space,historyWrite))
+await assert.rejects(api.read(space,historyList))
+assert.equal((await desktop.homeChat({action:"context"})).error,"ERR_POLICY_CHANGED")
+assert.equal(callsIPC.length,count)
+console.log("B3 learning host and preload: scopes, correction anchors, redaction, proof drift, revocation and one-shot gestures passed")

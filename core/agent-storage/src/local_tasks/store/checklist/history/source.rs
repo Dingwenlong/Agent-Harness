@@ -143,6 +143,11 @@ fn item(r: &TextRange, text: &Value, verified: bool) -> Value {
 }
 
 impl Turn {
+    pub(super) fn into_goal(self) -> String {
+        let [goal, _] = self.body;
+        goal
+    }
+
     pub(super) fn fragment(
         &self,
         db: &Connection,

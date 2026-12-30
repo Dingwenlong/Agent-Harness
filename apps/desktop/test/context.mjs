@@ -114,6 +114,26 @@ assert.equal((await history.find(host,sources,{space,session}))[0].ref,first.ref
 await denied(()=>history.find(host,sources,{space,session:key()}),"ERR_HISTORY_UNAVAILABLE")
 await denied(()=>history.find(host,{...sources,id:source.id},{space,session}),"ERR_HISTORY_UNAVAILABLE")
 const body="按顶栏决定调整标题。"
+// Even an immediate switch back to the same project and recipient cannot
+// revive choices, a prepared send, or references returned after invalidation.
+{
+  const c=historyController(()=>journal,async()=>true)
+  const input={action:"prepare",space,session,model:delivery.model,config:7,body,options:{}}
+  const saved=await c.prepare(host,delivery,input)
+  const ref=saved.history.items[0].ref
+  c.reset()
+  assert.throws(()=>saved.bind(body),e=>e==="ERR_POLICY_CHANGED")
+  await denied(()=>c.find(host,{...locate,ref}),"ERR_HISTORY_UNAVAILABLE")
+  for(const action of ["find","sources","status","preview"]){
+    const late={async rpc(method,p){
+      const result=await host.rpc(method,p)
+      if(p.action===action)c.reset()
+      return result
+    }}
+    await denied(()=>action==="find"?c.find(late,search):action==="sources"?c.find(late,sources,{space,session}):
+      c.prepare(late,delivery,input),"ERR_POLICY_CHANGED")
+  }
+}
 const manual={manual:[first.ref],mode:"none"}
 const preview=await prepare(body,manual)
 assert.equal(preview.history.items[0].ref,first.ref)
@@ -182,11 +202,15 @@ assert.equal(journal.data.length,0)
 await edit.control(update,permit)
 assert.equal(approvals.at(-1).choice.read,"disable_project")
 assert.equal(journal.data.length,0)
+await denied(()=>edit.control(update,permit),"ERR_POLICY_CHANGED")
+const staleEdit=await prepare(body)
 reject="ERR_APPROVAL_STALE"
-await denied(()=>edit.control(update,permit),"ERR_APPROVAL_STALE")
+await denied(()=>staleEdit.control(update,permit),"ERR_APPROVAL_STALE")
 assert.equal(journal.data.length,0)
+reject=undefined
+const lostEdit=await prepare(body)
 reject="lost"
-await denied(()=>edit.control(update,permit),"ERR_SERVICE_CLOSED")
+await denied(()=>lostEdit.control(update,permit),"ERR_SERVICE_CLOSED")
 reject=undefined
 expectedKey=journal.data[0].op_key
 const pending=await prepare(body)

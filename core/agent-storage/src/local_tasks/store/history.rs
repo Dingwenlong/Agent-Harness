@@ -116,6 +116,7 @@ fn op_ref(owner: &str, space: &str, registration: &str, action: &str, key: &str)
         .into()
 }
 mod source;
+pub(in crate::local_tasks::store) use source::correction_readable;
 pub use source::{find, locate, sources};
 mod assembly;
 mod proof;

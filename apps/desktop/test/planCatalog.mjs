@@ -553,6 +553,23 @@ try{
       await button("选择模型").click()
       await menu.locator("button.model-row").filter({has:page.getByText("Token Plan",{exact:true})})
         .filter({has:page.getByText("model:11",{exact:true})}).click()
+      // Switch away and back in the same document before there is a saved
+      // session. The old short locator must not reach the private reader.
+      const beforeSwitch=(await trace()).calls.filter(c=>c.params?.action==="locate").length
+      const switched=await page.evaluate(async()=>{
+        const api=window.harness
+        const {home}=await api.projects.list()
+        const scope={action:"context",space:home,session:"b".repeat(32),blank:true}
+        const {items}=await api.homeChat({...scope,op:"find",query:""})
+        const locate={...scope,op:"locate",ref:items[0].ref}
+        await api.recipient(true)
+        const blocked=await api.homeChat(locate)
+        await api.recipient(false)
+        const stale=await api.homeChat(locate)
+        return [blocked.error,stale.error]
+      })
+      assert.deepEqual(switched,["ERR_POLICY_CHANGED","ERR_HISTORY_UNAVAILABLE"])
+      assert.equal((await trace()).calls.filter(c=>c.params?.action==="locate").length,beforeSwitch)
       await button("历史参考").click()
       const picker=page.getByRole("dialog",{name:"历史参考"})
       await picker.getByRole("button",{name:"搜索本项目消息"}).click()
@@ -578,6 +595,15 @@ try{
       assert.equal((await trace()).calls.filter(c=>c.params?.action==="locate").at(-1).params.blank,undefined)
       assert.equal(await picker.count(),1)
       await page.keyboard.press("Escape")
+      const oldTicket=await button("发送").getAttribute("data-chat-ticket")
+      assert(oldTicket)
+      assert.equal(await page.evaluate(async ticket=>{
+        const api=window.harness
+        await api.recipient(true)
+        await api.recipient(false)
+        return (await api.homeChat({action:"context",op:"recover",ticket})).error
+      },oldTicket),"ERR_POLICY_CHANGED")
+      assert.equal(await goal.inputValue(),"沿用顶栏决定")
       await button("本次不用历史").click()
       await delivery.getByText(/本次参考 0 条/).waitFor()
       assert.equal(await delivery.getByRole("button",{name:"核对原文"}).count(),0)
