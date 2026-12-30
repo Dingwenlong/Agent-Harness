@@ -53,7 +53,7 @@ impl Access {
         ensure(NEXT.with_borrow(Option::is_none))?;
         let db = events::Reader::open(&self.path)?.into_connection();
         ensure(ctsk10::physical(&db)? == self.file)?;
-        bind(&db, Some(&self.hooks))?;
+        bind(&db, self.hooks.as_ref())?;
         Store::bind_recall(&db, self.recall.clone().ok_or(DENIED)?)?;
         let snapshot = collect(&db, &self.owner, space).ok().map(Rc::new);
         NEXT.set(Some(Preparation {

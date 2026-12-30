@@ -260,6 +260,14 @@ impl Reader {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_reader(path, false)
+    }
+
+    pub(in crate::local_tasks::store) fn open_center(path: &Path) -> Result<Self> {
+        Self::open_reader(path, true)
+    }
+
+    fn open_reader(path: &Path, center: bool) -> Result<Self> {
         let db = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -273,6 +281,13 @@ impl Reader {
             .map_err(db_error)?;
         db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")
             .map_err(db_error)?;
+        if center {
+            // Install the temporary sort policy before checking temp.sqlite_schema.
+            // Changing it afterwards can discard the verified connection's schema
+            // cache. Only clean pages are reused across snapshot retries.
+            db.execute_batch("PRAGMA temp_store=MEMORY; PRAGMA main.cache_size=-16384;")
+                .map_err(db_error)?;
+        }
         let tx = db.unchecked_transaction().map_err(db_error)?;
         let version: i64 = tx
             .query_row(

@@ -235,8 +235,7 @@ impl Page {
         meter::mark("studio");
         roots::collect(self, reader, db, input, old)?;
         if input.bots() {
-            model::collect(self, reader, db, input.space.as_deref())?;
-            members::attach(self, &reader.owner, db, input.space.as_deref())?;
+            members::collect(self, reader, db, input.space.as_deref())?;
         }
         #[cfg(test)]
         meter::mark("roots");

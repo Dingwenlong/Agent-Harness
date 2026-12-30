@@ -88,10 +88,19 @@ impl Store {
     // lane opens and verifies its own non-creating connection.
     pub fn directory_access(&self) -> Result<Option<Access>> {
         ensure(self.schema_version()? == 11)?;
-        let Some(hooks) = self.workers.directory.clone() else {
+        if self.workers.directory.is_none() {
             return Ok(None);
-        };
-        Ok(Some(Access {
+        }
+        self.pinned_access().map(Some)
+    }
+    // A CTSK 11 owner may have no DIR3. Never return the directory API
+    // in that case. The single-use handle below exposes learning only.
+    pub fn learning_writer(&self) -> Result<LearningWriter> {
+        ensure(self.workers.recall.is_some())?;
+        self.pinned_access().map(LearningWriter)
+    }
+    fn pinned_access(&self) -> Result<Access> {
+        Ok(Access {
             path: self
                 .db
                 .path()
@@ -100,10 +109,10 @@ impl Store {
                 .into(),
             file: ctsk11::writer(&self.db)?,
             owner: self.owner.clone(),
-            hooks,
+            hooks: self.workers.directory.clone(),
             recall: self.workers.recall.clone(),
             executors: self.executors,
-        }))
+        })
     }
     pub fn method_access(&self, space: &str) -> Result<Option<Access>> {
         if self.workers.directory.is_none() || !recalling(&self.db) {
@@ -128,8 +137,40 @@ pub struct Access {
     path: PathBuf,
     file: String,
     owner: String,
-    hooks: Hooks,
+    hooks: Option<Hooks>,
     recall: Option<Arc<AtomicBool>>,
+}
+
+/// Pinned by the one authenticated desktop. Does not expose a database,
+/// a dispatcher or any additional directory capabilities.
+pub struct LearningWriter(Access);
+
+impl LearningWriter {
+    pub fn commit(
+        self,
+        authority: &ExecutionAuthority,
+        caller: &bots::Caller,
+        intent: bots::Intent,
+        proof: &str,
+        now: i64,
+        live: impl Fn() -> bool,
+    ) -> Result<Value> {
+        if !bots::learning::action(&intent.action) || !live() {
+            return Err(DENIED);
+        }
+        let mut store = self.0.method_store(authority)?;
+        #[cfg(test)]
+        center::meter::mark("open_writer");
+        store.commit_learning_if_current(caller, intent, proof, now, || {
+            live()
+                && (!caller.enabled
+                    || self
+                        .0
+                        .recall
+                        .as_ref()
+                        .is_some_and(|v| v.load(Ordering::Acquire)))
+        })
+    }
 }
 
 impl Access {
@@ -154,7 +195,7 @@ impl Access {
         if let Some(live) = &self.recall {
             Store::bind_recall(&tx, live.clone())?;
         }
-        bind(&tx, Some(&self.hooks))?;
+        bind(&tx, self.hooks.as_ref())?;
         tx.rollback().map_err(db_error)?;
         Ok(db)
     }
@@ -165,7 +206,7 @@ impl Access {
         authority.check()?;
         let mut store = Store::from_verified(self.open()?, &self.owner, self.executors);
         store.workers.recall = self.recall.clone();
-        store.workers.directory = Some(self.hooks.clone());
+        store.workers.directory = self.hooks.clone();
         store.bind_authority(authority.clone());
         Ok(store)
     }

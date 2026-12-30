@@ -36,15 +36,30 @@ pub(super) fn summarize(page: &mut page::Page) -> Result<()> {
     Ok(())
 }
 
-// In the same WAL snapshot, annotate only already visible original roots.
-// This must not create any row, alter counts, or grant the renderer a task
-// or member capability. The host replaces each locator with a page alias.
-pub(super) fn attach(
+// Read model roots in the same WAL snapshot as local roots. Attribution
+// below may only annotate those visible roots, never create rows or grant
+// the renderer capabilities. The host replaces locators with page aliases.
+pub(super) fn collect(
     page: &mut page::Page,
-    owner: &str,
+    reader: &Reader,
     db: &Connection,
     space: Option<&str>,
 ) -> Result<()> {
+    let owner = &reader.owner;
+    // Both projections INNER JOIN assignment. Check only for absence in
+    // this exact snapshot. A positive result never establishes visibility.
+    // NULL = no assignment, false = local only, true = at least one model.
+    let model: Option<bool> = db
+        .query_row(
+            "SELECT max(kind='bot_model') FROM assignment
+             WHERE owner_id=?1 AND (?2 IS NULL OR space_id=?2)",
+            params![owner, space],
+            |r| r.get(0),
+        )
+        .map_err(db_error)?;
+    if model == Some(true) {
+        model::collect(page, reader, db, space)?;
+    }
     let mut visible = HashMap::new();
     for row in &mut page.rows {
         if row["kind"] == "task" || row["kind"] == "bot_model" {
@@ -57,10 +72,12 @@ pub(super) fn attach(
             }
         }
     }
-    if visible.is_empty() {
+    if model.is_none() || visible.is_empty() {
         return Ok(());
     }
-    let mut query = db.prepare(include_str!("members.sql")).map_err(db_error)?;
+    let mut query = db
+        .prepare_cached(include_str!("members.sql"))
+        .map_err(db_error)?;
     let mut members = query.query(params![owner, space]).map_err(db_error)?;
     while let Some(r) = members.next().map_err(db_error)? {
         let key: Key = (r.get(0).map_err(db_error)?, r.get(1).map_err(db_error)?);

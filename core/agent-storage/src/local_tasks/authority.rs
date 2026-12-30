@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -121,7 +121,10 @@ struct Instance {
     start: Instant,
     #[cfg(test)]
     offset: std::sync::atomic::AtomicU64,
-    state: Mutex<State>,
+    // Serial commits may share a read lease with presence(), never with
+    // control changes. Nothing holding state takes the commit mutex.
+    committing: Mutex<()>,
+    state: RwLock<State>,
 }
 #[derive(Clone)]
 pub struct ExecutionAuthority {
@@ -153,8 +156,7 @@ impl RunPresence {
 }
 impl ExecutionAuthority {
     pub(super) fn presence(&self) -> Result<RunPresence> {
-        let state = self.lock()?;
-        self.current(&state)?;
+        let state = self.checked_state()?;
         let now = self.now();
         let utc = wall();
         let mut live = HashSet::new();
@@ -224,7 +226,8 @@ impl ExecutionAuthority {
             workspace: workspace.into(),
             owner: owner.into(),
             epoch: nonce()?[..32].into(),
-            state: Mutex::default(),
+            committing: Mutex::default(),
+            state: RwLock::default(),
             start: Instant::now(),
             #[cfg(test)]
             offset: Default::default(),
@@ -314,8 +317,12 @@ impl ExecutionAuthority {
         let ms = ms + self.host.offset.load(std::sync::atomic::Ordering::Relaxed);
         ms
     }
-    fn lock(&self) -> Result<MutexGuard<'_, State>> {
-        self.host.state.lock().map_err(|_| RELEASED)
+    fn lock(&self) -> Result<RwLockWriteGuard<'_, State>> {
+        let guard = self.host.state.write().map_err(|_| RELEASED)?;
+        if self.host.committing.is_poisoned() {
+            return Err(RELEASED);
+        }
+        Ok(guard)
     }
     fn current(&self, s: &State) -> Result<()> {
         let c = &self.connection;
@@ -334,14 +341,26 @@ impl ExecutionAuthority {
         }
         Ok(())
     }
+    // Read-only authorization (including creation of a scoped caller) must
+    // not hold the Store mutex waiting for another connection's disk flush.
+    fn checked_state(&self) -> Result<RwLockReadGuard<'_, State>> {
+        let state = self.host.state.read().map_err(|_| RELEASED)?;
+        if self.host.committing.is_poisoned() {
+            return Err(RELEASED);
+        }
+        self.current(&state)?;
+        Ok(state)
+    }
     pub fn check(&self) -> Result<()> {
-        let s = self.lock()?;
-        self.current(&s)
+        self.checked_state().map(drop)
     }
     /// Serialize the final COMMIT with connection expiry, disconnect and
     /// revocation. The caller already holds the writer transaction.
     pub fn commit_if_current(&self, commit: impl FnOnce() -> Result<()>) -> Result<()> {
-        let s = self.lock()?;
+        let turn = self.host.committing.lock().map_err(|_| RELEASED)?;
+        let s = self.host.state.read().map_err(|_| RELEASED)?;
+        // Release (and on unwind poison) the commit turn before state.
+        let _turn = turn;
         self.current(&s)?;
         commit()
     }

@@ -29,7 +29,7 @@ pub(in crate::local_tasks::store) fn reader(mut db: Connection) -> Connection {
     db
 }
 
-pub(super) fn mark(name: &'static str) {
+pub(in crate::local_tasks::store) fn mark(name: &'static str) {
     STAGES.with_borrow_mut(|current| {
         if let Some((at, phases)) = current.as_mut() {
             phases.push((name, at.elapsed().as_micros()));

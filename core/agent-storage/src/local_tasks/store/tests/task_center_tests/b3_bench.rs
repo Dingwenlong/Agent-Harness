@@ -12,11 +12,19 @@ const N: usize = 20;
 struct Samples {
     us: Vec<u128>,
     sql: Vec<usize>,
+    timings: std::collections::BTreeMap<&'static str, Vec<u128>>,
 }
 impl Samples {
     fn run<T>(&mut self, f: impl FnOnce() -> T) -> T {
         let start = Instant::now();
-        let (v, counts, _) = center::meter::measure(f);
+        let (v, counts, stages) = center::meter::measure(f);
+        let mut totals = std::collections::BTreeMap::new();
+        for (stage, elapsed) in stages {
+            *totals.entry(stage).or_insert(0) += elapsed;
+        }
+        for (stage, us) in totals {
+            self.timings.entry(stage).or_default().push(us);
+        }
         self.us.push(start.elapsed().as_micros());
         self.sql.push(counts[0].statements + counts[1].statements);
         v
@@ -29,18 +37,23 @@ impl Samples {
         self.sql.sort_unstable();
         let n = self.us.len();
         let p = |q: usize| self.us[(n * q).div_ceil(100) - 1];
+        if self.sql.is_empty() {
+            eprintln!("B3 {case} {name} n={n} p50_us={} p95_us={}", p(50), p(95));
+            return;
+        }
         eprintln!(
             "B3 {case} {name} n={n} p50_us={} p95_us={} sql={}..{}",
             p(50),
             p(95),
-            self.sql[0],
-            self.sql[n - 1]
+            self.sql.first().copied().unwrap_or(0),
+            self.sql.last().copied().unwrap_or(0)
         );
     }
 }
 
 #[derive(Default)]
 struct Reads {
+    phases: std::collections::BTreeMap<&'static str, Samples>,
     wait: Samples,
     center: Samples,
     query: Samples,
@@ -61,6 +74,77 @@ fn write(db: &mut Store, c: &bots::Caller, op: Value) -> Value {
 fn note(i: usize) -> Value {
     json!({"action":"memory.correct","domain":"project","expected":0,
         "content":format!("复核材料第{i}项")})
+}
+
+#[test]
+fn b3_pinned_commit_rechecks_lite_scope_and_lost_reply() {
+    use std::cell::Cell;
+    for directory in [false, true] {
+        let (_root, mut db) = open();
+        let space = project_id(OWNER);
+        let a = ExecutionAuthority::desktop(&digest(&"b3.pinned"), OWNER).unwrap();
+        db.bind_authority(a.clone());
+        db.upgrade_test_v9().unwrap();
+        db.upgrade_test_v10().unwrap();
+        db.upgrade_test_v11().unwrap();
+        assert!(db.learning_writer().is_err());
+        if directory {
+            gateway::tests::example(&mut db, &space);
+        }
+        let gate = Arc::new(AtomicBool::new(true));
+        db.enable_learning_recall(gate.clone()).unwrap();
+        let c = db.bot_caller(Some(space.clone()), true).unwrap();
+        let key = &nonce().unwrap()[..32];
+        let intent = || db.learning_prepare(&c, key, &note(3), NOW).unwrap();
+        let op = intent();
+        let hash = op.request_digest.clone();
+        let receipt = || {
+            db.learning_receipt(&c, "memory.correct", key, &hash)
+                .unwrap()
+        };
+        let writer = || db.learning_writer().unwrap();
+        let proof = nonce().unwrap();
+        let other = ExecutionAuthority::desktop(&digest(&"b3.pinned"), OWNER).unwrap();
+        assert!(writer()
+            .commit(&other, &c, intent(), &proof, NOW, || true)
+            .is_err());
+        let armed = Cell::new(true);
+        assert_eq!(
+            writer()
+                .commit(&a, &c, intent(), &proof, NOW, || armed.replace(false))
+                .err(),
+            Some(STALE)
+        );
+        assert!(receipt().is_null());
+        let old = writer();
+        gate.store(false, std::sync::atomic::Ordering::Release);
+        assert!(old.commit(&a, &c, intent(), &proof, NOW, || true).is_err());
+        assert!(receipt().is_null());
+        gate.store(true, std::sync::atomic::Ordering::Release);
+        let replay = intent();
+        let accepted = writer().commit(&a, &c, op, &proof, NOW, || true).unwrap();
+        assert_eq!(receipt(), accepted);
+        assert_eq!(
+            writer()
+                .commit(&a, &c, replay, &proof, NOW, || true)
+                .unwrap(),
+            accepted
+        );
+        assert!(db
+            .learning_receipt(&c, "memory.correct", key, &nonce().unwrap())
+            .is_err());
+        let mut maintenance = c.clone();
+        maintenance.enabled = false;
+        gate.store(false, std::sync::atomic::Ordering::Release);
+        assert!(db
+            .learning_prepare(&maintenance, key, &note(5), NOW)
+            .is_err());
+        let revoke = db.learning_prepare(&maintenance,&nonce().unwrap()[..32],
+            &json!({"action":"memory.revoke","domain":"project","target":accepted["target"],"expected":1}), NOW).unwrap();
+        writer()
+            .commit(&a, &maintenance, revoke, &proof, NOW, || true)
+            .unwrap();
+    }
 }
 
 fn revision(db: &Store, c: &bots::Caller) -> i64 {
@@ -129,10 +213,8 @@ impl Reads {
         for (index, op) in actions.iter().enumerate() {
             let intent = prepare(op);
             let proof = nonce().unwrap();
-            db.lock()
-                .unwrap()
-                .learning_commit(&c, intent, &proof, NOW)
-                .unwrap();
+            let writer = db.lock().unwrap().learning_writer().unwrap();
+            writer.commit(a, &c, intent, &proof, NOW, || true).unwrap();
             assert_eq!(
                 db.lock()
                     .unwrap()
@@ -147,11 +229,31 @@ impl Reads {
         std::thread::scope(|s| {
             let writer = pending.map(|(intent, proof)| {
                 let c = &c;
+                let stale = stale.last();
+                let (block, catchup) = (&mut self.block, &mut self.catchup);
                 s.spawn(move || {
-                    let mut guard = db.lock().unwrap();
+                    let guard = db.lock().unwrap();
                     tx.send(()).unwrap();
-                    guard.learning_commit(c, intent, &proof, NOW).unwrap();
-                    Instant::now()
+                    let (_, _, phases) = center::meter::measure(|| {
+                        let writer = guard.learning_writer().unwrap();
+                        drop(guard);
+                        writer.commit(a, c, intent, &proof, NOW, || true).unwrap()
+                    });
+                    // No join in the reader path. Probe on the first request
+                    // after commit even if the concurrent page is unfinished.
+                    if revoked {
+                        let committed = Instant::now();
+                        let guard = db.lock().unwrap();
+                        let result = block.run(|| {
+                            guard.learning_prepare(c, &nonce().unwrap()[..32], stale.unwrap(), NOW)
+                        });
+                        *block.us.last_mut().unwrap() = committed.elapsed().as_micros();
+                        assert_eq!(result.err(), Some(STALE));
+                        if case == "lost" {
+                            assert_eq!(catchup.run(|| revision(&guard, c)), before + 1);
+                        }
+                    }
+                    phases
                 })
             });
             if writer.is_some() {
@@ -160,26 +262,7 @@ impl Reads {
             let start = Instant::now();
             let guard = self.wait.run(|| db.lock().unwrap());
             let waited = start.elapsed().as_micros();
-            if let Some(writer) = writer {
-                let committed = writer.join().unwrap();
-                if revoked {
-                    // First post-commit request must reject the stale revision,
-                    // before a revision poll, rendering or notification delivery.
-                    let result = self.block.run(|| {
-                        guard.learning_prepare(
-                            &c,
-                            &nonce().unwrap()[..32],
-                            stale.last().unwrap(),
-                            NOW,
-                        )
-                    });
-                    *self.block.us.last_mut().unwrap() = committed.elapsed().as_micros();
-                    assert_eq!(result.err(), Some(STALE));
-                }
-            }
-            if case == "lost" {
-                assert_eq!(self.catchup.run(|| revision(&guard, &c)), before + 1);
-            }
+            // The read must race the verified writer, including its first fsync.
             // Only minting and verifying the reader hold the shared lock.
             // Report page cost separately and keep both waits in the gate.
             let mut verify_wait = 0;
@@ -202,6 +285,11 @@ impl Reads {
             self.query.sql.push(*self.center.sql.last().unwrap());
             *self.wait.us.last_mut().unwrap() += verify_wait;
             *self.center.us.last_mut().unwrap() += waited;
+            if let Some(writer) = writer {
+                for (name, us) in writer.join().unwrap() {
+                    self.phases.entry(name).or_default().us.push(us);
+                }
+            }
             assert_eq!(p["counts"]["all"], 1000);
             assert_eq!(p["rows"].as_array().unwrap().len(), 50);
             let guard = db.lock().unwrap();
@@ -238,6 +326,9 @@ impl Reads {
     }
 
     fn report(&mut self, case: &str, failures: &mut Vec<String>) {
+        for (name, sample) in &mut self.phases {
+            sample.report(case, &format!("write_{name}"));
+        }
         self.wait.report(case, "mutex");
         self.memory.report(case, "memory");
         self.locate.report(case, "locate");
@@ -245,6 +336,15 @@ impl Reads {
         self.catchup.report(case, "status");
         self.query.report(case, "center_query");
         self.center.report(case, "center");
+        for (name, values) in &mut self.center.timings {
+            values.sort_unstable();
+            let n = values.len();
+            eprintln!(
+                "B3 {case} center_{name} n={n} p50_us={} p95_us={}",
+                values[n.div_ceil(2) - 1],
+                values[(n * 95).div_ceil(100) - 1]
+            );
+        }
         self.console.report(case, "console");
         for (name, samples) in [("center", &self.center), ("console", &self.console)] {
             let p95 = samples.us[(samples.us.len() * 95).div_ceil(100) - 1];

@@ -73,7 +73,9 @@ pub(super) fn collect(
         .iter()
         .map(|(space, key, _)| (space, key))
         .collect();
-    let mut stmt = db.prepare(include_str!("roots.sql")).map_err(db_error)?;
+    let mut stmt = db
+        .prepare_cached(include_str!("roots.sql"))
+        .map_err(db_error)?;
     let mut q = stmt.query(params![owner, input.space]).map_err(db_error)?;
     while let Some(r) = q.next().map_err(db_error)? {
         let mut row = record::parse(&r.get::<_, String>(0).map_err(db_error)?)?;

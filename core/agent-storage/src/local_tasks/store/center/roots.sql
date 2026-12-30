@@ -41,23 +41,25 @@ SELECT p.summary,p.session_id,json_extract(p.grant_json,'$.plan_ref') AS plan_re
        p.submit_hash,coalesce(l.done,m.done,0),l.total,
        json_array(t.evaluation_revision,r.execution_id,p.submit_hash,c.seal,x.proof,
                   l.done,l.total,l.latest,u.state,m.done,m.latest,m.state,g.gate_revision),
-       g.held AS dispatch_held, EXISTS(SELECT 1 FROM task_units b WHERE b.execution_id=g.run_id AND b.state='running') AS dispatch_busy,
+       g.held AS dispatch_held,
+       CASE WHEN g.held=1 THEN EXISTS(SELECT 1 FROM task_units b
+          WHERE b.execution_id=g.run_id AND b.state='running') ELSE 0 END AS dispatch_busy,
        CASE WHEN p.state='running' AND z.effects=1 AND z.state='dispatched'
           AND z.execution_id=r.execution_id THEN r.execution_id END,
        CASE WHEN p.state='queued' THEN a.expires_at_ms END,
-       p.outcome='inconclusive' AND EXISTS(SELECT 1 FROM feedback_events f
+       CASE WHEN p.outcome='inconclusive' THEN EXISTS(SELECT 1 FROM feedback_events f
           WHERE f.owner_id=p.owner_id AND f.space_id=p.space_id AND f.task_id=p.task_id
           AND f.event_type='task.review.retract'
-          AND json_extract(f.payload_json,'$.acceptance_revision')=p.acceptance_revision),
+          AND json_extract(f.payload_json,'$.acceptance_revision')=p.acceptance_revision) ELSE 0 END,
        EXISTS(SELECT 1 FROM messages m WHERE m.owner_id=p.owner_id AND m.operation_id='plan:'||p.task_id),
        -- This is a display hint, never proof of authority to resume. A NULL
        -- execution means an ordinary task, not an interrupted R1 checklist.
-       CASE WHEN p.state IN ('queued','running') AND r.attempt=1 AND EXISTS (
-           SELECT 1 FROM task_operations o WHERE o.owner_id=p.owner_id AND o.space_id=p.space_id
-             AND o.task_id=p.task_id AND o.operation_key=p.task_id AND o.kind='r1.submit.v1'
-             AND o.revision=1 AND length(o.fingerprint)=64 AND o.fingerprint NOT GLOB '*[^0-9a-f]*'
-       ) THEN r.execution_id END,
-       CASE WHEN p.state IN ('queued','running') AND p.outcome='pending' AND r.attempt=1 AND l.total=1
+       CASE WHEN p.state IN ('queued','running') AND r.attempt=1 AND op.operation_key IS NOT NULL
+           THEN r.execution_id END,
+       -- Only the R1 branch consumes this takeover probe. Skip the correlated
+       -- check entirely for ordinary and member tasks in the same project.
+       CASE WHEN op.operation_key IS NOT NULL AND p.state IN ('queued','running')
+           AND p.outcome='pending' AND r.attempt=1 AND l.total=1
            AND t.evaluation_revision=0 AND t.evaluation_json IS NULL AND t.result_ref IS NULL AND t.evidence_json='[]'
            AND g.run_id=r.execution_id AND g.kind='local' AND p.submit_hash=r.request_hash
            AND a.request_hash=r.request_hash AND a.actor_id=t.owner_id AND a.space_id=p.space_id
@@ -99,6 +101,9 @@ LEFT JOIN dispatch_gates g USING(owner_id,space_id,task_id)
 LEFT JOIN task_runs r ON r.owner_id=p.owner_id AND r.space_id=p.space_id AND r.task_id=p.task_id
     AND r.session_id=p.session_id AND r.attempt=p.acceptance_revision
 LEFT JOIN approvals a ON a.execution_id=r.execution_id
+LEFT JOIN task_operations op ON op.owner_id=p.owner_id AND op.operation_key=p.task_id
+    AND op.space_id=p.space_id AND op.task_id=p.task_id AND op.kind='r1.submit.v1'
+    AND op.revision=1 AND length(op.fingerprint)=64 AND op.fingerprint NOT GLOB '*[^0-9a-f]*'
 LEFT JOIN projection_selections x USING(owner_id,space_id,task_id)
 LEFT JOIN local_steps l ON l.execution_id=r.execution_id
 LEFT JOIN task_units u ON u.execution_id=l.execution_id AND u.ordinal=l.latest
@@ -106,4 +111,5 @@ LEFT JOIN model_steps m ON m.owner_id=p.owner_id AND m.space_id=p.space_id AND m
 LEFT JOIN candidates c ON c.owner_id=p.owner_id AND c.space_id=p.space_id AND c.task_id=p.task_id
 LEFT JOIN unsettled z ON z.owner_id=p.owner_id AND z.space_id=p.space_id AND z.task_id=p.task_id
 WHERE p.owner_id=?1 AND (?2 IS NULL OR p.space_id=?2) AND p.parent_task_id IS NULL AND p.root_task_id=p.task_id
-ORDER BY p.created_at_ms DESC,p.space_id,p.task_id
+-- Page::finish orders the complete visible set (including plans and Studio)
+-- before sealing it. Avoid sorting the intermediate task rows a second time.

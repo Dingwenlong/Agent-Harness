@@ -177,7 +177,7 @@ impl Reader {
 
     pub fn page(&self, input: Request) -> Result<(Value, Option<events::Watch>)> {
         input.validate()?;
-        let db = events::Reader::open(&self.path)?.into_connection();
+        let db = events::Reader::open_center(&self.path)?.into_connection();
         #[cfg(test)]
         let db = meter::attach(db, false);
         let root = root(&self.path)?;
@@ -257,7 +257,9 @@ impl Reader {
                 let Some(watch) = result.1.as_ref().filter(|_| attempt > 0) else {
                     continue;
                 };
+                let stamp = version(&db)?;
                 let confirm = db.unchecked_transaction().map_err(db_error)?;
+                events::Reader::verify_snapshot(&confirm, self.schema)?;
                 let latest = page::Page::start(&confirm, &self.owner, &input, at)?;
                 if latest.stamps != ctx.stamps
                     || latest.projects != ctx.projects
@@ -266,6 +268,9 @@ impl Reader {
                     continue;
                 }
                 confirm.commit().map_err(db_error)?;
+                if stamp != version(&db)? || !studio::absent(root) {
+                    continue;
+                }
             }
             let after = now(&db)?;
             if !changed && after >= at && after < boundary && self.physical == file(&self.path)? {

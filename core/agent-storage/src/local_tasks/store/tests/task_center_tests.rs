@@ -45,6 +45,14 @@ fn task_center_bot_negotiation_preserves_unassigned_roots_and_separates_snapshot
     assert_eq!(plain["rows"], expanded["rows"]);
     assert_eq!(expanded["rows"].as_array().unwrap().len(), 1);
     assert!(expanded["rows"][0].get("bot").is_none());
+    let mut empty_rail = input.clone();
+    empty_rail["rail"] = json!(true);
+    let rail = page(&db, empty_rail);
+    assert_eq!(rail["counts"]["all"], 0);
+    assert_eq!(rail["rows"], json!([]));
+    let mut global = input.clone();
+    global["space"] = Value::Null;
+    assert_eq!(page(&db, global)["rows"], expanded["rows"]);
     assert_ne!(plain["snapshot"], expanded["snapshot"]);
     input["cursor"] = json!({"snapshot":plain["snapshot"],"offset":0});
     assert_eq!(read(&db, input.clone()).err(), Some("ERR_CONSOLE_STALE"));

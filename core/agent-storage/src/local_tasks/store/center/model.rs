@@ -64,7 +64,9 @@ pub(super) fn collect(
     space: Option<&str>,
 ) -> Result<()> {
     let owner = &reader.owner;
-    let mut stmt = db.prepare(dispatch::model::SELECT).map_err(db_error)?;
+    let mut stmt = db
+        .prepare_cached(dispatch::model::SELECT)
+        .map_err(db_error)?;
     let mut records = stmt
         .query(params![owner, space, Option::<&str>::None])
         .map_err(db_error)?;

@@ -347,9 +347,9 @@ impl<'a> Domain<'a> {
         digest(&(&self.scope, &self.binding, &self.project, self.policy))
     }
     fn head(&self, target: &str) -> Result<Option<Value>> {
-        self.db.query_row("SELECT target,revision,kind,action,request_digest,result_digest,draft_json,
+        self.db.prepare_cached("SELECT target,revision,kind,action,request_digest,result_digest,draft_json,
               binding_rev,version,policy_revision FROM learning_decision WHERE owner_id=? AND space_id=?
-              AND domain=? AND session_id IS ? AND bot_id IS ? AND target=? ORDER BY revision DESC LIMIT 1",
+              AND domain=? AND session_id IS ? AND bot_id IS ? AND target=? ORDER BY revision DESC LIMIT 1").map_err(db_error)?.query_row(
               params![self.owner,self.space,self.request.domain,self.request.session,self.request.bot_id,target],
               |r|Ok(json!({"target":r.get::<_,String>(0)?,"revision":r.get::<_,i64>(1)?,
                   "kind":r.get::<_,String>(2)?,"action":r.get::<_,String>(3)?,"request":r.get::<_,String>(4)?,
@@ -451,8 +451,8 @@ fn lookup(
     }
     // Personal and Home share a physical primary key. Detect a collision even
     // if the caller supplies the other scope's exact receipt digest.
-    let row=db.query_row("SELECT request_digest,target,revision,result_digest,accepted_ms,domain='personal' FROM learning_decision
-      WHERE owner_id=? AND space_id=? AND registration=? AND action=? AND op_key=?",
+    let row=db.prepare_cached("SELECT request_digest,target,revision,result_digest,accepted_ms,domain='personal' FROM learning_decision
+      WHERE owner_id=? AND space_id=? AND registration=? AND action=? AND op_key=?").map_err(db_error)?.query_row(
       params![o,space,c.registration,action_name,key],|r|Ok((r.get::<_,bool>(5)?,json!({"status":"accepted",
         "request_digest":r.get::<_,String>(0)?,"target":r.get::<_,String>(1)?,"revision":r.get::<_,i64>(2)?,
         "result_digest":r.get::<_,String>(3)?,"accepted_ms":r.get::<_,i64>(4)?})))).optional().map_err(db_error)?;
@@ -619,6 +619,7 @@ impl Store {
             expires_ms: now.checked_add(120_000).ok_or(INVALID)?,
         })
     }
+    #[cfg(test)]
     pub fn learning_commit(
         &mut self,
         c: &Caller,
@@ -626,8 +627,20 @@ impl Store {
         proof: &str,
         now: i64,
     ) -> Result<Value> {
+        self.commit_learning_if_current(c, intent, proof, now, || true)
+    }
+    pub(in crate::local_tasks::store) fn commit_learning_if_current(
+        &mut self,
+        c: &Caller,
+        intent: Intent,
+        proof: &str,
+        now: i64,
+        live: impl Fn() -> bool,
+    ) -> Result<Value> {
         let auth = self.bot_authority(c)?;
         let owner = &self.owner;
+        #[cfg(test)]
+        crate::local_tasks::store::center::meter::mark("auth");
         let _resources = c
             .space
             .as_deref()
@@ -643,6 +656,13 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
+        #[cfg(test)]
+        crate::local_tasks::store::center::meter::mark("begin");
+        // This writer may have opened while another request was committing.
+        // Recheck the physical writer and the full scope inside BEGIN IMMEDIATE.
+        c.scope(&tx, owner)?;
+        #[cfg(test)]
+        crate::local_tasks::store::center::meter::mark("scope");
         let prior = lookup(
             &tx,
             owner,
@@ -651,6 +671,8 @@ impl Store {
             &intent.key,
             &intent.request_digest,
         )?;
+        #[cfg(test)]
+        crate::local_tasks::store::center::meter::mark("lookup");
         if !prior.is_null() {
             auth.check()?;
             return Ok(prior);
@@ -679,7 +701,11 @@ impl Store {
         {
             return Err(STALE);
         }
+        #[cfg(test)]
+        crate::local_tasks::store::center::meter::mark("plan");
         write::record(&domain, c, &intent, proof, now)?;
+        #[cfg(test)]
+        crate::local_tasks::store::center::meter::mark("record");
         let row = lookup(
             &tx,
             owner,
@@ -691,7 +717,12 @@ impl Store {
         if row.is_null() {
             return Err(DENIED);
         }
+        #[cfg(test)]
+        crate::local_tasks::store::center::meter::mark("readback");
         auth.commit_if_current(|| {
+            if !live() || Instant::now() >= intent.until {
+                return Err(STALE);
+            }
             if (request.method.is_some() && !request.method_tightening()
                 || request.action == "history.correct")
                 && !enabled(&tx)?
@@ -700,6 +731,8 @@ impl Store {
             }
             tx.commit().map_err(|_| "ERR_LEARNING_UNKNOWN")
         })?;
+        #[cfg(test)]
+        crate::local_tasks::store::center::meter::mark("commit");
         Ok(row)
     }
 }

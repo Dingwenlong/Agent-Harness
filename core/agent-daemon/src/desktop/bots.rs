@@ -813,6 +813,28 @@ fn decide(ui: &Lite, tasks: &Tasks, p: Reservation, live: &Arc<AtomicBool>) -> R
             && !MAINTENANCE.contains(&action.as_str())
     }));
     let outcome = prepared.and_then(|_scope| {
+        if learning::action(&action) {
+            let answer = answer?;
+            // Capture only the lock owner's physical pin and document gates.
+            // No service guard during DB open, revalidation, write or WAL sync.
+            let writer = tasks
+                .inner
+                .lock()
+                .map_err(|_| CLOSED)?
+                .store()?
+                .learning_writer()?;
+            let proof =
+                answer.consume_bot(&tasks.authority, p.caller.space.as_deref(), &p.intent)?;
+            let until = p.until;
+            return writer.commit(
+                &tasks.authority,
+                &p.caller,
+                p.intent,
+                &proof,
+                runtime::now()?,
+                || live.load(Ordering::Acquire) && ui.bot_available() && Instant::now() < until,
+            );
+        }
         if let Some(access) = detached? {
             let proof =
                 answer?.consume_bot(&tasks.authority, p.caller.space.as_deref(), &p.intent)?;
@@ -834,11 +856,7 @@ fn decide(ui: &Lite, tasks: &Tasks, p: Reservation, live: &Arc<AtomicBool>) -> R
                 }
                 let proof =
                     answer?.consume_bot(&tasks.authority, caller.space.as_deref(), &p.intent)?;
-                if learning::action(&p.intent.action) {
-                    db.learning_commit(&caller, p.intent, &proof, runtime::now()?)
-                } else {
-                    db.bot_commit(&caller, p.intent, &proof, runtime::now()?)
-                }
+                db.bot_commit(&caller, p.intent, &proof, runtime::now()?)
             },
         )
     });

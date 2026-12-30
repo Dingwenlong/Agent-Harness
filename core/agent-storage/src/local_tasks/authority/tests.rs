@@ -19,6 +19,39 @@ fn grant() -> Background {
 }
 
 #[test]
+fn center_presence_during_commit_keeps_writers_fenced_and_expires_leases() {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+    let (a, k) = fixture();
+    a.acquire(&k, 1, 1, None, || Ok(())).unwrap();
+    let (entered, ready) = channel();
+    let (release, finish) = channel();
+    std::thread::scope(|s| {
+        let authority = &a;
+        let write = s.spawn(move || {
+            authority.commit_if_current(|| {
+                entered.send(()).unwrap();
+                finish.recv_timeout(Duration::from_secs(5)).unwrap();
+                Ok(())
+            })
+        });
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        // Fail explicitly on exclusive observation, without hanging CI.
+        assert!(a.host.state.try_read().is_ok());
+        assert!(a.host.state.try_write().is_err());
+        assert!(a.host.committing.try_lock().is_err());
+        assert_eq!(a.check(), Ok(()));
+        assert!(a.presence().unwrap().live.contains(&k.run_ref));
+        a.host.offset.fetch_add(TTL + 1, Ordering::Relaxed);
+        assert!(!a.presence().unwrap().live.contains(&k.run_ref));
+        release.send(()).unwrap();
+        write.join().unwrap().unwrap();
+    });
+    a.disconnect();
+    assert_eq!(a.commit_if_current(|| panic!()), Err(RELEASED));
+}
+
+#[test]
 fn closing_one_document_fences_unsent_work_before_and_after_proof_delivery() {
     let (a, k) = fixture();
     let new = || a.document(Arc::new(AtomicBool::new(true)));
