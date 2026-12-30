@@ -2,6 +2,7 @@
 import assert from "node:assert/strict"
 import {runInNewContext} from "node:vm"
 import {build} from "esbuild"
+import {readFile} from "node:fs/promises"
 
 const bundle=await build({stdin:{contents:'export * from "./electron/tasks/learningHost"; export * from "./electron/tasks/botHost"; export * from "./shared/learning"',
   resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"esm",platform:"node"})
@@ -206,17 +207,27 @@ const historyWrite={action:"history.correct",domain:"project",expected:0,source_
   await assert.rejects(learningHost(service,caps,all,journal,true).invoke(false,space,historyList,current))
   const read=(page=0,host=h)=>host.invoke(false,space,{...historyList,page},current).then(x=>x.items[0])
   const write=(q,scope=space)=>h.invoke(true,scope,q,current)
-  for(const sep of ["\r\n","\r","\x01","\x0b","\x7f","\x85","\x9f","\u061c","\u200e","\u200f","\u2028","\u202e","\u2066","\u2069"]){
+  const cases=JSON.parse(await readFile(new URL("../../../docs/regression/disclosure.json",import.meta.url),"utf8"))
+  const denied=[...cases.extra]
+  for(const [a,b] of cases.forbidden)
+    for(let cp=a.codePointAt(0);cp<=b.codePointAt(0);cp++)denied.push(String.fromCodePoint(cp))
+  for(const sep of denied){
     const text="first"+sep+"second"
     first=anchor
     await assert.rejects(h.invoke(false,space,{...historyList,query:text},current),/ERR_LEARNING_CHANGED/)
     first={...anchor,text}
     await assert.rejects(read(),/ERR_LEARNING_CHANGED/)
   }
-  first={...anchor,text:"\ufeff"}
-  await assert.rejects(read(),/ERR_LEARNING_CHANGED/)
-  first={...anchor,text:"one\ntwo\tthree"}
-  assert.equal((await read()).text,first.text)
+  const limit=cases.pair.repeat(cases.max_utf16/2)
+  assert.equal(limit.length,4096)
+  for(const text of [...cases.blank,limit+"a"]){
+    first={...anchor,text}
+    await assert.rejects(read(),/ERR_LEARNING_CHANGED/)
+  }
+  for(const text of [...cases.allowed,limit]){
+    first={...anchor,text}
+    assert.equal((await read()).text,text)
+  }
   first=anchor
   const old=await read(),next=await read(1)
   assert.equal(old.session,next.session)
@@ -226,7 +237,7 @@ const historyWrite={action:"history.correct",domain:"project",expected:0,source_
     await assert.rejects(h.invoke(false,space,{...historyList,...bad},current))
   }
   const request={...historyWrite,target:old.target,source:next.target}
-  for(const bad of [{source:old.target},{source},{target},{expected:1},{source_rev:1},{text:"forged"}])
+  for(const bad of [{source:old.target},{source:"abc"},{target:"abc"},{source},{target},{expected:1},{source_rev:1},{text:"forged"}])
     await assert.rejects(write({...request,...bad}))
   await assert.rejects(write(request,other))
   for(const override of [{session:other},{audience:source},{selectable:false},{residence:"cloud"}]){
