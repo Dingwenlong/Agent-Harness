@@ -103,11 +103,14 @@ fn authorized_detail(
 }
 mod corrections;
 mod evidence;
+mod layers;
 #[cfg(test)]
 mod tests;
+pub(super) mod workflow;
 mod write;
 
 pub const READ: &[&str] = &[
+    "memory.explain",
     "history.list",
     "memory.list",
     "learning.preview",
@@ -146,6 +149,7 @@ struct Request {
     recipient: Option<String>,
     page: Option<u32>,
     query: Option<String>,
+    budget: Option<layers::Budget>,
 }
 impl Request {
     fn method_tightening(&self) -> bool {
@@ -159,6 +163,9 @@ impl Request {
             return Err(INVALID);
         }
         let r: Self = serde_json::from_value(v.clone()).map_err(|_| INVALID)?;
+        if r.budget.is_some() != (r.action == "memory.explain") {
+            return Err(INVALID);
+        }
         if r.action.starts_with("history.") {
             corrections::validate(&r, v)?;
             return Ok(r);
@@ -191,6 +198,9 @@ impl Request {
             })
         {
             return Err(INVALID);
+        }
+        if r.kind.as_deref() == Some("workflow") {
+            return workflow::validate(&r).then_some(r).ok_or(INVALID);
         }
         if r.kind.is_some()
             || r.recipient.is_some()
@@ -240,6 +250,9 @@ impl Request {
             return valid.then_some(r).ok_or(INVALID);
         }
         let fields = match r.action.as_str() {
+            "memory.explain" => {
+                r.task.is_none() && r.budget.as_ref().is_some_and(layers::Budget::valid)
+            }
             "memory.list" => r.task.is_none(),
             "learning.preview" => r.task.is_some(),
             "learning.propose" => r.task.is_some() && r.expected.is_some(),
@@ -283,7 +296,10 @@ impl<'a> Domain<'a> {
     fn bind(db: &'a Connection, owner: &'a str, c: &Caller, r: &'a Request) -> Result<Self> {
         // Maintenance lists disclose only the revocation handles, even if a
         // session is archived or the project/member has since been paused.
-        let maintenance = MAINTENANCE.contains(&r.action.as_str())
+        let workflow = r.kind.as_deref() == Some("workflow");
+        // Undoing a veto can restore a method. Never treat it like a
+        // maintenance revocation or let a stale document relax a ban.
+        let maintenance = MAINTENANCE.contains(&r.action.as_str()) && !workflow
             || (!c.enabled && matches!(r.action.as_str(), "memory.list" | "history.list"))
             || r.action == "learning.authorizations"
             || r.method_tightening();
@@ -292,7 +308,8 @@ impl<'a> Domain<'a> {
             || !hex(&c.workspace, 64)
             || (!maintenance && !c.enabled)
             || (!maintenance
-                && (r.method.is_some()
+                && (workflow
+                    || r.method.is_some()
                     || r.action == "learning.list"
                     || r.action.starts_with("history."))
                 && !enabled(db)?)
@@ -521,12 +538,14 @@ impl Store {
             match r.action.as_str() {
                 "history.list" => corrections::list(&d, !c.enabled),
                 "memory.list" => d.list(!c.enabled),
+                "memory.explain" => layers::explain(&d, c),
                 "learning.authorizations" => method_scope::authorizations(
                     tx,
                     &self.owner,
                     &d.space,
                     r.page.unwrap_or_default(),
                 ),
+                "learning.list" if r.kind.as_deref() == Some("workflow") => workflow::list(&d),
                 "learning.list" => method_scope::catalog(
                     tx,
                     &self.owner,

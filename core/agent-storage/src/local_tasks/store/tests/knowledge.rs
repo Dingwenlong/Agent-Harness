@@ -53,13 +53,16 @@ fn note(studio: &mut Studio, text: &str, previous: Option<i64>) -> i64 {
 }
 
 fn propose(studio: &mut Studio, scope: &str, text: &str, source: i64) -> Value {
+    propose_named(studio, scope, text, source, "备货要求")
+}
+fn propose_named(studio: &mut Studio, scope: &str, text: &str, source: i64, name: &str) -> Value {
     studio
         .library(Command::LibraryPropose {
             scope: scope.into(),
             generator: "local".into(),
             edit: None,
             drafts: vec![LibraryDraft {
-                name: "备货要求".into(),
+                name: name.into(),
                 aliases: vec![],
                 kind: AtomKind::Rule,
                 body: text.into(),
@@ -179,4 +182,138 @@ fn replacing_an_approved_rule_invalidates_the_queued_attempt() {
     assert_eq!(db.control(control(&row, "advance", 1)), Err(STALE));
     assert_eq!(db.detail(&d.space, &d.id).unwrap()["spent"], 0);
     assert_eq!(db.files().unwrap(), json!([]));
+}
+
+#[test]
+fn explicit_knowledge_seals_survive_restart_without_substitution_or_truncation() {
+    // No event consumer. A new revision is usable only after explicit selection.
+    let profile = Profile::new();
+    let (mut db, mut studio, mut d) = profile.open();
+    db.upgrade_test_v9().unwrap();
+    db.upgrade_test_v10().unwrap();
+    db.upgrade_test_v11().unwrap();
+    let first = "库存低于10件时补货。";
+    let id = note(&mut studio, first, None);
+    let atom = propose(&mut studio, &d.space, first, id);
+    d.knowledge = vec![approve(&mut studio, &atom)];
+    let submit = |db: &mut Store, d: &Draft| {
+        let p = db.preview(d).unwrap();
+        db.submit(d, p["digest"].as_str().unwrap()).unwrap()
+    };
+    let v1 = submit(&mut db, &d);
+    let second = "库存低于20件时补货。";
+    let id = note(&mut studio, second, None);
+    let atom = propose(&mut studio, &d.space, second, id);
+    let mut next = d.clone();
+    // A newer candidate is visible but unapproved. Neither selecting it
+    // explicitly nor mixing it into a still-valid v1 route is authorized.
+    next.knowledge = vec![atom["seal"].as_str().unwrap().to_owned()];
+    assert_eq!(
+        context::base_route(db.executors, &db.db, OWNER, &next),
+        Err(STALE)
+    );
+    next.knowledge.extend(d.knowledge.iter().cloned());
+    assert_eq!(
+        context::base_route(db.executors, &db.db, OWNER, &next),
+        Err(STALE)
+    );
+    assert_eq!(
+        context::base_route(db.executors, &db.db, OWNER, &d).unwrap()["knowledge"][0]["seal"],
+        d.knowledge[0]
+    );
+    next.knowledge = vec![approve(&mut studio, &atom)];
+    assert_ne!(next.knowledge, d.knowledge);
+    assert_eq!(db.control(control(&v1, "advance", 101)), Err(STALE));
+    next.id = format!("{:032x}", 201);
+    next.session = OTHER.into();
+    next.generation = db
+        .write_session(writing(
+            &next.space,
+            &next.session,
+            0,
+            "",
+            Some((&next.goal, false)),
+        ))
+        .unwrap()
+        .as_i64();
+    let v2 = submit(&mut db, &next);
+    drop(db);
+    let reopen = || {
+        Store::existing(
+            &profile.0.join("project-tasks/tasks.sqlite3"),
+            OWNER,
+            crate::local_tasks::test_executors(),
+        )
+        .unwrap()
+    };
+    let mut db = reopen();
+    for (row, version, seal) in [(&v1, 1, &d.knowledge[0]), (&v2, 2, &next.knowledge[0])] {
+        let detail = db.detail(&d.space, row["id"].as_str().unwrap()).unwrap();
+        assert_eq!(detail["routing"]["knowledge"][0]["version"], version);
+        assert_eq!(detail["routing"]["knowledge"][0]["seal"], seal.as_str());
+    }
+    assert_eq!(db.control(control(&v1, "advance", 102)), Err(STALE));
+    let out = db.control(control(&v2, "advance", 103)).unwrap();
+    assert!(out["output"].as_str().unwrap().contains(second));
+    assert!(!out["output"].as_str().unwrap().contains(first));
+    // Exercise the actual Studio cap with six independent, current seals.
+    for i in 1..=5 {
+        let text = format!("核对第{i}项记录。");
+        let id = note(&mut studio, &text, None);
+        let atom = propose_named(&mut studio, &d.space, &text, id, &format!("核对规范{i}"));
+        next.knowledge.push(approve(&mut studio, &atom));
+        let route = context::base_route(db.executors, &db.db, OWNER, &next);
+        if i < 5 {
+            assert_eq!(route.unwrap()["knowledge"].as_array().unwrap().len(), i + 1);
+        } else {
+            assert_eq!(route, Err(STALE));
+        }
+    }
+    next.knowledge.truncate(1);
+    next.executor = Some("skill".into());
+    next.action = "report".into();
+    for (r, on) in [(1, true), (2, false)] {
+        db.context(json!({"action":"set","space":next.space,"revision":r,
+            "settings":{"model":"off","no_model":false,"skill":on,"inspector":false,"required":""}})).unwrap();
+        next.policy = Some(r + 1);
+        if on {
+            assert_eq!(
+                context::base_route(db.executors, &db.db, OWNER, &next).unwrap()["knowledge"][0]
+                    ["version"],
+                2
+            );
+        }
+    }
+    drop(db);
+    let db = reopen();
+    assert_eq!(
+        context::base_route(db.executors, &db.db, OWNER, &next),
+        Err("ERR_EXECUTOR_UNAVAILABLE")
+    );
+    // Even an available route loses access to the explicitly retired rule.
+    // A completed receipt does not become a fresh citation permit.
+    let mut available = next.clone();
+    available.executor = None;
+    available.action = "checklist".into();
+    assert_eq!(
+        context::base_route(db.executors, &db.db, OWNER, &available).unwrap()["knowledge"][0]
+            ["version"],
+        2
+    );
+    studio
+        .library(Command::LibraryReview {
+            scope: d.space.clone(),
+            ids: vec![atom["id"].as_i64().unwrap()],
+            decision: AtomDecision::Retire,
+        })
+        .unwrap();
+    assert_eq!(
+        context::base_route(db.executors, &db.db, OWNER, &available),
+        Err(STALE)
+    );
+    assert_eq!(db.detail(&d.space, &d.id).unwrap()["spent"], 0);
+    assert_eq!(
+        db.detail(&d.space, &next.id).unwrap()["output"],
+        out["output"]
+    );
 }

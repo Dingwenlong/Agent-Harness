@@ -428,6 +428,7 @@ impl Channel {
             && (request["domain"] == "bot"
                 || request.get("use_id").is_some()
                 || request["action"] == "learning.list"
+                || request["kind"] == "workflow"
                 || request["kind"] == "method" && !learning::method_tightening(request))
         {
             return Err(DENIED);

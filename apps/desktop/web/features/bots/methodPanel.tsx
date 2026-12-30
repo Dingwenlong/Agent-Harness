@@ -89,10 +89,11 @@ export function MethodPanel({catalog,space,bot,hold,reload,setup}:{
     {catalog.methods.map(m=><details key={m.token}>
       <summary>{label(m)} · {tr("lh.scope."+m.scope)} · {tr(m.retired?"lh.retired":m.disabled?"lh.removed":m.granted?"lh.granted":"lh.denied")}</summary>
       <small>SHA-256 {m.digest}</small>
+      {m.gate&&<small>{tr("wf."+m.gate)}</small>}
       {m.body&&<pre>{m.body}</pre>}
       <div className="bm-actions">
         {!m.retired&&!m.disabled&&m.scope==="none"&&offer(m,"private")}
-        {!m.retired&&!m.disabled&&!m.granted&&m.scope!=="private"&&offer(m,"shared")}
+        {!m.retired&&!m.disabled&&!m.granted&&m.scope!=="private"&&(!m.gate||m.gate==="eligible")&&offer(m,"shared")}
         {!m.disabled&&m.granted&&offer(m,"remove")}
         {!m.disabled&&m.scope==="shared"&&offer(m,"disable")}
       </div>

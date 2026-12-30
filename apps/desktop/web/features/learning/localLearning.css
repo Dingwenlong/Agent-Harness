@@ -13,7 +13,11 @@
 .ll-tools small{flex:1 1 175px}
 .ll-row{min-width:0;border-top:1px solid var(--edge);padding-top:9px;white-space:normal;overflow-wrap:anywhere}
 .ll-row strong,.ll-row small{display:block}
+.ll-workflow summary{cursor:pointer;font-weight:600}
+.ll-workflow .ll-row,.ll-workflow .ll-actions:not(:empty){margin-top:8px}
+.ll-workflow select{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--edge);padding:4px 7px;border-radius:6px;max-width:100%}
 .ll-row p{white-space:pre-wrap;line-height:1.6;margin:4px 0}
+.ll-explanation{border-inline-start:2px solid var(--edge);padding-inline-start:10px;margin:6px 0}
 .lh-handoff{display:grid;gap:7px;grid-template-columns:minmax(0,1fr)}
 .lh-handoff summary{cursor:pointer;color:var(--ink);padding-block:7px}
 .lh-handoff fieldset{min-width:0;border:none;margin:0;padding:0}

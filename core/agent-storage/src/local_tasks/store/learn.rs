@@ -301,6 +301,18 @@ pub(super) fn verified_source(
     ancestry::verify(db, Context { owner, space, sid }, pinned, false)
 }
 
+// A restriction only needs database evidence. It cannot issue a load,
+// authorization, portable copy, positive example or prompt.
+pub(super) fn can_restrict(
+    db: &Connection,
+    owner: &str,
+    space: &str,
+    sid: &str,
+    pin: &Value,
+) -> Result<bool> {
+    ancestry::can_restrict(db, Context { owner, space, sid }, pin)
+}
+
 pub(super) fn bot_source(
     db: &Connection,
     owner: &str,

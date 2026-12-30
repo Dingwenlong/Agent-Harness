@@ -1,9 +1,10 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from "react"
 import {BookOpenCheck,ChevronRight,RefreshCw} from "lucide-react"
-import type {LearningApi,LearningItem,LearningPreview,MethodAuthorizations} from "../../../shared/learning"
+import type {LearningApi,LearningItem,LearningPreview,MemoryExplanation,MethodAuthorizations} from "../../../shared/learning"
 import {text as tr} from "../../../shared/uiLocale"
 import "./localLearning.css"
 import {Handoff} from "./handoff"
+import {Workflow} from "./workflow"
 
 type Props={space:string;session?:string;task?:string;bot?:string;project?:string;handoffTo?:"existing"|"new_member"|"routine"}
 type Mode=Awaited<ReturnType<LearningApi["available"]>>
@@ -36,14 +37,14 @@ export function LocalLearning(props:Props){
           onClick={()=>select(d)}>{tr("ll."+d)}</button>)}
       </div>}
       <LocalScope key={JSON.stringify([props.space,props.session,props.bot,props.task,domain])}
-        {...props} domain={domain} api={api} enabled={mode.enabled} lookupOnly={!!mode.lookupOnly}
+        {...props} domain={domain} api={api} enabled={mode.enabled} lookupOnly={!!mode.lookupOnly} layers={!!mode.layers}
         handoff={!!mode.handoff} authorizations={!!mode.authorizations} bots={mode.bots} offline={offline} inFlight={inFlight} lock={lock}/>
     </>}
   </section>
 }
 
-function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled,lookupOnly,handoff,authorizations,bots,offline,inFlight,lock}:Props&{
-  handoff:boolean;bots:boolean
+function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled,lookupOnly,handoff,authorizations,bots,offline,inFlight,lock,layers}:Props&{
+  handoff:boolean;bots:boolean;layers:boolean
   authorizations:boolean
   api:LearningApi;domain:Domain;enabled:boolean;lookupOnly:boolean;offline:boolean;inFlight:boolean;lock:(value:boolean)=>void
 }){
@@ -53,6 +54,7 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
   const [draft,edit]=useState("")
   const [selected,pick]=useState<LearningItem>()
   const [preview,show]=useState<LearningPreview>()
+  const [detail,inspect]=useState<{target:string;level:number;data:MemoryExplanation}>()
   const [message,tell]=useState("")
   const [busy,setBusy]=useState(false)
   const [revision,reload]=useState(0)
@@ -70,7 +72,7 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
   // onClose runs before the roster releases its own hold. Do not discard
   // another open demonstration or an outstanding import when it closes.
   const afterRoster=()=>{if(nested.current===1)refresh()}
-  const clear=()=>{list([]);show(undefined);pick(undefined);edit("");mark("empty")}
+  const clear=()=>{list([]);show(undefined);inspect(undefined);pick(undefined);edit("");mark("empty")}
   useLayoutEffect(()=>{
     const seq=++generation.current
     clear()
@@ -86,7 +88,12 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
     const expiry=setTimeout(()=>{
       // Never destroy an open roster, template exchange or teaching session.
       // Expired selections still fail the independent host check on use.
-      if(!lookupOnly&&generation.current===seq&&!writing.current&&!nested.current){clear();tell("error");generation.current++}
+      if(lookupOnly||generation.current!==seq)return
+      // Expanded evidence has its own read lifetime. Discard it even if
+      // an import or review still owns the surrounding form.
+      inspect(undefined)
+      if(writing.current||nested.current)return
+      clear();setBusy(false);tell("error");generation.current++
     },119000)
     return ()=>{
       clearTimeout(expiry)
@@ -94,10 +101,22 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
       void api.clear().catch(()=>{})
     }
   },[revision,offline])
+  function explain(item:LearningItem,level:number){
+    if(!layers||!enabled||offline||busy||nested.current||writing.current)return
+    const seq=generation.current
+    inspect(undefined);tell("");setBusy(true)
+    void api.read(owner,{...scope,action:"memory.explain",target:item.target,expected:item.revision,level})
+      .then(data=>{if(seq===generation.current)inspect({target:item.target,level,data})})
+      .catch((e:unknown)=>{
+        if(seq!==generation.current)return
+        clear()
+        tell(String(e).includes("required_context_unavailable")?"required":"error")
+      }).finally(()=>{if(seq===generation.current)setBusy(false)})
+  }
   function act(action:string,fields:Record<string,unknown>={}){
     if(busy||offline||writing.current||nested.current)return
     const seq=generation.current
-    tell("");setBusy(true);writing.current=true;lock(true)
+    inspect(undefined);tell("");setBusy(true);writing.current=true;lock(true)
     const work=action==="recover"?api.recover(owner):
       action==="learning.preview"?api.read(owner,{...scope,action,task}):
       api.apply(owner,{...scope,action,...fields})
@@ -132,6 +151,8 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
           onClick={()=>act("learning.propose",{preview:preview.preview,expected:preview.expected})}>{tr("ll.accept")}</button>}</>:
         <button type="button" onClick={()=>act("learning.preview")}>{tr("ll.approve")}</button>}
     </div>}
+    {domain==="project"&&enabled&&bots&&handoff&&!handoffTo&&loaded==="ready"&&!offline&&
+      <Workflow key={revision} api={api} space={space} act={act} locked={inFlight||busy}/>}
     {/* A project may disallow content reads and still permit revocation. */}
     {domain==="project"&&authorizations&&loaded!=="empty"&&!offline&&!handoffTo&&<MethodAccess api={api} space={space}
       revoke={(authorization,usage)=>act("learning.propose",{kind:"method",expected:0,authorization,usage})}/>}
@@ -141,10 +162,16 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
     {entries.filter(item=>item.kind==="memory"||item.kind==="attribution").map((item,index)=>{
       const fromTask=item.kind==="attribution"
       const revoke=fromTask?"learning.withdraw":"memory.revoke"
+      const current=detail?.target===item.target?detail:undefined
+      const next=current?current.level+1:0
       return <div className="ll-row" key={item.target}>
         <small>{tr(fromTask?"ll.source":"ll."+domain)} · {index+1} · v{item.revision}</small>
-        {item.content&&<p>{item.content}</p>}
+        {item.content&&!current&&<p>{item.content}</p>}
+        {current&&<Explanation data={current.data} level={current.level}/>}
         <div className="ll-actions">
+          {enabled&&layers&&next<=3&&<button type="button" data-memory-layer={next} disabled={inFlight}
+            onClick={()=>explain(item,next)}>{tr("ll.layer"+next)}</button>}
+          {current&&<button type="button" onClick={()=>inspect(undefined)}>{tr("ll.collapse")}</button>}
           {enabled&&fromTask&&!bot&&<button type="button" data-learning-action="memory.correct" title={tr("ll.detailHelp")} onClick={()=>save(item)}>{tr("ll.adopt")}</button>}
           {enabled&&!fromTask&&item.usage==="note"&&<button type="button" onClick={()=>{pick(item);edit(item.content)}}>{tr("ll.edit")}</button>}
           <button type="button" data-learning-action={revoke} onClick={()=>act(revoke,{target:item.target,expected:item.revision})}>{tr(fromTask?"ll.withdraw":"ll.revoke")}</button>
@@ -160,6 +187,21 @@ function LocalScope({api,space,session,bot,task,project,handoffTo,domain,enabled
       </div>
     </>}
   </fieldset>
+}
+
+function Explanation({data,level}:{data:MemoryExplanation;level:number}){
+  const {method,steps,condition,except,original,evidence}=data
+  return <div className="ll-explanation">
+    <small>{tr("ll.coverage",{level,bytes:data.bytes})}</small>
+    {(!method||steps)&&<p>{data.hint}{data.shortened?"…":""}</p>}
+    {method&&!original&&<p>{method}{steps?.length?" · "+steps.join(" → "):""}</p>}
+    {condition&&except&&<p>{tr("ll."+condition)} {tr("ll."+except)}</p>}
+    {original&&<p>{original}</p>}
+    {evidence&&<>
+      <small>{tr("ll.receipt",{count:evidence.count,acceptance:evidence.acceptance,evaluation:evidence.evaluation})}</small>
+      <p>{evidence.goal}</p><p>{evidence.receipt}</p>
+    </>}
+  </div>
 }
 
 function MethodAccess({api,space,revoke}:{

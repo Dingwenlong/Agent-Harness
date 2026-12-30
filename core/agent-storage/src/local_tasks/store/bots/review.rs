@@ -14,8 +14,8 @@ pub(in crate::local_tasks::store) fn check(
     }
     // Verify the immutable handoff and the approved configuration at that
     // version. A later binding or a replacement method is not evidence.
-    let (assignment,raw,seal):(String,String,String)=db.query_row(
-        "SELECT a.assignment_id,tr.config_json,v.config_digest
+    let (assignment,raw,seal,bot):(String,String,String,String)=db.query_row(
+        "SELECT a.assignment_id,tr.config_json,v.config_digest,a.bot_id
           FROM assignment a
           JOIN assignment_origin z USING(owner_id,space_id,task_id,session_id,assignment_id)
           JOIN tasks t USING(owner_id,space_id,task_id,session_id)
@@ -40,7 +40,7 @@ pub(in crate::local_tasks::store) fn check(
                 FROM assignment_dependency x WHERE x.owner_id=a.owner_id AND x.space_id=a.space_id
                  AND x.assignment_id=a.assignment_id)",
         params![owner,d.space,d.id,d.session,run],
-        |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+        |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
     ).optional().map_err(db_error)?.ok_or(DENIED)?;
     // A sealed CTSK 10 trial has no "methods" field. On 11 recheck
     // current grants before reading even the original integer methods.
@@ -57,10 +57,18 @@ pub(in crate::local_tasks::store) fn check(
         return Err(STALE);
     }
     let config = record::parse(&raw)?;
-    if digest(&config) != seal
-        || config["method_evidence"]
-            != digest(&methods(db, owner, &d.space, order::list(&config)?)?)
-    {
+    if digest(&config) != seal {
+        return Err(STALE);
+    }
+    let deps = order::list(&config)?;
+    // The signed SQL view checks scope and explicit denials, but cannot
+    // validate a shared method's original two promotion witnesses. Use the
+    // assignment's own recipient, not today's binding. Only sealed B2 trials
+    // have no ordered methods. Promotion reads exclusively non-member roots.
+    if config.get("methods").is_some() {
+        order::check_scope(db, owner, &d.space, &bot, deps)?;
+    }
+    if config["method_evidence"] != digest(&methods(db, owner, &d.space, deps)?) {
         return Err(STALE);
     }
     // A reservation or a queued unit is not a completed call. Compare the

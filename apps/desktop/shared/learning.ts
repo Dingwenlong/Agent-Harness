@@ -11,8 +11,15 @@ export type LearningItem={
 export const draftKinds=["new_member","routine","role"] as const
 export type DraftKind=typeof draftKinds[number]
 export type MethodCheck="order"|"coverage"|"duplicates"
+export type WorkflowItem={
+  token:string;revision:number;name:string;version:number;title:string;changed:boolean
+  state:"active"|"downranked"|"quarantined";failures:number;scenarios:number;candidate:boolean
+  gate:"eligible"|"examples"|"counterexample"|"regression"|"blocked"
+  verdict?:"failure"|"veto";reason?:MethodCheck;checks:MethodCheck[]
+}
+export type WorkflowPage={items:WorkflowItem[];next?:number}
 export type Method={
-  slug:string;name:string;version:string|number;digest:string;checks:MethodCheck[];body?:string;fromTask?:boolean
+  slug:string;name:string;version:string|number;digest:string;checks:MethodCheck[];body?:string;fromTask?:boolean;gate?:WorkflowItem["gate"]
 }
 export type MethodList={
   page?:number
@@ -29,6 +36,14 @@ export const teachingChecks=["condition","success","exception","failure"] as con
 export type TeachingStep={kind:"inspect"|"count";receipt:string;slot:string}
 export type Teaching={steps:TeachingStep[];checks:string[];verify:boolean}
 export type LearningPreview={preview:string;title:string;count:number;kind:"task"|"method";expected:number;source?:string}
+export type MemoryExplanation={
+  hint:string;shortened:boolean;bytes:number
+  method?:string;steps?:string[]
+  condition?:"local_checklist"|"accepted_group"|"local_note"
+  except?:"withdrawn_source"|"different_scope"
+  original?:string
+  evidence?:{goal:string;receipt:string;count:number;acceptance:number;evaluation:number}
+}
 export type CorrectionMode="edit"|"withdraw"
 export type CorrectionAnchor={
   target:string;session:string;audience:string;scope:"session"|"project";residence:"local"|"cloud"
@@ -42,12 +57,14 @@ export function canReplace(old:CorrectionAnchor,next:CorrectionAnchor){
     (old.session===next.session||old.residence==="cloud"&&old.scope==="project"&&next.scope==="project")
 }
 export type LearningApi={
-  available():Promise<{enabled:boolean;maintenance:boolean;bots:boolean;lookupOnly?:boolean;handoff?:boolean;authorizations?:boolean;corrections?:CorrectionMode}>
+  available():Promise<{enabled:boolean;maintenance:boolean;bots:boolean;lookupOnly?:boolean;handoff?:boolean;authorizations?:boolean;corrections?:CorrectionMode;layers?:boolean}>
   read(space:string,request:{action:"history.list";domain:"project";query?:string;page?:number}):Promise<CorrectionPage>
   eligible(space:string,task:string):Promise<boolean>
   read(space:string|null,request:Record<string,unknown>&{action:"memory.list"}):Promise<{items:LearningItem[]}>
+  read(space:string|null,request:Record<string,unknown>&{action:"memory.explain";target:string;expected:number;level:number}):Promise<MemoryExplanation>
   read(space:string|null,request:Record<string,unknown>&{action:"learning.preview"}):Promise<LearningPreview>
   read(space:string,request:{action:"learning.list";domain:"project";recipient:string;origin?:string;page?:number}):Promise<MethodList>
+  read(space:string,request:{action:"learning.list";domain:"project";kind:"workflow";page?:number}):Promise<WorkflowPage>
   read(space:string,request:{action:"learning.authorizations";domain:"project";page?:number}):Promise<MethodAuthorizations>
   teach(space:string,task:string,example:Teaching):Promise<string|undefined>
   discardTeaching():Promise<void>

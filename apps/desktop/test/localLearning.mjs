@@ -47,12 +47,25 @@ async function launch(){
             await new Promise(resolve=>{window.finish=resolve})
           }
           if(q.action==="learning.preview")return {title:"synthetic evidence",count:2,kind:"task",expected:0,preview:"6".repeat(32)}
+          if(q.action==="memory.explain"){
+            if(window.withdrawn)throw Error("required_context_unavailable")
+            return {bytes:345,hint:"L0 hint",shortened:true,...q.level>=1&&{method:"L1 method"},
+              ...q.level>=2&&{condition:"local_checklist",except:"withdrawn_source"},
+              ...q.level>=3&&{evidence:{goal:"original task",receipt:"L3 receipt",count:2,acceptance:1,evaluation:1}}}
+          }
           if(q.action==="history.list"){
             const first={target:"1".repeat(32),identity:"i",text:"old content",role:"goal",version:1,position:1,
               session:"s",audience:"a",revision:0,state:"current",residence:"local",scope:"session",selectable:true}
             if(!window.mode.enabled)return {items:[{...first,state:"replaced",revision:1,replacement:"j",selectable:false}]}
             if(!q.page)return {items:[first,{...first,session:"other",identity:"other",target:"3".repeat(32)}],next:1}
             return {items:[{...first,target:"2".repeat(32),identity:"j",position:2,text:"new content"}]}
+          }
+          if(q.action==="learning.list"&&q.kind==="workflow"){
+            const row={name:"Preview",version:2,state:"downranked",failures:2,scenarios:1,candidate:false,
+              changed:false,gate:"examples",checks:["order","duplicates"],revision:0}
+            return {items:[{...row,token:"a".repeat(32),title:"Rejected"},
+              {...row,token:"b".repeat(32),title:"Stale",changed:true,gate:"blocked"},
+              {...row,token:"c".repeat(32),title:"Veto",verdict:"veto",reason:"order",changed:true,revision:3,gate:"regression"}]}
           }
           if(q.action==="learning.authorizations"){
             const method={name:"#123456abcdef",version:"1.0",usage:"shared"}
@@ -78,11 +91,11 @@ async function launch(){
       }
     }
     let generation=0
-    window.mount=(locale="zh-CN",bot,enabled=true,lookupOnly=false,handoff=false,authorizations=false)=>{
+    window.mount=(locale="zh-CN",bot,enabled=true,lookupOnly=false,handoff=false,authorizations=false,currentSpace=space)=>{
       applyLocale(locale)
       window.answer=""
-      window.mode={enabled,maintenance:!lookupOnly,bots:!authorizations,lookupOnly,handoff,authorizations}
-      flushSync(()=>app.render(<LocalLearning key={++generation} space={space} project="Alpha" session={session} task={task} bot={bot}/>))
+      window.mode={enabled,maintenance:!lookupOnly,bots:!authorizations,lookupOnly,handoff,authorizations,layers:enabled}
+      flushSync(()=>app.render(<LocalLearning key={++generation} space={currentSpace} project={currentSpace===space?"Alpha":"Beta"} session={session} task={task} bot={bot}/>))
     }
     window.mount()
     window.openHistory=async(language,mode)=>{
@@ -277,6 +290,12 @@ async function check(page){
     await page.evaluate(lang=>window.mount(lang,undefined,true,false,true),lang)
     await page.getByRole("button",{name:title}).click()
     await ready()
+    const review=page.locator(".ll-workflow")
+    await review.locator("summary").click()
+    await review.getByText("Rejected",{exact:true}).waitFor()
+    assert.equal(await review.locator("article").nth(1).locator("button,select").count(),0)
+    assert.equal(await review.locator("article").nth(2).locator("button").count(),1)
+    assert.equal(await review.locator("button:disabled").count(),2)
     for(const width of [1440,1024,390,320]){
       await page.setViewportSize({width,height:820})
       const overflow=await page.locator(".ll-panel").evaluate(async el=>{
@@ -294,6 +313,20 @@ async function check(page){
 
   await page.setViewportSize({width:720,height:820})
   const buttons=name=>page.getByRole("button",{name,exact:true})
+  const wf=page.locator(".ll-workflow")
+  await wf.getByLabel("选择核对项").selectOption("duplicates")
+  assert.equal(await buttons("归因失败").getAttribute("data-learning-action"),"learning.propose")
+  assert.equal(await buttons("明确否决").getAttribute("data-learning-action"),"learning.propose")
+  await buttons("归因失败").click()
+  await ready()
+  assert.deepEqual(await last("learning.propose"),{owner:space,action:"learning.propose",domain:"project",kind:"workflow",
+    token:"a".repeat(32),expected:0,usage:"failure",content:"duplicates"})
+  await wf.locator("summary").click()
+  assert.equal(await buttons("撤回此判断").getAttribute("data-learning-action"),"learning.withdraw")
+  await buttons("撤回此判断").click()
+  await ready()
+  assert.deepEqual(await last("learning.withdraw"),{owner:space,action:"learning.withdraw",domain:"project",kind:"workflow",
+    token:"c".repeat(32),expected:3})
   await buttons("例行任务草案").click()
   const title=page.getByLabel("例行任务草案")
   await title.fill("按周核对")
@@ -394,14 +427,49 @@ async function check(page){
   await ready()
   assert.equal(JSON.parse((await last("learning.propose")).content).role,"review")
 
-  // Parent expiry cannot dismiss the nested roster or an outstanding native import.
+  // A template is portable text. In another project consult only that
+  // project's inventory and create a new role draft with no source authority.
+  const destination="9".repeat(32)
+  const beforeImport=(await calls("learning.propose")).length
+  await page.evaluate(other=>{
+    window.mount("zh-CN",undefined,true,false,true,false,other)
+    window.targetRequests=[]
+    window.harness.projects.directory=async q=>{
+      window.targetRequests.push(q)
+      return {page:{enabled:true,discover:true,issues:[],lost:[],learned:[],items:[]}}
+    }
+  },destination)
+  await head.click()
+  await ready()
+  await page.locator(".lh-handoff summary").filter({hasText:"岗位模板"}).click()
+  await buttons("导入预览").click()
+  await page.getByText("Visible · 当前可见目录中缺失").waitFor()
+  await buttons("填入新草案").click()
+  assert.equal((await calls("learning.propose")).length,beforeImport)
+  await buttons("核对并保存草案").click()
+  await ready()
+  const imported=await last("learning.propose")
+  assert.deepEqual(await page.evaluate(()=>window.targetRequests),[{space:destination,op:"list"}])
+  assert.equal((await calls("learning.propose")).length,beforeImport+1)
+  assert.deepEqual(imported,{owner:destination,action:"learning.propose",domain:"project",
+    kind:"role",expected:0,content:imported.content})
+  assert.deepEqual(JSON.parse(imported.content).tools,["Visible","Denied"])
+
+  // Parent expiry removes the expanded evidence without dismissing
+  // a nested roster or an outstanding native import.
   await page.evaluate(()=>window.mount("zh-CN",undefined,true,false,true))
   await head.click()
   await ready()
+  for(let i=0;i<=3;i++){
+    await page.locator('[data-memory-layer="'+i+'"]').first().click()
+    await page.locator(".ll-explanation").waitFor()
+  }
+  assert.match(await page.locator(".ll-explanation").innerText(),/L3 receipt/)
   await buttons("交给已有成员").click()
   const roster=page.locator("dialog.bm-dialog[open]")
   await roster.waitFor()
   await page.clock.fastForward(119001)
+  assert.equal(await page.locator(".ll-explanation").count(),0)
   assert.ok(await roster.isVisible())
   assert.ok(await head.isDisabled())
   await roster.locator(".bm-header button").last().click()
@@ -703,6 +771,42 @@ async function checkReceipts(page){
   assert.equal(await reads(),disconnected)
 }
 
+async function checkLayers(page){
+  const next=n=>page.locator('[data-memory-layer="'+n+'"]').first().click()
+  const detail=page.locator(".ll-explanation")
+  for(const locale of ["zh-CN","en","zh-TW"]){
+    await page.evaluate(locale=>window.mount(locale),locale)
+    await page.locator(".ll-head").click()
+    for(let i=0;i<4;i++){
+      await next(i)
+      await detail.waitFor()
+      const text=await detail.innerText()
+      assert.ok(text.includes("L"+i)&&text.includes("345"))
+      assert.equal(text.includes("L3 receipt"),i===3)
+      assert.equal(text.includes("L1 method"),i>=1)
+    }
+    await page.locator(".ll-tabs button").first().click()
+    await detail.waitFor({state:"detached"})
+  }
+  await page.evaluate(()=>window.mount("en"))
+  await page.locator(".ll-head").click()
+  await next(0)
+  await detail.waitFor()
+  await page.evaluate(()=>{window.finish=null;window.delay="project"})
+  await next(1)
+  await page.waitForFunction(()=>!!window.finish)
+  await page.locator(".ll-tabs button").first().click()
+  await page.getByText("personal memory",{exact:true}).waitFor()
+  await page.evaluate(()=>window.finish())
+  assert.equal(await detail.count(),0)
+  await page.evaluate(()=>{window.mount("en");window.withdrawn=true})
+  await page.locator(".ll-head").click()
+  await next(0)
+  await page.getByText(/Required evidence is missing/).waitFor()
+  assert.equal(await page.locator("[data-memory-layer],.ll-explanation").count(),0)
+  await page.evaluate(()=>{window.withdrawn=false})
+}
+
 let app
 try{
   app=await launch()
@@ -714,6 +818,7 @@ try{
   await page.goto(pathToFileURL(join(root,"index.html")).href,{timeout:30000})
   try{
     await check(page)
+    await checkLayers(page)
     await checkCorrections(page)
     await checkReceipts(page)
   }finally{assert.deepEqual(errors,[])}

@@ -1,7 +1,7 @@
 //! Rebuild the entire reviewed group, not a positive vote per artifact.
 use super::*;
 
-fn group(db: &Connection, o: &str, s: &str, t: &str) -> Result<Value> {
+pub(super) fn group(db: &Connection, o: &str, s: &str, t: &str) -> Result<Value> {
     let (sid,event,attempt,evaluation,proof,facts,set):(String,String,i64,i64,String,String,String)=db.query_row(
         "SELECT a.session_id,a.event_id,a.acceptance_revision,a.evaluation_revision,a.evidence_digest,t.evidence_json,
            json_extract(f.payload_json,'$.candidate_set')

@@ -1,6 +1,7 @@
 use super::*;
 use std::{fs, path::PathBuf};
 mod legacy;
+mod workflow;
 const OWNER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
@@ -64,11 +65,16 @@ fn selected(db: &Store) -> Result<Option<Value>> {
     loaded(&db.db, OWNER, &space, &session(OWNER, &space))
 }
 fn local(db: &mut Store, n: usize, accept: bool) -> String {
+    local_goal(db, n, accept, "私有材料；不可外发")
+}
+fn local_goal(db: &mut Store, n: usize, accept: bool, goal: &str) -> String {
     let space = project_id(OWNER);
-    let sid = session(OWNER, &space);
+    local_in_session(db, n, accept, goal, &session(OWNER, &space))
+}
+fn local_in_session(db: &mut Store, n: usize, accept: bool, goal: &str, sid: &str) -> String {
+    let space = project_id(OWNER);
     let id = format!("{n:032x}");
-    let goal = "私有材料；不可外发";
-    let generation = sessions::head(&db.db, OWNER, &space, &sid).unwrap().0;
+    let generation = sessions::head(&db.db, OWNER, &space, sid).unwrap().0;
     let next=db.write_session(serde_json::from_value(json!({"space":space,"id":sid,"generation":generation,
         "goal":"","model":"auto","kind":"","sources":[],"message":{"goal":goal,"response":"私有回复","edit":false}})).unwrap()).unwrap();
     let d: Draft = serde_json::from_value(
@@ -1124,6 +1130,15 @@ fn ctsk11_method_receipts_bind_the_checked_output_and_order() {
         .unwrap();
     assert_eq!(tail["methods"].as_array().unwrap().len(), 1);
     assert!(tail.get("next").is_none());
+    for (i, spec) in skills.iter().enumerate() {
+        assert!(plan(&s, i, &bot, "shared").is_err());
+        call(&mut s, cmd("load", spec)).unwrap();
+        local(&mut s, 730 + i * 3, true);
+        local_goal(&mut s, 731 + i * 3, true, "改名；同一结构");
+        assert!(plan(&s, i, &bot, "shared").is_err());
+        local_goal(&mut s, 732 + i * 3, true, "清点；清点；送达");
+        call(&mut s, json!({"op":"unload"})).unwrap();
+    }
     assert!(plan(&s, 0, &bot, "shared").is_ok());
     let stale = plan(&s, 0, &other, "shared").unwrap();
     for (index, usage) in ["private", "shared"].into_iter().enumerate() {

@@ -1,14 +1,16 @@
 import {createHash,createHmac,randomBytes} from "node:crypto"
+import type {MethodCheck,WorkflowItem,WorkflowPage} from "../../shared/learning"
 import {canReplace,type CorrectionAnchor,type CorrectionMode,type CorrectionPage} from "../../shared/learning"
 import {learningPending,type LearningJournal} from "../security/learningPending"
 import {draftKinds,type LearningItem,type LearningPreview,type MethodAuthorizations,type MethodList,type TeachingStep} from "../../shared/learning"
 import {validateDraft,prepareExample,runExample} from "./roleTemplate"
 import type {botHost} from "./botHost"
+import {explainLocal} from "./memoryLayers"
 
 type Fields=Record<string,unknown>
 type Rpc=<T>(cmd:unknown)=>Promise<T>
 type Space=string|null
-type Selection={scope:string;kind:LearningItem["kind"]|"preview"|"use"|"method"|"authorization"|"teaching"|"correction";target:string;revision:number;until:number;proof?:string
+type Selection={scope:string;kind:LearningItem["kind"]|"preview"|"use"|"method"|"authorization"|"teaching"|"correction"|"workflow";target:string;revision:number;until:number;proof?:string
   anchor?:CorrectionAnchor;replacement?:string
   page?:number;step?:TeachingStep["kind"]
   method?:{kind:"skill"|"directory";id:string;version:string|number;digest:string};use?:string}
@@ -22,6 +24,8 @@ const text=(s:unknown,max:number):s is string=>typeof s==="string"&&s.length<=ma
 // Match the storage/Lite disclosure policy without changing the bytes bound by the anchor.
 const historyText=(s:unknown,max:number):s is string=>text(s,max)&&!/[\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u.test(s)
 function check(condition:unknown):asserts condition{if(!condition)throw Error("ERR_LEARNING_CHANGED")}
+const workflowGate=(v:unknown):v is WorkflowItem["gate"]=>v==="eligible"||v==="examples"||v==="counterexample"||v==="regression"||v==="blocked"
+const failureReason=(v:unknown):v is MethodCheck=>v==="order"||v==="coverage"||v==="duplicates"
 
 export function learningHost(send:Rpc,features:string[],actions:string[],journal:LearningJournal,
   requested:boolean,bots?:ReturnType<typeof botHost>){
@@ -127,6 +131,13 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
       return {recipient,methods,history,next:next??undefined,page}
     }
     const methodFields=(v:Fields)=>text(v.name,256)&&hex(v.digest,64)&&(revision(v.version)||text(v.version,128))
+    const workflowList=async(page:unknown=0)=>{
+      check(handoff&&domain==="project"&&space&&bots?.available.enabled&&has("learning.list"))
+      check(revision(page,0)&&page<=2147483647)
+      const {items,next}=await read({...route,action:"learning.list",kind:"workflow",...page>0&&{page}})
+      check(Array.isArray(items)&&items.length<=64&&(next==null||revision(next,page+1)&&next<=2147483647))
+      return {items:items as Fields[],next:next??undefined,page}
+    }
     const accessList=async(page:unknown=0)=>{
       check(authorizations&&domain==="project"&&space&&revision(page,0)&&page<=2147483647)
       const {items,next}=await read({...route,action:"learning.authorizations",...page>0&&{page}})
@@ -177,6 +188,21 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
           })
         } satisfies MethodAuthorizations
       }
+      if(action==="learning.list"&&input.kind==="workflow"){
+        exact("kind","page")
+        const {items,next,page}=await workflowList(input.page)
+        return {next,items:items.map((row):WorkflowItem=>{
+          const {task,revision:rev,name,version,title,state,failures,scenarios,candidate,gate,changed,verdict,reason,checks}=row
+          check(hex(task)&&revision(rev,0)&&historyText(name,48)&&!!name&&revision(version)&&historyText(title,80)&&
+            (state==="active"||state==="downranked"||state==="quarantined")&&revision(failures,0)&&revision(scenarios,0)&&
+            typeof candidate==="boolean"&&typeof changed==="boolean"&&workflowGate(gate)&&Array.isArray(checks)&&
+            checks.length<=3&&checks.every(failureReason)&&
+            (verdict==null?reason==null:(verdict==="failure"||verdict==="veto")&&failureReason(reason)))
+          const token=issue({scope,kind:"workflow",target:task,revision:rev,page,proof:proof(row)})
+          return {token,revision:rev,name,version,title,state,failures,scenarios,candidate,gate,changed,checks,
+            ...failureReason(reason)&&(verdict==="failure"||verdict==="veto")&&{verdict,reason}}
+        })} satisfies WorkflowPage
+      }
       if(action==="learning.list"){
         exact("recipient","origin","page")
         if(input.origin!==undefined){
@@ -202,6 +228,7 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
             const retired=m.retired===true
             const slug=granted&&!disabled&&!retired?bots.method(space,recipient,id,version,digest):token
             return {token,slug,name:String(name),version,digest,checks,body:retired||disabled?"":body,scope:permission,granted,disabled,retired,
+              ...kind==="skill"&&workflowGate(m.gate)&&{gate:m.gate},
               ...input.origin!==undefined&&kind==="skill"&&m.source_task===input.origin&&{fromTask:true}}
           }),
           history:history.map((h:Fields)=>{
@@ -217,6 +244,15 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
             return {name:String(name),version:version as number|string,group,ordinal,action,use,retired}
           })
         } satisfies MethodList
+      }
+      if(action==="memory.explain"){
+        exact("target","expected","level")
+        const {target,expected,level}=input
+        check(enabled&&hex(target)&&revision(expected)&&revision(level,0)&&level<=3)
+        const kind=refs.get(target)?.kind
+        check(kind==="memory"||kind==="attribution")
+        const selection=take(target,kind,expected)
+        return explainLocal(read,request,selection,level)
       }
       if(action==="memory.list"){
         exact()
@@ -254,7 +290,21 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
     const {expected,content,usage,source,source_rev}=input
     check(revision(expected,0))
     request.expected=expected
-    if(action==="history.correct"||action==="history.withdraw"){
+    if(input.kind==="workflow"){
+      const closing=action==="learning.withdraw"
+      exact("kind","token","expected",...closing?[]:["usage","content"])
+      const selected=take(input.token,"workflow",expected)
+      const {items}=await workflowList(selected.page)
+      const row=items.find(r=>proof(r)===selected.proof)
+      check(row&&row.task===selected.target)
+      if(closing)check(row.verdict==="failure"||row.verdict==="veto")
+      else{
+        check(action==="learning.propose"&&!row.verdict&&!row.changed&&(usage==="failure"||usage==="veto")&&
+          failureReason(content)&&Array.isArray(row.checks)&&row.checks.includes(content))
+        Object.assign(request,{usage,content})
+      }
+      Object.assign(request,{kind:"workflow",task:selected.target})
+    }else if(action==="history.correct"||action==="history.withdraw"){
       const replace=action==="history.correct"
       exact("target","expected",...(replace?["source","source_rev"]:[]))
       const old=take(input.target,"correction",expected)
@@ -281,7 +331,7 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
       check(selected.target===recipient&&snapshot&&!snapshot.disabled)
       check(!snapshot.retired||usage==="remove"||usage==="disable")
       if(usage==="private")check(snapshot.scope==="none")
-      if(usage==="shared")check(!snapshot.granted&&snapshot.scope!=="private")
+      if(usage==="shared")check(!snapshot.granted&&snapshot.scope!=="private"&&(snapshot.gate==null||snapshot.gate==="eligible"))
       if(usage==="remove")check(snapshot.granted)
       if(usage==="disable")check(snapshot.scope==="shared")
       Object.assign(request,{kind:"method",method:selected.method,usage,...usage!=="disable"&&{recipient}})
@@ -367,6 +417,7 @@ export function learningHost(send:Rpc,features:string[],actions:string[],journal
     return runExample(steps)
   }
   return {invoke,recover,eligible,teach,discardTeaching,clear,clearView,available:{enabled,maintenance,bots:!!bots?.available.enabled,
+    ...enabled&&has("memory.explain")&&{layers:true},
     ...corrections&&{corrections},
     ...authorizations&&{authorizations:true},
     ...handoff&&{handoff:true},...receipts&&!maintenance&&{lookupOnly:true}}}

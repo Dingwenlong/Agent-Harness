@@ -151,8 +151,18 @@ draft.saved	仅保存本机草案，不创建成员、运行任务或授予权�
 draft.withdraw	撤回草案	Withdraw draft	撤回草稿
 draft.stopped	停止使用这份草案，保留原验收记录。	Retires this draft and preserves the original review.	停止使用這份草稿，保留原驗收記錄。
 method.scope	调整本机方法授权	Change local method permissions	調整本機方法授權
+workflow.judge	确认本项目技能的拒收归因	Confirm why a project workflow was rejected	確認本專案技能的拒收歸因
+workflow.undo	撤销本次技能归因	Withdraw this workflow judgment	撤銷本次技能歸因
+workflow.failure	确认本版方法失败，计入连续失败次数	Count this version toward consecutive failures	確認此版方法失敗，計入連續失敗次數
+workflow.veto	否决本版方法，立即隔离	Veto and immediately quarantine this version	否決此版方法，立即隔離
+workflow.order	清单顺序不符	Incorrect checklist order	清單順序不符
+workflow.coverage	清单遗漏或超出范围	Missing or out-of-scope items	清單遺漏或超出範圍
+workflow.duplicates	清单错误地保留或合并重复项	Incorrect duplicate handling	清單錯誤地保留或合併重複項目
+workflow.effect	同版连续失败两次降权，三次隔离。前提变化后只供复审。仅限本机。	Two consecutive failures lower the rank. Three quarantine this version. Changed conditions require review. Local only.	同版連續失敗兩次降權，三次隔離。前提變更後僅供複審。僅限本機。
+workflow.recompute	重新计算本版资格，可能恢复使用。其他禁令和停用仍有效。	Recalculate eligibility. This may allow reuse. Other bans and suspensions remain in effect.	重新計算此版資格，可能恢復使用。其他禁令和停用仍有效。
 method.private	仅限指定成员，不能转为共享	Exclusive to this member. Cannot be shared.	僅限指定成員，不能轉為共用
 method.shared	共享方法，仅授权指定成员	Shared method. Authorizes this member only.	共用方法，僅授權指定成員
+workflow.share	已核对两项不同场景的验收及不适用反例，仅授权本项目的指定成员。	Two accepted scenarios and counterexamples checked. Only this member in this project is authorized.	已核對兩項不同情境的驗收及不適用反例，僅授權本專案的指定成員。
 method.remove	永久移除此成员对此版本的使用权	Permanently remove this member’s access to this version	永久移除此成員對此版本的使用權
 method.disable	永久撤回所有成员对此版本的使用权	Permanently revoke access to this version for all members	永久撤回所有成員對此版本的使用權
 method.effect	授权后仍须重新试跑和核准。撤权立即阻断依赖项，不替换绑定。	New grants require another trial and approval. Revoking access blocks dependent uses immediately and keeps the original binding.	授權後仍須重新試跑和核准。撤權立即阻斷相依項目，不替換繫結。

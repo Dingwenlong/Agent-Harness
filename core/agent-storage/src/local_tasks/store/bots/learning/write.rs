@@ -105,6 +105,9 @@ pub(super) fn plan(tx: &Transaction, d: &Domain, key: &str) -> Result<Value> {
     if r.action.starts_with("history.") {
         return corrections::plan(d);
     }
+    if r.kind.as_deref() == Some("workflow") {
+        return workflow::plan(d);
+    }
     let closing = MAINTENANCE.contains(&r.action.as_str());
     let memory = r.action.starts_with("memory.");
     let expected = r.expected.ok_or(INVALID)?;
@@ -227,7 +230,11 @@ pub(super) fn record(d: &Domain, c: &Caller, i: &Intent, decision: &str, now: i6
     let rev = p["revision"].as_i64().ok_or(INVALID)?;
     let kind = p["kind"].as_str().ok_or(INVALID)?;
     let closing = MAINTENANCE.contains(&i.action.as_str());
-    let raw = json!({"content":p["content"],"scope":p["seal"],"conditions":p["usage"],"restrictions":r.source.as_deref().unwrap_or("")});
+    let restriction = p["proof"]["promotion"]
+        .as_str()
+        .or(r.source.as_deref())
+        .unwrap_or("");
+    let raw = json!({"content":p["content"],"scope":p["seal"],"conditions":p["usage"],"restrictions":restriction});
     let result = digest(&(
         &r.domain,
         kind,
@@ -269,6 +276,9 @@ pub(super) fn record(d: &Domain, c: &Caller, i: &Intent, decision: &str, now: i6
        accepted_ms,memory_id,memory_rev,draft_json,policy_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
        params![o,s,r.domain,r.session,r.bot_id,p["binding_rev"].as_i64(),p["version"].as_i64(),c.registration,i.key,
          i.action,kind,id,rev,rev-1,i.request_digest,decision,result,now,memory,memory.map(|_|rev),raw.to_string(),d.policy]).map_err(db_error)?;
+    if r.kind.as_deref() == Some("workflow") {
+        workflow::apply(d, p, &result)?;
+    }
     if let Some(method) = &r.method {
         method.apply(
             db,

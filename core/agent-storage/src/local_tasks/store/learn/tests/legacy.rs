@@ -6,7 +6,7 @@ use std::sync::{atomic::AtomicBool, Arc};
 
 const NOW: i64 = 1_890_000_000_000;
 
-fn delegate(s: &mut Store, space: &str, bot: &str, n: i64) -> String {
+pub(super) fn delegate(s: &mut Store, space: &str, bot: &str, n: i64) -> String {
     let sid = format!("{n:032x}");
     let goal = "核实库存；整理物料";
     let generation = s
@@ -34,7 +34,7 @@ fn delegate(s: &mut Store, space: &str, bot: &str, n: i64) -> String {
     id
 }
 
-fn accept(s: &mut Store, space: &str, task: &str) -> Result<Value> {
+pub(super) fn accept(s: &mut Store, space: &str, task: &str) -> Result<Value> {
     let row = s.detail(space, task)?;
     s.review(
         space,
@@ -116,13 +116,40 @@ fn legacy_binding_rechecks_old_and_new_assignments_after_grant_tightening() {
         s.enable_learning_recall(Arc::new(AtomicBool::new(true)))
             .unwrap();
         let ctx = s.bot_caller(Some(space.clone()), true).unwrap();
+        if restriction != "private" {
+            // A pre-upgrade assignment is never a promotion witness. Establish
+            // the ordinary, post-upgrade evidence before attributing any
+            // member output, without changing the permission being tested.
+            let catalog = |s: &Store| {
+                s.learning_read(
+                    &ctx,
+                    &json!({"action":"learning.list","domain":"project","recipient":bot}),
+                )
+                .unwrap()["methods"][0]
+                    .clone()
+            };
+            assert_eq!(catalog(&s)["gate"], "examples");
+            call(&mut s, cmd("load", &skill)).unwrap();
+            local(&mut s, 720, true);
+            assert_eq!(catalog(&s)["gate"], "examples");
+            local_goal(&mut s, 721, true, "盘点；盘点；发货");
+            call(&mut s, json!({"op":"unload"})).unwrap();
+            let eligible = catalog(&s);
+            assert_eq!(eligible["gate"], "eligible");
+            assert_eq!(eligible["granted"], false);
+        }
         let new = delegate(&mut s, &space, &bot, 712);
         accept(&mut s, &space, &new).unwrap();
         let pending_new = delegate(&mut s, &space, &bot, 713);
         let save = |s: &mut Store, request: Value| {
             let intent = s
                 .learning_prepare(&ctx, &nonce().unwrap()[..32], &request, NOW)
-                .unwrap();
+                .unwrap_or_else(|code| {
+                    panic!(
+                        "restriction {restriction}, action {}, usage {}: {code}",
+                        request["action"], request["usage"]
+                    )
+                });
             s.learning_commit(&ctx, intent, &nonce().unwrap(), NOW)
                 .unwrap()
         };
@@ -174,6 +201,21 @@ fn legacy_binding_rechecks_old_and_new_assignments_after_grant_tightening() {
         }
         for task in [&old, &new] {
             assert_eq!(preview(&s, task), Err(STALE), "{restriction}");
+            // No new authorization. The frozen dependency stays inspectable
+            // on either side of the upgrade without consulting a live grant.
+            let spec: String =
+                s.db.query_row(
+                    "SELECT d.spec FROM assignment_dependency d
+                JOIN assignment a USING(owner_id,space_id,assignment_id)
+                WHERE a.owner_id=? AND a.space_id=? AND a.task_id=? AND d.kind='skill'",
+                    params![OWNER, space, task],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(&spec).unwrap(),
+                json!({"kind":"skill","id":skill["slug"],"version":1,"digest":skill["digest"],"required":true,"purpose":"review"})
+            );
         }
         assert_eq!(items(&s), json!([]), "{restriction}");
     }

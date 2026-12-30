@@ -18,6 +18,8 @@ const guide={kind:"directory",id:method,version:"1.0.0",digest:sha("one"),checks
   scope:"shared",recipient:null,granted:true,disabled:false}
 const check={...guide,kind:"skill",id:"8".repeat(32),name:"Checklist",version:2,digest:sha("two"),checks:["coverage"]}
 const ops=[],prepared=[]
+const workflow={task,revision:0,name:"Workflow",version:1,title:"Scoped request",changed:false,checks:["coverage"],
+  state:"active",failures:0,scenarios:1,candidate:false,gate:"examples",stamp:sha("observed")}
 let evidence=1
 const key={kind:guide.kind,id:guide.id,version:guide.version,digest:guide.digest}
 const permission={method:key,name:"#"+key.digest.slice(0,12),usage:"shared"}
@@ -41,6 +43,7 @@ const send=async m=>{
       {name:guide.name,body:guide.body,digest:guide.digest,version:guide.version,slug:guide.id,private:"secret"}]}
     if(q.action==="learning.list"){
       assert.equal(m.space,space)
+      if(q.kind==="workflow")return {items:[workflow]}
       if(q.page===4)return {methods:[{...check,retired:true}],history:[{task,bot_id:q.recipient,ordinal:1,
         action:"check",use_id:use,retired:true,name:check.name,version:check.version,digest:check.digest}]}
       const row={task,bot_id:q.recipient,ordinal:1,action:"adopt",use_id:use,
@@ -242,4 +245,33 @@ try{
   assert.ok(basename(root).startsWith("centaurus-handoff-"))
   await rm(root,{recursive:true,force:true})
 }
-console.log("B3 method grants, adoption, draft lifecycle, stale claims, proposal diff and role exchange passed")
+{
+  const list=async()=> (await read({action:"learning.list",kind:"workflow"})).items[0]
+  const row=await list()
+  assert(!JSON.stringify(row).includes(task)&&!JSON.stringify(row).includes(workflow.stamp))
+  const request={kind:"workflow",usage:"failure",content:"coverage",token:row.token,expected:0}
+  const original=prepared.length
+  for(const content of ["coverage\r\n","\u0000","\u007f","\u0085","\u061c","\u200e","\u200f","\u2028","\u202e","\u2066",
+      "\u2069","\ufeff"," ","a".repeat(4096),"a".repeat(4097),"order"]){
+    await assert.rejects(apply({...request,content}))
+  }
+  await assert.rejects(apply({...request,task}))
+  await assert.rejects(apply({...request,usage:"automatic"}))
+  await assert.rejects(apply({...request,token:task}))
+  await assert.rejects(learning.invoke(true,other,{domain:"project",action:"learning.propose",...request},current))
+  workflow.stamp=sha("changed")
+  await assert.rejects(apply(request))
+  assert.equal(prepared.length,original)
+  const renewed={...request,token:(await list()).token}
+  await apply(renewed)
+  assert.deepEqual(prepared.at(-1),{domain:"project",action:"learning.propose",kind:"workflow",expected:0,task,usage:"failure",content:"coverage"})
+  await assert.rejects(apply(renewed))
+  Object.assign(workflow,{verdict:"failure",reason:"coverage",revision:1,changed:true})
+  const stale=(await list()).token
+  await assert.rejects(apply({...request,expected:1,token:stale}))
+  await apply({action:"learning.withdraw",expected:1,kind:"workflow",token:stale})
+  assert.equal(prepared.at(-1).task,task)
+  const maintenance=learningHost(send,caps,actions,journal,false,bots)
+  await assert.rejects(maintenance.invoke(false,space,{action:"learning.list",domain:"project",kind:"workflow"},current))
+}
+console.log("B3 method grants, workflow decisions, adoption, draft lifecycle, stale claims, proposal diff and role exchange passed")

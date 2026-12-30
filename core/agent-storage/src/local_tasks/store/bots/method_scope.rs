@@ -99,10 +99,36 @@ impl Key {
         s: &str,
         bot: &str,
     ) -> Result<()> {
-        self.permissions(db, o, s, bot)?
-            .2
-            .then_some(())
-            .ok_or(DENIED)
+        let (scope, _, granted, _) = self.permissions(db, o, s, bot)?;
+        if !granted {
+            return Err(DENIED);
+        }
+        if self.kind == "skill" && scope == "shared" {
+            let gate = learning::workflow::gate(
+                db,
+                o,
+                s,
+                &self.id,
+                self.version.as_i64().ok_or(DENIED)?,
+                &self.digest,
+            )?;
+            self.verify_promotion(db, o, s, bot, gate.require()?)?;
+        }
+        Ok(())
+    }
+    fn verify_promotion(
+        &self,
+        db: &Connection,
+        o: &str,
+        s: &str,
+        bot: &str,
+        proof: &str,
+    ) -> Result<()> {
+        let target = self.target(o, s, bot, "shared");
+        let recorded:String=db.query_row("SELECT json_extract(draft_json,'$.restrictions') FROM learning_decision
+            WHERE owner_id=? AND space_id=? AND target=? AND revision=1 AND kind='method' AND action='learning.propose'",
+            params![o,s,target],|r|r.get(0)).optional().map_err(db_error)?.ok_or(DENIED)?;
+        (recorded == proof).then_some(()).ok_or(DENIED)
     }
     fn card(&self, db: &Connection, o: &str, s: &str, bot: &str) -> Result<Value> {
         let (scope, recipient, granted, disabled) = self.permissions(db, o, s, bot)?;
@@ -155,6 +181,24 @@ impl Key {
         let mut row = json!({"kind":self.kind,"id":self.id,"version":self.version,"digest":self.digest,
               "name":data["name"],"body":if disabled{""}else{&body},"checks":if disabled{json!([])}else{data["checks"].clone()},
               "scope":scope,"recipient":recipient,"granted":granted,"disabled":disabled});
+        if self.kind == "skill" && !disabled {
+            let gate = learning::workflow::gate(
+                db,
+                o,
+                s,
+                &self.id,
+                self.version.as_i64().ok_or(DENIED)?,
+                &self.digest,
+            )?;
+            row["gate"] = json!(gate.status);
+            row["quality_revision"] = json!(gate.revision);
+            if gate.status == "eligible" {
+                row["promotion"] = json!(gate.require()?);
+            }
+            if scope == "shared" && granted {
+                self.verify_promotion(db, o, s, bot, gate.require()?)?;
+            }
+        }
         if let Some(source) = source.filter(|t| !disabled && valid_id(t)) {
             row["source_task"] = json!(source);
         }
@@ -189,11 +233,14 @@ impl Key {
         {
             return Err(DENIED);
         }
-        Ok(
-            json!({"target":self.target(o,s,bot,usage),"title":card["name"],"method":self,
+        let mut proof = json!({"target":self.target(o,s,bot,usage),"title":card["name"],"method":self,
             "prior_scope":card["scope"],"prior_recipient":card["recipient"],"recipient":profile,
-            "usage":usage,"content_digest":digest(&card["body"])}),
-        )
+            "usage":usage,"content_digest":digest(&card["body"])});
+        if usage == "shared" && self.kind == "skill" {
+            proof["promotion"] = json!(card["promotion"].as_str().ok_or(DENIED)?);
+            proof["quality_revision"] = card["quality_revision"].clone();
+        }
+        Ok(proof)
     }
     pub(super) fn apply(
         &self,

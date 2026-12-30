@@ -50,11 +50,12 @@ async function service(req){
     return {capability:req.op,client_id:sha("client"),registration_ref:sha("registration"),pending_root:root,capabilities:caps,
       ...req.bots&&{bot_workspace:sha("bot workspace"),bot_actions:["operation.get","bot.list","bot.binding.list",...mutations]},
       learning_workspace:sha("workspace"),learning_actions:[...actions,
-        ...allowed?["learning.preview","learning.propose","memory.correct","learning.authorizations"]:[],
+        ...allowed?["learning.preview","learning.propose","memory.correct","learning.authorizations","memory.explain"]:[],
         ...corrections?["history.list","history.withdraw",...allowed?["history.correct"]:[]]:[]]}
   }
   if(req.op==="session.open")return {...req,draft:{goal:"",kind:"",sources:[],model:"auto"}}
   if(req.op==="bot.read"){
+    if(req.request.action==="memory.explain")throw Error("required_context_unavailable")
     if(req.request.action==="history.list"){
       const message={target,session,position:1,version:2,role:"goal",text:"private original",residence:"local",
         revision:0,state:"current",scope:"session",audience:sha(""),selectable:true}
@@ -110,8 +111,12 @@ try{
   await writeFile(join(profile,"binding"),sha(owner+":"+dev+"-"+ino))
   const a=await start(true)
   assert.deepEqual(hellos[0],{op:"task_space_v1",owner,create:false,learning:true})
-  assert.deepEqual(await a.call("learning-available"),{enabled:true,maintenance:true,bots:false,handoff:true,authorizations:true})
+  assert.deepEqual(await a.call("learning-available"),{enabled:true,maintenance:true,bots:false,handoff:true,authorizations:true,layers:true})
   const listProject={space,request:{domain:"project",action:"memory.list"}}
+  const first=(await a.call("learning-read",listProject)).items[0]
+  const layer={space,request:{action:"memory.explain",domain:"project",target:first.target,expected:first.revision,level:3}}
+  await assert.rejects(a.call("learning-read",layer),/required_context_unavailable/)
+  await assert.rejects(a.call("learning-read",layer),/ERR_LEARNING_CHANGED/)
   const original=await a.call("learning-read",listProject)
   for(const channel of ["learning-read","learning-apply"]){
     await assert.rejects(a.call(channel,{...listProject,space:"9".repeat(32),extra:true}),/ERR_LEARNING_CHANGED/)

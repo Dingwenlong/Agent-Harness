@@ -1,5 +1,8 @@
 use super::*;
 
+mod combined;
+mod layers;
+
 #[test]
 fn learning_invalid_domain_is_rejected() {
     for request in [
@@ -126,6 +129,19 @@ fn directory_members_share_only_explicit_read_and_adoption() {
     let home = session(O, p);
     let project = local(&mut s, 92);
     let specific = local(&mut s, 93);
+    let own = s
+        .learning(
+            p,
+            &home,
+            "learn",
+            json!({"op":"draft","task":project["artifacts"][0]["task"],
+        "name":"首席专属核对","checks":["coverage"]}),
+        )
+        .unwrap();
+    let private = json!({"slug":own["slug"],"version":own["version"],"digest":own["digest"]});
+    let mut approve = private.clone();
+    approve["op"] = json!("approve");
+    s.learning(p, &home, "learn", approve).unwrap();
     let mut preferences = vec![];
     for (source, scope) in [
         (project, json!({"domain":"project"})),
@@ -160,27 +176,48 @@ fn directory_members_share_only_explicit_read_and_adoption() {
     let skill = json!({"slug":r["key"],"version":r["version"],"digest":h});
     let reference = json!({"kind":"directory","id":r["key"],"version":r["version"],"digest":h});
     let mut members = vec![];
+    let mut original = vec![];
     let mut published = None;
-    for i in 0..2 {
-        let bot = call(
-            &mut s,
-            None,
-            json!({"action":"bot.create","label":format!("共创助理{i}")}),
-        )["bot_id"]
-            .clone();
+    for (i, label) in ["AI Chief", "技术架构师", "未绑定成员"].iter().enumerate() {
+        let bot =
+            call(&mut s, None, json!({"action":"bot.create","label":label}))["bot_id"].clone();
         members.push(bot.clone());
         let draft=call(&mut s,None,json!({"action":"bot.revision.save","bot_id":bot,"expected":0,
             "base_version":0,"role":"核对范围","instructions":"整理范围和验收清单","deliverable":"交付清单",
             "requirements":["检查适用性"]}))["target_id"].clone();
-        let request = json!({"action":"bot.trial","bot_id":bot,"draft_id":draft,"draft_rev":1,"expected":0,
+        let mut request = json!({"action":"bot.trial","bot_id":bot,"draft_id":draft,"draft_rev":1,"expected":0,
             "sample":"核对目标；复核范围","skills":[skill]});
         assert!(s
             .bot_prepare(&c, &nonce().unwrap()[..32], &request, NOW)
             .is_err());
         let q = json!({"action":"learning.list","domain":"project","recipient":bot});
         let picker = s.learning_read(&c, &q).unwrap();
-        assert_eq!(picker["methods"][0]["granted"], false, "{picker}");
-        assert_eq!(picker["methods"][0]["digest"], h);
+        let choices = picker["methods"].as_array().unwrap();
+        let shared = choices.iter().find(|m| m["digest"] == h).unwrap();
+        assert_eq!(shared["granted"], false, "{picker}");
+        assert_eq!(shared["version"], "1.0.0");
+        if i == 0 {
+            save(
+                &mut s,
+                &c,
+                json!({"action":"learning.propose","kind":"method","domain":"project",
+                "method":{"kind":"skill","id":own["slug"],"version":own["version"],"digest":own["digest"]},
+                "expected":0,"usage":"private","recipient":bot}),
+            );
+            request["skills"] = json!([skill, private]);
+        } else {
+            assert!(!choices.iter().any(|m| m["digest"] == own["digest"]));
+            let mut foreign = request.clone();
+            foreign["skills"] = json!([private]);
+            assert!(s
+                .bot_prepare(&c, &nonce().unwrap()[..32], &foreign, NOW)
+                .is_err());
+            if i == 2 {
+                assert_eq!(picker["history"], json!([]));
+                assert!(live_config(&s.db, O, p, bot.as_str().unwrap()).is_err());
+                continue;
+            }
+        }
         save(
             &mut s,
             &c,
@@ -204,6 +241,11 @@ fn directory_members_share_only_explicit_read_and_adoption() {
             .bot_read(&c, &json!({"action":"bot.binding.get","bot_id":bot}))
             .unwrap();
         assert_eq!(detail["skills"][0]["checks"], json!([]));
+        assert_eq!(
+            detail["skills"].as_array().unwrap().len(),
+            if i == 0 { 2 } else { 1 }
+        );
+        assert_eq!(detail["skills"][0]["version"], "1.0.0");
         assert!(detail["skills"][0]["body"]
             .as_str()
             .unwrap()
@@ -256,6 +298,13 @@ fn directory_members_share_only_explicit_read_and_adoption() {
         )
         .unwrap();
         let history = s.learning_read(&c, &q).unwrap();
+        assert_eq!(history["history"][0]["version"], "1.0.0");
+        assert_eq!(history["history"][0]["digest"], h);
+        if i == 0 {
+            assert_eq!(history["history"][1]["action"], "check");
+            assert_eq!(history["history"][1]["digest"], own["digest"]);
+        }
+        original.push((task.clone(), row["hash"].clone()));
         assert_eq!(
             history["history"][0]["action"],
             if i == 1 { "adopt" } else { "view" },
@@ -329,6 +378,29 @@ fn directory_members_share_only_explicit_read_and_adoption() {
     };
     assert!(!live(&s, 0));
     assert!(live(&s, 1));
+    assert!(!live(&s, 2));
+    save(
+        &mut s,
+        &c,
+        json!({"action":"learning.propose","domain":"project","expected":0,
+        "kind":"method","method":reference,"usage":"disable"}),
+    );
+    assert!(!live(&s, 0) && !live(&s, 1) && !live(&s, 2));
+    for (task, hash) in &original {
+        let old = s.detail(p, task).unwrap();
+        assert_eq!(old["hash"], *hash);
+        assert_eq!(old["outcome"], "accepted");
+        let actual: String =
+            s.db.query_row(
+                "SELECT method_version FROM assignment_method
+            JOIN assignment USING(owner_id,space_id,assignment_id)
+            WHERE task_id=? AND assignment_method.kind='directory' AND digest=?",
+                params![task, h],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(actual, "1.0.0");
+    }
     let rev = s
         .directory_gateway(p, &json!({"action":"state"}), NOW)
         .unwrap()["revision"]

@@ -88,6 +88,8 @@ pub(super) fn assigned(db: &Connection, c: Context<'_>, run: &str) -> Result<Val
 #[derive(Default)]
 struct Graph {
     stack: BTreeSet<String>,
+    // The separate restriction-only traversal cannot issue a capability.
+    negative_decision: bool,
     // Cache the height, not just membership. A diamond's longer branch
     // must also satisfy the path bound.
     checked: BTreeMap<String, (usize, Value, bool)>,
@@ -147,7 +149,9 @@ impl Graph {
             let trace = trace::one(db, source, &skill.task)?;
             let height = self.edges(db, source, &trace.pinned, depth + 1)? + 1;
             skill.verify_trace(db, source, trace)?;
-            skill.package(db, true, false)?;
+            if !self.negative_decision {
+                skill.package(db, true, false)?;
+            }
             (height, skill.preview(false), active)
         };
         self.stack.remove(&id);
@@ -198,6 +202,15 @@ pub(super) fn verify(
 
 pub(super) fn parents(db: &Connection, ctx: Context<'_>, pinned: &Value) -> Result<()> {
     Graph::default().edges(db, ctx, pinned, 2).map(|_| ())
+}
+
+pub(super) fn can_restrict(db: &Connection, ctx: Context<'_>, pin: &Value) -> Result<bool> {
+    let mut graph = Graph {
+        negative_decision: true,
+        ..Graph::default()
+    };
+    let (_, item, active) = graph.visit(db, ctx, pin, 1, false)?;
+    Ok(!item.is_null() && active)
 }
 
 #[cfg(test)]

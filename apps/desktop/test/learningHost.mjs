@@ -103,6 +103,66 @@ assert.deepEqual(Object.keys(rows),["items"])
 const [memory,attribution]=rows.items
 assert.deepEqual(Object.keys(memory).sort(),["content","kind","revision","target","usage"])
 assert.match(memory.target,/^[a-f0-9]{32}$/)
+
+// WORK-07. Never accept a renderer-supplied scope token as a durable anchor,
+// a budget/receiver override or a reply that grew beyond the approved depth.
+{
+  let change=v=>v,last,wait
+  const local=learningHost(async m=>{
+    if(m.request.action!=="memory.explain")return rpc(m)
+    last=m.request
+    const {budget:b}=last
+    assert.equal(b.purpose,"local_review")
+    assert.deepEqual(b.items,[{target,required:true,revision:2}])
+    const bodies=[{hint:"独立核对",shortened:false},{method:"只看本机\n核对原件"},
+      {condition:"local_checklist",except:"withdrawn_source"},
+      {goal:"synthetic",receipt:"verified",count:1,acceptance:1,evaluation:1}]
+    const frames=bodies.map((body,level)=>({body,level,index:0,revision:2})).filter(f=>b.layers[f.level])
+    const bytes=b.layers.map((n,i)=>n?Buffer.byteLength(JSON.stringify(frames[i]))+(i===0?2:1):0)
+    const remaining=b.total-b.execution-b.output-bytes.reduce((a,b)=>a+b)
+    if(wait)await wait
+    return change({mode:"full",baseline:hash,frames,bytes,coverage:bytes.map(n=>n?1:0),remaining})
+  },caps,[...actions,"memory.explain"],journal,true)
+  assert.equal(local.available.layers,true)
+  const [{target:token}]=(await local.invoke(false,space,project,current)).items
+  const q={action:"memory.explain",domain:"project",target:token,expected:2,level:0}
+  const explain=(params={},p=space)=>local.invoke(false,p,{...q,...params},current)
+  const cases=JSON.parse(await readFile(new URL("../../../docs/regression/disclosure.json",import.meta.url),"utf8"))
+  const limit=cases.pair.repeat(cases.max_utf16/2)
+  const dirty=[...cases.extra,...cases.blank,limit,limit+"x"]
+  for(const [a,b] of cases.forbidden)
+    for(let cp=a.codePointAt(0);cp<=b.codePointAt(0);cp++)dirty.push(String.fromCodePoint(cp))
+  for(const suffix of dirty)await assert.rejects(explain({target:token.slice(0,31)+suffix}))
+  for(const extra of [{target},{target:"abc"},{expected:1},{level:4},{level:-1},{level:0.5},
+    {budget:{}},{purpose:"cloud"},{recipient:member},{domain:"session",session}]){
+    await assert.rejects(explain(extra))
+  }
+  await assert.rejects(explain({},other))
+  assert.equal(last,undefined)
+  for(let level=0;level<=3;level++){
+    const view=await explain({level})
+    assert.deepEqual(last.budget.layers,[1024,2048,2048,8192].map((n,i)=>i<=level?n:0))
+    assert.ok(view.hint&&view.bytes>0&&!("baseline" in view))
+    assert.equal(!!view.method,level>=1)
+    assert.equal(!!view.except,level>=2)
+    assert.equal(!!view.evidence,level===3)
+  }
+  for(change of [r=>({...r,mode:"delta"}),r=>({...r,bytes:[1,0,0,0]}),
+    // The desktop explicitly requires this item. Even a correctly charged
+    // empty optional array cannot satisfy the request.
+    r=>({...r,frames:[],bytes:[2,0,0,0],coverage:[0,0,0,0],remaining:16384-2048-1024-2}),
+    r=>({...r,coverage:[1,0,0,1]}),r=>({...r,frames:[...r.frames,r.frames[0]]})]){
+    await assert.rejects(explain(),/ERR_LEARNING_CHANGED/)
+  }
+  change=r=>r
+  let finish
+  wait=new Promise(resolve=>{finish=resolve})
+  const delayed=explain({level:3})
+  local.clearView()
+  finish()
+  await assert.rejects(delayed,/ERR_LEARNING_CHANGED/)
+  await assert.rejects(explain(),/ERR_LEARNING_CHANGED/)
+}
 assert.equal(memory.content,"synthetic")
 assert.equal(JSON.stringify(rows).includes("internal"),false)
 const edit={...revoke,target:memory.target}

@@ -89,6 +89,69 @@ fn separate_action_schema_and_receipt_for_all_languages() {
 }
 
 #[test]
+fn workflow_review_discloses_failure_veto_and_recovery_in_three_locales() {
+    let actor = ExecutionAuthority::desktop(TARGET, KEY).unwrap();
+    let ui = Lite::automated().unwrap();
+    for (action, usage) in [
+        ("learning.propose", "failure"),
+        ("learning.propose", "veto"),
+        ("learning.withdraw", "veto"),
+    ] {
+        let mut d = sample(action, "project");
+        d["kind"] = json!("method");
+        d["usage"] = json!(usage);
+        d["sources"] = json!(1);
+        if action == "learning.propose" {
+            d["expected"] = json!(0);
+            d["revision"] = json!(1);
+            d["previous"] = Value::Null;
+            d["content"] = json!("coverage");
+        }
+        d["proof"] = json!({"workflow":true,"target":TARGET,"step":"checklist","task":KEY,"slug":SESSION,
+            "name":"Scoped workflow","title":"Approved scope","reason":"coverage","verdict":usage,
+            "event":TARGET,"evidence":TARGET,"digest":TARGET,"method_id":TARGET,"policy":TARGET,
+            "version":1,"seq":11,"before":"active","after":if usage=="veto"{"quarantined"}else{"active"},
+            "baseline":"active","quality_revision":1,"failures":1,"changed":false});
+        for (i, locale) in LOCALES.iter().enumerate() {
+            ui.set_locale(locale);
+            let request = intent(&actor, &d, action, Some(SPACE)).unwrap();
+            let receipt = ui
+                .request(
+                    request,
+                    Arc::new(AtomicBool::new(true)),
+                    Instant::now() + Duration::from_secs(4),
+                )
+                .unwrap()
+                .recv_timeout(Duration::from_secs(4))
+                .unwrap();
+            let m = &receipt.challenge.manifest;
+            assert_eq!(m.effective_locale, *locale);
+            assert!(!m.fallback);
+            let shown = receipt.intent.render(m).unwrap();
+            assert!(shown.contains("Scoped workflow") && shown.contains("Approved scope"));
+            let effect = if action == "learning.withdraw" {
+                "workflow.recompute"
+            } else {
+                "workflow.effect"
+            };
+            assert!(shown.contains(&word(effect).unwrap().0[i]));
+            assert!(receipt.valid() && !receipt.approved());
+        }
+        for (field, v) in [
+            ("event", json!("short")),
+            ("reason", json!("coverage\r\n")),
+            ("target", json!(KEY)),
+            ("step", json!("network")),
+            ("after", json!("enabled")),
+        ] {
+            let mut bad = d.clone();
+            bad["proof"][field] = v;
+            assert!(intent(&actor, &bad, action, Some(SPACE)).is_err());
+        }
+    }
+}
+
+#[test]
 fn reject_swapped_targets_wrong_project_or_nonlocal_risk() {
     let actor = ExecutionAuthority::desktop(TARGET, KEY).unwrap();
     let action = "learning.propose";

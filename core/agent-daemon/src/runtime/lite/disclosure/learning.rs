@@ -130,6 +130,7 @@ pub(super) fn freeze(
     }
     let source = !d["source"].is_null();
     let proof = &d["proof"];
+    let workflow = method && proof["workflow"] == true;
     let (caption, effect) = if draft {
         if memory
             || domain != "project"
@@ -148,6 +149,44 @@ pub(super) fn freeze(
         } else {
             (title, "draft.saved")
         }
+    } else if workflow {
+        if memory
+            || domain != "project"
+            || source
+            || proof["target"] != d["target"]
+            || proof["step"] != "checklist"
+            || proof["verdict"] != d["usage"]
+            || !matches!(
+                proof["reason"].as_str(),
+                Some("order" | "coverage" | "duplicates")
+            )
+            || (!closing && d["content"] != proof["reason"])
+            || !["task", "slug"].iter().all(|k| identifier(&proof[*k], 32))
+            || !["event", "evidence", "digest", "method_id", "policy"]
+                .iter()
+                .all(|k| identifier(&proof[*k], 64))
+            || !positive(&proof["version"])
+            || !positive(&proof["seq"])
+            || !proof["name"].is_string()
+            || !proof["title"].is_string()
+            || !["before", "after", "baseline"].iter().all(|k| {
+                matches!(
+                    proof[*k].as_str(),
+                    Some("active" | "downranked" | "quarantined")
+                )
+            })
+            || proof["failures"].as_u64().is_none()
+            || proof["quality_revision"].as_u64().is_none()
+            || !proof["changed"].is_boolean()
+            || !proof["promotion"].is_null()
+        {
+            return Err(DENIED);
+        }
+        if closing {
+            ("workflow.undo", "workflow.recompute")
+        } else {
+            ("workflow.judge", "workflow.effect")
+        }
     } else if method {
         let m = &proof["method"];
         let recipient = &proof["recipient"];
@@ -161,6 +200,11 @@ pub(super) fn freeze(
             || proof["title"] != d["content"]
             || !identifier(&proof["content_digest"], 64)
             || !identifier(&m["digest"], 64)
+            || if m["kind"] == "skill" && d["usage"] == "shared" {
+                !identifier(&proof["promotion"], 64) || proof["quality_revision"].as_u64().is_none()
+            } else {
+                !proof["promotion"].is_null()
+            }
             || !match m["kind"].as_str() {
                 Some("directory") => identifier(&m["id"], 64) && m["version"].is_string(),
                 Some("skill") => identifier(&m["id"], 32) && positive(&m["version"]),
@@ -179,7 +223,7 @@ pub(super) fn freeze(
         (action, effect)
     };
     if (!method && !draft && d["kind"] != if memory { "memory" } else { "attribution" })
-        || d["sources"] != i64::from(source || propose)
+        || d["sources"] != i64::from(source || propose || workflow)
         || (closing
             && (expected == 0
                 || d["content"] != "withdrawn"
@@ -265,7 +309,11 @@ pub(super) fn freeze(
         _ => return Err(DENIED),
     };
     let use_policy = match d["usage"].as_str() {
+        Some("failure") if workflow => word("workflow.failure")?,
+        Some("veto") if workflow => word("workflow.veto")?,
+        _ if workflow => return Err(DENIED),
         Some("private") if method => word("method.private")?,
+        Some("shared") if method && proof["method"]["kind"] == "skill" => word("workflow.share")?,
         Some("shared") if method => word("method.shared")?,
         Some("remove") if method => word("method.remove")?,
         Some("disable") if method => word("method.disable")?,
@@ -293,6 +341,12 @@ pub(super) fn freeze(
         text(&d["previous"])?,
         if closing {
             word("none")?
+        } else if workflow {
+            word(match proof["reason"].as_str() {
+                Some("duplicates") => "workflow.duplicates",
+                Some("coverage") => "workflow.coverage",
+                _ => "workflow.order",
+            })?
         } else {
             text(&d["content"])?
         },

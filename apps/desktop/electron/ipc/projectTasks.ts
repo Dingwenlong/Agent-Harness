@@ -418,6 +418,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
         if(channel==="attach"&&e instanceof FileImportError)throw Error(e.message)
         const code=e instanceof Error?e.message:""
         if(channel.startsWith("bot-"))throw Error(["ERR_BOT_CANCELLED","ERR_BOT_UNKNOWN","ERR_PLAN_CONSENT_REQUIRED","ERR_BOT_MODEL"].includes(code)?code:"ERR_BOT_CHANGED")
+        if(channel==="learning-read"&&code==="required_context_unavailable")throw Error(code)
         if(channel.startsWith("learning-"))throw Error(["ERR_LEARNING_UNKNOWN","ERR_LEARNING_CANCELLED"].includes(code)?code:"ERR_LEARNING_CHANGED")
         throw Error(Object.hasOwn(errors,code)?errors[code]:"未能核实操作结果，请重开应用查看任务中心。")
       }finally{if(exclusive)busy=false;if(controlKey)controlling.delete(controlKey)}
