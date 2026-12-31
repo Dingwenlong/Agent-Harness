@@ -1,0 +1,129 @@
+{
+  "id": "centaurus.routine.v1",
+  "stage": "review",
+  "base": "bdc0b0c",
+  "scope": "Project",
+  "alias": { "routine.decide": "occurrence.decide" },
+  "transport": {
+    "read": "bot.read",
+    "prepare": "bot.prepare",
+    "commit": "bot.commit",
+    "cancel": "bot.cancel",
+    "lookup": "operation.get"
+  },
+  "queries": {
+    "routine.preview": ["draft", "expected_revision", "control_epoch", "spec"],
+    "routine.inspect": ["view", "binding?", "routine?", "cursor?"],
+    "routine.history": ["routine", "cursor?"],
+    "occurrence.get": ["occurrence"]
+  },
+  "commands": {
+    "routine.save": ["draft", "expected_revision", "control_epoch", "spec", "preview_digest"],
+    "routine.enable": ["routine", "expected_revision", "control_epoch", "preview_digest"],
+    "routine.pause": ["routine", "expected_revision", "control_epoch"],
+    "routine.resume": ["routine", "expected_revision", "control_epoch", "preview_digest"],
+    "routine.disable": ["routine", "expected_revision", "control_epoch"],
+    "routine.permission": ["routine", "expected_revision", "control_epoch", "permit", "permit_epoch", "grant", "until_ms"],
+    "occurrence.decide": ["occurrence", "expected_revision", "control_epoch", "rule_revision", "binding_revision", "choice"]
+  },
+  "targets": {
+    "Routine": ["routine.save", "routine.enable", "routine.pause", "routine.resume", "routine.disable", "routine.permission"],
+    "Occurrence": ["occurrence.decide"]
+  },
+  "fields": {
+    "ticket": ["space", "action", "op_key", "request_digest", "intent_ref"],
+    "lookup": ["space", "action", "op_key", "request_digest"],
+    "draft.handoff": ["kind", "ref", "revision"],
+    "draft.new": ["kind", "binding"],
+    "draft.saved": ["kind", "ref"],
+    "spec": ["binding", "trigger", "goal", "source", "action", "limits", "quiet"],
+    "trigger.weekly": ["kind", "zone", "weekday", "minute", "miss", "grace_ms"],
+    "trigger.library_import": ["kind"],
+    "source.series": ["kind", "refs"],
+    "source.library": ["kind", "ref"],
+    "quiet": ["zone", "start_minute", "end_minute"],
+    "limits": ["calls", "retries", "run_ms", "cooldown_ms", "runs_per_day", "calls_per_day", "failure_limit"],
+    "preview": ["preview_ref", "preview_digest", "expires_ms", "timezone", "next_utc_ms", "local_slot", "scope", "limits", "risks", "missing"],
+    "page": ["items", "next_cursor", "snapshot_rev"],
+    "rule": ["ref", "revision", "control_epoch", "state", "binding_label", "binding_revision", "spec", "permits", "next_utc_ms", "last_reason"],
+    "maintenance": ["ref", "revision", "control_epoch", "state", "permits"],
+    "picker": ["ref", "label", "revision"],
+    "permit": ["permit", "permit_epoch", "grant", "until_ms"],
+    "history": ["ref", "planned_ms", "detected_ms", "state", "reason", "member_count", "task_ref"],
+    "occurrence": ["ref", "revision", "rule_revision", "control_epoch", "binding_revision", "state", "reason", "planned_ms", "detected_ms", "expires_ms", "decision", "run", "task_ref", "receipt_refs"],
+    "intent": ["intent_ref", "request_digest", "expires_ms"],
+    "accepted": ["status", "op_ref", "request_digest", "revision", "control_epoch", "target_ref"],
+    "rejected": ["status", "code", "request_digest"],
+    "cancelled": ["status", "request_digest"]
+  },
+  "capabilities": {
+    "routine_maintenance_v1": ["operation.get", "routine.inspect", "routine.history", "occurrence.get", "routine.pause", "routine.disable", "routine.permission:revoke"],
+    "routine_config_v1": ["routine.preview", "routine.save"],
+    "routine_trigger_v1": ["routine.enable", "routine.resume", "routine.permission:notify", "occurrence.decide:skip", "occurrence.decide:reject"],
+    "routine_claim_v1": ["occurrence.decide:approve"],
+    "routine_auto_v1": ["routine.permission:auto_local"],
+    "task_center_routine_v1": ["task.list:origin", "task.get:origin"]
+  },
+  "enums": {
+    "action": ["library.check.v1"],
+    "locale": ["zh-CN", "en", "zh-TW"],
+    "view": ["rules", "detail", "bindings", "drafts", "libraries", "series", "maintenance"],
+    "trigger": ["weekly", "library_import"],
+    "miss": ["skip", "latest"],
+    "choice": ["approve", "reject", "skip"],
+    "permit": ["notify", "auto_local"],
+    "rule": ["draft", "enabled", "paused", "disabled"],
+    "occurrence": ["collecting", "pending", "ready", "claimed", "skipped", "denied", "expired", "invalid", "blocked"],
+    "run": ["active", "waiting", "held", "unknown", "settled", "stopped"],
+    "receipt": ["pending", "accepted", "settled", "rejected", "unknown"],
+    "reason": ["no_change", "missing_input", "no_findings", "dst_gap", "missed", "coalesced", "cooldown", "unsettled", "scope_changed", "source_gap", "clock_uncertain", "manual", "budget", "failure_limit", "no_progress", "await_receipt", "needs_foreground", "maintenance"]
+  },
+  "errors": {
+    "invalid": "ERR_INVALID_REQUEST",
+    "denied": "ERR_POLICY_DENIED",
+    "stale": "ERR_APPROVAL_STALE",
+    "busy": "ERR_SERVICE_BUSY",
+    "conflict": "ERR_IDEMPOTENCY_CONFLICT",
+    "unsupported": "ERR_ROUTINE_UNAVAILABLE",
+    "unknown": "ERR_ROUTINE_UNKNOWN"
+  },
+  "limits": {
+    "page_size": 32,
+    "ref_ms": 120000,
+    "challenge_ms": 120000,
+    "goal_utf16": 512,
+    "spec_utf8": 8192,
+    "source_count": 16,
+    "tick_batch": 32,
+    "debounce_ms": 30000,
+    "max_grace_ms": 86400000,
+    "max_pending_ms": 86400000,
+    "parallel_per_rule": 1,
+    "max_calls": 6,
+    "max_retries": 1,
+    "no_progress_observations": 2,
+    "max_run_ms": 300000,
+    "max_fee_micros": 0,
+    "max_model_requests": 0
+  },
+  "ranges": {
+    "weekday": [1, 7],
+    "minute": [0, 1439],
+    "calls": [1, 6],
+    "retries": [0, 1],
+    "run_ms": [1000, 300000],
+    "cooldown_ms": [0, 86400000],
+    "runs_per_day": [1, 24],
+    "calls_per_day": [1, 144],
+    "failure_limit": [2, 5]
+  },
+  "off_values": { "failure_limit": 0 },
+  "identity": {
+    "operation": ["workspace", "owner", "space", "registration", "canonical_action", "op_key"],
+    "slot": ["owner", "space", "routine_id", "trigger_id", "local_date", "local_minute"],
+    "event": ["owner", "space", "routine_id", "trigger_id", "library", "event_id", "asset", "version"],
+    "batch": ["owner", "space", "routine_id", "trigger_id", "library", "source", "batch_id", "first_seq"],
+    "claim": ["owner", "space", "occurrence_key"],
+    "step": ["owner", "space", "task_id", "run_id", "assignment_id", "ordinal", "attempt"]
+  }
+}

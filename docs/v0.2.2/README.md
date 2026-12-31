@@ -2,6 +2,8 @@
 
 [驾驶舱、Bot 与启航逐项回归](../regression/v0.2.2.md) · [产品能力继承与回归矩阵](../regression/README.md)
 
+**B4 时间与事件进入实施前技术评审，待独立签核。** [评审稿](b4-tech-review.md)对照 14 个主验及联合验收编号。[接口清单](b4-contract.json)和[四个并行会话的分工](b4-parallel.md)随稿审阅。建议先单独核验 CTSK 12、Studio 3 的模式、迁库和恢复，再从同一公共接口提交分出工作树。当前未开放例行调度或自动执行。
+
 **B1 与 B2 隔离基线已签核，B2 整体尚未放行。** [B1 评审](b1-tech-review.md) `598faca` 与[实现复验](b1-implementation.md) `3733199` 分别通过。[B2 实施前评审](b2-tech-review.md) `3aa58d8` 与 [CTSK 10 模式及隔离演练](ctsk10/README.md) `540372c`、`afecdfe` 已获准进入功能开发。`20e9d7c` 分离项目路由与会话许可，修订后的 [CTSK 10 指纹](ctsk10/README.md#模式指纹)已签核。B2 以 `daf9fa6` 冻结隔离架构、桌面全链路及 OpenAI API 隔离直连证据。[桌面复验](b2-implementation.md#桌面隔离复验)单列本地任务和模拟模型回执。ChatGPT 套餐、Claude、Gemini 和 DeepSeek 真实发送暂记阻塞，成对 Release 联网及提供方账单按[分渠道清单](b2-channel-verification.md)待验。默认建库仍为 8，默认构建关闭 `--bots`。
 
 **B3 本机隔离范围已通过[整批终验](b3-acceptance.md#bot-24-修订终验)。BOT-17 按已签核的路径②交 CTSK 12 专项。** 参见[16 项主验与继承矩阵](b3-acceptance.md)和[综合验证记录](b3-verification.md)。新增[跨项目边界](bot17-review.md)、[分层预算](work07-verification.md)、[失败治理与推广](work08-09-verification.md)、[双窗与未结回退](b3-pair-review.md)和[机械盘重测](b3-performance.md)。[第三批长会话更正与预算对照](b3-implementation.md#第三批长会话更正与预算对照)对应 `c42969a`、`bcfd05a`。[记忆与技能评审稿](b3-tech-review.md)（`a74c93f`、`475657c`）覆盖 BOT-16–24、BOT-49、WORK-06–10 与 CTX-07 共 16 项主验。[CTSK 11、DIR3 与恢复演练](ctsk11/README.md)（`2766ede`、`bee9c9f`）仅使用隔离合成库。正式入口仍默认建 CTSK 8，`--bots`、`--learning` 默认关闭。B2 成对 Release 和真实渠道仍按[原清单](b2-channel-verification.md)验收。
