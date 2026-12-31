@@ -1,0 +1,36 @@
+flowchart TB
+%% @title 用稳定版开发下一版
+%% @order 190
+%% @scope 规划 · V0.2.4 自举与 V0.3.0 持续迭代
+%% @summary D1 至 D6 是建设顺序。图中展示 D6 实际交付的动作次序，分支准备在前，提交在用户验收后。工程执行与 Git 均待独立放行。
+%% @source docs/ROADMAP.md
+%% @source docs/v0.2.4/README.md
+%% @source docs/v0.2/contracts/engineering.md
+%% @source docs/regression/sources/engineering.md
+    Stable(["稳定版 · 真实需求与验收条件"]) --> Source["授权快照与隔离工作树"]
+    Source --> Edit["开发副本 · 生成精确补丁"]
+    Edit --> Gate{"平台合格且本轮获批？"}
+    Gate -->|否| Block["不启动工程 · 保留预览"]
+    Gate -->|是| Run["隔离构建与测试"]
+    Run --> Verify{"独立验证"}
+    Verify -->|结果不明| Check["按原动作查账 · 不重放"]
+    Verify -->|缺证或超限| Hold["停止派发 · 交还用户"]
+    Verify -->|通过| Accept{"用户验收"}
+    Verify -->|确定性失败| Fix["在预算内提出修复"]
+    Fix --> Edit
+    Accept -->|未接受| Keep["保留候选 · 不提交"]
+    Accept -->|接受| Permit{"Git 提交另获批准？"}
+    Permit -->|否| Keep
+    Permit -->|是| Git["本地提交 · 核对提交树"]
+    Git -->|回执不明| Pending["查原单 · 不重复提交"]
+    Git -->|与候选不符| Mismatch["停止交付 · 复核差异"]
+    Git -->|一致且证据齐全| Done(["D6 · 首次自举"])
+    Done -->|独立发布与恢复验证| Next["V0.3.0 · 新稳定版承担下一轮"]
+    click Stable href "../flow-delivery.mmd" "原任务与验收"
+    click Source href "./flow-clients.mmd" "前置多端验收"
+    click Verify href "../task/impl/flow-verdict.mmd" "核账与验收"
+    classDef future fill:#f3efff,stroke:#9279bd,color:#493879
+    classDef stopped fill:#fff5e8,stroke:#bd8447,color:#774314
+    class Source,Edit,Run,Fix,Git,Done,Next future
+    class Block,Hold,Check,Keep,Pending,Mismatch stopped
+%% @review id=dev1 author=ai:architect kind=impl status=open targets=Gate,Run,Verify,Git | 需补 Rust 与 Windows 桌面平台决策、隔离实测及分动作 Git 授权和恢复证据。现有封存线不变。
