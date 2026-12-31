@@ -112,6 +112,7 @@ try{
   const a=await start(true)
   assert.deepEqual(hellos[0],{op:"task_space_v1",owner,create:false,learning:true})
   assert.deepEqual(await a.call("learning-available"),{enabled:true,maintenance:true,bots:false,handoff:true,authorizations:true,layers:true})
+  assert(a.bridge.canRetireKnowledge())
   const listProject={space,request:{domain:"project",action:"memory.list"}}
   const first=(await a.call("learning-read",listProject)).items[0]
   const layer={space,request:{action:"memory.explain",domain:"project",target:first.target,expected:first.revision,level:3}}
@@ -160,11 +161,13 @@ try{
   disposition="lost"
   await assert.rejects(a.call("learning-apply",decision),/ERR_LEARNING_UNKNOWN/)
   await a.close()
+  assert(!a.bridge.canRetireKnowledge())
   assert.equal((await a.call("learning-available")).enabled,false)
   const b=await start(false)
   await assert.rejects(b.call("learning-eligible",another),/ERR_LEARNING_CHANGED/)
   assert.deepEqual(hellos[1],{op:"task_space_v1",owner,create:false})
   assert.deepEqual(await b.call("learning-available"),{enabled:false,maintenance:true,bots:false})
+  assert(b.bridge.canRetireKnowledge())
   await b.call("open-session",{ref:{space,id:session},before:null})
   await assert.rejects(b.call("learning-apply",decision),/ERR_LEARNING_CHANGED/)
   lookup="pending"
@@ -190,6 +193,7 @@ try{
     {status:"accepted",revision:2})
   assert.equal(commits,2)
   await b.close()
+  assert(!b.bridge.canRetireKnowledge())
   const c=await start(true,true)
   const botRef=async project=>(await c.call("bot-read",{space:project?space:null,
     request:{action:project?"bot.binding.list":"bot.list"}})).items[0].bot_id

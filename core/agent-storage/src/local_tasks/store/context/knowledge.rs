@@ -112,8 +112,17 @@ fn refs(d: &Draft) -> Result<Vec<(&str, &str)>> {
         .collect()
 }
 
+mod snapshot;
+pub(in crate::local_tasks::store) use snapshot::Visibility;
+
+enum Source<'a> {
+    Local(&'a Connection),
+    // Missing Studio is a final answer. Never open another database here.
+    Snapshot(Option<(&'a crate::studio::library::Versions, &'a str)>),
+}
+
 fn lookup(
-    db: &Connection,
+    source: Source<'_>,
     space: &str,
     refs: &[(&str, &str)],
     route: &mut Value,
@@ -136,20 +145,28 @@ fn lookup(
     } else {
         None
     };
-    let (source, library) = transition::studio(db)?;
-    if frozen {
-        if route["knowledgeLibrary"] != library {
-            return Err(DENIED);
-        }
-    } else {
-        route["knowledgeLibrary"] = json!(library);
-    }
     let seals = refs
         .iter()
         .map(|&(mode, seal)| (seal, mode == "fixed"))
         .collect::<Vec<_>>();
-    crate::studio::library::resolve_versions(&source, space, &seals, pinned.as_deref())
-        .map_err(|_| DENIED)
+    match source {
+        Source::Snapshot(Some((versions, library)))
+            if frozen && route["knowledgeLibrary"] == library =>
+        {
+            versions.resolve(space, &seals, pinned.as_deref())
+        }
+        Source::Snapshot(_) => return Err(DENIED),
+        Source::Local(db) => {
+            let (source, library) = transition::studio(db)?;
+            if !frozen {
+                route["knowledgeLibrary"] = json!(library);
+            } else if route["knowledgeLibrary"] != library {
+                return Err(DENIED);
+            }
+            crate::studio::library::resolve_versions(&source, space, &seals, pinned.as_deref())
+        }
+    }
+    .map_err(|_| DENIED)
 }
 
 pub(super) fn select(
@@ -163,11 +180,28 @@ pub(super) fn select(
         return Err(DENIED);
     }
     let refs = refs(d)?;
-    let mut items = lookup(db, &d.space, &refs, route, previous.is_some())?;
+    // Only replays of this execution use its pinned IDs. An amendment is
+    // resolved once against live entries, then restricted by the old grant
+    // before charging bytes. Never look up a second time in a trimmed array.
+    let mut items = lookup(
+        Source::Local(db),
+        &d.space,
+        &refs,
+        route,
+        previous.is_some(),
+    )?;
+    let prior;
+    let ceiling = match previous {
+        Some(frozen) => Some(frozen),
+        None => {
+            prior = prior_policy(db, owner, d, route)?;
+            prior.as_ref()
+        }
+    };
     let mut policy = Vec::new();
     for (i, &(mode, _)) in refs.iter().enumerate() {
         let mut status = "used";
-        if let Some(prev) = previous {
+        if let Some(prev) = ceiling {
             if prev[i]["mode"] != mode {
                 return Err(DENIED);
             }
@@ -246,15 +280,7 @@ pub(super) fn claim(
 
 // A revised goal gets a new execution key, never an expanded grant.
 // Re-apply the prior claim (or preview if unclaimed) before freezing again.
-pub(super) fn constrain_revision(
-    db: &Connection,
-    owner: &str,
-    d: &Draft,
-    route: &mut Value,
-) -> Result<()> {
-    if !tagged(d) {
-        return Ok(());
-    }
+fn prior_policy(db: &Connection, owner: &str, d: &Draft, route: &Value) -> Result<Option<Value>> {
     let previous:Option<(String,String)>=db.query_row(
         "SELECT e.execution_id,e.route FROM task_runs r JOIN execution_routes e USING(execution_id)
          WHERE r.owner_id=? AND r.space_id=? AND r.task_id=? ORDER BY r.attempt DESC LIMIT 1",
@@ -265,14 +291,16 @@ pub(super) fn constrain_revision(
         if old["knowledgeLibrary"] != route["knowledgeLibrary"] {
             return Err(STALE);
         }
-        let facts = decision(db, owner, &d.space, &key)?;
-        let ceiling = facts
-            .as_ref()
-            .map(|a| &a["policy"])
-            .unwrap_or(&old["knowledgePolicy"]);
-        select(db, owner, d, route, Some(ceiling))?;
+        let ceiling = match decision(db, owner, &d.space, &key)? {
+            Some(facts) => facts["policy"].clone(),
+            None => old["knowledgePolicy"].clone(),
+        };
+        if ceiling.as_array().map(Vec::len) != Some(d.knowledge.len()) {
+            return Err(DENIED);
+        }
+        return Ok(Some(ceiling));
     }
-    Ok(())
+    Ok(None)
 }
 
 fn verify_claim(facts: &Value, route: &Value) -> Result<()> {
@@ -322,7 +350,7 @@ pub(super) fn pinned(
 
 // A historical read verifies content rights independently of today's byte
 // budget. A smaller future budget must not rewrite a receipt retroactively.
-fn historical(db: &Connection, space: &str, route: &mut Value, used: &Value) -> Result<()> {
+fn historical(source: Source<'_>, space: &str, route: &mut Value, used: &Value) -> Result<()> {
     let frozen = route["knowledge"].clone();
     let entries = frozen.as_array().ok_or(DENIED)?;
     let original = route["knowledgePolicy"].clone();
@@ -340,7 +368,7 @@ fn historical(db: &Connection, space: &str, route: &mut Value, used: &Value) -> 
             }
         }
     }
-    let actual = lookup(db, space, &refs, route, true)?
+    let actual = lookup(source, space, &refs, route, true)?
         .into_iter()
         .collect::<Option<Vec<_>>>()
         .ok_or(DENIED)?;
@@ -360,7 +388,7 @@ pub(in crate::local_tasks::store) fn show(
         return Ok(());
     }
     if let Some(used) = decision(db, owner, &d.space, key)? {
-        historical(db, &d.space, route, &used)?;
+        historical(Source::Local(db), &d.space, route, &used)?;
         route
             .as_object_mut()
             .ok_or(DENIED)?
@@ -383,6 +411,11 @@ pub(in crate::local_tasks::store) fn show(
     Ok(())
 }
 
+const COMPLETED: &str = "SELECT e.execution_id,e.route,r.space_id,r.task_id FROM task_runs r
+    JOIN execution_routes e USING(execution_id)
+    JOIN task_units u ON u.execution_id=r.execution_id AND u.ordinal=1
+    WHERE r.owner_id=? AND u.state='completed' AND json_type(e.route,'$.knowledgePolicy')='array'";
+
 pub(in crate::local_tasks::store) fn readable(
     db: &Connection,
     owner: &str,
@@ -392,15 +425,15 @@ pub(in crate::local_tasks::store) fn readable(
     if !bots::learning::installed(db)? {
         return Ok(());
     }
-    let mut stmt=db.prepare_cached("SELECT e.execution_id,e.route FROM task_runs r JOIN execution_routes e USING(execution_id)
-        JOIN task_units u ON u.execution_id=r.execution_id AND u.ordinal=1
-        WHERE r.owner_id=? AND r.space_id=? AND r.task_id=? AND u.state='completed' AND json_type(e.route,'$.knowledgePolicy')='array'").map_err(db_error)?;
+    let mut stmt = db
+        .prepare_cached(&format!("{COMPLETED} AND r.space_id=? AND r.task_id=?"))
+        .map_err(db_error)?;
     let mut rows = stmt.query([owner, space, task]).map_err(db_error)?;
     while let Some(row) = rows.next().map_err(db_error)? {
         let key: String = row.get(0).map_err(db_error)?;
         let mut route = record::parse(&row.get::<_, String>(1).map_err(db_error)?)?;
         let used = decision(db, owner, space, &key)?.ok_or(DENIED)?;
-        historical(db, space, &mut route, &used)?;
+        historical(Source::Local(db), space, &mut route, &used)?;
     }
     Ok(())
 }

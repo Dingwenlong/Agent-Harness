@@ -31,7 +31,14 @@ WITH local_progress AS (
 )
 SELECT p.summary,
        x.task_id IS NOT NULL OR EXISTS(SELECT 1 FROM artifact_inputs i
-          WHERE i.owner_id=p.owner_id AND i.space_id=p.space_id AND i.task_id=p.task_id),
+          WHERE i.owner_id=p.owner_id AND i.space_id=p.space_id AND i.task_id=p.task_id)
+       -- A later amendment cannot clear a completed run's source checks.
+       OR EXISTS(SELECT 1 FROM task_runs past
+          JOIN task_units first_unit ON first_unit.execution_id=past.execution_id
+          JOIN execution_routes route ON route.execution_id=past.execution_id
+          WHERE past.owner_id=p.owner_id AND past.space_id=p.space_id AND past.task_id=p.task_id
+            AND first_unit.ordinal=1 AND first_unit.state='completed'
+            AND json_type(route.route,'$.knowledgePolicy')='array'),
        p.session_id,json_extract(p.grant_json,'$.plan_ref') AS plan_ref,
        coalesce(l.done,m.done,0),l.total,coalesce(l.latest,m.step),
        coalesce(u.unit,m.tool_name),coalesce(u.state,m.state),

@@ -39,12 +39,27 @@ impl Head {
         owner: &str,
         space: &str,
     ) -> Result<Option<Self>> {
+        Self::watermark(db, owner, space, true)
+    }
+
+    // Studio retirements do not advance the task WAL. After the first actual
+    // citation, use the same full-read fallback as a canvas projection. The
+    // claim and its immutable knowledge.used event commit together. An anchor
+    // issued earlier cannot survive that INSERT's auth_epoch reset, so polls
+    // need not rescan the project journal.
+    fn watermark(db: &Connection, owner: &str, space: &str, opening: bool) -> Result<Option<Self>> {
         transition::authorize(db, owner, space)?;
         db.query_row(
             "SELECT stream,auth_epoch,head,trimmed_through FROM console_heads h
            WHERE owner_id=?1 AND space_id=?2 AND NOT EXISTS (
-           SELECT 1 FROM projection_selections WHERE owner_id=?1 AND space_id=?2)",
-            [owner, space],
+           SELECT 1 FROM projection_selections WHERE owner_id=?1 AND space_id=?2)
+           AND (NOT ?3 OR NOT EXISTS (
+             SELECT 1 FROM feedback_events f
+             WHERE f.owner_id=?1 AND f.space_id=?2 AND f.task_id IS NOT NULL
+               AND f.event_type='knowledge.used' AND EXISTS (
+                 SELECT 1 FROM json_each(f.payload_json,'$.policy') p
+                 WHERE json_extract(p.value,'$.status')='used')))",
+            params![owner, space, opening],
             |r| {
                 Ok(Self {
                     stream: r.get(0)?,
@@ -186,7 +201,7 @@ impl Watch {
         {
             return Err(STALE);
         }
-        let next = Head::read(db, &self.owner, &self.space)?.ok_or(STALE)?;
+        let next = Head::watermark(db, &self.owner, &self.space, false)?.ok_or(STALE)?;
         if let Some(absence) = &self.center {
             if !absence.load(Ordering::Acquire)
                 || !center::observable(db, &self.owner, &self.space)?

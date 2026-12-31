@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react"
 import {BookOpen,Check,FileText,FolderOpen,LockKeyhole,Plus,Sparkles,X} from "lucide-react"
 import type {Asset,Command} from "../../../shared/desktop"
 import type {Decision,LibraryAtom} from "../../../shared/library"
+import {canRetireSuperseded} from "../../../shared/knowledgePolicy"
 import {text as tr} from "../../../shared/uiLocale"
 import {AtomEditor,type Editor,states,types} from "./knowledge"
 import "./knowledgeHub.css"
@@ -126,7 +127,7 @@ export function KnowledgeHub({model:m}:{model:Model}){
     const clear=()=>{current=false;setRetire(undefined)}
     const stop=window.harness.projects.console?.onDisconnect(clear)
     void window.harness.learning?.available().then(v=>{
-      if(current&&v.enabled)setRetire(a.seal)
+      if(current&&canRetireSuperseded(v))setRetire(a.seal)
     }).catch(()=>{})
     return ()=>{current=false;stop?.();setRetire(undefined)}
   },[a?.state,a?.seal,p.space])

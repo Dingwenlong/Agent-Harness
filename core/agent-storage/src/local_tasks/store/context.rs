@@ -468,8 +468,7 @@ pub(super) fn freeze(
     execution: &str,
 ) -> Result<()> {
     let (_, settings) = profile(db, owner, &d.space)?;
-    let mut route = execution_route(executors, db, owner, d)?;
-    knowledge::constrain_revision(db, owner, d, &mut route)?;
+    let route = execution_route(executors, db, owner, d)?;
     let mut rules = json!(settings);
     if checklist::original(db, owner, d, execution)? {
         rules["r1_context_digest"] = json!(checklist::dependencies(executors, db, owner, d)?);

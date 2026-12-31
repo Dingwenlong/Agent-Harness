@@ -1,6 +1,6 @@
 # V0.2.2 B3 整批验收对照
 
-**三批开发已独立签核。本轮补证待独立复核，BOT-17 按签核决定延期。** 本页按[主验要求](acceptance.md)和[技术评审的 16 个场景](b3-tech-review.md#16-项主验)核对截至 `bcfd05a` 的分批记录、实现和测试。保留[跨版回归表](../regression/v0.2.2.md)原编号及状态。首轮实测见[综合验证记录](b3-verification.md)。本轮以 `f527739` 为起点，短评审、分层回归、双窗及首屏性能分别列证，未列结果仍待取证。
+**三批开发已独立签核。千根性能、双窗竞争和两项目双画布复核通过，BOT-24 修订待终验。BOT-17 按签核决定延期。** 本页按[主验要求](acceptance.md)和[技术评审的 16 个场景](b3-tech-review.md#16-项主验)核对截至 `bcfd05a` 的分批记录、实现和测试。保留[跨版回归表](../regression/v0.2.2.md)原编号及状态。首轮实测见[综合验证记录](b3-verification.md)。本轮以 `f527739` 为起点，短评审、分层回归、双窗及首屏性能分别列证，未列结果仍待取证。
 
 [分批记录](b3-implementation.md)覆盖第一批 `69d17e2`、`045a318`，第二批 `044b971`、`f5747da`、`475e205`，第三批 `c42969a`、`bcfd05a`。隔离夹具使用合成资料、独立应用配置和测试确认宿主。普通首启仍建 CTSK 8，`--learning` 和 `--bots` 默认关闭。学习验收显式使用 CTSK 11，成员入口另开 `--task-center --bots`，目录协调另行初始化 DIR3。切换入口不降库。
 
@@ -18,7 +18,7 @@
 | BOT-21 | [发布恢复](../../core/agent-storage/src/local_tasks/store/learn/tests.rs)核对持久意图及固定版，[绑定回读](../../core/agent-storage/src/local_tasks/store/bots/tests/maintenance.rs)覆盖两阶段失活。[保留命令](../../core/agent-storage/src/local_tasks/store/bots/learning/tests.rs)不能变成普通任务或改稿。 | [会话发送](../../apps/desktop/test/botComposer.mjs)补选中成员输入 `/learn` 的反例。核对普通与成员均未新增请求。方法次序、发布中断和二次回读分别在存储层复验。 |
 | BOT-22 | [隔离桌面](../../apps/desktop/test/learningCutover.mjs)验证演示暂停、删步、两份合成成果及取消零写。[本机时序](../../apps/desktop/test/localLearning.mjs)覆盖演示期限。样例核对另需确认。 | [教学丢弃后重启](b3-pair-review.md)通过。原样例短引用两次被拒，决策为零，数据库与可用 WAL 没有样例原文。受控演示另用[切换脚本](../../apps/desktop/test/learningCutover.mjs)核验。 |
 | BOT-23 | [模板交换](../../apps/desktop/test/methodHandoff.mjs)验证取消未建文件、拒绝覆盖、源文件不变和确认时被改写。路径、凭据、脚本、未知或重复字段均被拒绝。 | [模板交接](../../apps/desktop/test/methodHandoff.mjs)及[接收项目重验](../../apps/desktop/test/localLearning.mjs)通过。甲可见的工具在乙缺失，目录只读乙，用户确认前零提交，确认后只请求新建草案，无旧来源、授权或目标键。[存储回读](work07-verification.md)另验乙项目取得独立键、源项目无改动、无新增成员或授权。 |
-| BOT-24 | [知识边界](b3-knowledge.md)、[协议及桌面复验](b3-directory-boards.md)和[版本反例](../../core/agent-storage/src/local_tasks/store/tests/knowledge/versions.rs) | 固定 v1 与必需当前版并行，换版后不暗换，退役后重开阻断两跳。独立容量修订、必需优先、可选缺失提示、修改目标不增权及提交前失活回滚通过。仅本机知识入口，成员不继承。 |
+| BOT-24 | [知识边界](b3-knowledge.md)、[协议及桌面复验](b3-directory-boards.md)和[版本反例](../../core/agent-storage/src/local_tasks/store/tests/knowledge/versions.rs) | 固定 v1 与必需当前版并行，换版后不暗换，退役后重开阻断两跳。独立容量修订、必需优先、可选缺失提示、修改目标不增权及提交前失活回滚通过。补验根任务各读入口、Studio 不可核实、修改目标后的历史轮次、维护态撤权及缩容原因，见[复核修订](b3-knowledge.md#复核修订)。仅本机知识入口，成员不继承。 |
 | BOT-49 | [双成员用例](../../core/agent-storage/src/local_tasks/store/bots/learning/tests.rs)区分阅读、采用、解除和整版停用。[授权范围](../../core/agent-storage/src/local_tasks/store/bots/method_scope.rs)按成员核项目、版本和摘要。 | [三成员联合](work08-09-verification.md)通过。以[产品共创 v1](skills/product-co-creation/SKILL.md)核对专属、共享、未绑定、阅读与采用，单方解除和整版停用后旧根仍按原摘要解释。CTSK 10 迁入及 11 新委托分别拒绝已收紧的授权。目录真实换版另见[双窗](b3-pair-review.md)。 |
 | WORK-06 | [贡献夹具](ctsk11/credit_tests.py)与[整组核验](../../core/agent-storage/src/local_tasks/store/bots/learning/evidence.rs)按根、作用域内学习对象和版本核验贡献。[成员账本](../../core/agent-daemon/src/personal/ledger/tests/member.rs)可对照原任务。 | [同根返工与贡献](work07-verification.md)通过。两件交付、重放及改判后有效贡献至多一份，撤销后归零，原交付单独核对。未验收和试跑不计入。 |
 | WORK-07 | [本机学习](../../core/agent-storage/src/local_tasks/store/bots/learning.rs)与[提示生成](../../core/agent-storage/src/local_tasks/store/memory/prompt.rs)限制可用范围，[历史组装](../../core/agent-storage/src/local_tasks/store/history/assembly.rs)有总预算，隔离对照可切换上下文粒度。 | [本机逐层取证](work07-verification.md)已接入。按 UTF-8 编码后计量，先留执行及输出预算，再分配必需项及可选项。L3 需显式查看，失权、超额或证据不足停止，未开放向模型发送本机衍生内容。 |
@@ -39,11 +39,25 @@
 | CTX-01–06、CTX-08 前置及三语 | [普通历史](../../apps/desktop/test/context.mjs)、[预览](../../apps/desktop/test/planCatalog.mjs)、[会话](../../apps/desktop/test/botComposer.mjs)、[路由](../../apps/desktop/test/botRoutes.mjs)、[学习](../../apps/desktop/test/learning.mjs)、[成果](../../apps/desktop/test/outcomes.mjs)、[语言](../../apps/desktop/test/runtimeLocale.mjs) | 启用包 `botComposer`、`learningCutover`，默认包 `projectRouting`、`directory`、`distribution`、`learning`、`outcomes`、`planCatalog` 共 8 组通过。三语、四种宽度、L3 切域迟到、119 秒嵌套确认与普通会话禁入成员路径另验。复用前批历史与更正原证，模型回包为模拟。 |
 | 性能与回退 | [综合验证记录](b3-verification.md) | [千根分段重测](b3-performance.md)两轮各 8 组通过。性能批次驾驶舱最高 P95 为 125.47 ms，合并工作树为 297.98 ms，合并后原控制台最高 57.35 ms。首次旧编辑被拒、补读成功。首屏不含开库和 Electron 绘制。慢盘 `ordinary` 原有两组 P95 为 98.25、87.69 ms。[成对演练](b3-pair-review.md)已补成员未结回执，维护端禁止新增，迟到结算 5 个合成 Token、2 微美元，未交付、未重复计费。 |
 
-## 本轮追加复验
+## `f02952b` 追加复验
 
 - [知识引用](b3-knowledge.md)的 Release 存储测试 11 项通过，生命周期、成果、上下文及驾驶舱等定向测试另通过 20 项。两项标为忽略的千根基准均单独显式执行。[原八组](b3-center-verify.md)并发写重开首屏 P95 为 121.223 ms，未复现此前的 297.98 ms。工作流重验保持和恢复降权两组的随后首屏 P95 分别为 115.874 和 106.730 ms。恢复降权组在首屏前的存储就绪 P95 为 302.325 ms，单列跟踪。
 - [双窗学习](b3-learning-race.md)、[两项目各两画布与无画布](b3-directory-boards.md)、知识策略与桌面选择均通过。默认 Release 守护构建、默认桌面构建与校验、TypeScript 类型检查、B1 四组、B2 两组、B3 八组、项目路由和目录回归通过。仅使用隔离数据，未执行全工作区回归。
 - 驾驶舱夹具需用户私有临时目录及 `--local-build`，目录脚本用 `CENTAURUS_TEST_DAEMON` 指定初始化守护。纠正启动参数后，驾驶舱有一次切换语言等待超时，未修改脚本或产品逻辑，随后连续两次通过。未定位超时根因。
 - 585 项矩阵、校验器 20 项、33 组页面、16 个主验编号与本地链接核对通过。旧写端隔离脚本通过，CTSK 11 / DIR3 SQL 与指纹相对 `f7785a6` 无变化。
+
+## BOT-24 修订终验
+
+`f02952b` 的千根性能、双窗学习竞争与两项目双画布已通过独立复核。本节记录其余 1 项 P1、2 项 P2 的本地修订，待独立终验。
+
+| 复验项 | 本机隔离结果 |
+|---|---|
+| P1 根任务和来源 | [各入口对照](b3-knowledge.md#复核修订)验证退役、当前版被替代、旧轮次与两级下游。控制台计数和搜索一致隐藏，Studio 不可核实时驾驶舱只保留独立任务，不给出总数。 |
+| P2 维护态 | [双开关回退](b3-directory-boards.md#关闭双开关后停用固定版本)使用原隔离库，取消保留 v2，确认停用后旧任务不可读，v3 保持生效，不能新固定或改容量。 |
+| P2 修改目标 | 可选知识首轮实际使用，缩容后修改目标，下一轮显示容量不足。执行前扩容也不再补入该条。 |
+| 桌面与文档 | `test:b3` 8 组、`test:b2` 2 组、策略、控制台事件、驾驶舱协议、维护包实测和类型检查通过。585 项、20 项校验器测试、33 组页面及旧写入方拒写检查通过。 |
+| 首屏 | [千根基准复跑](b3-center-verify.md#bot-24-核权修订后复跑)原八组最高 P95 为 116.623 ms，另两组带工作流恢复的首屏最高 P95 为 119.896 ms。 |
+
+修订后的 Release 存储定向回归共 111 项通过，按测试名去重。包括 15 项知识、91 项继承、2 项方法与资料库用例，另显式运行 3 项基准。实际引用从 1 个根增至 3 个根并加入无引用根时，每页各用一个 CTSK 和 Studio 事务，两库查询条数均未随任务数增加。默认守护与桌面重新构建并通过 `verify-build.mjs`。本轮未做全工作区回归或真实渠道验证。
 
 **复核边界**　[千根末段拆分](b3-center-verify.md)保留原计时范围和 300 ms 门槛。BOT-17 路径②已签核，交 CTSK 12 专项评审，不以 BOT-23 抵扣。本次未对正式资料库执行迁移。B3 的功能开关回退与 [B2 真实渠道和成对 Release](b2-channel-verification.md)分别签核。

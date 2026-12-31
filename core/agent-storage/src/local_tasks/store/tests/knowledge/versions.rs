@@ -1,4 +1,6 @@
 use super::*;
+mod subscriptions;
+mod visibility;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -314,6 +316,7 @@ fn retired_fixed_reference_blocks_two_hops_and_never_crosses_projects() {
     for id in &ids {
         assert!(db.detail(&d.space, id).is_ok());
     }
+    visibility::degraded_center(&profile, &db, &d, &[]);
     retire(&mut studio, &a);
     drop(db);
     let mut db = reopen(&profile);
@@ -321,6 +324,10 @@ fn retired_fixed_reference_blocks_two_hops_and_never_crosses_projects() {
         assert!(db.detail(&d.space, id).is_err());
         assert!(outcomes::readable(&db.db, OWNER, &d.space, id).is_err());
     }
+    let revoked = visibility::center_page(&db, &d.space, "");
+    assert_eq!(revoked["coverage"], "full");
+    assert_eq!(revoked["counts"]["all"], 0);
+    assert_eq!(revoked["rows"], json!([]));
     assert!(db.control(control(&row, "advance", 20)).is_err());
     assert!(!db.files().unwrap().to_string().contains(body));
 }
@@ -351,6 +358,45 @@ fn amended_task_never_adds_a_previously_skipped_optional_reference() {
     assert_eq!(out["routing"]["knowledge"], json!([]));
     assert!(!out.to_string().contains(text));
 }
+#[test]
+fn amendment_reports_capacity_when_a_live_optional_citation_no_longer_fits() {
+    let profile = Profile::new();
+    let (mut db, mut studio, mut d) = profile.open();
+    upgrade(&mut db);
+    let text = "首轮确实使用的可选依据。";
+    let source = note(&mut studio, text, None);
+    let v1 = propose(&mut studio, &d.space, text, source);
+    let seal = approve(&mut studio, &v1);
+    d.knowledge = vec![format!("optional:{seal}")];
+    let row = queue(&mut db, &d);
+    let first = db.control(control(&row, "advance", 141)).unwrap();
+    assert!(first["output"].as_str().unwrap().contains(text));
+    let held = db.control(control(&first, "pause", 142)).unwrap();
+    resize(&mut db, &d, 1, 0).unwrap();
+    let mut change = control(&held, "amend", 143);
+    change.goal = Some("更新清单；确认日期".into());
+    change.hold = Some(format!("{:032x}", 142));
+    let queued = db.control(change).unwrap();
+    assert_eq!(queued["attempt"], 2);
+    assert_eq!(
+        queued["routing"]["knowledgePolicy"][0]["status"],
+        "capacity"
+    );
+    resize(&mut db, &d, 2, 8000).unwrap();
+    let second = db.control(control(&queued, "advance", 144)).unwrap();
+    assert_eq!(second["state"], "completed");
+    assert_eq!(second["routing"]["knowledge"], json!([]));
+    assert_eq!(
+        second["routing"]["knowledgePolicy"][0]["status"],
+        "capacity"
+    );
+    assert!(!second["output"].as_str().unwrap().contains(text));
+    assert!(second["evidence"]
+        .as_str()
+        .unwrap()
+        .contains("因容量不足已略过"));
+}
+
 #[test]
 fn capacity_gate_loss_before_commit_rolls_back() {
     let profile = Profile::new();

@@ -1,5 +1,13 @@
+import type {LearningApi} from "./learning"
 import type {KnowledgeMode,Routing} from "./projectTasks"
 import {text as tr} from "./uiLocale"
+
+// Revocation remains available after rollback, but a receipt-only connection
+// cannot change knowledge. This gate never authorizes new pins or budgets.
+type LearningAccess=Pick<Awaited<ReturnType<LearningApi["available"]>>,"enabled"|"maintenance"|"lookupOnly">
+export function canRetireSuperseded(access?:LearningAccess){
+  return !!access&&!access.lookupOnly&&(access.enabled===true||access.maintenance===true)
+}
 
 // Omitted items have no name, body or source in the receipt. A skipped
 // slot must not consume the next actual citation.

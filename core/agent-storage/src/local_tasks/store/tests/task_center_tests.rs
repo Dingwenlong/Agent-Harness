@@ -412,7 +412,7 @@ fn task_center_plan_artifact_is_verified_in_batch() {
         .into_iter()
         .map(|s| ((s.space.clone(), s.id.clone()), s))
         .collect();
-    let rows = outcomes::batch::read(&store.db, OWNER, &keys, &plans).unwrap();
+    let rows = outcomes::batch::read(&store.db, OWNER, &keys, &plans, &Default::default()).unwrap();
     let v = rows.get(keys.first().unwrap()).expect("verified artifact");
     assert_eq!(v["task"], id);
     assert_eq!(v["status"], "accepted");

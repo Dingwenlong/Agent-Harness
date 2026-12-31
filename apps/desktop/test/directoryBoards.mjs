@@ -6,9 +6,10 @@ import {copyFile,cp,mkdir,mkdtemp,readFile,readdir,rename,rm,symlink,unlink,writ
 import {tmpdir} from "node:os"
 import {dirname,join,resolve} from "node:path"
 import {DatabaseSync} from "node:sqlite"
+import {build} from "esbuild"
 import {_electron} from "playwright-core"
 import {isolated,pairedDesktop} from "./runtimeFixture.mjs"
-import {verifyKnowledge} from "./knowledgePolicy.mjs"
+import {verifyKnowledge,verifyKnowledgeMaintenance} from "./knowledgePolicy.mjs"
 
 assert(process.platform==="win32"&&isolated)
 const root=await mkdtemp(join(tmpdir(),"centaurus-b3-boards-"))
@@ -47,7 +48,7 @@ async function prepare(){
   return pair
 }
 
-async function open(pair){
+async function open(pair,enabled=true){
   app=await _electron.launch({executablePath:pair.exe,args:["--user-data-dir="+profile,"--disable-gpu",
     "--disable-background-networking","--host-resolver-rules=MAP * ~NOTFOUND","--window-position=-2600,0"],timeout:90000})
   assert.equal(await app.evaluate(({app})=>app.getPath("userData")),profile)
@@ -82,7 +83,9 @@ async function open(pair){
   if(!await goal.isVisible())await page.locator(".menu").getByRole("button",{name:"新对话",exact:true}).click()
   await goal.waitFor()
   await page.evaluate(()=>window.harness.projects.list())
-  assert((await page.evaluate(()=>window.harness.learning.available())).enabled)
+  const access=await page.evaluate(()=>window.harness.learning.available())
+  assert.equal(access.enabled,enabled)
+  if(!enabled)assert(access.maintenance&&!access.lookupOnly&&!access.bots)
 }
 async function close(){
   assert.deepEqual(await app.evaluate(({app})=>app.unexpected),[])
@@ -346,7 +349,17 @@ try{
   if(process.argv.includes("--knowledge")){
     await mkdir(home)
     await open(pair)
-    await verifyKnowledge(app,page)
+    const retained=await verifyKnowledge(app,page)
+    await close()
+    // Same client, registry, and tasks. Re-seal only the isolated package
+    // after rebuilding the host without the two opt-in features.
+    await build({entryPoints:["electron/main.ts"],bundle:true,platform:"node",target:"node22",external:["electron"],
+      outfile:join(pair.app,"dist","main.cjs"),
+      define:{__TASK_CENTER__:"true",__BOTS__:"false",__LEARNING__:"false",__LAUNCH__:"false"}})
+    await unlink(join(dirname(pair.app),"personal-preview.json"))
+    await pair.seal()
+    await open(pair,false)
+    await verifyKnowledgeMaintenance(app,page,retained)
     await close()
   }else await exercise(pair)
 }finally{

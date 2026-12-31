@@ -8,7 +8,7 @@ import {parseProjectPlan} from "../../shared/projectPlan"
 import {isLearnCommand} from "../../shared/learning"
 import type {MemberChannel,ProjectBridge} from "../tasks/projectCopy"
 import { chooseKnowledge,recall } from "../native/library"
-import {matchesPlan} from "../../shared/knowledgePolicy"
+import {canRetireSuperseded,matchesPlan} from "../../shared/knowledgePolicy"
 import {ProjectLoop, prepareLoopExit, type LoopChannel} from "../tasks/projectLoop"
 import {documentLimit,FileImportError,isDocument,parseDocument,saveParsedDocument} from "../native/documents"
 import {bounded,identity as fileIdentity,safeName} from "../security/staticFiles"
@@ -883,6 +883,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   })
   const sessionScope=(id:string)=>"session:"+id
   const knowledgeEnabled=()=>builtLearning&&authority&&!disconnected&&learning?.available.enabled===true
+  const canRetireKnowledge=()=>authority&&!disconnected&&canRetireSuperseded(learning?.available)
   const ext=projectExtensions(send,confirm,v=>live(v)&&win.isVisible()&&win.isEnabled()&&win.isFocused()&&win.webContents.isFocused(),knowledgeEnabled)
   const directory=directoryHost(win,send,confirm)
   bind("directory",false,async(input,v)=>{
@@ -1404,7 +1405,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   // window can initiate a copy. It cannot supply a project or task key.
   return {
     list,
-    knowledgeEnabled,
+    canRetireKnowledge,
     onContextReset:(reset:()=>void)=>{resetContext=reset},
     recipient:(enabled:boolean)=>{runningMember?.cancel.abort();recipient=enabled;recipientEpoch++;learning?.clear()},
     bindMember:channel=>{requireValid(!memberChannel);memberChannel=channel},
@@ -1480,5 +1481,5 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
         return await send<PlanRow>({op:"plan.save",plan,...scope})
       }finally{busy=false}
     },
-  } satisfies ProjectBridge & {invalidateDispatch:()=>void;list:()=>Promise<ProjectState>;knowledgeEnabled:()=>boolean;deleteBoard:(board:number,revision:number)=>Promise<unknown>;background:()=>ProjectLoop|undefined;leave:(run:ProjectLoop,stop:boolean)=>Promise<boolean>;ensureLedger:()=>Promise<void>}
+  } satisfies ProjectBridge & {invalidateDispatch:()=>void;list:()=>Promise<ProjectState>;canRetireKnowledge:()=>boolean;deleteBoard:(board:number,revision:number)=>Promise<unknown>;background:()=>ProjectLoop|undefined;leave:(run:ProjectLoop,stop:boolean)=>Promise<boolean>;ensureLedger:()=>Promise<void>}
 }

@@ -30,6 +30,7 @@ pub(in crate::local_tasks::store) fn read(
     owner: &str,
     keys: &BTreeSet<Key>,
     plans: &Saved,
+    knowledge: &context::knowledge::Visibility,
 ) -> Result<Map> {
     let mut result = Map::new();
     if keys.is_empty() {
@@ -68,6 +69,7 @@ pub(in crate::local_tasks::store) fn read(
                 &row,
                 &input,
                 &body,
+                |task| knowledge.check(&space, task),
                 |_| Ok(accepted),
             ) {
                 result.insert((space, artifact, version), metadata(v));

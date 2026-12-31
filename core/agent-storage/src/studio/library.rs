@@ -21,41 +21,33 @@ fn valid_scope(s: &str) -> bool {
 }
 
 fn rows(c: &Connection, scope: &str) -> Result<Vec<Value>> {
-    selected_rows(c, scope, None)
-}
-
-fn selected_rows(c: &Connection, scope: &str, ids: Option<&[i64]>) -> Result<Vec<Value>> {
     if !valid_scope(scope) {
         return Err(Error::Invalid);
     }
-    let filter = match ids {
-        Some([]) => return Ok(vec![]),
-        Some(_) => "AND id IN (SELECT value FROM json_each(?2))",
-        None => "",
-    };
     let mut q = c
         .prepare(&format!(
-            "SELECT json_object('id',id,'scope',scope,'name',name,'kind',kind,
+            "{ATOM} FROM library_status WHERE scope=?1 ORDER BY id DESC"
+        ))
+        .map_err(db)?;
+    let mut records = q.query([scope]).map_err(db)?;
+    let mut out = vec![];
+    while let Some(row) = records.next().map_err(db)? {
+        out.push(atom(row)?);
+    }
+    Ok(out)
+}
+
+const ATOM: &str = "SELECT json_object('id',id,'scope',scope,'name',name,'kind',kind,
         'version',version,'aliases',json(aliases),'body',body,'source',source,
         'quote',quote,'location',location,'state',state,'previous',previous,'fresh',fresh,
         'filename',filename,'series',series,'sourceVersion',source_version,'generator',generator,
-        'created',created,'reviewed',reviewed,'sourceHash',source_hash)
-        FROM library_status WHERE scope=?1 {filter} ORDER BY id DESC",
-        ))
-        .map_err(db)?;
-    let mut out = vec![];
-    let mut records = match ids {
-        Some(keys) => q.query(params![scope, json!(keys).to_string()]),
-        None => q.query([scope]),
-    }
-    .map_err(db)?;
-    while let Some(row) = records.next().map_err(db)? {
-        let mut item: Value =
-            serde_json::from_str(&row.get::<_, String>(0).map_err(db)?).map_err(db)?;
-        item["seal"] = json!(digest(&item));
-        out.push(item);
-    }
-    Ok(out)
+        'created',created,'reviewed',reviewed,'sourceHash',source_hash)";
+
+fn atom(row: &rusqlite::Row<'_>) -> Result<Value> {
+    let mut item: Value =
+        serde_json::from_str(&row.get::<_, String>(0).map_err(db)?).map_err(db)?;
+    item["seal"] = json!(digest(&item));
+    Ok(item)
 }
 
 // Resolve in the read-only Studio identified by the project service. Callers cannot
@@ -100,43 +92,94 @@ pub(crate) fn resolve_versions(
         return Err(Error::Denied);
     }
     let tx = c.unchecked_transaction().map_err(db)?;
-    let mut choices = selected_rows(&tx, space, pinned)?;
-    choices.extend(selected_rows(&tx, "personal", pinned)?);
-    let mut result = vec![];
-    for &(seal, fixed) in refs {
-        let mut found = None;
-        for a in &choices {
-            let matches = if pinned.is_some() && fixed {
-                if !matches!(a["state"].as_str(), Some("active" | "superseded"))
-                    || !a["reviewed"].is_i64()
-                {
-                    continue;
-                }
-                // The only permitted drift is loss of *currency*. Every
-                // other field, including review time and source hash, is sealed.
-                let mut original = a.clone();
-                original
-                    .as_object_mut()
-                    .ok_or(Error::Denied)?
-                    .remove("seal");
-                original["state"] = json!("active");
-                original["fresh"] = json!(1);
-                digest(&original) == seal
-            } else {
-                a["state"] == "active" && a["fresh"] == 1 && a["seal"] == seal
-            };
-            if matches {
-                if fixed && !tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM assets WHERE id=? AND origin IN ('sample','note','import') AND hash=? AND version=?)",
-                    params![a["source"].as_i64(),a["sourceHash"].as_str(),a["sourceVersion"].as_i64()],|r|r.get::<_,bool>(0)
-                ).map_err(db)? { break; }
-                found = Some(citation(a, seal));
-                break;
-            }
+    let versions = match pinned {
+        Some(ids) => {
+            let keys = ids
+                .iter()
+                .flat_map(|&id| [(space.to_owned(), id), ("personal".to_owned(), id)])
+                .collect();
+            Versions::pinned(&tx, &keys)?
         }
-        result.push(found);
+        None => Versions::query(&tx, "scope IN (?1,'personal')", [space])?,
+    };
+    versions.resolve(space, refs, pinned)
+}
+
+// A page holds one Studio snapshot. Read all requested IDs from that
+// transaction, then recheck each attempt against only its own frozen IDs.
+#[derive(Default)]
+pub(crate) struct Versions(std::collections::HashMap<i64, (Value, bool)>);
+
+impl Versions {
+    pub(crate) fn pinned(
+        c: &Connection,
+        keys: &std::collections::BTreeSet<(String, i64)>,
+    ) -> Result<Self> {
+        if keys.is_empty() {
+            return Ok(Self::default());
+        }
+        Self::query(
+            c,
+            "(scope,id) IN (SELECT value->>0,value->>1 FROM json_each(?1))",
+            [json!(keys).to_string()],
+        )
     }
-    Ok(result)
+
+    fn query(c: &Connection, filter: &str, bindings: impl rusqlite::Params) -> Result<Self> {
+        let mut q = c.prepare(&format!("{ATOM},
+            EXISTS(SELECT 1 FROM assets a WHERE a.id=k.source AND a.origin IN ('sample','note','import')
+                   AND a.hash=k.source_hash AND a.version=k.source_version)
+            FROM library_status k WHERE {filter}")).map_err(db)?;
+        let mut rows = q.query(bindings).map_err(db)?;
+        let mut result = Self::default();
+        while let Some(row) = rows.next().map_err(db)? {
+            let item = atom(row)?;
+            let id = item["id"].as_i64().ok_or(Error::Denied)?;
+            result.0.insert(id, (item, row.get(1).map_err(db)?));
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn resolve(
+        &self,
+        space: &str,
+        refs: &[(&str, bool)],
+        pinned: Option<&[i64]>,
+    ) -> Result<Vec<Option<Value>>> {
+        if !valid_scope(space) || space == "personal" || refs.len() > 5 {
+            return Err(Error::Denied);
+        }
+        let mut result = Vec::with_capacity(refs.len());
+        for &(seal, fixed) in refs {
+            let find = |(a, pinnable): &(Value, bool)| {
+                if (a["scope"] != space && a["scope"] != "personal") || fixed && !pinnable {
+                    return None;
+                }
+                let matches = if pinned.is_some() && fixed {
+                    if !matches!(a["state"].as_str(), Some("active" | "superseded"))
+                        || !a["reviewed"].is_i64()
+                    {
+                        return None;
+                    }
+                    // Currency alone may change. The original review, body,
+                    // scope and source hash remain bound by the approved seal.
+                    let mut original = a.clone();
+                    original.as_object_mut()?.remove("seal");
+                    original["state"] = json!("active");
+                    original["fresh"] = json!(1);
+                    digest(&original) == seal
+                } else {
+                    a["state"] == "active" && a["fresh"] == 1 && a["seal"] == seal
+                };
+                matches.then(|| citation(a, seal))
+            };
+            result.push(match pinned {
+                Some(ids) => ids.iter().filter_map(|id| self.0.get(id)).find_map(find),
+                None => self.0.values().find_map(find),
+            });
+        }
+        Ok(result)
+    }
 }
 
 fn source_text(c: &Connection, id: i64) -> Result<String> {

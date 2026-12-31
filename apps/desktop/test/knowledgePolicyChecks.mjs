@@ -5,8 +5,14 @@ const modules=["shared/projectTasks","shared/knowledgePolicy","shared/knowledgeL
   "electron/extensions/projectExtensions"]
 const bundle=await build({stdin:{contents:modules.map(path=>'export * from "./'+path+'"').join("\n"),
   resolveDir:process.cwd(),loader:"ts"},bundle:true,write:false,format:"esm",platform:"node"})
-const {validKnowledgeLimit,matchesPlan,knowledgeNotes,knowledgeLocale,applyLocale,text,projectExtensions}=
+const {validKnowledgeLimit,matchesPlan,knowledgeNotes,knowledgeLocale,applyLocale,text,projectExtensions,canRetireSuperseded}=
   await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"))
+for(const enabled of [false,true])for(const maintenance of [false,true]){
+  assert.equal(canRetireSuperseded({enabled,maintenance}),enabled||maintenance)
+  assert.equal(canRetireSuperseded({enabled,maintenance,lookupOnly:true}),false)
+}
+assert.equal(canRetireSuperseded(undefined),false)
+assert.equal(canRetireSuperseded({enabled:"true",maintenance:1}),false)
 for(const raw of ["0","1","8000"])assert(validKnowledgeLimit(raw))
 for(const raw of [""," ","\ufeff","0\r\n","00","-1","1.1","1e3","8001","0".repeat(4096),"1".repeat(4097)])
   assert(!validKnowledgeLimit(raw))

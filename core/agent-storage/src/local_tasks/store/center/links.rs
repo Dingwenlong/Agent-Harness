@@ -118,7 +118,13 @@ pub(super) fn load(
             text(8)?,
         ));
     }
-    let artifacts = outcomes::batch::read(db, owner, &needed, plans)?;
+    let knowledge =
+        context::knowledge::Visibility::load(db, owner, studio, |space| page.in_scope(space))?;
+    if studio.is_none() && knowledge.missing_studio() {
+        page.partial = true;
+    }
+    output.hidden.extend(knowledge.hidden().cloned());
+    let artifacts = outcomes::batch::read(db, owner, &needed, plans, &knowledge)?;
     let mut edges: HashMap<Key, Vec<Key>> = HashMap::new();
     for (artifact, child, parent, attempt, decision, hash, proof) in inputs {
         let Some(v) = artifacts.get(&artifact) else {

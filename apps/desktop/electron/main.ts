@@ -251,7 +251,7 @@ async function open() {
     win.on("show",clearTray)
     win.once("closed",clearTray)
   }
-  registerLibrary(win, handle, send, projects.list,projects.knowledgeEnabled)
+  registerLibrary(win, handle, send, projects.list,projects.canRetireKnowledge)
   syncWorkAppearance=registerPersonal(win, handle, send, ()=>appearance, projects, active).syncAppearance
   const workFocused=()=>!win.isDestroyed()&&win.isVisible()&&win.isFocused()&&win.isEnabled()&&!win.contentView.children.length
   handle("tool-loop-start",retiredStart)

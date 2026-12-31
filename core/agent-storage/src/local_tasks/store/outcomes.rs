@@ -150,6 +150,7 @@ fn snapshot(db: &Connection, owner: &str, space: &str, id: &str, version: i64) -
         &row,
         &read_message(&input, "human")?,
         &read_message(reference, "assistant")?,
+        |task| context::knowledge::readable(db, owner, space, task),
         |digest| {
             db.query_row("SELECT EXISTS(SELECT 1 FROM feedback_events f WHERE owner_id=? AND space_id=?
             AND task_id=? AND event_type='task.review' AND json_extract(payload_json,'$.acceptance_revision')=?
@@ -168,6 +169,7 @@ fn verify_run(
     row: &Value,
     human: &str,
     assistant: &str,
+    knowledge: impl FnOnce(&str) -> Result<()>,
     approved: impl FnOnce(&str) -> Result<bool>,
 ) -> Result<Value> {
     let task = field(row, "task")?;
@@ -179,7 +181,7 @@ fn verify_run(
     // Applies equally to a direct artifact read, batch metadata and every
     // ancestor of an inherited input. Ordinary batch rows do no extra I/O.
     if context::knowledge::tagged(&d) {
-        context::knowledge::readable(db, owner, space, task)?;
+        knowledge(task)?;
     }
     let prompt = field(&row, "criterion")?;
     let body = parse(assistant)?;
@@ -247,6 +249,15 @@ fn verify_run(
     )
 }
 
+// All root projections must authorize every completed attempt, even when
+// the latest amendment has no result. A withdrawn decision invalidates
+// downstream use without hiding otherwise authorized history.
+fn available(db: &Connection, owner: &str, space: &str, task: &str) -> Result<bool> {
+    projections::readable(db, owner, space, task)?;
+    context::knowledge::readable(db, owner, space, task)?;
+    inputs::available(db, owner, space, task, None)
+}
+
 pub(super) fn annotate(
     db: &Connection,
     owner: &str,
@@ -254,8 +265,7 @@ pub(super) fn annotate(
     task: &str,
     row: &mut Value,
 ) -> Result<()> {
-    projections::readable(db, owner, space, task)?;
-    if !inputs::available(db, owner, space, task, None)? {
+    if !available(db, owner, space, task)? {
         row["invalidated"] = json!(true);
     }
     if row["outcome"]=="inconclusive" && db.query_row(
@@ -268,12 +278,7 @@ pub(super) fn annotate(
 }
 
 pub(super) fn readable(db: &Connection, owner: &str, space: &str, task: &str) -> Result<()> {
-    projections::readable(db, owner, space, task)?;
-    context::knowledge::readable(db, owner, space, task)?;
-    // Loss of authorization hides inherited bytes. A retracted decision alone
-    // blocks future use, but does not erase the historical record.
-    inputs::available(db, owner, space, task, None)?;
-    Ok(())
+    available(db, owner, space, task).map(|_| ())
 }
 
 pub(super) fn read(

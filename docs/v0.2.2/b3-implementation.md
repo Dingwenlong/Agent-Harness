@@ -1,6 +1,6 @@
 # V0.2.2 B3 实施记录
 
-**B3 三批开发已签核，整批补证待复核。BOT-17 按已签核的路径②交 CTSK 12 专项。** 参见[16 项主验与继承矩阵](b3-acceptance.md)和[综合验证记录](b3-verification.md)。 [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。第一批对应 `69d17e2`、`045a318`。分批签核覆盖隔离资料根中的开发与修订，整批另核 16 项主验、继承项及性能与回退。[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
+**B3 三批开发已签核。千根性能、双窗竞争和两项目双画布复核通过，[BOT-24 三项修订](b3-knowledge.md#复核修订)待终验。BOT-17 按已签核的路径②交 CTSK 12 专项。** 参见[16 项主验与继承矩阵](b3-acceptance.md)和[综合验证记录](b3-verification.md)。 [技术评审](b3-tech-review.md#建议顺序)和[存储专项](ctsk11/README.md)已签核。第一批对应 `69d17e2`、`045a318`。分批签核覆盖隔离资料根中的开发与修订，整批另核 16 项主验、继承项及性能与回退。[B2 渠道及成对 Release](b2-channel-verification.md)继续独立验收。
 
 ## 整批补证
 

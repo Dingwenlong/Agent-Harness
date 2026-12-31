@@ -83,7 +83,7 @@ type Poll = {pending:true;done:number;total:number}|{cancelled:true}|
   {atoms:LibraryDraft[];skipped:number}
 const errorText = (e:unknown) => e instanceof Error ? e.message : "操作未完成"
 
-export function registerLibrary(win:BrowserWindow,handle:Handle,send:Send,projects:()=>Promise<ProjectState>,knowledgeEnabled=()=>false) {
+export function registerLibrary(win:BrowserWindow,handle:Handle,send:Send,projects:()=>Promise<ProjectState>,canRetireKnowledge=()=>false) {
   let running=false, cancel=false, reviewing=false
   async function scopeName(scope:string) {
     if(scope==="personal") return "个人通用（全部个人项目可引用）"
@@ -159,7 +159,7 @@ export function registerLibrary(win:BrowserWindow,handle:Handle,send:Send,projec
       const label=await scopeName(scope)
       const all=await list(send,scope)
       const items=all.filter(k=>ids.includes(k.id)&&(decision==="retire"?
-        k.state==="active"||k.state==="superseded"&&knowledgeEnabled():k.state==="candidate"))
+        k.state==="active"||k.state==="superseded"&&canRetireKnowledge():k.state==="candidate"))
       if(items.length!==ids.length||items.some(k=>decision==="approve"&&!k.fresh)) throw Error("来源或候选已变化，请刷新后重试。")
       const pinned=decision==="retire"&&items.some(k=>k.state==="superseded")
       const locale=uiLocale(),until=performance.now()+120000
@@ -178,7 +178,7 @@ export function registerLibrary(win:BrowserWindow,handle:Handle,send:Send,projec
           detail:pinned?tr("kp.retireNote")+"\n"+detail:detail,
           buttons:[pinned?tr("common.cancel"):"取消",i+1===chunks.length?action:"继续核对"],cancelId:0,defaultId:0,noLink:true})
         if(answer.response!==1) return null
-        if(pinned&&(!knowledgeEnabled()||locale!==uiLocale()||performance.now()>=until))throw Error(tr("kp.changed"))
+        if(pinned&&(!canRetireKnowledge()||locale!==uiLocale()||performance.now()>=until))throw Error(tr("kp.changed"))
       }
       return send({op:"library_review",scope,ids,decision})
     } finally {reviewing=false}

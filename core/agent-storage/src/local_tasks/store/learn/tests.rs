@@ -1345,7 +1345,9 @@ fn ctsk11_method_receipts_bind_the_checked_output_and_order() {
         )
         .unwrap();
     let keys = std::collections::BTreeSet::from([(space.clone(), artifact.clone(), 1)]);
-    let batch = || outcomes::batch::read(&tx, OWNER, &keys, &Default::default()).unwrap();
+    let batch = || {
+        outcomes::batch::read(&tx, OWNER, &keys, &Default::default(), &Default::default()).unwrap()
+    };
     assert!(outcomes::read(&tx, OWNER, &space, &artifact, 1).is_ok());
     assert_eq!(batch().len(), 1);
     // Ordinary updates cannot change a terminal journal. Restore the
