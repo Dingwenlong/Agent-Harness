@@ -14,7 +14,7 @@
 | 哪个进程持有写入权？数据存在哪里？ | [两种宿主](../.arch/runtime/context.mmd) → [Rust 依赖](../.arch/runtime/impl/class-crates.mmd) → [任务与内容存储](../.arch/runtime/impl/flow-data.mmd) |
 | 中断后怎么处理？执行完成是否代表通过？ | [本机执行](../.arch/task/flow.mmd) → [状态和尝试](../.arch/task/impl/state-local.mmd) → [认领与重连](../.arch/task/impl/seq-dispatch.mmd) → [核账与验收](../.arch/task/impl/flow-verdict.mmd) |
 | 模型能收到什么？经验如何复用？ | [出站条件](../.arch/security/flow.mmd) → [套餐和 API 多步执行](../.arch/security/impl/flow-rounds.mmd) → [记忆来源](../.arch/memory/flow.mmd) → [技能发布](../.arch/memory/impl/flow-skill.mmd) |
-| 单成员如何接单？哪些仍在规划？ | [B2 本机清单](../.arch/bot/flow.mmd) → 以下均为设计：[B3–B6](../.arch/roadmap/flow-bots.mmd) → [多端六阶段](../.arch/roadmap/flow-clients.mmd) → [遥控与云任务](../.arch/roadmap/flow-cloud.mmd) |
+| 单成员如何接单？哪些仍在规划？ | [B2 本机清单](../.arch/bot/flow.mmd) → [B3 隔离验证](v0.2.2/b3-acceptance.md) → 后续设计：[B3.5–B6](../.arch/roadmap/flow-bots.mmd) → [多端实施顺序](../.arch/roadmap/flow-clients.mmd) → [遥控与云任务](../.arch/roadmap/flow-cloud.mmd) |
 | 稳定版怎样开发下一版？ | [自举流程图](../.arch/roadmap/flow-developer.mmd) · [V0.2.4 隔离与验收](v0.2.4/README.md) · [V0.3.0 持续自举](ROADMAP.md#持续自举)。仅属规划，沿用[工程封存条件](v0.2/contracts/engineering.md) |
 
 **维护方式。** 用支持 Mermaid 的编辑器打开 `.mmd`，也可直接读取文本。修改边界时保留未变化的节点 ID，复核上游跳转、失败分支和来源。评审意见可在图末以 `%% @review` 和 `%% @reply` 关联节点，任务授权和验收仍在原系统完成。`roadmap/` 存放已纳入设计的内容，临时方案在 `.arch/.evolve/` 隔离，不进入版本库。
@@ -95,12 +95,16 @@ flowchart TD
 
 **成员与执行实例。** [AD34](v0.2.2/architecture-v0.2.2.md#bot-与-agent)在同一 Rust Runtime 内按需运行 Agent。Kernel 按分派隔离上下文和工具范围，执行资格由原运行与认领代次裁决。闲置 Bot 不占专属工作线程或模型连接。并行增加分派，重建复用原账，费用与证据落在实际尝试。详见[执行与恢复](v0.2.2/bot-agent-contract.md#执行与恢复)。
 
+### AD54 真实工作闭环验证
+
+B3 后由同一 Rust Runtime 按原项目、任务修订和目的组装最少依据。原动作账确定能否继续，原验收条件核对候选和证据。桌面只展示获准投影。手工交接不创建外部适配器、第二份账本或常驻执行者。六项减负设计与 [B3.5 放行条件](v0.2.2/b3.5-real-work.md)共同约束例行和协作扩展。现有 B3 本机隔离结论与 B4 评审稿均不能替代真实试用。
+
 ### 请求恢复与客户端隔离
 
 - **操作键按范围隔离。** 软件语言用 Application，资料实例和成员整体管理用 Workspace，任务与委派用 Project。再绑定已验证的登记、规范动作和操作键。同键同摘要回原状态，异参拒绝。不同端争用同一对象时，以对象修订和当前动作状态决定唯一有效变更。
 - **首次回复丢失。** 受信客户端首发前保存最小查账定位，服务端在外部效果前持久化受理与原申请关联。按原登记、作用域和操作键查单。新连接重新取快照，不能转移旧挑战。不得用新操作键“试一遍”。例行发生键独立于客户端重试键。
 - **界面重连。** 变更通知只用于刷新。授权代次、来源、连接或游标不再匹配时清理私有投影，重核后仅恢复读取。关闭视图释放本端订阅，不能停止其他端已获准的工作。撤权先阻断再持久化，回读确认后才报告完成。异常重启先核实登记。
-- **接入顺序。** [AD43–48](v0.2.3/architecture-v0.2.3.md#ad43-命令行工作) 先让 CLI 通过受限本机连接工作，再以电脑主动出站通道接入手机控制。先验证[自托管实例](v0.2.3/self-hosted.md)的身份、隔离和恢复，再由云空间独立受理及验收云任务。每个任务有唯一写入方，禁止同步本机数据库或复用本机费用许可。[云端 Bot 与 Routine](v0.2.3/cloud-bots.md)在云项目重新绑定，受独立预算、授权和触发去重约束。第六阶段接入 R3 本机同源 Web 与 SSE，只开放获准单项目。R4 本地 VS Code 扩展宿主显式绑定项目与选区。R5 MCP 标准流和第三方 SDK 分别登记，按只读、工具、委派逐项授权。外部客户端不能读取私人历史、代签批准或递归委派。
+- **接入顺序。** [V0.2.3](v0.2.3/README.md#实施顺序)先验 CLI 与 R3 共用的受限查单基础，再验 R4 本地 VS Code 显式选区、R5 标准流 MCP 与外部 SDK 独立登记。只读、工具、委派逐项核权。完整 R3 Web 按需跟进，本机同源 SSE 仅开放获准单项目。手机通过电脑主动出站通道控制本机。[自托管实例](v0.2.3/self-hosted.md)先验身份、隔离和恢复，再受理云任务及[云端长期工作](v0.2.3/cloud-bots.md)。任务有唯一写入方，禁止同步本机数据库或复用本机费用许可。外部端不得读取私人历史、代签批准或递归委派。
 
 ### 工作质量与执行资格
 
@@ -110,6 +114,6 @@ V0.2.3 [AD52](v0.2.3/architecture-v0.2.3.md#ad52-跨端工作质量与执行资�
 
 ## 实施和回退
 
-[R1 技术评审](v0.2.1/r1-tech-review.md)已按[六阶段方案](v0.2.1/r1-implementation.md)修订，尚待实施验证。[R1.0 基线](v0.2.1/r1-implementation.md#基线核对清单)已签核（`bf1226a`）。R1.1 独立启动与唯一写入待复核。独立任务须证明唯一写入、受控提交、接管、丢包查单和桌面本人验收。原 p21 核对任务、成果与执行证据，新协议回执回到 R1 按原登记查。历史跨会话持久续用如需新表或改变原约束，单独评审迁移，不能借本文启用 CTSK 9。
+[R1 本机取证](v0.2.1/r1-implementation.md#r15-复核入口)与 [R2 隔离收口](v0.2.1/r2-implementation.md#签核与后续验证)按各自构建查证。独立任务须证明唯一写入、受控提交、接管、丢包查单和本人验收。原 p21 仍从任务、成果与执行证据核对，新协议回执按原登记查。[B3 终验](v0.2.2/b3-acceptance.md)限本机隔离环境。B3.5 不改变默认建库或开关，真实渠道和正式迁库分别签核。
 
 按动作切换，保留现行兼容路径，禁止双写或双发。失效时停新认领，核对已提交 WAL、旧授权与未决回执。存在新外部效果时保留新账本，不能用旧副本覆盖。验证依据按[现行控制台](v0.2/agent-console-contract.md)、[Runtime 契约](v0.2.1/runtime-contract.md)、[成员职责](v0.2.2/architecture-v0.2.2.md)、[接入契约](v0.2.3/client-contract.md)和[联合验收](v0.2.3/acceptance.md)追溯。

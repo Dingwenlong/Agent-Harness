@@ -4,7 +4,14 @@
 
 本版共 [71 项设计检查](../regression/v0.2.3.md)，保留原 59 项，新增[跨端工作质量与表现 EDGE-01–12](#跨端工作质量与表现)。先核对 [R1、R2 及语言基线](../v0.2.1/acceptance.md)和 [B1–B6 桌面交付](../v0.2.2/acceptance.md)，再按[统一顺序](../regression/integration.md#统一顺序)取证。所有新增运行能力待实施。首轮使用隔离资料、合成订单接口、受控检查器和可计数的模型替身。无须真实账号或付费调用。
 
-前五阶段依次验收[终端](../ui/v0.2.3/index.html#cli)、[手机遥控](../ui/v0.2.3/index.html#mobile)、[自托管 Cloud Runtime](../ui/v0.2.3/index.html#host)、[独立云任务与成果验收](../ui/v0.2.3/index.html#cloud)、[云端 Bot](../ui/v0.2.3/index.html#cloud-bot) 与 [Routine](../ui/v0.2.3/index.html#cloud-routine)。每阶段增加 2 项 EDGE，前四阶段各 8 项，第五阶段 14 项。第六阶段共 25 项，按 Web → VS Code → MCP 与外部 SDK 的顺序，复验 R3–R5 的 13 项、INT 的 8 项、CTX 的 2 项和 EDGE 的 2 项。INT-08 只计一次。
+按原编号前五组覆盖[终端](../ui/v0.2.3/index.html#cli)、[手机遥控](../ui/v0.2.3/index.html#mobile)、[自托管 Cloud Runtime](../ui/v0.2.3/index.html#host)、[独立云任务与成果验收](../ui/v0.2.3/index.html#cloud)、[云端 Bot](../ui/v0.2.3/index.html#cloud-bot) 与 [Routine](../ui/v0.2.3/index.html#cloud-routine)。每阶段增加 2 项 EDGE，前四阶段各 8 项，第五阶段 14 项。第六阶段共 25 项，分段复验 R3–R5 的 13 项、INT 的 8 项、CTX 的 2 项和 EDGE 的 2 项。INT-08 只计一次。
+
+### 分段验收
+
+- [ ] 先验 CLI 与原单查账。Web 服务保持关闭，分别验证受信编辑器和两个 MCP 登记、受限 SDK。手工交接摘要不授予读取、委派或反向调用资格。
+- [ ] 核对 R3 公共语义与真实浏览器证据分列。R4-04、CTX-09、EDGE-11 及 INT 中的 Web 断言在完整 R3 到位后逐一补齐。先前已验端按同一构建与权限复核。
+- [ ] 后验手机、主机、云任务、云成员与例行。逐项停用后原单可查、未决不重放。各端复验 [RW-01、07、10、12](../regression/real-work.md) 中适用的权限和交接反例。
+- [ ] 整版核齐全部 71 项。缺任一端的必需证据仅签对应子集。产品试用、离线样例、组件检查和真实跨端证据分别记载。
 
 离线演示用于检查交互。真实设备、网络、运行和计费另行核验。按[终端与手机契约](terminal-mobile.md)复核原任务，再按[自托管](self-hosted.md)和[云端 Bot 与 Routine](cloud-bots.md)核对自托管服务上的新任务。用户电脑关机与自托管服务离线须分别验证。
 
