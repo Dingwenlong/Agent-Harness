@@ -40,7 +40,7 @@ cargo test --locked --offline --release -p agent-storage --lib -- knowledge --te
 
 ## 复核修订
 
-针对 `f02952b` 的 1 项 P1 和 2 项 P2。以下仍待独立复验，CTSK 11 与 DIR3 的定义、写入围栏和默认开关不变。
+`f02952b` 的 1 项 P1 和 2 项 P2 已由 `de6fec9` 修复并通过[整批终验](b3-acceptance.md#bot-24-修订终验)。CTSK 11 与 DIR3 的定义、写入围栏和默认开关不变。
 
 ### P1　每个读入口都检查已完成轮次
 
