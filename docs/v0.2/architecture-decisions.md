@@ -6,6 +6,8 @@
 
 **后续版本索引**　[V0.2 的 AD32、AD33](architecture-v0.2.md)管理小工具与扩展目录。[V0.2.1](../v0.2.1/architecture-v0.2.1.md) 承接 AD38、AD42 内部接口与三语基线。V0.2.2 增加 [AD34 Bot 长期职责与生命周期](../v0.2.2/architecture-v0.2.2.md#ad34-bot-长期职责与生命周期)、[AD35 Routine 主动工作机制](../v0.2.2/architecture-v0.2.2.md#ad35-routine-主动工作机制)、[AD36 Bot 创建与持续进化](../v0.2.2/architecture-v0.2.2.md#ad36-bot-创建与持续进化)和 [AD37 驾驶舱与原任务详情](../v0.2.2/architecture-v0.2.2.md#ad37-驾驶舱与原任务详情)。[V0.2.3](../v0.2.3/architecture-v0.2.3.md) 交付 AD39–41 与 AD42 外部接入。以上决策延续 AD30、AD31，不替代 V0.1 的运行时规则或放行条件。
 
+[AD54 真实工作闭环验证](../v0.2.2/architecture-v0.2.2.md#ad54-真实工作闭环验证) 在 V0.2.2 的 B3 与 B4 业务间增加产品验证，并调整[后续接入次序](../regression/integration.md#统一顺序)。原有决策编号与安全边界保留。
+
 | 决策状态 | 实施时怎么用 |
 |---|---|
 | 继承 `Inherited` | 约束持续有效。补做时复用当前模块、数据和权限接口 |

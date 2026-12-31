@@ -1,25 +1,32 @@
 flowchart TB
-%% @title 多端接入的六个阶段
+%% @title 先接本机工具，再扩展执行位置
 %% @order 170
 %% @scope 设计 · V0.2.3 实施顺序
-%% @summary 六阶段按顺序放行，每个客户端单独协商。现有本机配对和清单命令只覆盖部分基础能力，不代表完整终端或手机已交付。
+%% @summary 数字对应原技术验收组。先验证本机接续，Web 按需补齐。手机与云端独立授权，整版签核要有全部端点的证据。
 %% @source docs/v0.2.3/README.md
 %% @source docs/v0.2.3/terminal-mobile.md
 %% @source docs/v0.2.3/client-contract.md
 %% @source docs/v0.2.3/execution-quality.md
+%% @source docs/v0.2.4/README.md
     Plan(["多端规划 · 前置版本验收"]) --> CLI["1 · CLI 对话与脚本"]
-    CLI --> Mobile["2 · 手机遥控在线本机"]
+    CLI --> Endpoints["6 · 本机接续"]
+    Endpoints --> R3["R3 · 共享核权与查单基础"]
+    R3 --> R4["R4 · VS Code 选区和证据"]
+    R4 --> R5["R5 · MCP 和 SDK 先只读再委派"]
+    R5 --> Mobile["2 · 手机遥控在线本机"]
+    R5 -->|按需安排| Web["完整 R3 · 本机 Web"]
     Mobile --> Cloud["3 · 自托管 Cloud Runtime"]
     Cloud --> Work["4 · 独立云任务与验收"]
     Work --> Bot["5 · 云端 Bot 与例行工作"]
-    Bot --> Endpoints["6 · 外部客户端"]
-    Endpoints --> R3["R3 · 本机 Web"]
-    R3 --> R4["R4 · VS Code"]
-    R4 --> R5["R5 · MCP Server 与外部 SDK"]
-    R5 --> Integration["跨端集成验证"]
+    Bot --> All{"全部端点证据齐备？"}
+    Web --> All
+    All -->|否| Wait["只签已验证子集"]
+    All -->|是| Integration["补齐 INT 联验与整版签核"]
+    R5 -.-> Preview["D1 与 D2 可行性核对"]
     click CLI href "../runtime/context.mmd" "当前本机运行时"
     click Mobile href "./flow-cloud.mmd" "远程与云端"
     click Cloud href "./flow-cloud.mmd" "执行位置"
     click Integration href "./flow-developer.mmd" "联合验收后的自举路线"
     classDef future fill:#f3efff,stroke:#9279bd,color:#493879
-    class CLI,Mobile,Cloud,Work,Bot,Endpoints future
+    class CLI,Mobile,Cloud,Work,Bot,Endpoints,R3,R4,R5,Web,Preview future
+%% @review id=client1 author=ai:architect kind=impl status=open targets=R3,R4,R5,Web,Integration | 待验证 Web 关闭时的本机接续、真实浏览器及所有端的联合回退。

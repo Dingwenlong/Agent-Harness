@@ -8,19 +8,30 @@ flowchart TB
 %% @source docs/v0.2.2/designer-learning.md
 %% @source docs/v0.2.2/resource-change-contract.md
 %% @source docs/v0.2.2/work-quality.md
+%% @source docs/v0.2.2/b3.5-real-work.md
+%% @source docs/regression/real-work.md
     Plan(["规划 · B2 单成员委托之后"]) --> B3["B3 · 四域记忆与技能"]
     B3 --> Reuse["项目隔离的经验与工作记录"]
-    Reuse --> B4["B4 · 例行工作"]
+    Reuse --> Real["B3.5 · 接续原任务"]
+    Real --> Proof["核验本机结果与外部回传"]
+    Proof --> Value{"真实试用和撤除对照通过？"}
+    Value -->|未通过或证据不足| Pause["修正主要阻塞或补证"]
+    Pause --> Real
+    Value -->|通过| Both{"B4 技术与迁移签核齐备？"}
+    Review["可并行评审 · 独立核准存储专项"] -.-> Both
+    Both -->|否| Hold["等待技术签核"]
+    Both -->|是| B4["B4 · 单项高频只读核验"]
     B4 --> Trigger["时间或资料变化触发待确认"]
     Trigger -->|另批有限执行| Routine["按次核权、防重与预算"]
-    Routine --> B5["B5 · 共创与工作表现"]
+    Routine --> B5["B5 · 工作表现与简化建议"]
     B5 --> Chief["AI Chief 协调建议"]
     B5 --> Designer["Bot Designer 生成草案"]
     Chief --> B6["B6 · 同根协作"]
     Designer -->|先确认并试跑| B6
-    B6 --> Handoff["串行交接与独立复核"]
-    Handoff --> Parallel["受控并行与冲突仲裁"]
+    B6 --> Handoff["独立复核再串行交接"]
+    Handoff -->|等预算有收益| Parallel["受控并行与冲突仲裁"]
     click B3 href "../memory/flow.mmd" "当前学习能力"
     click B6 href "./flow-clients.mmd" "后续多端设计"
     classDef future fill:#f3efff,stroke:#9279bd,color:#493879
-    class B3,B4,B5,B6 future
+    class B3,Real,Proof,B4,B5,B6 future
+%% @review id=rw1 author=ai:architect kind=impl status=open targets=Real,Proof,Value | 待核对普通任务接续、回传证据、真实样本和撤除对照。B3 隔离结论不能代签。

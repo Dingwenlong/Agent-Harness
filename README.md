@@ -195,6 +195,8 @@ python -B docs/v0.2/contracts/check_provider_auth.py
 
 跨版本开发及验收请先查[三版设计基线](docs/regression/design-freeze.md)、[跨版本实施总纲](docs/regression/integration.md)、[产品能力继承与回归矩阵](docs/regression/README.md)和[版本演进规范](docs/regression/evolution.md)。执行 `python docs/regression/check.py` 自动核对八张表的 585 项场景，含[会话历史与连续追问](docs/regression/integration.md#会话历史)、[共创与交接](docs/v0.2.2/designer-learning.md#共创与交接)、[CLI、手机遥控及云任务](docs/v0.2.3/terminal-mobile.md)、[自托管](docs/v0.2.3/self-hosted.md)、[云端 Bot 与 Routine](docs/v0.2.3/cloud-bots.md)、[工作表现](docs/v0.2.2/work-quality.md)和[跨端执行资格](docs/v0.2.3/execution-quality.md)。按 [V0.2.1 核心](docs/regression/v0.2.1.md)、[V0.2.2 驾驶舱与 Bot](docs/regression/v0.2.2.md)、[V0.2.3 多端与联合验收](docs/regression/v0.2.3.md)依次开发，三语贯穿各版。矩阵检查只核对设计与证据索引，运行验收另行取证。
 
+V0.2.2 在 B3 与 B4 业务之间增加 [B3.5 真实工作闭环验证](docs/v0.2.2/b3.5-real-work.md)。[12 个产品场景](docs/regression/real-work.md)和连续试用独立于技术表。V0.2.3 按[产品路线图](docs/ROADMAP.md)先接通本机开发工具，完整 Web、手机和云端按各自依赖取证。
+
 | 主题 | 阅读入口 |
 | --- | --- |
 | 当前版本 | [架构总稿](docs/v0.2/architecture-v0.2.md) · [沿用决策](docs/v0.2/architecture-decisions.md) · [本版验收](docs/v0.2/acceptance.md) · [收口记录](docs/v0.2/beta.md) |
