@@ -176,6 +176,11 @@ fn verify_run(
     let (input, scope) = lifecycle::source(owner, space, task, None, attempt);
     let reference = field(row, "ref")?;
     let d: Draft = serde_json::from_str(human).map_err(|_| DENIED)?;
+    // Applies equally to a direct artifact read, batch metadata and every
+    // ancestor of an inherited input. Ordinary batch rows do no extra I/O.
+    if context::knowledge::tagged(&d) {
+        context::knowledge::readable(db, owner, space, task)?;
+    }
     let prompt = field(&row, "criterion")?;
     let body = parse(assistant)?;
     let evidence = field(&body, "evidence")?;
@@ -264,6 +269,7 @@ pub(super) fn annotate(
 
 pub(super) fn readable(db: &Connection, owner: &str, space: &str, task: &str) -> Result<()> {
     projections::readable(db, owner, space, task)?;
+    context::knowledge::readable(db, owner, space, task)?;
     // Loss of authorization hides inherited bytes. A retracted decision alone
     // blocks future use, but does not erase the historical record.
     inputs::available(db, owner, space, task, None)?;

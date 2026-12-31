@@ -5,12 +5,18 @@ import type {TransitionAPI} from "./transition"
 export type Executor="tool"|"inspect"|"poster"|"skill"|"write"|"repair"|"checked_patch"
 export type ProjectCase={symbol:string;args:unknown[];expected:unknown;keep:boolean}
 export type ProjectSettings={model:"off"|"bundled"|"installed";no_model:boolean;skill:boolean;inspector:boolean;poster:boolean;required:string;cases:ProjectCase[]}
-export type Profile={space:string;revision:number;settings:ProjectSettings;skill:string;inspector:string}
+export type Profile={space:string;revision:number;settings:ProjectSettings;skill:string;inspector:string;
+  knowledgeCapacity?:{revision:number;bytes:number}}
 export type ProfileRequest={action:"get";space:string}|{action:"set";space:string;revision:number;settings:ProjectSettings}
+  |{action:"capacity";space:string;revision:number;bytes:number}
 export type RouteUnit={mode:string;unit:string;dependency:number|null;maxCalls:number;criterion:string;returns:string[]}
 export type KnowledgeCitation=Pick<import("./library").LibraryAtom,
   "id"|"name"|"body"|"scope"|"version"|"source"|"filename"|"sourceVersion"|"location"|"sourceHash"|"quote"|"seal">
-export type Routing={mode:string;revision:number;executor:Executor;packageHash?:string|null;model:string;required:string;cases:ProjectCase[];maxModelCalls:number;units:RouteUnit[];delivery:"message"|"file";knowledge?:KnowledgeCitation[];turn?:{preferences:string[];skill:{name:string;version:number;digest:string}|null}}
+export type KnowledgeMode="current"|"fixed"|"optional"
+export const validKnowledgeBytes=(bytes:number)=>Number.isSafeInteger(bytes)&&bytes>=0&&bytes<=8000
+export const validKnowledgeLimit=(raw:string)=>/^(?:0|[1-9]\d{0,3})$/.test(raw)&&validKnowledgeBytes(Number(raw))
+export type KnowledgePolicy={mode:KnowledgeMode;status:"used"|"unavailable"|"capacity"}
+export type Routing={mode:string;revision:number;executor:Executor;packageHash?:string|null;model:string;required:string;cases:ProjectCase[];maxModelCalls:number;units:RouteUnit[];delivery:"message"|"file";knowledge?:KnowledgeCitation[];knowledgePolicy?:KnowledgePolicy[];knowledgeBlocked?:true;turn?:{preferences:string[];skill:{name:string;version:number;digest:string}|null}}
 export type BoardSelection={board:number;revision:number;items:{id:number;version:number}[];backfill:boolean}
 export type Project = { id:string; name:string; revision:number; session:string; centerRef?:string }
 export type ProjectSource = { name:string; snapshot:string }
@@ -132,7 +138,7 @@ export type ProjectAPI = OutcomeAPI & import("./conversation").ConversationAPI &
   dispatch:(token:string)=>Promise<boolean>
   personalMemory:(input:PersonalMemoryInput)=>Promise<PersonalMemory>
   learning:(request:{space:string;session:string;kind:"turn"|"memory"|"learn";input:object})=>Promise<any>
-  profile:(request:{action:"get";space:string}|{action:"save";space:string;revision:number})=>Promise<Profile|null>
+  profile:(request:{action:"get";space:string}|{action:"save"|"saveCapacity";space:string;revision:number})=>Promise<Profile|null>
   directory:import("./directory").DirectoryAPI
   projection:(input:ProjectionInput)=>Promise<ProjectionState>
   transition:TransitionAPI

@@ -21,21 +21,34 @@ fn valid_scope(s: &str) -> bool {
 }
 
 fn rows(c: &Connection, scope: &str) -> Result<Vec<Value>> {
+    selected_rows(c, scope, None)
+}
+
+fn selected_rows(c: &Connection, scope: &str, ids: Option<&[i64]>) -> Result<Vec<Value>> {
     if !valid_scope(scope) {
         return Err(Error::Invalid);
     }
+    let filter = match ids {
+        Some([]) => return Ok(vec![]),
+        Some(_) => "AND id IN (SELECT value FROM json_each(?2))",
+        None => "",
+    };
     let mut q = c
-        .prepare(
+        .prepare(&format!(
             "SELECT json_object('id',id,'scope',scope,'name',name,'kind',kind,
         'version',version,'aliases',json(aliases),'body',body,'source',source,
         'quote',quote,'location',location,'state',state,'previous',previous,'fresh',fresh,
         'filename',filename,'series',series,'sourceVersion',source_version,'generator',generator,
         'created',created,'reviewed',reviewed,'sourceHash',source_hash)
-        FROM library_status WHERE scope=? ORDER BY id DESC",
-        )
+        FROM library_status WHERE scope=?1 {filter} ORDER BY id DESC",
+        ))
         .map_err(db)?;
     let mut out = vec![];
-    let mut records = q.query([scope]).map_err(db)?;
+    let mut records = match ids {
+        Some(keys) => q.query(params![scope, json!(keys).to_string()]),
+        None => q.query([scope]),
+    }
+    .map_err(db)?;
     while let Some(row) = records.next().map_err(db)? {
         let mut item: Value =
             serde_json::from_str(&row.get::<_, String>(0).map_err(db)?).map_err(db)?;
@@ -63,11 +76,67 @@ pub fn citations(c: &Connection, space: &str, seals: &[String]) -> Result<Value>
             .iter()
             .find(|v| v["seal"] == seal.as_str() && v["state"] == "active" && v["fresh"] == 1)
             .ok_or(Error::Stale)?;
-        citations.push(json!({"id":a["id"],"name":a["name"],"body":a["body"],"scope":a["scope"],"version":a["version"],
-            "source":a["source"],"filename":a["filename"],"sourceVersion":a["sourceVersion"],"location":a["location"],
-            "sourceHash":a["sourceHash"],"quote":a["quote"],"seal":seal}));
+        citations.push(citation(a, seal));
     }
     Ok(json!(citations))
+}
+
+fn citation(a: &Value, seal: &str) -> Value {
+    json!({"id":a["id"],"name":a["name"],"body":a["body"],"scope":a["scope"],"version":a["version"],
+            "source":a["source"],"filename":a["filename"],"sourceVersion":a["sourceVersion"],"location":a["location"],
+            "sourceHash":a["sourceHash"],"quote":a["quote"],"seal":seal})
+}
+
+// Only the task store can revalidate an already frozen seal. Neither preview
+// nor a new task may pin an inactive revision. Output assets require a live
+// chain of approvals, so they are eligible only for the current-version mode.
+pub(crate) fn resolve_versions(
+    c: &Connection,
+    space: &str,
+    refs: &[(&str, bool)],
+    pinned: Option<&[i64]>,
+) -> Result<Vec<Option<Value>>> {
+    if !valid_scope(space) || space == "personal" || refs.len() > 5 {
+        return Err(Error::Denied);
+    }
+    let tx = c.unchecked_transaction().map_err(db)?;
+    let mut choices = selected_rows(&tx, space, pinned)?;
+    choices.extend(selected_rows(&tx, "personal", pinned)?);
+    let mut result = vec![];
+    for &(seal, fixed) in refs {
+        let mut found = None;
+        for a in &choices {
+            let matches = if pinned.is_some() && fixed {
+                if !matches!(a["state"].as_str(), Some("active" | "superseded"))
+                    || !a["reviewed"].is_i64()
+                {
+                    continue;
+                }
+                // The only permitted drift is loss of *currency*. Every
+                // other field, including review time and source hash, is sealed.
+                let mut original = a.clone();
+                original
+                    .as_object_mut()
+                    .ok_or(Error::Denied)?
+                    .remove("seal");
+                original["state"] = json!("active");
+                original["fresh"] = json!(1);
+                digest(&original) == seal
+            } else {
+                a["state"] == "active" && a["fresh"] == 1 && a["seal"] == seal
+            };
+            if matches {
+                if fixed && !tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM assets WHERE id=? AND origin IN ('sample','note','import') AND hash=? AND version=?)",
+                    params![a["source"].as_i64(),a["sourceHash"].as_str(),a["sourceVersion"].as_i64()],|r|r.get::<_,bool>(0)
+                ).map_err(db)? { break; }
+                found = Some(citation(a, seal));
+                break;
+            }
+        }
+        result.push(found);
+    }
+    Ok(result)
 }
 
 fn source_text(c: &Connection, id: i64) -> Result<String> {
@@ -127,7 +196,10 @@ fn decide(tx: &Connection, scope: &str, id: i64, decision: &AtomDecision) -> Res
             ("candidate", "active")
         }
         AtomDecision::Reject => ("candidate", "rejected"),
-        AtomDecision::Retire => ("active", "retired"),
+        AtomDecision::Retire => {
+            if tx.execute("UPDATE library_atoms SET state='retired' WHERE scope=? AND id=? AND state='superseded'",params![scope,id]).map_err(db)?==1 {return Ok(())}
+            ("active", "retired")
+        }
     };
     if tx.execute("UPDATE library_atoms SET state=?,reviewed=coalesce(reviewed,CAST(unixepoch('subsec')*1000 AS INTEGER))
         WHERE scope=? AND id=? AND state=?",params![after,scope,id,before]).map_err(db)?!=1{

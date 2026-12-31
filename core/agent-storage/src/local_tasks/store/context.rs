@@ -3,6 +3,7 @@
 use super::*;
 use agent_proto::local_tasks::{INSPECT, POSTER, SKILL};
 use serde::{Deserialize, Serialize};
+pub(super) mod knowledge;
 mod run;
 pub(super) use run::execute;
 
@@ -53,6 +54,7 @@ struct Request {
     space: String,
     revision: Option<i64>,
     settings: Option<Profile>,
+    bytes: Option<i64>,
 }
 pub(super) fn profile(db: &Connection, owner: &str, space: &str) -> Result<(i64, Profile)> {
     let (revision, raw): (i64, Option<String>) = db
@@ -102,6 +104,7 @@ impl Store {
             space,
             revision,
             settings,
+            bytes,
         } = serde_json::from_value(input).map_err(|_| INVALID)?;
         let owner = &self.owner;
         let tx = self
@@ -109,7 +112,14 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db_error)?;
         let (current, policy) = profile(&tx, owner, &space)?;
+        if (action == "capacity") != bytes.is_some() {
+            return Err(INVALID);
+        }
         let (version, settings) = match (action.as_str(), revision, settings) {
+            ("capacity", Some(r), None) => {
+                knowledge::resize(&tx, owner, &space, r, bytes.ok_or(INVALID)?)?;
+                (current, policy)
+            }
             ("get", None, None) => (current, policy),
             ("set", Some(r), Some(next)) => {
                 if r != current {
@@ -146,10 +156,22 @@ impl Store {
             }
             _ => return Err(INVALID),
         };
-        tx.commit().map_err(db_error)?;
-        Ok(
-            json!({"space":space,"revision":version,"settings":settings,"skill":SKILL,"inspector":INSPECT}),
-        )
+        let mut result = json!({"space":space,"revision":version,"settings":settings,"skill":SKILL,"inspector":INSPECT});
+        if bots::learning::enabled(&tx)? {
+            let (revision, bytes) = knowledge::capacity(&tx, owner, &space)?;
+            result["knowledgeCapacity"] = json!({"revision":revision,"bytes":bytes});
+        }
+        let commit = || {
+            if action == "capacity" && !bots::learning::enabled(&tx)? {
+                return Err(DENIED);
+            }
+            tx.commit().map_err(db_error)
+        };
+        match (&self.authority, action.as_str()) {
+            (Some(caller), "capacity") => caller.commit_if_current(commit)?,
+            _ => commit()?,
+        }
+        Ok(result)
     }
 }
 pub(super) fn plan_revision(db: &Connection, owner: &str, space: &str) -> Result<i64> {
@@ -406,13 +428,25 @@ pub(super) fn base_route(
                 d.executor.as_deref().unwrap_or("tool"),
                 "tool" | "skill" | "write"
             )
-            || d.knowledge.iter().any(|s| !crate::local_tasks::hex(s, 64))
         {
+            return Err(DENIED);
+        }
+        if knowledge::tagged(d) {
+            knowledge::select(db, owner, d, &mut route, None)?;
+            return Ok(route);
+        }
+        if d.knowledge.iter().any(|s| !crate::local_tasks::hex(s, 64)) {
             return Err(DENIED);
         }
         let (source, _) = transition::studio(db)?;
         let citations = crate::studio::library::citations(&source, &d.space, &d.knowledge)
             .map_err(|_| STALE)?;
+        if bots::learning::installed(db)? {
+            let (rev, bytes) = knowledge::capacity(db, owner, &d.space)?;
+            if rev > 1 && citations.to_string().len() as i64 > bytes {
+                return Err("ERR_REQUIRED_CONTEXT_UNAVAILABLE");
+            }
+        }
         route["knowledge"] = citations;
     }
     Ok(route)
@@ -434,7 +468,8 @@ pub(super) fn freeze(
     execution: &str,
 ) -> Result<()> {
     let (_, settings) = profile(db, owner, &d.space)?;
-    let route = execution_route(executors, db, owner, d)?;
+    let mut route = execution_route(executors, db, owner, d)?;
+    knowledge::constrain_revision(db, owner, d, &mut route)?;
     let mut rules = json!(settings);
     if checklist::original(db, owner, d, execution)? {
         rules["r1_context_digest"] = json!(checklist::dependencies(executors, db, owner, d)?);
@@ -478,6 +513,9 @@ pub(super) fn pinned(
     // must not be reduced to a generic mismatched desktop route.
     if checklist::original(db, owner, d, execution)? {
         checklist::revalidate(executors, db, owner, d, execution)?;
+    }
+    if knowledge::tagged(d) {
+        return knowledge::pinned(executors, db, owner, d, execution);
     }
     let route = execution_route(executors, db, owner, d)?;
     let stored = db

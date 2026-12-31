@@ -232,6 +232,7 @@ pub(super) fn detail(db: &Connection, owner: &str, space: &str, id: &str) -> Res
     }
     row["runs"] = json!(runs);
     context::show(db, &mut row, &execution)?;
+    context::knowledge::show(db, owner, &d, &execution, &mut row["routing"])?;
     if d.executor.as_deref() == Some("checked_patch")
         && row["state"] == "failed"
         && d.bindings.is_empty()

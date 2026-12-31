@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from "react"
 import {CheckCircle2,ChevronRight,Code2,FileSearch,FileText,LayoutTemplate,Settings2,ShieldCheck} from "lucide-react"
-import type {Profile,Project,TaskDetail} from "../../../shared/projectTasks"
+import {validKnowledgeLimit,type Profile,type Project,type TaskDetail} from "../../../shared/projectTasks"
+import {text as tr} from "../../../shared/uiLocale"
 import {Sheet} from "../../shell/centaurus"
 import "./projectRules.css"
 
@@ -33,39 +34,64 @@ export function ProjectRules({project,open,onClose}:{project:Project;open?:boole
   const [busy,wait]=useState(false)
   const [error,warn]=useState("")
   const [cases,edit]=useState("")
+  const [capacity,size]=useState("")
+  const [saved,mark]=useState(false)
   const [advOpen,setAdvOpen]=useState(false)
   const initial=useRef<Profile["settings"]|undefined>(undefined)
+  const request=useRef(0)
   async function load(){
+    const id=++request.current
     warn(""); wait(true)
     try{
       const next=await api.profile({space:project.id,action:"get"})
+      if(request.current!==id)return
       const rawCases=next?.settings.cases.length?JSON.stringify(next.settings.cases,null,2):""
       initial.current=next?.settings
+      size(String(next?.knowledgeCapacity?.bytes??""));mark(false)
       show(next)
       edit(rawCases)
       setAdvOpen(Boolean(rawCases.trim()))
-    }catch{warn("无法读取本项目的权限，请核对项目状态。")}
-    finally{wait(false)}
+    }catch{if(request.current===id)warn("无法读取本项目的权限，请核对项目状态。")}
+    finally{if(request.current===id)wait(false)}
   }
   useEffect(()=>{
     if(open)void load()
-    else if(open===false)show(undefined)
-  },[open])
+    else {show(undefined);wait(false)}
+    return ()=>{request.current++}
+  },[open,project.id])
   function dismiss(){
     if(busy)return
     show(undefined)
     onClose?.()
   }
   async function save(){
-    if(!view||busy||view.space!==project.id||!dirty)return
+    if(!view||busy||view.space!==project.id||!dirty||pending)return
+    const id=request.current
     warn("");wait(true)
     try{
       const examples=cases.trim()?JSON.parse(cases):[]
       if(!Array.isArray(examples)||examples.length>4)throw Error("最多设置四组验证用例。")
       const result=await api.profile({action:"save",space:project.id,revision:view.revision})
-      if(result){show(undefined);onClose?.()}
-    }catch(e){warn(e instanceof SyntaxError?"请核对验证用例的 JSON 格式。":String(e).split("Error: ").at(-1)??"保存失败")}
-    finally{wait(false)}
+      if(request.current===id&&result){show(undefined);onClose?.()}
+    }catch(e){if(request.current===id)warn(e instanceof SyntaxError?"请核对验证用例的 JSON 格式。":String(e).split("Error: ").at(-1)??"保存失败")}
+    finally{if(request.current===id)wait(false)}
+  }
+  const valid=validKnowledgeLimit(capacity)
+  const pending=view?.knowledgeCapacity&&String(view.knowledgeCapacity.bytes)!==capacity
+  async function saveCapacity(){
+    if(busy||!pending||!valid||view?.space!==project.id||!view.knowledgeCapacity)return
+    const id=request.current
+    warn("");wait(true);mark(false)
+    try{
+      const update=await api.profile({action:"saveCapacity",space:view.space,revision:view.knowledgeCapacity.revision})
+      if(request.current!==id)return
+      if(!update?.knowledgeCapacity||update.space!==view.space||update.knowledgeCapacity.bytes!==Number(capacity))
+        throw Error()
+      // A capacity CAS must not replace the user's unsaved rule edits or
+      // silently advance the separate revision they were editing against.
+      show({...view,knowledgeCapacity:update.knowledgeCapacity});mark(true)
+    }catch{if(request.current===id)warn(tr("kp.changed"))}
+    finally{if(request.current===id)wait(false)}
   }
   const settings=view?.space===project.id?view.settings:undefined
   const before=initial.current
@@ -147,6 +173,18 @@ export function ProjectRules({project,open,onClose}:{project:Project;open?:boole
           </label>
         </section>
 
+        {view.knowledgeCapacity&&<section className="pr-card pr-capacity" aria-label={tr("kp.limit")}>
+          <label>
+            <strong>{tr("kp.limit")}</strong>
+            <input className="field" inputMode="numeric" name="knowledgeCapacity" value={capacity}
+              aria-invalid={!valid} data-revision={view.knowledgeCapacity.revision} disabled={busy}
+              onChange={e=>{size(e.target.value);mark(false)}}/>
+          </label>
+          <button type="button" data-save-capacity className="outline" disabled={busy||!valid||!pending}
+            onClick={saveCapacity}>{tr("kp.save")}</button>
+          <small>{tr("kp.help")} <span role="status">{pending?tr("kp.dirty"):saved?tr("kp.saved"):""}</span></small>
+        </section>}
+
         <details className="pr-advanced" open={advOpen} onToggle={e=>setAdvOpen(e.currentTarget.open)}>
           <summary>
             <ChevronRight size={15} className="pr-chevron"/>
@@ -171,11 +209,11 @@ export function ProjectRules({project,open,onClose}:{project:Project;open?:boole
 
         <footer className="pr-footer">
           <div className="pr-dirty" role="status">
-            {dirty?<><strong>{changes.join("、")}</strong><span>保存后，已预览的任务需重新核对。</span></>:"没有待保存的更改"}
+            {dirty?<><strong>{changes.join("、")}</strong><span>保存后，已预览的任务需重新核对。</span></>:pending?tr("kp.dirty"):"没有待保存的更改"}
           </div>
           <div className="pr-footer-actions">
             <button type="button" className="outline" disabled={busy} onClick={dismiss}>取消</button>
-            <button type="button" className="primary" data-save-rules disabled={busy||!dirty} onClick={save}>{busy?"保存中…":"保存规则"}</button>
+            <button type="button" className="primary" data-save-rules disabled={busy||!dirty||pending} onClick={save}>{busy?"保存中…":"保存规则"}</button>
           </div>
         </footer>
       </div>

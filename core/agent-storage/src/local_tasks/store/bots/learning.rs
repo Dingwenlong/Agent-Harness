@@ -16,7 +16,7 @@ pub(in crate::local_tasks::store) fn detail_source(
     authorized_detail(db, o, s, sid)
 }
 
-pub(super) fn enabled(db: &Connection) -> Result<bool> {
+pub(in crate::local_tasks::store) fn enabled(db: &Connection) -> Result<bool> {
     Ok(db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_function_list WHERE name='learning_recall')",

@@ -273,10 +273,13 @@ impl Reads {
                     .page(serde_json::from_value(input).unwrap())
                     .unwrap()
                     .0;
+                center::meter::split("verify_return");
                 let at = Instant::now();
                 let guard = db.lock().unwrap();
                 verify_wait = at.elapsed().as_micros();
+                center::meter::split("verify_wait");
                 reader.verify(&guard).unwrap();
+                center::meter::split("verify_eligibility");
                 page
             });
             self.query
@@ -326,6 +329,28 @@ impl Reads {
     }
 
     fn report(&mut self, case: &str, failures: &mut Vec<String>) {
+        // Keep the original sample order until after pairing the slow page
+        // with its own writer. Independent stage percentiles cannot be added.
+        let mut order: Vec<_> = (0..self.center.us.len()).collect();
+        order.sort_by_key(|&i| self.center.us[i]);
+        for (rank, &i) in order.iter().enumerate() {
+            let parts: Vec<_> = self
+                .center
+                .timings
+                .iter()
+                .filter(|(name, _)| name.starts_with("verify_"))
+                .map(|(name, times)| (*name, times[i]))
+                .collect();
+            let verify = self.center.timings["verify"][i];
+            assert_eq!(parts.iter().map(|(_, us)| *us).sum::<u128>(), verify);
+            if rank + 1 >= (order.len() * 95).div_ceil(100) {
+                let commit = self.phases.get("commit").map(|s| s.us[i]);
+                eprintln!(
+                    "B3 {case} paired rank={} round={} center_us={} sql={} mutex_us={} write_commit_us={commit:?} verify_us={verify} parts_us={parts:?}",
+                    rank + 1, i + 1, self.center.us[i], self.center.sql[i], self.wait.us[i]
+                );
+            }
+        }
         for (name, sample) in &mut self.phases {
             sample.report(case, &format!("write_{name}"));
         }
@@ -356,6 +381,56 @@ impl Reads {
 }
 
 #[test]
+fn b3_center_verify_split_preserves_final_pass_and_outer_timer() {
+    let (_root, db) = open();
+    let (_, _, phases) = center::meter::measure(|| {
+        // A discarded page's tail belongs to the next open, not final verify.
+        center::meter::mark("page");
+        center::meter::split("verify_discarded");
+        page(&db, request(Some(&project_id(OWNER))));
+    });
+    let part = |name: &str| phases.iter().find(|(k, _)| *k == name).unwrap().1;
+    let details: Vec<_> = phases
+        .iter()
+        .filter(|(k, _)| k.starts_with("verify_"))
+        .collect();
+    assert_eq!(
+        details.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+        [
+            "verify_read_end",
+            "verify_data_version",
+            "verify_recheck",
+            "verify_clock",
+            "verify_file",
+            "verify_page_drop",
+            "verify_db_drop",
+            "verify_finish"
+        ]
+    );
+    assert_eq!(
+        details.iter().map(|(_, us)| *us).sum::<u128>(),
+        part("verify")
+    );
+}
+
+fn seed_checklist(db: &mut Store, space: &str, a: &ExecutionAuthority) {
+    let p = db
+        .prepare_checklist(
+            a,
+            space,
+            None,
+            GOAL,
+            &nonce().unwrap()[..32],
+            &nonce().unwrap()[..32],
+        )
+        .unwrap();
+    let (_, lease) = db.submit_checklist(a, &p, || Ok(())).unwrap();
+    db.checklist_advance(space, p.task_id(), &lease.unwrap())
+        .unwrap();
+    db.checklist_drain().unwrap();
+}
+
+#[test]
 #[ignore = "B3 release evidence, builds 1,000 isolated roots and reopens CTSK 11"]
 fn b3_thousand_roots() {
     let (root, mut db) = open();
@@ -365,20 +440,7 @@ fn b3_thousand_roots() {
     for i in 1..1000 {
         history(&mut db, &space, i, "整理清单");
     }
-    let p = db
-        .prepare_checklist(
-            &a,
-            &space,
-            None,
-            GOAL,
-            &nonce().unwrap()[..32],
-            &nonce().unwrap()[..32],
-        )
-        .unwrap();
-    let (_, lease) = db.submit_checklist(&a, &p, || Ok(())).unwrap();
-    db.checklist_advance(&space, p.task_id(), &lease.unwrap())
-        .unwrap();
-    db.checklist_drain().unwrap();
+    seed_checklist(&mut db, &space, &a);
     db.upgrade_test_v9().unwrap();
     db.upgrade_test_v10().unwrap();
     db.upgrade_test_v11().unwrap();
@@ -423,5 +485,103 @@ fn b3_thousand_roots() {
         warm.report(&format!("{case}/warm"), &mut failures);
     }
     assert!(keys.is_empty());
+    assert!(failures.is_empty(), "300 ms budget exceeded: {failures:?}");
+}
+
+// Separate from the original 8x20 matrix. Include the storage portion of
+// desktop negotiation on CTSK 11 with a live recall gate but no DIR attached.
+#[test]
+#[ignore = "B3 release evidence, desktop restore with a judged method and 1,000 roots"]
+fn b3_desktop_reopen_with_workflow() {
+    let space = project_id(OWNER);
+    let a = ExecutionAuthority::desktop(&digest(&"b3.desktop"), OWNER).unwrap();
+    let (_profile, path, mut db, rejected) = learn::tests::reviewed_benchmark(|db| {
+        db.bind_authority(a.clone());
+        for i in 1001..1995 {
+            history(db, &space, i, "整理清单");
+        }
+    });
+    let c = db.bot_caller(Some(space.clone()), true).unwrap();
+    for task in rejected {
+        write(
+            &mut db,
+            &c,
+            json!({"action":"learning.propose","domain":"project",
+            "kind":"workflow","expected":0,"task":task,"usage":"failure","content":"coverage"}),
+        );
+    }
+    let quality = |db: &Store| -> (String, i64, i64) {
+        db.db
+            .query_row(
+                "SELECT quality_state,quality_revision,
+            (SELECT count(*) FROM feedback_events WHERE event_type='workflow.reconcile')
+            FROM skills WHERE state='active'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(quality(&db), ("downranked".into(), 2, 0));
+    // As in the original matrix, create the searchable session last. The
+    // five workflow roots touch the 994-turn default session; a bounded
+    // history search visits at most 256 turns of the newest sessions first.
+    seed_checklist(&mut db, &space, &a);
+    drop(db);
+    let mut failures = vec![];
+    for (case, drift) in [("reviewed", false), ("repair", true)] {
+        let mut startup = Samples::default();
+        let mut resume = Samples::default();
+        let mut ready = Samples::default();
+        let mut reads = Reads::default();
+        for round in 0..N {
+            if drift {
+                // Simulate an old stale quality cache outside the measurement.
+                // Leave reviews, package, approval and source evidence intact.
+                let old =
+                    Store::existing(&path, OWNER, crate::local_tasks::test_executors()).unwrap();
+                assert_eq!(old.db.execute("UPDATE skills SET quality_state='active',
+                    quality_revision=quality_revision+1 WHERE state='active' AND quality_state='downranked'", []).unwrap(), 1);
+                assert_eq!(
+                    quality(&old),
+                    ("active".into(), 3 + 2 * round as i64, round as i64)
+                );
+            }
+            let start = Instant::now();
+            let mut db =
+                Store::existing(&path, OWNER, crate::local_tasks::test_executors()).unwrap();
+            db.bind_authority(a.clone());
+            let caller = db.bot_caller(None, true).unwrap();
+            assert!(db.learning_available().unwrap());
+            db.enable_learning_recall(Arc::new(AtomicBool::new(true)))
+                .unwrap();
+            assert!(db.directory_access().unwrap().is_none());
+            startup.us.push(start.elapsed().as_micros());
+            let check = Instant::now();
+            db.resume_verified_desktop().unwrap();
+            resume.us.push(check.elapsed().as_micros());
+            db.bot_recover_bindings(true, NOW).unwrap();
+            assert!(db.bot_caller(None, true).unwrap() == caller);
+            ready.us.push(start.elapsed().as_micros());
+            center::meter::monitor(&mut db.db);
+            let db = Mutex::new(db);
+            reads.sample(
+                "write",
+                &db,
+                &a,
+                &space,
+                2000 + round + usize::from(drift) * N,
+                &[],
+            );
+            let restored = if drift { round as i64 + 1 } else { 0 };
+            assert_eq!(
+                quality(&db.lock().unwrap()),
+                ("downranked".into(), 2 + 2 * restored, restored)
+            );
+        }
+        startup.report(case, "open");
+        resume.report(case, "resume");
+        ready.report(case, "ready");
+        reads.report(case, &mut failures);
+    }
     assert!(failures.is_empty(), "300 ms budget exceeded: {failures:?}");
 }

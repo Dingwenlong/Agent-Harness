@@ -1,4 +1,5 @@
 import {text as tr,uiLocale,uiStatus} from "../../shared/uiLocale"
+import {knowledgeNotes} from "../../shared/knowledgePolicy"
 import {isLearnCommand} from "../../shared/learning"
 import React, {useEffect,useRef,useState} from "react"
 import {ArrowLeft,Check,ChevronDown,ChevronRight,ClipboardCheck,CodeXml,Download,FileText,Folder,Sparkles,ArrowUpDown,PanelRight,Clock3} from "lucide-react"
@@ -183,9 +184,11 @@ function Delivery({task,project,sessionKey,back,review,save,revise,source,change
       <h3>验收条件</h3><p>{task.criterion}</p>
       {task.evidence&&<><h3>执行证据</h3><p>{task.evidence}</p></>}
       <UnitResults task={task}/>
-      {!!task.routing?.knowledge?.length&&<><h3>引用知识 · 执行时快照</h3>
-        {task.routing.knowledge.map(k=><details key={k.id}>
-          <summary>{k.name} · v{k.version}</summary><p>{k.scope==="personal"?"个人通用":project} · {k.body}</p>
+      {task.routing&&(task.routing.knowledgeBlocked||!!task.routing.knowledgePolicy?.length||!!task.routing.knowledge?.length)&&<>
+        <h3>{tr("kp.header")}</h3>
+        {knowledgeNotes(task.routing).map(line=><p key={line}>{line}</p>)}
+        {!task.routing.knowledgeBlocked&&task.routing.knowledge?.map(k=><details key={k.id}>
+          <summary>{k.name} · v{k.version}</summary><p>{k.scope==="personal"?tr("kp.personal"):project} · {k.body}</p>
           <p>{k.filename} · v{k.sourceVersion} · {k.location}</p><pre>{k.quote}</pre><code>{k.sourceHash}</code>
         </details>)}</>}
       <Attempts task={task} open={open}/>

@@ -4,6 +4,8 @@
 use super::*;
 use std::sync::atomic::AtomicUsize;
 mod ordinary;
+#[cfg(all(debug_assertions, feature = "runtime-isolation"))]
+mod race;
 
 #[test]
 fn member_lease_requires_opt_in_and_tracks_the_pending_digest() {

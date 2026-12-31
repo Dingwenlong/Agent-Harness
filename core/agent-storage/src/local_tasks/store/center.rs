@@ -249,11 +249,16 @@ impl Reader {
             meter::mark("page");
             let boundary = ctx.boundary;
             tx.commit().map_err(db_error)?;
+            #[cfg(test)]
+            meter::split("verify_read_end");
             // A database-wide update may be wholly outside the selected
             // project. Only C1b has complete per-project watermarks and no
             // Studio dependencies. Recheck all scope labels and the mark
             // together before accepting such a concurrent update.
-            if before != version(&db)? {
+            let current = version(&db)?;
+            #[cfg(test)]
+            meter::split("verify_data_version");
+            if before != current {
                 let Some(watch) = result.1.as_ref().filter(|_| attempt > 0) else {
                     continue;
                 };
@@ -272,8 +277,20 @@ impl Reader {
                     continue;
                 }
             }
+            #[cfg(test)]
+            meter::split("verify_recheck");
             let after = now(&db)?;
+            #[cfg(test)]
+            meter::split("verify_clock");
             if !changed && after >= at && after < boundary && self.physical == file(&self.path)? {
+                #[cfg(test)]
+                {
+                    meter::split("verify_file");
+                    drop(ctx);
+                    meter::split("verify_page_drop");
+                    drop(db);
+                    meter::split("verify_db_drop");
+                }
                 return Ok(result);
             }
         }

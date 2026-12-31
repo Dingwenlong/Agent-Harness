@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react"
 import {BookOpen,Check,FileText,FolderOpen,LockKeyhole,Plus,Sparkles,X} from "lucide-react"
 import type {Asset,Command} from "../../../shared/desktop"
 import type {Decision,LibraryAtom} from "../../../shared/library"
+import {text as tr} from "../../../shared/uiLocale"
 import {AtomEditor,type Editor,states,types} from "./knowledge"
 import "./knowledgeHub.css"
 
@@ -118,6 +119,17 @@ export function useKnowledge(p:KnowledgeProps){
 type Model=ReturnType<typeof useKnowledge>
 export function KnowledgeHub({model:m}:{model:Model}){
   const {p,active:a,ids,choose,busy,editor,edit,extract,review,selected,eligible,check}=m
+  const [canRetire,setRetire]=useState<string>()
+  useEffect(()=>{
+    if(a?.state!=="superseded")return
+    let current=true
+    const clear=()=>{current=false;setRetire(undefined)}
+    const stop=window.harness.projects.console?.onDisconnect(clear)
+    void window.harness.learning?.available().then(v=>{
+      if(current&&v.enabled)setRetire(a.seal)
+    }).catch(()=>{})
+    return ()=>{current=false;stop?.();setRetire(undefined)}
+  },[a?.state,a?.seal,p.space])
   const picked=ids.map(id=>p.sources.find(a=>a.id===id)).filter((a):a is Asset=>!!a)
   const original=a&&p.assets.find(s=>s.id===a.source)
   const latest=a&&p.sources.find(s=>s.series===a.series)
@@ -213,6 +225,8 @@ export function KnowledgeHub({model:m}:{model:Model}){
           {pending&&<button className="link" disabled={busy} onClick={()=>review([a.id],"reject")}>忽略</button>}
           {pending&&!stale&&<button className="primary" disabled={busy} onClick={()=>review([a.id],"approve")}>确认生效</button>}
           {a.state==="active"&&<button className="link" disabled={busy} onClick={()=>review([a.id],"retire")}>停用</button>}
+          {a.state==="superseded"&&canRetire===a.seal&&<button className="link" disabled={busy}
+            onClick={()=>review([a.id],"retire")}>{tr("kp.retire")}</button>}
         </div>
       </article>
     </div>}

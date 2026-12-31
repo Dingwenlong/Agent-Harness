@@ -2,7 +2,8 @@
 // create an idempotency key. The renderer receives a projection, never a pipe.
 import {randomBytes,createHash} from "node:crypto"
 import {isDeepStrictEqual} from "node:util"
-import type {BoardSelection,Profile,ProfileRequest,Routing} from "../../shared/projectTasks"
+import {knowledgeNotes} from "../../shared/knowledgePolicy"
+import {validKnowledgeBytes,type BoardSelection,type Profile,type ProfileRequest,type Routing} from "../../shared/projectTasks"
 import type {TransitionItem,TransitionRequest,TransitionCatalog} from "../../shared/transition"
 import type {ProjectionInput,ProjectionState} from "../../shared/projections"
 import type {OutcomeCommand,OutcomeDetail,OutcomeEntry} from "../../shared/outcomes"
@@ -24,6 +25,7 @@ export function routeNotes(route:Routing){
     route.turn?.preferences?.length?"当前偏好 · "+route.turn.preferences.join("，"):"",
     route.turn?.skill?"本机流程参考 · "+route.turn.skill.name+" v"+route.turn.skill.version+" · 不执行脚本":"",
     route.packageHash?"插件指纹 · "+route.packageHash:"",
+    ...knowledgeNotes(route),
     ...route.units.map((u,i)=>[i+1,u.mode,u.criterion].join(" · ")),
     route.maxModelCalls?"最多调用模型 "+route.maxModelCalls+" 次，不联网，不使用云端额度。":"本机工具，不调用模型，不联网。",
     route.required?"成果必含文字 · "+route.required:"",
@@ -33,7 +35,7 @@ export function routeNotes(route:Routing){
 
 type Item=TransitionItem&{text?:string;library?:string}
 function safeItem({text:_,library:__,...item}:Item){return item}
-export function projectExtensions(send:Send,confirm:Confirm,foreground:(v:number)=>boolean){
+export function projectExtensions(send:Send,confirm:Confirm,foreground:(v:number)=>boolean,knowledgeEnabled=()=>false){
   const profile=(input:ProfileRequest)=>send<Profile>({op:"context.command",input})
   const legacy=<T=Item>(input:unknown)=>send<T>({op:"transition.command",input})
   const project=<T=ProjectionState>(input:unknown)=>send<T>({op:"projection.command",input})
@@ -43,14 +45,27 @@ export function projectExtensions(send:Send,confirm:Confirm,foreground:(v:number
     check(name,"ERR_SCOPE_INVALID")
     return name+" · "+space.slice(0,8)
   }
-  let opened:{space:string;revision:number;epoch:number}|undefined
+  let opened:{space:string;revision:number;epoch:number;capacity?:number}|undefined
   async function settings(input:ProfileRequest,v:number){
     check(hex(input?.space))
     if(input.action==="get"){
       check(fields(input,"action","space"))
       const result=await profile(input)
-      opened={space:result.space,revision:result.revision,epoch:v}
+      if(!knowledgeEnabled())delete result.knowledgeCapacity
+      opened={space:result.space,revision:result.revision,epoch:v,capacity:result.knowledgeCapacity?.revision}
       return result
+    }
+    if(input.action==="capacity"){
+      check(fields(input,"action","space","revision","bytes")&&int(input.revision)&&validKnowledgeBytes(input.bytes))
+      const editor=opened
+      const current=()=>knowledgeEnabled()&&foreground(v)&&opened===editor&&editor?.epoch===v&&editor.space===input.space&&editor.capacity===input.revision
+      check(editor&&current(),"ERR_APPROVAL_STALE")
+      const prior=await profile({action:"get",space:input.space})
+      check(current()&&prior.space===input.space&&prior.knowledgeCapacity?.revision===input.revision,"ERR_APPROVAL_STALE")
+      const next=prior.knowledgeCapacity.bytes===input.bytes?prior:await profile(input)
+      check(current()&&next.space===input.space&&next.knowledgeCapacity?.bytes===input.bytes,"ERR_APPROVAL_STALE")
+      editor.capacity=next.knowledgeCapacity.revision
+      return next
     }
     check(input.action==="set"&&fields(input,"action","space","revision","settings")&&int(input.revision))
     const s=input.settings

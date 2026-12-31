@@ -434,7 +434,7 @@ impl Store {
             .generation
             .map(|_| gateway::prefetch(&self.db, &self.owner, &d.space))
             .transpose()?;
-        let routing = context::resolve(self.executors, &self.db, &self.owner, d)?;
+        let mut routing = context::resolve(self.executors, &self.db, &self.owner, d)?;
         let base = preview_digest(&self.owner, d, &prompt, None);
         let challenge = context::challenge(
             self.executors,
@@ -442,6 +442,11 @@ impl Store {
             projections::binding(&self.db, &self.owner, d, &base)?,
             routing.get("turn").cloned(),
         )?;
+        let challenge = context::knowledge::bind(challenge, &routing);
+        routing
+            .as_object_mut()
+            .ok_or(DENIED)?
+            .remove("knowledgeLibrary");
         let checklist: Vec<_> = routing["units"]
             .as_array()
             .into_iter()
@@ -465,26 +470,31 @@ impl Store {
             .generation
             .map(|_| gateway::prefetch(&self.db, owner, &d.space))
             .transpose()?;
+        let executors = self.executors;
+        let approval = |db: &Connection, stored: bool| -> Result<String> {
+            let base = context::challenge(
+                executors,
+                d,
+                projections::binding(db, owner, d, &binding)?,
+                context::turn(db, owner, d)?,
+            )?;
+            if stored {
+                return context::knowledge::receipt(db, owner, d, base);
+            }
+            if context::knowledge::tagged(d) {
+                let route = context::resolve(executors, db, owner, d)?;
+                return Ok(context::knowledge::bind(base, &route));
+            }
+            Ok(base)
+        };
         if let Some(old) = previous(&self.db, owner, d, &binding)? {
-            return if expected
-                == context::challenge(
-                    self.executors,
-                    d,
-                    projections::binding(&self.db, owner, d, &binding)?,
-                    context::turn(&self.db, owner, d)?,
-                )? {
+            return if expected == approval(&self.db, true)? {
                 Ok(old)
             } else {
                 Err(CONFLICT)
             };
         }
-        if context::challenge(
-            self.executors,
-            d,
-            projections::binding(&self.db, owner, d, &binding)?,
-            context::turn(&self.db, owner, d)?,
-        )? != expected
-        {
+        if approval(&self.db, false)? != expected {
             return Err(STALE);
         }
         if d.generation.is_some() {
@@ -492,23 +502,26 @@ impl Store {
                 .db
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(db_error)?;
-            if context::challenge(
-                self.executors,
-                d,
-                projections::binding(&tx, owner, d, &binding)?,
-                context::turn(&tx, owner, d)?,
-            )? != expected
-            {
-                return Err(STALE);
-            }
             if let Some(old) = previous(&tx, owner, d, &binding)? {
-                return Ok(old);
+                return if expected == approval(&tx, true)? {
+                    Ok(old)
+                } else {
+                    Err(CONFLICT)
+                };
+            }
+            if approval(&tx, false)? != expected {
+                return Err(STALE);
             }
             sessions::pending(&tx, owner, d)?;
             prepare(&tx, owner, d, &prompt, &binding, None)?;
             outcomes::bind(&tx, owner, d)?;
             projections::consume(&tx, owner, d)?;
             lifecycle::queue(self.executors, &tx, owner, d, &prompt, &binding, 1, "")?;
+            // Recheck the exact persisted selection. Studio has its own WAL
+            // and may have changed between preview and freezing the route.
+            if context::knowledge::tagged(d) && approval(&tx, true)? != expected {
+                return Err(STALE);
+            }
             let mut result = lifecycle::detail(&tx, owner, &d.space, &d.id)?;
             if let Some(lease) = lifecycle::acquire_local(self.authority.as_ref(), tx, owner, d)? {
                 result["foreground"] = json!(lease);

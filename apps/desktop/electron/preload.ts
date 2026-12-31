@@ -1,21 +1,30 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron"
 import type { Desktop } from "../shared/desktop"
 import type {FileOffer} from "../shared/conversation"
-import type {ProfileRequest} from "../shared/projectTasks"
+import {validKnowledgeLimit,type ProfileRequest} from "../shared/projectTasks"
 import type {TeamFields} from "../shared/homeChat"
 import {isLearnCommand} from "../shared/learning"
 
 // The workspace can read a profile, but cannot supply a new permission
 // payload. Capture the displayed controls before the page handles the click.
-let rulesClick:Extract<ProfileRequest,{action:"set"}>|undefined
+let rulesClick:Exclude<ProfileRequest,{action:"get"}>|undefined
 window.addEventListener("click",event=>{
   rulesClick=undefined
   const button=event.target
   if(!event.isTrusted||!document.hasFocus()||!(button instanceof HTMLButtonElement)||
-    !button.matches(".pr-footer button[data-save-rules]:enabled")||!button.getClientRects().length)return
+    !button.matches(".pr-footer button[data-save-rules]:enabled,.pr-capacity button[data-save-capacity]:enabled")||
+    !button.getClientRects().length)return
   const form=button.closest<HTMLElement>(".project-rules")
   if(!form||form.closest("[inert]"))return
   const {space,revision}=form.dataset
+  if(button.hasAttribute("data-save-capacity")){
+    const input=form.querySelector<HTMLInputElement>('input[name="knowledgeCapacity"]:enabled')
+    if(!input||!input.getClientRects().length||!space||!input.dataset.revision||
+      !validKnowledgeLimit(input.value))return
+    const intent=rulesClick={action:"capacity" as const,space,revision:Number(input.dataset.revision),bytes:Number(input.value)}
+    setTimeout(()=>{if(rulesClick===intent)rulesClick=undefined},0)
+    return
+  }
   const toggle=(name:string)=>form.querySelector<HTMLInputElement>('input[type="checkbox"][name="'+name+'"]:enabled')?.checked
   const no_model=toggle("no_model"),skill=toggle("skill"),inspector=toggle("inspector"),poster=toggle("poster")
   const required=form.querySelector<HTMLInputElement>('input[name="required"]:enabled')?.value
@@ -279,7 +288,7 @@ const api: Desktop = {
       if(input?.action==="get")return ipcRenderer.invoke("project-profile",input)
       const change=rulesClick
       rulesClick=undefined
-      if(!change||input?.action!=="save"||Object.keys(input).length!==3||
+      if(!change||input?.action!==(change.action==="set"?"save":"saveCapacity")||Object.keys(input).length!==3||
          change.space!==input.space||change.revision!==input.revision)
         return Promise.reject(Error("请在项目设置中点击保存规则。"))
       return ipcRenderer.invoke("project-profile",change)

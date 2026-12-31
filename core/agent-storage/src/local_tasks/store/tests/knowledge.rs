@@ -1,4 +1,5 @@
 use super::*;
+mod versions;
 use crate::studio::Studio;
 use agent_proto::workspace::{AtomDecision, AtomKind, Command, LibraryDraft};
 

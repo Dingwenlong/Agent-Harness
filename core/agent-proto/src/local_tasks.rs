@@ -43,6 +43,8 @@ pub struct Draft {
     pub sources: Vec<Source>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bindings: Vec<OutcomeBinding>,
+    /// Legacy: bare current seals. With live CTSK 11 learning, a whole
+    /// list may instead use current:, fixed: or optional: before each seal.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub knowledge: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

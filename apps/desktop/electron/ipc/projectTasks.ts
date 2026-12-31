@@ -7,7 +7,8 @@ import { localLabels, type LocalInput, type ProjectState, type ReviewIntent,
 import {parseProjectPlan} from "../../shared/projectPlan"
 import {isLearnCommand} from "../../shared/learning"
 import type {MemberChannel,ProjectBridge} from "../tasks/projectCopy"
-import { recall } from "../native/library"
+import { chooseKnowledge,recall } from "../native/library"
+import {matchesPlan} from "../../shared/knowledgePolicy"
 import {ProjectLoop, prepareLoopExit, type LoopChannel} from "../tasks/projectLoop"
 import {documentLimit,FileImportError,isDocument,parseDocument,saveParsedDocument} from "../native/documents"
 import {bounded,identity as fileIdentity,safeName} from "../security/staticFiles"
@@ -193,7 +194,7 @@ async function initialize(send:Send,resume:(run:Attached)=>void,negotiated:(hell
     }
     const response=await send<T>(cmd,subscription)
     if(/^(console\.|session\.|dispatch\.|directory\.|bot\.|operation\.get$|plan\.permission$)/.test(operation.op)||
-      operation.op==="space.page"||operation.op==="space.create"){
+      operation.op==="space.page"||operation.op==="space.create"||operation.op==="context.command"){
       try{await verifyBinding()}catch(error){
         if(subscription)void send({op:"console.unsubscribe",subscription:(response as {subscription:string}).subscription}).catch(()=>{})
         throw error
@@ -261,12 +262,14 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   const send:Send=async<T>(cmd:unknown,subscription?:Subscription)=>{
     const document=epoch,session=sessionEpoch
     const op=(cmd as {op:string}).op
-    const guarded=["task.control","task.mode.submit","plan.submit","dispatch.hold","dispatch.release","bot.prepare","bot.commit"].includes(op)
+    const resizing=op==="context.command"&&(cmd as {input?:{action?:string}}).input?.action==="capacity"
+    const guarded=resizing||["task.control","task.mode.submit","plan.submit","dispatch.hold","dispatch.release","bot.prepare","bot.commit"].includes(op)
     const receiver=recipientEpoch
     const removing=deletingBoard
     return (await ready())<T>(cmd,subscription,guarded?
       ()=>authority&&document===epoch&&session===sessionEpoch&&!disconnected&&!releasing&&
-        (!op.startsWith("bot.")||receiver===recipientEpoch):op==="directory.gateway"?
+        (!op.startsWith("bot.")||receiver===recipientEpoch)&&(!resizing||knowledgeEnabled()&&live(document)):
+        op==="directory.gateway"?
           ()=>live(document)&&session===sessionEpoch&&!disconnected&&removing===deletingBoard:undefined)
   }
   const notify=(snapshot:string,reset:boolean)=>{
@@ -417,6 +420,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
       }catch(e){
         if(channel==="attach"&&e instanceof FileImportError)throw Error(e.message)
         const code=e instanceof Error?e.message:""
+        if(code==="ERR_REQUIRED_CONTEXT_UNAVAILABLE")throw Error(botText("kp.blocked"))
         if(channel.startsWith("bot-"))throw Error(["ERR_BOT_CANCELLED","ERR_BOT_UNKNOWN","ERR_PLAN_CONSENT_REQUIRED","ERR_BOT_MODEL"].includes(code)?code:"ERR_BOT_CHANGED")
         if(channel==="learning-read"&&code==="required_context_unavailable")throw Error(code)
         if(channel.startsWith("learning-"))throw Error(["ERR_LEARNING_UNKNOWN","ERR_LEARNING_CANCELLED"].includes(code)?code:"ERR_LEARNING_CHANGED")
@@ -878,7 +882,8 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     }finally{busy=false}
   })
   const sessionScope=(id:string)=>"session:"+id
-  const ext=projectExtensions(send,confirm,v=>live(v)&&win.isVisible()&&win.isEnabled()&&win.isFocused()&&win.webContents.isFocused())
+  const knowledgeEnabled=()=>builtLearning&&authority&&!disconnected&&learning?.available.enabled===true
+  const ext=projectExtensions(send,confirm,v=>live(v)&&win.isVisible()&&win.isEnabled()&&win.isFocused()&&win.webContents.isFocused(),knowledgeEnabled)
   const directory=directoryHost(win,send,confirm)
   bind("directory",false,async(input,v)=>{
     await ready()
@@ -1297,20 +1302,30 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     const profile=await ext.profile({space:d.space,action:"get"})
     const matches=studio && mode==="work" && ["tool","write","skill"].includes(d.executor??"tool")
       ? await recall(studio,d.space,d.goal,sources) : []
-    // The local writer shares its input budget with references. Never cut a
-    // qualification off a rule or crowd out a user-selected attachment.
+    const epoch=sessionEpoch,language=botLanguage()
+    const current=()=>live(v)&&!disconnected&&epoch===sessionEpoch&&same(d.space,d.session)&&
+      language===botLanguage()&&drafts.get(value.ticket)===""
+    const gated=knowledgeEnabled()&&!!matches.length&&d.executor!=="write"
+    let picks
+    if(gated){
+      requireValid(profile.knowledgeCapacity&&studio&&current(),"ERR_APPROVAL_STALE")
+      picks=await chooseKnowledge(win,studio,space.name+" · "+space.id.slice(0,8),matches,()=>current()&&knowledgeEnabled())
+      if(!picks)return null
+    }
+    // Keep the legacy writer's byte limit. When picks are present only
+    // the store can decide which optional items fit the project budget.
     const room=8000-sources.reduce((n,s)=>n+Buffer.byteLength(s.text),0)
     const knowledge:typeof matches=[]
-    for(const entry of matches){
+    for(const entry of picks?[]:matches){
       if(d.executor!=="write"||Buffer.byteLength(JSON.stringify(
         [...knowledge,entry].map(k=>[k.name,k.body])))<=room)knowledge.push(entry)
     }
     const draft={space:d.space,session:d.session,generation:d.generation,action:d.action,goal:d.goal,
-      knowledge:knowledge.length?knowledge.map(item=>item.seal):undefined,
+      knowledge:picks?picks.map(item=>item.mode+":"+item.seal):knowledge.length?knowledge.map(item=>item.seal):undefined,
       executor:d.executor,delivery:d.delivery,policy:profile.revision,sources,id:value.ticket,mode,revision:space.revision,
       bindings:authorizedBindings(d.sources,selectedView?.sources.length)}
     const {digest,criterion,routing,checklist}=await send<{digest:string;criterion:string;routing:Routing;checklist?:string[]}>({op:"task.mode.preview",draft})
-    requireValid(drafts.get(value.ticket)==="","ERR_APPROVAL_STALE")
+    requireValid(current()&&(!picks||knowledgeEnabled()&&matchesPlan(routing,picks)),"ERR_APPROVAL_STALE")
     const announce=(submitted:boolean)=>{
       if(conversationTag&&live(v)&&checklist?.length&&same(d.space,d.session))
         win.webContents.send("project-execution-plan",{space:d.space,session:d.session,generation:d.generation,
@@ -1319,12 +1334,12 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
     announce(false)
     const names=sources.map((s,i)=>(i+1)+". "+s.name+"  ·  "+sha(s.text).slice(0,12)).join("\n")
     const cited=knowledge.map(k=>"引用"+(k.scope==="personal"?"个人通用":"项目")+"知识 · "+k.name+" v"+k.version+"（"+k.filename+" v"+k.sourceVersion+"）").join("\n")
-    const skipped=matches.length-knowledge.length
+    const skipped=picks?0:matches.length-knowledge.length
     const summary=[d.goal,criterion,names,cited,skipped?"输入空间不足，跳过 "+skipped+" 条知识。":"",
       routeNotes(routing),d.canvas?.backfill?"交付后向所选画布添加版本卡。":"", "保存输入快照和成果，不写回原件。"].filter(Boolean).join("\n\n")
     if(!await confirm(v,"任务预览",space.name+" · "+(routing.executor==="poster"?"排版海报":localLabels[d.action]),summary,"确认执行"))return null
     await selectedView?.check()
-    requireValid(live(v)&&drafts.get(value.ticket)==="","ERR_APPROVAL_STALE")
+    requireValid(current()&&(!picks||knowledgeEnabled()),"ERR_APPROVAL_STALE")
     drafts.set(value.ticket,sha(JSON.stringify(d)))
     const ref={space:d.space,id:value.ticket}
     let task:TaskDetail
@@ -1389,6 +1404,7 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
   // window can initiate a copy. It cannot supply a project or task key.
   return {
     list,
+    knowledgeEnabled,
     onContextReset:(reset:()=>void)=>{resetContext=reset},
     recipient:(enabled:boolean)=>{runningMember?.cancel.abort();recipient=enabled;recipientEpoch++;learning?.clear()},
     bindMember:channel=>{requireValid(!memberChannel);memberChannel=channel},
@@ -1464,5 +1480,5 @@ export function registerProjectTasks(win:BrowserWindow,handle:Register,tasks:Sen
         return await send<PlanRow>({op:"plan.save",plan,...scope})
       }finally{busy=false}
     },
-  } satisfies ProjectBridge & {invalidateDispatch:()=>void;list:()=>Promise<ProjectState>;deleteBoard:(board:number,revision:number)=>Promise<unknown>;background:()=>ProjectLoop|undefined;leave:(run:ProjectLoop,stop:boolean)=>Promise<boolean>;ensureLedger:()=>Promise<void>}
+  } satisfies ProjectBridge & {invalidateDispatch:()=>void;list:()=>Promise<ProjectState>;knowledgeEnabled:()=>boolean;deleteBoard:(board:number,revision:number)=>Promise<unknown>;background:()=>ProjectLoop|undefined;leave:(run:ProjectLoop,stop:boolean)=>Promise<boolean>;ensureLedger:()=>Promise<void>}
 }

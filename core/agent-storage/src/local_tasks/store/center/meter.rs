@@ -11,10 +11,16 @@ pub(in crate::local_tasks::store) struct Counts {
     pub commit: usize,
 }
 
+struct Timer {
+    at: Instant,
+    phases: Vec<(&'static str, u128)>,
+    tail: Vec<(&'static str, u128)>,
+}
+
 thread_local! {
     static MONITOR: Cell<bool> = const { Cell::new(false) };
     static COUNTS: Cell<Option<[Counts; 2]>> = const { Cell::new(None) };
-    static STAGES: RefCell<Option<(Instant,Vec<(&'static str,u128)>)>> = const { RefCell::new(None) };
+    static STAGES: RefCell<Option<Timer>> = const { RefCell::new(None) };
 }
 
 pub(in crate::local_tasks::store) fn monitor(db: &mut Connection) {
@@ -31,9 +37,32 @@ pub(in crate::local_tasks::store) fn reader(mut db: Connection) -> Connection {
 
 pub(in crate::local_tasks::store) fn mark(name: &'static str) {
     STAGES.with_borrow_mut(|current| {
-        if let Some((at, phases)) = current.as_mut() {
-            phases.push((name, at.elapsed().as_micros()));
-            *at = Instant::now();
+        if let Some(t) = current.as_mut() {
+            let us = t.at.elapsed().as_micros();
+            t.phases.push((name, us));
+            if name == "verify" && !t.tail.is_empty() {
+                let mut previous = 0;
+                for (stage, end) in t.tail.drain(..) {
+                    t.phases.push((stage, end - previous));
+                    previous = end;
+                }
+                t.phases.push(("verify_finish", us - previous));
+            } else {
+                // A discarded attempt's tail is already in the next "open".
+                t.tail.clear();
+            }
+            t.at = Instant::now();
+        }
+    });
+}
+
+// Record cumulative offsets without moving the established verify timer.
+pub(in crate::local_tasks::store) fn split(name: &'static str) {
+    STAGES.with_borrow_mut(|current| {
+        if let Some(t) = current.as_mut() {
+            if matches!(t.phases.last(), Some(("page", _))) {
+                t.tail.push((name, t.at.elapsed().as_micros()));
+            }
         }
     });
 }
@@ -42,10 +71,14 @@ pub(in crate::local_tasks::store) fn measure<T>(
     run: impl FnOnce() -> T,
 ) -> (T, [Counts; 2], Vec<(&'static str, u128)>) {
     COUNTS.set(Some(Default::default()));
-    STAGES.set(Some((Instant::now(), vec![])));
+    STAGES.set(Some(Timer {
+        at: Instant::now(),
+        phases: vec![],
+        tail: vec![],
+    }));
     let value = run();
     mark("verify");
-    (value, COUNTS.take().unwrap(), STAGES.take().unwrap().1)
+    (value, COUNTS.take().unwrap(), STAGES.take().unwrap().phases)
 }
 
 fn count(sql: &str, index: usize) {

@@ -124,6 +124,36 @@ fn cmd(op: &str, p: &Value) -> Value {
     json!({"op":op,"slug":p["slug"],"version":p["version"],"digest":p["digest"]})
 }
 
+// Add five real roots to a populated benchmark ledger. The profile guard owns
+// cleanup of the read-only published package as well as the task database.
+pub(in crate::local_tasks::store) fn reviewed_benchmark(
+    populate: impl FnOnce(&mut Store),
+) -> (impl Drop, PathBuf, Store, [String; 2]) {
+    let profile = Profile::new();
+    let path = profile.0.join("project-tasks/tasks.sqlite3");
+    let mut db = profile.open();
+    populate(&mut db);
+    db.upgrade_test_v9().unwrap();
+    db.upgrade_test_v10().unwrap();
+    let original = local(&mut db, 1, true);
+    let skill = call(
+        &mut db,
+        json!({"op":"draft","task":original,"name":"核对","checks":["order"]}),
+    )
+    .unwrap();
+    call(&mut db, cmd("approve", &skill)).unwrap();
+    call(&mut db, cmd("load", &skill)).unwrap();
+    local(&mut db, 2, false);
+    db.upgrade_test_v11().unwrap();
+    db.enable_learning_recall(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+        true,
+    )))
+    .unwrap();
+    local(&mut db, 3, true);
+    let failures = [local(&mut db, 4, false), local(&mut db, 5, false)];
+    (profile, path, db, failures)
+}
+
 fn feedback(db: &mut Store, mut input: Value) -> Result<Value> {
     let space = project_id(OWNER);
     let sid = session(OWNER, &space);

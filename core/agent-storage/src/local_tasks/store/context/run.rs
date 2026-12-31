@@ -35,6 +35,7 @@ fn claim(
     if charged != 1 {
         return Err(STALE);
     }
+    knowledge::claim(&tx, owner, d, key, &route)?;
     // Reserve before inference. A crash cannot erase a spend or reset it
     // when the user revises the goal of the same root task.
     let calls: i64 = tx
@@ -134,7 +135,20 @@ pub(in crate::local_tasks::store) fn execute(
     if !required.is_empty() && !out.output.contains(required) {
         return Err(RULE);
     }
-    if let Some(entries) = route["knowledge"].as_array() {
+    if let Some(policy) = route["knowledgePolicy"].as_array() {
+        for (i, p) in policy.iter().enumerate() {
+            if p["status"] != "used" {
+                let reason = if p["status"] == "capacity" {
+                    "容量不足"
+                } else {
+                    "不可用"
+                };
+                out.evidence
+                    .push_str(&format!(" 第 {} 条可选引用因{}已略过。", i + 1, reason));
+            }
+        }
+    }
+    if let Some(entries) = route["knowledge"].as_array().filter(|x| !x.is_empty()) {
         out.output.push_str("\n\n## 引用知识\n");
         for entry in entries {
             let field = |key: &str| entry[key].as_str().ok_or(DENIED);

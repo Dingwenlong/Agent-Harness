@@ -3,7 +3,8 @@ import { randomBytes } from "node:crypto"
 import { lstat } from "node:fs/promises"
 import { join } from "node:path"
 import type { Handle, Send } from "../extensions/portable"
-import type { ProjectState } from "../../shared/projectTasks"
+import type { KnowledgeMode,ProjectState } from "../../shared/projectTasks"
+import {text as tr,uiLocale} from "../../shared/uiLocale"
 import type { Snapshot } from "../../shared/desktop"
 import type { LibraryAtom, LibraryDraft, Stage, Extraction, Decision } from "../../shared/library"
 import { knowledgeSources } from "../../shared/library"
@@ -48,6 +49,32 @@ export async function recall(send:Send,space:string,goal:string,files:{name:stri
   return scores.sort((a,b)=>b.score-a.score).slice(0,3).map(s=>s.a)
 }
 
+export async function chooseKnowledge(win:BrowserWindow,send:Send,project:string,rows:LibraryAtom[],current:()=>boolean){
+  const selections:{mode:KnowledgeMode;seal:string}[]=[]
+  if(!rows.length)return selections
+  // Only metadata can enable pinning. A missing version does not authorize
+  // pinning, and the store independently verifies it before submission.
+  const assets=(await send<Snapshot>({op:"state"})).assets
+  const until=performance.now()+120000
+  const check=()=>{if(!current()||performance.now()>=until)throw Error("ERR_APPROVAL_STALE")}
+  for(const [index,k] of rows.entries()){
+    check()
+    const pin=assets.some(a=>a.id===k.source&&a.version===k.sourceVersion&&a.hash===k.sourceHash&&
+      ["sample","note","import"].includes(a.origin))
+    const modes:KnowledgeMode[]=pin?["current","fixed","optional"]:["current","optional"]
+    const prompt=[tr(k.scope==="personal"?"kp.personal":"kp.project")+" · "+k.name+" v"+k.version,
+      k.filename+" v"+k.sourceVersion+" · "+k.location,k.body,"SHA-256 · "+k.seal,
+      tr("kp.explain"),...(pin?[tr("kp.fixedNote")]:[])]
+    const {response}=await dialog.showMessageBox(win,{type:"question",title:tr("kp.title"),
+      message:tr("kp.which",{project,index:index+1,count:rows.length}),detail:prompt.join("\n"),
+      buttons:[tr("common.cancel"),...modes.map(mode=>tr("kp."+mode))],defaultId:0,cancelId:0,noLink:true})
+    check()
+    if(!modes[response-1])return null
+    selections.push({mode:modes[response-1],seal:k.seal})
+  }
+  return selections
+}
+
 function idsValid(ids:number[],max:number) {
   if(!Array.isArray(ids)||!ids.length||ids.length>max||new Set(ids).size!==ids.length||
     ids.some(id=>!Number.isSafeInteger(id)||id<1)) throw Error("请重新选择。")
@@ -56,7 +83,7 @@ type Poll = {pending:true;done:number;total:number}|{cancelled:true}|
   {atoms:LibraryDraft[];skipped:number}
 const errorText = (e:unknown) => e instanceof Error ? e.message : "操作未完成"
 
-export function registerLibrary(win:BrowserWindow,handle:Handle,send:Send,projects:()=>Promise<ProjectState>) {
+export function registerLibrary(win:BrowserWindow,handle:Handle,send:Send,projects:()=>Promise<ProjectState>,knowledgeEnabled=()=>false) {
   let running=false, cancel=false, reviewing=false
   async function scopeName(scope:string) {
     if(scope==="personal") return "个人通用（全部个人项目可引用）"
@@ -131,9 +158,12 @@ export function registerLibrary(win:BrowserWindow,handle:Handle,send:Send,projec
     try {
       const label=await scopeName(scope)
       const all=await list(send,scope)
-      const items=all.filter(k=>ids.includes(k.id)&&k.state===(decision==="retire"?"active":"candidate"))
+      const items=all.filter(k=>ids.includes(k.id)&&(decision==="retire"?
+        k.state==="active"||k.state==="superseded"&&knowledgeEnabled():k.state==="candidate"))
       if(items.length!==ids.length||items.some(k=>decision==="approve"&&!k.fresh)) throw Error("来源或候选已变化，请刷新后重试。")
-      const action={approve:"确认生效",reject:"忽略候选",retire:"停用知识"}[decision]
+      const pinned=decision==="retire"&&items.some(k=>k.state==="superseded")
+      const locale=uiLocale(),until=performance.now()+120000
+      const action=pinned?tr("kp.retire"):{approve:"确认生效",reject:"忽略候选",retire:"停用知识"}[decision]
       // A native confirmation always binds to immutable ids loaded by the main process.
       const rows=items.map(k=>(k.previous && decision==="approve"?"替换 · ":"")+k.name+" v"+k.version+
         "（"+k.filename+" v"+k.sourceVersion+"，"+k.location+"）\n"+k.body)
@@ -143,10 +173,12 @@ export function registerLibrary(win:BrowserWindow,handle:Handle,send:Send,projec
         else chunks[chunks.length-1]+="\n\n"+row
       }
       for(const [i,detail] of chunks.entries()) {
-        const answer=await dialog.showMessageBox(win,{type:"question",title:"核对知识 · "+label,
+        const answer=await dialog.showMessageBox(win,{type:"question",title:(pinned?tr("kp.retire"):"核对知识")+" · "+label,
           message:action+" "+items.length+" 条 · "+label+(chunks.length>1?"（"+(i+1)+" / "+chunks.length+"）":""),
-          detail,buttons:["取消",i+1===chunks.length?action:"继续核对"],cancelId:0,defaultId:0,noLink:true})
+          detail:pinned?tr("kp.retireNote")+"\n"+detail:detail,
+          buttons:[pinned?tr("common.cancel"):"取消",i+1===chunks.length?action:"继续核对"],cancelId:0,defaultId:0,noLink:true})
         if(answer.response!==1) return null
+        if(pinned&&(!knowledgeEnabled()||locale!==uiLocale()||performance.now()>=until))throw Error(tr("kp.changed"))
       }
       return send({op:"library_review",scope,ids,decision})
     } finally {reviewing=false}
