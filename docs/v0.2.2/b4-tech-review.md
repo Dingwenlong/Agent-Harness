@@ -2,7 +2,7 @@
 
 **冻结候选，待独立签核。** 核对基线为 `codex/v0.2.2` 的 `bdc0b0c`。[B3 终验](b3-acceptance.md#bot-24-修订终验)仅覆盖本机隔离范围。本文与[接口清单](b4-contract.json)、[并行开发与合入计划](b4-parallel.md)一起评审。文中的新对象、开关、限额和测试均为提案。当前没有调度器上线、模式变更或 B4 运行证据。
 
-**前置变更。** [B3.5](b3.5-real-work.md#签核与回退)与本稿技术评审可并行。评审获批的准备仅限隔离存储专项与离线样本。进入公共基线 F 必须同时取得 B3.5 收益与技术复核结论、本稿及迁移恢复的独立签核。先用一项真实重复需求验证只读核验，缺少需求证据就保留手动方式。下文并行、联调和开放均受此前提约束。原 14 个技术锚点不变。
+**前置变更。** [B3.5](b3.5-real-work.md#签核与回退)与本稿技术评审可并行。评审获批的准备仅限隔离存储专项与离线样本。进入公共基线 F 必须同时取得 B3.5 本机收益与本机技术双签（外部交接另验）、本稿及迁移恢复的独立签核。先用一项真实重复需求验证只读核验，缺少需求证据就保留手动方式。下文并行、联调和开放均受此前提约束。原 14 个技术锚点不变。
 
 ## 一、签核范围
 
@@ -16,7 +16,7 @@
 | 交付 | 先验仅登记，再验人工认领，最后单独放行自动本机动作。每一步有独立关闭路径 | 任一未过保留上一步，关闭入口仍可撤权、查原单和结算 |
 | 并行 | 一个签核基线、一个公共契约提交、四个互斥目录集合、一个合入者。分支不各自决定 SQL 或通用协议 | 共享字段有分歧先停受影响的分支，给出兼容性反例，主线统一改版后再跟进 |
 
-**本次签核建议仅放行存储专项和离线契约样本。** 具体 DDL、模式指纹、迁移与恢复须再次独立签核，才可在隔离分支建立公共接口基线并启动业务实现。默认建库保持 CTSK 8，`--bots`、`--learning` 默认关闭。禁止触碰正式资料、凭据、真实计费或注册系统服务。[B2 真实渠道与成对 Release](b2-channel-verification.md)继续单列。BOT-17 的[跨项目关系](bot17-review.md)必须在 CTSK 12 专项有单独结论，本稿建议该专项先审其纳入与否，B4 本身零跨项目派生。若同版纳入，须在统一指纹冻结前独立审其外键、撤源和恢复，若改期则先记新版本决定。不得先各做一份“12”再合并。
+**本次签核建议仅放行存储专项和离线契约样本。** 取得 [B3.5 本机产品与技术双签](acceptance.md#b35-真实工作闭环验证)、本稿签核及具体 DDL、指纹、迁移与恢复的独立签核后，才可在隔离分支建立公共接口基线并启动业务实现。默认建库保持 CTSK 8，`--bots`、`--learning` 默认关闭。禁止触碰正式资料、凭据、真实计费或注册系统服务。[B2 真实渠道与成对 Release](b2-channel-verification.md)继续单列。BOT-17 的[跨项目关系](bot17-review.md)必须在 CTSK 12 专项有单独结论，本稿建议该专项先审其纳入与否，B4 本身零跨项目派生。若同版纳入，须在统一指纹冻结前独立审其外键、撤源和恢复，若改期则先记新版本决定。不得先各做一份“12”再合并。
 
 按[实施顺序](../regression/integration.md#统一顺序)，本批 14 个验收锚点为本版 [BOT-25–34](acceptance.md)、TC-15、WORK-11–12 共 13 个，另联查 [INT-02](../v0.2.3/acceptance.md#跨版本联合验收) 的本机段。沿原编号补 BOT-20、CTX-08、AD53、三语和继承项。B5 单独做条件、设计师和跨次体检，B6 再做同根交接，云端例行必须另建、另授权。不新增回归编号。
 
@@ -35,6 +35,8 @@
 | [Kernel 工具回合](../../core/agent-kernel/src/tool_calling.rs)、[普通工具](../../core/agent-daemon/src/personal/providers/tools.rs)、[成员工具](../../core/agent-daemon/src/personal/member/transport.rs) | `StepGuard` 管轮数、期限、调用 ID 与策略。WORK-11 另按实际证据判断进展，须在下一次 `exchange` 之前生效。无 Bot 工作同样接入，无原始凭据或授权不得为了验证主动发云请求。 |
 
 ## 三、存储专项与唯一写入方
+
+**11→12 统一决策。** 模式负责人须在唯一候选 DDL 冻结前逐项登记 B4、BOT-17、[B3.5 核对记录与外部材料隔离存留](b3.5-storage-review.md#三s5-正式落盘的独立签核)的纳入或延后结论。纳入项统一验证旧端拒写、全表约束、查询负载、迁移和恢复。延后项记录目标版本和责任人，零建表、零写入、零能力通告。B3.5 的测试头不得用作发布模式。冻结 11 中不应有 `rw.v1.*` 核对事件或工作未决槽，发现异常保全并阻断切换，不能当成已迁移或已完成。目录事件和 B4 资料导入不得消费隔离回传。
 
 ### 两库的责任
 
@@ -88,7 +90,7 @@
 1. 复用[原生手势](../../apps/desktop/electron/preload.ts)和[受信 Lite](../../core/agent-daemon/src/runtime/lite.rs)。`bot.prepare` 先按登记、项目、规范动作和键查账，再签发 `intent_ref,request_digest,expires_ms`。同摘要命中仅返仍有权的旧回执，冲突拒绝。预览仅核来源与配置，不依赖将来的操作键。首建资源身份在 prepare 由稳定操作域和键确定。不得依赖已耗尽的预览引用或先弹窗再查重。原 `bot.commit / bot.cancel` 用 `space,action,op_key,request_digest,intent_ref` 精确匹配。写成功投影 `{status,op_ref,request_digest,revision,control_epoch,target_ref}`，重读获取当前状态。
 2. 规范摘要由 Rust 在真实键上按[现有 digest](../../core/agent-proto/src/lib.rs)编码紧凑定序数组。业务串为 `[协议,规范动作,操作域,目标类型,目标稳定键,预期修订,控制代次,规则修订,绑定修订,来源与依赖摘要,规范参数,策略及费用上限]`，不适用槽固定 `null`。参数按清单顺序，嵌套按本节顺序，引用替换为有类型稳定身份和版本。`preview_digest` 仅覆盖稳定业务条件，不含相对时间或随机引用。挑战另绑实际显示的下次时刻，跨槽即重新核对。临时窗口、nonce、连接代次、显示语言均不进入持久幂等摘要。
 3. Lite 绑定 `Routine` 或 `Occurrence` 及本次业务摘要、真实目标、授权向量、当前客户端与确认端代次、写入方、受益人、随机数、期限。发生额外绑定发生键、发生修订、已封口成员摘要、动作版本和最大需求。最长 120 秒，取所有授权到期最小值。说明版本 `routine.v1` 必显项目、成员和版次、时间/事件及漏跑、元数据与正文边界、动作、驻留、预算与零云请求、有效期、暂停影响、通知去向和变更差异。三语 `zh-CN/en/zh-TW` 随既有词表核对，缺译整组回退同版本简中，缺风险字段拒批。冻结显示摘要、滚动到底与原生点击，取消或断线废挑战。不得持数据库锁、`Tasks.inner` 或输出锁等待用户。
-4. 仿[学习槽](../../apps/desktop/electron/security/learningPending.ts)，只给上述七个规范写动作建 `pending-routine-v1/<W>/<client_id>/<scope_id>/<SHA256(UTF8(op_key))>`。`W=digest(["routine-workspace-v1",workspace,owner])`，`scope_ref=p:<W>:<space_id>`，`scope_id=digest(["centaurus.desktop.routine.scope.v1",W,client_id,space_id,registration_ref])`。DPAPI 独立用途 `centaurus.desktop.routine.pending.v1`，复用[原字段与 8192 字节上限](b3-tech-review.md#未决槽的归属与切换盘点)。写入并回读成功才提交，不双记 Bot 槽。[迁移盘点](../../core/agent-daemon/src/runtime/root/cutover/audit.rs)须在登记缺失返回前扫描 W 下全部孤槽，并保留原学习槽扫描，不能只匹配 `V == 11`。
+4. 仿[学习槽](../../apps/desktop/electron/security/learningPending.ts)，只给上述七个规范写动作建 `pending-routine-v1/<W>/<client_id>/<scope_id>/<SHA256(UTF8(op_key))>`。`W=digest(["routine-workspace-v1",workspace,owner])`，`scope_ref=p:<W>:<space_id>`，`scope_id=digest(["centaurus.desktop.routine.scope.v1",W,client_id,space_id,registration_ref])`。DPAPI 独立用途 `centaurus.desktop.routine.pending.v1`，复用[原字段与 8192 字节上限](b3-tech-review.md#未决槽的归属与切换盘点)。写入并回读成功才提交，不双记 Bot 槽。[迁移盘点](../../core/agent-daemon/src/runtime/root/cutover/audit.rs)须在登记缺失返回前扫描 W 下全部孤槽，并保留原学习槽扫描，不能只匹配 `V == 11`。另以 `digest(["rw-workspace-v1",workspace,owner])` 独立定位 `pending-work-v1`，在同一提前返回前检查对应 W 的全部客户端、根槽与临时名。学习、例行与核对不得混用前缀。遇临时名或不明项按[同版受信维护与重扫](b3.5-tech-review.md#新版本未决槽与并发)处理，不跳过或代清。
 5. 新短写事务先复查同键，再验活态、Lite 展示和挑战，`commit_if_current` 围住最后提交。`bot.cancel` 仍回 `{status:cancelled,request_digest}`，仅为未提交意图的取消回包，不入回执表。提交前明确拒绝返回 `{status:rejected,code,request_digest}`，仅匹配原摘要才清本机槽。断管、超时、COMMIT 不明只走 `operation.get`，按原登记、原域、规范动作和键加摘要查。[原始帧](../../core/agent-proto/src/local_tasks/bots.rs)只传 `space,action,op_key,request_digest`，操作引用须在主进程先还原，重启走原槽。`accepted/settled` 核实后清槽，`pending` 禁解，`unknown` 只在显示当前权威状态、本人明确确认并再读同修订仍未知后解除本机跟踪。绝不清除服务端去重、票据和预留，绝不自动重发。客户端不明与工具不明分开，后者只能按原执行键查账。
 6. 错误用清单中已有三层码或新增 `ERR_ROUTINE_UNAVAILABLE / ERR_ROUTINE_UNKNOWN`。失权与不可见统一拒绝并清屏，旧修订重读，冲突不给原文。仅明确 `BUSY` 的只读或未发起事务可在 25、75、150 ms 后重试，重试前重核作用域。提交不明禁止入此分支。错误码本身不证明未提交。
 

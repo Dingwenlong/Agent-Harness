@@ -110,9 +110,30 @@ class MatrixTests(unittest.TestCase):
 
     def test_active_docs_cannot_link_to_removed_paths(self):
         for source in (check.ROOT / "README.md", check.DOCS / "ui/README.md",
+                       check.HERE / "real-work.md", check.HERE / "precommit.md",
                        check.DOCS / "v0.2/contracts/storage.md"):
             self.assert_rejected({source: check.read(source) + "\n[stale](missing/retired.md)"},
                                  "无效仓库路径 missing/retired.md")
+
+    def test_real_work_has_its_own_fixed_range(self):
+        paths = (check.HERE / "real-work.md", check.DOCS / "v0.2.2/b3.5-tech-review.md")
+        both = {p: re.sub(r"(?m)^\| RW-05 .*\n", "", check.read(p)) for p in paths}
+        self.assert_rejected(both, "RW-01–12")
+        for path in paths:
+            content = check.read(path)
+            row = next(line for line in content.splitlines() if line.startswith("| RW-10 |"))
+            self.assert_rejected({path: content + "\n" + row}, "RW-01–12")
+            self.assert_rejected({path: content.replace(row, "| RW-10 | | |")}, "RW-10 字段不完整")
+
+    def test_real_work_gate_stays_between_b3_and_b4(self):
+        path = check.HERE / "integration.md"
+        original = check.read(path)
+        row = next(line for line in original.splitlines() if line.startswith("| 5.5 |"))
+        removed = original.replace(row + "\n", "")
+        for changed in (removed, removed + "\n" + row, original + "\n" + row,
+                        original.replace(row, row.replace("real-work.md", "precommit.md")),
+                        original.replace(row, row.replace("RW-01–12", "RW-01–11"))):
+            self.assert_rejected({path: changed}, "实施总纲")
 
     def test_inherited_cases_require_independent_sources(self):
         for name, key in (("base", "M01"), ("engineering", "E01"), ("tasks", "V29-T01")):

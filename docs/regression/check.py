@@ -116,15 +116,40 @@ def check_decisions(keys, errors):
     compare(errors, "设计修订", expected, seen)
 
 
+def check_real_work(errors):
+    """Product scenarios are independently numbered, outside the exported technical sheets."""
+    wanted = list(baseline("RW-:12"))
+    for path, width in ((HERE / "real-work.md", 5), (DOCS / "v0.2.2/b3.5-tech-review.md", 3)):
+        seen = []
+        for number, fields in table(read(path)):
+            key = fields[0].strip(chr(96))
+            if not key.startswith("RW-"):
+                continue
+            seen.append(key)
+            if len(fields) != width or not all(fields):
+                errors.append(f"{path.name}:{number} {key} 字段不完整")
+        if seen != wanted:
+            errors.append(f"{path.name} 应逐项按序列出 RW-01–12，实际为 " + "、".join(seen))
+
+
 def check_quality_batches(cases, errors):
     """Catch coordinated edits to both the source and the matrix that move a gate."""
     gates = {key: (goal, expected) for _, key, goal, _, _, expected, _ in cases
              if key.startswith(("WORK-", "EDGE-"))}
+    sequence = [str(n) for n in range(3, 15)]
+    sequence.insert(3, "5.5")
     plan = [row for _, row in table(read(HERE / "integration.md"))
-            if row[0].isdigit() and 3 <= int(row[0]) <= 14]
-    if [row[0] for row in plan] != [str(n) for n in range(3, 15)]:
+            if row[0] == "5.5" or (row[0].isdecimal() and 3 <= int(row[0]) <= 14)]
+    if [row[0] for row in plan] != sequence:
         errors.append("实施总纲缺少批次或顺序变化")
         return
+    product = plan.pop(3)
+    refs = LINK.findall(product[3]) if len(product) == 4 else []
+    if (len(product) != 4 or not all(product) or not product[1].startswith("V0.2.2 · B3.5 ")
+            or ("RW-01–12", "real-work.md") not in refs
+            or not any(url == "../v0.2.2/acceptance.md#b35-真实工作闭环验证" for _, url in refs)
+            or re.search(r"(WORK|EDGE)-\d", product[3])):
+        errors.append("实施总纲 5.5 须单列 B3.5、RW-01–12 和试用签核")
     for group, start, sizes in (("WORK", 0, (2, 3, 5, 2, 4, 2)), ("EDGE", 6, (2,) * 6)):
         first = 1
         for batch, size in enumerate(sizes, 1):
@@ -228,7 +253,8 @@ def audit():
     index = read(HERE / "README.md")
     check_decisions(keys, errors)
     check_quality_batches(cases, errors)
-    for name in ("README", "evolution", "verification", "integration", "design-freeze"):
+    check_real_work(errors)
+    for name in ("README", "evolution", "verification", "integration", "design-freeze", "real-work", "precommit"):
         check_links(name, read(HERE / (name + ".md")), errors)
     for name in SHEETS:
         rows = [row for _, row in table(index) if f"]({name}.md)" in row[0]]
