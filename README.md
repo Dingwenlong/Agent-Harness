@@ -8,6 +8,8 @@ Centaurus 是一款面向个人的桌面 Agent Harness。你可以用本机工�
 
 当前维护 [V0.2.0](docs/v0.2/README.md)。[V0.2.1](docs/v0.2.1/README.md)、[V0.2.2](docs/v0.2.2/README.md) 和 [V0.2.3](docs/v0.2.3/README.md) 依次实施。设计稿与原型的功能范围以各版验收为准。
 
+**[产品路线图](docs/ROADMAP.md)**　从今天的需求整理和代码复核，到 [V0.2.4 首次用 Centaurus 开发自身](docs/v0.2.4/README.md)，再到 [V0.3.0 持续自举](docs/ROADMAP.md#持续自举)。完整工程执行和 Git 交付仍待独立验收。
+
 **后续迭代从这里开始**　[产品纲要](docs/PRODUCT.md) · [领域模型](docs/DOMAIN.md) · [使用体验](docs/EXPERIENCE.md) · [系统架构](docs/ARCHITECTURE.md) · [能力与证据](docs/CAPABILITY-MATRIX.md)
 
 ## 选择一种工作方式

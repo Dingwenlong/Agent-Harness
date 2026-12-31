@@ -15,6 +15,7 @@
 | 中断后怎么处理？执行完成是否代表通过？ | [本机执行](../.arch/task/flow.mmd) → [状态和尝试](../.arch/task/impl/state-local.mmd) → [认领与重连](../.arch/task/impl/seq-dispatch.mmd) → [核账与验收](../.arch/task/impl/flow-verdict.mmd) |
 | 模型能收到什么？经验如何复用？ | [出站条件](../.arch/security/flow.mmd) → [套餐和 API 多步执行](../.arch/security/impl/flow-rounds.mmd) → [记忆来源](../.arch/memory/flow.mmd) → [技能发布](../.arch/memory/impl/flow-skill.mmd) |
 | 单成员如何接单？哪些仍在规划？ | [B2 本机清单](../.arch/bot/flow.mmd) → 以下均为设计：[B3–B6](../.arch/roadmap/flow-bots.mmd) → [多端六阶段](../.arch/roadmap/flow-clients.mmd) → [遥控与云任务](../.arch/roadmap/flow-cloud.mmd) |
+| 稳定版怎样开发下一版？ | [自举流程图](../.arch/roadmap/flow-developer.mmd) · [V0.2.4 隔离与验收](v0.2.4/README.md) · [V0.3.0 持续自举](ROADMAP.md#持续自举)。仅属规划，沿用[工程封存条件](v0.2/contracts/engineering.md) |
 
 **维护方式。** 用支持 Mermaid 的编辑器打开 `.mmd`，也可直接读取文本。修改边界时保留未变化的节点 ID，复核上游跳转、失败分支和来源。评审意见可在图末以 `%% @review` 和 `%% @reply` 关联节点，任务授权和验收仍在原系统完成。`roadmap/` 存放已纳入设计的内容，临时方案在 `.arch/.evolve/` 隔离，不进入版本库。
 

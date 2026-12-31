@@ -49,6 +49,10 @@
 | V0.2.3 阶段 5 | [云端成员与例行](v0.2.3/cloud-bots.md)单独绑定项目并试跑。验证提醒、限额自动执行、重复触发、撤权和恢复 | [CBOT、CRUN 各 6 项](regression/v0.2.3.md#cbot-云端-bot)、[EDGE-09–10](regression/v0.2.3.md#跨端工作质量与表现) |
 | V0.2.3 阶段 6 | 本机单项目 Web、VS Code 明确选区、外部 MCP 与 SDK 依次验收。先证明确实拒绝无权限的委派，再核准一次独立委派。撤权后禁止再查 | [R3–R5、CTX-09–10、INT-01–08](regression/v0.2.3.md)、[EDGE-11–12](regression/v0.2.3.md#跨端工作质量与表现) |
 
+## 后续研发规划
+
+[V0.2.4 自举](v0.2.4/README.md)与 [V0.3.0 持续迭代](ROADMAP.md#持续自举)尚待专项设计和实测。当前范围见[「检查与修改建议」](#当前能做什么)。D1–D6 是计划批次，不计入已登记场景。工程执行、原目录写回和 Git 交付分别取证，沿用 [E01–E33](regression/sources/engineering.md) 的拒绝与恢复要求。新增平台和动作在实施前按下列规则补验收编号与自动检查。
+
 ## 维护规则
 
 [基础场景](regression/inherited-base.md) 144 项、[统一任务](regression/inherited-tasks.md) 101 项、[界面](regression/interactions.md) 49 项、[V0.2.0](regression/v0.2.md) 86 项、[V0.2.1](regression/v0.2.1.md) 27 项、[V0.2.2](regression/v0.2.2.md) 97 项、[V0.2.3](regression/v0.2.3.md) 71 项、[跨版本](regression/cross-version.md) 10 项。行级状态由[回归总表](regression/README.md)维护，本页不另建编号或逐条复制断言。
